@@ -1,0 +1,16 @@
+{
+  "recipe": 1, "id": "organise_footage", "version": "1.0", "author": "Pounce",
+  "name": {"en": "Organise footage", "zh": "整理素材"},
+  "about": {"en": "Measures every shot, writes quality into the media items and makes smart bins per camera, day, colour space, frame rate, what is seen, and what is not used.", "zh": "分析每个镜头，把质量写入素材，并按相机、日期、色彩空间、帧率、内容、未使用自动建立智能素材箱。"},
+  "params": [
+    {"id": "footage", "kind": "media_list", "about": "Footage (default: all moving pictures)."},
+    {"id": "kinds", "kind": "data", "about": "Kinds of bins.", "default": ["camera", "date", "space", "rate", "content", "quality", "unused", "offline"]}
+  ],
+  "steps": [
+    {"id": "look", "about": "Measure the shots", "tool": "assemble", "args": {"op": "shots", "ids": "${footage}"}, "expect": [{"about": "something was measured", "path": "media.#", "is": ">=", "to": 1}]},
+    {"id": "bins", "about": "Make the smart bins", "tool": "media_set", "args": {"op": "bin_auto", "kinds": "${kinds}"}}
+  ],
+  "checks": [
+    {"about": "there are smart bins", "of": "bins", "path": "bins.#", "is": ">=", "to": 1}
+  ]
+}

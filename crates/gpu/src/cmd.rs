@@ -1,0 +1,579 @@
+//! Command buffers and encoders.
+//!
+//! A command buffer that meets a resource without memory behind it (`Tex::failure`) is not run: its encoders do nothing from then on, `commit`
+//! tells the `on_done` callbacks and the returned `Fence` says why.
+use crate::*;
+use block2::RcBlock;
+use std::any::Any;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Load {
+    Clear([f64; 4]),
+    Load,
+    DontCare,
+}
+pub struct Target<'a> {
+    pub tex: &'a Tex,
+    pub load: Load,
+    pub store: bool,
+}
+impl<'a> Target<'a> {
+    pub fn clear(tex: &'a Tex, c: [f64; 4]) -> Self {
+        Target { tex, load: Load::Clear(c), store: true }
+    }
+    pub fn keep(tex: &'a Tex) -> Self {
+        Target { tex, load: Load::Load, store: true }
+    }
+    pub fn overwrite(tex: &'a Tex) -> Self {
+        Target { tex, load: Load::DontCare, store: true }
+    }
+}
+type Done = Vec<Box<dyn FnOnce(GpuTiming) + Send>>;
+/// What the GPU may still use. Dropped when it has finished.
+#[derive(Default)]
+struct Keep {
+    writing: Vec<Writing>,
+    tex: Vec<Tex>,
+    buf: Vec<Buf>,
+    any: Vec<Box<dyn Any + Send>>,
+}
+pub struct Cmd {
+    cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    pool: Arc<Pool>,
+    keep: Keep,
+    done: Done,
+    chunk: Option<(Buf, usize)>,
+    failed: Option<String>,
+    after: Vec<Fence>,
+    /// What a test calls it: "gpu.<label>" goes wrong (`fault`).
+    wrong: bool,
+    /// The compute encoder that was used last, for the kernels that follow directly: an encoder of its own for each of sixty small ones costs more than
+    /// they do. Its dispatches run one after the other, as those of encoders do.
+    open: Option<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>>,
+}
+static BUSY_US: AtomicU64 = AtomicU64::new(0);
+/// GPU time of all command buffers of this process that have finished, in microseconds. The load is its growth per time.
+pub fn busy_us() -> u64 {
+    BUSY_US.load(Ordering::Relaxed)
+}
+#[derive(Copy, Clone, Debug, Default)]
+pub struct GpuTiming {
+    pub gpu_ms: f64,
+    pub ok: bool,
+}
+/// A command buffer that was handed to the GPU.
+struct Ran {
+    cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    /// What it draws is only good if these were.
+    after: Vec<Fence>,
+    wrong: bool,
+}
+/// Handle to wait for a committed command buffer.
+#[derive(Clone)]
+pub struct Fence(std::result::Result<Arc<Ran>, String>);
+// SAFETY: a committed MTLCommandBuffer may be waited on / queried from any thread.
+unsafe impl Send for Fence {}
+unsafe impl Sync for Fence {}
+impl Fence {
+    /// Until the GPU has finished; an error when it, or what it depends on, went wrong.
+    pub fn wait(&self) -> Result<GpuTiming> {
+        let r = self.0.as_ref().map_err(|e| anyhow!("{e}"))?;
+        r.cb.waitUntilCompleted();
+        for a in &r.after {
+            a.wait()?;
+        }
+        if r.cb.status() == MTLCommandBufferStatus::Error || r.wrong {
+            let why = r.cb.error().map(|e| e.localizedDescription().to_string());
+            bail!("GPU error: {}", why.unwrap_or_else(|| "injected".into()))
+        }
+        Ok(GpuTiming { gpu_ms: (r.cb.GPUEndTime() - r.cb.GPUStartTime()) * 1e3, ok: true })
+    }
+    /// It, and everything it depends on, went well. None: it is not finished yet.
+    pub fn verdict(&self) -> Option<bool> {
+        let Ok(r) = &self.0 else { return Some(false) };
+        let own = match r.cb.status() {
+            MTLCommandBufferStatus::Completed => Some(!r.wrong),
+            MTLCommandBufferStatus::Error => Some(false),
+            _ => None,
+        };
+        r.after.iter().map(Fence::verdict).fold(own, |a, b| match (a, b) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        })
+    }
+    /// It was handed to the GPU.
+    pub(crate) fn is_running(&self) -> bool {
+        self.0.is_ok()
+    }
+    pub fn is_done(&self) -> bool {
+        self.0.as_ref().map_or(true, |r| matches!(r.cb.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))
+    }
+}
+/// Slice of transient constant data living until the command buffer completes.
+#[derive(Clone)]
+pub struct Slice {
+    buf: Buf,
+    off: usize,
+    len: usize,
+}
+impl Slice {
+    pub fn whole(b: &Buf) -> Slice {
+        Slice { buf: b.clone(), off: 0, len: b.len() }
+    }
+    fn checked(&self) -> &Self {
+        assert!(self.off + self.len <= self.buf.i.cap, "buffer slice out of range");
+        self
+    }
+}
+
+struct Payload(#[allow(dead_code)] Keep, Done);
+impl Cmd {
+    pub(crate) fn new(q: &Queue, label: &str) -> Cmd {
+        let cb = q.q.commandBuffer().expect("command buffer");
+        cb.setLabel(Some(&NSString::from_str(label)));
+        count::add(|w| w.buffers += 1);
+        let wrong = fault::any() && fault::take(&format!("gpu.{label}"));
+        Cmd { cb, pool: q.pool.clone(), keep: Keep::default(), done: vec![], chunk: None, failed: None, after: vec![], wrong, open: None }
+    }
+    /// This draws with what another command buffer draws (on this queue, handed over before): when that goes wrong, so has this.
+    pub fn after(&mut self, f: &Fence) {
+        if f.verdict() != Some(true) {
+            self.after.push(f.clone())
+        }
+    }
+    /// Keep anything alive until the GPU finishes (pixel buffers, frames, pooled resources).
+    pub fn keep(&mut self, x: impl Any + Send) {
+        self.keep.any.push(Box::new(x))
+    }
+    /// Called once on another thread: when the GPU has finished, or with `ok` = false when the commands are not run (dropped, failed).
+    pub fn on_done(&mut self, f: impl FnOnce(GpuTiming) + Send + 'static) {
+        self.done.push(Box::new(f))
+    }
+    fn hold_tex(&mut self, t: &Tex) {
+        if let Some(e) = &t.0.failed {
+            self.fail(e)
+        }
+        // the same texture is often bound to many slots in a row
+        if !self.keep.tex.last().is_some_and(|l| l.ptr_eq(t)) {
+            match t.0.writers.as_ref().map(Writers::begin) {
+                Some(Some(w)) => self.keep.writing.push(w),
+                Some(None) => self.fail("a texture that was taken to write a picture, after the picture was finished"),
+                None => {}
+            }
+            self.keep.tex.push(t.clone())
+        }
+    }
+    /// `t` is about to be written.
+    fn hold_written(&mut self, t: &Tex) {
+        if !t.0.writable {
+            self.fail("a finished picture cannot be drawn into")
+        }
+    }
+    fn hold_buf(&mut self, b: &Buf) {
+        if let Some(e) = &b.i.failed {
+            self.fail(e)
+        }
+        if !self.keep.buf.last().is_some_and(|l| Arc::ptr_eq(&l.i, &b.i)) {
+            self.keep.buf.push(b.clone())
+        }
+    }
+    fn fail(&mut self, e: &str) {
+        self.close();
+        self.failed.get_or_insert_with(|| e.into());
+    }
+    /// Something else than a kernel comes.
+    fn close(&mut self) {
+        if let Some(e) = self.open.take() {
+            e.endEncoding()
+        }
+    }
+    pub fn transient<T: bytemuck::Pod>(&mut self, data: &[T]) -> Slice {
+        let n = std::mem::size_of_val(data).max(16);
+        let need = n.next_multiple_of(256);
+        const CHUNK: usize = 1 << 18;
+        if need > CHUNK / 2 {
+            let b = Pool::buffer(&self.pool, need);
+            b.write(0, data);
+            self.hold_buf(&b);
+            return Slice { buf: b, off: 0, len: n };
+        }
+        if self.chunk.as_ref().is_none_or(|(_, o)| o + need > CHUNK) {
+            let b = Pool::buffer(&self.pool, CHUNK);
+            self.hold_buf(&b);
+            self.chunk = Some((b, 0));
+        }
+        let (b, o) = self.chunk.as_mut().expect("just made");
+        let s = Slice { buf: b.clone(), off: *o, len: n };
+        b.write(*o, data);
+        *o += need;
+        s
+    }
+    pub fn render<R>(&mut self, label: &str, targets: &[Target], f: impl FnOnce(&mut RenderEnc) -> R) -> R {
+        let d = MTLRenderPassDescriptor::new();
+        for (i, t) in targets.iter().enumerate() {
+            assert!(i < 8, "a pass has at most 8 targets");
+            self.hold_tex(t.tex);
+            self.hold_written(t.tex);
+            // SAFETY: i < 8 color attachments.
+            let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
+            a.setTexture(Some(t.tex.raw()));
+            match t.load {
+                Load::Clear(c) => {
+                    a.setLoadAction(MTLLoadAction::Clear);
+                    a.setClearColor(MTLClearColor { red: c[0], green: c[1], blue: c[2], alpha: c[3] })
+                }
+                Load::Load => a.setLoadAction(MTLLoadAction::Load),
+                Load::DontCare => a.setLoadAction(MTLLoadAction::DontCare),
+            }
+            a.setStoreAction(if t.store { MTLStoreAction::Store } else { MTLStoreAction::DontCare });
+        }
+        self.close();
+        let e = self.failed.is_none().then(|| self.cb.renderCommandEncoderWithDescriptor(&d).expect("render encoder"));
+        if let Some(e) = &e {
+            count::pass(label, targets);
+            e.setLabel(Some(&NSString::from_str(label)));
+        }
+        f(&mut RenderEnc { e, cmd: self, ready: false })
+    }
+    pub fn compute<R>(&mut self, label: &str, f: impl FnOnce(&mut ComputeEnc) -> R) -> R {
+        if self.failed.is_none() && self.open.is_none() {
+            count::add(|w| w.encoders += 1);
+            self.open = Some(self.cb.computeCommandEncoder().expect("compute encoder"));
+        }
+        if let Some(e) = &self.open {
+            count::kernel(label);
+            // (how a trace tells them apart)
+            e.pushDebugGroup(&NSString::from_str(label));
+        }
+        f(&mut ComputeEnc { e: self.open.clone(), cmd: self, cur: None, finished: 0, bytes: [0; 16] })
+    }
+    fn blit(&mut self, f: impl FnOnce(&ProtocolObject<dyn MTLBlitCommandEncoder>)) {
+        self.close();
+        if self.failed.is_none() {
+            let e = self.cb.blitCommandEncoder().expect("blit encoder");
+            count::add(|w| w.copies += 1);
+            f(&e);
+            e.endEncoding();
+        }
+    }
+    pub fn mipmaps(&mut self, t: &Tex) {
+        self.hold_tex(t);
+        self.hold_written(t);
+        self.blit(|e| e.generateMipmapsForTexture(t.raw()));
+    }
+    /// Copy a whole texture (same size and format).
+    pub fn copy(&mut self, src: &Tex, dst: &Tex) {
+        assert!(src.width() == dst.width() && src.height() == dst.height() && src.format() == dst.format(), "texture copy mismatch");
+        self.hold_tex(src);
+        self.hold_tex(dst);
+        self.hold_written(dst);
+        // SAFETY: identical dimensions checked above.
+        self.blit(|e| unsafe { e.copyFromTexture_toTexture(src.raw(), dst.raw()) });
+    }
+    pub fn copy_to_buffer(&mut self, src: &Tex, dst: &Buf) {
+        let (w, h) = (src.width() as usize, src.height() as usize);
+        let bpr = w * bytes_per_pixel(src.format());
+        assert!(dst.len() >= bpr * h, "readback buffer too small");
+        self.hold_tex(src);
+        self.hold_buf(dst);
+        let (o, s) = (MTLOrigin { x: 0, y: 0, z: 0 }, MTLSize { width: w, height: h, depth: 1 });
+        // SAFETY: destination size checked above.
+        self.blit(|e| unsafe {
+            e.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(src.raw(), 0, 0, o, s, dst.raw(), 0, bpr, bpr * h)
+        });
+    }
+    pub(crate) fn raw(&mut self) -> &ProtocolObject<dyn MTLCommandBuffer> {
+        self.close();
+        &self.cb
+    }
+    pub(crate) fn raw_retained(&mut self) -> Retained<ProtocolObject<dyn MTLCommandBuffer>> {
+        self.close();
+        self.cb.clone()
+    }
+    pub fn commit(mut self) -> Fence {
+        self.close();
+        if let Some(e) = self.failed.take() {
+            loge!("gpu", "commands not run: {e}");
+            return Fence(Err(e));
+        }
+        let done = std::mem::take(&mut self.done);
+        let payload = Mutex::new(Some(Payload(std::mem::take(&mut self.keep), done)));
+        let (after, wrong) = (self.after.clone(), self.wrong);
+        let block = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            // SAFETY: Metal passes a valid command buffer to its completion handler.
+            let cb = unsafe { cb.as_ref() };
+            // what it depends on was handed over before on the same queue: it has finished
+            let ok = cb.status() != MTLCommandBufferStatus::Error && !wrong && after.iter().all(|f| f.verdict() != Some(false));
+            if !ok {
+                let why = cb.error().map(|e| e.localizedDescription().to_string());
+                loge!("gpu", "command buffer failed: {}", why.unwrap_or_else(|| "what it draws with failed".into()))
+            }
+            if let Some(Payload(mut k, done)) = payload.lock().take() {
+                // callbacks may finish the pictures
+                k.writing.clear();
+                let t = GpuTiming { gpu_ms: (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3, ok };
+                BUSY_US.fetch_add((t.gpu_ms * 1e3).max(0.0) as u64, Ordering::Relaxed);
+                finish(done, t);
+                drop(k);
+            }
+        });
+        // SAFETY: the block is copied by Metal; its captures are Send.
+        unsafe { self.cb.addCompletedHandler(RcBlock::as_ptr(&block)) };
+        self.cb.commit();
+        Fence(Ok(Arc::new(Ran { cb: self.cb.clone(), after: std::mem::take(&mut self.after), wrong: self.wrong })))
+    }
+}
+impl Drop for Cmd {
+    /// Commands that are not run any more (an error on the way, a panic, a failure) say so to whoever waits for them.
+    fn drop(&mut self) {
+        // (also while a panic unwinds)
+        self.close();
+        let done = std::mem::take(&mut self.done);
+        if !done.is_empty() {
+            // never on this thread: callers may hold locks the callbacks take
+            sys::spawn("gpu.failed", sys::Qos::UserInitiated, move || finish(done, GpuTiming::default()));
+        }
+    }
+}
+/// Runs on a thread of Metal: a panic must not unwind into it.
+fn finish(done: Done, t: GpuTiming) {
+    for f in done {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(t))).is_err() {
+            loge!("gpu", "a completion callback panicked")
+        }
+    }
+}
+
+// Encoders end when they are dropped, also while a panic unwinds: Metal aborts the process when one is released without `endEncoding`.
+pub struct RenderEnc<'c> {
+    e: Option<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>>,
+    cmd: &'c mut Cmd,
+    /// A pipeline is set.
+    ready: bool,
+}
+impl Drop for RenderEnc<'_> {
+    fn drop(&mut self) {
+        self.end()
+    }
+}
+impl RenderEnc<'_> {
+    fn end(&mut self) {
+        if let Some(e) = self.e.take() {
+            e.endEncoding()
+        }
+    }
+    /// The encoder, unless the command buffer has failed.
+    fn on(&mut self) -> Option<&ProtocolObject<dyn MTLRenderCommandEncoder>> {
+        if self.cmd.failed.is_some() {
+            self.end()
+        }
+        self.e.as_deref()
+    }
+    pub fn pipeline(&mut self, p: &RenderPso) {
+        self.ready = true;
+        if let Some(e) = self.on() {
+            e.setRenderPipelineState(&p.0)
+        }
+    }
+    pub fn tex(&mut self, i: usize, t: &Tex) {
+        assert!(i < 128);
+        self.cmd.hold_tex(t);
+        if let Some(e) = self.on() {
+            // SAFETY: index bounded; the texture is kept alive by the Cmd.
+            unsafe { e.setFragmentTexture_atIndex(Some(t.raw()), i) }
+        }
+    }
+    pub fn sampler(&mut self, i: usize, s: Samp) {
+        assert!(i < 16);
+        if let Some(e) = self.on() {
+            // SAFETY: index bounded.
+            unsafe { e.setFragmentSamplerState_atIndex(Some(gpu().sampler(s)), i) }
+        }
+    }
+    /// Constant data for the fragment stage (any size).
+    pub fn fs<T: bytemuck::Pod>(&mut self, i: usize, data: &[T]) {
+        let s = self.cmd.transient(data);
+        self.fs_slice(i, &s)
+    }
+    pub fn vs<T: bytemuck::Pod>(&mut self, i: usize, data: &[T]) {
+        let s = self.cmd.transient(data);
+        self.vs_slice(i, &s)
+    }
+    pub fn fs_slice(&mut self, i: usize, s: &Slice) {
+        assert!(i < 31);
+        self.cmd.hold_buf(&s.checked().buf);
+        if let Some(e) = self.on() {
+            // SAFETY: index and offset bounded; the buffer is kept alive by the Cmd.
+            unsafe { e.setFragmentBuffer_offset_atIndex(Some(s.buf.raw()), s.off, i) }
+        }
+    }
+    pub fn vs_slice(&mut self, i: usize, s: &Slice) {
+        assert!(i < 31);
+        self.cmd.hold_buf(&s.checked().buf);
+        if let Some(e) = self.on() {
+            // SAFETY: index and offset bounded; the buffer is kept alive by the Cmd.
+            unsafe { e.setVertexBuffer_offset_atIndex(Some(s.buf.raw()), s.off, i) }
+        }
+    }
+    pub fn scissor(&mut self, x: u32, y: u32, w: u32, h: u32) {
+        if let Some(e) = self.on() {
+            e.setScissorRect(MTLScissorRect { x: x as usize, y: y as usize, width: w as usize, height: h as usize })
+        }
+    }
+    pub fn viewport(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        if let Some(e) = self.on() {
+            e.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 })
+        }
+    }
+    /// Full-screen triangle (vertex shader generates positions from vertex_id).
+    pub fn triangle(&mut self) {
+        self.draw(Prim::Triangle, 3, 1)
+    }
+    pub fn draw(&mut self, p: Prim, vertices: usize, instances: usize) {
+        self.draw_instances(p, vertices, 0, instances)
+    }
+    /// Instanced draw of the instance range `first..first + instances` (`[[instance_id]]` starts at `first`).
+    pub fn draw_instances(&mut self, p: Prim, vertices: usize, first: usize, instances: usize) {
+        if vertices == 0 || instances == 0 {
+            return;
+        }
+        // Metal crashes without one
+        assert!(self.ready, "draw without pipeline");
+        let t = match p {
+            Prim::Triangle => MTLPrimitiveType::Triangle,
+            Prim::Strip => MTLPrimitiveType::TriangleStrip,
+            Prim::Line => MTLPrimitiveType::Line,
+            Prim::Point => MTLPrimitiveType::Point,
+        };
+        if let Some(e) = self.on() {
+            count::draw();
+            // SAFETY: vertex pulling shaders index buffers by vertex/instance id within the ranges given here.
+            unsafe { e.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(t, 0, vertices, instances, first) }
+        }
+    }
+    /// Programmable-blending barrier for overlapping draws that read [[color(n)]] is implicit on Apple GPUs; this marks a debug group.
+    pub fn marker(&mut self, s: &str) {
+        if let Some(e) = self.on() {
+            e.insertDebugSignpost(&NSString::from_str(s))
+        }
+    }
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Prim {
+    Triangle,
+    Strip,
+    Line,
+    Point,
+}
+
+pub struct ComputeEnc<'c> {
+    e: Option<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>>,
+    cmd: &'c mut Cmd,
+    cur: Option<ComputePso>,
+    /// Slots that hold a finished picture, one bit each.
+    finished: u128,
+    /// Bytes of a pixel of what the first slots hold.
+    bytes: [u8; 16],
+}
+impl Drop for ComputeEnc<'_> {
+    fn drop(&mut self) {
+        // the encoder stays for the next kernel (`Cmd::open`)
+        if let (Some(e), None) = (self.e.take(), &self.cmd.failed) {
+            e.popDebugGroup()
+        }
+    }
+}
+impl ComputeEnc<'_> {
+    fn on(&mut self) -> Option<&ProtocolObject<dyn MTLComputeCommandEncoder>> {
+        if self.cmd.failed.is_some() {
+            // (it has ended)
+            self.e = None
+        }
+        self.e.as_deref()
+    }
+    pub fn pipeline(&mut self, p: &ComputePso) {
+        self.cur = Some(p.clone());
+        if let Some(e) = self.on() {
+            e.setComputePipelineState(&p.inner)
+        }
+    }
+    pub fn tex(&mut self, i: usize, t: &Tex) {
+        assert!(i < 128);
+        self.cmd.hold_tex(t);
+        self.finished = self.finished & !(1 << i) | u128::from(!t.0.writable) << i;
+        if let Some(b) = self.bytes.get_mut(i) {
+            *b = bytes_per_pixel(t.format()) as u8
+        }
+        if let Some(e) = self.on() {
+            // SAFETY: index bounded; kept alive by the Cmd.
+            unsafe { e.setTexture_atIndex(Some(t.raw()), i) }
+        }
+    }
+    /// Bytes that one thread of the kernel writes.
+    fn writes(&self) -> usize {
+        let w = self.cur.as_ref().map_or(0, |p| p.writes);
+        self.bytes.iter().enumerate().filter(|x| w >> x.0 & 1 == 1).map(|x| *x.1 as usize).sum()
+    }
+    /// A kernel writes nothing that others may be reading as finished.
+    fn check(&mut self) {
+        if self.cur.as_ref().is_some_and(|p| p.writes & self.finished != 0) {
+            self.cmd.fail("a finished picture cannot be written by a kernel")
+        }
+    }
+    pub fn sampler(&mut self, i: usize, s: Samp) {
+        assert!(i < 16);
+        if let Some(e) = self.on() {
+            // SAFETY: index bounded.
+            unsafe { e.setSamplerState_atIndex(Some(gpu().sampler(s)), i) }
+        }
+    }
+    pub fn data<T: bytemuck::Pod>(&mut self, i: usize, d: &[T]) {
+        let s = self.cmd.transient(d);
+        self.slice(i, &s)
+    }
+    pub fn slice(&mut self, i: usize, s: &Slice) {
+        assert!(i < 31);
+        self.cmd.hold_buf(&s.checked().buf);
+        if let Some(e) = self.on() {
+            // SAFETY: index and offset bounded; the buffer is kept alive by the Cmd.
+            unsafe { e.setBuffer_offset_atIndex(Some(s.buf.raw()), s.off, i) }
+        }
+    }
+    pub fn buf(&mut self, i: usize, b: &Buf) {
+        self.slice(i, &Slice::whole(b))
+    }
+    pub fn threadgroup_memory(&mut self, i: usize, bytes: usize) {
+        assert!(i < 8);
+        if let Some(e) = self.on() {
+            // SAFETY: index bounded, length multiple of 16.
+            unsafe { e.setThreadgroupMemoryLength_atIndex(bytes.next_multiple_of(16), i) }
+        }
+    }
+    /// One thread per pixel of a w×h grid.
+    pub fn dispatch(&mut self, w: usize, h: usize) {
+        if w == 0 || h == 0 {
+            return;
+        }
+        self.check();
+        let bytes = self.writes();
+        let p = self.cur.as_ref().expect("dispatch without pipeline");
+        let (tw, th) = (p.tew, (p.max / p.tew).max(1));
+        if let Some(e) = self.on() {
+            count::dispatch(w, h, bytes);
+            let grid = MTLSize { width: w, height: h, depth: 1 };
+            e.dispatchThreads_threadsPerThreadgroup(grid, MTLSize { width: tw, height: th, depth: 1 })
+        }
+    }
+    pub fn dispatch_groups(&mut self, gw: usize, gh: usize, tw: usize, th: usize) {
+        self.check();
+        let bytes = self.writes();
+        if let Some(e) = self.on() {
+            count::dispatch(gw * tw, gh * th, bytes);
+            let groups = MTLSize { width: gw, height: gh, depth: 1 };
+            e.dispatchThreadgroups_threadsPerThreadgroup(groups, MTLSize { width: tw, height: th, depth: 1 })
+        }
+    }
+}

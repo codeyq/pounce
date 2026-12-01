@@ -1,0 +1,424 @@
+//! Effects, transitions, generators and neighbourhood operations. Everything is recorded as compute passes over premultiplied pictures.
+use crate::*;
+
+pub(crate) mod blur;
+mod bands;
+mod blurs;
+mod color;
+mod ctx;
+mod develop;
+mod distort;
+mod fields;
+mod fill;
+mod flare;
+mod film;
+pub(crate) mod first;
+mod fringe;
+pub(crate) mod flow;
+mod generators;
+pub(crate) mod key;
+mod light;
+mod matte;
+pub(crate) mod nr;
+mod paint;
+mod relief;
+mod restore;
+pub(crate) mod spatial;
+mod stylize;
+mod tape;
+mod tones;
+mod trans_move;
+mod trans_wipe;
+mod transitions;
+pub(crate) use ctx::*;
+pub(crate) use develop::developed;
+pub(crate) use fields::progressive;
+pub(crate) use generators::generator;
+pub(crate) use color::unrendered;
+pub(crate) use distort::square_to_quad;
+pub(crate) use matte::filled;
+pub use generators::{bars_space, COLOR_CHECKER, color_checker_patches, lab_to_rgb, timer_text};
+pub use transitions::followed;
+pub(crate) use transitions::{Sides, transition};
+
+static UTIL: Module = Module::new("fx.util", &[include_str!("util.metal")]);
+
+/// Compile all effect shaders ahead of first use.
+pub(crate) fn warm() -> Result<()> {
+    let modules = [
+        &UTIL,
+        &blur::M,
+        &bands::M,
+        &blurs::M,
+        &color::M,
+        &develop::M,
+        &distort::M,
+        &fields::M,
+        fill::WARM,
+        &film::M,
+        &flare::M,
+        &fringe::M,
+        &flow::M,
+        &generators::M,
+        &key::M,
+        &light::M,
+        &matte::M,
+        &nr::M,
+        &paint::M,
+        &relief::M,
+        &restore::M,
+        &spatial::M,
+        &stylize::M,
+        &tape::M,
+        &tones::M,
+        &trans_move::M,
+        &trans_wipe::M,
+        &transitions::M,
+    ];
+    crate::resample::warm()?;
+    crate::comp::warm()?;
+    modules.into_iter().try_for_each(|m| m.lib().map(|_| ()))
+}
+/// Opaque grey 1×1 for unbound 2D slots.
+pub fn dummy2() -> Tex {
+    static T: OnceLock<Tex> = OnceLock::new();
+    T.get_or_init(|| gpu().main.texture_from(1, 1, fmt::RGBA8, &[128, 128, 128, 255])).clone()
+}
+/// What a frame is cleared to, one pixel of it: no need to draw and copy a frame of nothing.
+pub(crate) fn plain(c: [f64; 4]) -> Tex {
+    static T: OnceLock<[Tex; 2]> = OnceLock::new();
+    let of = |a: f32| gpu().main.texture_from(1, 1, fmt::RGBA16F, bytemuck::cast_slice(&[0.0, 0.0, 0.0, a].map(half::f16::from_f32)));
+    debug_assert!(c[..3] == [0.0; 3] && (c[3] == 0.0 || c[3] == 1.0));
+    T.get_or_init(|| [of(0.0), of(1.0)])[(c[3] > 0.5) as usize].clone()
+}
+/// Unbound writable slots.
+pub(crate) fn dummy_write() -> Tex {
+    static T: OnceLock<Tex> = OnceLock::new();
+    T.get_or_init(|| gpu().main.texture(1, 1, fmt::RGBA16F)).clone()
+}
+pub fn offline(_q: &Queue) -> Tex {
+    static T: OnceLock<Tex> = OnceLock::new();
+    T.get_or_init(|| gpu().main.texture_from(1, 1, fmt::RGBA8, &[120, 24, 24, 255])).clone()
+}
+
+/// Effects that paint in colours chosen for the display, or are recipes for its code values: they work on the finished picture.
+pub(crate) fn paints(kind: &str) -> bool {
+    matches!(kind, "background_fill" | "border" | "drop_shadow" | "edge_detect" | "invert" | "posterize" | "tint" | "lut" | "color_space_transform" | "split_tone" | "threshold" | "inner_shadow" | "bevel")
+}
+/// The effect replaces the picture by a mask of it.
+pub(crate) fn shows_mask(f: &Effect, t: Time) -> bool {
+    let Some(s) = schemas::video_fx(&f.kind) else { return false };
+    match f.kind.as_str() {
+        "chroma_key" | "luma_key" | "matte_tools" => P::new(s, &f.params, t).i("view") == matte::VIEW_MATTE,
+        "beauty" => P::new(s, &f.params, t).on("show_mask"),
+        _ => false,
+    }
+}
+/// What an effect does is the same wherever the picture lies, so that it keeps what lies outside of the frame: how far around itself it looks
+/// (px of a 1080-line frame). None: it is one of the frame (its middle, its edges, its size).
+pub(crate) fn domain(f: &Effect, t: Time) -> Option<f32> {
+    let s = schemas::video_fx(&f.kind).filter(|s| s.flags & schemas::fx_flags::ANYWHERE != 0)?;
+    if s.flags & schemas::fx_flags::PIXELWISE != 0 {
+        return Some(0.0);
+    }
+    let p = P::new(s, &f.params, t);
+    // a tilted lens lies in the frame
+    if f.kind == "lens_blur" && p.i("focus") > 0 {
+        return None;
+    }
+    // the light of what lies below is that of the frame
+    if f.kind == "chroma_key" && p.pct("light_wrap") > 0.0 {
+        return None;
+    }
+    // three times what its lengths are called after: a Gaussian of it is nothing any more there
+    let lengths: f32 = s.defs.iter().filter(|d| d.unit == "px@1080").map(|d| p.v(d.id).iter().map(|x| x.abs()).fold(0.0, f32::max)).sum();
+    Some(16.0 + 3.0 * lengths + if f.kind == "clarity" { 300.0 } else { 0.0 })
+}
+/// Frames on each side an effect looks at.
+pub(crate) fn reach(f: &Effect, t: Time) -> i32 {
+    let Some(s) = schemas::video_fx(&f.kind).filter(|s| f.enabled && s.flags & schemas::fx_flags::TEMPORAL != 0) else { return 0 };
+    let p = P::new(s, &f.params, t);
+    match f.kind.as_str() {
+        _ if p.f("mix") <= 0.0 => 0,
+        "noise_reduction" if p.f("t_luma") > 0.0 || p.f("t_chroma") > 0.0 => p.i("frames"),
+        "flicker_removal" if p.f("strength") > 0.0 => p.i("frames"),
+        _ => 0,
+    }
+}
+/// The one frame an effect compares with, as an offset in frames of the timeline: where it is locked to a reference.
+fn reference(f: &Effect, t: Time, rate: FrameRate) -> Option<i32> {
+    let s = schemas::video_fx(&f.kind).filter(|_| f.enabled && f.kind == "flicker_removal")?;
+    let p = P::new(s, &f.params, t);
+    (p.on("lock") && p.f("strength") > 0.0 && p.f("mix") > 0.0)
+        .then(|| (rate.to_frame_round(Time::from_secs(p.f("reference") as f64)) - rate.to_frame_round(t)).clamp(-1_000_000, 1_000_000) as i32)
+}
+/// Timeline frame offsets at which temporal effects need the layer again.
+pub(crate) fn temporal_offsets(fx: &[Effect], t: Time, rate: FrameRate) -> Vec<i32> {
+    let n = fx.iter().filter(|f| reference(f, t, rate).is_none()).map(|f| reach(f, t)).max().unwrap_or(0);
+    let mut v: Vec<i32> = (1..=n).flat_map(|k| [-k, k]).collect();
+    for k in fx.iter().filter_map(|f| reference(f, t, rate)) {
+        if k != 0 && !v.contains(&k) {
+            v.push(k)
+        }
+    }
+    v
+}
+/// Does any effect of the stack mix in what the layer is composited over?
+pub(crate) fn needs_below(l: &Layer) -> bool {
+    l.clip.fx.iter().any(|f| {
+        f.enabled && f.kind == "chroma_key" && schemas::video_fx(&f.kind).is_some_and(|s| f.params.float(s, "light_wrap", l.local_t) > 0.0)
+    })
+}
+/// The picture an effect (or a node, None) of `l` sees is one of the timeline, not of a camera: what adjustment and compound clips show, and everything
+/// behind an effect that paints.
+pub(crate) fn finished(l: &Layer, f: Option<Id>) -> bool {
+    let place = |f: Id| l.clip.fx.iter().position(|x| x.id == f);
+    let painted = |f: Id| l.clip.fx.iter().position(|x| x.enabled && paints(&x.kind)).zip(place(f)).is_some_and(|(first, mine)| mine > first);
+    matches!(l.content, Content::Adjustment | Content::Nested(_)) || f.is_some_and(painted)
+}
+/// Brightest light the pictures an effect sees hold, in units of diffuse white. Pictures made for a display (footage or the finished picture) hold
+/// nothing above white; camera footage what its sensor clips at, wherever the media's exposure moves it.
+pub(crate) fn headroom(plan: &Plan, l: &Layer, space: ColorSpace, finished: bool) -> f32 {
+    // a finished picture in HLG holds what its code can say, whatever it was made from
+    if finished && space.tf == Transfer::Hlg {
+        return Transfer::Hlg.sensor_clip().unwrap_or(1.0) as f32;
+    }
+    let t = l.src_space.tf;
+    // a picture for an HDR display holds what that display shows
+    if pn_color::is_hdr(space) && !space.scene_referred() {
+        return (plan.peak / pn_color::HDR_WHITE_NITS as f32).clamp(1.0, 8.0);
+    }
+    if !space.scene_referred() || (!t.scene_referred() && t != Transfer::Pq) {
+        return 1.0;
+    }
+    let clip = match t {
+        // 1000 nits over a reference white of 203
+        Transfer::Pq => 4.9,
+        _ => t.sensor_clip().unwrap_or(12.0),
+    };
+    let gain = l.media.as_ref().map_or(1.0, |m| (m.exposure as f64).exp2());
+    (clip * gain).clamp(1.0, 32.0) as f32
+}
+/// Where the picture of a clip lies in the frame, for outlines that lie on it: its width for as many lines as the frame has, and the way from such pixels
+/// of its own to those of the frame. None: it fills the frame as it is.
+fn outlined(env: &Env, l: &Layer) -> Option<(f64, Mat3)> {
+    if matches!(l.content, Content::Adjustment) {
+        return None;
+    }
+    let (w, h) = (env.plan.opts.w, env.plan.opts.h);
+    let (sw, sh) = fill::source_size(env.plan, l);
+    let g = geometry(&l.clip, l.local_t, sw, sh, &env.plan.seq, w, h);
+    // what the stabilisation takes out of the picture it takes out of where its outlines are
+    let steady = match l.content {
+        Content::Frame { need, .. } if l.clip.stabilization.is_some() => {
+            let f = env.plan.needs.get(need).and_then(|n| env.frames.frame(n));
+            f.map(|f| crate::steady::to_source(&l.clip, l.media.as_deref(), l.local_t, f.index)).filter(|m| *m != Mat3::ID)
+        }
+        _ => None,
+    };
+    let wide = h as f64 * sw / sh.max(1e-9);
+    let own = Mat3::diag(wide, h as f64, 1.0);
+    let inv = own.mul(&steady.unwrap_or(Mat3::ID)).mul(&g.inv);
+    let lies = inv.inverse();
+    let same = [[0.0, 0.0], [w as f64, 0.0], [0.0, h as f64], [w as f64, h as f64]].iter().all(|p| {
+        let q = lies.apply([p[0], p[1], 1.0]);
+        (q[0] / q[2] - p[0]).hypot(q[1] / q[2] - p[1]) < 1e-3
+    });
+    (!same && (0..9).all(|i| lies.0[i].is_finite())).then_some((wide, lies))
+}
+/// Run one video effect on a premultiplied picture encoded in `space`. `near`: what a node's effect compares with; a clip's effect finds that itself.
+/// `frame`: as of `transition`.
+pub(crate) fn apply(
+    r: &Renderer,
+    cmd: &mut Cmd,
+    env: &Env,
+    l: &Layer,
+    f: &Effect,
+    input: &Tex,
+    space: ColorSpace,
+    near: Option<Vec<(i32, Tex)>>,
+    frame: Option<(Tex, bool)>,
+    info: &mut RenderInfo,
+) -> Result<Tex> {
+    let out = unlimited(r, cmd, env, l, f, input, space, near, frame.filter(|_| f.masks.is_empty()), info)?;
+    if f.masks.is_empty() || out.ptr_eq(input) {
+        return Ok(out);
+    }
+    let mut c = Ctx::new(cmd, env, l.local_t, space);
+    let lies = outlined(env, l);
+    match crate::comp::effect_mask(&mut c, f, lies)? {
+        Some(m) => c.pass(&UTIL, "ut_mask").ins(&[input, &out, &m]).like(input),
+        None => Ok(out),
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn unlimited(
+    r: &Renderer,
+    cmd: &mut Cmd,
+    env: &Env,
+    l: &Layer,
+    f: &Effect,
+    input: &Tex,
+    space: ColorSpace,
+    near: Option<Vec<(i32, Tex)>>,
+    frame: Option<(Tex, bool)>,
+    info: &mut RenderInfo,
+) -> Result<Tex> {
+    if f.kind == "comp" {
+        return crate::comp::apply(r, cmd, env, l, f, input, info);
+    }
+    let s = schemas::video_fx(&f.kind).context("unknown effect")?;
+    let p = P::new(s, &f.params, l.local_t);
+    let mix = p.pct("mix");
+    if mix <= 0.0 {
+        return Ok(input.clone());
+    }
+    let node = near.is_some();
+    // neighbouring frames are rendered before this effect records its own passes
+    let near = match f.kind.as_str() {
+        _ if near.is_some() => near.unwrap_or_default(),
+        "noise_reduction" => echoes(r, cmd, env, l, f, reach(f, l.local_t), info)?,
+        "flicker_removal" => {
+            let small = Plan::resized(env.plan, 320);
+            let mut v = vec![];
+            if let Some(t) = r.layer_before(cmd, &Env { plan: &small, ..*env }, l, f.id, info)? {
+                v.push((0, t));
+                let e = &Env { plan: &small, ..*env };
+                match reference(f, l.local_t, env.plan.seq.rate) {
+                    // the frame itself is the reference: there is nothing to do
+                    Some(0) => {}
+                    Some(k) => {
+                        for (o, x) in l.echoes.iter().filter(|x| x.0 == k) {
+                            v.extend(r.layer_before(cmd, e, x, f.id, info)?.map(|t| (*o, t)))
+                        }
+                    }
+                    None => v.extend(echoes(r, cmd, e, l, f, reach(f, l.local_t), info)?),
+                }
+            }
+            v
+        }
+        _ => vec![],
+    };
+    let mut c = Ctx::new(cmd, env, l.local_t, space);
+    c.headroom = headroom(env.plan, l, space, finished(l, Some(f.id)));
+    c.found = crate::automatic::found(f);
+    // a recipe for the code values of a display picture works on one of a display, whatever HDR output it is for
+    let tone = paint::recipe(&f.kind).filter(|_| pn_color::is_hdr(space) && paint::hdr_out(env.plan));
+    let shown = match tone {
+        Some(tone) => Some(paint::onto_display(&mut c, input, tone)?),
+        None => None,
+    };
+    c.frame = frame.filter(|_| mix >= 1.0 && tone.is_none());
+    let (c, t) = (&mut c, shown.as_ref().unwrap_or(input));
+    let out = match f.kind.as_str() {
+        "gaussian_blur" => blurs::gaussian(c, &p, t)?,
+        "box_blur" => blurs::boxed(c, &p, t)?,
+        "directional_blur" => blurs::directional(c, &p, t)?,
+        "radial_blur" => blurs::radial(c, &p, t)?,
+        "zoom_blur" => blurs::zoom(c, &p, t)?,
+        "lens_blur" => blurs::lens_blur(c, &p, t)?,
+        "tilt_shift" => blurs::tilt_shift(c, &p, t)?,
+        "soft_focus" => blurs::soft_focus(c, &p, t)?,
+        "sharpen" => blurs::sharpen(c, &p, t)?,
+        "unsharp_mask" => blurs::unsharp_mask(c, &p, t)?,
+        "glow" => light::glow(c, &p, t)?,
+        "halation" => light::halation(c, &p, t)?,
+        "light_rays" => light::light_rays(c, &p, t)?,
+        "sky_gradient" => light::sky_gradient(c, &p, t)?,
+        "film_grain" => film::film_grain(c, &p, t)?,
+        "vignette" => film::vignette(c, &p, t)?,
+        "film_look" => film::film_look(c, &p, t)?,
+        "old_film" => film::old_film(c, &p, t)?,
+        "chromatic_aberration" => distort::chromatic_aberration(c, &p, t)?,
+        "lens_distortion" => distort::lens_distortion(c, &p, t)?,
+        "corner_pin" => distort::corner_pin(c, &p, t)?,
+        "camera_shake" => distort::camera_shake(c, &p, t)?,
+        "warp" => distort::warp(c, &p, t)?,
+        "mirror" => distort::mirror(c, &p, t)?,
+        "kaleidoscope" => distort::kaleidoscope(c, &p, t)?,
+        "mosaic" => stylize::mosaic(c, &p, t)?,
+        "edge_detect" => stylize::edge_detect(c, &p, t)?,
+        "posterize" => stylize::posterize(c, &p, t)?,
+        "invert" => stylize::invert(c, &p, t)?,
+        "tint" => stylize::tint(c, &p, t)?,
+        "glitch" => stylize::glitch(c, &p, t)?,
+        "scanlines" => stylize::scanlines(c, &p, t)?,
+        "chroma_key" => {
+            let below = match env.below {
+                Some(b) if c.space != env.plan.out && p.pct("light_wrap") > 0.0 => Some(color::unrendered(c, l, b)?),
+                b => b.cloned(),
+            };
+            matte::chroma_key(c, &p, t, below.as_ref(), info)?
+        }
+        "luma_key" => matte::luma_key(c, &p, t)?,
+        "shape_mask" => matte::shape_mask(c, &p, t)?,
+        "drop_shadow" => matte::drop_shadow(c, &p, t)?,
+        "border" => matte::border(c, &p, t)?,
+        "background_fill" => fill::background(c, l, &p, t)?,
+        "deband" => restore::deband(c, &p, t)?,
+        "dehaze" => restore::dehaze(c, &p, t)?,
+        "noise_reduction" => restore::noise_reduction(c, &p, t, &near)?,
+        "flicker_removal" => {
+            if node && p.on("lock") {
+                info.warn("fx", "flicker_removal: a reference frame is for an effect of the clip; a node compares with the frames around it".into())
+            }
+            restore::flicker_removal(c, &p, t, &near, p.on("lock") && !node)?
+        }
+        "beauty" => restore::beauty(c, &p, t)?,
+        "color_space_transform" => color::transform(c, &p, t, info)?,
+        "lut" => color::lut(c, &p, t)?,
+        "gamut_compress" => color::gamut_compress(c, &p, t)?,
+        "split_tone" => tones::split_tone(c, &p, t)?,
+        "monochrome" => tones::monochrome(c, &p, t)?,
+        "color_compress" => tones::color_compress(c, &p, t)?,
+        "threshold" => tones::threshold(c, &p, t)?,
+        "clarity" => bands::clarity(c, &p, t)?,
+        "diffusion" => bands::diffusion(c, &p, t)?,
+        "vhs" => tape::vhs(c, &p, t)?,
+        "jpeg_damage" => tape::jpeg_damage(c, &p, t)?,
+        "lens_flare" => flare::lens_flare(c, &p, t)?,
+        "inner_shadow" => relief::inner_shadow(c, &p, t)?,
+        "bevel" => relief::bevel(c, &p, t)?,
+        "matte_tools" => relief::matte_tools(c, &p, t)?,
+        "chromatic_correction" => fringe::chromatic_correction(c, &p, t)?,
+        _ => bail!("not implemented"),
+    };
+    let out = match (tone, &shown) {
+        (Some(tone), Some(s)) if !out.ptr_eq(s) => paint::back(c, space, &out, input, tone)?,
+        (Some(_), _) => input.clone(),
+        _ => out,
+    };
+    if mix >= 1.0 || out.ptr_eq(input) {
+        return Ok(out);
+    }
+    c.pass(&UTIL, "ut_mix").ins(&[input, &out]).u(&[[mix, 0.0, 0.0, 0.0]]).like(input)
+}
+/// The layer at neighbouring timeline frames as effect `f` would see it.
+fn echoes(r: &Renderer, cmd: &mut Cmd, env: &Env, l: &Layer, f: &Effect, reach: i32, info: &mut RenderInfo) -> Result<Vec<(i32, Tex)>> {
+    let mut out = vec![];
+    for (k, e) in l.echoes.iter().filter(|(k, _)| k.abs() <= reach) {
+        if let Some(t) = r.layer_before(cmd, env, e, f.id, info)? {
+            out.push((*k, t))
+        }
+    }
+    Ok(out)
+}
+/// Straight picture -> premultiplied by the source alpha (alpha 1 when there is none).
+pub(crate) fn premultiply(c: &mut Ctx, t: &Tex, weights: Option<&Tex>) -> Result<Tex> {
+    c.pass(&UTIL, "ut_premul").ins(&[t, weights.unwrap_or(t)]).u(&[[weights.is_some() as u8 as f32, 0.0, 0.0, 0.0]]).like(t)
+}
+/// Back to straight; the new alpha channel is coverage relative to the source.
+pub(crate) fn unpremultiply(c: &mut Ctx, t: &Tex, weights: Option<&Tex>) -> Result<Tex> {
+    c.pass(&UTIL, "ut_unpremul").ins(&[t, weights.unwrap_or(t)]).u(&[[weights.is_some() as u8 as f32, 0.0, 0.0, 0.0]]).like(t)
+}
+pub(crate) fn with_opacity(c: &mut Ctx, t: &Tex, o: f32) -> Result<Tex> {
+    if o >= 1.0 {
+        return Ok(t.clone());
+    }
+    c.pass(&UTIL, "ut_scale").ins(&[t]).u(&[[o, 0.0, 0.0, 0.0]]).like(t)
+}
+/// Frame-sized picture of one premultiplied colour.
+pub(crate) fn solid(c: &mut Ctx, v: [f32; 4]) -> Result<Tex> {
+    let (w, h) = c.size();
+    c.pass(&UTIL, "ut_solid").u(&[v]).at(w, h, fmt::RGBA16F)
+}

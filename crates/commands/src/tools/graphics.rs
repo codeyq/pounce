@@ -1,0 +1,546 @@
+//! Shapes, callouts and counters (title-shapes, title-callouts) as compositions whose settings are published; templates of titles and
+//! compositions as files (title-templates); outlines that limit effects (fx-masking).
+use super::*;
+use pn_model::TextRun;
+use pn_model::comp::Comp;
+use pn_model::comp_kinds;
+use pn_model::edit as ed;
+use pn_model::vector::{self, VShape};
+use pn_model::{Interp, Keyframe, ParamSchema};
+use std::sync::Arc;
+
+pub(super) fn tools() -> Vec<ToolDef> {
+    vec![
+        D { name: "generator", title: "Shapes and callouts", zh: "图形与标注", core: false, ro: false, destr: false, idem: false, ops: &["list", "add"],
+            desc: "Drawn graphics as clips: op=list what there is, with parameters ; add(type, at?, dur?, track?, values?) shape (rectangle, ellipse, polygon, star, line, arrow) or callout.arrow / callout.circle / callout.box (drawn on), callout.counter (a number that runs from one value to another), callout.progress (a bar with its percentage), values.anim of callouts: draw (default), fade, pop, none ; callout.magnifier(clip) enlarges a part of the picture of a clip, as an effect of it. Set values later with param_set target generator:<clip> (fx:<id> for the magnifier); every graphic is a composition, so comp and keyframe work on it too. Other generators: edit place.",
+            schema: || obj(json!({"type": en(&TYPES, "What to add."), "at": time_s(), "dur": dur_s("Length (default 5 s)."), "track": st("Video track."), "clip": st("callout.magnifier: the clip."), "values": free("Parameters by id."), "timeline": tl_s()})), run: generator }.into(),
+    ]
+}
+const TYPES: [&str; 7] = ["shape", "callout.arrow", "callout.circle", "callout.box", "callout.counter", "callout.progress", "callout.magnifier"];
+
+// ------------------------------------------------------------------ building
+struct Build<'a> {
+    p: &'a mut Project,
+    id: Id,
+    x: f32,
+}
+impl Build<'_> {
+    fn node(&mut self, kind: &str, label: &str, values: Value) -> Result<Id> {
+        let k = comp_kinds::kind(kind).with_context(|| format!("no kind '{kind}'"))?;
+        let mut params = ParamSet::default();
+        for (id, v) in values.as_object().into_iter().flatten() {
+            params.set_json(k.schema, id, v, None)?
+        }
+        self.x += 160.0;
+        ed::add_comp_node(self.p, self.id, &ed::NewNode { kind: kind.into(), label: label.into(), pos: Some([self.x, 0.0]), params, ..Default::default() })
+    }
+    fn wire(&mut self, from: Id, to: Id, port: &str) -> Result<()> {
+        let i = match to {
+            0 => 0,
+            _ => self.p.comp(self.id).and_then(|c| c.find(to)).and_then(|n| n.info()).and_then(|k| k.port_named(port)).with_context(|| format!("no port {port}"))?,
+        };
+        ed::connect_comp_nodes(self.p, self.id, from, to, i)
+    }
+    fn change(&mut self, node: Id, f: impl FnOnce(&mut ParamSet, &'static ParamSchema) -> Result<()>) -> Result<()> {
+        ed::mutate_comp(self.p, self.id, |_, c| {
+            let n = c.find_mut(node).context("node")?;
+            let s = n.schema().context("kind")?;
+            f(&mut n.params, s)
+        })
+    }
+    /// Values at times in seconds, eased.
+    fn keys(&mut self, node: Id, param: &str, keys: &[(f64, f32)]) -> Result<()> {
+        let k: Vec<Keyframe> = keys.iter().map(|(t, v)| Keyframe { interp: Interp::Bezier, ease: [0.3, 0.0, 0.1, 1.0], ..Keyframe::new(Time::from_secs(*t), *v) }).collect();
+        self.change(node, |p, s| p.set_keys(s, param, k))
+    }
+    /// The same for both directions at once.
+    fn pairs(&mut self, node: Id, param: &str, keys: &[(f64, f32)]) -> Result<()> {
+        let k: Vec<Keyframe> = keys.iter().map(|(t, v)| Keyframe { interp: Interp::Bezier, ease: [0.3, 0.0, 0.1, 1.0], ..Keyframe::vec(Time::from_secs(*t), [*v, *v, 0.0, 0.0]) }).collect();
+        self.change(node, |p, s| p.set_keys(s, param, k))
+    }
+    fn link(&mut self, node: Id, param: &str, text: String) -> Result<()> {
+        self.change(node, |p, s| p.set_link(s, param, &text))
+    }
+    fn publish(&mut self, node: Id, params: &[(&str, &str)]) -> Result<()> {
+        for (p, name) in params {
+            ed::publish(self.p, self.id, node, p, name)?;
+        }
+        Ok(())
+    }
+}
+const DRAW: f64 = 0.6;
+const LENGTH: f64 = 5.0;
+/// How callouts come and go; `draw` is what they do when nothing is said (a number counts in any case).
+const ANIMS: [&str; 4] = ["draw", "fade", "pop", "none"];
+/// A new composition of one of `TYPES`.
+fn built(p: &mut Project, kind: &str, anim: &str) -> Result<Id> {
+    let name = match kind {
+        "shape" => "Shape",
+        "callout.arrow" => "Arrow",
+        "callout.circle" => "Circle",
+        "callout.box" => "Box",
+        "callout.counter" => "Counter",
+        "callout.progress" => "Progress",
+        "callout.magnifier" => "Magnifier",
+        k => bail!("there is no graphic '{k}'. Available: {}", TYPES.join(", ")),
+    };
+    let id = ed::new_comp(p, name);
+    ed::mutate_comp(p, id, |_, c| {
+        c.nodes.clear();
+        c.output = 0;
+        if kind != "shape" && kind != "callout.magnifier" {
+            (c.duration, c.intro, c.outro) = (Time::from_secs(LENGTH), Time::from_secs(1.0), Time::from_secs(DRAW))
+        }
+        Ok(())
+    })?;
+    let b = &mut Build { p, id, x: -160.0 };
+    let end = [(LENGTH - DRAW, 100.0), (LENGTH - 0.05, 0.0)];
+    let fade = [(0.0, 0.0), (DRAW, 100.0), end[0], end[1]];
+    let accent = "#ffc400";
+    match kind {
+        "shape" => {
+            let s = b.node("shape", "Shape", json!({}))?;
+            b.wire(s, 0, "")?;
+            b.publish(s, &[("type", "Type"), ("center", "Center"), ("size", "Size"), ("rotation", "Rotation"), ("radius", "Corner Radius"), ("sides", "Sides"), ("inner", "Inner Radius"), ("fill", "Fill"), ("fill_color", "Fill Color"), ("stroke", "Stroke"), ("stroke_color", "Stroke Color"), ("stroke_width", "Stroke Width"), ("dash", "Dash"), ("gap", "Gap"), ("trim_start", "Trim Start"), ("trim_end", "Trim End"), ("softness", "Softness"), ("opacity", "Opacity")])?
+        }
+        "callout.arrow" | "callout.circle" | "callout.box" => {
+            let v = match kind {
+                "callout.arrow" => json!({"type": "arrow", "size": [420, 0], "rotation": 35, "fill": false, "stroke": true, "stroke_width": 14, "stroke_color": accent, "cap": "round", "join": "round", "head": 60}),
+                "callout.circle" => json!({"type": "ellipse", "size": [360, 360], "fill": false, "stroke": true, "stroke_width": 10, "stroke_color": accent, "cap": "round", "rotation": -90}),
+                _ => json!({"type": "rectangle", "size": [520, 300], "radius": 12, "fill": true, "fill_color": accent, "fill_opacity": 18, "stroke": true, "stroke_width": 8, "stroke_color": accent, "cap": "round", "join": "round"}),
+            };
+            let s = b.node("shape", name, v)?;
+            b.wire(s, 0, "")?;
+            match anim {
+                // drawn on, faded off
+                "draw" => {
+                    b.keys(s, "trim_end", &[(0.0, 0.0), (DRAW, 100.0)])?;
+                    b.keys(s, "opacity", &end)?
+                }
+                "fade" => b.keys(s, "opacity", &fade)?,
+                "pop" => {
+                    b.keys(s, "scale", &[(0.0, 0.0), (DRAW * 0.6, 1.12), (DRAW, 1.0)])?;
+                    b.keys(s, "opacity", &end)?
+                }
+                _ => {}
+            }
+            let mut list = vec![("center", "Center"), ("size", "Size"), ("rotation", "Rotation"), ("stroke_color", "Color"), ("stroke_width", "Width")];
+            match kind {
+                "callout.arrow" => list.extend([("head", "Arrow Head"), ("heads", "Heads")]),
+                "callout.box" => list.extend([("radius", "Corner Radius"), ("fill_color", "Fill Color"), ("fill_opacity", "Fill Opacity")]),
+                _ => {}
+            }
+            b.publish(s, &list)?
+        }
+        "callout.counter" | "callout.progress" => {
+            let c = b.node("control", "Control", json!({"from": 0, "to": 100, "suffix": if kind == "callout.progress" { " %" } else { "" }}))?;
+            // how far the number is: 0 to 1
+            b.keys(c, "a", &[(0.0, 0.0), (1.0, 1.0)])?;
+            b.link(c, "value", "@this.from + (@this.to - @this.from) * @this.a".into())?;
+            let t = b.node("text", "Number", json!({"size": if kind == "callout.progress" { 48 } else { 140 }, "position": [0.5, if kind == "callout.progress" { 0.43 } else { 0.5 }]}))?;
+            b.link(t, "text", format!("@comp/{c}.prefix & text(@comp/{c}.value, @comp/{c}.decimals, @comp/{c}.group) & @comp/{c}.suffix"))?;
+            let mut shown = t;
+            if kind == "callout.progress" {
+                let bar = json!({"type": "line", "size": [900, 0], "fill": false, "stroke": true, "stroke_width": 26, "cap": "round", "center": [0.5, 0.5]});
+                let back = b.node("shape", "Track", with(bar.clone(), json!({"stroke_color": "#ffffff", "stroke_opacity": 25})))?;
+                let front = b.node("shape", "Bar", with(bar, json!({"stroke_color": accent})))?;
+                b.link(front, "trim_end", format!("clamp(@comp/{c}.value, 0, 100)"))?;
+                for k in ["center", "size", "rotation", "stroke_width"] {
+                    b.link(back, k, format!("@comp/{front}.{k}"))?
+                }
+                let m = b.node("merge", "", json!({}))?;
+                b.wire(back, m, "bg")?;
+                b.wire(front, m, "fg")?;
+                let n = b.node("merge", "", json!({}))?;
+                b.wire(m, n, "bg")?;
+                b.wire(t, n, "fg")?;
+                shown = n;
+                b.publish(front, &[("center", "Center"), ("size", "Length"), ("stroke_width", "Width"), ("stroke_color", "Color")])?
+            }
+            if anim == "pop" {
+                let big = b.node("transform", "Pop", json!({}))?;
+                b.wire(shown, big, "image")?;
+                b.pairs(big, "scale", &[(0.0, 0.0), (DRAW * 0.6, 1.12), (DRAW, 1.0)])?;
+                shown = big
+            }
+            let g = b.node("dissolve", "Fade", json!({"amount": 0}))?;
+            b.wire(shown, g, "a")?;
+            match anim {
+                "draw" | "pop" => b.keys(g, "amount", &end.map(|k| (k.0, 100.0 - k.1)))?,
+                "fade" => b.keys(g, "amount", &fade.map(|k| (k.0, 100.0 - k.1)))?,
+                _ => {}
+            }
+            b.wire(g, 0, "")?;
+            b.publish(c, &[("from", "From"), ("to", "To"), ("decimals", "Decimals"), ("group", "Group thousands"), ("prefix", "Before"), ("suffix", "After"), ("a", "Progress")])?;
+            b.publish(t, &[("font", "Font"), ("size", "Text Size"), ("color", "Text Color"), ("position", "Text Position")])?
+        }
+        _ => {
+            let i = b.node("input", "Picture", json!({}))?;
+            let big = b.node("transform", "Enlarged", json!({"scale": [2, 2]}))?;
+            let lens = b.node("mask.ellipse", "Lens", json!({"center": [0.7, 0.35], "size": [0.28, 0.28]}))?;
+            let m = b.node("merge", "", json!({}))?;
+            let ring = b.node("shape", "Ring", json!({"type": "ellipse", "fill": false, "stroke": true, "stroke_width": 8, "stroke_color": "#ffffff"}))?;
+            let n = b.node("merge", "", json!({}))?;
+            b.wire(i, big, "image")?;
+            b.wire(i, m, "bg")?;
+            b.wire(big, m, "fg")?;
+            b.wire(lens, m, "mask")?;
+            b.wire(m, n, "bg")?;
+            b.wire(ring, n, "fg")?;
+            b.wire(n, 0, "")?;
+            let c = b.node("control", "Control", json!({"point": [0.5, 0.5]}))?;
+            // what is under the point lies in the middle of the lens
+            b.link(big, "pivot", format!("@comp/{c}.point"))?;
+            // (a node's centre is where the middle of its picture goes when that is the pivot)
+            b.link(big, "center", format!("@comp/{lens}.center - @comp/{c}.point + vec(0.5, 0.5)"))?;
+            b.link(ring, "center", format!("@comp/{lens}.center"))?;
+            // the lens is in shares of the frame, the ring in pixels at 1080 lines
+            b.link(ring, "size", format!("vec(@comp/{lens}.size.x * 2160 * width / height, @comp/{lens}.size.y * 2160)"))?;
+            match anim {
+                "pop" => b.pairs(lens, "size", &[(0.0, 0.0), (DRAW * 0.6, 0.3), (DRAW, 0.28)])?,
+                "fade" => {
+                    b.keys(lens, "opacity", &[(0.0, 0.0), (DRAW, 100.0)])?;
+                    b.keys(ring, "opacity", &[(0.0, 0.0), (DRAW, 100.0)])?
+                }
+                _ => {}
+            }
+            b.publish(c, &[("point", "Looks at")])?;
+            b.publish(lens, &[("center", "Center"), ("size", "Size")])?;
+            b.publish(big, &[("scale", "Enlargement")])?;
+            b.publish(ring, &[("stroke_color", "Ring Color"), ("stroke_width", "Ring Width")])?
+        }
+    }
+    Ok(id)
+}
+fn list() -> Result<Value> {
+    let mut out = vec![];
+    for t in TYPES {
+        let mut p = Project::default();
+        let id = built(&mut p, t, "draw")?;
+        let c = p.comp(id).context("comp")?;
+        out.push(json!({"type": t, "name": c.name, "params": c.published_schema().defs.iter().map(|d| super::params::describe(c.published_schema(), d)).collect::<Vec<_>>()}))
+    }
+    Ok(json!({"types": out, "anim": ANIMS}))
+}
+/// Values by id on the published parameters of a composition.
+fn give(set: &mut ParamSet, c: &Comp, v: &serde_json::Map<String, Value>, seq: &Sequence) -> Result<()> {
+    let s = c.published_schema();
+    for (k, v) in v {
+        ensure!(s.def(k).is_some(), "'{}' has no parameter '{k}'. It has {}", c.name, s.defs.iter().map(|d| d.id).collect::<Vec<_>>().join(", "));
+        value::set(set, s, k, v, None, Some(seq))?
+    }
+    Ok(())
+}
+/// A clip of a composition on the first free track above.
+fn put(app: &App, a: &Args, p: &mut Project, seq: &Sequence, comp: Id, vals: &serde_json::Map<String, Value>) -> Result<Value> {
+    let dur = a.dur("dur", seq.rate)?;
+    let c = p.comp(comp).context("comp")?.clone();
+    let dur = dur.unwrap_or(if c.duration.0 > 0 { c.duration } else { Time::from_secs(LENGTH) });
+    ensure!(dur.0 > 0, "dur must be longer than nothing, not {:.3} s", dur.secs());
+    let track = a.track("track", seq)?;
+    let at = a.time("at", app, seq)?.unwrap_or(app.playhead(seq));
+    let spec = ed::SourceSpec { kind: ClipKind::Comp, comp, src_in: Some(Time::ZERO), src_out: Some(dur), name: Some(c.name.clone()), ..Default::default() };
+    let mode = if track.is_some() { ed::PlaceMode::Overwrite } else { ed::PlaceMode::PlaceOnTop };
+    let r = ed::place(p, seq.id, &spec, mode, at, track, None, None)?;
+    let id = *r.video.first().context("nothing was placed")?;
+    let mut set = p.clip_mut(seq.id, id)?.gen_params.clone();
+    give(&mut set, &c, vals, seq)?;
+    p.clip_mut(seq.id, id)?.gen_params = set;
+    Ok(json!({"clip": cid(id), "comp": format!("comp:{comp}"), "params": format!("generator:{id}"), "start": time_json(seq, r.start), "end": time_json(seq, r.end)}))
+}
+fn values(a: &Args) -> serde_json::Map<String, Value> {
+    a.get("values").and_then(Value::as_object).cloned().unwrap_or_default()
+}
+fn generator(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+    if a.op() == "list" {
+        return Ok(list()?.into());
+    }
+    let seq = app.seq(a)?;
+    let kind = a.need("type")?;
+    let mut vals = values(a);
+    let anim = match vals.remove("anim") {
+        None => "draw".to_string(),
+        Some(v) => {
+            let x = v.as_str().unwrap_or("").to_string();
+            ensure!(kind.starts_with("callout."), "values.anim: a shape has none; its parameters take keyframes");
+            ensure!(ANIMS.contains(&x.as_str()), "values.anim: {v} is none of {}", ANIMS.join(", "));
+            x
+        }
+    };
+    let clip = if kind == "callout.magnifier" { Some(a.clip("clip", app, &seq)?) } else { None };
+    super::comp::pictures(&seq, clip.as_slice())?;
+    let (r, info) = app.mutate(a, "Add graphic", |p| {
+        let id = built(p, kind, &anim)?;
+        let Some(clip) = clip else { return put(app, a, p, &seq, id, &vals) };
+        let c = p.comp(id).context("comp")?.clone();
+        let e = p.new_id();
+        let mut fx = Effect { comp: id, ..Effect::new(e, "comp") };
+        give(&mut fx.params, &c, &vals, &seq)?;
+        p.clip_mut(seq.id, clip)?.fx.push(fx);
+        Ok(json!({"clip": cid(clip), "fx": format!("fx:{e}"), "comp": format!("comp:{id}")}))
+    })?;
+    Ok(with(info, r).into())
+}
+
+// ------------------------------------------------------------------ templates
+fn shelf() -> std::path::PathBuf {
+    support_dir().join("Templates")
+}
+fn file(a: &Args) -> Result<std::path::PathBuf> {
+    if a.get("path").is_some() {
+        return crate::files::target(a, crate::files::TEMPLATE);
+    }
+    let name = a.need("name")?;
+    ensure!(!name.is_empty() && !name.contains(['/', ':']) && !name.starts_with('.') && name.len() < 120, "'{name}' cannot be the name of a file");
+    Ok(shelf().join(format!("{name}.pouncetemplate")))
+}
+/// `title op=template_save`: a title or a graphic as a file that other projects can use.
+pub(super) fn template_save(app: &App, a: &Args) -> Result<Out> {
+    let seq = app.seq(a)?;
+    let id = a.clip(if a.get("clips").is_some() { "clips" } else { "clip" }, app, &seq)?;
+    let c = seq.clip(id).cloned().with_context(|| format!("no clip:{id}"))?;
+    let p = app.project();
+    let path = file(a)?;
+    let name = a.str("name").map_or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), str::to_string);
+    let secs = |k: &str| -> Result<Option<Time>> { a.dur(k, seq.rate) };
+    let mut v = json!({"pounce": "template", "version": 1, "name": name, "duration": c.dur});
+    match c.kind {
+        ClipKind::Title => {
+            for k in ["intro", "outro"] {
+                ensure!(a.get(k).is_none(), "{k}: a title has no part that is not stretched, only a composition has")
+            }
+            v["title"] = json!({"params": c.gen_params, "runs": c.runs, "video": c.video});
+        }
+        ClipKind::Comp => {
+            let g = p.comp(c.comp).context("its composition is missing")?;
+            // what was set on this clip is what the template starts with
+            let mut g = g.with_published(&c.gen_params).unwrap_or_else(|| Comp::clone(g));
+            (g.id, g.bin, g.name) = (0, 0, name.clone());
+            g.duration = if g.duration.0 > 0 { g.duration } else { c.dur };
+            g.intro = secs("intro")?.unwrap_or(g.intro);
+            g.outro = secs("outro")?.unwrap_or(g.outro);
+            ensure!(g.intro + g.outro <= g.duration, "the beginning and the end are longer than the template");
+            // media is asked for where the template is used; where it was is kept beside
+            let mut media = serde_json::Map::new();
+            for n in g.all_nodes() {
+                if let Some(m) = p.media.get(&n.media) {
+                    media.insert(n.id.to_string(), json!({"name": m.name, "path": m.path, "drop_zone": n.drop_zone}));
+                }
+                ensure!(n.sequence == 0, "node {} shows a timeline: a template cannot bring one along", n.title())
+            }
+            emptied(&mut g);
+            v["graph"] = json!(g);
+            v["media"] = Value::Object(media);
+            v["video"] = json!(c.video)
+        }
+        _ => bail!("clip:{id} is no title and no composition: templates are made of these (make a composition of it with comp op=create)"),
+    }
+    let v = serde_json::to_string_pretty(&v)?;
+    if a.get("path").is_some() {
+        crate::files::put(app, a, &path, v.as_bytes())?
+    } else {
+        ensure!(a.bool("overwrite") == Some(true) || !path.exists(), "the library has a template '{name}'; overwrite=true replaces it");
+        std::fs::create_dir_all(shelf())?;
+        write_atomic(&path, v.as_bytes())?
+    }
+    Ok(json!({"name": name, "path": path}).into())
+}
+fn emptied(g: &mut Comp) {
+    for n in &mut g.nodes {
+        n.media = 0;
+        if let Some(i) = &mut n.inner {
+            emptied(Arc::make_mut(i))
+        }
+    }
+}
+fn read(path: &std::path::Path) -> Result<Value> {
+    let t = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    ensure!(t.len() < 64 << 20, "{} is too large for a template", path.display());
+    let v: Value = serde_json::from_str(&t).with_context(|| format!("{} is not a template", path.display()))?;
+    ensure!(v["pounce"] == "template", "{} is not a template of Pounce", path.display());
+    ensure!(v["version"].as_u64().is_some_and(|v| v <= 1), "{} was made by a later version", path.display());
+    Ok(v)
+}
+pub(super) fn template_list() -> Result<Out> {
+    let mut v = vec![];
+    if let Ok(d) = std::fs::read_dir(shelf()) {
+        let mut files: Vec<_> = d.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "pouncetemplate")).collect();
+        files.sort();
+        for f in files {
+            match read(&f) {
+                Ok(t) => {
+                    let zones: Vec<Value> = t["media"].as_object().into_iter().flatten().map(|(k, m)| json!({"node": k, "name": m["name"], "drop_zone": m["drop_zone"]})).collect();
+                    v.push(json!({"name": t["name"], "path": f, "kind": if t["title"].is_object() { "title" } else { "composition" }, "media": zones}))
+                }
+                Err(e) => v.push(json!({"path": f, "error": format!("{e:#}")})),
+            }
+        }
+    }
+    Ok(json!({"templates": v}).into())
+}
+/// `title op=template_apply`: a clip of a template; `media` fills its loaders.
+pub(super) fn template_apply(app: &App, a: &Args) -> Result<Out> {
+    let seq = app.seq(a)?;
+    let t = read(&file(a)?)?;
+    let vals = values(a);
+    let given = a.get("media").and_then(Value::as_object).cloned().unwrap_or_default();
+    let at = a.time("at", app, &seq)?.unwrap_or(app.playhead(&seq));
+    let dur = a.dur("dur", seq.rate)?.or_else(|| serde_json::from_value(t["duration"].clone()).ok()).unwrap_or(Time::SECOND * 5);
+    let track = a.track("track", &seq)?;
+    let (r, info) = app.mutate(a, "Template", |p| {
+        if t["title"].is_object() {
+            ensure!(given.is_empty(), "media: the template is a title, it has no loaders");
+            let spec = ed::SourceSpec { kind: ClipKind::Title, generator: "basic".into(), src_in: Some(Time::ZERO), src_out: Some(dur), ..Default::default() };
+            let mode = if track.is_some() { ed::PlaceMode::Overwrite } else { ed::PlaceMode::PlaceOnTop };
+            let r = ed::place(p, seq.id, &spec, mode, at, track, None, None)?;
+            let id = *r.video.first().context("nothing was placed")?;
+            let c = p.clip_mut(seq.id, id)?;
+            c.gen_params = serde_json::from_value(t["title"]["params"].clone()).context("the template has no readable title")?;
+            c.runs = serde_json::from_value::<Vec<TextRun>>(t["title"]["runs"].clone()).unwrap_or_default();
+            c.runs.retain(|r| r.problem().is_none());
+            c.runs.truncate(pn_model::rich::MOST_RUNS);
+            c.video = serde_json::from_value(t["title"]["video"].clone()).unwrap_or_default();
+            c.name = c.gen_params.text("text").lines().next().unwrap_or("").chars().take(40).collect();
+            for (k, v) in &vals {
+                match v.as_str().filter(|_| k == "text") {
+                    Some(text) => super::titles::set_text(c, text),
+                    None => value::set(&mut c.gen_params, schemas::title(), k, v, None, Some(&seq))?,
+                }
+            }
+            return Ok(json!({"clip": cid(id), "start": time_json(&seq, r.start), "end": time_json(&seq, r.end)}));
+        }
+        let g: Comp = serde_json::from_value(t["graph"].clone()).context("the template has no readable composition")?;
+        // the same files when they are in this project, what is given otherwise
+        let mut fill: Vec<(Id, Id)> = vec![];
+        for (node, m) in t["media"].as_object().into_iter().flatten() {
+            let n: Id = node.parse().context("the template names a node that is not a number")?;
+            let name = g.find(n).map(|x| x.title().to_string()).unwrap_or_default();
+            let said = given.get(node).or_else(|| given.get(&name)).or_else(|| given.get(m["name"].as_str().unwrap_or("")));
+            let id = match said {
+                Some(v) => {
+                    let i = id_of(v).context("media: {node: media:7}")?;
+                    ensure!(p.media.contains_key(&i), "no media:{i}");
+                    i
+                }
+                None if m["drop_zone"] == true => 0,
+                None => p.media.values().find(|x| Some(&*x.path) == m["path"].as_str()).map_or(0, |x| x.id),
+            };
+            fill.push((n, id))
+        }
+        for (k, _) in &given {
+            ensure!(t["media"].as_object().is_some_and(|m| m.iter().any(|(n, v)| n == k || v["name"] == k.as_str() || n.parse().ok().and_then(|n| g.find(n)).is_some_and(|x| x.title() == k))), "the template has no loader '{k}'")
+        }
+        let mut g = g;
+        for (n, id) in &fill {
+            if let Some(x) = g.find_mut(*n) {
+                x.media = *id
+            }
+        }
+        let fresh = pn_model::comp::fresh_comp(p, &g);
+        let id = p.add_comp(fresh);
+        let out = put(app, a, p, &seq, id, &vals)?;
+        if let (Some(c), Ok(v)) = (out["clip"].as_str().and_then(|c| c[5..].parse().ok()), serde_json::from_value(t["video"].clone())) {
+            p.clip_mut(seq.id, c)?.video = v
+        }
+        Ok(out)
+    })?;
+    let mut out = with(info, r);
+    out["template"] = t["name"].clone();
+    Ok(out.into())
+}
+
+// ------------------------------------------------------------------ masks of effects
+/// The video effect an address names: (clip, effect).
+pub(super) fn fx_of(seq: &Sequence, address: &str) -> Result<(Id, Id)> {
+    let f: Id = address.strip_prefix("fx:").unwrap_or(address).parse().map_err(|_| anyhow!("'{address}' is not an effect; use fx:88"))?;
+    let c = seq.video.iter().flat_map(|t| &t.clips).find(|c| c.fx.iter().any(|x| x.id == f)).with_context(|| format!("no video effect fx:{f} on a clip of timeline '{}'", seq.name))?;
+    Ok((c.id, f))
+}
+/// `mask` op=add|set|delete|place|get: outlines in which an effect works.
+pub(super) fn fx_mask(app: &App, a: &Args) -> Result<Out> {
+    let seq = app.seq(a)?;
+    let target = a.need("target")?;
+    let of = fx_of(&seq, target);
+    // of a track, of the timeline or of a group: in the time of the timeline
+    let wide = target.strip_prefix("fx:").unwrap_or(target).parse::<Id>().ok().filter(|f| seq.picture_fx().chain(app.project().groups.iter().flat_map(|g| &g.fx)).any(|e| e.id == *f));
+    let (clip, f) = match (of, wide) {
+        (Ok((c, f)), _) => (Some(seq.clip(c).cloned().context("clip")?), f),
+        (_, Some(f)) => (None, f),
+        (Err(e), None) => return Err(e),
+    };
+    let at = match (a.time("at", app, &seq)?, &clip) {
+        (Some(t), Some(c)) if pn_model::actor() != "person" => crate::there::within(&seq, c, t)?,
+        (t, _) => t.unwrap_or(app.playhead(&seq)),
+    };
+    let at = clip.as_ref().map_or(at, |c| c.local_time(at));
+    if a.op() == "get" {
+        let p = app.project();
+        let e = super::objects::find_fx(&p, &seq, f).context("fx")?;
+        return Ok(json!({"fx": format!("fx:{f}"), "shapes": e.masks, "place": e.mask_params.to_view(schemas::window(), None)}).into());
+    }
+    let (r, info) = app.mutate(a, "Mask of effect", |p| {
+        let new = p.new_id();
+        let mut done = None;
+        super::params::with_fx(p, seq.id, f, |l, i| done = Some(change_mask(a, &seq, &mut l[i], new, at)))?;
+        done.context("the effect is gone")?
+    })?;
+    let mut out = with(info, r);
+    out["fx"] = json!(format!("fx:{f}"));
+    Ok(out.into())
+}
+/// One change of the outlines of an effect; `new`: the number of one that is added.
+fn change_mask(a: &Args, seq: &Sequence, e: &mut Effect, new: Id, at: Time) -> Result<Value> {
+    let f = e.id;
+    match a.op() {
+        "add" => {
+            let open = a.bool("open").unwrap_or(false);
+            ensure!(!open, "a mask has an inside: its outline is closed");
+            let pts = match a.str("shape").unwrap_or("path") {
+                "ellipse" => vector::ellipse([0.5, 0.5], [0.2, 0.2]),
+                "rectangle" => vector::rectangle([0.5, 0.5], [0.2, 0.2]),
+                "path" => super::comp::outline(super::comp::points(a, false)?.context("'points' is required")?, false)?,
+                s => bail!("shape must be ellipse, rectangle, path or face, not '{s}'"),
+            };
+            let mut s = VShape { op: op_with(a)?.unwrap_or_default(), ..VShape::new(new, pts) };
+            super::comp::apply_shape(&mut s, a)?;
+            e.masks.push(Arc::new(s));
+            Ok(json!({"shape": new}))
+        }
+        "place" => {
+            let s = schemas::window();
+            ensure!(!values(a).is_empty(), "values is required: track_pos, track_scale, track_rotation");
+            for (k, v) in &values(a) {
+                ensure!(matches!(k.as_str(), "track_pos" | "track_scale" | "track_rotation"), "outlines are moved as a whole by track_pos, track_scale and track_rotation, not '{k}'");
+                let key = a.bool("key").unwrap_or(false);
+                if key {
+                    let now = e.mask_params.value(s, k, at);
+                    e.mask_params.add_key(s, k, Keyframe::vec(at, now))?
+                }
+                value::set(&mut e.mask_params, s, k, v, key.then_some(at), Some(seq))?
+            }
+            Ok(json!({}))
+        }
+        op => {
+            let id: Id = a.str("shape").and_then(|s| s.parse().ok()).context("'shape' is the id of an outline")?;
+            let i = e.masks.iter().position(|s| s.id == id).with_context(|| format!("fx:{f} has no outline {id}"))?;
+            if op == "delete" {
+                e.masks.remove(i);
+                if e.masks.is_empty() {
+                    e.mask_params = ParamSet::default()
+                }
+                return Ok(json!({}));
+            }
+            let s = Arc::make_mut(&mut e.masks[i]);
+            if let Some(pts) = super::comp::points(a, false)? {
+                let pts = super::comp::outline(pts, false)?;
+                s.set_at(at, pts, a.bool("key").unwrap_or(false) || s.animated())
+            }
+            s.op = op_with(a)?.unwrap_or(s.op);
+            super::comp::apply_shape(s, a)?;
+            Ok(json!({"shape": id}))
+        }
+    }
+}
+fn op_with(a: &Args) -> Result<Option<pn_model::vector::ShapeOp>> {
+    Ok(a.str("op_with").map(|s| serde_json::from_value(json!(s))).transpose()?)
+}

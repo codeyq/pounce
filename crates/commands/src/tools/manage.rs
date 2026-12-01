@@ -1,0 +1,439 @@
+//! Media on the move: what timelines use is copied, moved or transcoded into one place, cut to handles where asked, and linked there.
+use super::*;
+use pn_engine::carry::package::{Cut, Watch, shift};
+use pn_engine::carry::{Names, bwf, folder, needs, trim};
+use pn_engine::export::ExportSettings;
+use pn_engine::{analysis, import};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+pub(super) fn tools() -> Vec<ToolDef> {
+    vec![
+        D { name: "media_manage", title: "Consolidate media", zh: "整合媒体", core: false, ro: false, destr: true, idem: false, ops: &["plan", "copy", "move", "transcode", "extract_audio", "clone", "verify", "status"],
+            desc: "Brings media into one place and links them there. op=plan: what would be done, with sizes ; copy(to) copies are read back and compared by checksum, the originals stay ; move(to) the same, and the originals are removed when the copies are proven and whole (other projects that use them have to be relinked; media that other items of this project use stay) ; transcode(to, codec=prores422) renders the used parts with camera code values, sound and timecode: follow with job(op=wait), then op=status links them ; extract_audio(ids, to, depth=24|32f) all channels as Broadcast Wave with the timecode, as a new item ; clone(paths, to, also?, name?, verify?, report?) copies cards, folders and files into one or several places with checksums, as media_ingest does, and imports nothing ; verify(path: .mhl list, or a folder with lists) holds checksum lists against what lies there now: bad names every file that differs or is missing. Which media: ids, or timelines, default everything that is used. handles: only what is used plus this much on both sides (copy and move cut without changing a picture where the file allows it, others stay whole). Linking is one undoable step; failures are listed and the rest goes on. to defaults to the project's media folder (media_location).",
+            schema: || obj(json!({"ids": strs("media ids"), "timelines": strs("Timelines."), "to": st("Folder."), "handles": dur_s("What is used plus this much on both sides."), "codec": en(&["prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "hevc10"], "Codec of transcodes."), "depth": en(&["24", "32f"], "Sample format of extracted sound."), "sidecars": boolean("Files cameras write beside their clips (default true)."), "paths": strs("clone: cards, folders, files."), "also": strs("clone: further folders."), "name": st("clone: subfolder."), "verify": en(&["xxh64", "md5", "off"], "clone: checksum."), "path": st("verify: list, or folder with lists."), "report": st("clone: list to write (.csv, .html, .pdf ...)."), "overwrite": boolean("Replace an existing list.")})), run }.into(),
+    ]
+}
+struct Job {
+    media: Id,
+    from: PathBuf,
+    size: u64,
+    modified: SystemTime,
+    /// The part that is used, with handles.
+    want: Option<(Time, Time)>,
+    /// What of it can be cut out without decoding.
+    cut: Option<(Time, Time)>,
+    files: usize,
+}
+fn chosen(app: &App, a: &Args) -> Result<(ProjectRef, Vec<Job>, Vec<Value>)> {
+    let p = app.project();
+    let ids: Vec<Id> = a.ids("ids", "media")?;
+    let mut tl = vec![];
+    for t in a.list("timelines") {
+        tl.push(id_of(&t).filter(|i| p.sequences.contains_key(i)).or_else(|| p.sequences.values().find(|s| t.as_str() == Some(&s.name)).map(|s| s.id)).with_context(|| format!("no timeline {t}"))?);
+    }
+    let uses = needs::uses(&p, &tl);
+    let want: Vec<Id> = if ids.is_empty() { uses.keys().copied().collect() } else { ids };
+    let handles = a.dur("handles", p.default_rate)?;
+    // less than what is used would cut away what is seen
+    ensure!(handles.is_none_or(|h| h.0 >= 0), "'handles' cannot be negative: what is used is kept, and this much more");
+    let (mut jobs, mut failed) = (vec![], vec![]);
+    for id in want {
+        let m = p.media.get(&id).with_context(|| format!("no media:{id}"))?;
+        let files = needs::files_of(m);
+        let first = files.first().cloned().unwrap_or_default();
+        let x = match std::fs::metadata(&first) {
+            Ok(x) => x,
+            Err(e) => {
+                failed.push(json!({"media": mid(id), "name": m.name, "error": format!("{}: {}", first.display(), pn_engine::walk::why(&e))}));
+                continue;
+            }
+        };
+        let size = files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|x| x.len()).sum();
+        let shared = p.media.values().any(|o| o.id != id && o.path == m.path);
+        let want = match (handles, uses.get(&id)) {
+            (Some(h), Some(u)) if files.len() == 1 && !m.info.is_still() && !shared && m.limit.is_none() => {
+                let r = u.with_handles(m, h);
+                r.iter().map(|x| x.0).min().zip(r.iter().map(|x| x.1).max())
+            }
+            _ => None,
+        };
+        let cut = want.and_then(|w| trim::plan(&first, &[w]).ok().flatten());
+        jobs.push(Job { media: id, from: PathBuf::from(&m.path), size, modified: x.modified().unwrap_or(SystemTime::UNIX_EPOCH), want, cut, files: files.len() });
+    }
+    Ok((p, jobs, failed))
+}
+fn wanted(p: &Project, a: &Args) -> Result<PathBuf> {
+    let d = match a.str("to") {
+        Some(t) => abs_path(t),
+        None => places::folder(p, &p.folders.media).context("'to' is required: a folder (or set the project's media folder with media_location)")?,
+    };
+    ensure!(!d.is_file(), "{} is a file", d.display());
+    Ok(d)
+}
+fn target(p: &Project, a: &Args) -> Result<PathBuf> {
+    let d = wanted(p, a)?;
+    std::fs::create_dir_all(&d).with_context(|| format!("cannot create {}", d.display()))?;
+    Ok(d)
+}
+fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    Ok(match a.op() {
+        "plan" => {
+            let (p, jobs, failed) = chosen(app, a)?;
+            let rows: Vec<Value> = jobs
+                .iter()
+                .map(|j| {
+                    let m = &p.media[&j.media];
+                    let mut o = json!({"media": mid(j.media), "name": m.name, "bytes": j.size, "files": j.files});
+                    if let Some((x, y)) = j.want {
+                        o["used_s"] = json!([packages::round(x), packages::round(y)]);
+                        o["cut"] = match j.cut {
+                            Some((x, y)) => json!({"s": [packages::round(x), packages::round(y)], "bytes": (j.size as f64 * (y - x).secs() / needs::length(m).secs().max(1e-9)) as u64}),
+                            None => json!("whole file: it cannot be cut without decoding, or cutting would save little; transcode can"),
+                        };
+                    }
+                    o
+                })
+                .collect();
+            json!({"media": rows, "bytes": jobs.iter().map(|j| j.size).sum::<u64>(), "failed": failed})
+        }
+        "copy" | "move" => carry(app, c, a, a.op() == "move")?,
+        "transcode" => transcode(app, a)?,
+        "extract_audio" => extract(app, c, a)?,
+        "clone" => return super::media::ingest(app, c, a),
+        "verify" => super::media::check_copies(c, a)?,
+        _ => status(app, a)?,
+    }
+    .into())
+}
+/// Device, inode, size, time, what its ends hold.
+type Same = (u64, u64, u64, i64, i64, u64);
+fn same(f: &Path) -> Option<Same> {
+    use std::os::unix::fs::MetadataExt;
+    let x = std::fs::symlink_metadata(f).ok()?;
+    Some((x.dev(), x.ino(), x.size(), x.mtime(), x.mtime_nsec(), pn_media::ends(f)))
+}
+fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
+    let (p, jobs, mut failed) = chosen(app, a)?;
+    if going {
+        // all of them, before the first is copied
+        for f in jobs.iter().flat_map(|j| needs::files_of(&p.media[&j.media])) {
+            if let Some(why) = crate::files::fixed(app, &f) {
+                bail!("cannot move {}: {why}. It can be copied (op=copy); only the person in the window moves the original. Nothing was done", f.display())
+            }
+        }
+        if DRY.get() {
+            let to = wanted(&p, a)?;
+            let rows: Vec<Value> = jobs.iter().map(|j| json!({"media": mid(j.media), "name": p.media[&j.media].name, "bytes": j.size, "from": j.from})).collect();
+            return Ok(json!({"would_move": rows, "to": to, "bytes": jobs.iter().map(|j| j.size).sum::<u64>(), "failed": failed}));
+        }
+    }
+    let dir = target(&p, a)?;
+    let total: u64 = jobs.iter().map(|j| j.size).sum::<u64>().max(1);
+    if let Some(free) = sys::free_space(&dir) {
+        ensure!(free > total + (64 << 20), "{} needs {} but has {} free", dir.display(), pn_engine::ingest::size(total), pn_engine::ingest::size(free));
+    }
+    let w = Watch { progress: &|_, _| {}, cancelled: c.cancelled };
+    let mut names = Names::default();
+    for e in std::fs::read_dir(&dir)?.flatten() {
+        names.give("", &e.file_name().to_string_lossy());
+    }
+    let mut buf = vec![0u8; 4 << 20];
+    let mut done = 0u64;
+    // (media, file, part of the original)
+    let mut made: Vec<(Id, PathBuf, Option<(Time, Time)>)> = vec![];
+    // with what each file was before it was copied: another one under its name is not removed
+    let mut originals: Vec<(Id, Vec<(PathBuf, Same)>)> = vec![];
+    let mut by_path: std::collections::HashMap<PathBuf, PathBuf> = Default::default();
+    let mut stopped = false;
+    let mut kept: Vec<PathBuf> = vec![];
+    for j in &jobs {
+        if (c.cancelled)() {
+            stopped = true;
+            break;
+        }
+        let m = &p.media[&j.media];
+        let start = done;
+        (c.progress)(done as f64 / total as f64, &m.name);
+        done = start + j.size;
+        if let Some(to) = by_path.get(&j.from) {
+            made.push((j.media, to.clone(), None));
+            continue;
+        }
+        // what lies there already is where it should be
+        if j.from.parent() == Some(&*dir) && j.cut.is_none() {
+            continue;
+        }
+        let seen = needs::files_of(m).into_iter().map(|f| same(&f).map(|s| (f, s))).collect::<Option<Vec<_>>>();
+        let r = (|| -> Result<PathBuf> {
+            let files = needs::files_of(m);
+            if files.len() > 1 {
+                let sub = dir.join(names.give("", file_stem(&m.path)));
+                let mut named = sub.join(file_name(&m.path));
+                for (f, rel) in needs::layout(m) {
+                    let x = std::fs::metadata(&f).map_err(|e| anyhow!("{}: {}", f.display(), pn_engine::walk::why(&e)))?;
+                    let to = sub.join(rel);
+                    std::fs::create_dir_all(to.parent().context("no folder")?)?;
+                    folder::copy_file(&f, &to, (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
+                    if f == j.from {
+                        named = to;
+                    }
+                }
+                // what cannot be read as the same recording there is not linked, and its originals stay
+                let (here, there) = (pn_media::others(&j.from).len(), pn_media::others(&named).len());
+                ensure!(here == there, "the copy has {} of {} pieces of the recording", there + 1, here + 1);
+                return Ok(named);
+            }
+            let to = dir.join(names.give("", file_name(&m.path)));
+            match j.cut {
+                Some(part) => trim::write(&j.from, &to, part, &mut |f| {
+                    (c.progress)((start as f64 + f * j.size as f64) / total as f64, &m.name);
+                    ensure!(!(c.cancelled)(), "cancelled");
+                    Ok(())
+                })?,
+                None => {
+                    let mut n = 0;
+                    folder::copy_file(&j.from, &to, (j.size, j.modified), true, &mut buf, &w, &mut |k| {
+                        n += k;
+                        (c.progress)((start as f64 + n as f64 / 2.0) / total as f64, &m.name)
+                    })?;
+                }
+            }
+            if a.bool("sidecars").unwrap_or(true) {
+                for s in pn_engine::files::sidecars(&j.from).iter().filter(|s| **s != Path::new(&m.proxy_path)) {
+                    let x = std::fs::metadata(s)?;
+                    let t = dir.join(names.give("", &s.file_name().unwrap_or_default().to_string_lossy()));
+                    folder::copy_file(s, &t, (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
+                }
+            }
+            Ok(to)
+        })();
+        match r {
+            Ok(to) => {
+                by_path.insert(j.from.clone(), to.clone());
+                made.push((j.media, to, j.cut));
+                // a part is no copy: the rest is nowhere else
+                match seen.filter(|_| j.cut.is_none()) {
+                    Some(v) => originals.push((j.media, v)),
+                    None if going => kept.push(j.from.clone()),
+                    None => {}
+                }
+            }
+            Err(_) if (c.cancelled)() => {
+                stopped = true;
+                break;
+            }
+            Err(e) => failed.push(json!({"media": mid(j.media), "name": m.name, "error": format!("{e:#}")})),
+        }
+    }
+    // linking happens only for what is whole
+    let infos: Vec<(Id, PathBuf, Option<(Time, Time)>, MediaInfo)> = made
+        .iter()
+        .filter_map(|(id, to, cut)| match pn_gpu::autorelease(|| pn_media::probe_as(to, &p.media[id].source())) {
+            Ok(i) => Some((*id, to.clone(), *cut, i)),
+            Err(e) => {
+                failed.push(json!({"media": mid(*id), "name": p.media[id].name, "error": format!("the copy cannot be read: {e:#}")}));
+                None
+            }
+        })
+        .collect();
+    let mut info = json!({});
+    if !infos.is_empty() {
+        // (what was whole before it was stopped is linked; whoever is gone waits for nothing)
+        info = life::part(|| app.mutate(a, if going { "Move media" } else { "Consolidate media" }, |p| {
+                for (id, to, cut, i) in &infos {
+                    if let Some((x, y)) = cut {
+                        shift(p, *id, &Cut { from: *x, to: *y });
+                    }
+                    let m = p.media_mut(*id)?;
+                    m.path = to.to_string_lossy().into_owned();
+                    (m.info.fingerprint, m.info.file_size, m.info.mtime_ns) = (i.fingerprint, i.file_size, i.mtime_ns);
+                    m.info.members = i.members.clone();
+                    m.offline = false;
+                }
+                Ok(())
+            }))?
+            .1;
+    }
+    let mut removed = vec![];
+    if going {
+        let linked: Vec<Id> = infos.iter().map(|i| i.0).collect();
+        let here = app.project();
+        for (id, files) in originals.iter().filter(|o| linked.contains(&o.0)) {
+            for (f, was) in files {
+                life::part(life::check)?;
+                if same(f).as_ref() != Some(was) {
+                    failed.push(json!({"media": mid(*id), "error": format!("{} was copied and linked, but not removed: it is another file now", f.display())}));
+                    continue;
+                }
+                // somebody else in this project still needs it
+                if here.media.values().any(|m| Path::new(&m.path) == f || Path::new(&m.proxy_path) == f) {
+                    continue;
+                }
+                match std::fs::remove_file(f) {
+                    Ok(()) => {
+                        life::did(|| format!("{} was removed", f.display()));
+                        removed.push(f.clone())
+                    }
+                    Err(e) => failed.push(json!({"media": mid(*id), "error": format!("{} was copied and linked, but not removed: {}", f.display(), pn_engine::walk::why(&e))})),
+                }
+            }
+        }
+    }
+    let mut o = json!({"linked": infos.iter().map(|(id, to, cut, _)| json!({"media": mid(*id), "path": to, "part_s": cut.map(|c| [packages::round(c.0), packages::round(c.1)])})).collect::<Vec<_>>(), "failed": failed});
+    if stopped {
+        o["cancelled"] = json!(true);
+        o["note"] = json!("what was whole by then is linked; run it again for the rest");
+    }
+    if going {
+        o["removed"] = json!(removed);
+        if !kept.is_empty() {
+            o["originals_stay"] = json!(kept);
+            o["note"] = json!("of these only a part was copied (handles): the originals stay where they are");
+        }
+        o["undo"] = json!("undo links the old places again, where the files are no more: media_relink(op=auto, folders=[the new folder]) or redo");
+    }
+    Ok(with(info, o))
+}
+// ------------------------------------------------------------------ transcodes
+struct Pending {
+    project: String,
+    job: Id,
+    media: Id,
+    path: PathBuf,
+    part: (Time, Time),
+}
+static PENDING: parking_lot::Mutex<Vec<Pending>> = parking_lot::Mutex::new(vec![]);
+fn transcode(app: &App, a: &Args) -> Result<Value> {
+    let (p, jobs, mut failed) = chosen(app, a)?;
+    let dir = target(&p, a)?;
+    let codec = serde_json::from_value(json!(a.str("codec").unwrap_or("prores422")))?;
+    let mut out = vec![];
+    for j in &jobs {
+        let m = &p.media[&j.media];
+        let Some(v) = m.info.video.first().filter(|_| !m.info.is_still()) else {
+            failed.push(json!({"media": mid(j.media), "name": m.name, "error": "it has no moving picture; copy takes it along"}));
+            continue;
+        };
+        let r = (|| -> Result<Value> {
+            let (proj, seq) = analysis::source_timeline(&p, m);
+            let rate = seq.rate;
+            let end = seq.duration();
+            let (x, y) = j.want.unwrap_or((Time::ZERO, end));
+            let (x, y) = (rate.snap_down(x.max(Time::ZERO)), rate.from_frame(rate.to_frame(y.min(end) - Time(1)) + 1));
+            ensure!(x < y, "nothing of it is used");
+            let mut s = Sequence::clone(&seq);
+            for t in s.tracks_mut() {
+                for c in &mut Arc::make_mut(t).clips {
+                    let c = Arc::make_mut(c);
+                    (c.src_in, c.dur, c.start) = (x, y - x, Time::ZERO);
+                }
+            }
+            (s.start_tc, s.mark_in, s.mark_out) = (s.start_tc + x, None, None);
+            let s = Arc::new(s);
+            let mut proj = Project::clone(&proj);
+            proj.sequences.insert(s.id, s.clone());
+            let set = ExportSettings {
+                codec,
+                audio: if m.info.audio.is_empty() { pn_media::AudioCodec::None } else { pn_media::AudioCodec::Pcm24 },
+                audio_channels: m.info.audio.iter().map(|x| x.channels).max().unwrap_or(2).clamp(1, 2),
+                raw: true,
+                full_range: v.tags.full_range,
+                tags: Some([v.tags.primaries, v.tags.transfer, v.tags.matrix]),
+                quality: 0.9,
+                ..Default::default()
+            };
+            let path = pn_engine::job::free_path(&dir.join(format!("{}.mov", file_stem(&m.path))));
+            let job = app.engine.exporter.add_snapshot(Arc::new(proj), s, &path, set, false)?;
+            PENDING.lock().push(Pending { project: p.uuid.clone(), job, media: j.media, path: path.clone(), part: (x, y) });
+            Ok(json!({"media": mid(j.media), "job": format!("job:{job}"), "path": path, "part_s": [packages::round(x), packages::round(y)]}))
+        })();
+        match r {
+            Ok(v) => out.push(v),
+            Err(e) => failed.push(json!({"media": mid(j.media), "name": m.name, "error": format!("{e:#}")})),
+        }
+    }
+    Ok(json!({"jobs": out, "failed": failed, "note": "media_manage(op=status) links them when they are done"}))
+}
+fn status(app: &App, a: &Args) -> Result<Value> {
+    let p = app.project();
+    let (mut linked, mut failed, mut rendering) = (vec![], vec![], vec![]);
+    let list = std::mem::take(&mut *PENDING.lock());
+    let mut keep = vec![];
+    for x in list {
+        if x.project != p.uuid {
+            keep.push(x);
+            continue;
+        }
+        match app.engine.exporter.status(x.job) {
+            Some(s) if s.live() => {
+                rendering.push(json!({"media": mid(x.media), "path": x.path, "progress": s.progress}));
+                keep.push(x);
+            }
+            Some(s) if s.state != JobState::Done => failed.push(json!({"media": mid(x.media), "path": x.path, "error": s.error})),
+            s => {
+                let path = s.filter(|s| !s.path.is_empty()).map_or(x.path.clone(), |s| s.path.into());
+                match link(app, a, &x, &path) {
+                    Ok(()) => linked.push(json!({"media": mid(x.media), "path": path})),
+                    Err(e) => failed.push(json!({"media": mid(x.media), "path": path, "error": format!("{e:#}")})),
+                }
+            }
+        }
+    }
+    PENDING.lock().extend(keep);
+    Ok(json!({"linked": linked, "failed": failed, "rendering": rendering}))
+}
+fn link(app: &App, a: &Args, x: &Pending, path: &Path) -> Result<()> {
+    let new = import::item(path)?;
+    app.mutate(a, "Transcode media", |p| {
+        let old = p.media.get(&x.media).cloned().with_context(|| format!("media:{} is gone", x.media))?;
+        shift(p, x.media, &Cut { from: x.part.0, to: x.part.1 });
+        let m = p.media_mut(x.media)?;
+        m.path = path.to_string_lossy().into_owned();
+        m.info = new.info.clone();
+        // the picture still has the camera's code values, and what the camera wrote about the take
+        (m.info.color_space, m.info.color_confidence, m.info.color_reason, m.info.range_hint) = (old.info.color_space.clone(), old.info.color_confidence, old.info.color_reason.clone(), old.info.range_hint);
+        for (k, v) in old.info.meta.iter().filter(|(k, _)| !k.starts_with("ftyp") && !k.starts_with("video.") && k.as_str() != "encoder") {
+            m.info.meta.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        if m.info.reel.is_empty() {
+            m.info.reel = old.info.reel.clone();
+        }
+        m.offline = false;
+        Ok(())
+    })?;
+    Ok(())
+}
+fn extract(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
+    let p = app.project();
+    let ids: Vec<Id> = a.ids("ids", "media")?;
+    ensure!(!ids.is_empty(), "'ids' is required (media:7, ...)");
+    // all of them are there, before the first is written
+    crate::there::media(&p, &ids)?;
+    let dir = target(&p, a)?;
+    let d = if a.str("depth") == Some("32f") { bwf::Depth::Float32 } else { bwf::Depth::Int24 };
+    let (mut made, mut failed) = (vec![], vec![]);
+    for (k, id) in ids.iter().enumerate() {
+        let m = p.media.get(id).with_context(|| format!("no media:{id}"))?;
+        let to = pn_engine::job::free_path(&dir.join(format!("{}.wav", file_stem(&m.path))));
+        let r = bwf::extract(m, &to, d, &mut |f| {
+            (c.progress)((k as f64 + f) / ids.len() as f64, &m.name);
+            ensure!(!(c.cancelled)(), "cancelled");
+            Ok(())
+        });
+        match r.and_then(|to| Ok((import::item(&to)?, to))) {
+            Ok((mut n, to)) => {
+                n.bin = m.bin;
+                n.fields = m.fields.clone();
+                made.push((*id, n, to));
+            }
+            Err(e) if (c.cancelled)() => return Err(e),
+            Err(e) => failed.push(json!({"media": mid(*id), "name": m.name, "error": format!("{e:#}")})),
+        }
+    }
+    if made.is_empty() {
+        return Ok(json!({"made": [], "failed": failed}));
+    }
+    let (new, info) = app.mutate(a, "Extract sound", |p| Ok(made.iter().map(|x| p.add_media(x.1.clone())).collect::<Vec<_>>()))?;
+    Ok(with(info, json!({"made": new.iter().zip(&made).map(|(n, x)| json!({"media": mid(*n), "from": mid(x.0), "path": x.2})).collect::<Vec<_>>(), "failed": failed})))
+}

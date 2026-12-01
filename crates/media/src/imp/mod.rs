@@ -1,0 +1,255 @@
+//! Implementation behind the contract in lib.rs.
+mod animated;
+mod audio;
+mod avf;
+mod avi;
+mod cache;
+mod cadence;
+mod cf;
+mod convert;
+mod decoders;
+mod dpx;
+mod exec;
+mod exr;
+mod exr_read;
+mod format;
+mod icc;
+pub mod ident;
+mod image;
+mod intra;
+mod layers;
+mod movie;
+mod nal;
+pub mod power;
+mod raw;
+mod runs;
+mod source;
+mod stamp;
+mod stills;
+mod thumb;
+mod track;
+mod vector;
+mod vt;
+mod wait;
+mod write;
+
+use crate::*;
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::sync::{OnceLock, Weak};
+use track::FileId;
+
+pub fn probe_as(p: &Path, d: &Decode) -> Result<MediaInfo> {
+    // from now on it is known when the file is touched
+    let _ = ident::stamp(p);
+    if stills::is_image(p) {
+        return stills::probe(p, d).with_context(|| format!("importing {}", p.display()));
+    }
+    if !source::foreign(&pn_demux::Reader::open(p)?, p) {
+        if let Ok(mut m) = pn_demux::probe(p) {
+            audio::scenes(p, &mut m);
+            return Ok(m);
+        }
+    }
+    source::info(p).or_else(|e| audio::probe(p).map_err(|_| e))
+}
+pub fn files_of(p: &Path, d: &Decode) -> Result<Vec<std::path::PathBuf>> {
+    if !stills::is_image(p) {
+        return Ok(vec![p.to_path_buf()]);
+    }
+    let mut v = stills::files(p, d)?.list;
+    v.dedup();
+    Ok(v)
+}
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct VideoKey {
+    file: FileId,
+    stream: u32,
+    opts: OpenOptions,
+}
+type Slots<T> = HashMap<VideoKey, Arc<Mutex<Weak<T>>>>;
+#[derive(Default)]
+struct Registry {
+    movies: Slots<movie::Movie>,
+    stills: Slots<stills::Stills>,
+    /// Movies that are decoded picture by picture, without the system.
+    intra: Slots<stills::Stills>,
+    /// Stable cache ids: a source reopened while its file is unchanged finds its frames again.
+    ids: HashMap<VideoKey, u32>,
+}
+fn registry() -> &'static Mutex<Registry> {
+    static R: OnceLock<Mutex<Registry>> = OnceLock::new();
+    R.get_or_init(Default::default)
+}
+/// The live source for a key, or a new one. The lock of the slot is held while opening, so that concurrent opens of one file parse it once.
+fn shared<T>(slots: impl Fn(&mut Registry) -> &mut Slots<T>, key: VideoKey, open: impl FnOnce(u32) -> Result<T>) -> Result<Arc<T>> {
+    let (slot, id) = {
+        let mut r = registry().lock();
+        let s = slots(&mut r);
+        s.retain(|_, v| Arc::strong_count(v) > 1 || v.try_lock().is_none_or(|w| w.strong_count() > 0));
+        let slot = s.entry(key.clone()).or_default().clone();
+        let n = r.ids.len() as u32 + 1;
+        (slot, *r.ids.entry(key).or_insert(n))
+    };
+    let mut g = slot.lock();
+    if let Some(m) = g.upgrade() {
+        return Ok(m);
+    }
+    let _p = perf::scope("media.open_video");
+    let m = Arc::new(open(id)?);
+    *g = Arc::downgrade(&m);
+    Ok(m)
+}
+fn open_movie(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<movie::Movie>> {
+    let mut tries = 0;
+    loop {
+        let key = VideoKey { file: FileId::of(path)?, stream, opts: OpenOptions { decode: Decode::default(), view: View::default(), ..o } };
+        let m = shared(|r| &mut r.movies, key.clone(), |id| Ok(movie::Movie::new(id, track::VTrack::open(path, stream)?, o)))?;
+        tries += 1;
+        // what was opened is what it is called (not where somebody writes all the time)
+        if tries == 3 || FileId::of(path).is_ok_and(|f| f == key.file) {
+            return Ok(m);
+        }
+    }
+}
+pub fn open_video(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn VideoSource>> {
+    if stills::is_image(path) {
+        return open_stills(path, stream, o);
+    }
+    let m = open_movie(path, stream, o)?;
+    if intra::handles(m.track()) {
+        return Ok(open_intra(path, stream)?);
+    }
+    Ok(m)
+}
+/// The source of a movie that Pounce decodes itself (`intra::handles`).
+fn open_intra(path: &Path, stream: u32) -> Result<Arc<stills::Stills>> {
+    let key = VideoKey { file: FileId::of(path)?, stream, opts: OpenOptions::default() };
+    shared(|r| &mut r.intra, key, |id| Ok(stills::Stills::of(id, Box::new(intra::Intra::new(track::VTrack::open(path, stream)?)))))
+}
+fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn VideoSource>> {
+    ensure!(stream == 0, "{} has no video stream {stream}", path.display());
+    let decode = o.decode.source();
+    let how = stills::meant(path, &decode)?;
+    // (a picture of a sequence has the shape of the sequence)
+    let view = if matches!(how, Pictures::Run { .. }) || !vector::is_vector(path) { View::default() } else { o.view };
+    let opts = OpenOptions { downscale: 0, decode: Decode { pictures: how, ..decode }, view };
+    // a run of which one picture went, came or was made again is a different source; its identity is taken before its files are looked for
+    let file = match how {
+        Pictures::Run { first, frames, .. } => FileId::with(path, ident::stamp_run(path, first, frames)?),
+        _ => FileId::of(path)?,
+    };
+    let f = stills::files_of(path, how)?;
+    let key = VideoKey { file, stream, opts };
+    Ok(shared(|r| &mut r.stills, key, |id| stills::Stills::open(id, path, how, f, &opts))?)
+}
+pub use audio::{conforming, forget as forget_audio};
+pub use vector::is_vector;
+/// The first picture of the image sequence that a path stands for, when it is none by itself.
+pub fn first_of_run(path: &Path, how: Pictures) -> Option<std::path::PathBuf> {
+    if !stills::is_image(path) {
+        return None;
+    }
+    let how = Decode { pictures: how, ..Default::default() };
+    stills::files(path, &how).ok()?.list.into_iter().next().filter(|p| p != path)
+}
+pub use stills::{is_film, is_image, new_beside, other_shapes};
+pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
+    pn_gpu::autorelease(|| image::facts(path).ok().map(|x| (x.w, x.h)))
+}
+pub use movie::Work;
+pub use wait::{Ticket, need};
+pub use write::animation::{Animation, animation_size};
+pub use write::sound as write_sound;
+pub use write::encoder::level_problem;
+pub use write::parallel::{Split, engines};
+pub use write::text::same_language;
+pub use write::held::{AHEAD, Held, held};
+pub use write::twice::{TwoPasses, simulate_two_passes, two_passes};
+/// See `pn_media::release`.
+pub fn release(under: &Path) -> Vec<std::path::PathBuf> {
+    thumb::forget(under);
+    let movies: Vec<Arc<movie::Movie>> = {
+        let r = registry().lock();
+        r.movies
+            .iter()
+            .filter(|(k, _)| k.file.path.starts_with(under))
+            .filter_map(|(_, s)| s.try_lock().and_then(|w| w.upgrade()))
+            .collect()
+    };
+    let mut busy: Vec<std::path::PathBuf> = movies.iter().filter(|m| m.release()).map(|m| m.path().to_path_buf()).collect();
+    busy.extend(audio::release(under));
+    busy.sort();
+    busy.dedup();
+    busy
+}
+pub fn warm_up() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        pn_base::sys::spawn("pn.media.warm", pn_base::sys::Qos::UserInitiated, || {
+            pn_gpu::autorelease(vt::warm_up);
+            if let Err(e) = convert::warm_up() {
+                loge!("media", "{e:#}")
+            }
+        });
+    });
+}
+pub fn open_audio(p: &Path, stream: u32, rate: u32) -> Result<Arc<dyn AudioAsset>> {
+    audio::open(p, stream, rate)
+}
+pub fn thumbnail(path: &Path, stream: u32, t: Time, max_w: u32, max_h: u32, exact: bool, d: &Decode) -> Result<(u32, u32, Vec<u8>)> {
+    thumb::thumbnail(path, stream, t, max_w, max_h, exact, d)
+}
+pub fn key_frame_off(path: &Path, stream: u32, t: Time) -> Result<Time> {
+    thumb::key_frame_off(path, stream, t)
+}
+pub use decoders::list as decoders;
+pub use layers::list as layers;
+pub fn develops(model: &str) -> bool {
+    raw::supports(model)
+}
+pub use runs::{run_of, runs};
+pub fn poster(path: &Path, stream: u32, t: Time, exact: bool) -> Result<FrameRef> {
+    thumb::poster(path, stream, t, exact)
+}
+pub fn load_image(p: &Path) -> Result<Image> {
+    image::load(p)
+}
+pub fn save_image(p: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()> {
+    image::save(p, img, f, quality)
+}
+pub fn encode_image(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
+    image::encode(img, f, quality)
+}
+pub use cadence::find as find_pulldown;
+pub fn stamp_timecode(d: &mut Vec<u8>, f: ImageFormat, frame: i64, rate: FrameRate, drop: bool) {
+    stamp::write(d, f, frame, rate, drop)
+}
+pub fn encode_image_with_alpha(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
+    image::encode_as(img, f, quality, true)
+}
+pub fn encode_exr(img: &Image, alpha: bool, how: Exr) -> Result<Vec<u8>> {
+    let _p = perf::scope("media.encode_image");
+    exr::write(img, alpha || img.px.iter().any(|p| p[3] < 1.0), how)
+}
+pub fn icc_profile(id: &str) -> Option<Vec<u8>> {
+    icc::profile(id)
+}
+pub fn zlib(d: &[u8]) -> Vec<u8> {
+    exr::zlib_always(d)
+}
+pub fn create_writer(p: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
+    write::writer::create(p, s).with_context(|| format!("cannot create {}", p.display()))
+}
+pub fn write_wav(p: &Path, rate: u32, channels: u32, bits: u32, samples: &[f32]) -> Result<()> {
+    write::wav::write(p, rate, channels, bits, samples)
+}
+pub fn cache_budget(bytes: u64) {
+    cache::cache().set_budget(bytes)
+}
+pub fn cache_clear() {
+    cache::cache().clear()
+}
+pub fn cache_stats() -> crate::cache::Stats {
+    cache::cache().stats()
+}

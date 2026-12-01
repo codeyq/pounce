@@ -1,0 +1,73 @@
+# Formats and cameras
+
+[中文](zh-CN/formats.md) · [Contents](index.md)
+
+Nothing in Pounce is tied to one size or rate. The tables say what is read and written and tested; the detailed list is [FORMATS.md](../FORMATS.md).
+
+Names of cameras and formats are trademarks of their owners and say only what is compatible. Pounce is not affiliated with their makers.
+
+## The state of the cameras
+
+Five sources come first. For four of them **no original recordings have been examined yet**: Nikon Zf, Sony A7R V, DJI Osmo Pocket 4 and DJI Mini 4 Pro. What Pounce knows about their files comes from published documents, from open implementations, and from recordings of related models (among them Sony ILCE-7M3, DJI Neo 2, Mavic 3 Pro). It is tested with generated files that have the same codec, size, rate and metadata. Apple ProRes is tested with files that Apple's software has written; recordings of iPhones have not been examined one by one.
+
+So check the first clip of your camera: Input colour space in the Inspector says what was recognised, by what evidence, and how sure. If it is wrong, set it there, and a camera rule makes it right for all clips.
+
+| Camera | Modes | Recognised |
+|---|---|---|
+| Nikon Zf | 4K to 60, FHD to 120; H.265 10 and 8 bit, H.264 | N-Log (concluded, certainty 0.6), HLG, SDR |
+| Sony A7R V | 8K to 25, 4K to 60, FHD to 120; H.265 and H.264, 4:2:0 and 4:2:2, all-intra | S-Log3, S-Log2, HLG, S-Cinetone |
+| DJI Osmo Pocket 4 | 4K to 60, 120 and 240 as slow motion, FHD, vertical; H.265 10 bit | D-Log, HDR, normal |
+| DJI Mini 4 Pro | 4K to 60 and 100, FHD to 200, vertical 2.7K; H.265, H.264 | D-Log M (approximation), HLG, normal |
+| iPhone and other ProRes cameras | 1080p to 4K 120; ProRes and H.265 | Apple Log, Apple Log 2, HLG, Dolby Vision 8.4 (its base layer), variable rates |
+
+DJI's low-resolution copies (LRF) and the copies of other cameras beside the files are found and used as proxies when they hold the same frames. Recordings in pieces (GoPro chapters, DJI pieces of 4 GB, AVCHD, P2) are one item.
+
+## Reading
+
+| | |
+|---|---|
+| H.264 | 8 bit 4:2:0, 10 bit 4:2:0 and 4:2:2 |
+| H.265 | 8 and 10 bit 4:2:0, 10 bit 4:2:2 and 4:4:4, alpha; 12 bit in software |
+| ProRes | all kinds, with alpha |
+| ProRes RAW, RAW HQ | developed by Pounce, with exposure, temperature, tint, highlights; measured with generated files, not yet with recordings |
+| AV1, VP9, MPEG-2, MPEG-4 Simple Profile, Motion JPEG | 8 and 10 bit where the codec has it |
+| DNxHD, DNxHR | by Pounce; without alpha |
+| Photographs | JPEG, PNG, TIFF, HEIC, EXR, DPX, camera RAW (NEF, ARW, DNG and what else macOS develops), PSD and PSB, SVG, PDF |
+| Sequences | numbered pictures as stills or as one clip; up to ten missing numbers are named |
+| Animations | GIF, APNG, WebP |
+| Sound | AAC, PCM 16 to 32 bit float, ALAC, MP3, FLAC, Opus, AC-3; 8 to 192 kHz, mono to 7.1 |
+| Containers | MOV, MP4, M4V, MXF (OP1a, OP-Atom), MKV, WebM, MTS, M2TS, AVI, WAV, BWF, RF64, AIFF, CAF |
+| Interlaced | 50i and 59.94i, with a choice of deinterlacing; pulldown is found |
+
+AV1 and VP9 need a Mac whose chip decodes them, or a decoder of the system. `pounce call app_info '{"topic":"media_extensions"}'` says for every codec what decodes it on your Mac.
+
+## Writing
+
+See [Deliver](deliver.md), What can be written.
+
+## Sizes and rates
+
+- Timelines from 16 to 16,384 pixels a side, HD to 8K, vertical, square, anamorphic (pixel aspect of clips and timelines).
+- Timelines to 120 frames a second; sources to 240 are tested. 23.976, 29.97 and the other fractions are exact. Variable rates are followed by time, never by counting.
+- One timeline may have sources of every rate; each clip chooses Nearest frame, Frame blend or Optical flow.
+
+What plays in real time depends on the Mac. On a Mac with M4 Pro 4K60 with grades plays smoothly; 8K60 does not, and jumping in long-GOP 8K takes a quarter to half a second. Use proxies (Create proxies) or a lower playback resolution (the chip `1/1` in the top bar).
+
+## Not supported
+
+| What | Why |
+|---|---|
+| Blackmagic RAW | Needs the maker's decoder. Neither Pounce nor macOS has one |
+| Nikon N-RAW (NEV) and R3D NE | The same. Use H.265, ProRes or N-Log recordings of the camera |
+| RED R3D | The same |
+| ARRIRAW, Canon Cinema RAW Light, X-OCN, other cinema RAW | Not done |
+| CineForm, DVCPRO HD, XDCAM HD422, AVC-Intra 100 | No decoder in Pounce; Apple's Pro Video Formats or a media extension may add one |
+| MPEG-4 with B-frames, quarter-pel motion or MPEG quantisation (DivX, Xvid) | No decoder; refused when it is opened, with the reason |
+| JPEG 2000, FFV1, Cineon, deep EXR, DTS | Not done |
+| Encrypted or protected media | Not done |
+
+A media extension of macOS that decodes one of these codecs may work, when it is installed and switched on; that has not been tried with the RAW formats.
+
+Make a copy in ProRes with the maker's own program when Pounce cannot read a recording.
+
+Next: [Troubleshooting and known limits](troubleshooting.md).

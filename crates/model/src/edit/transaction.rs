@@ -1,0 +1,389 @@
+//! The edit transaction (`Ed`): a private copy of one timeline, published only when the operation succeeds, so a failing edit leaves
+//! the project exactly as it was. Addressing, links, and what is put right when an edit ends.
+use super::primitives::after_cut;
+use super::ripple::{self, RippleReport, RippleTracks};
+use super::source::Src;
+use crate::model::*;
+use pn_base::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// A track address: list and index in it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Tr(pub TrackKind, pub usize);
+/// A selected clip. `explicit` = named by the caller, otherwise pulled in through its link.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct Sel {
+    pub tr: Tr,
+    pub i: usize,
+    pub id: Id,
+    pub explicit: bool,
+}
+/// A clip that was divided: its link and the removed range [a, b) (a = b for a plain cut).
+pub(crate) struct Cut {
+    pub link: Id,
+    pub a: Time,
+    pub b: Time,
+}
+/// 1000 hours: far beyond any film, and every sum of times stays exact in f64 too.
+pub(crate) const MAX_TIMELINE: Time = crate::limits::TIMELINE;
+pub(crate) struct Ed<'a> {
+    pub p: &'a mut Project,
+    pub s: Sequence,
+    pub cuts: Vec<Cut>,
+    /// Links that lost a member; a single survivor is unlinked when the edit ends.
+    pub thinned: HashSet<Id>,
+    /// Tracks that follow a ripple, whether links count, and what the edit's ripples did.
+    pub ripple: RippleTracks,
+    pub links: bool,
+    /// Puts right what a file says: locks are for edits.
+    pub repair: bool,
+    pub report: RippleReport,
+    /// Time was opened or closed.
+    pub rippled: bool,
+    /// Where clips began whose heads were trimmed before the time behind them closes: what else closes looks at them there.
+    pub stood: HashMap<Id, Time>,
+}
+
+/// Runs `f` on a private copy of the timeline and publishes it on success.
+pub(crate) fn tx<R>(p: &mut Project, seq: Id, f: impl FnOnce(&mut Ed) -> Result<R>) -> Result<R> {
+    let before = p.seq(seq).with_context(|| format!("no timeline with id {seq}"))?.clone();
+    let s = (*before).clone();
+    let next_id = p.next_id;
+    let mut e =
+        Ed { p, s, cuts: vec![], thinned: HashSet::new(), ripple: ripple::tracks_in_scope(), links: ripple::links_in_scope(), repair: false, report: RippleReport::default(), rippled: false, stood: HashMap::new() };
+    let r = f(&mut e).and_then(|r| {
+        let end = e.s.duration();
+        ensure!(end <= MAX_TIMELINE, "the timeline would be {} long: the limit is {}", end.clock(), MAX_TIMELINE.clock());
+        e.finish();
+        if !e.repair {
+            e.check_locked_tracks()?;
+        }
+        Ok(r)
+    });
+    match r {
+        Ok(r) => {
+            e.name_apart();
+            let Ed { p, mut s, report, .. } = e;
+            ripple::report(report);
+            super::follow::apply(&before, &mut s);
+            p.sequences.insert(seq, Arc::new(s));
+            Ok(r)
+        }
+        Err(x) => {
+            p.next_id = next_id;
+            Err(x)
+        }
+    }
+}
+
+/// Several steps that succeed or fail together.
+pub(crate) fn all_or_nothing<R>(p: &mut Project, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<R> {
+    let mut draft = p.clone();
+    let r = f(&mut draft)?;
+    *p = draft;
+    Ok(r)
+}
+/// After several steps: what is as it was before them is the same object again.
+pub(crate) fn share(p: &mut Project, old: &Sequence) {
+    let before: HashMap<Id, &ClipRef> = old.tracks().flat_map(|t| &t.clips).map(|c| (c.id, c)).collect();
+    let Ok(s) = p.seq_mut(old.id) else { return };
+    for t in s.tracks_mut() {
+        let back = |c: &ClipRef| before.get(&c.id).copied().filter(|o| !Arc::ptr_eq(o, c) && **o == *c).cloned();
+        if t.clips.iter().any(|c| back(c).is_some()) {
+            for c in &mut Arc::make_mut(t).clips {
+                if let Some(o) = back(c) {
+                    *c = o
+                }
+            }
+        }
+        if let Some(o) = old.track(t.id).filter(|o| !Arc::ptr_eq(o, t) && **o == *t) {
+            *t = o.clone()
+        }
+    }
+}
+/// Clamps fades and transitions of a whole timeline (repair).
+pub(crate) fn settle_sequence(p: &mut Project, seq: Id) {
+    let _ = tx(p, seq, |e| {
+        e.repair = true;
+        e.all().into_iter().for_each(|tr| e.settle(tr));
+        Ok(())
+    });
+}
+
+impl Ed<'_> {
+    // -------------------------------------------------------------- time grid
+    pub fn fd(&self) -> Time {
+        self.s.rate.frame_dur()
+    }
+    /// Nearest frame boundary; times far outside any timeline are cut off so that sums cannot overflow.
+    pub fn snap(&self, t: Time) -> Time {
+        self.s.rate.snap(Time(t.0.clamp(-4 * MAX_TIMELINE.0, 4 * MAX_TIMELINE.0)))
+    }
+    pub fn frames(&self, n: i64) -> Time {
+        self.s.rate.from_frame(n)
+    }
+    /// Time that opens or closes is whole frames, also where sound lies between them: enough when it opens, not more than there is when it
+    /// closes (d < 0).
+    pub fn whole(&self, d: Time) -> Time {
+        -self.s.rate.snap_down(-d)
+    }
+    /// The whole frames inside of [a, b).
+    pub fn inside(&self, a: Time, b: Time) -> Option<(Time, Time)> {
+        let (a, b) = (self.whole(a), self.s.rate.snap_down(b));
+        (a < b).then_some((a, b))
+    }
+    /// "00:00:05:00" at this timeline's rate, for messages.
+    pub fn tc(&self, t: Time) -> String {
+        self.s.rate.timecode(self.s.rate.to_frame_round(t + self.s.start_tc), self.s.drop_frame)
+    }
+
+    // -------------------------------------------------------------- addressing
+    pub fn all(&self) -> Vec<Tr> {
+        [TrackKind::Video, TrackKind::Audio, TrackKind::Subtitle]
+            .into_iter()
+            .flat_map(|k| (0..self.s.list(k).len()).map(move |i| Tr(k, i)))
+            .collect()
+    }
+    pub fn open_tracks(&self) -> Vec<Tr> {
+        self.all().into_iter().filter(|tr| !self.t(*tr).locked).collect()
+    }
+    pub fn t(&self, tr: Tr) -> &Track {
+        &self.s.list(tr.0)[tr.1]
+    }
+    pub fn tm(&mut self, tr: Tr) -> &mut Track {
+        Arc::make_mut(&mut self.s.list_mut(tr.0)[tr.1])
+    }
+    pub fn c(&self, tr: Tr, i: usize) -> &Clip {
+        &self.s.list(tr.0)[tr.1].clips[i]
+    }
+    pub fn cm(&mut self, tr: Tr, i: usize) -> &mut Clip {
+        Arc::make_mut(&mut self.tm(tr).clips[i])
+    }
+    pub fn src(&self, tr: Tr, c: &Clip) -> Src {
+        Src { grid: self.fd(), ..Src::of(self.p, c, Some(tr.0)) }
+    }
+    pub fn label(&self, tr: Tr) -> String {
+        self.s.track_label(self.t(tr).id)
+    }
+    pub fn unlocked(&self, tr: Tr) -> Result<()> {
+        ensure!(!self.t(tr).locked, "track {} is locked: unlock it to edit it", self.label(tr));
+        Ok(())
+    }
+    pub fn track(&self, id: Id) -> Result<Tr> {
+        self.all().into_iter().find(|tr| self.t(*tr).id == id).with_context(|| format!("no track with id {id}"))
+    }
+    pub fn find(&self, id: Id) -> Result<(Tr, usize)> {
+        self.all().into_iter().find_map(|tr| self.t(tr).index_of(id).map(|i| (tr, i))).with_context(|| format!("no clip with id {id}"))
+    }
+    /// The clip, on an unlocked track.
+    pub fn target(&self, id: Id) -> Result<(Tr, usize)> {
+        let (tr, i) = self.find(id)?;
+        self.unlocked(tr)?;
+        Ok((tr, i))
+    }
+    /// Named clips (which must exist on unlocked tracks) plus, when linked, their partners; in track order.
+    pub fn select(&self, clips: &[Id], linked: bool) -> Result<Vec<Sel>> {
+        ensure!(!clips.is_empty(), "no clips given");
+        let want: HashSet<Id> = clips.iter().copied().collect();
+        let (mut out, mut links) = (Vec::with_capacity(want.len() * 2), HashSet::new());
+        for tr in self.all() {
+            for (i, c) in self.t(tr).clips.iter().enumerate().filter(|(_, c)| want.contains(&c.id)) {
+                self.unlocked(tr)?;
+                out.push(Sel { tr, i, id: c.id, explicit: true });
+                if linked && c.link != 0 {
+                    links.insert(c.link);
+                }
+            }
+        }
+        if out.len() != want.len() {
+            let have: HashSet<Id> = out.iter().map(|s| s.id).collect();
+            bail!("no clip with id {}", clips.iter().find(|c| !have.contains(c)).unwrap());
+        }
+        if !links.is_empty() {
+            for tr in self.all() {
+                out.extend(
+                    self.t(tr)
+                        .clips
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.link != 0 && links.contains(&c.link) && !want.contains(&c.id))
+                        .map(|(i, c)| Sel { tr, i, id: c.id, explicit: false }),
+                );
+            }
+            out.sort_by_key(|s| (s.tr.0 as u8, s.tr.1, s.i));
+        }
+        Ok(out)
+    }
+
+    // -------------------------------------------------------------- links
+    /// After cutting (before anything moves): right parts of one link form a new link, unless an undivided partner still spans the cut.
+    pub fn relink(&mut self) {
+        #[derive(Default)]
+        struct Group {
+            cuts: Vec<(Time, Time)>,
+            spanned: bool,
+            /// Members per segment between the cuts.
+            seg: Vec<Vec<(Tr, usize)>>,
+        }
+        let cuts = std::mem::take(&mut self.cuts);
+        let mut g: HashMap<Id, Group> = HashMap::new();
+        for c in cuts.iter().filter(|c| c.link != 0) {
+            let e = g.entry(c.link).or_default();
+            if !e.cuts.contains(&(c.a, c.b)) {
+                e.cuts.push((c.a, c.b));
+            }
+        }
+        if g.is_empty() {
+            return;
+        }
+        for e in g.values_mut() {
+            e.cuts.sort();
+            e.seg.resize(e.cuts.len() + 1, vec![]);
+        }
+        // (a cut is of one link nearly always: no table is asked for every clip)
+        let few: Option<Vec<Id>> = (g.len() <= 4).then(|| g.keys().copied().collect());
+        for tr in self.all() {
+            let locked = self.t(tr).locked;
+            for (i, c) in self.t(tr).clips.iter().enumerate() {
+                let of = c.link != 0 && few.as_ref().is_none_or(|f| f.contains(&c.link));
+                let Some(e) = of.then(|| g.get_mut(&c.link)).flatten() else { continue };
+                let k = e.cuts.partition_point(|(a, _)| *a <= c.start);
+                // a member reaching over the next cut was not divided there (or lies inside the cleared range)
+                e.spanned |= e.cuts.get(k).is_some_and(|(_, b)| c.end() > *b) || k > 0 && (c.end() <= e.cuts[k - 1].1 || locked);
+                e.seg[k].push((tr, i));
+            }
+        }
+        let mut groups: Vec<(Id, Group)> = g.into_iter().filter(|(_, e)| !e.spanned).collect();
+        groups.sort_by_key(|(l, _)| *l);
+        for (_, e) in groups {
+            for (k, members) in e.seg.iter().enumerate() {
+                let link = match (k, members.len()) {
+                    (_, 0 | 1) => Some(0),
+                    (0, _) => None,
+                    _ => Some(self.p.new_id()),
+                };
+                let Some(link) = link else { continue };
+                for (tr, i) in members {
+                    if !self.t(*tr).locked {
+                        self.cm(*tr, *i).link = link;
+                    }
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- end of edit
+    fn finish(&mut self) {
+        self.relink();
+        if !self.thinned.is_empty() {
+            let mut n: HashMap<Id, (usize, Tr, usize)> = HashMap::new();
+            for tr in self.all() {
+                for (i, c) in self.t(tr).clips.iter().enumerate() {
+                    if c.link != 0 && self.thinned.contains(&c.link) {
+                        n.entry(c.link).or_insert((0, tr, i)).0 += 1;
+                    }
+                }
+            }
+            for (k, tr, i) in n.into_values() {
+                if k == 1 && !self.t(tr).locked {
+                    self.cm(tr, i).link = 0;
+                }
+            }
+        }
+        if self.rippled {
+            self.follow_pictures();
+        }
+        self.s.markers.sort_by_key(|m| (m.t, m.id));
+        let old = self.p.sequences.get(&self.s.id).cloned();
+        for tr in self.all() {
+            let now = &self.s.list(tr.0)[tr.1];
+            let was = old.as_ref().and_then(|o| o.track(now.id)).cloned();
+            if was.as_ref().is_none_or(|o| !Arc::ptr_eq(o, now)) {
+                self.settle(tr);
+                if let Some(was) = was {
+                    self.same_objects(tr, &was);
+                }
+            }
+        }
+    }
+    /// A clip that ended where and as it was is the same object again (what moved there and back, a trim by nothing).
+    fn same_objects(&mut self, tr: Tr, was: &Track) {
+        let (mut k, mut back) = (0, vec![]);
+        for (i, c) in self.t(tr).clips.iter().enumerate() {
+            while was.clips.get(k).is_some_and(|o| o.start < c.start) {
+                k += 1;
+            }
+            let Some(o) = was.clips.get(k) else { break };
+            if o.start == c.start && !Arc::ptr_eq(o, c) && **o == **c {
+                back.push((i, o.clone()));
+            }
+        }
+        if !back.is_empty() {
+            let t = self.tm(tr);
+            back.into_iter().for_each(|(i, c)| t.clips[i] = c);
+        }
+    }
+    /// Fades and transitions never outgrow their clips, and two transitions never overlap inside one.
+    pub(crate) fn settle(&mut self, tr: Tr) {
+        let fd = self.fd();
+        let fit = |max: Time| -> Time { self.s.rate.snap_down(max.max(Time::ZERO)).max(fd) };
+        // (boxed: a clip is large, and nearly none has to be changed)
+        let mut fixes: Vec<(usize, Box<Clip>)> = vec![];
+        let clips = &self.t(tr).clips;
+        // what a cut divided is one for the transitions at its ends: where a run of parts begins, and how long it is
+        let begins: Vec<bool> = (0..clips.len()).map(|i| i == 0 || !crate::through::one_source(&clips[i - 1], &clips[i])).collect();
+        let mut long: Vec<Time> = clips.iter().map(|c| c.dur).collect();
+        for i in (1..clips.len()).rev() {
+            if !begins[i] {
+                long[i - 1] = long[i - 1] + long[i]
+            }
+        }
+        for i in 1..clips.len() {
+            if !begins[i] {
+                long[i] = long[i - 1]
+            }
+        }
+        // how much of the run its own head transition covers, and of the one before
+        let (mut used, mut prev_used) = (Time::ZERO, Time::ZERO);
+        for (i, c) in clips.iter().enumerate() {
+            let prev = (i > 0 && clips[i - 1].end() == c.start).then(|| long[i - 1]);
+            let last = clips.get(i + 1).is_none_or(|n| n.start != c.end());
+            if begins[i] {
+                (prev_used, used) = (used, Time::ZERO)
+            }
+            let mut n: Option<Box<Clip>> = None;
+            if !c.fades_fit() {
+                n = Some(Box::new(Clip::clone(c)));
+                n.as_mut().unwrap().fit_fades();
+            }
+            let mut head = c.head.as_ref().map(|h| h.dur);
+            if let Some(h) = &c.head {
+                let mut h = h.clone();
+                let a = h.align.clamp(0.0, 1.0) as f64;
+                let side = |room: Time, part: f64| if part <= 0.0 { Time::MAX } else { Time((room.0 as f64 / part).floor() as i64) };
+                let max = side(long[i], 1.0 - a).min(prev.map_or(Time::MAX, |p| side(p - prev_used, a)));
+                if h.dur > max {
+                    h.dur = h.dur.min(fit(max));
+                    head = Some(h.dur);
+                }
+                used = after_cut(&h).min(long[i]);
+            }
+            let tail = c.tail.as_ref().map(|t| if last { t.dur.min(fit(long[i] - used)) } else { t.dur.min(fit(long[i])) });
+            if (head, tail) != (c.head.as_ref().map(|h| h.dur), c.tail.as_ref().map(|t| t.dur)) {
+                let n = n.get_or_insert_with(|| Box::new(Clip::clone(c)));
+                if let (Some(h), Some(d)) = (&mut n.head, head) {
+                    h.dur = d;
+                }
+                if let (Some(t), Some(d)) = (&mut n.tail, tail) {
+                    t.dur = d;
+                }
+            }
+            fixes.extend(n.map(|n| (i, n)));
+        }
+        if !fixes.is_empty() {
+            let t = self.tm(tr);
+            fixes.into_iter().for_each(|(i, c)| t.clips[i] = Arc::new(*c));
+        }
+    }
+}

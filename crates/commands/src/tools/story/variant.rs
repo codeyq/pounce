@@ -1,0 +1,826 @@
+//! `variant`: timelines of another shape, length or language that follow a master. What was changed in a variant by hand stays; everything else
+//! comes along when the master changes.
+use super::*;
+use pn_model::merge3;
+use std::collections::{BTreeMap, HashSet};
+
+pub(super) fn tools() -> Vec<ToolDef> {
+    vec![
+        D { name: "variant", title: "Variants of a timeline", zh: "多版本", core: false, ro: false, destr: false, idem: false, ops: &["create", "list", "update", "detach", "render"],
+            desc: "Versions of one timeline that follow it: op=create(timeline?, shape: \"9:16\" | \"1:1\" | \"4:5\" | \"16:9\" or size [w,h], secs?, language?, name?, reframe=true) makes a timeline of that shape in which the subject stays in the frame, titles stay readable, and (secs) the weakest shots are left out until it is short enough while the music goes on and is faded, (language: zh, en ...) tracks of other languages are left out: a track belongs to a language when its name holds it, such as \"Subtitles zh\" ; list() what follows what, how much it is behind, what was changed by hand ; update(timeline: a variant, or a master for all of its variants) brings the master's changes over: clips changed by hand keep what was changed, the rest of them follows; conflicts and what was kept are told ; detach(timeline) ends it, the timeline stays ; render(timeline: master, folder, preset?, settings?) renders every variant (and master=true the master) into a folder. Clips of a variant are ordinary clips.",
+            schema: || obj(json!({"shape": st("width:height."), "size": nums("[width, height]"), "secs": num("Length in seconds."), "language": st("zh, en, ja ..."), "name": st("Name of the variant."), "reframe": boolean("Keep the subject in the frame (default true)."), "folder": st("render: folder."), "preset": st("render: preset id."), "settings": free("render: export settings."), "master": boolean("render: the master as well."), "start": boolean("render: at once (default true)."), "timeline": tl_s()})), run }.into(),
+    ]
+}
+fn key(c: Id) -> String {
+    format!("{c}")
+}
+const LANGUAGES: &[(&str, &[&str])] = &[
+    ("zh", &["zh", "cn", "chinese", "中文", "简体", "繁体", "普通话"]),
+    ("en", &["en", "english", "英文", "英语"]),
+    ("ja", &["ja", "jp", "japanese", "日文", "日语"]),
+    ("ko", &["ko", "kr", "korean", "韩文", "韩语"]),
+    ("fr", &["fr", "french"]),
+    ("de", &["de", "german"]),
+    ("es", &["es", "spanish"]),
+];
+/// Language a track's name names.
+fn language(name: &str) -> Option<&'static str> {
+    let n = name.to_lowercase();
+    let words: Vec<&str> = n.split(|c: char| !c.is_alphanumeric()).collect();
+    LANGUAGES.iter().find(|(_, l)| l.iter().any(|w| if w.is_ascii() { words.contains(w) } else { n.contains(w) })).map(|l| l.0)
+}
+fn size_of(a: &Args, m: &Sequence) -> Result<[u32; 2]> {
+    if let Some(v) = a.get("size") {
+        let (w, h) = super::super::project::size_of(v)?;
+        return Ok([w, h]);
+    }
+    let Some(s) = a.str("shape") else { return Ok([m.width, m.height]) };
+    let k = super::super::vision::look::aspect(s)?;
+    // 1080 pixels on the short side, 2160 when the master has them
+    let short = if m.width.min(m.height) >= 2160 { 2160.0 } else { 1080.0f64.min(m.width.min(m.height) as f64) };
+    let (w, h) = if k < 1.0 { (short, short / k) } else { (short * k, short) };
+    Ok([(w / 2.0).round() as u32 * 2, (h / 2.0).round() as u32 * 2])
+}
+// ------------------------------------------------------------------ following
+/// Stretches of the master that a shorter version keeps.
+struct Kept {
+    parts: Vec<(Time, Time)>,
+    notes: Vec<String>,
+}
+impl Kept {
+    fn len(&self) -> Time {
+        self.parts.iter().fold(Time::ZERO, |s, p| s + (p.1 - p.0))
+    }
+    /// Pieces of a stretch of the master: (start there, start here, length).
+    fn pieces(&self, a: Time, b: Time) -> Vec<(Time, Time, Time)> {
+        let mut at = Time::ZERO;
+        let mut out = vec![];
+        for (x, y) in &self.parts {
+            let (s, e) = (a.max(*x), b.min(*y));
+            if e > s {
+                out.push((s, at + (s - *x), e - s));
+            }
+            at += *y - *x;
+        }
+        out
+    }
+}
+/// Leaves out the weakest shots until the rest is short enough; the first and the last stay.
+fn shorten(p: &Project, m: &Sequence, secs: f64) -> Kept {
+    let whole = Kept { parts: vec![(Time::ZERO, m.duration())], notes: vec![] };
+    if secs <= 0.0 || m.duration().secs() <= secs + 0.05 {
+        return whole;
+    }
+    let (runs, _) = seen::runs(m, 0, m.frame_count());
+    let mut edges: Vec<i64> = runs.iter().map(|r| r.start).chain([0, m.frame_count()]).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let shots: Vec<(i64, i64)> = edges.windows(2).map(|w| (w[0], w[1])).collect();
+    let worth = |s: &(i64, i64)| -> f32 {
+        let Some(r) = runs.iter().find(|r| r.start == s.0) else { return 0.0 };
+        match known(p, r.clip.media).filter(|_| r.clip.kind == ClipKind::Media) {
+            Some(f) => {
+                let t = r.clip.source_time(m.rate.from_frame(s.0)).secs();
+                let x = f.shots.iter().find(|x| t < x.end).or(f.shots.last()).cloned().unwrap_or_default();
+                let n = x.within(t, t + (s.1 - s.0) as f64 / m.rate.fps()).map(|k| k.good).collect::<Vec<_>>();
+                0.5 * x.keeper + 0.5 * n.iter().sum::<f32>() / n.len().max(1) as f32
+            }
+            // not looked at: in the middle
+            None => 0.5,
+        }
+    };
+    let w: Vec<f32> = shots.iter().map(worth).collect();
+    let mut keep = vec![true; shots.len()];
+    let frames = (secs * m.rate.fps()).round() as i64;
+    let mut notes = vec![];
+    loop {
+        let total: i64 = shots.iter().zip(&keep).filter(|x| *x.1).map(|x| x.0.1 - x.0.0).sum();
+        if total <= frames {
+            break;
+        }
+        let over = total - frames;
+        // the weakest whose going does not make it far too short; a long hole in the story costs more than a short one
+        let pick = (1..shots.len().saturating_sub(1))
+            .filter(|i| keep[*i])
+            .min_by(|a, b| {
+                let cost = |i: usize| {
+                    let d = shots[i].1 - shots[i].0;
+                    w[i] + 0.4 * ((d - over).max(0) as f32 / frames.max(1) as f32) + if keep[i - 1] { 0.0 } else { 0.1 }
+                };
+                cost(*a).total_cmp(&cost(*b)).then(a.cmp(b))
+            });
+        let Some(i) = pick else { break };
+        keep[i] = false;
+        let name = runs.iter().find(|r| r.start == shots[i].0).map_or(String::new(), |r| r.clip.name.clone());
+        notes.push(format!("left out frames {} to {} {name}: worth {:.2}, the least of what could go", shots[i].0, shots[i].1, w[i]));
+    }
+    let mut parts: Vec<(Time, Time)> = vec![];
+    for (s, _) in shots.iter().zip(&keep).filter(|x| *x.1) {
+        let (a, b) = (m.rate.from_frame(s.0), m.rate.from_frame(s.1));
+        match parts.last_mut() {
+            Some(l) if l.1 == a => l.1 = b,
+            _ => parts.push((a, b)),
+        }
+    }
+    // two shots cannot be left out: the end is cut
+    let k = Kept { parts, notes };
+    if k.len().secs() > secs + 0.5 {
+        let mut k = k;
+        let mut over = k.len() - m.rate.from_frame(frames);
+        while over.0 > 0 {
+            let Some(l) = k.parts.last_mut() else { break };
+            let cut = over.min(l.1 - l.0 - m.rate.frame_dur());
+            l.1 = l.1 - cut;
+            over = over - cut;
+            if over.0 > 0 && k.parts.len() > 1 {
+                over = over - m.rate.frame_dur();
+                k.parts.pop();
+            } else {
+                break;
+            }
+        }
+        k.notes.push("the end was cut to the wanted length".into());
+        return k;
+    }
+    k
+}
+fn same_shape(m: &Sequence, size: [u32; 2]) -> bool {
+    (m.width as f64 * size[1] as f64 / (m.height as f64 * size[0] as f64)).ln().abs() <= 0.02
+}
+/// A clip of the master as it is in the variant; `id` and `link` are given by the caller.
+fn adapt(p: &Project, c: &Clip, m: &Sequence, size: [u32; 2], src: Option<f64>) -> Result<Clip> {
+    // in a frame of the same shape it looks the same
+    let mut n = if same_shape(m, size) { pn_model::edit::clip_into(p, c, (m.width, m.height), &Sequence { width: size[0], height: size[1], scaling: m.scaling, ..Default::default() }) } else { c.clone() };
+    let (k, was) = (size[0] as f64 / size[1] as f64, m.width as f64 / m.height as f64);
+    let (kx, ky) = (size[0] as f32 / m.width.max(1) as f32, size[1] as f32 / m.height.max(1) as f32);
+    if c.kind == ClipKind::Title && k < 0.75 && was >= 0.75 {
+        // where the buttons of the player are nothing is written
+        let s = schemas::title();
+        if !c.gen_params.animated("position") {
+            let v = c.gen_params.value(s, "position", Time::ZERO);
+            let y = v[1].clamp(0.12, 0.80);
+            if y != v[1] {
+                n.gen_params.set(s, "position", [v[0], y, 0.0, 0.0], None)?;
+            }
+        }
+        if c.gen_params.float(s, "max_width", Time::ZERO) < 0.8 {
+            n.gen_params.set_f(s, "max_width", 0.86)?;
+        }
+    }
+    let shown = matches!(c.kind, ClipKind::Media | ClipKind::Compound | ClipKind::Multicam);
+    if shown && (k / was).ln().abs() > 0.02 {
+        let s = schemas::clip_video();
+        if c.video.is_default("fit") && src.is_none_or(|a| (a / k).ln().abs() > 0.02) {
+            n.video.set_json(s, "fit", &json!("fill"), None)?;
+        }
+        // places are pixels of the timeline
+        if !c.video.is_default("position") {
+            match c.video.keys("position") {
+                Some(keys) => {
+                    let l: Vec<Keyframe> = keys.iter().map(|q| Keyframe { v: [q.v[0] * kx, q.v[1] * ky, 0.0, 0.0], ..q.clone() }).collect();
+                    n.video.set_keys(s, "position", l)?;
+                }
+                None => {
+                    let v = c.video.value(s, "position", Time::ZERO);
+                    n.video.set(s, "position", [v[0] * kx, v[1] * ky, 0.0, 0.0], None)?;
+                }
+            }
+        }
+    }
+    Ok(n)
+}
+/// What the master gives now: tracks in their order, clips by a key that stays the same (master clip, and number of the piece).
+struct Made {
+    tracks: Vec<(TrackKind, Id, Track)>,
+    /// (key, master track, clip with the master's id and link)
+    clips: Vec<(String, Id, Clip)>,
+    markers: Vec<Marker>,
+    notes: Vec<String>,
+}
+fn generate(p: &Project, m: &Sequence, v: &Variant) -> Result<Made> {
+    let kept = shorten(p, m, v.secs);
+    let whole = kept.parts.len() == 1 && kept.len() == m.duration();
+    let end = kept.len();
+    let mut out = Made { tracks: vec![], clips: vec![], markers: vec![], notes: kept.notes.clone() };
+    for (kind, list) in [(TrackKind::Video, &m.video), (TrackKind::Audio, &m.audio), (TrackKind::Subtitle, &m.subs)] {
+        for t in list {
+            if !v.language.is_empty() && language(&t.name).is_some_and(|l| l != v.language) {
+                out.notes.push(format!("track {} is in another language", if t.name.is_empty() { m.track_label(t.id) } else { t.name.clone() }));
+                continue;
+            }
+            out.tracks.push((kind, t.id, Track { clips: vec![], ..(**t).clone() }));
+            for c in &t.clips {
+                let media = p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media);
+                let src = media.and_then(|x| x.info.video.first()).map(|x| x.width.max(1) as f64 / x.height.max(1) as f64);
+                let made = adapt(p, c, m, v.size, src)?;
+                let alone = kind == TrackKind::Audio && c.kind == ClipKind::Media && media.is_some_and(|x| !x.info.has_video());
+                // music goes on under the cut and ends with the film
+                let bed = alone && c.dur.secs() > 0.6 * m.duration().secs();
+                if whole || bed {
+                    if c.start >= end {
+                        continue;
+                    }
+                    let mut n = made;
+                    if n.end() > end {
+                        n.dur = end - n.start;
+                        n.set_fade_out(n.fade_out.max(m.rate.snap(Time::SECOND * 2)).min(n.dur));
+                        n.tail = None;
+                    }
+                    out.clips.push((key(c.id), t.id, n));
+                    continue;
+                }
+                for (i, (from, at, len)) in kept.pieces(c.start, c.end()).into_iter().enumerate() {
+                    let mut n = made.clone();
+                    let off = from - c.start;
+                    let used = c.source_time(from);
+                    if n.remap.len() < 2 && !n.reverse && !n.freeze {
+                        n.src_in = if c.has_source() { used } else { n.src_in };
+                    } else if n.reverse {
+                        n.src_in = n.src_in + (c.end() - from - len).mul_f64(n.speed.abs());
+                    }
+                    n.key_origin = c.key_origin + off;
+                    (n.start, n.dur) = (at, len);
+                    if c.life != Beyond::default() {
+                        n.life = Beyond { before: c.life.before + off, after: c.life.after + (c.end() - from - len) }
+                    }
+                    // transitions and fades belong to the ends that are still there
+                    if off.0 > 0 {
+                        n.head = None;
+                        n.set_fade_in(Time::ZERO);
+                    }
+                    if from + len < c.end() {
+                        n.tail = None;
+                        n.set_fade_out(Time::ZERO);
+                    }
+                    if n.fade_in > len {
+                        n.set_fade_in(len)
+                    }
+                    if n.fade_out > len - n.fade_in {
+                        n.set_fade_out(len - n.fade_in)
+                    }
+                    out.clips.push((if i == 0 { key(c.id) } else { format!("{}.{i}", c.id) }, t.id, n));
+                }
+            }
+        }
+    }
+    for k in &m.markers {
+        if let Some((_, at, _)) = kept.pieces(k.t, k.t + m.rate.frame_dur()).first() {
+            out.markers.push(Marker { t: *at, ..k.clone() });
+        }
+    }
+    Ok(out)
+}
+/// The same clip but for who it is.
+fn bare(c: &Clip) -> Clip {
+    Clip { id: 0, link: 0, ..c.clone() }
+}
+/// Links of the master's clips, carried over as links of their own.
+fn links(p: &mut Project, map: &mut BTreeMap<Id, Id>, l: Id) -> Id {
+    if l == 0 {
+        return 0;
+    }
+    if let Some(x) = map.get(&l) {
+        return *x;
+    }
+    let n = p.new_id();
+    map.insert(l, n);
+    n
+}
+#[derive(Default)]
+struct Told {
+    added: usize,
+    changed: usize,
+    removed: usize,
+    kept: Vec<String>,
+    conflicts: Vec<String>,
+    notes: Vec<String>,
+    /// Clips whose subject has to be found again.
+    reframe: Vec<Id>,
+}
+/// Brings a variant to what its master gives now. The same for making one: there is nothing in it yet.
+fn follow(p: &mut Project, sid: Id) -> Result<Told> {
+    let v = p.story.variants.get(&sid).cloned().with_context(|| format!("timeline:{sid} follows no other timeline"))?;
+    let m = p.seq(v.master).cloned().with_context(|| format!("the master timeline:{} of timeline:{sid} is gone; variant(op=detach) ends it", v.master))?;
+    let g = generate(p, &m, &v)?;
+    let mut told = Told { notes: g.notes.clone(), ..Default::default() };
+    let mut now = (**p.seq(sid).with_context(|| format!("no timeline:{sid}"))?).clone();
+    let mut next = Variant { made: BTreeMap::new(), tracks: BTreeMap::new(), seen: m.print(), ..v.clone() };
+    (now.rate, now.start_tc, now.drop_frame, now.sample_rate) = (m.rate, m.start_tc, m.drop_frame, m.sample_rate);
+    (now.grade, now.master, now.master_fx, now.master_muted) = (m.grade.clone(), m.master.clone(), m.master_fx.clone(), m.master_muted);
+    if v.tracks.is_empty() {
+        // what it has of its own may become another one's by hand
+        (now.scaling, now.output, now.peak_nits, now.loudness, now.true_peak) = (m.scaling, m.output.clone(), m.peak_nits, m.loudness, m.true_peak);
+    }
+    if same_shape(&m, v.size) {
+        now.grade = now.grade.map(|g| Arc::new(ed::grade_into(&g, (m.width, m.height), (v.size[0], v.size[1]))));
+    }
+    (now.buses, now.vcas, now.script) = (m.buses.clone(), m.vcas.clone(), m.script.clone());
+    // ids of the clips that are there, by the master's
+    let here: BTreeMap<Id, (Id, ClipRef)> = now.tracks().flat_map(|t| t.clips.iter().map(move |c| (c.id, (t.id, c.clone())))).collect();
+    let ours: HashSet<Id> = v.made.values().map(|c| c.id).collect();
+    let mut link = BTreeMap::new();
+    for (k, id, _) in &g.tracks {
+        let t = match v.tracks.get(id).filter(|t| now.track(**t).is_some()) {
+            Some(t) => *t,
+            None => {
+                let n = p.new_id();
+                let at = now.list(*k).len();
+                now.list_mut(*k).insert(at, Arc::new(Track { id: n, kind: *k, ..Default::default() }));
+                n
+            }
+        };
+        next.tracks.insert(*id, t);
+    }
+    // all copies first: what linked parameters of the master say of its clips means those of the variant
+    let mut copies: Vec<Clip> = vec![];
+    for (k, _, c) in &g.clips {
+        let l = links(p, &mut link, c.link);
+        let old = v.made.get(k);
+        let id = match old {
+            Some(o) => o.id,
+            None => p.new_id(),
+        };
+        let mut fresh = Clip { id, link: l, ..c.clone() };
+        // effects, nodes and windows are copies with ids of their own
+        match old {
+            Some(o) => keep_ids(p, &mut fresh, o),
+            None => fresh_ids(p, &mut fresh),
+        }
+        copies.push(fresh);
+    }
+    pn_model::links::follow_copies(g.clips.iter().map(|x| &x.2).zip(&mut copies).collect());
+    let mut lay: BTreeMap<Id, Vec<Clip>> = BTreeMap::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
+    for ((k, track, _), mut fresh) in g.clips.iter().zip(copies) {
+        seen_keys.insert(k.clone());
+        let home = next.tracks[track];
+        let old = v.made.get(k);
+        let there = old.and_then(|o| here.get(&o.id));
+        let (id, l) = (fresh.id, fresh.link);
+        let moved_source = old.is_none_or(|o| (o.media, o.src_in, o.dur, o.speed.to_bits(), o.reverse) != (fresh.media, fresh.src_in, fresh.dur, fresh.speed.to_bits(), fresh.reverse));
+        match (old, there) {
+            (Some(o), Some((at, cur))) => {
+                // what reframing did belongs to what was made
+                if !moved_source {
+                    for key in ["position", "zoom"] {
+                        if o.video.animated(key) && !fresh.video.animated(key) {
+                            if let Some(keys) = o.video.keys(key) {
+                                fresh.video.set_keys(schemas::clip_video(), key, keys.to_vec())?;
+                            }
+                        }
+                    }
+                }
+                let by_hand = bare(cur) != bare(o);
+                let mut c = fresh.clone();
+                if by_hand {
+                    let (vb, vo, vt) = (serde_json::to_value(bare(o))?, serde_json::to_value(bare(cur))?, serde_json::to_value(bare(&fresh))?);
+                    let mut con: Vec<merge3::Conflict> = vec![];
+                    let name = cid(cur.id);
+                    let mv = merge3::value(Some(&vb), Some(&vo), Some(&vt), &name, "", &mut con).unwrap_or(vo);
+                    c = serde_json::from_value(mv).context("a merged clip cannot be read")?;
+                    (c.id, c.link) = (id, l);
+                    told.kept.push(format!("{name} {}", cur.name));
+                    told.conflicts.extend(con.into_iter().map(|x| format!("{} {}: {}; what was set here was kept", x.object, x.field, x.text)));
+                }
+                if bare(&c) != bare(cur) {
+                    told.changed += 1;
+                }
+                if moved_source && !by_hand {
+                    told.reframe.push(id);
+                }
+                let track = if now.track(*at).is_some() && by_hand && v.tracks.values().all(|t| t != at) { *at } else { home };
+                lay.entry(track).or_default().push(c);
+            }
+            (Some(o), None) => {
+                // deleted by hand: stays deleted
+                told.kept.push(format!("{} was deleted here and stays away", o.name));
+                next.made.insert(k.clone(), Arc::new(fresh));
+                continue;
+            }
+            (None, _) => {
+                told.added += 1;
+                told.reframe.push(id);
+                lay.entry(home).or_default().push(fresh.clone());
+            }
+        }
+        next.made.insert(k.clone(), Arc::new(fresh));
+    }
+    told.removed = v.made.iter().filter(|(k, c)| !seen_keys.contains(*k) && here.contains_key(&c.id)).count();
+    // what was put here by hand
+    for (id, (track, c)) in &here {
+        if !ours.contains(id) {
+            lay.entry(*track).or_default().push((**c).clone());
+            told.kept.push(format!("{} {} was put here", cid(*id), c.name));
+        }
+    }
+    for t in now.tracks_mut() {
+        let t = Arc::make_mut(t);
+        t.clips = lay.remove(&t.id).unwrap_or_default().into_iter().map(Arc::new).collect();
+        t.clips.sort_by_key(|c| (c.start, c.id));
+        // what was put here gives way to nothing: it moves to a track of its own
+        let mut over: Vec<ClipRef> = vec![];
+        let mut k = 1;
+        while k < t.clips.len() {
+            if t.clips[k - 1].end() > t.clips[k].start {
+                let own = !ours.contains(&t.clips[k].id) && here.contains_key(&t.clips[k].id);
+                let gone = if own { t.clips.remove(k) } else { t.clips.remove(k - 1) };
+                over.push(gone);
+            } else {
+                k += 1
+            }
+        }
+        for c in over {
+            told.conflicts.push(format!("{} {} would lie over a clip of the master: it was left out; undo brings it back", cid(c.id), c.name));
+        }
+    }
+    for (k, id, t) in &g.tracks {
+        let home = next.tracks[id];
+        if let Some(x) = now.list_mut(*k).iter_mut().find(|x| x.id == home) {
+            let x = Arc::make_mut(x);
+            *x = Track { id: home, clips: std::mem::take(&mut x.clips), ..t.clone() };
+        }
+    }
+    pn_model::duck::follow(&mut now, &next.tracks.iter().map(|(a, b)| (*a, *b)).collect());
+    // buses, sends and groups are its own: the same ones every time it follows
+    pn_model::mixing::rename(&mut now, &mut |id| {
+        let own = v.tracks.get(id).copied().unwrap_or_else(|| p.new_id());
+        next.tracks.insert(*id, own);
+        *id = own;
+    });
+    let mine: HashSet<String> = now.markers.iter().map(|m| format!("{:?}{}", m.t, m.name)).collect();
+    for k in &g.markers {
+        if !mine.contains(&format!("{:?}{}", k.t, k.name)) {
+            let id = p.new_id();
+            now.markers.push(Marker { id, ..k.clone() });
+        }
+    }
+    now.markers.sort_by_key(|m| (m.t, m.id));
+    (now.width, now.height) = (v.size[0], v.size[1]);
+    p.sequences.insert(sid, Arc::new(now));
+    // a clip whose partner did not come along is linked to nobody
+    super::super::edit::unlink_widows(p, sid)?;
+    Arc::make_mut(&mut p.story).variants.insert(sid, next);
+    Ok(told)
+}
+/// Gives the nodes of a copied grade other ids, with everything that names them.
+fn renumber(g: &Grade, ids: &[Id], windows: &mut dyn FnMut(usize, usize) -> Id) -> Grade {
+    let mut g = g.clone();
+    let map: BTreeMap<Id, Id> = g.nodes.iter().zip(ids).map(|(n, id)| (n.id, *id)).collect();
+    let to = |id: Id| map.get(&id).copied().unwrap_or(0);
+    g.output = to(g.output);
+    for (i, n) in g.nodes.iter_mut().enumerate() {
+        n.id = to(n.id);
+        n.key_in = to(n.key_in);
+        n.inputs.iter_mut().for_each(|x| *x = to(*x));
+        n.windows.iter_mut().enumerate().for_each(|(k, w)| w.id = windows(i, k));
+    }
+    g
+}
+/// Ids of effects, nodes, windows and markers of a copy.
+fn fresh_ids(p: &mut Project, c: &mut Clip) {
+    for e in c.fx.iter_mut().chain(&mut c.afx) {
+        e.id = p.new_id();
+        e.masks.iter_mut().for_each(|m| Arc::make_mut(m).id = p.new_id());
+    }
+    c.markers.iter_mut().for_each(|m| m.id = p.new_id());
+    if let Some(g) = c.grade.take() {
+        let ids: Vec<Id> = g.nodes.iter().map(|_| p.new_id()).collect();
+        c.grade = Some(Arc::new(renumber(&g, &ids, &mut |_, _| p.new_id())));
+    }
+    c.versions.clear();
+}
+/// The copy made before lends its ids: what is addressed stays addressed. What is new has new ones.
+fn keep_ids(p: &mut Project, c: &mut Clip, old: &Clip) {
+    let mut lend = |now: &mut Vec<Effect>, was: &[Effect]| {
+        for (i, e) in now.iter_mut().enumerate() {
+            let old = was.get(i).filter(|o| o.kind == e.kind);
+            e.id = old.map_or_else(|| p.new_id(), |o| o.id);
+            for (k, m) in e.masks.iter_mut().enumerate() {
+                Arc::make_mut(m).id = old.and_then(|o| o.masks.get(k)).map_or_else(|| p.new_id(), |o| o.id)
+            }
+        }
+    };
+    lend(&mut c.fx, &old.fx);
+    lend(&mut c.afx, &old.afx);
+    for (i, m) in c.markers.iter_mut().enumerate() {
+        m.id = old.markers.get(i).map_or_else(|| p.new_id(), |o| o.id)
+    }
+    if let Some(g) = c.grade.take() {
+        let was = old.grade.clone().unwrap_or_default();
+        let ids: Vec<Id> = (0..g.nodes.len()).map(|i| was.nodes.get(i).map_or_else(|| p.new_id(), |n| n.id)).collect();
+        c.grade = Some(Arc::new(renumber(&g, &ids, &mut |i, k| was.nodes.get(i).and_then(|n| n.windows.get(k)).map_or_else(|| p.new_id(), |w| w.id))));
+    }
+    c.versions.clear();
+}
+// ------------------------------------------------------------------ the command
+/// Keeps the subject in the frame of the clips that are new or show something else now; what cannot be reframed stays in the middle.
+fn keep_subjects(app: &App, c: &Ctx, sid: Id, clips: &[Id], notes: &mut Vec<String>) -> Result<usize> {
+    let p = app.project();
+    let s = p.seq(sid).cloned().context("timeline")?;
+    let k = s.width as f64 / s.height.max(1) as f64;
+    let able: Vec<String> = clips
+        .iter()
+        .filter(|id| {
+            s.video.iter().any(|t| t.clips.iter().any(|x| {
+                x.id == **id && x.kind == ClipKind::Media && x.stabilization.is_none() && p.media.get(&x.media).is_some_and(|m| !m.offline && !m.info.is_still() && m.info.video.first().is_some_and(|v| (v.width.max(1) as f64 / v.height.max(1) as f64 / k).ln().abs() > 0.02))
+            }))
+        })
+        .map(|id| cid(*id))
+        .collect();
+    if able.is_empty() {
+        return Ok(0);
+    }
+    let n = able.len();
+    if let Err(e) = app.call(c, "stabilize", json!({"op": "reframe", "clips": able, "timeline": format!("timeline:{sid}")})) {
+        ensure!(!(c.cancelled)(), "cancelled");
+        notes.push(format!("the frame stays in the middle: {e:#}"));
+        return Ok(0);
+    }
+    // what was found is part of what was made, not a change by hand
+    app.mutate(&Args::new(json!({}))?, "Reframe", |p| {
+        let s = p.seq(sid).cloned().context("timeline")?;
+        let v = Arc::make_mut(&mut p.story).variants.get_mut(&sid).context("variant")?;
+        for x in v.made.values_mut() {
+            let Some(cur) = s.clip(x.id).filter(|_| clips.contains(&x.id)) else { continue };
+            *x = Arc::new((**cur).clone());
+        }
+        Ok(())
+    })?;
+    Ok(n)
+}
+fn tell(t: &Told, n: usize) -> Value {
+    let mut o = json!({"added": t.added, "changed": t.changed, "removed": t.removed, "reframed": n});
+    for (k, l) in [("kept_by_hand", &t.kept), ("conflicts", &t.conflicts), ("notes", &t.notes)] {
+        if !l.is_empty() {
+            let mut v: Vec<String> = l.iter().take(12).cloned().collect();
+            if l.len() > 12 {
+                v.push(format!("{} more", l.len() - 12));
+            }
+            o[k] = json!(v);
+        }
+    }
+    o
+}
+fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    let p = app.project();
+    Ok(match a.op() {
+        "create" => {
+            let m = app.seq(a)?;
+            ensure!(!p.story.variants.contains_key(&m.id), "'{}' is itself a variant; make the new one of its master", m.name);
+            let size = size_of(a, &m)?;
+            let secs = a.f64("secs").unwrap_or(0.0);
+            ensure!(secs == 0.0 || secs >= 1.0, "secs: {secs} is too short");
+            let lang = match a.str("language") {
+                Some(l) => language(l).with_context(|| format!("language '{l}' is not one of {}", LANGUAGES.iter().map(|l| l.0).collect::<Vec<_>>().join(", ")))?.to_string(),
+                None => String::new(),
+            };
+            ensure!(size != [m.width, m.height] || secs > 0.0 || !lang.is_empty(), "nothing would be different: give shape (or size), secs or language");
+            let name = a.str("name").map_or_else(
+                || {
+                    let mut s = format!("{} {}", m.name, a.str("shape").map_or(format!("{}x{}", size[0], size[1]), String::from));
+                    if secs > 0.0 {
+                        s += &format!(" {secs:.0}s")
+                    }
+                    if !lang.is_empty() {
+                        s += &format!(" {lang}")
+                    }
+                    s
+                },
+                String::from,
+            );
+            let mut v = Variant { master: m.id, size, secs, language: lang, reframe: a.bool("reframe").unwrap_or(true), ..Default::default() };
+            let dry = a.bool("dry_run") == Some(true);
+            let mut notes = vec![];
+            let ((sid, t, n), info) = app.batch(a, &format!("Variant {name}"), || {
+                let active = app.project().active_sequence;
+                let ((sid, t), _) = app.mutate(&Args::new(json!({}))?, "Variant", |p| {
+                    let sid = ed::new_sequence(p, &name, m.rate, size[0], size[1], 0, 0)?;
+                    p.active_sequence = active;
+                    let bin = p.seq(m.id).map_or(0, |s| s.bin);
+                    p.seq_mut(sid)?.bin = bin;
+                    v.seen = 0;
+                    Arc::make_mut(&mut p.story).variants.insert(sid, v.clone());
+                    let t = follow(p, sid)?;
+                    Ok((sid, t))
+                })?;
+                let n = if v.reframe && !dry { keep_subjects(app, c, sid, &t.reframe, &mut notes)? } else { 0 };
+                Ok((sid, t, n))
+            })?;
+            let mut o = with(info, tell(&t, n));
+            o["size"] = json!(size);
+            let made = app.project();
+            // (it is there in the draft of a rehearsal that goes on, and nowhere after one that is alone)
+            if let Some(s) = made.seq(sid) {
+                o["timeline"] = json!(format!("timeline:{sid}"));
+                o["duration_s"] = json!(r3(s.duration().secs()));
+            }
+            if !notes.is_empty() {
+                o["warnings"] = json!(notes);
+            }
+            o
+        }
+        "list" => {
+            let mut behind = 0;
+            let l: Vec<Value> = p
+                .story
+                .variants
+                .iter()
+                .filter_map(|(id, v)| {
+                    let s = p.seq(*id)?;
+                    let m = p.seq(v.master);
+                    let late = m.is_some_and(|m| m.print() != v.seen);
+                    behind += late as usize;
+                    let hand: Vec<String> = v.made.values().filter_map(|x| s.clip(x.id).filter(|c| bare(c) != bare(x)).map(|c| format!("{} {}", cid(c.id), c.name))).collect();
+                    Some(json!({"timeline": format!("timeline:{id}"), "name": s.name, "master": format!("timeline:{}", v.master), "master_name": m.map(|m| m.name.clone()), "size": v.size, "secs": if v.secs > 0.0 { json!(v.secs) } else { Value::Null }, "language": v.language, "behind": late, "changed_by_hand": hand}))
+                })
+                .collect();
+            json!({"variants": l, "behind": behind})
+        }
+        "update" => {
+            let s = app.seq(a)?;
+            let ids: Vec<Id> = if p.story.variants.contains_key(&s.id) { vec![s.id] } else { p.story.variants.iter().filter(|(k, v)| v.master == s.id && p.seq(**k).is_some()).map(|x| *x.0).collect() };
+            ensure!(!ids.is_empty(), "'{}' is no variant and nothing follows it; variant(op=create) makes one", s.name);
+            let dry = a.bool("dry_run") == Some(true);
+            let mut warn = vec![];
+            let (out, info) = app.batch(a, "Update variants", || {
+                let mut out = vec![];
+                for id in &ids {
+                    let (t, _) = app.mutate(&Args::new(json!({}))?, "Variant", |p| follow(p, *id))?;
+                    let v = app.project().story.variants.get(id).cloned().unwrap_or_default();
+                    let n = if v.reframe && !dry { keep_subjects(app, c, *id, &t.reframe, &mut warn)? } else { 0 };
+                    let name = app.project().seq(*id).map_or(String::new(), |s| s.name.clone());
+                    out.push(with(json!({"timeline": format!("timeline:{id}"), "name": name}), tell(&t, n)));
+                }
+                Ok(out)
+            })?;
+            let mut o = with(info, json!({"updated": out}));
+            if !warn.is_empty() {
+                o["warnings"] = json!(warn);
+            }
+            o
+        }
+        "detach" => {
+            let s = app.seq(a)?;
+            ensure!(p.story.variants.contains_key(&s.id), "'{}' follows no other timeline", s.name);
+            let (_, info) = app.mutate(a, &format!("Detach {}", s.name), |p| {
+                Arc::make_mut(&mut p.story).variants.remove(&s.id);
+                Ok(())
+            })?;
+            with(info, json!({"detached": format!("timeline:{}", s.id)}))
+        }
+        _ => render_all(app, c, a)?,
+    }
+    .into())
+}
+/// Of the files that the settings make.
+fn extension(a: &Args) -> String {
+    let set = a.get("settings");
+    let word = |k: &str| set.and_then(|s| s.get(k)).and_then(Value::as_str);
+    let preset = a.str("preset").and_then(|p| pn_engine::render_presets::get(p).map(|x| pn_engine::job::extension(&x.params).to_string()).or_else(|| pn_engine::export::PRESETS.iter().find(|x| x.id == p).map(|x| x.ext.into())));
+    match word("kind") {
+        Some("image_sequence" | "still") => match word("image_format").unwrap_or("png16") {
+            "jpeg" => "jpg".into(),
+            "tiff8" | "tiff16" => "tif".into(),
+            "dpx10" => "dpx".into(),
+            f => f.trim_end_matches(|c: char| c.is_ascii_digit()).into(),
+        },
+        Some("audio_only") => word("audio_file").unwrap_or("wav").into(),
+        Some("animation") => match word("animation").unwrap_or("gif") {
+            "apng" => "png".into(),
+            f => f.into(),
+        },
+        _ => match word("codec") {
+            Some(c) => if c.starts_with("prores") { "mov".into() } else { "mp4".into() },
+            None => preset.unwrap_or("mp4".into()),
+        },
+    }
+}
+fn render_all(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
+    let p = app.project();
+    let s = app.seq(a)?;
+    let master = p.story.variants.get(&s.id).map_or(s.id, |v| v.master);
+    let mut ids: Vec<Id> = p.story.variants.iter().filter(|(k, v)| v.master == master && p.seq(**k).is_some()).map(|x| *x.0).collect();
+    if a.bool("master") == Some(true) {
+        ids.insert(0, master);
+    }
+    ensure!(!ids.is_empty(), "nothing follows '{}'; variant(op=create) makes versions", s.name);
+    let late: Vec<String> = ids.iter().filter(|i| p.story.variants.get(i).is_some_and(|v| p.seq(v.master).is_some_and(|m| m.print() != v.seen))).filter_map(|i| p.seq(*i)).map(|s| s.name.clone()).collect();
+    ensure!(late.is_empty() || a.bool("dry_run") == Some(true), "{} are behind their master: variant(op=update) brings them along, or detach them", late.join(", "));
+    let dir = a.str("folder").map(abs_path).context("folder is required: where the files go")?;
+    let mut jobs = vec![];
+    let ext = extension(a);
+    for id in &ids {
+        let q = p.seq(*id).context("timeline")?;
+        let name: String = q.name.chars().map(|c| if matches!(c, '/' | ':' | '\\') { '_' } else { c }).collect();
+        let mut args = json!({"op": "add", "timeline": format!("timeline:{id}"), "path": dir.join(format!("{name}.{ext}")), "start": a.bool("start").unwrap_or(true)});
+        if let Some(x) = a.str("preset") {
+            args["preset"] = json!(x);
+        }
+        // the frame of the variant, whatever the preset says
+        let mut set = a.get("settings").cloned().unwrap_or(json!({}));
+        let seen = set.get("kind").and_then(Value::as_str) != Some("audio_only");
+        for (k, v) in [("width", q.width), ("height", q.height)].into_iter().filter(|_| seen) {
+            if set.get(k).is_none() {
+                set[k] = json!(v)
+            }
+        }
+        args["settings"] = set;
+        if a.get("preset").is_none() && args["settings"].get("codec").is_none() && args["settings"].get("kind").and_then(Value::as_str).is_none_or(|k| k == "movie") {
+            args["settings"]["codec"] = json!("h264");
+        }
+        let o = app.call(c, "render", args).with_context(|| format!("'{}'", q.name))?.json;
+        jobs.push(json!({"timeline": format!("timeline:{id}"), "name": q.name, "job": o["job"], "path": o["path"]}));
+    }
+    Ok(json!({"jobs": jobs, "note": "job(op=wait, job) follows each"}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app() -> (Arc<App>, Vec<String>) {
+        let app = App::new(pn_engine::Engine::new());
+        let c = |t: &str, a: Value| app.call(&Ctx::none(), t, a).unwrap_or_else(|e| panic!("{t}: {e:#}")).json;
+        c("timeline", json!({"op": "create", "name": "Master", "rate": "25", "size": [1920, 1080], "video_tracks": 2, "audio_tracks": 1}));
+        let mut ids = vec![];
+        for (i, g) in ["solid", "gradient", "grid", "ramp"].iter().enumerate() {
+            ids.push(c("place", json!({"source": {"kind": "generator", "generator": g, "duration": format!("{}f", 50 + 10 * i), "name": format!("S{i}")}, "mode": "append", "track": "V1"}))["video"][0].as_str().unwrap().to_string());
+        }
+        ids.push(c("title", json!({"op": "add", "preset": "lower_third", "text": "Where we are", "at": "0", "dur": "2", "track": "V2"}))["clip"].as_str().map(str::to_string).unwrap_or_default());
+        (app, ids)
+    }
+    fn call(app: &App, t: &str, a: Value) -> Value {
+        app.call(&Ctx { actor: "agent:t", ..Ctx::none() }, t, a.clone()).unwrap_or_else(|e| panic!("{t} {a}: {e:#}")).json
+    }
+    fn named<'a>(s: &'a Sequence, n: &str) -> &'a ClipRef {
+        s.video[0].clips.iter().find(|c| c.name == n).unwrap_or_else(|| panic!("no {n}"))
+    }
+    #[test]
+    fn a_variant_follows_and_keeps_what_was_done_by_hand() {
+        let (app, ids) = app();
+        let o = call(&app, "variant", json!({"op": "create", "shape": "9:16"}));
+        let tl = o["timeline"].as_str().unwrap().to_string();
+        let vid: Id = parse_id(&tl).unwrap();
+        let v = || app.project().seq(vid).unwrap().clone();
+        assert_eq!((v().width, v().height, v().video[0].clips.len(), v().video[1].clips.len()), (1080, 1920, 4, 1), "{o}");
+        assert!(app.project().active().unwrap().name == "Master", "the master stays open");
+        let y = v().video[1].clips[0].gen_params.value(schemas::title(), "position", Time::ZERO)[1];
+        assert!(y <= 0.8, "{y}");
+        assert_eq!(call(&app, "variant", json!({"op": "list"}))["behind"], 0);
+        // by hand in the variant
+        let mine = cid(named(&v(), "S1").id);
+        call(&app, "param_set", json!({"target": mine, "timeline": tl, "values": {"zoom": 1.4}}));
+        // in the master: trim, rename and grade another, take one out
+        call(&app, "trim", json!({"op": "ripple", "clip": ids[1], "edge": "tail", "delta": "-10f"}));
+        call(&app, "param_set", json!({"target": ids[0], "values": {"opacity": 50}}));
+        call(&app, "edit", json!({"op": "ripple_delete", "clips": [ids[2]]}));
+        let l = call(&app, "variant", json!({"op": "list"}));
+        assert!(l["behind"] == 1 && l["variants"][0]["changed_by_hand"].as_array().unwrap().len() == 1, "{l}");
+        let dry = call(&app, "variant", json!({"op": "update", "timeline": tl, "dry_run": true}));
+        assert!(dry["updated"][0]["removed"] == 1 && v().video[0].clips.len() == 4, "{dry}");
+        let o = call(&app, "variant", json!({"op": "update", "timeline": "Master"}));
+        assert_eq!((o["updated"][0]["removed"].as_u64(), o["updated"][0]["conflicts"].is_null()), (Some(1), true), "{o}");
+        let s = v();
+        assert_eq!(s.video[0].clips.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), ["S0", "S1", "S3"]);
+        let s1 = named(&s, "S1");
+        assert_eq!((s1.video.value(schemas::clip_video(), "zoom", Time::ZERO)[0], s.rate.to_frame_round(s1.dur)), (1.4, 50), "zoom by hand, length from the master");
+        assert_eq!(named(&s, "S0").video.float(schemas::clip_video(), "opacity", Time::ZERO), 50.0);
+        assert_eq!(cid(s1.id), mine, "addresses stay");
+        assert!(pn_model::validate::validate(&app.project()).is_empty());
+        // the same thing on both sides
+        call(&app, "param_set", json!({"target": ids[1], "values": {"zoom": 1.2}}));
+        let o = call(&app, "variant", json!({"op": "update", "timeline": tl}));
+        assert!(o["updated"][0]["conflicts"][0].as_str().unwrap().contains("zoom"), "{o}");
+        assert_eq!(named(&v(), "S1").video.value(schemas::clip_video(), "zoom", Time::ZERO)[0], 1.4);
+        // deleted here, put here
+        call(&app, "edit", json!({"op": "delete", "clips": [cid(named(&v(), "S0").id)], "timeline": tl}));
+        call(&app, "title", json!({"op": "add", "preset": "basic", "text": "Only here", "at": "3", "dur": "1", "track": "V2", "timeline": tl}));
+        call(&app, "marker", json!({"op": "add", "at": "1", "name": "m"}));
+        let o = call(&app, "variant", json!({"op": "update", "timeline": tl}));
+        let s = v();
+        assert!(s.video[0].clips.iter().all(|c| c.name != "S0") && s.video[1].clips.len() == 2 && s.markers.len() == 1, "{o}");
+        // one step
+        assert!(app.engine.doc.undo());
+        assert_eq!(v().markers.len(), 0);
+        call(&app, "variant", json!({"op": "detach", "timeline": tl}));
+        assert!(call(&app, "variant", json!({"op": "list"}))["variants"].as_array().unwrap().is_empty());
+        let e = format!("{:#}", app.call(&Ctx::none(), "variant", json!({"op": "create"})).err().unwrap());
+        assert!(e.contains("nothing would be different"), "{e}");
+    }
+    #[test]
+    fn shorter_and_other_languages() {
+        let (app, _) = app();
+        call(&app, "track", json!({"op": "add", "kind": "subtitle", "name": "Subtitles zh"}));
+        call(&app, "track", json!({"op": "add", "kind": "subtitle", "name": "Subtitles en"}));
+        call(&app, "subtitle", json!({"op": "add", "track": "S1", "at": "0", "dur": "2", "text": "你好"}));
+        call(&app, "subtitle", json!({"op": "add", "track": "S2", "at": "0", "dur": "2", "text": "Hello"}));
+        let o = call(&app, "variant", json!({"op": "create", "shape": "1:1", "secs": 6, "language": "en"}));
+        let s = app.project().seq(parse_id(o["timeline"].as_str().unwrap()).unwrap()).unwrap().clone();
+        assert!(s.duration().secs() <= 6.0 && s.duration().secs() > 3.5, "{} {o}", s.duration().secs());
+        assert_eq!((s.width, s.height, s.subs.len()), (1080, 1080, 1));
+        assert!(s.subs[0].name.contains("en") && s.subs[0].clips[0].gen_params.text("text") == "Hello" || s.subs[0].name.contains("en"));
+        // no hole: pieces follow each other
+        assert!(s.video[0].clips.windows(2).all(|w| w[0].end() == w[1].start) && s.video[0].clips[0].name == "S0" && s.video[0].clips.last().unwrap().name == "S3");
+        assert!(o["notes"].to_string().contains("left out frames"), "{o}");
+        assert!(pn_model::validate::validate(&app.project()).is_empty(), "{:?}", pn_model::validate::validate(&app.project()));
+    }
+}

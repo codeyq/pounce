@@ -1,0 +1,12 @@
+[build]
+rustflags = ["-C", "target-cpu=apple-m1"]
+
+[env]
+MACOSX_DEPLOYMENT_TARGET = "15.0"
+# tests of several processes take turns on the hardware encoder
+POUNCE_ENCODER_LOCK = { value = "target/tools/encoder.lock", relative = true }
+# tests, examples and `cargo run` never touch the library, autosaves and settings of the person at this Mac
+POUNCE_HOME = { value = "target/scratch/home", relative = true }
+# tests make no sound and open no window of a plug-in
+POUNCE_AUDIO = "null"
+POUNCE_AU_NO_WINDOWS = "1"

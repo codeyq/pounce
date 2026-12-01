@@ -1,0 +1,88 @@
+//! Work on sound that listens first, from the Inspector of clips and the menu of strips: kinds of sound, bouncing, beats, music to length,
+//! the automatic mix. Everything is a command that runs in the background and is one undo step.
+use super::*;
+use pn_ui::prelude::*;
+use serde_json::json;
+
+pub const STRINGS: &[Entry] = &[
+    ("produce.title", "Process", "处理"),
+    ("produce.dialogue", "As dialogue", "按对白处理"),
+    ("produce.music", "As music", "按音乐处理"),
+    ("produce.sfx", "As effects", "按音效处理"),
+    ("produce.ambience", "As ambience", "按环境声处理"),
+    ("produce.isolate", "Isolate the voice", "隔离人声"),
+    ("produce.bounce", "Bounce in place", "原位并轨"),
+    ("produce.beats", "Mark beats", "标记节拍"),
+    ("produce.bars", "Mark bars", "标记小节"),
+    ("produce.fit", "Fit music to the in and out marks", "音乐适配到入出点长度"),
+    ("produce.fit1", "Fit music, another cut", "音乐适配:另一种剪法"),
+    ("produce.fit2", "Fit music, a third cut", "音乐适配:第三种剪法"),
+    ("produce.one_clip", "Select one clip", "请选择一个片段"),
+    ("produce.no_marks", "Set an in and an out mark first", "先设置入点和出点"),
+    ("produce.bounce_strip", "Bounce to a new track", "并轨到新轨道"),
+    ("produce.auto_mix", "Automatic mix", "自动混音"),
+];
+/// The ways to cut a song to the marks: the best of them, and the two after it.
+const FITS: [(&str, &str); 3] = [("fit", "produce.fit"), ("fit1", "produce.fit1"), ("fit2", "produce.fit2")];
+fn go(s: &mut Session, ui: &mut Ui, key: &'static str, icon: &'static str, tool: &'static str, args: serde_json::Value) {
+    let label = tr(key).text.to_string();
+    let mut args = args;
+    args["label"] = json!(label);
+    crate::verbs::media::background(s, ui, &label, icon, tool, args);
+}
+/// Beside "Repair" in the sound of clips.
+pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &[String]) {
+    let o = Button::new(Caption::keyed("process", tr("produce.title").text)).at(r).show(ui);
+    let marks = s.seq().and_then(|q| Some((q.mark_in?, q.mark_out?))).filter(|m| m.1 > m.0);
+    let one = clips.len() == 1;
+    let menu = || {
+        let mut m = Menu::new();
+        for k in ["dialogue", "music", "sfx", "ambience"] {
+            m = m.item(k, tr(["produce.dialogue", "produce.music", "produce.sfx", "produce.ambience"][["dialogue", "music", "sfx", "ambience"].iter().position(|x| *x == k).unwrap_or(0)]).text);
+        }
+        m = m.sep().item("isolate", tr("produce.isolate").text).item("bounce", tr("produce.bounce").text).sep();
+        m = m.item("beats", tr("produce.beats").text).item("bars", tr("produce.bars").text);
+        for (id, key) in FITS {
+            m = m.item(id, tr(key).text);
+            if !one {
+                m = m.unavailable(Some(tr("produce.one_clip").text));
+            } else if marks.is_none() {
+                m = m.unavailable(Some(tr("produce.no_marks").text));
+            }
+        }
+        m
+    };
+    let Some(x) = ui.menu_button(&o, menu) else { return };
+    match x.as_str() {
+        "dialogue" => go(s, ui, "produce.dialogue", "denoise", "audio_process", json!({"op": "type_preset", "clips": addrs, "type": "dialogue"})),
+        "music" => go(s, ui, "produce.music", "music", "audio_process", json!({"op": "type_preset", "clips": addrs, "type": "music"})),
+        "sfx" => go(s, ui, "produce.sfx", "waveform", "audio_process", json!({"op": "type_preset", "clips": addrs, "type": "sfx"})),
+        "ambience" => go(s, ui, "produce.ambience", "waveform", "audio_process", json!({"op": "type_preset", "clips": addrs, "type": "ambience"})),
+        "isolate" => {
+            let label = tr("produce.isolate").text.to_string();
+            crate::verbs::media::background(s, ui, &label, "denoise", "fx", json!({"op": "add", "clips": addrs, "type": "voice_isolation", "domain": "audio", "label": label}));
+        }
+        "bounce" => go(s, ui, "produce.bounce", "waveform", "audio_process", json!({"op": "bounce", "clips": addrs})),
+        "beats" => go(s, ui, "produce.beats", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "beat"})),
+        "bars" => go(s, ui, "produce.bars", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "bar"})),
+        f if let Some(way) = FITS.iter().position(|x| x.0 == f) => {
+            if let Some((a, b)) = marks {
+                go(s, ui, FITS[way].1, "music", "audio_process", json!({"op": "fit_music", "clips": addrs, "dur": (b - a).secs(), "way": way}));
+            }
+        }
+        _ => {}
+    }
+}
+/// Items of the menu of a strip.
+pub fn strip_items(m: Menu) -> Menu {
+    m.item("bounce", tr("produce.bounce_strip").text).item("auto_mix", tr("produce.auto_mix").text)
+}
+/// Runs one of `strip_items`; false: it is none of them.
+pub fn strip_run(s: &mut Session, ui: &mut Ui, x: &str, addr: &str) -> bool {
+    match x {
+        "bounce" => go(s, ui, "produce.bounce_strip", "waveform", "audio_process", json!({"op": "bounce", "target": addr})),
+        "auto_mix" => go(s, ui, "produce.auto_mix", "mixer", "audio_process", json!({"op": "auto_mix"})),
+        _ => return false,
+    }
+    true
+}

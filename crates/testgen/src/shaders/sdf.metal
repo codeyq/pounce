@@ -1,0 +1,17 @@
+// ======================================================================= shared signed-distance pieces
+inline float sd_box(float3 p, float3 b, float r) { float3 q = abs(p) - b + r; return length(max(q, 0.0f)) + min(max3(q.x, q.y, q.z), 0.0f) - r; }
+inline float sd_caps(float3 p, float3 a, float3 b, float r) { float3 pa = p - a, ba = b - a; float h = saturate(dot(pa, ba) / dot(ba, ba)); return length(pa - ba * h) - r; }
+inline float sd_cone(float3 p, float3 a, float3 b, float ra, float rb) { float3 ba = b - a; float l2 = dot(ba, ba), rr = ra - rb, a2 = l2 - rr * rr, il2 = 1 / l2; float3 pa = p - a; float y = dot(pa, ba), z = y - l2; float3 x = pa * l2 - ba * y; float x2 = dot(x, x), y2 = y * y * l2, z2 = z * z * l2, k = sign(rr) * rr * rr * x2; if (sign(z) * a2 * z2 > k) return sqrt(x2 + z2) * il2 - rb; if (sign(y) * a2 * y2 < k) return sqrt(x2 + y2) * il2 - ra; return (sqrt(x2 * a2 * il2) + y * rr) * il2 - ra; }
+inline float sd_ell(float3 p, float3 r) { float k0 = length(p / r), k1 = length(p / (r * r)); return k0 * (k0 - 1) / max(k1, 1e-6f); }
+inline float sd_cyl(float3 p, float h, float r, float rd) { float2 d = abs(float2(length(p.xz), p.y)) - float2(r, h) + rd; return min(max(d.x, d.y), 0.0f) + length(max(d, 0.0f)) - rd; }
+inline float sd_torus(float3 p, float R, float r) { return length(float2(length(p.xz) - R, p.y)) - r; }
+// walking figure, 1.75 m, facing +x; umb > 0 adds an umbrella. id: 1 legs 2 torso 3 head 4 umbrella 5 hands
+inline float sd_walker(float3 p, float ph, float umb, thread int& id) {
+    float s = sin(ph), c = cos(ph); float bob = 0.02f * cos(2 * ph); float3 hip = float3(0, 0.93f + bob, 0); id = 1; float d = 1e3f;
+    for (int k = 0; k < 2; k++) { float sg = k == 0 ? 1.0f : -1.0f; float a = sg * s * 0.42f; float bend = saturate(sg * c) * 0.55f + 0.08f; float3 h0 = hip + float3(0, 0, sg * 0.09f); float3 kn = h0 + 0.45f * float3(sin(a), -cos(a), 0); float a2 = a - bend; float3 ft = kn + 0.44f * float3(sin(a2), -cos(a2), 0); d = min(d, sd_cone(p, h0, kn, 0.095f, 0.065f)); d = min(d, sd_cone(p, kn, ft, 0.065f, 0.045f)); d = min(d, sd_caps(p, ft + float3(-0.03f, -0.02f, 0), ft + float3(0.15f, -0.04f, 0), 0.045f)); }
+    float3 ch = hip + float3(0.03f, 0.45f, 0); float t = smin(sd_cone(p, hip + float3(0, 0.02f, 0), ch, 0.15f, 0.19f), sd_caps(p, ch + float3(0, 0.02f, -0.12f), ch + float3(0, 0.02f, 0.12f), 0.10f), 0.10f); t = smin(t, sd_cone(p, hip + float3(0, -0.30f, 0), ch, 0.20f, 0.15f), 0.05f); if (t < d) { d = t; id = 2; }
+    for (int k = 0; k < 2; k++) { float sg = k == 0 ? 1.0f : -1.0f; float3 sh = ch + float3(0, 0.03f, sg * 0.20f); float3 el, hd; if (umb > 0 && k == 0) { el = sh + float3(0.16f, -0.22f, 0.02f); hd = el + float3(0.14f, 0.16f, -0.12f); } else { float a = -sg * s * 0.40f; el = sh + 0.29f * float3(sin(a), -cos(a), 0.03f * sg); float a2 = a + 0.40f; hd = el + 0.26f * float3(sin(a2), -cos(a2), 0); } float ar = min(sd_cone(p, sh, el, 0.062f, 0.05f), sd_cone(p, el, hd, 0.05f, 0.04f)); if (ar < d) { d = ar; id = 2; } }
+    float hd = smin(sd_ell(p - (ch + float3(0.04f, 0.31f, 0)), float3(0.10f, 0.13f, 0.085f)), sd_caps(p, ch, ch + float3(0.02f, 0.22f, 0), 0.055f), 0.04f); if (hd < d) { d = hd; id = 3; }
+    if (umb > 0) { float3 q = p - (ch + float3(0.20f, 0.46f, 0.05f)); float sh = max(abs(length(q + float3(0, 0.30f, 0)) - 0.66f) - 0.006f, -(q.y + 0.02f)); float st = sd_caps(p, ch + float3(0.30f, -0.05f, 0.08f), ch + float3(0.20f, 0.80f, 0.05f), 0.010f); float u = min(sh, st); if (u < d) { d = u; id = 4; } }
+    return d;
+}

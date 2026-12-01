@@ -1,0 +1,1140 @@
+[
+ {
+  "task": "close_gaps",
+  "suite": "edit",
+  "prompt": {
+   "en": "On V1 of the open timeline there are gaps between the clips. Close all of them. Keep the order and the lengths of the clips.",
+   "zh": "当前时间线 V1 的片段之间有空隙。关闭所有空隙，保持片段顺序和长度。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "solid",
+      "duration": "50f"
+     },
+     "mode": "overwrite",
+     "at": "0f"
+    }
+   },
+   {
+    "id": "b",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "gradient",
+      "duration": "40f"
+     },
+     "mode": "overwrite",
+     "at": "75f"
+    }
+   },
+   {
+    "id": "c",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "grid",
+      "duration": "30f"
+     },
+     "mode": "overwrite",
+     "at": "130f"
+    }
+   },
+   {
+    "id": "d",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "ramp",
+      "duration": "60f"
+     },
+     "mode": "overwrite",
+     "at": "200f"
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "s",
+    "tool": "edit",
+    "args": {
+     "op": "close_all_gaps",
+     "track": "V1"
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "no gap is left",
+    "tool": "timeline_get",
+    "args": {
+     "events": "gaps",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "gaps.#",
+    "is": "==",
+    "to": 0
+   },
+   {
+    "about": "four clips",
+    "tool": "timeline_get",
+    "args": {
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.#",
+    "is": "==",
+    "to": 4
+   },
+   {
+    "about": "180 frames",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "frames",
+    "is": "==",
+    "to": 180
+   }
+  ]
+ },
+ {
+  "task": "exact_length",
+  "suite": "edit",
+  "prompt": {
+   "en": "Make the clip named B exactly 36 frames long by taking from its end. What comes after it moves up; the clip on V2 stays whole and where it is.",
+   "zh": "把名为 B 的片段从尾部修到正好 36 帧，后面的片段跟上；V2 上的片段保持完整且不动。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "solid",
+      "duration": "50f",
+      "name": "A"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "b",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "gradient",
+      "duration": "50f",
+      "name": "B"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "c",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "grid",
+      "duration": "50f",
+      "name": "C"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "over",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "title",
+      "preset": "basic",
+      "text": "Over",
+      "duration": "120f",
+      "name": "Over"
+     },
+     "mode": "overwrite",
+     "at": "10f",
+     "track": "V2"
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "s",
+    "tool": "trim",
+    "args": {
+     "op": "ripple",
+     "clip": "${b.video.0}",
+     "edge": "tail",
+     "delta": "-14f",
+     "ripple_tracks": "same"
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "B is 36 frames",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=B.f.1",
+    "is": "==",
+    "to": 86
+   },
+   {
+    "about": "C follows",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=C.f.0",
+    "is": "==",
+    "to": 86
+   },
+   {
+    "about": "C keeps its length",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=C.f.1",
+    "is": "==",
+    "to": 136
+   },
+   {
+    "about": "the title is whole",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V2"
+     ]
+    },
+    "path": "tracks.0.clips.0.f.1",
+    "is": "==",
+    "to": 130
+   }
+  ]
+ },
+ {
+  "task": "open_with_title",
+  "suite": "titles",
+  "prompt": {
+   "en": "Show the words \"Lake District\" as a title over the first 3 seconds of the film, on a track above the pictures. Change nothing else.",
+   "zh": "在影片前 3 秒、画面上方的轨道显示标题 \"Lake District\"，其他不变。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "gradient",
+      "duration": "8"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "s",
+    "tool": "title",
+    "args": {
+     "op": "add",
+     "preset": "basic",
+     "text": "Lake District",
+     "at": "0",
+     "dur": "3",
+     "track": "V2"
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "there is one title",
+    "tool": "select",
+    "args": {
+     "clips": [
+      "kind:title"
+     ]
+    },
+    "path": "count",
+    "is": "==",
+    "to": 1
+   },
+   {
+    "about": "with the words",
+    "tool": "select",
+    "args": {
+     "clips": [
+      "kind:title"
+     ]
+    },
+    "path": "clips",
+    "is": "contains",
+    "to": "Lake District"
+   },
+   {
+    "about": "for three seconds from the start",
+    "tool": "select",
+    "args": {
+     "clips": [
+      "kind:title"
+     ]
+    },
+    "path": "clips",
+    "is": "contains",
+    "to": "[0..75)"
+   },
+   {
+    "about": "the picture is whole",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.0.f.1",
+    "is": "==",
+    "to": 200
+   }
+  ]
+ },
+ {
+  "task": "mark_the_cuts",
+  "suite": "edit",
+  "prompt": {
+   "en": "Put a timeline marker on every cut of V1 (not at the start and the end), so that three markers stand on frames 50, 90 and 120.",
+   "zh": "在 V1 的每个剪辑点（不含首尾）加标记，共三个，位于第 50、90、120 帧。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "sources": [
+      {
+       "kind": "generator",
+       "generator": "solid",
+       "duration": "50f"
+      },
+      {
+       "kind": "generator",
+       "generator": "gradient",
+       "duration": "40f"
+      },
+      {
+       "kind": "generator",
+       "generator": "grid",
+       "duration": "30f"
+      },
+      {
+       "kind": "generator",
+       "generator": "ramp",
+       "duration": "60f"
+      }
+     ],
+     "mode": "append"
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "m",
+    "tool": "marker",
+    "args": {
+     "op": "add",
+     "at": "${item}",
+     "name": "cut"
+    },
+    "each": "${cuts}"
+   }
+  ],
+  "given": {
+   "cuts": [
+    "50f",
+    "90f",
+    "120f"
+   ]
+  },
+  "checks": [
+   {
+    "about": "three markers",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "markers.#",
+    "is": "==",
+    "to": 3
+   },
+   {
+    "about": "the first on frame 50",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "markers.0.s",
+    "is": "==",
+    "to": 2
+   },
+   {
+    "about": "the last on frame 120",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "markers.2.s",
+    "is": "==",
+    "to": 4.8
+   }
+  ]
+ },
+ {
+  "task": "duck_the_music",
+  "suite": "sound",
+  "prompt": {
+   "en": "Music lies on A2, a voice on A1. Make the music get 10 dB quieter by itself while there is a voice.",
+   "zh": "A2 是音乐，A1 是人声。让音乐在有人声时自动降低 10 dB。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ],
+     "audio_tracks": 3
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "s",
+    "tool": "param_set",
+    "args": {
+     "target": "track:A2",
+     "values": {
+      "duck_on": true,
+      "duck_source": "A1",
+      "duck_amount": 10
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "A2 ducks",
+    "tool": "param_get",
+    "args": {
+     "target": "track:A2",
+     "params": [
+      "duck_on"
+     ],
+     "all": true
+    },
+    "path": "params.id=duck_on.value",
+    "is": "==",
+    "to": true
+   },
+   {
+    "about": "by 10 dB",
+    "tool": "param_get",
+    "args": {
+     "target": "track:A2",
+     "params": [
+      "duck_amount"
+     ],
+     "all": true
+    },
+    "path": "params.id=duck_amount.value",
+    "is": "==",
+    "to": 10
+   },
+   {
+    "about": "under A1",
+    "tool": "param_get",
+    "args": {
+     "target": "track:A2",
+     "params": [
+      "duck_source"
+     ],
+     "all": true
+    },
+    "path": "params.id=duck_source.value",
+    "is": "==",
+    "to": "A1"
+   },
+   {
+    "about": "A1 does not",
+    "tool": "param_get",
+    "args": {
+     "target": "track:A1",
+     "params": [
+      "duck_on"
+     ],
+     "all": true
+    },
+    "path": "params.id=duck_on.value",
+    "is": "==",
+    "to": false
+   }
+  ]
+ },
+ {
+  "task": "remove_b_keep_over",
+  "suite": "edit",
+  "prompt": {
+   "en": "Take the clip named B out of the film and close the hole. The long title on V2 must stay whole.",
+   "zh": "去掉名为 B 的片段并合拢空隙；V2 上的长标题必须保持完整。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "sources": [
+      {
+       "kind": "generator",
+       "generator": "solid",
+       "duration": "50f",
+       "name": "A"
+      },
+      {
+       "kind": "generator",
+       "generator": "gradient",
+       "duration": "40f",
+       "name": "B"
+      },
+      {
+       "kind": "generator",
+       "generator": "grid",
+       "duration": "30f",
+       "name": "C"
+      }
+     ],
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "over",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "title",
+      "preset": "basic",
+      "text": "Over",
+      "duration": "110f"
+     },
+     "mode": "overwrite",
+     "at": "5f",
+     "track": "V2"
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "s",
+    "tool": "edit",
+    "args": {
+     "op": "ripple_delete",
+     "clips": [
+      "name:B and track:V1"
+     ]
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "two clips on V1",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.#",
+    "is": "==",
+    "to": 2
+   },
+   {
+    "about": "C follows A",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.1.f.0",
+    "is": "==",
+    "to": 50
+   },
+   {
+    "about": "the title is whole",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V2"
+     ]
+    },
+    "path": "tracks.0.clips.0.dur",
+    "is": "==",
+    "to": 3104640000
+   }
+  ]
+ },
+ {
+  "task": "expose_the_dark_clip",
+  "suite": "grade",
+  "prompt": {
+   "en": "The second clip is darker than the first: bring its exposure up until both have the same lightness (luma median within 0.02). Leave the first as it is.",
+   "zh": "第二个片段比第一个暗：提高它的曝光，直到两者亮度一致（luma 中位数相差 0.02 以内）。第一个不动。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "solid",
+      "duration": "50f",
+      "params": {
+       "color": "#808080"
+      }
+     },
+     "mode": "append"
+    }
+   },
+   {
+    "id": "b",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "solid",
+      "duration": "50f",
+      "params": {
+       "color": "#404040"
+      }
+     },
+     "mode": "append"
+    }
+   }
+  ],
+  "solution": [],
+  "given": {},
+  "scripted": false,
+  "checks": [
+   {
+    "about": "the second is as light as the first",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.luma.median",
+    "is": ">=",
+    "to": 0.48
+   },
+   {
+    "about": "and not lighter",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.luma.median",
+    "is": "<=",
+    "to": 0.525
+   },
+   {
+    "about": "the first is as it was",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "25f"
+     ]
+    },
+    "path": "frames.0.stats.luma.median",
+    "is": "<=",
+    "to": 0.51
+   }
+  ]
+ },
+ {
+  "task": "vertical_version",
+  "suite": "variants",
+  "prompt": {
+   "en": "Make a vertical 1080 x 1920 version of the timeline that follows it, so that later changes of the master can be carried over.",
+   "zh": "为当前时间线做一个跟随它的 1080×1920 竖版，之后母版的改动可以带过去。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      1920,
+      1080
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "sources": [
+      {
+       "kind": "generator",
+       "generator": "solid",
+       "duration": "50f"
+      },
+      {
+       "kind": "generator",
+       "generator": "gradient",
+       "duration": "40f"
+      }
+     ],
+     "mode": "append"
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "s",
+    "tool": "variant",
+    "args": {
+     "op": "create",
+     "shape": "9:16"
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "one version",
+    "tool": "variant",
+    "args": {
+     "op": "list"
+    },
+    "path": "variants.#",
+    "is": "==",
+    "to": 1
+   },
+   {
+    "about": "1080 wide",
+    "tool": "variant",
+    "args": {
+     "op": "list"
+    },
+    "path": "variants.0.size.0",
+    "is": "==",
+    "to": 1080
+   },
+   {
+    "about": "1920 high",
+    "tool": "variant",
+    "args": {
+     "op": "list"
+    },
+    "path": "variants.0.size.1",
+    "is": "==",
+    "to": 1920
+   },
+   {
+    "about": "it is up to date",
+    "tool": "variant",
+    "args": {
+     "op": "list"
+    },
+    "path": "behind",
+    "is": "==",
+    "to": 0
+   }
+  ]
+ },
+ {
+  "task": "write_a_recipe",
+  "suite": "recipes",
+  "prompt": {
+   "en": "Save a recipe with the id mark_start in the project. Run on any timeline it adds a marker whose name is a parameter \"name\" at the start. Run it once with the name Begin.",
+   "zh": "在工程里保存 id 为 mark_start 的工作流：在时间线开头加一个标记，名字由参数 name 给出。用 Begin 运行一次。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "solid",
+      "duration": "50f"
+     },
+     "mode": "append"
+    }
+   }
+  ],
+  "scripted": "calls",
+  "calls": [
+   {
+    "tool": "recipe",
+    "args": {
+     "op": "save",
+     "recipe": {
+      "recipe": 1,
+      "id": "mark_start",
+      "version": "1.0",
+      "name": {
+       "en": "Mark the start",
+       "zh": ""
+      },
+      "about": {
+       "en": "Adds a marker",
+       "zh": ""
+      },
+      "params": [
+       {
+        "id": "name",
+        "kind": "text",
+        "about": "Name.",
+        "required": true
+       }
+      ],
+      "steps": [
+       {
+        "id": "m",
+        "about": "Add it",
+        "tool": "marker",
+        "args": {
+         "op": "add",
+         "at": "0",
+         "name": "${name}"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "recipe",
+    "args": {
+     "op": "run",
+     "id": "mark_start",
+     "params": {
+      "name": "Begin"
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "the recipe is there",
+    "tool": "recipe",
+    "args": {
+     "op": "list"
+    },
+    "path": "recipes.id=mark_start.in",
+    "is": "==",
+    "to": "project"
+   },
+   {
+    "about": "it was run",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "markers.0.name",
+    "is": "==",
+    "to": "Begin"
+   },
+   {
+    "about": "once",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "markers.#",
+    "is": "==",
+    "to": 1
+   }
+  ]
+ },
+ {
+  "task": "half_speed",
+  "suite": "edit",
+  "prompt": {
+   "en": "Play the clip named B at half speed. What follows moves back so that nothing is covered.",
+   "zh": "让名为 B 的片段半速播放，后面的片段顺延，不要覆盖任何内容。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "inner",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Inside",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "x",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "countdown",
+      "duration": "100f"
+     },
+     "mode": "append",
+     "timeline": "${inner.timeline}"
+    }
+   },
+   {
+    "id": "back",
+    "tool": "timeline",
+    "args": {
+     "op": "activate",
+     "timeline": "${t.timeline}"
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "compound",
+      "timeline": "${inner.timeline}",
+      "in": "0",
+      "out": "1",
+      "name": "A"
+     },
+     "mode": "append"
+    }
+   },
+   {
+    "id": "b",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "compound",
+      "timeline": "${inner.timeline}",
+      "in": "1",
+      "out": "2",
+      "name": "B"
+     },
+     "mode": "append"
+    }
+   },
+   {
+    "id": "c",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "compound",
+      "timeline": "${inner.timeline}",
+      "in": "2",
+      "out": "3",
+      "name": "C"
+     },
+     "mode": "append"
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "s",
+    "tool": "speed",
+    "args": {
+     "op": "set",
+     "clips": [
+      "name:B and video"
+     ],
+     "speed": 0.5,
+     "ripple": true
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "B lasts 50 frames",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=B.f.1",
+    "is": "==",
+    "to": 75
+   },
+   {
+    "about": "its speed is a half",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=B.speed",
+    "is": "==",
+    "to": 0.5
+   },
+   {
+    "about": "C comes after it, whole",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=C.f.0",
+    "is": "==",
+    "to": 75
+   }
+  ]
+ }
+]

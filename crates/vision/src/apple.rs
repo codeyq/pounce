@@ -1,0 +1,459 @@
+//! Apple Vision requests behind plain data types: the only `unsafe` in this crate.
+//!
+//! Everything runs on-device and needs no permission. Every object lives inside one call on the calling thread (or inside a `!Send` handle that
+//! stays on its thread), inputs are `Picture`s, outputs are owned values in normalized top-left coordinates. Vision is not thread-affine, so
+//! different threads may call these functions at the same time.
+#![allow(unsafe_code)]
+use crate::frames::Picture;
+use crate::geom::Box2;
+use objc2::rc::{Allocated, Retained};
+use objc2::{AllocAnyThread, Message};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_video::CVPixelBuffer;
+use objc2_foundation::{NSArray, NSDictionary, NSError, NSIndexSet, NSNumber, NSString};
+use objc2_vision::*;
+use pn_base::*;
+use pn_gpu::{PixelBuffer, autorelease};
+use serde::{Deserialize, Serialize};
+use std::ptr::NonNull;
+
+pub mod sounds;
+
+/// Soft mask, 0..1 per pixel, row major.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RawMask {
+    pub w: u32,
+    pub h: u32,
+    pub v: Vec<f32>,
+}
+/// Outline points of a face, normalized to the picture.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Landmarks {
+    pub confidence: f32,
+    pub left_eye: Vec<[f32; 2]>,
+    pub right_eye: Vec<[f32; 2]>,
+    pub left_pupil: Option<[f32; 2]>,
+    pub right_pupil: Option<[f32; 2]>,
+    pub left_brow: Vec<[f32; 2]>,
+    pub right_brow: Vec<[f32; 2]>,
+    pub nose: Vec<[f32; 2]>,
+    pub outer_lips: Vec<[f32; 2]>,
+    pub inner_lips: Vec<[f32; 2]>,
+    pub contour: Vec<[f32; 2]>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Face {
+    pub bounds: Box2,
+    pub confidence: f32,
+    /// Radians.
+    pub roll: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// How usable the picture of this face is, 0..1.
+    pub quality: Option<f32>,
+    pub landmarks: Option<Landmarks>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TextLine {
+    pub text: String,
+    pub confidence: f32,
+    pub bounds: Box2,
+    /// Corners in reading order: top left, top right, bottom right, bottom left.
+    pub quad: [[f32; 2]; 4],
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Instances {
+    Person,
+    /// Whatever stands out from the background.
+    Foreground,
+}
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Level {
+    #[default]
+    Accurate,
+    Balanced,
+    Fast,
+}
+
+// ------------------------------------------------------------------ plumbing
+fn failed<T>(what: &str, e: Retained<NSError>) -> Result<T> {
+    bail!("{what}: {}", e.localizedDescription())
+}
+/// Vision's lower-left rectangles -> top-left boxes.
+fn flip(r: CGRect) -> Box2 {
+    Box2 { x: r.origin.x as f32, y: (1.0 - r.origin.y - r.size.height) as f32, w: r.size.width as f32, h: r.size.height as f32 }
+}
+fn unflip(b: &Box2) -> CGRect {
+    CGRect { origin: CGPoint { x: b.x as f64, y: 1.0 - (b.y + b.h) as f64 }, size: CGSize { width: b.w as f64, height: b.h as f64 } }
+}
+fn point(p: CGPoint) -> [f32; 2] {
+    [p.x as f32, 1.0 - p.y as f32]
+}
+fn number(n: Option<Retained<NSNumber>>) -> Option<f32> {
+    n.map(|n| n.as_f32())
+}
+fn handler(pb: &PixelBuffer) -> Retained<VNImageRequestHandler> {
+    let options = NSDictionary::new();
+    // SAFETY: the pixel buffer outlives the handler (both end with the calling function) and the options dictionary is empty.
+    unsafe { VNImageRequestHandler::initWithCVPixelBuffer_options(VNImageRequestHandler::alloc(), pb.cf(), &options) }
+}
+fn perform(what: &str, pb: &PixelBuffer, r: &VNRequest) -> Result<Retained<VNImageRequestHandler>> {
+    let _p = perf::scope("vision.request");
+    let h = handler(pb);
+    h.performRequests_error(&NSArray::from_slice(&[r])).or_else(|e| failed(what, e))?;
+    Ok(h)
+}
+/// Initialized request of a class whose plain `init` is public.
+fn fresh<T: Message>(a: Allocated<T>, init: unsafe fn(Allocated<T>) -> Retained<T>) -> Retained<T> {
+    // SAFETY: the designated initializer of a freshly allocated request without arguments.
+    unsafe { init(a) }
+}
+fn mask_of(pb: Retained<CVPixelBuffer>) -> Result<RawMask> {
+    let p = NonNull::from(&*pb);
+    // SAFETY: `pb` is a live pixel buffer that Vision has finished; a second reference is taken, the first one is released by Retained.
+    let pb = unsafe { PixelBuffer::from_cf(CFRetained::retain(p)) };
+    let (w, h) = (pb.width(), pb.height());
+    let fmt = pb.format().to_be_bytes();
+    ensure!(matches!(&fmt, b"L00f" | b"L00h" | b"L008"), "unexpected mask format '{}'", pn_gpu::fourcc_str(pb.format()));
+    let v = pb.map_read(0, |d, bpr| {
+        let mut v = Vec::with_capacity((w * h) as usize);
+        for row in d.chunks(bpr).take(h as usize) {
+            match &fmt {
+                b"L00f" => v.extend(row.as_chunks::<4>().0.iter().take(w as usize).map(|c| f32::from_le_bytes(*c))),
+                b"L00h" => v.extend(row.as_chunks::<2>().0.iter().take(w as usize).map(|c| half::f16::from_le_bytes(*c).to_f32())),
+                _ => v.extend(row.iter().take(w as usize).map(|c| *c as f32 / 255.0)),
+            }
+        }
+        v
+    })?;
+    ensure!(v.len() == (w * h) as usize, "a mask of {w} x {h} has {} pixels", v.len());
+    Ok(RawMask { w, h, v })
+}
+
+// ------------------------------------------------------------------ faces and people
+/// Faces with pose; landmarks and capture quality on request.
+pub fn faces(p: &Picture, landmarks: bool, quality: bool) -> Result<Vec<Face>> {
+    autorelease(|| {
+        let pb = p.buffer()?;
+        let r = fresh(VNDetectFaceRectanglesRequest::alloc(), VNDetectFaceRectanglesRequest::init);
+        perform("face detection", &pb, &r)?;
+        // SAFETY: results of a performed request are read on the thread that performed it.
+        let Some(found) = (unsafe { r.results() }) else { return Ok(vec![]) };
+        if found.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut out: Vec<Face> = found
+            .iter()
+            .map(|f| {
+                // SAFETY: plain property reads of an immutable observation.
+                unsafe {
+                    Face {
+                        bounds: flip(f.boundingBox()),
+                        confidence: f.confidence(),
+                        roll: number(f.roll()).unwrap_or(0.0),
+                        yaw: number(f.yaw()).unwrap_or(0.0),
+                        pitch: number(f.pitch()).unwrap_or(0.0),
+                        ..Default::default()
+                    }
+                }
+            })
+            .collect();
+        if landmarks {
+            let l = fresh(VNDetectFaceLandmarksRequest::alloc(), VNDetectFaceLandmarksRequest::init);
+            // SAFETY: the observations come from the rectangles request on the same picture.
+            unsafe { l.setInputFaceObservations(Some(&found)) };
+            perform("face landmarks", &pb, &l)?;
+            // SAFETY: as above.
+            for f in unsafe { l.results() }.iter().flat_map(|v| v.iter()) {
+                // SAFETY: plain property reads.
+                let (b, l) = unsafe { (flip(f.boundingBox()), f.landmarks()) };
+                if let (Some(o), Some(l)) = (same_face(&mut out, &b), l) {
+                    o.landmarks = Some(shape(&l));
+                }
+            }
+        }
+        if quality {
+            let q = fresh(VNDetectFaceCaptureQualityRequest::alloc(), VNDetectFaceCaptureQualityRequest::init);
+            // SAFETY: the observations come from the rectangles request on the same picture.
+            unsafe { q.setInputFaceObservations(Some(&found)) };
+            perform("face quality", &pb, &q)?;
+            // SAFETY: as above.
+            for f in unsafe { q.results() }.iter().flat_map(|v| v.iter()) {
+                // SAFETY: plain property reads.
+                let (b, k) = unsafe { (flip(f.boundingBox()), f.faceCaptureQuality()) };
+                if let Some(o) = same_face(&mut out, &b) {
+                    o.quality = number(k);
+                }
+            }
+        }
+        Ok(out)
+    })
+}
+/// The face a later observation is of: nothing says that results keep the order of their input.
+fn same_face<'a>(v: &'a mut [Face], b: &Box2) -> Option<&'a mut Face> {
+    v.iter_mut().filter(|f| f.bounds.iou(b) > 0.3).max_by(|x, y| x.bounds.iou(b).total_cmp(&y.bounds.iou(b)))
+}
+fn shape(l: &VNFaceLandmarks2D) -> Landmarks {
+    fn points(r: Option<Retained<VNFaceLandmarkRegion2D>>) -> Vec<[f32; 2]> {
+        let Some(r) = r else { return vec![] };
+        // SAFETY: the buffer holds `pointCount` points and lives as long as the region, which outlives this block.
+        unsafe {
+            let n = r.pointCount();
+            if n == 0 {
+                return vec![];
+            }
+            let p = r.pointsInImageOfSize(CGSize { width: 1.0, height: 1.0 });
+            std::slice::from_raw_parts(p.as_ptr(), n).iter().map(|p| point(*p)).collect()
+        }
+    }
+    // SAFETY: plain property reads of an immutable observation.
+    unsafe {
+        Landmarks {
+            confidence: l.confidence(),
+            left_eye: points(l.leftEye()),
+            right_eye: points(l.rightEye()),
+            left_pupil: points(l.leftPupil()).first().copied(),
+            right_pupil: points(l.rightPupil()).first().copied(),
+            left_brow: points(l.leftEyebrow()),
+            right_brow: points(l.rightEyebrow()),
+            nose: points(l.nose()),
+            outer_lips: points(l.outerLips()),
+            inner_lips: points(l.innerLips()),
+            contour: points(l.faceContour()),
+        }
+    }
+}
+/// Whole people, or upper bodies only: (box, confidence).
+pub fn people(p: &Picture, upper_body: bool) -> Result<Vec<(Box2, f32)>> {
+    autorelease(|| {
+        let r = fresh(VNDetectHumanRectanglesRequest::alloc(), VNDetectHumanRectanglesRequest::init);
+        // SAFETY: plain property write before the request is performed.
+        unsafe { r.setUpperBodyOnly(upper_body) };
+        perform("person detection", &p.buffer()?, &r)?;
+        // SAFETY: results of a performed request; plain property reads.
+        Ok(unsafe { r.results() }
+            .map(|v| v.iter().map(|o| unsafe { (flip(o.boundingBox()), o.confidence()) }).collect())
+            .unwrap_or_default())
+    })
+}
+
+// ------------------------------------------------------------------ masks
+/// All people in a picture as one soft mask. The request is stateful: feeding consecutive frames to the same segmenter steadies the mask.
+pub struct PersonSegmenter {
+    r: Retained<VNGeneratePersonSegmentationRequest>,
+    h: Retained<VNSequenceRequestHandler>,
+}
+impl PersonSegmenter {
+    pub fn new(level: Level) -> PersonSegmenter {
+        let r = fresh(VNGeneratePersonSegmentationRequest::alloc(), VNGeneratePersonSegmentationRequest::init);
+        let q = match level {
+            Level::Accurate => VNGeneratePersonSegmentationRequestQualityLevel::Accurate,
+            Level::Balanced => VNGeneratePersonSegmentationRequestQualityLevel::Balanced,
+            Level::Fast => VNGeneratePersonSegmentationRequestQualityLevel::Fast,
+        };
+        // SAFETY: plain property writes before the request is performed; L00f is a documented output format.
+        unsafe {
+            r.setQualityLevel(q);
+            r.setOutputPixelFormat(pn_gpu::fourcc(b"L00f"));
+        }
+        PersonSegmenter { r, h: fresh(VNSequenceRequestHandler::alloc(), VNSequenceRequestHandler::init) }
+    }
+    pub fn next(&mut self, p: &Picture) -> Result<RawMask> {
+        autorelease(|| {
+            let _p = perf::scope("vision.request");
+            let pb = p.buffer()?;
+            let r: &VNRequest = &self.r;
+            // SAFETY: the handler and the request stay on this thread (the type is !Send); the buffer outlives the call.
+            unsafe { self.h.performRequests_onCVPixelBuffer_error(&NSArray::from_slice(&[r]), pb.cf()) }
+                .or_else(|e| failed("person segmentation", e))?;
+            // SAFETY: results of a performed request.
+            let o = unsafe { self.r.results() }.and_then(|v| v.firstObject()).context("person segmentation returned nothing")?;
+            // SAFETY: plain property read; the buffer is retained by the result.
+            mask_of(unsafe { o.pixelBuffer() })
+        })
+    }
+}
+/// One soft mask per person (at most four) or per object that stands out, in picture resolution.
+pub fn instance_masks(p: &Picture, kind: Instances) -> Result<Vec<RawMask>> {
+    autorelease(|| {
+        let pb = p.buffer()?;
+        let (h, found) = match kind {
+            Instances::Person => {
+                let r = fresh(VNGeneratePersonInstanceMaskRequest::alloc(), VNGeneratePersonInstanceMaskRequest::init);
+                let h = perform("person masks", &pb, &r)?;
+                // SAFETY: results of a performed request.
+                (h, unsafe { r.results() })
+            }
+            Instances::Foreground => {
+                let r = fresh(VNGenerateForegroundInstanceMaskRequest::alloc(), VNGenerateForegroundInstanceMaskRequest::init);
+                let h = perform("foreground masks", &pb, &r)?;
+                // SAFETY: as above.
+                (h, unsafe { r.results() })
+            }
+        };
+        let Some(o) = found.and_then(|v| v.firstObject()) else { return Ok(vec![]) };
+        // SAFETY: plain property read.
+        let all = unsafe { o.allInstances() };
+        let mut out = vec![];
+        let mut i = all.firstIndex();
+        while i != usize::MAX && i != objc2_foundation::NSNotFound as usize && out.len() < 32 {
+            let one = NSIndexSet::indexSetWithIndex(i);
+            // SAFETY: the index comes from `allInstances` and the handler analysed this very picture.
+            let m = unsafe { o.generateScaledMaskForImageForInstances_fromRequestHandler_error(&one, &h) }
+                .or_else(|e| failed("instance mask", e))?;
+            out.push(mask_of(m)?);
+            i = all.indexGreaterThanIndex(i);
+        }
+        Ok(out)
+    })
+}
+/// Where people would look first: a small heat map (0..1) and boxes around the salient parts with their confidence.
+pub fn saliency(p: &Picture) -> Result<(RawMask, Vec<(Box2, f32)>)> {
+    autorelease(|| {
+        let r = fresh(VNGenerateAttentionBasedSaliencyImageRequest::alloc(), VNGenerateAttentionBasedSaliencyImageRequest::init);
+        perform("saliency", &p.buffer()?, &r)?;
+        // SAFETY: results of a performed request; plain property reads.
+        let o = unsafe { r.results() }.and_then(|v| v.firstObject()).context("saliency returned nothing")?;
+        let boxes = unsafe { o.salientObjects() }
+            .map(|v| v.iter().map(|b| unsafe { (flip(b.boundingBox()), b.confidence()) }).collect())
+            .unwrap_or_default();
+        // SAFETY: plain property read; the buffer is retained by the result.
+        Ok((mask_of(unsafe { o.pixelBuffer() })?, boxes))
+    })
+}
+
+// ------------------------------------------------------------------ descriptions
+/// Descriptor of what the picture shows; similar pictures have close descriptors (see `search`).
+pub fn feature_print(p: &Picture) -> Result<Vec<f32>> {
+    autorelease(|| {
+        let r = fresh(VNGenerateImageFeaturePrintRequest::alloc(), VNGenerateImageFeaturePrintRequest::init);
+        // SAFETY: plain property write; the whole picture counts, whatever its aspect.
+        unsafe { r.setImageCropAndScaleOption(VNImageCropAndScaleOption::ScaleFill) };
+        perform("feature print", &p.buffer()?, &r)?;
+        // SAFETY: results of a performed request; plain property reads.
+        let o = unsafe { r.results() }.and_then(|v| v.firstObject()).context("feature print returned nothing")?;
+        let (kind, n, data) = unsafe { (o.elementType(), o.elementCount(), o.data()) };
+        ensure!(kind == VNElementType::Float, "unexpected feature print element type");
+        let v: Vec<f32> = data.to_vec().as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+        ensure!(v.len() == n && v.iter().all(|x| x.is_finite()), "damaged feature print");
+        Ok(v)
+    })
+}
+/// Content labels with confidence, best first, at least `min` confident.
+pub fn labels(p: &Picture, min: f32) -> Result<Vec<(String, f32)>> {
+    autorelease(|| {
+        let r = fresh(VNClassifyImageRequest::alloc(), VNClassifyImageRequest::init);
+        perform("classification", &p.buffer()?, &r)?;
+        // SAFETY: results of a performed request; plain property reads.
+        let mut v: Vec<(String, f32)> = unsafe { r.results() }
+            .map(|v| v.iter().map(|o| unsafe { (o.identifier().to_string(), o.confidence()) }).filter(|o| o.1 >= min).collect())
+            .unwrap_or_default();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        Ok(v)
+    })
+}
+/// (overall -1..1, true for screenshots, receipts and other utility pictures)
+pub fn aesthetics(p: &Picture) -> Result<(f32, bool)> {
+    autorelease(|| {
+        let r = fresh(VNCalculateImageAestheticsScoresRequest::alloc(), VNCalculateImageAestheticsScoresRequest::init);
+        perform("aesthetics", &p.buffer()?, &r)?;
+        // SAFETY: results of a performed request; plain property reads.
+        let o = unsafe { r.results() }.and_then(|v| v.firstObject()).context("aesthetics returned nothing")?;
+        Ok(unsafe { (o.overallScore(), o.isUtility()) })
+    })
+}
+/// Lines of text. `languages`: BCP-47 ids in order of preference, empty = automatic.
+pub fn text(p: &Picture, languages: &[&str], accurate: bool, region: Option<&Box2>) -> Result<Vec<TextLine>> {
+    autorelease(|| {
+        let r = fresh(VNRecognizeTextRequest::alloc(), VNRecognizeTextRequest::init);
+        r.setRecognitionLevel(if accurate { VNRequestTextRecognitionLevel::Accurate } else { VNRequestTextRecognitionLevel::Fast });
+        r.setUsesLanguageCorrection(accurate);
+        if languages.is_empty() {
+            r.setAutomaticallyDetectsLanguage(true);
+        } else {
+            let l: Vec<Retained<NSString>> = languages.iter().map(|l| NSString::from_str(l)).collect();
+            r.setRecognitionLanguages(&NSArray::from_retained_slice(&l));
+        }
+        if let Some(b) = region {
+            let b = b.clamped();
+            ensure!(b.w > 0.0 && b.h > 0.0, "the text region is empty");
+            // SAFETY: a normalized rectangle inside the picture, as documented.
+            unsafe { r.setRegionOfInterest(unflip(&b)) };
+        }
+        perform("text recognition", &p.buffer()?, &r)?;
+        // boxes are relative to the region of interest
+        let place = |q: [f32; 2]| match region {
+            Some(b) => {
+                let b = b.clamped();
+                [b.x + q[0] * b.w, b.y + q[1] * b.h]
+            }
+            None => q,
+        };
+        let mut out = vec![];
+        for o in r.results().iter().flat_map(|v| v.iter()) {
+            let Some(best) = o.topCandidates(1).firstObject() else { continue };
+            // SAFETY: plain property reads of an immutable observation.
+            let quad = unsafe { [o.topLeft(), o.topRight(), o.bottomRight(), o.bottomLeft()] }.map(|c| place(point(c)));
+            let (x0, y0) = quad.iter().fold((f32::MAX, f32::MAX), |a, p| (a.0.min(p[0]), a.1.min(p[1])));
+            let (x1, y1) = quad.iter().fold((f32::MIN, f32::MIN), |a, p| (a.0.max(p[0]), a.1.max(p[1])));
+            out.push(TextLine {
+                text: best.string().to_string(),
+                confidence: best.confidence(),
+                bounds: Box2::new(x0, y0, x1 - x0, y1 - y0),
+                quad,
+            });
+        }
+        Ok(out)
+    })
+}
+
+// ------------------------------------------------------------------ object tracking
+/// Vision's general object tracker. Stays on the thread that made it.
+pub struct BoxTracker {
+    r: Retained<VNTrackObjectRequest>,
+    h: Retained<VNSequenceRequestHandler>,
+}
+impl BoxTracker {
+    /// `first` shows the object inside `b`.
+    pub fn new(first: &Picture, b: &Box2) -> Result<BoxTracker> {
+        autorelease(|| {
+            // SAFETY: a normalized rectangle; the request retains the observation.
+            let r = unsafe {
+                let o = VNDetectedObjectObservation::observationWithBoundingBox(unflip(b));
+                VNTrackObjectRequest::initWithDetectedObjectObservation(VNTrackObjectRequest::alloc(), &o)
+            };
+            // SAFETY: plain property write before the request is performed.
+            unsafe { r.setTrackingLevel(VNRequestTrackingLevel::Accurate) };
+            let mut t = BoxTracker { r, h: fresh(VNSequenceRequestHandler::alloc(), VNSequenceRequestHandler::init) };
+            // the first picture teaches the tracker what to look for
+            t.next(first)?;
+            Ok(t)
+        })
+    }
+    /// Box and confidence in the next frame; None when the tracker gives up.
+    pub fn next(&mut self, p: &Picture) -> Result<Option<(Box2, f32)>> {
+        autorelease(|| {
+            let _p = perf::scope("vision.request");
+            let pb = p.buffer()?;
+            let r: &VNRequest = &self.r;
+            // SAFETY: handler and request stay on this thread (the type is !Send); the buffer outlives the call.
+            if unsafe { self.h.performRequests_onCVPixelBuffer_error(&NSArray::from_slice(&[r]), pb.cf()) }.is_err() {
+                return Ok(None);
+            }
+            // SAFETY: results of a performed request.
+            let Some(o) = (unsafe { r.results() }).and_then(|v| v.firstObject()) else { return Ok(None) };
+            let Some(o) = o.downcast_ref::<VNDetectedObjectObservation>() else { return Ok(None) };
+            // SAFETY: plain property reads; feeding a tracker its own observation back continues the track, as documented.
+            unsafe {
+                self.r.setInputObservation(o);
+                Ok(Some((flip(o.boundingBox()), o.confidence())))
+            }
+        })
+    }
+}
+impl Drop for BoxTracker {
+    fn drop(&mut self) {
+        // SAFETY: marks the request as finished so that its tracker slot (there are few) is returned; no picture is needed for that.
+        unsafe { self.r.setLastFrame(true) };
+    }
+}

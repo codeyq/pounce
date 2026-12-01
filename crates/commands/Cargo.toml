@@ -1,0 +1,32 @@
+[package]
+name = "pn-commands"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+pn-base.workspace = true
+pn-model.workspace = true
+pn-color.workspace = true
+pn-gpu.workspace = true
+pn-media.workspace = true
+pn-render.workspace = true
+pn-audio.workspace = true
+pn-engine.workspace = true
+pn-vision.workspace = true
+pn-speech.workspace = true
+pn-story.workspace = true
+pn-interchange.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex-syntax.workspace = true
+[dev-dependencies]
+half.workspace = true
+pn-image.workspace = true
+# sounds that are made here
+pn-testgen.workspace = true
+# the argument rules of both sides are compared (src/check.rs)
+pn-mcp.workspace = true

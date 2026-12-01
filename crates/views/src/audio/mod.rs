@@ -1,0 +1,404 @@
+//! Sound in the interface: what every audio panel shares (levels of this frame, loudness, automation, monitoring) and the editors of strips,
+//! equaliser and dynamics.
+pub mod dynamics;
+pub mod eq;
+pub mod eq_line;
+pub mod lanes;
+pub mod loud;
+pub mod produce;
+pub mod pull;
+pub mod routing;
+pub mod section;
+pub mod strip;
+pub mod surround;
+pub mod units;
+pub mod voice;
+pub mod switch;
+
+use crate::objects::*;
+use crate::session::Session;
+use pn_audio::{BusMeter, MeterFrame, loudness::LoudnessStats};
+use pn_base::*;
+use pn_model::*;
+use pn_ui::i18n::Entry;
+use pn_ui::prelude::{Ballistics, Choice, Level, Ui, tr};
+use std::collections::{HashMap, VecDeque};
+
+pub const STRINGS: &[Entry] = &[
+    ("audio.main", "Main", "主输出"),
+    ("audio.mute", "Mute", "静音"),
+    ("audio.solo", "Solo", "独奏"),
+    ("audio.arm", "Arm", "录音准备"),
+    ("audio.read", "Read", "读"),
+    ("audio.touch", "Touch", "触"),
+    ("audio.latch", "Latch", "锁"),
+    ("audio.write", "Write", "写"),
+    ("audio.trim", "Trim", "微调"),
+    ("audio.repeats", "Its keyframes repeat: a move cannot be written over what they repeat", "关键帧设了循环，不能在循环的部分上写入"),
+    ("audio.listen", "Listen", "监听方式"),
+    ("audio.side", "Side", "侧"),
+    ("audio.swap", "Sides exchanged", "左右交换"),
+    ("audio.units", "Audio Units", "音频单元"),
+    ("audio.units_say", "Programs of other makers: may connect to the network", "其他厂商的程序：可能自行联网"),
+    ("audio.missing_unit", "Plug-in is not here", "插件不可用"),
+    ("audio.mode", "Automation", "自动化"),
+    ("audio.stereo", "Stereo", "立体声"),
+    ("audio.left", "Left", "左"),
+    ("audio.right", "Right", "右"),
+    ("audio.mono", "Mono", "单声道"),
+    ("audio.channel", "Channel {n}", "声道 {n}"),
+    ("audio.channels", "Channels", "声道"),
+    ("audio.no_clips", "The track has no clips yet", "轨道上还没有片段"),
+    ("audio.no_record", "Recording is not available: the audio engine has no input yet", "无法录音：音频引擎还没有输入"),
+    ("audio.no_bus", "Buses are not available: the project has tracks and one main output", "无法添加总线：项目只有轨道和一个主输出"),
+    ("audio.no_audio_track", "There is no audio track", "没有音频轨道"),
+    ("audio.no_timeline", "Open a timeline first", "先打开一条时间线"),
+    ("audio.eq", "Equaliser", "均衡器"),
+    ("audio.compressor", "Compressor", "压缩器"),
+    ("audio.gate", "Gate", "噪声门"),
+    ("audio.limiter", "Limiter", "限幅器"),
+    ("audio.ducking", "Ducking", "闪避"),
+    ("audio.fader", "Fader", "推子"),
+    ("audio.inserts", "Inserts", "插入效果"),
+    ("audio.add_insert", "Add effect", "添加特效"),
+    ("audio.gr", "Gain reduction", "增益衰减"),
+    ("audio.phase", "Phase correlation", "相位相关"),
+];
+/// Automation of a track: what happens when its fader or pan is moved during playback (C-37).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Read,
+    Touch,
+    Latch,
+    Write,
+    Trim,
+}
+impl Mode {
+    pub const ALL: [Mode; 5] = [Mode::Read, Mode::Touch, Mode::Latch, Mode::Write, Mode::Trim];
+    fn of(m: AutoMode) -> Mode {
+        Mode::ALL[m as usize]
+    }
+    pub fn id(self) -> &'static str {
+        ["read", "touch", "latch", "write", "trim"][self as usize]
+    }
+    pub fn name(self) -> &'static str {
+        tr(["audio.read", "audio.touch", "audio.latch", "audio.write", "audio.trim"][self as usize]).text
+    }
+}
+/// Levels of one strip as they are shown.
+#[derive(Clone, Debug, Default)]
+pub struct Levels {
+    pub ch: [Ballistics; 2],
+    /// Gain reductions in dB ≥ 0, with the fall of a meter.
+    pub gate: f32,
+    pub comp: f32,
+    pub limit: f32,
+    pub duck: f32,
+    /// Highest reduction of the last 1.5 s.
+    pub held: f32,
+    held_at: f64,
+    /// Output peak of the last frames: (time, dB).
+    pub trail: VecDeque<(f64, f32)>,
+    /// Ducking of the last 5 s: (time, dB).
+    pub ducks: VecDeque<(f64, f32)>,
+}
+impl Levels {
+    /// Total gain reduction of the strip's dynamics.
+    pub fn reduction(&self) -> f32 {
+        self.gate + self.comp + self.limit + self.duck
+    }
+    pub fn peak(&self) -> f32 {
+        self.ch[0].level.peak.max(self.ch[1].level.peak)
+    }
+    pub fn hold(&self) -> f32 {
+        self.ch[0].level.hold.max(self.ch[1].level.hold)
+    }
+    pub fn over(&self) -> bool {
+        self.ch.iter().any(|c| c.level.over)
+    }
+    pub fn clear(&mut self) {
+        self.ch.iter_mut().for_each(Ballistics::clear)
+    }
+    pub fn levels(&self) -> [Level; 2] {
+        [self.ch[0].level, self.ch[1].level]
+    }
+    /// True while something still moves.
+    fn feed(&mut self, b: &BusMeter, tp: Option<[f32; 2]>, limit: f32, now: f64, dt: f32) -> bool {
+        let mut moving = false;
+        for (i, c) in self.ch.iter_mut().enumerate() {
+            let p = db(b.peak[i]);
+            let t = tp.map(|t| db(t[i]));
+            moving |= c.feed(p, db(b.rms[i]), t, p >= 0.0 || t.is_some_and(|t| t > limit), dt);
+        }
+        let fall = |v: &mut f32, x: f32| {
+            *v = if x >= *v { x } else { (*v - 24.0 * dt).max(x) };
+            *v
+        };
+        let (g, c, l, d) = (fall(&mut self.gate, b.gate), fall(&mut self.comp, b.comp), fall(&mut self.limit, b.limit), fall(&mut self.duck, b.duck));
+        let sum = g + c + l + d;
+        if sum >= self.held || now - self.held_at > 1.5 {
+            self.held = sum;
+            self.held_at = now;
+        }
+        let p = db(b.peak[0].max(b.peak[1]));
+        if p > -70.0 || !self.trail.is_empty() {
+            self.trail.push_back((now, p));
+            while self.trail.front().is_some_and(|x| now - x.0 > 0.3) {
+                self.trail.pop_front();
+            }
+        }
+        if b.duck > 0.01 || !self.ducks.is_empty() {
+            self.ducks.push_back((now, b.duck));
+            while self.ducks.front().is_some_and(|x| now - x.0 > 5.0) {
+                self.ducks.pop_front();
+            }
+        }
+        moving || sum > 0.05
+    }
+}
+pub fn db(x: f32) -> f32 {
+    if x <= 1e-6 { -120.0 } else { 20.0 * x.log10() }
+}
+/// "−12.4"; "−∞" for silence.
+pub fn db_text(v: f32, digits: usize) -> String {
+    if v <= -70.0 {
+        return "−∞".into();
+    }
+    format!("{v:.digits$}").replace('-', "−")
+}
+/// Shared by the mixer, the loudness panel, the meters and the sections of the Inspector.
+#[derive(Default)]
+pub struct State {
+    frame: u64,
+    /// Levels instead of the player's (tests, pictures).
+    pub inject: Option<MeterFrame>,
+    pub tracks: HashMap<Id, Levels>,
+    pub main: Levels,
+    /// All channels of a main output of more than two (`main` is the stereo that is made of them).
+    pub bed: surround::Bed,
+    pub loudness: LoudnessStats,
+    pub correlation: f32,
+    /// Loudness of what was played and of the last offline measurement.
+    pub loud: loud::Loud,
+    modes: HashMap<Id, Mode>,
+    pub writer: lanes::Writer,
+    pub units: units::State,
+    /// Extra automation lanes shown under tracks, by parameter id.
+    pub shown: HashMap<Id, Vec<&'static str>>,
+    /// Monitoring (never part of the mix): volume before dimming or muting.
+    pub monitor: Monitor,
+    pub voice: voice::Voice,
+    pub spectrum: eq::Spectrum,
+    /// Band that is auditioned: (strip address, band).
+    pub audition: Option<(String, usize)>,
+}
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Monitor {
+    pub mute: bool,
+    pub dim: bool,
+}
+impl Monitor {
+    pub fn volume(self) -> f32 {
+        // dimming is −20 dB
+        if self.mute { 0.0 } else if self.dim { 0.1 } else { 1.0 }
+    }
+}
+impl State {
+    /// Automation mode of a track or bus (a part of the project), 0 = main (of this session).
+    pub fn mode(&self, id: Id) -> Mode {
+        self.modes.get(&id).copied().unwrap_or_default()
+    }
+    pub fn set_main_mode(&mut self, m: Mode) {
+        self.modes.insert(0, m);
+    }
+    pub fn levels(&self, id: Id) -> Option<&Levels> {
+        if id == 0 { Some(&self.main) } else { self.tracks.get(&id) }
+    }
+    pub fn levels_mut(&mut self, id: Id) -> &mut Levels {
+        if id == 0 { &mut self.main } else { self.tracks.entry(id).or_default() }
+    }
+}
+/// Once per frame, before the panels.
+pub fn frame(s: &mut Session, ui: &mut Ui) {
+    if s.audio.frame == ui.frame_no() {
+        return;
+    }
+    let mut st = std::mem::take(&mut s.audio);
+    st.frame = ui.frame_no();
+    let playing = s.f.playing || s.app.engine.source.is_playing();
+    let live = playing || s.app.engine.sound.opened().is_some_and(|p| p.is_playing());
+    let m = match &st.inject {
+        Some(m) => m.clone(),
+        None if live => s.app.engine.sound.meters(),
+        None => MeterFrame { correlation: 0.0, loudness: st.loudness, ..Default::default() },
+    };
+    let (now, dt) = (ui.time(), ui.dt());
+    let limit = s.seq().map_or(-1.0, |q| q.master.float(schemas::track_audio(), "lim_ceiling", s.f.t));
+    let mut moving = st.main.feed(&m.master, Some(m.true_peak), limit.max(-1.0), now, dt);
+    let main_format = s.seq().map(|q| q.main_format).unwrap_or_default();
+    moving |= st.bed.feed(main_format, &m.bed, limit.max(-1.0), dt);
+    let ids: Vec<Id> = s.seq().map(|q| q.audio.iter().map(|t| t.id).chain(q.buses.iter().map(|b| b.id)).collect()).unwrap_or_default();
+    for (id, mode) in s.seq().into_iter().flat_map(|q| q.feeds().map(|(i, f)| (i, Mode::of(f.auto))).collect::<Vec<_>>()) {
+        st.modes.insert(id, mode);
+    }
+    st.modes.retain(|i, _| *i == 0 || ids.contains(i));
+    for id in &ids {
+        let b = m.tracks.iter().chain(&m.buses).find(|t| t.track == *id).map(|t| t.bus).unwrap_or_default();
+        moving |= st.tracks.entry(*id).or_default().feed(&b, None, 0.0, now, dt);
+    }
+    st.tracks.retain(|i, _| ids.contains(i));
+    if live || st.inject.is_some() {
+        st.loudness = m.loudness;
+        st.correlation = m.correlation;
+        if s.f.playing || st.inject.is_some() {
+            st.loud.heard(s.f.t.secs(), &m);
+        }
+    }
+    s.audio = st;
+    voice::frame(s, ui);
+    lanes::frame(s, ui);
+    units::frame(s, ui);
+    loud::frame(s, ui);
+    if moving {
+        ui.repaint();
+    }
+}
+/// What only the listener hears of the output.
+pub fn listening(s: &Session) -> pn_audio::listen::ListenMode {
+    s.app.engine.sound.opened().map(|p| p.listen().mode()).unwrap_or_default()
+}
+pub fn listen_name(m: pn_audio::listen::ListenMode) -> &'static str {
+    tr(["audio.stereo", "audio.mono", "audio.left", "audio.right", "audio.side", "audio.swap"][m as usize]).text
+}
+/// Puts the monitoring volume into effect.
+pub fn monitor(s: &Session) {
+    if let Some(p) = s.app.engine.sound.opened() {
+        p.set_volume(s.audio.monitor.volume());
+    }
+}
+/// The audio tracks or the main output that the selection means, in order; strips of the mixer are these objects.
+pub fn strips(s: &Session) -> Vec<Obj> {
+    let Some(q) = s.seq() else { return vec![] };
+    q.audio.iter().map(|t| Obj::Track(t.id)).chain(q.buses.iter().map(|b| Obj::Bus(b.id))).chain([MAIN]).collect()
+}
+pub const MAIN: Obj = Obj::Bus(0);
+/// Id of a strip: the track, 0 = main.
+pub fn strip_id(o: &Obj) -> Option<Id> {
+    match o {
+        Obj::Track(i) => Some(*i),
+        Obj::Bus(i) => Some(*i),
+        _ => None,
+    }
+}
+/// The object of a strip.
+pub fn strip_obj(q: &Sequence, id: Id) -> Obj {
+    if id == 0 {
+        MAIN
+    } else if q.bus(id).is_some() {
+        Obj::Bus(id)
+    } else {
+        Obj::Track(id)
+    }
+}
+/// Parameters, effects and label of a strip.
+pub struct Strip<'a> {
+    pub id: Id,
+    pub set: &'a ParamSet,
+    pub fx: &'a [Effect],
+    pub track: Option<&'a Track>,
+}
+pub fn strip<'a>(q: &'a Sequence, id: Id) -> Option<Strip<'a>> {
+    if id == 0 {
+        return Some(Strip { id, set: &q.master, fx: &q.master_fx, track: None });
+    }
+    if let Some(b) = q.bus(id) {
+        return Some(Strip { id, set: &b.audio, fx: &b.afx, track: None });
+    }
+    let t = q.audio.iter().find(|t| t.id == id)?;
+    Some(Strip { id, set: &t.audio, fx: &t.afx, track: Some(t) })
+}
+/// A track that is not heard because of its own or another track's state.
+pub fn silenced(q: &Sequence, t: &Track) -> Option<bool> {
+    if t.muted {
+        return Some(true);
+    }
+    if q.buses.is_empty() && q.vcas.is_empty() {
+        return (!t.solo && q.audio.iter().any(|x| x.solo)).then_some(false);
+    }
+    silenced_in(&Heard::of(q), t)
+}
+/// The same with what is heard known already.
+pub fn silenced_in(h: &Heard, t: &Track) -> Option<bool> {
+    if t.muted {
+        return Some(true);
+    }
+    (!h.sounds(t.id)).then_some(false)
+}
+/// Choices of the channel mode of clips.
+pub fn channel_choices() -> [Choice<'static>; 4] {
+    [
+        Choice::new("stereo", tr("audio.stereo").text).icon("stereo"),
+        Choice::new("left", tr("audio.left").text),
+        Choice::new("right", tr("audio.right").text),
+        Choice::new("mono", tr("audio.mono").text).icon("mono"),
+    ]
+}
+/// The strip that the panels of the selection are about: the selected track or main, else the track of the selected clip's sound.
+pub fn target_strip(s: &Session) -> Option<Id> {
+    if let Some(id) = s.sel.iter().last().and_then(strip_id) {
+        return Some(id);
+    }
+    if let Some(a) = s.sub.iter().last().and_then(|o| strip_of_addr(s, &s.addr(o))) {
+        return Some(a);
+    }
+    None
+}
+/// "track:A1.eq" or "track:A1.eq[2]" → id of the strip, 0 for "master.…".
+pub fn strip_of_addr(s: &Session, addr: &str) -> Option<Id> {
+    let head = addr.split(['.', '[', '@']).next()?;
+    if head == "master" {
+        return Some(0);
+    }
+    let q = s.seq()?;
+    if let Some(b) = head.strip_prefix("bus:") {
+        return b.parse().ok().filter(|i| q.bus(*i).is_some());
+    }
+    let l = head.strip_prefix("track:")?;
+    q.audio.iter().position(|t| l.parse() == Ok(t.id)).map(|i| q.audio[i].id).or_else(|| {
+        let n: usize = l.strip_prefix('A')?.parse().ok()?;
+        q.audio.get(n.checked_sub(1)?).map(|t| t.id)
+    })
+}
+/// Address of a strip for commands.
+pub fn strip_addr(s: &Session, id: Id) -> String {
+    s.seq().map_or_else(|| s.addr(&MAIN), |q| s.addr(&strip_obj(q, id)))
+}
+/// The main meter (C-39): two bars with scale, loudness bar, correlation. Used beside the timeline.
+pub fn main_meter(ui: &mut Ui, s: &mut Session, r: pn_base::Rect) {
+    use pn_ui::prelude::{Caption, Loudness, Meter};
+    frame(s, ui);
+    let t = ui.theme;
+    let mut b = r.inset2(2.0, 4.0);
+    let c = b.cut_b(4.0);
+    b.cut_b(3.0);
+    let l = s.audio.bars();
+    let wide = if l.len() > 2 { ((b.w - 18.0 - 14.0) / l.len() as f32 - 1.0).floor().clamp(3.0, 14.0) } else { 14.0 };
+    let lufs = Loudness { momentary: s.audio.loudness.momentary, short: s.audio.loudness.short_term, target: Some(loud::target(s).0) };
+    let o = Meter::new(Caption::keyed("main", tr("audio.main").text), &l).bar(wide, if l.len() > 2 { 1.0 } else { 2.0 }).scale().lufs(lufs).show(ui, b);
+    if o.clicked {
+        s.audio.clear_main();
+    }
+    // phase correlation, −1 to +1
+    let x = s.audio.correlation.clamp(-1.0, 1.0);
+    ui.draw.rect(c, t.bg_scope);
+    let mid = c.cx();
+    let w = x.abs() * c.w * 0.5;
+    ui.draw.rect(rect(if x < 0.0 { mid - w } else { mid }, c.y, w, c.h), if x < 0.0 { t.err } else { t.meter_lo });
+    ui.draw.vline(mid, c.y, c.h, t.grat_1);
+    let cid = ui.make_id("correlation");
+    ui.node(cid, "correlation", c, pn_ui::prelude::Role::Meter, tr("audio.phase").text, |n| {
+        n.value(format!("{x:.2}"));
+        n.min_hit = 4.0;
+    });
+}

@@ -1,0 +1,46 @@
+[package]
+name = "pn-bench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[[bin]]
+name = "bench"
+path = "src/main.rs"
+[features]
+# Every product crate is optional, so that a crate that does not build today only costs its own benchmarks.
+# tools/perf/bench finds out which ones build and turns them on.
+default = []
+full = ["commands", "mcp", "ui", "views"]
+color = ["dep:pn-color"]
+model = ["dep:pn-model"]
+demux = ["model", "dep:pn-demux"]
+gpu = ["dep:pn-gpu"]
+media = ["color", "demux", "gpu", "dep:pn-media"]
+render = ["media", "dep:pn-render"]
+audio = ["media", "dep:pn-audio"]
+engine = ["render", "audio", "dep:pn-engine"]
+commands = ["engine", "dep:pn-commands"]
+mcp = ["dep:pn-mcp"]
+ui = ["gpu", "dep:pn-ui"]
+views = ["commands", "ui", "dep:pn-views"]
+[dependencies]
+pn-base.workspace = true
+pn-color = { workspace = true, optional = true }
+pn-model = { workspace = true, optional = true }
+pn-demux = { workspace = true, optional = true }
+pn-gpu = { workspace = true, optional = true }
+pn-media = { workspace = true, optional = true }
+pn-render = { workspace = true, optional = true }
+pn-audio = { workspace = true, optional = true }
+pn-engine = { workspace = true, optional = true }
+pn-commands = { workspace = true, optional = true }
+pn-mcp = { workspace = true, optional = true }
+pn-ui = { workspace = true, optional = true }
+pn-views = { workspace = true, optional = true }
+libc.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true

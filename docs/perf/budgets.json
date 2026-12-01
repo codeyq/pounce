@@ -1,0 +1,1226 @@
+{
+ "schema": 1,
+ "reference": "Apple M4 Pro",
+ "notes": [
+  "Every number has a reason; change the reason with the number. Times are CPU time of the measured thread unless the metric is wall or gpu.",
+  "Budgets are what the product must reach, not what it reaches today; docs/perf/README.md shows the difference.",
+  "A measurement taken while the machine was hot or busy can only produce the verdict 'doubtful' (bench check exits 2), except for instruction and allocation counts.",
+  "Frame time at 60 fps is 16.67 ms: 10 ms picture, 2 ms scopes, 2 ms interface, 2.67 ms reserve. At 120 fps it is 8.33 ms with the same split."
+ ],
+ "budgets": [
+  {
+   "id": "play.4k60.plain",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "M1 play-engine: 4K60 10-bit HEVC in real time, no frame dropped.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "M1 play-engine: the same with a grade of 4 rich nodes. This is the product's first promise.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "gap.p99",
+   "max": "26 ms",
+   "reason": "At 60 fps every frame is on a 120 Hz screen for 2 refreshes (16.7 ms); one refresh more (25 ms) is a visible hitch, plus 1 ms of timer error in the test.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "gpu.max",
+   "max": "14 ms",
+   "reason": "p99 of the viewer's GPU time. The governor lowers the clock until the work fills the frame, so this only has to stay below the frame minus 2.67 ms reserve.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "start.median",
+   "max": "100 ms",
+   "reason": "I-3: pressing play shows movement within 100 ms.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "cpu_cores.median",
+   "max": "0.75",
+   "reason": "Zero-copy decode to GPU leaves bookkeeping only; three quarters of a core leave the performance cores idle enough to stay at low clocks (heat).",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "temp_end.median",
+   "max": "70 °C",
+   "reason": "Owner requirement: cooler is better. Average die temperature after the run, from a machine that started below 60 °C.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "power.median",
+   "max": "22 W",
+   "reason": "Whole machine without display. Media engine about 1 W, GPU at a third of its time about 8 W, memory about 4 W, CPU about 2 W, base about 5 W.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.graded10",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "4K60 stays real time: 10 rich nodes: a finished grade with secondaries.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.layers4",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "4K60 stays real time: 4 graded layers: picture in picture, graphics.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.transitions",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "4K60 stays real time: two graded clips per frame during the dissolve.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.titles",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "4K60 stays real time: titles must not cost the frame.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.nested",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "4K60 stays real time: compound clips are free of charge for the user.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.mixed",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "4K60 stays real time: cuts between codecs: sessions must be warm before the cut.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.soak",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "M1 play-engine: 60 s soak with 0 dropped frames.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.soak",
+   "metric": "mem_per_minute.median",
+   "max": "8 MB",
+   "reason": "Caches are full after 24 s; from then on memory is flat. 8 MB per minute would be 0.5 GB per hour.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.memory.repeat",
+   "metric": "growth.median",
+   "max": "20 MB",
+   "reason": "Seek, play, pause, 400 times and more: what is bigger at the end than after a tenth. -6 MB measured over 1,200 (380 MB, flat).",
+   "group": "Playback"
+  },
+  {
+   "id": "play.memory.repeat",
+   "metric": "gpu_growth.median",
+   "max": "64 MB",
+   "reason": "The same of what the GPU device has allocated; 0 measured.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.soak",
+   "metric": "temp_end.median",
+   "max": "75 °C",
+   "reason": "Sustained temperature of the product's main activity: no higher than light browsing plus the work of the media engine.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.reverse",
+   "metric": "fps.median",
+   "min": "58 fps",
+   "reason": "Reverse plays every frame in real time (JKL).",
+   "group": "Playback"
+  },
+  {
+   "id": "play.4k60.fast8",
+   "metric": "fps.median",
+   "min": "24 fps",
+   "reason": "Shuttling shows at least film rate.",
+   "group": "Playback"
+  },
+  {
+   "id": "play.av_sync",
+   "metric": "offset.p99",
+   "max": "10 ms",
+   "reason": "M1 play-av-sync: within ±10 ms.",
+   "group": "Playback",
+   "state": "pending",
+   "needs": "audio clock connected to Playback"
+  },
+  {
+   "id": "play.scrub.graded",
+   "metric": "latency.wall.p95",
+   "max": "50 ms",
+   "reason": "M1 play-scrub: p95 below 50 ms on long-GOP 4K, from the seek to the exact graded frame, cold cache.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "play.scrub.warm",
+   "metric": "latency.wall.p95",
+   "max": "17 ms",
+   "reason": "Cached frames only need a render: one 60 Hz frame.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "play.scrub.drag",
+   "metric": "fps.median",
+   "min": "24 fps",
+   "reason": "Dragging shows motion, not slides: film rate on a long GOP.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "format.*.seek",
+   "metric": "seek.wall.p95",
+   "max": "110 ms",
+   "reason": "A seek decodes at most one GOP (half of one on average): 60 frames at 560 fps are 107 ms, half of that 54 ms; 8K and 240 fps GOPs need more and have their own lines in the report.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "format.zf-uhd60-hevc10.seek",
+   "metric": "seek.wall.p95",
+   "max": "50 ms",
+   "reason": "The reference clip: GOP of 60 frames at 340 Mb/s; decode on two sessions from both ends is possible.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "format.a7rv-uhd60-h264i.seek",
+   "metric": "seek.wall.p95",
+   "max": "30 ms",
+   "reason": "All-intra: one frame, 24.6 ms sync latency measured in camera-formats.md F.2, plus the read.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "format.*.decode",
+   "metric": "realtime.median",
+   "min": "1.25",
+   "reason": "Every row decodes faster than it plays. 1.25 leaves room for a second stream at a cut. Rows that miss it are listed in the report with the reason.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "format.zf-uhd60-hevc10.decode",
+   "metric": "fps.median",
+   "min": "340 fps",
+   "reason": "Hardware ceiling 408 fps at 277 Mb/s (camera-formats.md F.2); our pipeline may cost 15 % of it.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "format.a7rv-uhd60-h264i.decode",
+   "metric": "fps.median",
+   "min": "140 fps",
+   "reason": "Hardware ceiling 169 fps at 637 Mb/s; 15 % overhead allowed.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "format.iphone-uhd60-prores422hq.decode",
+   "metric": "fps.median",
+   "min": "600 fps",
+   "reason": "Hardware ceiling 1224 fps; at 4 MB per frame the file read and copy dominate, so 50 % is demanded.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "format.*.decode",
+   "metric": "open.median",
+   "max": "30 ms",
+   "reason": "Opening a clip under the pointer must feel immediate (100 ms rule) with several at once.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "format.*.decode",
+   "metric": "first_frame.median",
+   "max": "100 ms",
+   "reason": "First picture of a clip: session creation 6 to 25 ms plus first decode 10 to 52 ms.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "format.*.graded",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "Graded playback at the clip's own rate and size (frame budget = 1/rate, 8.33 ms at 120 fps); clips above 120 fps play on a 60 fps timeline.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "media.streams4",
+   "metric": "late.median",
+   "max": "0",
+   "reason": "Four UHD60 HEVC streams are a third of the media engine (12 streams, F.2).",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "media.probe",
+   "metric": "cpu.median",
+   "max": "1 ms",
+   "reason": "Import of 1,000 files in a second on 8 threads needs 8 ms per file; parsing a moov needs far less.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "media.try_get",
+   "metric": "cpu.median",
+   "max": "100 ns",
+   "reason": "Asked several times per layer and frame.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "media.thumbnail.poster",
+   "metric": "wall.p95",
+   "max": "60 ms",
+   "reason": "A page of 60 posters appears within 1 s on 4 threads.",
+   "group": "Formats (docs/FORMATS.md)"
+  },
+  {
+   "id": "gpu.uhd.log",
+   "metric": "gpu.median",
+   "max": "1.5 ms",
+   "reason": "0.15 ns per pixel: YUV, log curve, matrix, tone curve.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.n4.rich",
+   "metric": "gpu.median",
+   "max": "2.5 ms",
+   "reason": "A quarter of the 10 ms picture budget per graded layer at 4K60, so that four layers fit.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.n10.rich",
+   "metric": "gpu.median",
+   "max": "8 ms",
+   "reason": "A finished grade alone on the timeline: the picture budget with 2 ms left for transitions.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.n20.light",
+   "metric": "gpu.median",
+   "max": "6 ms",
+   "reason": "20 primaries: 0.25 ms per node.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.full4",
+   "metric": "gpu.median",
+   "max": "10 ms",
+   "reason": "4 full-size graded layers at 4K60.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.n4.rich.interpreted",
+   "metric": "gpu.median",
+   "max": "10 ms",
+   "reason": "While the specialised shader compiles, playback must not drop frames.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.hd.n4.rich",
+   "metric": "gpu.median",
+   "max": "0.8 ms",
+   "reason": "240 fps HD or HD in a small viewer on battery: a quarter of UHD.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.8k.n4.rich",
+   "metric": "gpu.median",
+   "max": "14 ms",
+   "reason": "8K30 in real time with reserve: frame 33 ms.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.motion_blur",
+   "metric": "gpu.median",
+   "max": "8 ms",
+   "reason": "Animated transforms with motion blur stay within the picture budget.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.viewer.n4.rich",
+   "metric": "gpu.median",
+   "max": "2 ms",
+   "reason": "What the viewer usually draws (2560×1440).",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.encode.x420",
+   "metric": "gpu.median",
+   "max": "1 ms",
+   "reason": "Conversion for the encoder must not limit export: 1000 fps.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.scopes.4k60",
+   "metric": "gpu.median",
+   "max": "2 ms",
+   "reason": "All scopes of a UHD frame: 2 ms of the frame.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "gpu.viewer.show.fit",
+   "metric": "gpu.median",
+   "max": "1.5 ms",
+   "reason": "Showing a finished frame: a resampling pass.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "fx.transition.*",
+   "metric": "gpu.median",
+   "max": "5 ms",
+   "reason": "Two layers (3 ms) plus the mix.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "fx.effect.*",
+   "metric": "gpu.median",
+   "max": "3 ms",
+   "reason": "One effect on one clip at UHD; three effects fit the picture budget.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "fx.node.*",
+   "metric": "gpu.median",
+   "max": "4 ms",
+   "reason": "Neighbourhood work inside a node.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "fx.title.static",
+   "metric": "encode.cpu.median",
+   "max": "300 us",
+   "reason": "A title that does not change is a texture.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "fx.title.animated",
+   "metric": "encode.cpu.median",
+   "max": "1 ms",
+   "reason": "Animated titles are laid out once and transformed on the GPU.",
+   "group": "GPU time per frame"
+  },
+  {
+   "id": "plan.build.4",
+   "metric": "cpu.median",
+   "max": "8 us",
+   "reason": "Evaluated twice to three times per frame (hint and render).",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "plan.build.50k",
+   "metric": "cpu.median",
+   "max": "30 us",
+   "reason": "Independent of project size.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "grade.compile.n4.rich.kept",
+   "metric": "cpu.median",
+   "max": "20 us",
+   "reason": "Per layer and frame; a grade that does not change is a lookup.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "grade.compile.n4.rich.kept",
+   "metric": "allocs.median",
+   "max": "40",
+   "reason": "The render thread allocates a bounded, small number of blocks per layer.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "grade.compile.n4.rich",
+   "metric": "cpu.median",
+   "max": "130 us",
+   "reason": "Once per change of a grade, not per frame (the kept row): 98 us measured, with 30 % of room.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "grade.compile.n4.rich",
+   "metric": "allocs.median",
+   "max": "2500",
+   "reason": "2,139 measured for a compilation that is not kept.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.n4.rich",
+   "metric": "encode.cpu.median",
+   "max": "300 us",
+   "reason": "Building a frame on the CPU: 2 % of it at 60 fps, 4 % at 120 fps.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "gpu.uhd.n4.rich",
+   "metric": "encode.allocs.median",
+   "max": "160",
+   "reason": "See above; at 120 fps 20,000 allocations per second.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "grade.shader.jit4",
+   "metric": "wall.median",
+   "max": "150 ms",
+   "reason": "The specialised shader of a changed grade arrives within 9 frames.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "grade.shader.base",
+   "metric": "wall.median",
+   "max": "300 ms",
+   "reason": "Part of the launch when the system's shader cache is cold.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "time.perf_scope",
+   "metric": "cpu.median",
+   "max": "100 ns",
+   "reason": "Statistics may not distort what they measure.",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "model.edit.5k.param",
+   "metric": "cpu.median",
+   "max": "100 us",
+   "reason": "A drag sends 120 edits per second; 1 % of a core.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.50k.param",
+   "metric": "cpu.median",
+   "max": "500 us",
+   "reason": "Grows by tracks touched, not by clips.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.5k.grade",
+   "metric": "cpu.median",
+   "max": "100 us",
+   "reason": "Wheel drag.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.5k.*",
+   "metric": "cpu.median",
+   "max": "4 ms",
+   "reason": "core-scale: commit below 8 ms, half of one 120 Hz frame for the edit itself.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.undo.5k",
+   "metric": "cpu.median",
+   "max": "100 us",
+   "reason": "A snapshot swap.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.dirty.5k",
+   "metric": "cpu.median",
+   "max": "10 us",
+   "reason": "The window title asks every frame.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.gesture.5k",
+   "metric": "cpu.median",
+   "max": "80 us",
+   "reason": "One step of a drag, 120 per second: 1 % of a core.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.validate.5k",
+   "metric": "cpu.median",
+   "max": "100 us",
+   "reason": "Runs after every command and every drag step; incremental by changed track.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.find_clip.5k",
+   "metric": "cpu.median",
+   "max": "1 us",
+   "reason": "Every command resolves ids.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.param_set.5k",
+   "metric": "cpu.median",
+   "max": "1 ms",
+   "reason": "I-3: edit, validation, diff and reply within one 120 Hz frame with room for the render.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.param_set.50k",
+   "metric": "cpu.median",
+   "max": "8 ms",
+   "reason": "core-scale: commit below 8 ms.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.batch100.5k",
+   "metric": "cpu.median",
+   "max": "50 ms",
+   "reason": "100 changes in one batch are one interaction: 100 ms rule with the render behind it.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.dispatch",
+   "metric": "cpu.median",
+   "max": "10 us",
+   "reason": "Overhead of a command over a function call.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.select.5k",
+   "metric": "cpu.median",
+   "max": "2 ms",
+   "reason": "Selectors run while the user types.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.select.5k",
+   "metric": "instr.median",
+   "max": "4800000",
+   "reason": "3.9 M: the clips are looked at, not taken and given back for every term (5.7 M before).",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.timeline_get.5k",
+   "metric": "instr.median",
+   "max": "5800000",
+   "reason": "4.6 M: lines are written in one go; 8.0 M when every part of one was a text of its own.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.timeline_get.clip.5k",
+   "metric": "instr.median",
+   "max": "3400000",
+   "reason": "2.7 M: a few clips are found, and a project of one timeline is not asked what shows it.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.media_get.200",
+   "metric": "instr.median",
+   "max": "5800000",
+   "reason": "4.9 M.",
+   "group": "Interaction"
+  },
+  {
+   "id": "plan.build.4",
+   "metric": "instr.median",
+   "max": "60000",
+   "reason": "40 k: of a node three numbers are read, not the twenty of its neighbourhood (93 k).",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "plan.build.16",
+   "metric": "instr.median",
+   "max": "230000",
+   "reason": "158 k (370 k).",
+   "group": "CPU time per frame"
+  },
+  {
+   "id": "ui.page.media",
+   "metric": "rest_frame.instr.median",
+   "max": "8500000",
+   "reason": "6.4 M: nothing that every frame asks goes through 6,000 clips or reads the presets of renders (12.2 M).",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.page.edit",
+   "metric": "rest_frame.instr.median",
+   "max": "18000000",
+   "reason": "10 to 14 M, as the thumbnails and waveforms are there or not (21.8 M).",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.page.color",
+   "metric": "rest_frame.instr.median",
+   "max": "10500000",
+   "reason": "7.8 M (12.8 M).",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.page.audio",
+   "metric": "rest_frame.instr.median",
+   "max": "15500000",
+   "reason": "11.8 M (19.5 M).",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.page.deliver",
+   "metric": "rest_frame.instr.median",
+   "max": "18500000",
+   "reason": "13.5 to 15.2 M (20.2 M).",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.timeline.2000",
+   "metric": "cpu.median",
+   "max": "2 ms",
+   "reason": "edit-view: pan and zoom of 2,000 clips at 120 fps, p99 below 8 ms; 2 ms CPU for the timeline.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.timeline.2000",
+   "metric": "gpu.median",
+   "max": "2 ms",
+   "reason": "2 ms of the frame belong to the interface.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.timeline.2000",
+   "metric": "allocs.median",
+   "max": "500",
+   "reason": "Immediate mode at 120 fps must not allocate per item.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.inspector",
+   "metric": "cpu.median",
+   "max": "1 ms",
+   "reason": "One panel of several.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.list.5000",
+   "metric": "cpu.median",
+   "max": "1 ms",
+   "reason": "Only visible rows are built.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.text.2000",
+   "metric": "cpu.median",
+   "max": "1 ms",
+   "reason": "Shaping is cached.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.input_latency",
+   "metric": "wall.p95",
+   "max": "8.34 ms",
+   "reason": "I-3: response within one display frame.",
+   "group": "Interaction",
+   "state": "pending",
+   "needs": "window shell with signposts at event receipt and present"
+  },
+  {
+   "id": "model.load.5k",
+   "metric": "cpu.median",
+   "max": "50 ms",
+   "reason": "core-scale: 10,000 clips open within 2 s including media checks; the model gets 5 % of it.",
+   "group": "Files"
+  },
+  {
+   "id": "model.load.50k",
+   "metric": "cpu.median",
+   "max": "500 ms",
+   "reason": "Same per clip.",
+   "group": "Files"
+  },
+  {
+   "id": "model.save.5k",
+   "metric": "cpu.median",
+   "max": "40 ms",
+   "reason": "core-autosave: every edit persisted within 1 s without blocking; the serialiser may use 4 % of a core at one save per second.",
+   "group": "Files"
+  },
+  {
+   "id": "model.save_file.5k",
+   "metric": "wall.median",
+   "max": "100 ms",
+   "reason": "Cmd-S feels immediate (100 ms rule).",
+   "group": "Files"
+  },
+  {
+   "id": "model.history.memory",
+   "metric": "bytes_per_step.median",
+   "max": "20 kB",
+   "reason": "500 steps below 10 MB.",
+   "group": "Files"
+  },
+  {
+   "id": "color.lut.parse33",
+   "metric": "cpu.median",
+   "max": "3 ms",
+   "reason": "Hovering a LUT in a list previews it within 100 ms.",
+   "group": "Files"
+  },
+  {
+   "id": "color.lut.parse65",
+   "metric": "cpu.median",
+   "max": "25 ms",
+   "reason": "The same for a 65³ LUT (7.5 MB of text at 300 MB/s).",
+   "group": "Files"
+  },
+  {
+   "id": "system.import.1000",
+   "metric": "wall.median",
+   "max": "1 s",
+   "reason": "1,000 files appear within 1 s (progress is shown from there on).",
+   "group": "Files"
+  },
+  {
+   "id": "audio.mix.standard",
+   "metric": "cpu.median",
+   "max": "530 us",
+   "reason": "16 tracks, 32 clips, EQ, compressor: 5 % of one performance core at 512 frames (10.7 ms).",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.mix.*",
+   "metric": "allocs.median",
+   "max": "0",
+   "reason": "E-6: no allocation in the audio callback.",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.fx.*",
+   "metric": "allocs.median",
+   "max": "0",
+   "reason": "E-6: no allocation in the audio callback.",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.stretch.*",
+   "metric": "allocs.median",
+   "max": "0",
+   "reason": "E-6: no allocation in the audio callback.",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.fx.*",
+   "metric": "cpu.median",
+   "max": "270 us",
+   "reason": "One effect on one track: 2.5 % of a core.",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.callback.load",
+   "metric": "missed.median",
+   "max": "0",
+   "reason": "No underrun while every core is busy.",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.callback.load",
+   "metric": "worst_pct.median",
+   "max": "50",
+   "reason": "Worst block below half of the period.",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.offline",
+   "metric": "realtime.median",
+   "min": "100",
+   "reason": "Mixdown never limits an export.",
+   "group": "Audio"
+  },
+  {
+   "id": "audio.seek",
+   "metric": "wall.p95",
+   "max": "17 ms",
+   "reason": "Scrubbing audio follows within a frame at 60 fps.",
+   "group": "Audio"
+  },
+  {
+   "id": "export.hevc10.4k60",
+   "metric": "realtime.median",
+   "min": "1.5",
+   "reason": "M1 out-progress: at least 1.5× real time for graded 4K60 HEVC.",
+   "group": "Export"
+  },
+  {
+   "id": "export.hevc10.plain",
+   "metric": "realtime.median",
+   "min": "2",
+   "reason": "Without a grade the encoder is the limit (export.encode_only.hevc10).",
+   "group": "Export"
+  },
+  {
+   "id": "export.hevc10.layers4",
+   "metric": "realtime.median",
+   "min": "1.0",
+   "reason": "Four graded layers in real time.",
+   "group": "Export"
+  },
+  {
+   "id": "export.h264.4k60",
+   "metric": "realtime.median",
+   "min": "1.5",
+   "reason": "Same pipeline, H.264 encoder.",
+   "group": "Export"
+  },
+  {
+   "id": "export.prores422hq.4k60",
+   "metric": "realtime.median",
+   "min": "1.5",
+   "reason": "Two ProRes engines.",
+   "group": "Export"
+  },
+  {
+   "id": "export.prores4444.4k60",
+   "metric": "realtime.median",
+   "min": "1.0",
+   "reason": "Master quality in real time.",
+   "group": "Export"
+  },
+  {
+   "id": "export.hevc10.4k60",
+   "metric": "cpu_per_frame.median",
+   "max": "4 ms",
+   "reason": "The CPU only schedules.",
+   "group": "Export"
+  },
+  {
+   "id": "mcp.call",
+   "metric": "wall.p95",
+   "max": "1 ms",
+   "reason": "Protocol overhead is invisible next to any command.",
+   "group": "Agents"
+  },
+  {
+   "id": "mcp.list",
+   "metric": "wall.p95",
+   "max": "5 ms",
+   "reason": "63 tools; clients cache it.",
+   "group": "Agents"
+  },
+  {
+   "id": "mcp.call.image",
+   "metric": "wall.p95",
+   "max": "10 ms",
+   "reason": "400 kB picture.",
+   "group": "Agents"
+  },
+  {
+   "id": "command.frame_get",
+   "metric": "wall.p95",
+   "max": "100 ms",
+   "reason": "An agent sees the result of a change within 100 ms: decode one GOP, render, read back, JPEG.",
+   "group": "Agents"
+  },
+  {
+   "id": "command.contact_sheet",
+   "metric": "wall.median",
+   "max": "600 ms",
+   "reason": "12 frames.",
+   "group": "Agents"
+  },
+  {
+   "id": "play.frame.1280",
+   "metric": "wall.p95",
+   "max": "70 ms",
+   "reason": "frame_get without the image encoder.",
+   "group": "Agents"
+  },
+  {
+   "id": "media.encode.jpeg",
+   "metric": "cpu.median",
+   "max": "12 ms",
+   "reason": "1080p picture for an agent.",
+   "group": "Agents"
+  },
+  {
+   "id": "mcp.pounce.frame_get",
+   "metric": "wall.p95",
+   "max": "110 ms",
+   "reason": "The same through the protocol of the running app.",
+   "group": "Agents",
+   "state": "pending",
+   "needs": "`pounce mcp`"
+  },
+  {
+   "id": "system.launch.cli",
+   "metric": "wall.median",
+   "max": "60 ms",
+   "reason": "A command line call is instant.",
+   "group": "Launch and idle"
+  },
+  {
+   "id": "system.launch.window",
+   "metric": "wall.median",
+   "max": "1 s",
+   "reason": "ui-perf: cold start below 2 s; warm binary, empty project: 1 s. Measured to the first picture that is drawn, without a window: what the window server and the display add is not in it.",
+   "group": "Launch and idle"
+  },
+  {
+   "id": "system.launch.window",
+   "metric": "libraries.median",
+   "max": "1",
+   "reason": "Of the shaders the first picture needs those of the interface; all others are made after it.",
+   "group": "Launch and idle"
+  },
+  {
+   "id": "ui.first",
+   "metric": "instr.median",
+   "max": "62000000",
+   "reason": "49 M: the first pass over the interface, texts and icons of an empty project.",
+   "group": "Launch and idle"
+  },
+  {
+   "id": "system.launch.project",
+   "metric": "wall.median",
+   "max": "2 s",
+   "reason": "5,000 clips and a graded 4K frame on screen.",
+   "group": "Launch and idle",
+   "state": "pending",
+   "needs": "window shell"
+  },
+  {
+   "id": "system.idle.engine",
+   "metric": "cpu_pct.median",
+   "max": "1",
+   "reason": "An open project does nothing; the test's own two watchers are included.",
+   "group": "Launch and idle"
+  },
+  {
+   "id": "system.idle.engine",
+   "metric": "wakeups.median",
+   "max": "60",
+   "reason": "Below: 40 per second from the test's memory watcher.",
+   "group": "Launch and idle"
+  },
+  {
+   "id": "ui.idle",
+   "metric": "frames.median",
+   "max": "0",
+   "reason": "A window without activity draws nothing.",
+   "group": "Launch and idle",
+   "state": "pending",
+   "needs": "window shell"
+  },
+  {
+   "id": "ui.page.*",
+   "metric": "play.min",
+   "max": "1 ms",
+   "reason": "All panels while only the picture changes: 1 ms of the 8.3 ms of a 120 Hz frame; the minimum, because a busy machine only adds.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.page.*",
+   "metric": "rest.min",
+   "max": "1 ms",
+   "reason": "The same at rest: hover and focus cause many frames that change little.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.page.*",
+   "metric": "gpu.min",
+   "max": "2 ms",
+   "reason": "The interface may use 2 ms of the frame at 2x (picture 10, scopes 2, interface 2, reserve 2.67).",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.page.*",
+   "metric": "gpu1x.min",
+   "max": "2 ms",
+   "reason": "The same on a display at 1x.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.select.*",
+   "metric": "rest.min",
+   "max": "3 ms",
+   "reason": "6,000 selected clips: 3 ms per frame leaves room for everything else at 60 fps.",
+   "group": "Interaction"
+  },
+  {
+   "id": "ui.select.*",
+   "metric": "edit.min",
+   "max": "8 ms",
+   "reason": "6,000 selected clips while a slider changes the project: within half a frame at 60 fps.",
+   "group": "Interaction"
+  },
+  {
+   "id": "play.drag.picture",
+   "metric": "latency.wall.median",
+   "max": "33 ms",
+   "reason": "From a turned wheel to the picture: two frames at 60 Hz, what a hand takes for immediate.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "play.drag.picture",
+   "metric": "latency.wall.p95",
+   "max": "50 ms",
+   "reason": "The slow ones stay below three frames.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "play.drag.picture",
+   "metric": "fps.median",
+   "min": "30 fps",
+   "reason": "While the hand moves without pause, pictures follow at 30 per second or more.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "play.4k60.graded",
+   "metric": "drawn.p99",
+   "max": "16.7 ms",
+   "reason": "A frame that is handed out must be drawn within one frame time, or the display shows the one before.",
+   "group": "Playback"
+  },
+  {
+   "id": "cache.identity.4",
+   "metric": "cpu.median",
+   "max": "5 µs",
+   "reason": "Playback asks for the identity of a picture up to three times a frame (shown, kept, read ahead): 15 µs is a thousandth of a frame at 60 fps.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.identity.4",
+   "metric": "allocs.median",
+   "max": "8",
+   "reason": "Asked every frame: what does not change is remembered, not hashed again.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.survey.10k",
+   "metric": "cpu.median",
+   "max": "20 µs",
+   "reason": "A timeline of 10,000 pieces is looked at again after every edit, beside the interface: 200 ms at most.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.unpack.hd",
+   "metric": "gpu.median",
+   "max": "2 ms",
+   "reason": "A kept picture costs a fifth of the 10 ms a picture may take.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.unpack.uhd",
+   "metric": "gpu.median",
+   "max": "4 ms",
+   "reason": "A kept picture costs less than half of the 10 ms a picture may take, so that scopes and windows keep their room.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.pack.uhd",
+   "metric": "wall.median",
+   "max": "10 ms",
+   "reason": "Keeping what was drawn must not take longer than a frame at 60 fps leaves beside drawing it.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.file.uhd",
+   "metric": "read.wall.median",
+   "max": "10 ms",
+   "reason": "Pictures are read 16 ahead on one thread: a frame at 60 fps leaves 16.7 ms for reading and checking one.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.file.uhd",
+   "metric": "write.wall.median",
+   "max": "10 ms",
+   "reason": "Writing is never what rendering ahead waits for.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.play.3x",
+   "metric": "after.late.median",
+   "max": "0",
+   "reason": "What was rendered ahead plays in real time, whatever it costs to draw: that is what it is for.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.play.3x",
+   "metric": "hit_rate.median",
+   "min": "0.95",
+   "reason": "Playing finds what was rendered ahead; the first pictures after pressing play may be drawn.",
+   "group": "Render cache"
+  },
+  {
+   "id": "cache.play.3x",
+   "metric": "loop.drawn.median",
+   "max": "0",
+   "reason": "A loop that was seen comes from memory.",
+   "group": "Render cache"
+  },
+  {
+   "id": "command.dispatch",
+   "metric": "instr.median",
+   "max": "100000",
+   "reason": "65 k, the look at the disk has a thread that stays; 147 k in version 1. Instructions do not depend on who else is busy.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.dispatch",
+   "metric": "allocs.median",
+   "max": "60",
+   "reason": "38; a schema that is made again for every call is 60 more.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.param_set.50k",
+   "metric": "instr.median",
+   "max": "6000000",
+   "reason": "4.0 M: what an edit took away, the LUTs and the links are asked of what it changed, not of 50,000 clips (75.7 M in version 1).",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.batch100.5k",
+   "metric": "instr.median",
+   "max": "110000000",
+   "reason": "76 M; 719 M in version 1.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.save.5k",
+   "metric": "allocs.median",
+   "max": "80000",
+   "reason": "53.5 k; a tree of values of the timelines is 170 k more.",
+   "group": "Files"
+  },
+  {
+   "id": "model.save_file.5k",
+   "metric": "instr.median",
+   "max": "380000000",
+   "reason": "277 M; reading what is replaced as a project is 200 M more.",
+   "group": "Files"
+  },
+  {
+   "id": "model.edit.5k.split",
+   "metric": "instr.median",
+   "max": "4500000",
+   "reason": "3.4 M; a clip that is moved about for every clip of a track is 2 M more.",
+   "group": "Interaction"
+  },
+  {
+   "id": "format.zf-uhd60-hevc10.seek",
+   "metric": "decoded.median",
+   "max": "12",
+   "reason": "8.1 pictures a seek of a group of 60: what the picture refers to. Everything up to it is 30.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "format.a7rv-uhd60-hevc422.seek",
+   "metric": "decoded.median",
+   "max": "12",
+   "reason": "8.1, as above.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "format.8k60-hevc10.seek",
+   "metric": "decoded.median",
+   "max": "8",
+   "reason": "5.4, as above.",
+   "group": "Scrubbing and seeking"
+  },
+  {
+   "id": "command.frame_get",
+   "metric": "instr.median",
+   "max": "290000000",
+   "reason": "228 M; the rounding of two pictures to 8 bits, worked out for every component, is 130 M more.",
+   "group": "Agents"
+  }
+ ]
+}

@@ -1,0 +1,333 @@
+//! Parameter schema tables. Index modules (cv, ca, ta, np, wp, lp, tn, tt) are the engine contract (the renderer reads by index);
+//! ids are part of the file format and MCP surface. Append only — never reorder choices.
+use crate::params::ParamType::*;
+use crate::params::*;
+pub use crate::schemas_audio::AUDIO_FX;
+use crate::schemas_job::JOB;
+pub use crate::schemas_mix::{send, sp, vca};
+pub use crate::fx_presets::{FX_PRESETS, FxPreset, fx_preset};
+pub use crate::schemas_fx::{GENERATORS, TRANSITIONS, VIDEO_FX};
+use crate::schemas_title::TITLE;
+pub use crate::schemas_title::{TITLE_ANIMS, TITLE_HOLDS, TITLE_PRESETS, TitleAnim};
+
+pub const fn p(id: &'static str, en: &'static str, zh: &'static str, ty: ParamType, def: [f32; 4], lim: [f32; 2], ui: [f32; 2], unit: &'static str, group: &'static str) -> ParamDef {
+    ParamDef { id, en, zh, ty, def, min: lim[0], max: lim[1], smin: ui[0], smax: ui[1], unit, choices: &[], group, auto: false }
+}
+pub const fn f(id: &'static str, en: &'static str, zh: &'static str, def: f32, lim: [f32; 2], ui: [f32; 2], unit: &'static str, group: &'static str) -> ParamDef { p(id, en, zh, Float, [def, 0., 0., 0.], lim, ui, unit, group) }
+pub const fn ang(id: &'static str, en: &'static str, zh: &'static str, def: f32, group: &'static str) -> ParamDef { p(id, en, zh, Angle, [def, 0., 0., 0.], [-36000., 36000.], [-180., 180.], "°", group) }
+pub const fn on(id: &'static str, en: &'static str, zh: &'static str, def: bool, group: &'static str) -> ParamDef { p(id, en, zh, Bool, [def as u8 as f32, 0., 0., 0.], [0., 1.], [0., 1.], "", group) }
+pub const fn int(id: &'static str, en: &'static str, zh: &'static str, def: f32, lim: [f32; 2], group: &'static str) -> ParamDef { p(id, en, zh, Int, [def, 0., 0., 0.], lim, lim, "", group) }
+pub const fn v2(id: &'static str, en: &'static str, zh: &'static str, def: [f32; 2], lim: [f32; 2], ui: [f32; 2], unit: &'static str, group: &'static str) -> ParamDef { p(id, en, zh, Vec2, [def[0], def[1], 0., 0.], lim, ui, unit, group) }
+pub const fn v4(id: &'static str, en: &'static str, zh: &'static str, def: [f32; 4], lim: [f32; 2], ui: [f32; 2], group: &'static str) -> ParamDef { p(id, en, zh, Vec4, def, lim, ui, "", group) }
+pub const fn col(id: &'static str, en: &'static str, zh: &'static str, def: [f32; 4], group: &'static str) -> ParamDef { p(id, en, zh, Color, def, [0., 1.], [0., 1.], "", group) }
+pub const fn txt(id: &'static str, en: &'static str, zh: &'static str, group: &'static str) -> ParamDef { p(id, en, zh, Str, [0.; 4], [0., 0.], [0., 0.], "", group) }
+pub const fn ch(id: &'static str, en: &'static str, zh: &'static str, choices: &'static [&'static str], def: usize, group: &'static str) -> ParamDef {
+    let m = (choices.len() - 1) as f32;
+    ParamDef { id, en, zh, ty: Choice, def: [def as f32, 0., 0., 0.], min: 0., max: m, smin: 0., smax: m, unit: "", choices, group, auto: false }
+}
+macro_rules! indices { ($($m:ident { $($n:ident),* $(,)? })*) => { $(pub mod $m {
+    #[allow(non_camel_case_types, clippy::upper_case_acronyms, clippy::enum_variant_names)] #[repr(usize)] enum E { $($n),*, COUNT_ }
+    $(pub const $n: usize = E::$n as usize;)*
+    pub const COUNT: usize = E::COUNT_ as usize;
+})* } }
+indices! {
+    cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT }
+    ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE }
+    ta { VOLUME, PAN, WIDTH, PHASE, EQ_ON,
+        EQ1_TYPE, EQ1_FREQ, EQ1_GAIN, EQ1_Q, EQ2_TYPE, EQ2_FREQ, EQ2_GAIN, EQ2_Q, EQ3_TYPE, EQ3_FREQ, EQ3_GAIN, EQ3_Q, EQ4_TYPE, EQ4_FREQ, EQ4_GAIN, EQ4_Q, EQ5_TYPE, EQ5_FREQ, EQ5_GAIN, EQ5_Q, EQ6_TYPE, EQ6_FREQ, EQ6_GAIN, EQ6_Q,
+        GATE_ON, GATE_THRESHOLD, GATE_RANGE, GATE_ATTACK, GATE_HOLD, GATE_RELEASE,
+        COMP_ON, COMP_THRESHOLD, COMP_RATIO, COMP_KNEE, COMP_ATTACK, COMP_RELEASE, COMP_MAKEUP, COMP_MIX,
+        LIM_ON, LIM_CEILING, LIM_RELEASE, DUCK_ON, DUCK_SOURCE, DUCK_AMOUNT, DUCK_THRESHOLD, DUCK_ATTACK, DUCK_RELEASE, DELAY, GATE_KEY, COMP_KEY, MUTE, PAN_DEPTH, DIVERGENCE, LFE }
+    np { EXPOSURE, TEMP, TINT, CONTRAST, PIVOT, SAT, HUE, COLOR_BOOST, LUM_MIX, LIFT, GAMMA, GAIN, OFFSET, LOG_SHADOW, LOG_MID, LOG_HIGH, LOG_LOW_RANGE, LOG_HIGH_RANGE,
+        HDR_BLACK, HDR_DARK, HDR_SHADOW, HDR_LIGHT, HDR_HIGH, HDR_SPEC, HDR_GLOBAL, HDR_RANGES, HDR_RANGES2, SHADOWS, HIGHLIGHTS, MID_DETAIL, MIX_R, MIX_G, MIX_B, MIX_MONO, MIX_PRESERVE,
+        BLUR, BLUR_RGB, SHARPEN, SHARPEN_RADIUS, SHARPEN_CORING, SHARPEN_RGB, MIST, MIST_RGB, NR_LUMA, NR_CHROMA, NR_RADIUS, NR_MODE, NR_BLEND, NR_FRAMES, NR_T_LUMA, NR_T_CHROMA, NR_MOTION,
+        QUAL_ON, QUAL_MODE, QUAL_HUE, QUAL_SAT, QUAL_LUM, QUAL_R, QUAL_G, QUAL_B, QUAL_INVERT, QUAL_CLEAN, QUAL_GROW, QUAL_INOUT, QUAL_CLIP, KEY_GAIN, KEY_OFFSET, KEY_INVERT, KEY_BLUR, KEY_COMBINE, MIX, SOFT_LOW, SOFT_HIGH, CURVE_MIX }
+    wp { CENTER, SIZE, ROTATION, SOFTNESS, OPACITY, TRACK_POS, TRACK_SCALE, TRACK_ROTATION, TRACK_SHEAR, TRACK_PERSP }
+    lp { BLEND, OPACITY }
+    tn { IN_SPACE, OUT_SPACE, TONE_MAP, GAMUT_MAP }
+    tt { TEXT, FONT, WEIGHT, ITALIC, SIZE, COLOR, ALIGN, VALIGN, POSITION, MAX_WIDTH, TRACKING, LINE_SPACING, STROKE_WIDTH, STROKE_COLOR, SHADOW, SHADOW_OFFSET, SHADOW_BLUR, SHADOW_COLOR,
+        BOX, BOX_COLOR, BOX_PAD, BOX_RADIUS, LINE, LINE_COLOR, LINE_WIDTH, ANIM_IN, ANIM_IN_DUR, ANIM_OUT, ANIM_OUT_DUR, ROLL, UPPERCASE, WORD_ANIM, WORD_COLOR,
+        FEATURES, AXES, DIRECTION, LINE_BREAKING, CJK_SPACING, PARA_SPACING, FILL, COLOR2, FILL_ANGLE, FILL_SCOPE, FILL_RANGE, FILL_STOPS,
+        STROKE_FILL, STROKE_COLOR_B, STROKE2_WIDTH, STROKE2_COLOR, STROKE3_WIDTH, STROKE3_COLOR, INNER, INNER_OFFSET, INNER_BLUR, INNER_COLOR,
+        GLOW, GLOW_COLOR, GLOW_RADIUS, GLOW_STRENGTH, BEVEL, BEVEL_SIZE, BEVEL_ANGLE, BEVEL_STRENGTH, BOX_SCOPE, BOX_STROKE, BOX_STROKE_COLOR,
+        ANIM_UNIT, ANIM_ORDER, ANIM_SPREAD, ANIM_EASE, ANIM_AMOUNT, ANIM_HOLD, HOLD_PERIOD, HOLD_AMOUNT,
+        WRITE_ON, UNIT_OFFSET, UNIT_SCALE, UNIT_ROTATION, UNIT_OPACITY, UNIT_BLUR, UNIT_DELAY, ROLL_HOLD, ROLL_SNAP, LINE_BALANCE, SHADOW_STRENGTH, SECOND_WEIGHT, SECOND_SIZE, SECOND_OPACITY, PATH, PATH_RADIUS, PATH_OFFSET, PATH_POINTS }
+}
+
+pub const BLEND_MODES: &[&str] = &["normal", "add", "subtract", "multiply", "screen", "overlay", "soft_light", "hard_light", "darken", "lighten", "difference", "exclusion", "color_dodge", "color_burn", "linear_burn", "linear_light", "vivid_light", "pin_light", "hue", "saturation", "color", "luminosity", "divide", "stencil_alpha", "stencil_luma"];
+pub const FIT: &[&str] = &["fit", "fill", "stretch", "none"];
+const FILTER: &[&str] = &["auto", "bilinear", "bicubic", "lanczos", "nearest"];
+const FADE: &[&str] = &["linear", "s_curve", "exponential", "logarithmic"];
+pub(crate) const AFADE: &[&str] = &["linear", "equal_power", "s_curve", "exponential", "logarithmic"];
+const EQ_TYPE: &[&str] = &["off", "low_cut", "low_shelf", "bell", "high_shelf", "high_cut", "notch"];
+const QMODE: &[&str] = &["hsl", "rgb", "luma"];
+pub(crate) const TONEMAP: &[&str] = &["none", "drt", "inverse_drt"];
+pub(crate) const NRR: &[&str] = &["small", "medium", "large"];
+/// How the key that is connected and the node's own one become one.
+pub const KEY_COMBINE: &[&str] = &["multiply", "add", "subtract", "max", "min"];
+pub(crate) const NRM: &[&str] = &["faster", "better", "enhanced"];
+const PX: [f32; 2] = [-32768., 32768.];
+
+// What the numbers of the transform mean (order, directions, camera): ui-spec C-32, "The transform in numbers".
+static CLIP_VIDEO: [ParamDef; cv::COUNT] = [
+    v2("position", "Position", "位置", [0., 0.], PX, [-3840., 3840.], "px", "transform"),
+    v2("zoom", "Zoom", "缩放", [1., 1.], [-100., 100.], [0., 4.], "", "transform"),
+    ang("rotation", "Rotation", "旋转", 0., "transform"),
+    v2("anchor", "Anchor", "锚点", [0., 0.], PX, [-1920., 1920.], "px", "transform"),
+    f("pitch", "Pitch", "俯仰", 0., [-89., 89.], [-45., 45.], "°", "transform"),
+    f("yaw", "Yaw", "偏航", 0., [-89., 89.], [-45., 45.], "°", "transform"),
+    on("flip_h", "Flip H", "水平翻转", false, "transform"),
+    on("flip_v", "Flip V", "垂直翻转", false, "transform"),
+    p("crop", "Crop L/R/T/B", "裁切 左/右/上/下", Vec4, [0.; 4], [0., 32768.], [0., 1920.], "px", "crop"),
+    f("crop_soft", "Softness", "柔化", 0., [0., 1000.], [0., 200.], "px", "crop"),
+    f("opacity", "Opacity", "不透明度", 100., [0., 100.], [0., 100.], "%", "composite"),
+    ch("blend", "Blend Mode", "混合模式", BLEND_MODES, 0, "composite"),
+    ch("fit", "Scaling", "缩放方式", FIT, 0, "transform").auto(),
+    ch("filter", "Resize Filter", "缩放滤镜", FILTER, 0, "transform"),
+    f("distort", "Lens Distortion", "镜头畸变", 0., [-1., 1.], [-1., 1.], "", "lens"),
+    f("motion_blur", "Motion Blur", "运动模糊", 0., [0., 1.], [0., 1.], "", "lens"),
+    f("stab_strength", "Stabilization", "稳定强度", 100., [0., 100.], [0., 100.], "%", "stabilization"),
+    f("stab_zoom", "Stabilization Zoom", "稳定裁切", 0., [0., 4.], [0., 1.5], "", "stabilization"),
+    ch("fade_curve", "Fade Curve", "淡入淡出曲线", FADE, 0, "composite"),
+    on("crop_stays", "Crop Stays in Frame", "裁切固定于画面", false, "crop"),
+    on("orient", "Orient along the path", "沿路径转向", false, "transform"),
+];
+static CLIP_AUDIO: [ParamDef; ca::COUNT] = [
+    f("volume", "Volume", "音量", 0., [-100., 30.], [-60., 12.], "dB", "volume"),
+    f("pan", "Pan", "声像", 0., [-100., 100.], [-100., 100.], "", "volume"),
+    f("pitch", "Pitch", "音高", 0., [-24., 24.], [-12., 12.], "st", "pitch"),
+    ch("fade_in_curve", "Fade In Curve", "淡入曲线", AFADE, 1, "fades"),
+    ch("fade_out_curve", "Fade Out Curve", "淡出曲线", AFADE, 1, "fades"),
+];
+macro_rules! eq { ($t:literal,$f:literal,$g:literal,$q:literal,$n:literal,$ty:literal,$fr:literal,$qv:literal) => { [
+    ch($t, concat!("Band ", $n, " Type"), concat!("频段 ", $n, " 类型"), EQ_TYPE, $ty, "eq"),
+    f($f, concat!("Band ", $n, " Frequency"), concat!("频段 ", $n, " 频率"), $fr, [20., 20000.], [20., 20000.], "Hz", "eq"),
+    f($g, concat!("Band ", $n, " Gain"), concat!("频段 ", $n, " 增益"), 0., [-24., 24.], [-18., 18.], "dB", "eq"),
+    f($q, concat!("Band ", $n, " Q"), concat!("频段 ", $n, " Q"), $qv, [0.1, 20.], [0.3, 10.], "", "eq")] } }
+pub(crate) const E1: [ParamDef; 4] = eq!("eq1_type", "eq1_freq", "eq1_gain", "eq1_q", "1", 1, 40., 0.71);
+pub(crate) const E2: [ParamDef; 4] = eq!("eq2_type", "eq2_freq", "eq2_gain", "eq2_q", "2", 2, 120., 0.71);
+pub(crate) const E3: [ParamDef; 4] = eq!("eq3_type", "eq3_freq", "eq3_gain", "eq3_q", "3", 3, 400., 1.);
+pub(crate) const E4: [ParamDef; 4] = eq!("eq4_type", "eq4_freq", "eq4_gain", "eq4_q", "4", 3, 2500., 1.);
+pub(crate) const E5: [ParamDef; 4] = eq!("eq5_type", "eq5_freq", "eq5_gain", "eq5_q", "5", 4, 8000., 0.71);
+pub(crate) const E6: [ParamDef; 4] = eq!("eq6_type", "eq6_freq", "eq6_gain", "eq6_q", "6", 5, 18000., 0.71);
+pub(crate) const fn c(d: &ParamDef) -> ParamDef { ParamDef { id: d.id, en: d.en, zh: d.zh, ty: d.ty, def: d.def, min: d.min, max: d.max, smin: d.smin, smax: d.smax, unit: d.unit, choices: d.choices, group: d.group, auto: d.auto } }
+static TRACK_AUDIO: [ParamDef; ta::COUNT] = [
+    f("volume", "Volume", "音量", 0., [-100., 12.], [-60., 12.], "dB", "fader"),
+    f("pan", "Pan", "声像", 0., [-100., 100.], [-100., 100.], "", "fader"),
+    f("width", "Stereo Width", "立体声宽度", 100., [0., 200.], [0., 200.], "%", "fader"),
+    on("phase", "Invert Phase", "反相", false, "fader"),
+    on("eq_on", "Equaliser", "均衡器", false, "eq"),
+    c(&E1[0]), c(&E1[1]), c(&E1[2]), c(&E1[3]), c(&E2[0]), c(&E2[1]), c(&E2[2]), c(&E2[3]), c(&E3[0]), c(&E3[1]), c(&E3[2]), c(&E3[3]),
+    c(&E4[0]), c(&E4[1]), c(&E4[2]), c(&E4[3]), c(&E5[0]), c(&E5[1]), c(&E5[2]), c(&E5[3]), c(&E6[0]), c(&E6[1]), c(&E6[2]), c(&E6[3]),
+    on("gate_on", "Gate", "噪声门", false, "gate"),
+    f("gate_threshold", "Threshold", "阈值", -45., [-90., 0.], [-80., 0.], "dB", "gate"),
+    f("gate_range", "Range", "范围", 24., [0., 90.], [0., 60.], "dB", "gate"),
+    f("gate_attack", "Attack", "起始", 2., [0.05, 200.], [0.1, 50.], "ms", "gate"),
+    f("gate_hold", "Hold", "保持", 40., [0., 2000.], [0., 500.], "ms", "gate"),
+    f("gate_release", "Release", "释放", 150., [5., 5000.], [10., 1000.], "ms", "gate"),
+    on("comp_on", "Compressor", "压缩器", false, "compressor"),
+    f("comp_threshold", "Threshold", "阈值", -18., [-60., 0.], [-60., 0.], "dB", "compressor"),
+    f("comp_ratio", "Ratio", "压缩比", 3., [1., 50.], [1., 20.], ":1", "compressor"),
+    f("comp_knee", "Knee", "拐点", 6., [0., 24.], [0., 24.], "dB", "compressor"),
+    f("comp_attack", "Attack", "起始", 8., [0.05, 500.], [0.1, 100.], "ms", "compressor"),
+    f("comp_release", "Release", "释放", 120., [5., 5000.], [10., 1000.], "ms", "compressor"),
+    f("comp_makeup", "Makeup", "补偿增益", 0., [-24., 24.], [0., 24.], "dB", "compressor"),
+    f("comp_mix", "Mix", "混合", 100., [0., 100.], [0., 100.], "%", "compressor"),
+    on("lim_on", "Limiter", "限幅器", false, "limiter"),
+    f("lim_ceiling", "Ceiling", "上限", -1., [-24., 0.], [-12., 0.], "dBTP", "limiter"),
+    f("lim_release", "Release", "释放", 60., [1., 1000.], [5., 500.], "ms", "limiter"),
+    on("duck_on", "Ducking", "闪避", false, "duck"),
+    txt("duck_source", "Source Track", "来源轨道", "duck"),
+    f("duck_amount", "Duck Amount", "闪避量", 12., [0., 60.], [0., 36.], "dB", "duck"),
+    f("duck_threshold", "Threshold", "阈值", -35., [-80., 0.], [-60., 0.], "dB", "duck"),
+    f("duck_attack", "Attack", "起始", 80., [1., 2000.], [10., 500.], "ms", "duck"),
+    f("duck_release", "Release", "释放", 600., [10., 5000.], [50., 2000.], "ms", "duck"),
+    f("delay", "Track Delay", "轨道延迟", 0., [-2000., 2000.], [-100., 100.], "ms", "fader"),
+    // "track:12"; "" = its own sound
+    txt("gate_key", "Sidechain", "侧链", "gate"),
+    txt("comp_key", "Sidechain", "侧链", "compressor"),
+    // beside the button of the strip, which is for the whole of it: this one is automated
+    on("mute", "Mute", "静音", false, "fader"),
+    // where it is in a main output of more than two channels: pan is left to right there as everywhere
+    f("pan_depth", "Front to Rear", "前后", -100., [-100., 100.], [-100., 100.], "", "surround"),
+    f("divergence", "Divergence", "发散度", 100., [0., 100.], [0., 100.], "%", "surround"),
+    f("lfe", "LFE Level", "低频声道电平", -100., [-100., 12.], [-60., 12.], "dB", "surround"),
+];
+const W: [f32; 2] = [-2., 2.];
+const WU: [f32; 2] = [-0.5, 0.5];
+const ZONE: [f32; 4] = [0., 0., 0., 1.];
+const RNG: [f32; 4] = [0., 1., 0.05, 0.05];
+const U: [f32; 2] = [0., 1.];
+const HUN: [f32; 2] = [-100., 100.];
+/// "Node space" = the space values flow in: working log when Managed, camera / LUT-input code values in Lut mode, display when Bypass.
+static NODE: [ParamDef; np::COUNT] = [
+    f("exposure", "Exposure", "曝光", 0., [-12., 12.], [-4., 4.], "stops", "primary"),
+    f("temp", "Temperature", "色温", 0., [-200., 200.], HUN, "", "primary"),
+    f("tint", "Tint", "色调", 0., [-200., 200.], HUN, "", "primary"),
+    f("contrast", "Contrast", "对比度", 1., [0., 8.], [0., 2.], "", "primary"),
+    f("pivot", "Pivot", "轴心", 0., U, U, "", "primary"),
+    f("saturation", "Saturation", "饱和度", 1., [0., 8.], [0., 2.], "", "primary"),
+    ang("hue", "Hue", "色相", 0., "primary"),
+    f("color_boost", "Color boost", "色彩增强", 0., HUN, HUN, "", "primary"),
+    f("lum_mix", "Lum mix", "亮度混合", 0., [0., 100.], [0., 100.], "%", "primary"),
+    v4("lift", "Lift", "暗部", [0.; 4], W, WU, "wheels"),
+    v4("gamma", "Gamma", "中灰", [1.; 4], [0.05, 8.], [0.2, 2.], "wheels"),
+    v4("gain", "Gain", "亮部", [1.; 4], [0., 16.], [0., 2.], "wheels"),
+    v4("offset", "Offset", "偏移", [0.; 4], W, WU, "wheels"),
+    v4("log_shadow", "Shadow", "阴影", [0.; 4], W, WU, "log"),
+    v4("log_mid", "Midtone", "中间调", [0.; 4], W, WU, "log"),
+    v4("log_high", "Highlight", "高光", [0.; 4], W, WU, "log"),
+    f("log_low_range", "Low range", "低区范围", 0.333, [0.01, 0.99], [0.01, 0.99], "", "log"),
+    f("log_high_range", "High range", "高区范围", 0.55, [0.01, 0.99], [0.01, 0.99], "", "log"),
+    v4("hdr_black", "Black", "黑", ZONE, [-8., 8.], W, "hdr"),
+    v4("hdr_dark", "Dark", "暗", ZONE, [-8., 8.], W, "hdr"),
+    v4("hdr_shadow", "Shadow", "阴影", ZONE, [-8., 8.], W, "hdr"),
+    v4("hdr_light", "Light", "亮", ZONE, [-8., 8.], W, "hdr"),
+    v4("hdr_high", "Highlight", "高光", ZONE, [-8., 8.], W, "hdr"),
+    v4("hdr_spec", "Specular", "镜面高光", ZONE, [-8., 8.], W, "hdr"),
+    v4("hdr_global", "Global", "全局", ZONE, [-8., 8.], W, "hdr"),
+    v4("hdr_ranges", "Upper limits of dark zones", "暗区上限", [-4., -1.5, 1., 0.75], [-12., 12.], [-8., 8.], "hdr"),
+    v4("hdr_ranges2", "Lower limits of light zones", "亮区下限", [-1., 1.5, 4., 0.], [-12., 12.], [-8., 8.], "hdr"),
+    f("shadows", "Shadow Recovery", "阴影恢复", 0., HUN, HUN, "", "primary"),
+    f("highlights", "Highlight Recovery", "高光恢复", 0., HUN, HUN, "", "primary"),
+    f("mid_detail", "Midtone detail", "中间调细节", 0., HUN, HUN, "", "primary"),
+    p("mix_r", "Red output", "红输出", Vec3, [1., 0., 0., 0.], [-4., 4.], W, "", "mixer"),
+    p("mix_g", "Green output", "绿输出", Vec3, [0., 1., 0., 0.], [-4., 4.], W, "", "mixer"),
+    p("mix_b", "Blue output", "蓝输出", Vec3, [0., 0., 1., 0.], [-4., 4.], W, "", "mixer"),
+    on("mix_mono", "Monochrome", "黑白", false, "mixer"),
+    on("mix_preserve", "Preserve luminance", "保留亮度", false, "mixer"),
+    f("blur", "Blur", "模糊", 0., [0., 200.], [0., 50.], "px", "detail"),
+    p("blur_rgb", "Blur R G B", "模糊 红绿蓝", Vec3, [1., 1., 1., 0.], [0., 4.], [0., 2.], "", "detail"),
+    f("sharpen", "Sharpen", "锐化", 0., [0., 400.], [0., 100.], "%", "detail"),
+    f("sharpen_radius", "Sharpen radius", "锐化半径", 1., [0.2, 20.], [0.2, 5.], "px", "detail"),
+    f("sharpen_coring", "Sharpen coring", "锐化阈值", 0.35, [0., 20.], [0., 5.], "%", "detail"),
+    p("sharpen_rgb", "Sharpen R G B", "锐化 红绿蓝", Vec3, [1., 1., 1., 0.], [0., 4.], [0., 2.], "", "detail"),
+    f("mist", "Mist", "柔光", 0., [0., 100.], [0., 100.], "%", "detail"),
+    p("mist_rgb", "Mist R G B", "柔光 红绿蓝", Vec3, [1., 1., 1., 0.], [0., 2.], [0., 2.], "", "detail"),
+    f("nr_luma", "Spatial NR luma", "空域降噪 亮度", 0., [0., 100.], [0., 100.], "", "nr"),
+    f("nr_chroma", "Spatial NR chroma", "空域降噪 色度", 0., [0., 100.], [0., 100.], "", "nr"),
+    ch("nr_radius", "Spatial NR radius", "空域降噪半径", NRR, 1, "nr"),
+    ch("nr_mode", "Spatial NR mode", "空域降噪模式", NRM, 1, "nr"),
+    f("nr_blend", "Spatial NR blend", "空域降噪混合", 100., [0., 100.], [0., 100.], "%", "nr"),
+    int("nr_frames", "Temporal NR frames", "时域降噪帧数", 0., [0., 3.], "nr"),
+    f("nr_t_luma", "Temporal NR luma", "时域降噪 亮度", 0., [0., 100.], [0., 100.], "", "nr"),
+    f("nr_t_chroma", "Temporal NR chroma", "时域降噪 色度", 0., [0., 100.], [0., 100.], "", "nr"),
+    f("nr_motion", "Temporal NR motion", "时域降噪 运动阈值", 50., [0., 100.], [0., 100.], "", "nr"),
+    on("qual_on", "Qualifier", "限定器", false, "qualifier"),
+    ch("qual_mode", "Mode", "模式", QMODE, 0, "qualifier"),
+    p("qual_hue", "Hue", "色相", Vec3, [0.5, 1., 0.05, 0.], U, U, "", "qualifier"),
+    v4("qual_sat", "Saturation", "饱和度", RNG, U, U, "qualifier"),
+    v4("qual_lum", "Luma", "亮度", RNG, U, U, "qualifier"),
+    v4("qual_r", "Red", "红", RNG, U, U, "qualifier"),
+    v4("qual_g", "Green", "绿", RNG, U, U, "qualifier"),
+    v4("qual_b", "Blue", "蓝", RNG, U, U, "qualifier"),
+    on("qual_invert", "Invert", "反转", false, "qualifier"),
+    v4("qual_clean", "Clean", "净化", [0., 0., 1., 0.], [0., 100.], U, "qualifier"),
+    f("qual_grow", "Shrink / grow", "收缩/扩展", 0., [-100., 100.], [-20., 20.], "px", "qualifier"),
+    f("qual_inout", "In/out ratio", "内外比", 0., [-1., 1.], [-1., 1.], "", "qualifier"),
+    v2("qual_clip", "Clip", "裁切", [0., 1.], U, U, "", "qualifier"),
+    f("key_gain", "Key gain", "键增益", 1., [0., 4.], U, "", "key"),
+    f("key_offset", "Key offset", "键偏移", 0., [-1., 1.], [-1., 1.], "", "key"),
+    on("key_invert", "Key invert", "键反转", false, "key"),
+    f("key_blur", "Key blur", "键模糊", 0., [0., 200.], [0., 50.], "px", "key"),
+    ch("key_combine", "Key combine", "键合并", KEY_COMBINE, 0, "key"),
+    f("mix", "Node mix", "节点混合", 1., U, U, "", "key"),
+    f("soft_low", "Soft clip low", "柔切 低", 0., [0., 100.], [0., 100.], "", "softclip"),
+    f("soft_high", "Soft clip high", "柔切 高", 0., [0., 100.], [0., 100.], "", "softclip"),
+    p("curve_mix", "Curve intensity", "曲线强度", Vec4, [100.; 4], [0., 100.], [0., 100.], "%", "curves"),
+];
+/// What tracking writes into a window.
+pub const TRACKED: [&str; 5] = ["track_pos", "track_scale", "track_rotation", "track_shear", "track_persp"];
+/// center/size in 0..1 of frame width/height (size = half extents).
+static WINDOW: [ParamDef; wp::COUNT] = [
+    v2("center", "Center", "中心", [0.5, 0.5], [-4., 5.], U, "", "window"),
+    v2("size", "Size", "大小", [0.2, 0.3], [0., 8.], U, "", "window"),
+    ang("rotation", "Rotation", "旋转", 0., "window"),
+    v4("softness", "Softness", "柔化", [0.1; 4], [0., 4.], U, "window"),
+    f("opacity", "Opacity", "不透明度", 1., U, U, "", "window"),
+    v2("track_pos", "Track offset", "跟踪位移", [0., 0.], [-4., 4.], [-1., 1.], "", "tracking"),
+    f("track_scale", "Track scale", "跟踪缩放", 1., [0.01, 100.], [0.01, 4.], "", "tracking"),
+    ang("track_rotation", "Track rotation", "跟踪旋转", 0., "tracking"),
+    // stretch along x against y and shear, logarithmic; tilt away from the picture, per picture height
+    v2("track_shear", "Track shear", "跟踪切变", [0., 0.], [-4., 4.], [-1., 1.], "", "tracking"),
+    v2("track_persp", "Track perspective", "跟踪透视", [0., 0.], [-16., 16.], [-1., 1.], "", "tracking"),
+];
+/// Those of a mixer of nodes: its pictures are opaque, a stencil has nothing to hold.
+pub const MIX_MODES: &[&str] = BLEND_MODES.split_at(23).0;
+static LAYER: [ParamDef; lp::COUNT] = [ch("blend", "Composite", "合成模式", MIX_MODES, 0, "mixer"), f("opacity", "Opacity", "不透明度", 1., U, U, "", "mixer")];
+static TRANSFORM_NODE: [ParamDef; tn::COUNT] = [txt("in_space", "Input Space", "输入空间", "transform"), txt("out_space", "Output Space", "输出空间", "transform"), ch("tone_map", "Tone Mapping", "色调映射", TONEMAP, 0, "transform"), on("gamut_map", "Gamut Compression", "色域压缩", false, "transform")];
+
+macro_rules! schema_fn { ($($n:ident = $id:literal, $en:literal, $zh:literal, $cat:literal, $t:ident;)*) => { $(pub fn $n() -> &'static ParamSchema { static S: ParamSchema = ParamSchema { id: $id, en: $en, zh: $zh, category: $cat, defs: &$t, flags: 0 }; &S })* } }
+schema_fn! {
+    clip_video = "clip_video", "Video", "视频", "clip", CLIP_VIDEO;
+    clip_audio = "clip_audio", "Audio", "音频", "clip", CLIP_AUDIO;
+    track_audio = "track_audio", "Channel Strip", "通道条", "audio", TRACK_AUDIO;
+    node = "node", "Corrector", "校正器", "grade", NODE;
+    window = "window", "Window", "窗口", "grade", WINDOW;
+    layer = "mixer", "Mixer", "混合器", "grade", LAYER;
+    transform_node = "transform_node", "Color Space Transform", "色彩空间转换", "grade", TRANSFORM_NODE;
+    title = "title", "Title", "标题", "title", TITLE;
+    job = "job", "Render job", "渲染任务", "render", JOB;
+}
+
+pub mod fx_flags {
+    /// No neighbourhood access: can be fused into the grade shader.
+    pub const PIXELWISE: u32 = 1;
+    pub const TEMPORAL: u32 = 2;
+    /// Changes alpha/coverage.
+    pub const ALPHA: u32 = 4;
+    pub const GENERATIVE: u32 = 8;
+    /// Depends on time even with static params.
+    pub const ANIMATES: u32 = 16;
+    /// A transition whose middle is one colour: its pictures are taken at a quarter.
+    pub const THROUGH_COLOR: u32 = 32;
+    /// An effect that does the same wherever a picture lies: in a composition it keeps what lies outside of the frame. The others have a middle, edges or a
+    /// size that is the frame's, or measure all of it.
+    pub const ANYWHERE: u32 = 64;
+}
+fn find(l: &'static [ParamSchema], id: &str) -> Option<&'static ParamSchema> { l.iter().find(|s| s.id == id) }
+pub fn video_fx(id: &str) -> Option<&'static ParamSchema> { find(VIDEO_FX, id) }
+pub fn transition(id: &str) -> Option<&'static ParamSchema> { find(TRANSITIONS, id) }
+pub fn generator(id: &str) -> Option<&'static ParamSchema> { find(GENERATORS, id) }
+pub fn audio_fx(id: &str) -> Option<&'static ParamSchema> { if id.starts_with(crate::plugins::AU) { crate::plugins::find(id) } else { find(AUDIO_FX, id) } }
+
+/// Sound of a generator: frequency and level (dBFS) of the tone that goes with it. Bars of SMPTE have theirs at -20, those of EBU and ITU at -18.
+pub fn tone_of(generator: &str, params: &crate::ParamSet) -> Option<(f64, f64)> {
+    match generator {
+        "smpte_bars" => Some((1000.0, -20.0)),
+        "ebu_bars" | "bt2111_bars" => Some((1000.0, -18.0)),
+        "tone" => {
+            let v = |id: &str| params.value(self::generator("tone").expect("a generator"), id, pn_base::Time::ZERO)[0] as f64;
+            Some((v("hz"), v("level")))
+        }
+        _ => None,
+    }
+}
+/// A look of titles. `json`: its parameters; `tall` and `square`: what is different in frames of these shapes.
+pub struct TitlePreset { pub id: &'static str, pub en: &'static str, pub zh: &'static str, pub cat: &'static str, pub json: &'static str, pub tall: &'static str, pub square: &'static str }
+impl TitlePreset {
+    pub(crate) const fn tall(mut self, json: &'static str) -> TitlePreset {
+        self.tall = json;
+        self
+    }
+    pub(crate) const fn square(mut self, json: &'static str) -> TitlePreset {
+        self.square = json;
+        self
+    }
+    /// Its parameters in frames of this shape.
+    pub fn params(&self, w: u32, h: u32) -> serde_json::Result<crate::ParamSet> {
+        let mut p: crate::ParamSet = serde_json::from_str(self.json)?;
+        p.merge(&self.shaped(w, h)?);
+        Ok(p)
+    }
+    /// What is different in frames of this shape.
+    fn shaped(&self, w: u32, h: u32) -> serde_json::Result<crate::ParamSet> {
+        let shape = w as f32 / h.max(1) as f32;
+        let over = if shape < 0.7 { self.tall } else if shape < 1.3 { self.square } else { "" };
+        if over.is_empty() { Ok(Default::default()) } else { serde_json::from_str(over) }
+    }
+}
+/// What a new track of subtitles begins with in frames of this shape. It is said on the track: one that was stored keeps what it looked like.
+pub fn subtitle_style(w: u32, h: u32) -> crate::ParamSet {
+    TITLE_PRESETS.iter().find(|p| p.id == "subtitle").and_then(|p| p.shaped(w, h).ok()).unwrap_or_default()
+}

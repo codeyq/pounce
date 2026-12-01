@@ -1,0 +1,30 @@
+# System libraries Pounce may link, one per line: name, then what needs it. tools/frameworks.sh fails on any other.
+# Objective-C classes are found by name at run time, so a framework can be needed without a symbol of it being imported; and a crate of
+# bindings links its framework as soon as it is built, whether anything in it is used or not. Hence the list: an entry is added together
+# with the code that uses it. Every framework here is loaded, with everything it loads itself, before main.
+AppKit                  window, menus, input method, pasteboard (ui shell)
+AudioToolbox            audio unit of the output, AAC and other compressed sound (audio device, media)
+AVFAudio                sound handed to the classifier (vision apple/sounds)
+AVFoundation            containers only it reads (media imp/avf)
+CoreAudio               output devices (audio device)
+CoreFoundation          everywhere
+CoreGraphics            colour spaces, bitmaps, glyphs
+CoreImage               raw pictures: its develop of DNG and raw files (media imp/raw)
+CoreMedia               sample buffers (media)
+CoreText                text (ui, titles)
+CoreVideo               pixel buffers (gpu, media, vision)
+Foundation              everywhere
+ImageIO                 still pictures (media)
+IOKit                   whether the Mac runs on its battery (base sys)
+Metal                   the GPU
+QuartzCore              CAMetalLayer, display link
+SoundAnalysis           kinds of sound in a recording, on this Mac only (vision apple/sounds)
+Speech                  words of a recording, on this Mac only (speech apple)
+UniformTypeIdentifiers  file types in open and save panels
+UserNotifications       finished renders (ui shell)
+VideoToolbox            hardware decoders and encoders (media)
+Vision                  faces, people, saliency, text, tracking (vision)
+libSystem               the system
+libobjc                 Objective-C
+libiconv                the Rust standard library asks for it
+libcompression          zlib for EXR (media)

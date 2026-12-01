@@ -1,0 +1,526 @@
+//! Buses, sends, fader groups, channel formats of tracks, and what only the listener hears.
+use super::params::{Target, with_sets};
+use super::*;
+use pn_audio::listen::{LISTEN_MODES, ListenMode};
+use pn_model::schemas::{ch, on, txt};
+use std::sync::Arc;
+
+pub(super) fn tools() -> Vec<ToolDef> {
+    vec![
+        D { name: "audio_bus", title: "Buses and sends", zh: "总线与发送", core: false, ro: false, destr: true, idem: false, ops: &["list", "add", "remove", "set", "move", "route", "send", "send_remove", "group", "group_remove"],
+            desc: "Submixes, effect returns, sends and fader groups of a timeline. op=list ; add(name?, sources?, how=route|send, level?) makes a bus (\"B1\", bus:12) and routes the sources (track:A1, bus:B2) to it, or gives each a send ; remove(bus): what went there goes where the bus went ; set(bus | group, values:{name, muted, solo, label, format = stereo|mono|5.1|7.1 of a bus}; the format of the main output: track op=set track=master) ; move(bus, index) ; route(sources, to=main|bus:B1|none, channels?) the output behind the fader (none: only its sends); in a main output or bus of 5.1 or 7.1 channels says where it goes: panned (by pan, pan_depth, divergence, lfe of its strip; default), front, center, lfe, surround, rear ; send(source, to, level=0, pan?, pre=false, on?) adds or changes a send ; send_remove(source, to) ; group(sources, name? or group?) puts faders under one group fader (VCA), group=none takes them out ; group_remove(group). Faders, EQ, effects: param_set / fx with target bus:B1; sends param_set target send:34 (level, pan, pre, on); group faders param_set target group:7 {volume}. Latency of effects on buses is compensated. Circles are refused.",
+            schema: || obj(json!({"bus": st("bus:12, B1 or a name."), "group": st("group:7, a name, or none."), "name": st("Name of the new bus or group."), "sources": strs("Tracks and buses: track:A1, bus:B2."), "source": st("One track or bus."), "to": st("main, none, bus:B1."), "channels": en(&["panned", "front", "center", "lfe", "surround", "rear"], "route: where in 5.1 or 7.1."), "how": en(&["route", "send"], "How the sources reach a new bus (default route)."), "level": num("dB of the send."), "pan": num("-100..100."), "pre": boolean("Before the fader."), "on": boolean("The send is on."), "values": free("name, muted, solo, label, format."), "index": int("New place."), "timeline": tl_s()})), run: bus }.into(),
+        D { name: "audio_monitor", title: "Listen", zh: "监听", core: false, ro: false, destr: false, idem: true, ops: &["state", "set"],
+            desc: "What only the listener hears (renders and meters are not changed): op=set(mode=stereo|mono|left|right|side|swap, dim? dB, e.g. -20, 0 = off) ; state. mono tells what is lost on one loudspeaker; side plays only what mono loses. Solo tracks and buses with track(op=set) and audio_bus(op=set).",
+            schema: || obj(json!({"mode": en(&["stereo", "mono", "left", "right", "side", "swap"], "What is heard."), "dim": num("dB, 0 = not dimmed.")})), run: monitor }.into(),
+    ]
+}
+// ---- addresses
+pub(crate) fn is_bus_label(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && matches!(b[0], b'B' | b'b') && b[1..].iter().all(u8::is_ascii_digit)
+}
+pub(crate) fn bus_of(s: &str, seq: &Sequence) -> Result<Id> {
+    let names = || if seq.buses.is_empty() { "there are none; add one with audio_bus(op=add)".to_string() } else { seq.buses.iter().map(|b| format!("{} '{}' (bus:{})", seq.bus_label(b.id), b.name, b.id)).collect::<Vec<_>>().join(", ") };
+    let k = s.strip_prefix("bus:").unwrap_or(s);
+    if is_bus_label(k) {
+        let n: usize = k[1..].parse().unwrap_or(0);
+        return seq.buses.get(n.wrapping_sub(1)).map(|b| b.id).with_context(|| format!("no bus {k}. Buses: {}", names()));
+    }
+    let all = seq.buses.iter().map(|b| (b.id, b.name.to_string(), seq.bus_label(b.id)));
+    if let Some(id) = crate::reasons::called("bus", k, all)? {
+        return Ok(id);
+    }
+    let id = parse_id(k).with_context(|| format!("'{s}' is not a bus. Buses: {}", names()))?;
+    ensure!(seq.bus(id).is_some(), "no bus:{id}. Buses: {}", names());
+    Ok(id)
+}
+pub(crate) fn group_of(s: &str, seq: &Sequence) -> Result<Id> {
+    let k = s.strip_prefix("group:").unwrap_or(s);
+    if let Some(v) = seq.vcas.iter().find(|v| parse_id(k) == Some(v.id)) {
+        return Ok(v.id);
+    }
+    let all = seq.vcas.iter().map(|v| (v.id, v.name.to_string(), String::new()));
+    if let Some(id) = crate::reasons::called("group", k, all)? {
+        return Ok(id);
+    }
+    bail!("no group '{s}'. Groups: {}", if seq.vcas.is_empty() { "none".into() } else { seq.vcas.iter().map(|v| format!("'{}' (group:{})", v.name, v.id)).collect::<Vec<_>>().join(", ") })
+}
+/// The owner of a send.
+pub(crate) fn send_owner(seq: &Sequence, send: Id) -> Option<Id> {
+    seq.feeds().find(|(_, f)| f.sends.iter().any(|s| s.id == send)).map(|x| x.0)
+}
+/// A track or bus as a source of sound.
+fn strip_of(s: &str, seq: &Sequence) -> Result<Id> {
+    if s.starts_with("bus:") || is_bus_label(s) {
+        return bus_of(s, seq);
+    }
+    if !s.starts_with("track:") && seq.buses.iter().any(|b| b.name == s) {
+        return bus_of(s, seq);
+    }
+    let id = track_of(&json!(s.strip_prefix("track:").unwrap_or(s)), seq)?;
+    ensure!(seq.audio.iter().any(|t| t.id == id), "'{s}' is not an audio track");
+    Ok(id)
+}
+/// "track:A1", "bus:B2", "master".
+pub(crate) fn strip_name(seq: &Sequence, id: Id) -> String {
+    match id {
+        0 => "master".into(),
+        i if seq.bus(i).is_some() => format!("bus:{}", seq.bus_label(i)),
+        i => format!("track:{}", seq.track_label(i)),
+    }
+}
+fn to_of(a: &Args, seq: &Sequence) -> Result<Option<Id>> {
+    Ok(match a.str("to").context("'to' is required: main, none or a bus")? {
+        "main" | "master" => Some(0),
+        "none" => None,
+        s => Some(bus_of(s, seq)?),
+    })
+}
+fn sources(a: &Args, seq: &Sequence) -> Result<Vec<Id>> {
+    let mut v = a.strings("sources");
+    v.extend(a.str("source").map(String::from));
+    v.iter().map(|s| strip_of(s, seq)).collect()
+}
+pub(crate) fn feed_json(seq: &Sequence, id: Id, f: &Feed) -> Value {
+    let sc = schemas::send();
+    let sends: Vec<Value> = f
+        .sends
+        .iter()
+        .map(|s| {
+            let v = |k: &str| s.params.float(sc, k, Time::ZERO);
+            json!({"send": format!("send:{}", s.id), "to": strip_name(seq, s.bus), "level": pn_model::num(v("level")), "pan": pn_model::num(v("pan")), "pre": v("pre") > 0.5, "on": v("on") > 0.5, "animated": s.params.any_animated()})
+        })
+        .collect();
+    let mut o = json!({"source": strip_name(seq, id), "out": if f.sends_only { "none".into() } else if f.out == 0 { "main".to_string() } else { strip_name(seq, f.out) }, "sends": sends, "automation": f.auto.id()});
+    if f.vca != 0 {
+        o["group"] = json!(format!("group:{}", f.vca))
+    }
+    o["format"] = json!(f.format.id());
+    // it only means something where there is more than stereo
+    if f.channels != BedChannels::Panned || seq.beds() {
+        o["channels"] = json!(f.channels.id())
+    }
+    o
+}
+fn list(seq: &Sequence) -> Value {
+    let heard = Heard::of(seq);
+    let buses: Vec<Value> = seq
+        .buses
+        .iter()
+        .map(|b| with(feed_json(seq, b.id, &b.feed), json!({"bus": format!("bus:{}", b.id), "label": seq.bus_label(b.id), "name": b.name, "muted": b.muted, "solo": b.solo, "heard": heard.sounds(b.id), "effects": b.afx.len(), "fed_by": seq.feeds().filter(|(_, f)| f.goes_to(b.id)).map(|(i, _)| strip_name(seq, i)).collect::<Vec<_>>()})))
+        .collect();
+    let tracks: Vec<Value> = seq.audio.iter().map(|t| with(feed_json(seq, t.id, &t.feed), json!({"heard": heard.sounds(t.id)}))).collect();
+    let groups: Vec<Value> = seq
+        .vcas
+        .iter()
+        .map(|v| json!({"group": format!("group:{}", v.id), "name": v.name, "muted": v.muted, "solo": v.solo, "volume": pn_model::num(v.params.float(schemas::vca(), "volume", Time::ZERO)), "members": seq.feeds().filter(|(_, f)| f.vca == v.id).map(|(i, _)| strip_name(seq, i)).collect::<Vec<_>>()}))
+        .collect();
+    json!({"main": {"format": seq.main_format.id(), "muted": seq.master_muted}, "buses": buses, "tracks": tracks, "groups": groups})
+}
+fn connect(p: &mut Project, sid: Id, from: Id, to: Option<Id>) -> Result<()> {
+    let s = p.seq_mut(sid)?;
+    if let Some(b) = to.filter(|b| *b != 0) {
+        ensure!(!closes_circle(s, from, b), "{} already feeds {}: that would be a circle", strip_name(s, b), strip_name(s, from));
+    }
+    let f = s.feed_mut(from).context("no such track or bus")?;
+    ensure!(to.is_some() || !f.sends.is_empty() || f.sends_only, "it has no sends: without an output nothing of it would be heard; mute it instead");
+    match to {
+        Some(b) => (f.out, f.sends_only) = (b, false),
+        None => (f.out, f.sends_only) = (0, true),
+    }
+    Ok(())
+}
+/// Adds a send, or returns the one that is there.
+fn send(p: &mut Project, sid: Id, from: Id, to: Id) -> Result<Id> {
+    let s = p.seq_mut(sid)?;
+    ensure!(to != 0, "a send goes to a bus");
+    if let Some(x) = s.feed(from).and_then(|f| f.sends.iter().find(|x| x.bus == to)) {
+        return Ok(x.id);
+    }
+    ensure!(!closes_circle(s, from, to), "{} already feeds {}: that would be a circle", strip_name(s, to), strip_name(s, from));
+    ensure!(s.feed(from).is_some_and(|f| f.sends.len() < MAX_SENDS), "no more than {MAX_SENDS} sends");
+    let id = p.new_id();
+    p.seq_mut(sid)?.feed_mut(from).context("no such track or bus")?.sends.push(SendTo { id, bus: to, ..Default::default() });
+    Ok(id)
+}
+fn bus(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+    let seq = app.seq(a)?;
+    let sid = seq.id;
+    if a.op() == "list" {
+        return Ok(list(&seq).into());
+    }
+    let label = match a.op() {
+        "add" => "Add bus",
+        "remove" => "Remove bus",
+        "route" => "Route",
+        "send" | "send_remove" => "Send",
+        "group" | "group_remove" => "Fader group",
+        "move" => "Move bus",
+        _ => "Bus",
+    };
+    let (r, info) = app.mutate(a, label, |p| {
+        Ok(match a.op() {
+            "add" => {
+                let src = sources(a, &seq)?;
+                ensure!(seq.buses.len() < MAX_BUSES, "no more than {MAX_BUSES} buses");
+                let id = p.new_id();
+                let name = a.str("name").map_or_else(|| format!("Bus {}", seq.buses.len() + 1), String::from);
+                free_word(&name)?;
+                p.seq_mut(sid)?.buses.push(Arc::new(Bus { id, name, ..Default::default() }));
+                let mut sends = vec![];
+                for s in &src {
+                    if a.str("how") == Some("send") {
+                        let x = send(p, sid, *s, id)?;
+                        if let Some(l) = a.f64("level") {
+                            set_send(p, sid, x, "level", &json!(l))?
+                        }
+                        sends.push(format!("send:{x}"));
+                    } else {
+                        // a submix stands where its tracks stood
+                        let f = p.seq(sid).context("timeline")?.feed(*s).context("source")?.clone();
+                        if src.len() == 1 || src.iter().all(|s| seq.feed(*s).is_some_and(|g| g.out == f.out)) {
+                            if let Some(b) = p.seq_mut(sid)?.bus_mut(id) {
+                                b.feed.out = f.out
+                            }
+                        }
+                        connect(p, sid, *s, Some(id))?
+                    }
+                }
+                let s = p.seq(sid).context("timeline")?;
+                json!({"bus": format!("bus:{id}"), "label": s.bus_label(id), "sends": sends})
+            }
+            "remove" => {
+                let id = bus_of(a.need("bus")?, &seq)?;
+                p.seq_mut(sid)?.remove_bus(id);
+                Value::Null
+            }
+            "move" => {
+                let id = bus_of(a.need("bus")?, &seq)?;
+                let s = p.seq_mut(sid)?;
+                let i = s.buses.iter().position(|b| b.id == id).context("bus")?;
+                let b = s.buses.remove(i);
+                let to = crate::reasons::place("index", a.i64("index").context("index is required: the new place, 0 = first")?, s.buses.len())?;
+                s.buses.insert(to, b);
+                json!({"label": s.bus_label(id)})
+            }
+            "set" => {
+                let t = match (a.str("bus"), a.str("group")) {
+                    (Some(b), None) => Target::Bus(bus_of(b, &seq)?),
+                    (None, Some(g)) => Target::Vca(group_of(g, &seq)?),
+                    _ => bail!("give bus or group"),
+                };
+                let values = a.get("values").and_then(|v| v.as_object()).filter(|v| !v.is_empty()).context("values is required: name, muted, solo, label or format")?;
+                for (k, v) in values {
+                    // the words of track(op=set)
+                    let (k, v) = match k.as_str() {
+                        "muted" => ("enabled", json!(!v.as_bool().context("muted must be true/false")?)),
+                        k => (k, v.clone()),
+                    };
+                    let d = objects::table(&t).and_then(|s| s.def(k)).with_context(|| format!("unknown property '{k}' (name, muted, solo, label, format; its sound is set with param_set)"))?;
+                    objects::set(app, p, sid, &t, d, &v, None)?
+                }
+                Value::Null
+            }
+            "route" => {
+                let src = sources(a, &seq)?;
+                ensure!(!src.is_empty(), "sources is required (track:A1, bus:B2)");
+                let to = if a.get("to").is_some() || a.get("channels").is_none() { Some(to_of(a, &seq)?) } else { None };
+                let channels = a.str("channels").map(|c| BedChannels::parse(c).with_context(|| format!("channels is one of {}", BED_CHANNELS.map(|c| c.id()).join(", ")))).transpose()?;
+                for s in src {
+                    if let Some(to) = to {
+                        connect(p, sid, s, to)?
+                    }
+                    if let Some(c) = channels {
+                        p.seq_mut(sid)?.feed_mut(s).context("no such track or bus")?.channels = c
+                    }
+                }
+                Value::Null
+            }
+            "send" => {
+                let src = sources(a, &seq)?;
+                ensure!(!src.is_empty(), "source is required (track:A1, bus:B2)");
+                let to = to_of(a, &seq)?.context("a send goes to a bus")?;
+                let mut out = vec![];
+                for s in src {
+                    let x = send(p, sid, s, to)?;
+                    for k in ["level", "pan", "pre", "on"] {
+                        if let Some(v) = a.get(k) {
+                            set_send(p, sid, x, k, v)?
+                        }
+                    }
+                    out.push(json!({"source": strip_name(&seq, s), "send": format!("send:{x}")}));
+                }
+                json!({"sends": out})
+            }
+            "send_remove" => {
+                let src = sources(a, &seq)?;
+                ensure!(!src.is_empty(), "source is required (track:A1, bus:B2)");
+                let to = to_of(a, &seq)?.context("which bus?")?;
+                for s in src {
+                    let f = p.seq_mut(sid)?.feed_mut(s).context("no such track or bus")?;
+                    ensure!(f.sends.iter().any(|x| x.bus == to), "{} has no send to {}", strip_name(&seq, s), strip_name(&seq, to));
+                    f.sends.retain(|x| x.bus != to);
+                    ensure!(!f.sends.is_empty() || !f.sends_only, "that was its only way out: route it to main first");
+                }
+                Value::Null
+            }
+            "group" => {
+                let src = sources(a, &seq)?;
+                ensure!(!src.is_empty(), "sources is required (track:A1, bus:B2)");
+                let g = match a.str("group") {
+                    Some("none") => 0,
+                    Some(g) => group_of(g, &seq)?,
+                    None => {
+                        let id = p.new_id();
+                        let name = a.str("name").map_or_else(|| format!("Group {}", seq.vcas.len() + 1), String::from);
+                        p.seq_mut(sid)?.vcas.push(Vca { id, name, ..Default::default() });
+                        id
+                    }
+                };
+                for s in src {
+                    p.seq_mut(sid)?.feed_mut(s).context("no such track or bus")?.vca = g
+                }
+                if g == 0 { Value::Null } else { json!({"group": format!("group:{g}")}) }
+            }
+            _ => {
+                p.seq_mut(sid)?.remove_vca(group_of(a.need("group")?, &seq)?);
+                Value::Null
+            }
+        })
+    })?;
+    Ok(with(info, r).into())
+}
+/// Words that mean something else where a bus is named.
+pub(crate) fn free_word(name: &str) -> Result<()> {
+    let taken = is_bus_label(name) || ["main", "master", "none"].iter().any(|w| name.eq_ignore_ascii_case(w));
+    ensure!(!taken || pn_model::actor() == "person", "'{name}' is no name for a bus: it means {} where a bus is asked for", if is_bus_label(name) { "the bus in that place" } else { "the main output, or no output" });
+    Ok(())
+}
+fn set_send(p: &mut Project, sid: Id, id: Id, k: &str, v: &Value) -> Result<()> {
+    with_sets(p, sid, &Target::Send(id), |ps, s| crate::value::set(ps, s, k, v, None, None))?;
+    Ok(())
+}
+fn monitor(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+    let Some(pl) = app.engine.sound.player() else { bail!("there is no audio output") };
+    let l = pl.listen();
+    if a.op() == "set" {
+        ensure!(a.get("mode").is_some() || a.get("dim").is_some(), "give mode or dim");
+        if let Some(m) = a.str("mode") {
+            l.set_mode(ListenMode::parse(m).with_context(|| format!("mode is one of {}", LISTEN_MODES.map(|m| m.id()).join(", ")))?)
+        }
+        if let Some(d) = a.f64("dim") {
+            ensure!((-100.0..=0.0).contains(&d), "dim is 0 (off) to -100 dB");
+            l.set_dim(pn_audio::dsp::math::lin(d as f32))
+        }
+    }
+    let dim = pn_audio::dsp::math::db(l.dim());
+    Ok(json!({"mode": l.mode().id(), "dim": (dim as f64 * 10.0).round() / 10.0, "input": l.input() > 0.0, "input_cut": l.howled()}).into())
+}
+
+// ---- own properties (objects.rs)
+const FORMATS: &[&str] = &["stereo", "mono", "5.1", "7.1", "adaptive"];
+/// What a bus can be.
+const BUS_FORMATS: &[&str] = &["stereo", "mono", "5.1", "7.1"];
+const MODES: &[&str] = &["read", "touch", "latch", "write", "trim"];
+static BUS: [ParamDef; 8] = [
+    ch("format", "Channel format", "声道格式", BUS_FORMATS, 0, "routing"),
+    txt("name", "Name", "名称", "general"),
+    on("enabled", "Enabled", "启用", true, "general"),
+    ch("label", "Label colour", "标签颜色", objects::LABELS, 0, "general"),
+    on("solo", "Solo", "独奏", false, "general"),
+    txt("output", "Output", "输出", "routing"),
+    txt("group", "Fader group", "推子编组", "routing"),
+    ch("automation", "Automation", "自动化", MODES, 0, "routing"),
+];
+static VCA: [ParamDef; 4] = [
+    txt("name", "Name", "名称", "general"),
+    on("enabled", "Enabled", "启用", true, "general"),
+    ch("label", "Label colour", "标签颜色", objects::LABELS, 0, "general"),
+    on("solo", "Solo", "独奏", false, "general"),
+];
+pub(crate) const TRACK_FORMAT: ParamDef = ch("format", "Channel format", "声道格式", FORMATS, 0, "routing");
+pub(crate) const TRACK_AUTO: ParamDef = ch("automation", "Automation", "自动化", MODES, 0, "routing");
+pub(crate) const TRACK_OUT: ParamDef = txt("output", "Output", "输出", "routing");
+pub(crate) const TRACK_GROUP: ParamDef = txt("group", "Fader group", "推子编组", "routing");
+pub(crate) fn bus_table() -> &'static ParamSchema {
+    static S: ParamSchema = ParamSchema { id: "bus", en: "Bus", zh: "总线", category: "object", defs: &BUS, flags: 0 };
+    &S
+}
+pub(crate) fn vca_table() -> &'static ParamSchema {
+    static S: ParamSchema = ParamSchema { id: "group", en: "Fader group", zh: "推子编组", category: "object", defs: &VCA, flags: 0 };
+    &S
+}
+fn label(l: LabelColor) -> Value {
+    serde_json::to_value(l).unwrap_or_default()
+}
+/// Output, group, automation and format of a track or bus.
+pub(crate) fn feed_value(seq: &Sequence, id: Id, key: &str) -> Option<Value> {
+    let f = seq.feed(id)?;
+    Some(match key {
+        "output" => json!(if f.sends_only { "none".into() } else if f.out == 0 { "main".into() } else { format!("bus:{}", f.out) }),
+        "group" => json!(if f.vca == 0 { String::new() } else { format!("group:{}", f.vca) }),
+        "automation" => json!(f.auto.id()),
+        "format" => json!(f.format.id()),
+        _ => return None,
+    })
+}
+pub(crate) fn set_feed(p: &mut Project, sid: Id, id: Id, key: &str, v: &str) -> Result<()> {
+    let seq = p.seq(sid).context("timeline")?.clone();
+    match key {
+        "output" => {
+            let to = match v {
+                "" | "main" | "master" => Some(0),
+                "none" => None,
+                b => Some(bus_of(b, &seq)?),
+            };
+            return connect(p, sid, id, to);
+        }
+        "group" => {
+            let g = if v.is_empty() || v == "none" { 0 } else { group_of(v, &seq)? };
+            p.seq_mut(sid)?.feed_mut(id).context("no such track or bus")?.vca = g
+        }
+        "automation" => p.seq_mut(sid)?.feed_mut(id).context("no such track or bus")?.auto = AutoMode::parse(v).with_context(|| format!("automation is one of {}", MODES.join(", ")))?,
+        _ => {
+            let bus = seq.bus(id).is_some();
+            ensure!(bus || seq.audio.iter().any(|t| t.id == id), "only audio tracks and buses have a channel format");
+            let of = if bus { &BUS_FORMATS[..] } else { FORMATS };
+            let f = ChannelFormat::parse(v).filter(|f| of.contains(&f.id())).with_context(|| format!("format is one of {}", of.join(", ")))?;
+            p.seq_mut(sid)?.feed_mut(id).context("no such track or bus")?.format = f
+        }
+    }
+    Ok(())
+}
+pub(crate) fn get(seq: &Sequence, t: &Target, id: &str) -> Option<Value> {
+    Some(match t {
+        Target::Bus(b) => {
+            let b = seq.bus(*b)?;
+            match id {
+                "name" => json!(b.name),
+                "enabled" => json!(!b.muted),
+                "label" => label(b.label),
+                "solo" => json!(b.solo),
+                k => return feed_value(seq, b.id, k),
+            }
+        }
+        Target::Vca(v) => {
+            let v = seq.vca(*v)?;
+            match id {
+                "name" => json!(v.name),
+                "enabled" => json!(!v.muted),
+                "label" => label(v.label),
+                "solo" => json!(v.solo),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+/// `text` is the value of a text or choice.
+pub(crate) fn set(p: &mut Project, sid: Id, t: &Target, key: &str, text: &str, on: bool, color: LabelColor) -> Result<()> {
+    match t {
+        Target::Bus(id) => {
+            if matches!(key, "output" | "group" | "automation" | "format") {
+                return set_feed(p, sid, *id, key, text);
+            }
+            let b = p.seq_mut(sid)?.bus_mut(*id).with_context(|| format!("no bus:{id}"))?;
+            match key {
+                "name" => {
+                    free_word(text)?;
+                    b.name = text.into()
+                }
+                "enabled" => b.muted = !on,
+                "label" => b.label = color,
+                _ => b.solo = on,
+            }
+        }
+        Target::Vca(id) => {
+            let v = p.seq_mut(sid)?.vca_mut(*id).with_context(|| format!("no group:{id}"))?;
+            match key {
+                "name" => v.name = text.into(),
+                "enabled" => v.muted = !on,
+                "label" => v.label = color,
+                _ => v.solo = on,
+            }
+        }
+        _ => bail!("not a bus or group"),
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pn_engine::Engine;
+    fn app(tracks: usize) -> Arc<App> {
+        let mut p = Project { next_id: 100, ..Default::default() };
+        let t = |id: Id| Arc::new(Track { id, kind: TrackKind::Audio, ..Default::default() });
+        let id = p.add_sequence(Sequence { rate: FrameRate::new(25, 1), audio: (0..tracks as Id).map(|i| t(60 + i)).collect(), ..Default::default() });
+        p.active_sequence = id;
+        App::new(Engine::with(Document::new(p)))
+    }
+    fn call(a: &App, tool: &str, v: Value) -> Result<Value> {
+        a.call(&Ctx::none(), tool, v).map(|o| o.json)
+    }
+    #[test]
+    fn buses_sends_and_groups_are_made_wired_and_undone() {
+        let a = app(3);
+        let before = a.engine.doc.snapshot();
+        let r = call(&a, "audio_bus", json!({"op": "add", "name": "Dialogue", "sources": ["track:A1", "A2"]})).unwrap();
+        assert_eq!(r["label"], "B1");
+        call(&a, "audio_bus", json!({"op": "add", "name": "Reverb", "sources": ["A1", "B1"], "how": "send", "level": -12})).unwrap();
+        call(&a, "fx", json!({"op": "add", "target": "bus:Reverb", "type": "reverb", "values": {"mix": 100}})).unwrap();
+        call(&a, "param_set", json!({"target": "bus:B1", "values": {"volume": -3, "eq_on": true, "label": "blue"}})).unwrap();
+        let l = call(&a, "audio_bus", json!({"op": "list"})).unwrap();
+        assert!(l["buses"][0]["fed_by"] == json!(["track:A1", "track:A2"]) && l["buses"][1]["effects"] == 1 && l["tracks"][0]["out"] == "bus:B1", "{l}");
+        assert_eq!(l["tracks"][0]["sends"][0]["level"], -12.0);
+        let send = l["tracks"][0]["sends"][0]["send"].as_str().unwrap().to_string();
+        call(&a, "param_set", json!({"target": send, "values": {"pre": true, "level": {"add": 2}}})).unwrap();
+        let s = a.engine.doc.snapshot().active().unwrap().clone();
+        assert_eq!(s.audio[0].feed.sends[0].params.float(schemas::send(), "level", Time::ZERO), -10.0);
+        assert_eq!(s.buses[0].audio.float(schemas::track_audio(), "volume", Time::ZERO), -3.0);
+        // circles are refused with words, and change nothing
+        for v in [json!({"op": "route", "sources": ["bus:Reverb"], "to": "B1"}), json!({"op": "send", "source": "B2", "to": "B2"}), json!({"op": "send", "source": "B2", "to": "B1"})] {
+            let e = format!("{:#}", call(&a, "audio_bus", v).unwrap_err());
+            assert!(e.contains("circle"), "{e}");
+        }
+        // groups
+        let g = call(&a, "audio_bus", json!({"op": "group", "sources": ["A1", "A3"], "name": "Speech"})).unwrap()["group"].as_str().unwrap().to_string();
+        call(&a, "param_set", json!({"target": g, "values": {"volume": -6}})).unwrap();
+        call(&a, "audio_bus", json!({"op": "set", "group": "Speech", "values": {"muted": true}})).unwrap();
+        let l = call(&a, "audio_bus", json!({"op": "list"})).unwrap();
+        assert!(l["groups"][0]["volume"] == -6.0 && l["groups"][0]["muted"] == true && l["tracks"][0]["heard"] == false && l["tracks"][1]["heard"] == true, "{l}");
+        call(&a, "audio_bus", json!({"op": "group", "sources": ["A3"], "group": "none"})).unwrap();
+        // removing a bus keeps its tracks audible
+        call(&a, "audio_bus", json!({"op": "remove", "bus": "B1"})).unwrap();
+        let l = call(&a, "audio_bus", json!({"op": "list"})).unwrap();
+        assert!(l["tracks"][1]["out"] == "main" && l["buses"].as_array().unwrap().len() == 1, "{l}");
+        assert!(pn_model::validate::validate(&a.engine.doc.snapshot()).is_empty());
+        while a.engine.doc.undo() {}
+        assert_eq!(*a.engine.doc.snapshot(), *before);
+    }
+    #[test]
+    fn formats_automation_and_outputs_are_parameters_of_the_track() {
+        let a = app(1);
+        call(&a, "audio_bus", json!({"op": "add"})).unwrap();
+        call(&a, "track", json!({"op": "set", "track": "A1", "values": {"format": "5.1", "automation": "touch", "output": "B1"}})).unwrap();
+        let v = call(&a, "param_get", json!({"target": "track:A1", "params": ["format", "automation", "output"], "all": true})).unwrap();
+        assert!(v.to_string().contains("5.1") && v.to_string().contains("touch"), "{v}");
+        call(&a, "param_set", json!({"target": "track:A1", "values": {"format": "mono", "delay": 12.5, "phase": true, "width": 50}})).unwrap();
+        let s = a.engine.doc.snapshot().active().unwrap().clone();
+        assert_eq!((s.audio[0].feed.format, s.audio[0].feed.auto), (ChannelFormat::Mono, AutoMode::Touch));
+        assert_eq!(s.audio[0].audio.float(schemas::track_audio(), "delay", Time::ZERO), 12.5);
+        let e = format!("{:#}", call(&a, "track", json!({"op": "set", "track": "A1", "values": {"format": "9.1"}})).unwrap_err());
+        assert!(e.contains("stereo") && e.contains("7.1"), "{e}");
+    }
+    #[test]
+    fn listening_changes_nothing_but_what_is_heard() {
+        let a = app(1);
+        a.engine.sound.set_silent();
+        let rev = a.engine.doc.revision();
+        let r = call(&a, "audio_monitor", json!({"op": "set", "mode": "mono", "dim": -20})).unwrap();
+        assert!(r["mode"] == "mono" && r["dim"] == -20.0, "{r}");
+        assert_eq!(a.engine.doc.revision(), rev);
+        assert!(call(&a, "audio_monitor", json!({"op": "set"})).is_err());
+        call(&a, "audio_monitor", json!({"op": "set", "mode": "stereo", "dim": 0})).unwrap();
+    }
+}

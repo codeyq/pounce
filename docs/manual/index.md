@@ -1,0 +1,99 @@
+# Pounce manual
+
+[中文](zh-CN/index.md)
+
+Pounce is a video editor, colour grader and audio mixer for macOS. It is written in Rust and draws with Metal. Every function is a command: the window, the command line and programs that connect over MCP call the same commands, and what one of them changes the others see, with the same undo history.
+
+This manual describes the version of 30 November 2026 (0.1.0, under development). 377 of the 707 functions of the plan are done; weighted by how often they are used that is 72.7 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
+
+## What it runs on
+
+- macOS 15 or later.
+- A Mac with Apple silicon (M1 or later). The program is built for arm64 only; there is no version for Intel.
+- The main window needs at least 1180 × 720 points.
+- 91 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
+
+Pounce connects to nothing by itself (Settings, Privacy). Speech recognition, the detection of people and text and all other analysis run on the Mac. Audio Units of other makers are programs of their own and may use the network.
+
+## Installing
+
+1. Download `Pounce-<version>-macos-arm64.zip` from the [Releases](https://github.com/codeyq/pounce/releases) page, unpack it and move Pounce.app into the folder Applications.
+2. Open it. macOS refuses the first time, because the program is signed ad hoc and not notarised by Apple: macOS cannot tell who made it. Decide whether you trust the place you have it from, or build it yourself (below).
+3. To open it all the same: try to open Pounce once, close the warning, then open System Settings, Privacy & Security, scroll down to Security and press Open Anyway beside the line about Pounce. Confirm with your password or Touch ID, then press Open in the last warning. macOS remembers this for that copy. Opening with a right click has not been enough since macOS 15.
+
+Who prefers Terminal can take away the mark that the download has, which has the same effect. Do this only with a copy you trust:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Pounce.app
+```
+
+A copy that you have built yourself has no such mark and opens at once. Building needs the Xcode command line tools and the stable Rust toolchain, not the Metal compiler:
+
+```sh
+tools/bundle.sh dist out        # makes out/Pounce.app
+```
+
+Do not open the same project in two versions of Pounce at once. A newer version may write fields that an older one does not know; the older one keeps them and shows their defaults.
+
+## Chapters
+
+1. This page: requirements, installation, where files lie, resetting, uninstalling
+2. [Quick start](quick-start.md): a film in ten minutes
+3. [The pages](pages.md): Media, Edit, Color, Audio, Deliver
+4. [Editing in depth](editing.md)
+5. [Colour](color.md)
+6. [Audio](audio.md)
+7. [Deliver](deliver.md)
+8. [Agents](agents.md): the MCP server
+9. [Command line](command-line.md)
+10. [Keyboard](keys.md): all keys
+11. [Formats and cameras](formats.md)
+12. [Troubleshooting and known limits](troubleshooting.md)
+
+The program has a reference of its own: Help (in the menu Help or through `⌘K`) has a page for every command, effect, transition and generator, and `pounce call help '{"op":"write","path":"reference.html","language":"en"}'` writes all of it as one HTML file.
+
+## The first start
+
+The first time there is one step with three choices that take effect at once: language (System, Chinese, English), interface size (90 to 150 %) and the surround of the viewer. `Start` goes on. There is no account.
+
+Then the start panel: New project (`⌘N`), Open project (`⌘O`), a demo project, and the recent projects. Files may be dropped on it: a project opens, media make a new project.
+
+Permissions are asked for when they are first needed: the microphone for recording, speech recognition for transcripts, notifications for finished work. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk.
+
+All settings stand in the Inspector: `⌘,`. The language can be changed there or in the menu Pounce at any time.
+
+## Where files lie
+
+| What | Where |
+|---|---|
+| Your project | The `.pounce` file where you saved it. It is text (JSON) and names the media by their paths; media are never copied into it |
+| Older states of a project | A hidden folder beside the project, `.Name.pounce.saves` |
+| Work that has not been saved, recent projects, LUTs, presets, settings | `~/Library/Application Support/Pounce` (LUTs in `LUTs`, settings in `settings.json`) |
+| What can be made again: thumbnails, waveforms, analyses, render cache, optimised media | `~/Library/Caches/Pounce`, or the folder chosen in Settings |
+| Logs | `~/Library/Logs/Pounce` |
+
+Pounce saves a project that has a file two seconds after the last change. Every change is also kept in a journal, so that after a crash the project opens as it was at the last change. A restore point is kept every 10 minutes: the newest 50, one of each hour for 24 hours, one of each day for 7 days, one of each week for 12 weeks; all four numbers are settings. Project versions, in the menu File, lists them.
+
+When the environment variable `POUNCE_HOME` names a folder, Pounce keeps everything of the second, third and fourth line of the table except the older states beside projects there instead. This is how to try something without touching your own library.
+
+## Resetting
+
+- Layout of a page: `⌥⌘0`.
+- Keys: Settings, Shortcuts, choose the set Pounce.
+- All settings: Reset settings, in the command palette. Settings about agents, the cache folder and autosaving are yours and stay.
+- A value: select it and press `R`.
+- Everything: quit Pounce and move `~/Library/Application Support/Pounce` somewhere else. Projects stay where they are; LUTs, presets, recent projects and unsaved work are in that folder.
+- The cache: Clear cache in the command palette.
+
+## Uninstalling
+
+1. Quit Pounce and move Pounce.app to the Trash.
+2. Remove `~/Library/Application Support/Pounce`, `~/Library/Caches/Pounce` and `~/Library/Logs/Pounce` if you do not want to keep them. Look into the first one before: it has your LUTs, presets and work that was never saved.
+3. If you connected an assistant, disconnect it first in the agent panel, or take the entry `pounce` out of its settings.
+4. Projects and the hidden folders `.Name.pounce.saves` beside them stay where you put them.
+
+## Licence and names
+
+Pounce is source-available: the MIT License with the Commons Clause. You may use it for any work, also paid work, change it and pass it on; you may not sell the software itself. The text that counts is the [LICENSE](../../LICENSE).
+
+Names of cameras, formats, programs and companies are used only to say what is compatible. They are trademarks of their owners. Pounce is not affiliated with them. Pounce contains no LUTs, logos or footage of camera makers.

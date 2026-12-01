@@ -1,0 +1,861 @@
+//! Stabilization: measured camera motion -> a smooth virtual camera -> one transform per frame for the renderer.
+//!
+//! # Contract for the renderer
+//!
+//! `Stabilization::transform(frame, strength, zoom)` maps a point of the **stabilized** picture to the point of the **source** picture shown there:
+//! `[x, y, w] = M * [u, v, 1]`, source position `(x / w, y / w)`. Both are normalized (0..1, origin top left, y down) coordinates of the upright,
+//! display-oriented source picture, so `M` is inserted between the layer geometry and the sampler: `inv' = M * inv`.
+//! * `frame` is the index of the source frame that is sampled (`VideoFrame::index`); blended retiming uses each frame's own matrix.
+//! * `strength` 0..1 is `stab_strength / 100`; 0 gives the identity.
+//! * `zoom` is `stab_zoom`: 0 = automatic (the smallest zoom of the shot that never shows a border), otherwise the zoom factor itself.
+//!   Positions outside 0..1 lie outside the source and are transparent; they occur only with an explicit zoom below `auto_zoom`.
+//! * When `rolling_shutter()` is true, `rows(frame, strength, zoom, n)` gives one matrix per source row `k / (n - 1)`: evaluate the middle matrix,
+//!   interpolate linearly between the two matrices around the resulting row, evaluate once more.
+use crate::camera::*;
+use crate::frames::Ctl;
+use crate::geom::*;
+use crate::path::*;
+use pn_base::*;
+use pn_media::VideoSource;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+mod solve;
+mod store;
+pub use store::{Look, find, forget, look, when_ready};
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    /// A path made of stills, even moves and gentle accelerations, as smooth as the crop allows.
+    #[default]
+    Cinematic,
+    /// The original path with everything faster than about `seconds` removed.
+    Gaussian { seconds: f64 },
+}
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoomMode {
+    /// One zoom per shot.
+    #[default]
+    Static,
+    /// As much as needed at each moment, changing slowly.
+    Adaptive,
+}
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub model: Model,
+    pub method: Method,
+    /// Hold the camera still wherever the crop allows it.
+    pub lock: bool,
+    /// Largest crop, as a zoom factor.
+    pub max_zoom: f64,
+    pub zoom: ZoomMode,
+    /// Straighten rolling shutter when the analysis knows the readout time.
+    pub rolling_shutter: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            model: Model::Similarity,
+            method: Method::Cinematic,
+            lock: false,
+            max_zoom: 1.2,
+            zoom: ZoomMode::Static,
+            rolling_shutter: true,
+        }
+    }
+}
+impl From<&pn_model::Stabilize> for Settings {
+    fn from(s: &pn_model::Stabilize) -> Settings {
+        Settings {
+            model: s.model.into(),
+            method: if s.smooth > 0.0 { Method::Gaussian { seconds: s.smooth } } else { Method::Cinematic },
+            lock: s.lock,
+            max_zoom: s.max_zoom,
+            zoom: if s.adaptive { ZoomMode::Adaptive } else { ZoomMode::Static },
+            rolling_shutter: s.rolling_shutter,
+        }
+    }
+}
+impl Settings {
+    /// The camera moves the same way: only how far the picture is enlarged and the rows are straightened may differ.
+    pub fn moves_like(&self, o: &Settings) -> bool {
+        (self.model, self.method, self.lock, self.max_zoom) == (o.model, o.method, o.lock, o.max_zoom)
+    }
+    pub fn check(&self) -> Result<()> {
+        ensure!((1.01..=3.0).contains(&self.max_zoom), "max_zoom {} is outside 1.01..3", self.max_zoom);
+        if let Method::Gaussian { seconds } = self.method {
+            ensure!((0.02..=10.0).contains(&seconds), "smoothing {seconds} s is outside 0.02..10");
+        }
+        Ok(())
+    }
+}
+
+/// A finished analysis with the solved virtual camera.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stabilization {
+    /// `MediaInfo::fingerprint` of the media this belongs to.
+    pub fingerprint: u64,
+    pub stream: u32,
+    pub rate: FrameRate,
+    pub path: Arc<CameraPath>,
+    settings: Settings,
+    /// Stabilized -> source at full strength without zoom, centered coordinates.
+    pull: Arc<Vec<Mat3>>,
+    zooms: Zooms,
+}
+/// Automatic zoom of every frame, per strength step; filled on first use.
+#[derive(Clone, Default)]
+struct Zooms(Arc<Mutex<BTreeMap<usize, Arc<Vec<f64>>>>>);
+impl PartialEq for Zooms {
+    fn eq(&self, _: &Zooms) -> bool {
+        true
+    }
+}
+impl std::fmt::Debug for Zooms {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Zooms")
+    }
+}
+/// Strength steps of the automatic zoom. The needed zoom grows with the strength and is convex in it, so the straight line between two steps never
+/// shows a border.
+const STEPS: usize = 32;
+
+impl Stabilization {
+    pub fn new(fingerprint: u64, stream: u32, rate: FrameRate, path: CameraPath, settings: Settings) -> Result<Stabilization> {
+        ensure!(!path.is_empty(), "the camera path is empty");
+        let mut path = path;
+        path.motion.iter_mut().for_each(|m| m.m = stored(&m.m));
+        let pull = solved(&path, &settings, rate)?;
+        Ok(Stabilization { fingerprint, stream, rate, path: Arc::new(path), settings, pull: Arc::new(pull), zooms: Zooms::default() })
+    }
+    /// The same measurement with other settings; the camera is solved again only when it moves differently with them. The model can only be reduced,
+    /// not raised above what was measured.
+    pub fn with(&self, settings: Settings) -> Result<Stabilization> {
+        settings.check()?;
+        let pull = match settings.moves_like(&self.settings) {
+            true => self.pull.clone(),
+            false => Arc::new(solved(&self.path, &settings, self.rate)?),
+        };
+        Ok(Stabilization { settings, pull, path: self.path.clone(), zooms: Zooms::default(), ..*self })
+    }
+    /// Works out what drawing at full strength needs.
+    pub fn prepare(&self) {
+        self.zoom(0, 1.0, 0.0);
+    }
+    /// What tells this measurement from every other.
+    pub fn measurement(&self) -> u64 {
+        let mut b: Vec<u8> = Vec::with_capacity(self.path.len() * 65 + 32);
+        b.extend(self.fingerprint.to_le_bytes());
+        b.extend(self.path.first.to_le_bytes());
+        // numbers in a file may lose their last bit
+        b.extend((self.path.aspect as f32).to_le_bytes());
+        b.extend((self.path.readout as f32).to_le_bytes());
+        for m in &self.path.motion {
+            b.push(m.cut as u8);
+            m.m.0[..8].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        }
+        hash64(&b, 5)
+    }
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+    /// True when the clip's frame has been analysed; other frames use the nearest one that has.
+    pub fn covers(&self, frame: i64) -> bool {
+        frame >= self.path.first && frame < self.path.first + self.path.len() as i64
+    }
+    fn index(&self, frame: i64) -> usize {
+        (frame - self.path.first).clamp(0, self.path.len() as i64 - 1) as usize
+    }
+    pub fn rolling_shutter(&self) -> bool {
+        self.settings.rolling_shutter && self.path.readout > 0.0
+    }
+    /// Shake before and after at full strength, as `quality::shake` measures it: the median over the frames, pixels of a 1080-line picture.
+    pub fn shake(&self) -> (f32, f32) {
+        let fps = self.rate.fps();
+        let mut after = CameraPath::clone(&self.path);
+        for i in 1..after.len() {
+            let now = compose(&inverse(&self.centered(i, 1.0, 1.0)), &self.path.motion[i].m);
+            after.motion[i].m = compose(&now, &self.centered(i - 1, 1.0, 1.0));
+        }
+        let median = |p: &CameraPath| {
+            let mut v = crate::quality::shake(p, fps);
+            let m = v.len() / 2;
+            if v.is_empty() { 0.0 } else { *v.select_nth_unstable_by(m, f32::total_cmp).1 }
+        };
+        (median(&self.path), median(&after))
+    }
+    /// Full strength, automatic zoom.
+    pub fn transform_at(&self, frame: i64) -> Mat3 {
+        self.transform(frame, 1.0, 0.0)
+    }
+    pub fn transform(&self, frame: i64, strength: f64, zoom: f64) -> Mat3 {
+        let i = self.index(frame);
+        self.to_unit(&self.centered(i, strength, self.zoom(i, strength, zoom)))
+    }
+    /// One matrix per source row k / (n - 1), for rolling shutter.
+    pub fn rows(&self, frame: i64, strength: f64, zoom: f64, n: usize) -> Vec<Mat3> {
+        let i = self.index(frame);
+        let m = self.centered(i, strength, self.zoom(i, strength, zoom));
+        let readout = if self.rolling_shutter() { self.path.readout * strength.clamp(0.0, 1.0) } else { 0.0 };
+        (0..n.max(2)).map(|k| self.to_unit(&compose(&self.late(i, readout * (k as f64 / (n.max(2) - 1) as f64 - 0.5)), &m))).collect()
+    }
+    /// Smallest zoom that never shows a border, per shot (static) or at this frame (adaptive).
+    pub fn auto_zoom(&self, frame: i64, strength: f64) -> f64 {
+        self.zoom(self.index(frame), strength, 0.0)
+    }
+    /// How much larger than it was shot the picture is at a frame, automatic zoom and full strength.
+    pub fn enlargement(&self, frame: i64) -> f64 {
+        let i = self.index(frame);
+        let m = self.centered(i, 1.0, self.zoom(i, 1.0, 0.0)).0;
+        1.0 / (m[0] * m[4] - m[1] * m[3]).abs().sqrt().max(1e-6)
+    }
+    fn zoom(&self, i: usize, strength: f64, zoom: f64) -> f64 {
+        if zoom > 0.0 {
+            return zoom;
+        }
+        let x = strength.clamp(0.0, 1.0) * STEPS as f64;
+        let k = (x.floor() as usize).min(STEPS - 1);
+        let (lo, hi) = (self.zoom_table(k)[i], self.zoom_table(k + 1)[i]);
+        lo + (hi - lo) * (x - k as f64)
+    }
+    fn zoom_table(&self, step: usize) -> Arc<Vec<f64>> {
+        let mut g = self.zooms.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.entry(step)
+            .or_insert_with(|| {
+                let strength = step as f64 / STEPS as f64;
+                let need: Vec<f64> = (0..self.path.len()).into_par_iter().map(|k| self.needed(k, strength)).collect();
+                let mut out = vec![1.0; need.len()];
+                for (a, b) in self.path.shots() {
+                    match self.settings.zoom {
+                        ZoomMode::Static => out[a..b].fill(need[a..b].iter().cloned().fold(1.0, f64::max)),
+                        ZoomMode::Adaptive => {
+                            let r = (self.rate.fps() * 0.8).round().max(2.0) as usize;
+                            let low = lower_envelope(&need[a..b].iter().map(|v| -v).collect::<Vec<_>>(), r);
+                            out[a..b].iter_mut().zip(low).for_each(|(o, v)| *o = -v);
+                        }
+                    }
+                }
+                Arc::new(out)
+            })
+            .clone()
+    }
+    /// Motion of the picture `t` frames after the middle row, as a matrix.
+    fn late(&self, i: usize, t: f64) -> Mat3 {
+        if t == 0.0 {
+            return Mat3::ID;
+        }
+        // the drift is linear in position for affine motion, so three points define it
+        let p = |x: P2| {
+            let d = self.path.drift(i, x, t);
+            [x[0] + d[0], x[1] + d[1]]
+        };
+        let (o, x, y) = (p([0.0, 0.0]), p([1.0, 0.0]), p([0.0, 1.0]));
+        Mat3([x[0] - o[0], y[0] - o[0], o[0], x[1] - o[1], y[1] - o[1], o[1], 0.0, 0.0, 1.0])
+    }
+    fn centered(&self, i: usize, strength: f64, zoom: f64) -> Mat3 {
+        compose(&blend(&self.pull[i], strength.clamp(0.0, 1.0)), &scaling(1.0 / zoom, 1.0 / zoom))
+    }
+    fn to_unit(&self, m: &Mat3) -> Mat3 {
+        let n = scaling(1.0 / self.path.aspect, 1.0).mul(&translation([self.path.aspect * 0.5, 0.5]));
+        normalized(&n.mul(m).mul(&n.inverse()))
+    }
+    /// Zoom at which frame `i` covers the whole output.
+    fn needed(&self, i: usize, strength: f64) -> f64 {
+        let b = blend(&self.pull[i], strength.clamp(0.0, 1.0));
+        let readout = if self.rolling_shutter() { self.path.readout * strength.clamp(0.0, 1.0) } else { 0.0 };
+        let ends = match readout > 0.0 {
+            true => [-0.5, 0.0, 0.5].map(|r| normalized(&compose(&self.late(i, readout * r), &b))),
+            false => [b; 3],
+        };
+        let half = [self.path.aspect * 0.5, 0.5];
+        // a corner of the output lies at m * (corner / zoom): how small the crop has to be follows from each border by itself
+        let size = |margin: f64| {
+            let mut size = 1.0f64;
+            for m in ends.iter().map(|m| &m.0) {
+                for c in CORNERS {
+                    let c = [c[0] * half[0], c[1] * half[1]];
+                    let w = m[6] * c[0] + m[7] * c[1];
+                    for axis in 0..2 {
+                        let (a, t) = (m[axis * 3] * c[0] + m[axis * 3 + 1] * c[1], m[axis * 3 + 2]);
+                        let limit = half[axis] - margin;
+                        for side in [-1.0, 1.0] {
+                            let (grows, room) = (side * a - limit * w, limit * m[8] - side * t);
+                            if room <= 0.0 {
+                                size = 0.0
+                            } else if grows > 0.0 {
+                                size = size.min(room / grows)
+                            }
+                        }
+                    }
+                }
+            }
+            size
+        };
+        // a picture that is not moved is not touched; one that is keeps the soft edge of its last pixels outside
+        if size(0.0) >= 1.0 {
+            return 1.0;
+        }
+        (1.0 / size(EDGE).max(1.0 / MOST)).min(MOST)
+    }
+}
+/// Border of the source that is never shown, picture heights: half a pixel of 1080 lines.
+const EDGE: f64 = 0.0005;
+/// Frames that cannot cover the output (a measurement gone wrong) are not enlarged further.
+const MOST: f64 = 16.0;
+/// The virtual camera of every shot.
+fn solved(path: &CameraPath, settings: &Settings, rate: FrameRate) -> Result<Vec<Mat3>> {
+    settings.check()?;
+    ensure!(
+        settings.model != Model::Perspective || path.model == Model::Perspective,
+        "the clip was analysed without perspective; analyse it again with model=perspective"
+    );
+    let parts: Vec<Vec<Mat3>> =
+        path.shots().into_par_iter().map(|(a, b)| solve::solve_shot(path, a, b, settings, rate.fps())).collect::<Result<_>>()?;
+    Ok(parts.iter().flatten().map(stored).collect())
+}
+/// With the digits a file holds, so that what was solved and what was read again are the same.
+fn stored(m: &Mat3) -> Mat3 {
+    Mat3(normalized(m).0.map(|v| v as f32 as f64))
+}
+const CORNERS: [P2; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+/// Identity -> m. Straight in the elements: the set of crops that stay inside the picture is convex, so a partial correction never shows a border
+/// that the full one does not.
+fn blend(m: &Mat3, k: f64) -> Mat3 {
+    let m = normalized(m);
+    Mat3(std::array::from_fn(|i| Mat3::ID.0[i] + (m.0[i] - Mat3::ID.0[i]) * k))
+}
+
+// ------------------------------------------------------------------ file
+const MAGIC: &[u8; 8] = b"PNSTAB1\n";
+/// Counts up when the solver finds other cameras: what an older one found is solved again, the measurement stays.
+const SOLVER: u32 = 3;
+#[derive(Serialize, Deserialize)]
+struct Header {
+    /// Hexadecimal: JSON numbers do not hold 64 bits.
+    fingerprint: String,
+    stream: u32,
+    rate: FrameRate,
+    first: i64,
+    aspect: f64,
+    model: Model,
+    readout: f64,
+    settings: Settings,
+    frames: usize,
+    #[serde(default)]
+    solver: u32,
+}
+impl Stabilization {
+    /// 8 + 4 + JSON header + 66 bytes per frame + 8.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let h = Header {
+            fingerprint: format!("{:016x}", self.fingerprint),
+            stream: self.stream,
+            rate: self.rate,
+            first: self.path.first,
+            aspect: self.path.aspect,
+            model: self.path.model,
+            readout: self.path.readout,
+            settings: self.settings,
+            frames: self.path.len(),
+            solver: SOLVER,
+        };
+        let json = serde_json::to_vec(&h).unwrap_or_default();
+        let mut o = MAGIC.to_vec();
+        o.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        o.extend_from_slice(&json);
+        for (m, p) in self.path.motion.iter().zip(self.pull.iter()) {
+            o.push(m.cut as u8);
+            o.push((m.confidence.clamp(0.0, 1.0) * 255.0).round() as u8);
+            for v in m.m.0[..8].iter().chain(&p.0[..8]) {
+                o.extend_from_slice(&(*v as f32).to_le_bytes());
+            }
+        }
+        o.extend_from_slice(&hash64(&o, 1).to_le_bytes());
+        o
+    }
+    pub fn from_bytes(d: &[u8]) -> Result<Stabilization> {
+        ensure!(d.len() > 20 && d.starts_with(b"PNSTAB"), "not a stabilization file");
+        ensure!(d.starts_with(MAGIC), "this stabilization file was written by a newer version of Pounce");
+        let (body, sum) = d.split_at(d.len() - 8);
+        ensure!(hash64(body, 1).to_le_bytes() == sum, "the stabilization file is damaged; analyse the clip again");
+        let n = u32::from_le_bytes(body[8..12].try_into()?) as usize;
+        ensure!(body.len() >= 12 + n, "the stabilization file is damaged; analyse the clip again");
+        let h: Header = serde_json::from_slice(&body[12..12 + n]).context("stabilization header")?;
+        let rows = &body[12 + n..];
+        ensure!(h.frames > 0 && rows.len() == h.frames.saturating_mul(66), "the stabilization file is damaged; analyse the clip again");
+        ensure!(
+            h.aspect.is_finite() && h.aspect > 0.0 && (0.0..=1.0).contains(&h.readout) && h.rate.num > 0 && h.rate.den > 0,
+            "the stabilization file has impossible values"
+        );
+        h.settings.check()?;
+        let (mut motion, mut pull) = (Vec::with_capacity(h.frames), Vec::with_capacity(h.frames));
+        for r in rows.as_chunks::<66>().0 {
+            let mat = |o: usize| -> Mat3 {
+                let mut m = Mat3::ID;
+                for (k, v) in m.0[..8].iter_mut().enumerate() {
+                    *v = f32::from_le_bytes([r[o + k * 4], r[o + k * 4 + 1], r[o + k * 4 + 2], r[o + k * 4 + 3]]) as f64;
+                }
+                m
+            };
+            let (m, p) = (mat(2), mat(34));
+            ensure!(is_finite(&m) && is_finite(&p), "the stabilization file has impossible values");
+            motion.push(Motion { m, confidence: r[1] as f32 / 255.0, cut: r[0] != 0, sigma: 0.0, depth: None });
+            pull.push(p);
+        }
+        let path = CameraPath { first: h.first, aspect: h.aspect, model: h.model, readout: h.readout, motion };
+        if h.solver != SOLVER {
+            pull = solved(&path, &h.settings, h.rate)?
+        }
+        Ok(Stabilization {
+            fingerprint: u64::from_str_radix(&h.fingerprint, 16).context("stabilization fingerprint")?,
+            stream: h.stream,
+            rate: h.rate,
+            path: Arc::new(path),
+            settings: h.settings,
+            pull: Arc::new(pull),
+            zooms: Zooms::default(),
+        })
+    }
+    pub fn save(&self, path: &Path) -> Result<()> {
+        write_atomic(path, &self.to_bytes())
+    }
+    /// `media`: fingerprint the file must belong to.
+    pub fn load(path: &Path, media: u64) -> Result<Stabilization> {
+        let d = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let s = Stabilization::from_bytes(&d).with_context(|| path.display().to_string())?;
+        ensure!(s.fingerprint == media, "{} belongs to other media; analyse the clip again", path.display());
+        Ok(s)
+    }
+}
+/// Where the measurement that a clip's settings ask for is kept. The name says everything it is made from, so every clip with the same media and
+/// range shares it, and it is the same one when it was made again on another Mac.
+pub fn file(fingerprint: u64, stream: u32, s: &pn_model::Stabilize) -> PathBuf {
+    cache::cached("stabilize", &name(fingerprint, stream, s))
+}
+fn name(fingerprint: u64, stream: u32, s: &pn_model::Stabilize) -> String {
+    let key = serde_json::to_vec(&(s.first, s.last, s.measured, s.readout)).unwrap_or_default();
+    format!("{fingerprint:016x}-{stream}-{:016x}.pnstab", hash64(&key, 3))
+}
+/// Measures what the settings of a clip ask for, keeps the measurement and solves the virtual camera.
+pub fn make(src: &Arc<dyn VideoSource>, fingerprint: u64, stream: u32, s: &pn_model::Stabilize, ctl: &Ctl) -> Result<Arc<Stabilization>> {
+    let readout = match s.readout {
+        pn_model::StabReadout::Off => Readout::Off,
+        pn_model::StabReadout::Measure => Readout::Measure,
+        pn_model::StabReadout::Ms(ms) => Readout::Known(ms * 1e-3 * src.info().rate.fps()),
+    };
+    let last = src.frame_count() - 1;
+    ensure!(s.first <= s.last && s.first <= last, "frames {} to {} are not in the media", s.first, s.last);
+    let set = Settings::from(s);
+    set.check()?;
+    let o = CameraOptions { model: s.measured.into(), readout, ..Default::default() };
+    let path = crate::camera::analyze(src, s.first.max(0), s.last.min(last), &o, ctl)?;
+    let x = Stabilization::new(fingerprint, stream, src.info().rate, path, set)?;
+    // kept under the name of what was measured, if it still is that
+    src.unchanged()?;
+    let p = cache_dir().join("stabilize").join(name(fingerprint, stream, s));
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).with_context(|| format!("cannot make {}", d.display()))?;
+    }
+    x.save(&p)?;
+    // what is in the file, not what led to it
+    let x = Arc::new(Stabilization::load(&p, fingerprint)?);
+    x.prepare();
+    store::put(&p, &x);
+    Ok(x)
+}
+/// Analyses frames `from..=to` and solves the virtual camera.
+pub fn analyze(
+    src: &Arc<dyn VideoSource>,
+    fingerprint: u64,
+    stream: u32,
+    from: i64,
+    to: i64,
+    camera: &CameraOptions,
+    settings: Settings,
+    ctl: &Ctl,
+) -> Result<Stabilization> {
+    settings.check()?;
+    let o = CameraOptions { model: settings.model, ..*camera };
+    let path = crate::camera::analyze(src, from, to, &o, ctl)?;
+    Stabilization::new(fingerprint, stream, src.info().rate, path, settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synth::shake;
+    const N: usize = 240;
+    const ASPECT: f64 = 16.0 / 9.0;
+    /// A path without measurement error: these tests are about the solver.
+    fn path(f: &impl Fn(f64) -> Mat3, model: Model) -> CameraPath {
+        let motion = (0..N)
+            .map(|i| {
+                if i == 0 {
+                    Motion { m: Mat3::ID, confidence: 1.0, cut: false, sigma: 0.0, depth: None }
+                } else {
+                    Motion { m: compose(&f(i as f64), &inverse(&f(i as f64 - 1.0))), confidence: 1.0, cut: false, sigma: 0.0, depth: None }
+                }
+            })
+            .collect();
+        CameraPath { first: 0, aspect: ASPECT, model, readout: 0.0, motion }
+    }
+    /// World -> screen: an intended move plus hand shake, centered coordinates (heights).
+    fn hand(pan: f64, amount: f64) -> impl Fn(f64) -> Mat3 + Clone {
+        let (x, y, r, z) = (shake(1, 0.05, 0.25), shake(2, 0.05, 0.25), shake(3, 0.05, 0.2), shake(4, 0.03, 0.1));
+        move |t| {
+            Pose {
+                pos: [pan * t + 0.012 * amount * x(t), 0.010 * amount * y(t)],
+                scale: 1.0 + 0.003 * amount * z(t),
+                rotation: 0.006 * amount * r(t),
+                ..Default::default()
+            }
+            .matrix([0.0; 2])
+        }
+    }
+    const PROBES: [P2; 5] = [[0.0, 0.0], [-0.6, -0.35], [0.6, -0.35], [-0.6, 0.35], [0.6, 0.35]];
+    /// Output position -> world, per frame and probe.
+    fn seen(s: &Stabilization, f: &impl Fn(f64) -> Mat3) -> Vec<[P2; 5]> {
+        (0..N)
+            .map(|i| {
+                let m = compose(&inverse(&f(i as f64)), &s.centered(i, 1.0, 1.0));
+                PROBES.map(|p| apply(&m, p))
+            })
+            .collect()
+    }
+    fn plain(f: &impl Fn(f64) -> Mat3) -> Vec<[P2; 5]> {
+        (0..N)
+            .map(|i| {
+                let m = inverse(&f(i as f64));
+                PROBES.map(|p| apply(&m, p))
+            })
+            .collect()
+    }
+    /// RMS of what is faster than about half a second.
+    fn jitter(v: &[[P2; 5]]) -> f64 {
+        let (r, mut s, mut n) = (12i64, 0.0, 0);
+        for i in r..v.len() as i64 - r {
+            for p in 0..5 {
+                for c in 0..2 {
+                    let w: Vec<(f64, f64)> =
+                        (-r..=r).map(|k| ((-0.5 * (k as f64 / 5.0).powi(2)).exp(), v[(i + k) as usize][p][c])).collect();
+                    let mean = w.iter().map(|w| w.0 * w.1).sum::<f64>() / w.iter().map(|w| w.0).sum::<f64>();
+                    s += (v[i as usize][p][c] - mean).powi(2);
+                    n += 1;
+                }
+            }
+        }
+        (s / n as f64).sqrt()
+    }
+    fn no_border(s: &Stabilization) {
+        for i in 0..N as i64 {
+            let m = s.transform_at(i);
+            for c in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+                let p = apply(&m, c);
+                assert!(p.iter().all(|v| (-1e-6..=1.0 + 1e-6).contains(v)), "frame {i}: {p:?}");
+            }
+        }
+    }
+    #[test]
+    fn every_mode_removes_shake_and_never_shows_a_border() {
+        for (pan, amount) in [(0.0, 1.0), (0.004, 1.0), (0.012, 1.5)] {
+            let f = hand(pan, amount);
+            let before = jitter(&plain(&f));
+            for (method, most) in [(Method::Cinematic, 0.05), (Method::Gaussian { seconds: 0.5 }, 0.12)] {
+                let s =
+                    Stabilization::new(7, 0, FrameRate::new(30, 1), path(&f, Model::Similarity), Settings { method, ..Default::default() })
+                        .unwrap();
+                let after = jitter(&seen(&s, &f));
+                assert!(after < before * most, "{method:?} pan {pan}: {after} of {before} = {:.3}", after / before);
+                assert!(s.auto_zoom(0, 1.0) <= 1.2 + 1e-6 && s.auto_zoom(0, 0.0) == 1.0, "{method:?} {}", s.auto_zoom(0, 1.0));
+                no_border(&s);
+                let (b, a) = s.shake();
+                assert!(b > 1.0 && (a as f64) < b as f64 * most * 1.5, "{method:?} pan {pan}: shake {b} -> {a}");
+                let id = s.transform(50, 0.0, 0.0);
+                assert!(id.0.iter().zip(Mat3::ID.0).all(|(a, b)| (a - b).abs() < 1e-12));
+            }
+        }
+    }
+    #[test]
+    fn a_move_towards_something_stays_one_and_the_crop_is_what_was_asked_for() {
+        // 40 % closer within the shot
+        let f = hand(0.0, 1.0);
+        let g = move |t: f64| compose(&similarity(1.0 + 0.4 * t / N as f64, 0.0, [0.0; 2]), &f(t));
+        for max_zoom in [1.1, 1.2] {
+            let set = Settings { max_zoom, ..Default::default() };
+            let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&g, Model::Similarity), set).unwrap();
+            no_border(&s);
+            let most = (0..N as i64).map(|i| s.enlargement(i)).fold(0.0, f64::max);
+            assert!(most < max_zoom * 1.025, "{max_zoom}: enlarged {most}");
+            // size of what is shown, over time: as shot, but for the trembling
+            let size = |i: usize| {
+                let m = compose(&inverse(&g(i as f64)), &s.centered(i, 1.0, 1.0)).0;
+                (m[0] * m[4] - m[1] * m[3]).abs().sqrt()
+            };
+            let all: Vec<f64> = (0..N).map(size).collect();
+            assert!((all[0] / all[N - 1] - 1.4).abs() < 0.07, "{}", all[0] / all[N - 1]);
+            assert!(all.windows(3).all(|w| (w[2] - 2.0 * w[1] + w[0]).abs() < 4e-4), "its speed jumps");
+        }
+    }
+    /// Hand-held cameras over `N` frames at 30 fps: what they roll on purpose (radians; evenly over the shot, or eased over `secs` in its middle), and all
+    /// they do. World -> screen.
+    fn walk(roll: f64, trembling: f64, seed: u64, secs: f64) -> (impl Fn(f64) -> f64 + Clone, impl Fn(f64) -> Mat3 + Clone) {
+        let slow = move |t: f64| {
+            let k = ((t / 30.0 - 4.0) / secs + 0.5).clamp(0.0, 1.0);
+            roll * if secs >= 8.0 { t / (N - 1) as f64 } else { k * k * (3.0 - 2.0 * k) }
+        };
+        // a hand sways below a hertz and trembles up to seven; every step (1.95 a second) jolts it
+        let s = seed * 20;
+        let (sx, sy, sr) = (shake(s + 11, 0.012, 0.04), shake(s + 12, 0.012, 0.04), shake(s + 13, 0.012, 0.04));
+        let (x, y, r, z) = (shake(s + 1, 0.05, 0.25), shake(s + 2, 0.05, 0.25), shake(s + 3, 0.05, 0.2), shake(s + 4, 0.03, 0.1));
+        let all = move |t: f64| {
+            let step = (t / 30.0 * 1.95).fract();
+            let jolt = (-step * 9.0).exp() * (step * 26.0).sin();
+            Pose {
+                pos: [trembling * (0.010 * sx(t) + 0.006 * x(t)), trembling * (0.008 * sy(t) + 0.006 * y(t) + 0.010 * jolt)],
+                scale: (1.0 + 0.1 * t / N as f64) * (1.0 + 0.002 * trembling * z(t)),
+                rotation: slow(t) + trembling * (0.006 * sr(t) + 0.003 * r(t)),
+                ..Default::default()
+            }
+            .matrix([0.0; 2])
+        };
+        (slow, all)
+    }
+    struct Level {
+        /// Roll of the steadied picture less the slow roll, degrees: least and most.
+        off: [f64; 2],
+        /// Share of the slow roll that is left.
+        kept: f64,
+        enlarged: f64,
+        /// Jitter left, 95th percentile over the frames, as a share.
+        left: f64,
+    }
+    fn level(roll: f64, trembling: f64, seed: u64, secs: f64, set: Settings) -> Level {
+        let (slow, f) = walk(roll, trembling, seed, secs);
+        let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&f, Model::Similarity), set).unwrap();
+        no_border(&s);
+        let angle = |m: &Mat3| m.0[3].atan2(m.0[0]);
+        let shown: Vec<f64> = (0..N).map(|i| -angle(&compose(&inverse(&f(i as f64)), &s.centered(i, 1.0, 1.0)))).collect();
+        let off: Vec<f64> = (0..N).map(|i| (shown[i] - slow(i as f64)).to_degrees()).collect();
+        // frame by frame, what is faster than half a second
+        let fast = |v: &[[P2; 5]]| -> f64 {
+            let (r, mut all) = (12i64, vec![]);
+            for i in r..N as i64 - r {
+                let mut e = 0.0;
+                for p in 0..5 {
+                    for c in 0..2 {
+                        let w: Vec<(f64, f64)> =
+                            (-r..=r).map(|k| ((-0.5 * (k as f64 / 5.0).powi(2)).exp(), v[(i + k) as usize][p][c])).collect();
+                        let mean = w.iter().map(|w| w.0 * w.1).sum::<f64>() / w.iter().map(|w| w.0).sum::<f64>();
+                        e += (v[i as usize][p][c] - mean).powi(2) / 10.0;
+                    }
+                }
+                all.push(e.sqrt())
+            }
+            all.sort_by(f64::total_cmp);
+            all[(all.len() - 1) * 95 / 100]
+        };
+        Level {
+            off: [off.iter().cloned().fold(f64::MAX, f64::min), off.iter().cloned().fold(f64::MIN, f64::max)],
+            kept: if roll == 0.0 { 1.0 } else { (shown[N - 1] - shown[0]) / roll },
+            enlarged: (0..N as i64).map(|i| s.enlargement(i)).fold(0.0, f64::max),
+            left: fast(&seen(&s, &f)) / fast(&plain(&f)),
+        }
+    }
+    #[test]
+    fn the_horizon_stays_level_and_a_roll_that_was_meant_stays() {
+        let ten = 10f64.to_radians();
+        for (name, roll, trembling, secs) in [
+            ("a walk", 0.0, 1.0, 8.0),
+            ("a roll of 10 degrees in 8 s", ten, 0.3, 8.0),
+            ("strong shake and the roll", ten, 2.0, 8.0),
+            ("strong shake", 0.0, 2.0, 8.0),
+            ("a roll eased in 4 s", ten, 0.5, 4.0),
+            ("a roll eased in 2 s", ten, 0.5, 2.0),
+        ] {
+            let v: Vec<Level> = (0..8).map(|seed| level(roll, trembling, seed, secs, Settings::default())).collect();
+            let most = |f: fn(&Level) -> f64| v.iter().map(f).fold(f64::MIN, f64::max);
+            let (low, high, kept) = (-most(|x| -x.off[0]), most(|x| x.off[1]), -most(|x| -x.kept));
+            let (enlarged, left) = (most(|x| x.enlarged), most(|x| x.left));
+            let say = format!(
+                "{name}: roll off by {low:+.2}..{high:+.2}, {:.0} % kept, enlarged {enlarged:.3}, {:.1} % jitter left",
+                kept * 100.0,
+                left * 100.0
+            );
+            println!("{say}");
+            // while a roll is eased its middle comes a little earlier or later
+            let limit = if secs < 8.0 { 2.5 } else { 0.5 };
+            assert!(low > -limit && high < limit, "{say}");
+            assert!(kept >= 0.8 && most(|x| x.kept) < 1.15, "{say}");
+            assert!(enlarged < 1.2 * 1.025, "{say}");
+            assert!(left < if secs < 8.0 { 0.10 } else { 0.05 }, "{say}");
+        }
+    }
+    #[test]
+    fn lock_stands_still_when_the_crop_allows_it() {
+        let f = hand(0.0, 1.0);
+        let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&f, Model::Similarity), Settings { lock: true, ..Default::default() })
+            .unwrap();
+        let v = seen(&s, &f);
+        let spread = (0..5).map(|p| (0..N).map(|i| dist(v[i][p], v[0][p])).fold(0.0, f64::max)).fold(0.0, f64::max);
+        assert!(spread * 1080.0 < 0.01, "{} px", spread * 1080.0);
+        // a camera that pans away cannot be locked: it is held piecewise, without borders
+        let f = hand(0.01, 1.0);
+        let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&f, Model::Similarity), Settings { lock: true, ..Default::default() })
+            .unwrap();
+        no_border(&s);
+    }
+    #[test]
+    fn translation_keeps_angles_and_perspective_takes_out_wobble() {
+        let f = hand(0.002, 1.0);
+        let s = Stabilization::new(
+            7,
+            0,
+            FrameRate::new(30, 1),
+            path(&f, Model::Similarity),
+            Settings { model: Model::Translation, ..Default::default() },
+        )
+        .unwrap();
+        assert!(s.pull.iter().all(|m| m.0[0] == 1.0 && m.0[1] == 0.0));
+        no_border(&s);
+        let (a, b) = (shake(8, 0.05, 0.2), shake(9, 0.05, 0.2));
+        let g = move |t: f64| {
+            compose(
+                &Pose { shear: [0.006 * a(t), 0.006 * b(t)], persp: [0.012 * b(t), 0.012 * a(t)], ..Default::default() }.matrix([0.0; 2]),
+                &f(t),
+            )
+        };
+        let p = path(&g, Model::Perspective);
+        let plain_model = Stabilization::new(7, 0, FrameRate::new(30, 1), p.clone(), Settings::default()).unwrap();
+        let full =
+            Stabilization::new(7, 0, FrameRate::new(30, 1), p, Settings { model: Model::Perspective, ..Default::default() }).unwrap();
+        let (x, y) = (jitter(&seen(&plain_model, &g)), jitter(&seen(&full, &g)));
+        assert!(y < x * 0.35, "{y} {x}");
+        no_border(&full);
+        // not measured, not offered
+        let sim = path(&hand(0.0, 1.0), Model::Similarity);
+        assert!(
+            Stabilization::new(7, 0, FrameRate::new(30, 1), sim, Settings { model: Model::Perspective, ..Default::default() }).is_err()
+        );
+    }
+    #[test]
+    fn adaptive_zoom_is_never_larger_than_needed_by_the_static_one() {
+        let f = hand(0.0, 1.0);
+        // shake only in the second half
+        let g = move |t: f64| if t < 100.0 { f(0.0) } else { f(t - 100.0) };
+        let mut s = Stabilization::new(
+            7,
+            0,
+            FrameRate::new(30, 1),
+            path(&g, Model::Similarity),
+            Settings { zoom: ZoomMode::Adaptive, ..Default::default() },
+        )
+        .unwrap();
+        no_border(&s);
+        let z: Vec<f64> = (0..N as i64).map(|i| s.auto_zoom(i, 1.0)).collect();
+        assert!(z.windows(2).all(|w| (w[1] - w[0]).abs() < 0.004));
+        let top = z.iter().cloned().fold(0.0, f64::max);
+        s = s.with(Settings::default()).unwrap();
+        assert!(top <= s.auto_zoom(0, 1.0) + 1e-6);
+    }
+    #[test]
+    fn files_round_trip_and_damage_is_noticed() {
+        let mut p = path(&hand(0.004, 1.0), Model::Similarity);
+        p.motion[100].cut = true;
+        p.readout = 0.4;
+        let s = Stabilization::new(0xfedc_ba98_7654_3210, 2, FrameRate::new(30000, 1001), p, Settings::default()).unwrap();
+        let d = s.to_bytes();
+        assert!(d.len() < 400 + N * 66);
+        let t = Stabilization::from_bytes(&d).unwrap();
+        assert_eq!(
+            (t.fingerprint, t.stream, t.rate, t.path.first, t.path.shots(), t.settings),
+            (s.fingerprint, 2, s.rate, 0, vec![(0, 100), (100, N)], s.settings)
+        );
+        for i in [0, 57, 239] {
+            let (a, b) = (s.transform_at(i), t.transform_at(i));
+            assert!(a.0.iter().zip(b.0).all(|(x, y)| (x - y).abs() < 1e-6));
+            assert_eq!(s.rows(i, 1.0, 0.0, 5).len(), 5);
+        }
+        // same input, same bytes
+        assert_eq!(d, s.clone().to_bytes());
+        // what an older solver found is solved again
+        let json = u32::from_le_bytes(d[8..12].try_into().unwrap()) as usize;
+        let text = String::from_utf8(d[12..12 + json].to_vec()).unwrap().replace(&format!("\"solver\":{SOLVER}"), "\"solver\":1");
+        let mut old = d[..d.len() - 8].to_vec();
+        old.splice(12..12 + json, text.into_bytes());
+        // a shift of one frame that nobody asked for
+        let at = old.len() - 66 * 100 + 34 + 8;
+        old[at..at + 4].copy_from_slice(&0.3f32.to_le_bytes());
+        old.extend(hash64(&old, 1).to_le_bytes());
+        assert_eq!(Stabilization::from_bytes(&old).unwrap().transform_at(N as i64 - 100), t.transform_at(N as i64 - 100));
+        for k in [3, 20, 400, d.len() - 1] {
+            let mut bad = d.clone();
+            bad[k] ^= 0x40;
+            assert!(Stabilization::from_bytes(&bad).is_err(), "{k}");
+        }
+        assert!(Stabilization::from_bytes(&d[..d.len() / 2]).is_err() && Stabilization::from_bytes(b"").is_err());
+        let dir = std::env::temp_dir().join(format!("pn-vision-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.pnstab");
+        s.save(&f).unwrap();
+        assert!(Stabilization::load(&f, s.fingerprint).is_ok());
+        assert!(format!("{:#}", Stabilization::load(&f, 1).unwrap_err()).contains("other media"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn partial_strength_never_shows_a_border_and_lookups_are_cheap() {
+        let f = hand(0.004, 1.2);
+        let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&f, Model::Similarity), Settings::default()).unwrap();
+        for k in 0..=50 {
+            let strength = k as f64 / 50.0;
+            for i in (0..N as i64).step_by(7) {
+                let m = s.transform(i, strength, 0.0);
+                for c in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+                    assert!(apply(&m, c).iter().all(|v| (-1e-6..=1.0 + 1e-6).contains(v)), "strength {strength} frame {i}");
+                }
+            }
+        }
+        let t = std::time::Instant::now();
+        for i in 0..20_000 {
+            std::hint::black_box(s.transform(i % N as i64, 0.8, 0.0));
+        }
+        assert!(t.elapsed().as_secs_f64() / 20_000.0 < 2e-5, "{:?} for 20000 lookups", t.elapsed());
+    }
+    #[test]
+    fn rows_straighten_a_rolling_shutter() {
+        let f = hand(0.0, 2.0);
+        let mut p = path(&f, Model::Similarity);
+        p.readout = 0.5;
+        let s = Stabilization::new(7, 0, FrameRate::new(30, 1), p, Settings::default()).unwrap();
+        assert!(s.rolling_shutter());
+        for i in [60i64, 61, 120] {
+            let m = s.transform_at(i);
+            let rows = s.rows(i, 1.0, 0.0, 33);
+            for uv in [[0.2, 0.1], [0.7, 0.5], [0.4, 0.95]] {
+                // one fixed-point step, as the contract says
+                let v = apply(&m, uv)[1].clamp(0.0, 1.0) * 32.0;
+                let (k, t) = ((v as usize).min(31), v - (v as usize).min(31) as f64);
+                let (p, q) = (apply(&rows[k], uv), apply(&rows[k + 1], uv));
+                let got = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+                // truth: what the global-shutter frame shows here was captured when its row was read
+                let gs = apply(&m, uv);
+                let c = [(gs[0] - 0.5) * ASPECT, gs[1] - 0.5];
+                let world = apply(&inverse(&f(i as f64)), c);
+                let mut y = c[1];
+                for _ in 0..20 {
+                    y = apply(&f(i as f64 + 0.5 * y), world)[1];
+                }
+                let x = apply(&f(i as f64 + 0.5 * y), world);
+                let want = [x[0] / ASPECT + 0.5, x[1] + 0.5];
+                let bent = dist([(want[0] - gs[0]) * ASPECT, want[1] - gs[1]], [0.0; 2]) * 1080.0;
+                let off = dist([(want[0] - got[0]) * ASPECT, want[1] - got[1]], [0.0; 2]) * 1080.0;
+                assert!(off < 0.35 + bent * 0.12, "frame {i} {uv:?}: {off} px of {bent} px");
+            }
+        }
+    }
+}

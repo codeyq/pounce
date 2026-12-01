@@ -1,0 +1,201 @@
+//! Kept pictures and background work in the window: the line on the ruler, the cache list, the list of jobs.
+use pn_base::*;
+use pn_commands::{App, Ctx};
+use pn_engine::Engine;
+use pn_engine::background::Why;
+use pn_engine::cache::{Mode, Scale, Settings};
+use pn_ui::i18n::{Lang, set_thread_lang};
+use pn_ui::prelude::{Headless, Node, Ui};
+use pn_views::{Obj, Page, Shell};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+struct Rig {
+    sh: Shell,
+    h: Headless,
+    dir: std::path::PathBuf,
+}
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.sh.s.app.engine.shutdown(false);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+fn call(app: &App, tool: &str, a: Value) -> Value {
+    app.call(&Ctx::none(), tool, a).unwrap_or_else(|e| panic!("{tool}: {e:#}")).json
+}
+impl Rig {
+    fn new(name: &str, lang: Lang) -> Rig {
+        set_thread_lang(Some(lang));
+        let dir = std::env::temp_dir().join(format!("pn-views-kept-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = App::new(Engine::new());
+        app.engine.background.pretend(Some((0, false, false)));
+        app.engine.cache.pretend(|s| {
+            *s = Settings { mode: Mode::Manual, scale: Scale::Full, folder: dir.to_string_lossy().into_owned(), ..Default::default() }
+        });
+        app.engine.cache.run();
+        call(&app, "timeline", json!({"op": "create", "name": "Main", "rate": "25", "size": [640, 360]}));
+        for _ in 0..3 {
+            call(&app, "place", json!({"source": {"kind": "generator", "generator": "noise", "duration": "2"}, "mode": "append"}));
+        }
+        let sh = Shell::new(app);
+        let mut h = Headless::new(1728.0, 1117.0, 2.0);
+        h.platform().inset = 84.0;
+        let mut r = Rig { sh, h, dir };
+        r.sh.s.page = Page::Edit;
+        r.settle();
+        r
+    }
+    fn step(&mut self) {
+        let Rig { sh, h, .. } = self;
+        h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui));
+    }
+    fn settle(&mut self) {
+        for _ in 0..8 {
+            self.step();
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+    #[track_caller]
+    fn until(&mut self, what: &str, f: impl Fn(&Rig) -> bool) {
+        let t = Instant::now();
+        while !f(self) {
+            assert!(t.elapsed() < Duration::from_secs(60), "never happened: {what}");
+            self.step();
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+    fn node(&self, end: &str) -> Option<&Node> {
+        self.h.tree().nodes.iter().find(|n| n.path.ends_with(end))
+    }
+    fn click(&mut self, end: &str) {
+        let p = self.node(end).unwrap_or_else(|| panic!("no {end}")).path.clone();
+        let Rig { sh, h, .. } = self;
+        h.run(&format!("click {p}"), &mut |ui: &mut Ui| sh.ui(ui)).unwrap();
+        self.settle();
+    }
+    fn shot(&mut self, name: &str) {
+        let d = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/scratch/kept"));
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join(format!("{name}.png")), self.h.png().unwrap()).unwrap();
+    }
+}
+#[test]
+fn the_ruler_shows_what_is_kept() {
+    for (lang, name) in [(Lang::En, "en"), (Lang::Zh, "zh")] {
+        let mut r = Rig::new(name, lang);
+        assert!(r.node("ruler/kept").is_none());
+        // by hand, through the command that agents use
+        r.sh.s.app.engine.cache.pretend(|_| {});
+        let app = r.sh.s.app.clone();
+        call(&app, "timeline", json!({"op": "set_range", "in": "25f", "out": "75f"}));
+        r.settle();
+        r.h.ui.run("cache.mark");
+        r.until("rendered", |r| r.sh.s.app.engine.cache.status().is_some_and(|s| s.kept == 50));
+        r.settle();
+        let n = r.node("ruler/kept").expect("the line on the ruler");
+        assert!(n.value.contains("50"), "{}", n.value);
+        r.shot(&format!("ruler-{name}"));
+        // an edit: what it changed is wanted again, the line says so
+        let c = r.sh.s.seq().unwrap().video[0].clips[1].id;
+        call(&app, "param_set", json!({"target": format!("clip:{c}"), "values": {"rotation": 5}}));
+        r.until("rendered again", |r| r.sh.s.app.engine.cache.status().is_some_and(|s| s.kept == 50));
+        // the list: mode, sizes, commands
+        r.click("/cache");
+        r.settle();
+        r.shot(&format!("list-{name}"));
+        assert!(r.node("smart").is_some() && r.node("manual").is_some() && r.node("off").is_some());
+        r.click("/off");
+        assert_eq!(r.sh.s.app.engine.cache.settings().mode, Mode::Off);
+        r.sh.s
+            .app
+            .engine
+            .cache
+            .set(|s| {
+                s.mode = Mode::Smart;
+                Ok(())
+            })
+            .unwrap();
+        // put back what the person has chosen
+        r.sh.s
+            .app
+            .engine
+            .cache
+            .set(|s| {
+                *s = Settings::default();
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+#[test]
+fn background_work_is_listed_and_waits_visibly() {
+    let mut r = Rig::new("jobs", Lang::En);
+    let b = r.sh.s.app.engine.background.clone();
+    let t = b.start(pace::Class::Analysis, "Scene cuts", false);
+    t.progress(0.4, "C0001.MP4");
+    r.until("the task is shown", |r| r.node("/jobs").is_some_and(|n| n.value.contains("40 %")));
+    r.click("/jobs");
+    r.shot("jobs");
+    let row = format!("task:{}", t.id());
+    assert!(r.node(&row).is_some_and(|n| n.label == "Scene cuts"));
+    // pressing it pauses it
+    r.click(&row);
+    assert!(t.paused() && b.list()[0].why == Some(Why::Paused));
+    r.click(&row);
+    assert!(!t.paused());
+    r.click(&format!("{row}/close"));
+    assert!(t.cancelled());
+    t.finish(Ok(()));
+}
+/// play-render-cache: what is the subject says where pictures are kept: an effect, a node of a grade, a track; nothing: the marks, as ever.
+#[test]
+fn what_is_chosen_says_where() {
+    let mut r = Rig::new("parts", Lang::En);
+    r.sh.s.app.engine.cache.pretend(|_| {});
+    let app = r.sh.s.app.clone();
+    // with a gap between them
+    let middle = r.sh.s.seq().unwrap().video[0].clips[1].id;
+    call(&app, "edit", json!({"op": "delete", "clips": [format!("clip:{middle}")]}));
+    r.settle();
+    let q = r.sh.s.seq().unwrap().clone();
+    let (a, b) = (q.video[0].clips[0].clone(), q.video[0].clips[1].clone());
+    call(&app, "fx", json!({"op": "add", "clips": [format!("clip:{}", b.id)], "type": "gaussian_blur"}));
+    call(&app, "grade_node", json!({"op": "add", "clip": format!("clip:{}", a.id)}));
+    r.settle();
+    let now = r.sh.s.seq().unwrap().clone();
+    let fx = now.clip(b.id).unwrap().fx[0].id;
+    let node = now.clip(a.id).unwrap().grade.as_ref().unwrap().output;
+    let span = |c: &pn_model::Clip| [now.rate.to_frame(c.start), now.rate.to_frame(c.end())];
+    let marked = |r: &Rig| r.sh.s.app.engine.cache.settings().ranges_of(&r.sh.s.f.p.uuid, now.id).to_vec();
+    let track = now.video[0].id;
+    let whole: Vec<[i64; 2]> = now.video[0].clips.iter().map(|c| span(c)).fold(vec![], |mut v, s| {
+        match v.last_mut() {
+            Some(l) if l[1] == s[0] => l[1] = s[1],
+            _ => v.push(s),
+        }
+        v
+    });
+    // (both clips are chosen: what is inside of one of them says which)
+    let both = || vec![Obj::Clip(a.id), Obj::Clip(b.id)];
+    for (sel, sub, want) in [
+        (both(), Some(Obj::Fx(b.id, fx)), vec![span(&b)]),
+        (both(), Some(Obj::Node(a.id, node)), vec![span(&a)]),
+        (vec![Obj::Track(track)], None, whole),
+    ] {
+        r.sh.s.sel.set(sel.clone());
+        r.sh.s.held = true;
+        r.sh.s.sub.clear();
+        if let Some(o) = &sub {
+            r.sh.s.set_sub(o.clone());
+        }
+        r.settle();
+        r.h.ui.run("cache.mark");
+        r.settle();
+        assert_eq!(marked(&r), want, "{sel:?} {sub:?}");
+        r.h.ui.run("cache.unmark");
+        r.settle();
+        assert!(marked(&r).is_empty(), "{sel:?} {sub:?}");
+    }
+}

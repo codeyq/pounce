@@ -1,0 +1,424 @@
+//! Safe wrapper over Metal. All Metal `unsafe` in Pounce lives in this crate.
+//!
+//! * `gpu()` — process-wide context. `gpu().main` is the interactive queue (viewer, UI, playback); `gpu().background` is for export,
+//!   thumbnails and analysis. Textures and buffers come from per-queue pools and return to them on drop; automatic hazard tracking
+//!   makes reuse safe as long as a pooled texture is only used on the queue it came from (or after its commands completed). Pools are
+//!   bounded and shrink by themselves (`tidy`). A resource that could not be allocated exists but fails the commands that use it.
+//! * `Cmd` — one command buffer. It owns transient constant data and keeps resources alive until the GPU is done.
+//! * Shaders are compiled at run time from source (no offline toolchain): `register_source` + `library`, or `compile` for JIT code.
+mod cmd;
+pub mod count;
+mod display;
+mod pixbuf;
+mod pool;
+mod surface;
+mod tidy;
+
+pub use cmd::*;
+pub use display::{DisplayCodes, profile_of};
+pub use pixbuf::*;
+pub use pool::*;
+pub use surface::*;
+pub use tidy::IDLE;
+
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::NSString;
+use objc2_metal::*;
+use parking_lot::Mutex;
+use pn_base::*;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+pub use objc2_metal::MTLPixelFormat as Fmt;
+pub type Device = Retained<ProtocolObject<dyn MTLDevice>>;
+
+/// Formats used across the app.
+pub mod fmt {
+    use super::Fmt;
+    pub const RGBA16F: Fmt = Fmt::RGBA16Float;
+    pub const RGBA32F: Fmt = Fmt::RGBA32Float;
+    pub const BGR10A2: Fmt = Fmt::BGR10A2Unorm;
+    pub const RGB10A2: Fmt = Fmt::RGB10A2Unorm;
+    pub const BGRA8: Fmt = Fmt::BGRA8Unorm;
+    pub const RGBA8: Fmt = Fmt::RGBA8Unorm;
+    pub const R8: Fmt = Fmt::R8Unorm;
+    pub const RG8: Fmt = Fmt::RG8Unorm;
+    pub const R16: Fmt = Fmt::R16Unorm;
+    pub const RG16: Fmt = Fmt::RG16Unorm;
+    pub const R16F: Fmt = Fmt::R16Float;
+    pub const R32F: Fmt = Fmt::R32Float;
+    pub const RGBA16: Fmt = Fmt::RGBA16Unorm;
+}
+pub fn bytes_per_pixel(f: Fmt) -> usize {
+    match f {
+        Fmt::R8Unorm => 1,
+        Fmt::RG8Unorm | Fmt::R16Unorm | Fmt::R16Float => 2,
+        Fmt::RGBA16Float | Fmt::RGBA16Unorm | Fmt::RG32Float => 8,
+        Fmt::RGBA32Float => 16,
+        _ => 4,
+    }
+}
+
+pub struct Gpu {
+    pub device: Device,
+    pub main: Queue,
+    pub background: Queue,
+    sources: Mutex<HashMap<&'static str, Vec<&'static str>>>,
+    libs: Mutex<HashMap<u64, Lib>>,
+    render_psos: Mutex<HashMap<u64, RenderPso>>,
+    compute_psos: Mutex<HashMap<u64, ComputePso>>,
+    samplers: [Retained<ProtocolObject<dyn MTLSamplerState>>; 3],
+    pub(crate) tex_cache: pixbuf::TexCache,
+}
+/// Samplers bound by index.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Samp {
+    Linear = 0,
+    Nearest = 1,
+    LinearRepeat = 2,
+}
+
+#[derive(Clone)]
+pub struct Lib {
+    inner: Retained<ProtocolObject<dyn MTLLibrary>>,
+    hash: u64,
+}
+#[derive(Clone)]
+pub struct RenderPso(pub(crate) Retained<ProtocolObject<dyn MTLRenderPipelineState>>);
+#[derive(Clone)]
+pub struct ComputePso {
+    pub(crate) inner: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    /// Texture slots the kernel writes, one bit each.
+    pub(crate) writes: u128,
+    pub tew: usize,
+    pub max: usize,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Blend {
+    #[default]
+    None,
+    Premul,
+    Alpha,
+    Add,
+}
+pub struct PipelineDesc<'a> {
+    pub vs: &'a str,
+    pub fs: &'a str,
+    pub color: &'a [Fmt],
+    pub blend: Blend,
+    pub constants: &'a [(u32, Const)],
+}
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Const {
+    Bool(bool),
+    Int(i32),
+    Uint(u32),
+    Float(f32),
+}
+impl Const {
+    fn bits(self) -> u64 {
+        match self {
+            Const::Bool(b) => b as u64,
+            Const::Int(i) => i as u32 as u64 | 1 << 40,
+            Const::Uint(u) => u as u64 | 2 << 40,
+            Const::Float(f) => f.to_bits() as u64 | 3 << 40,
+        }
+    }
+}
+
+pub fn gpu() -> &'static Gpu {
+    static G: OnceLock<Gpu> = OnceLock::new();
+    G.get_or_init(|| Gpu::new().expect("Metal device"))
+}
+pub fn available() -> bool {
+    MTLCreateSystemDefaultDevice().is_some()
+}
+
+impl Gpu {
+    fn new() -> Result<Gpu> {
+        let device = MTLCreateSystemDefaultDevice().context("no Metal device")?;
+        let sampler = |linear: bool, repeat: bool| {
+            let d = MTLSamplerDescriptor::new();
+            let f = if linear { MTLSamplerMinMagFilter::Linear } else { MTLSamplerMinMagFilter::Nearest };
+            d.setMinFilter(f);
+            d.setMagFilter(f);
+            d.setMipFilter(if linear { MTLSamplerMipFilter::Linear } else { MTLSamplerMipFilter::NotMipmapped });
+            let a = if repeat { MTLSamplerAddressMode::Repeat } else { MTLSamplerAddressMode::ClampToEdge };
+            d.setSAddressMode(a);
+            d.setTAddressMode(a);
+            d.setRAddressMode(MTLSamplerAddressMode::ClampToEdge);
+            device.newSamplerStateWithDescriptor(&d).context("sampler")
+        };
+        // idle resources may keep a quarter of the memory meant for the GPU busy, less for jobs
+        let memory = device.recommendedMaxWorkingSetSize();
+        Ok(Gpu {
+            main: Queue::new(&device, "pounce.main", memory / 4)?,
+            background: Queue::new(&device, "pounce.background", memory / 8)?,
+            sources: Mutex::default(),
+            libs: Mutex::default(),
+            render_psos: Mutex::default(),
+            compute_psos: Mutex::default(),
+            samplers: [sampler(true, false)?, sampler(false, false)?, sampler(true, true)?],
+            tex_cache: pixbuf::TexCache::new(&device)?,
+            device,
+        })
+    }
+    pub fn name(&self) -> String {
+        self.device.name().to_string()
+    }
+    pub fn recommended_memory(&self) -> u64 {
+        self.device.recommendedMaxWorkingSetSize()
+    }
+    pub fn allocated(&self) -> u64 {
+        self.device.currentAllocatedSize() as u64
+    }
+    /// Free pooled resources unused for this long (seconds) and surfaces that are no longer mapped. Happens by itself every second; 0 under
+    /// memory pressure. Returns whether something idle is left.
+    pub fn trim(&self, idle: f32) -> bool {
+        self.tex_cache.flush();
+        self.main.pool.trim(idle);
+        self.background.pool.trim(idle);
+        self.main.pool_bytes() + self.background.pool_bytes() > 0
+    }
+    pub(crate) fn sampler(&self, s: Samp) -> &ProtocolObject<dyn MTLSamplerState> {
+        &self.samplers[s as usize]
+    }
+
+    /// Register named shader source parts; later `library(name)` compiles their concatenation (cached).
+    pub fn register_source(&self, name: &'static str, parts: &[&'static str]) {
+        self.sources.lock().entry(name).or_insert_with(|| parts.to_vec());
+    }
+    pub fn source(&self, name: &str) -> Result<String> {
+        Ok(self.sources.lock().get(name).with_context(|| format!("no shader source '{name}'"))?.join("\n"))
+    }
+    pub fn library(&self, name: &str) -> Result<Lib> {
+        let s = self.source(name)?;
+        self.compile(name, &s)
+    }
+    /// Compile MSL at run time; identical source is compiled once per process (the OS also caches across launches).
+    pub fn compile(&self, label: &str, src: &str) -> Result<Lib> {
+        let hash = hash64(src.as_bytes(), 0);
+        if let Some(l) = self.libs.lock().get(&hash) {
+            return Ok(l.clone());
+        }
+        let _p = perf::scope("gpu.compile_library");
+        making();
+        let o = MTLCompileOptions::new();
+        #[allow(deprecated)]
+        o.setFastMathEnabled(true);
+        let made =
+            sys::at_least(sys::Qos::UserInitiated, || self.device.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&o)));
+        let l = made.map_err(|e| {
+            let msg = e.localizedDescription().to_string();
+            anyhow!("shader '{label}' failed to compile:\n{}", annotate(src, &msg))
+        })?;
+        l.setLabel(Some(&NSString::from_str(label)));
+        let l = Lib { inner: l, hash };
+        self.libs.lock().insert(hash, l.clone());
+        Ok(l)
+    }
+    fn function(&self, lib: &Lib, name: &str, consts: &[(u32, Const)]) -> Result<Retained<ProtocolObject<dyn MTLFunction>>> {
+        let n = NSString::from_str(name);
+        if consts.is_empty() {
+            return lib.inner.newFunctionWithName(&n).with_context(|| format!("no shader function '{name}'"));
+        }
+        let cv = MTLFunctionConstantValues::new();
+        for &(i, c) in consts {
+            let (p, ty): ([u8; 4], MTLDataType) = match c {
+                Const::Bool(b) => ([b as u8, 0, 0, 0], MTLDataType::Bool),
+                Const::Int(v) => (v.to_ne_bytes(), MTLDataType::Int),
+                Const::Uint(v) => (v.to_ne_bytes(), MTLDataType::UInt),
+                Const::Float(v) => (v.to_ne_bytes(), MTLDataType::Float),
+            };
+            // SAFETY: p outlives the call and holds at least the size of the declared type.
+            unsafe { cv.setConstantValue_type_atIndex(std::ptr::NonNull::from(&p).cast(), ty, i as usize) };
+        }
+        sys::at_least(sys::Qos::UserInitiated, || lib.inner.newFunctionWithName_constantValues_error(&n, &cv))
+            .map_err(|e| anyhow!("shader function '{name}': {}", e.localizedDescription()))
+    }
+    pub fn render_pipeline(&self, lib: &Lib, d: &PipelineDesc) -> Result<RenderPso> {
+        let mut h = hash64(d.vs.as_bytes(), lib.hash);
+        h = hash64(d.fs.as_bytes(), h ^ 1);
+        for f in d.color {
+            h = hash64(&(f.0 as u64).to_le_bytes(), h)
+        }
+        h = hash64(&[d.blend as u8], h);
+        for (i, c) in d.constants {
+            h = hash64(&((*i as u64) << 48 ^ c.bits()).to_le_bytes(), h)
+        }
+        if let Some(p) = self.render_psos.lock().get(&h) {
+            return Ok(p.clone());
+        }
+        let _p = perf::scope("gpu.pipeline");
+        making();
+        let desc = MTLRenderPipelineDescriptor::new();
+        desc.setLabel(Some(&NSString::from_str(d.fs)));
+        desc.setVertexFunction(Some(&*self.function(lib, d.vs, &[])?));
+        desc.setFragmentFunction(Some(&*self.function(lib, d.fs, d.constants)?));
+        for (i, f) in d.color.iter().enumerate() {
+            // SAFETY: at most 8 color attachments are ever declared.
+            let a = unsafe { desc.colorAttachments().objectAtIndexedSubscript(i) };
+            a.setPixelFormat(*f);
+            if d.blend != Blend::None {
+                a.setBlendingEnabled(true);
+                let (src, dst) = match d.blend {
+                    Blend::Premul => (MTLBlendFactor::One, MTLBlendFactor::OneMinusSourceAlpha),
+                    Blend::Alpha => (MTLBlendFactor::SourceAlpha, MTLBlendFactor::OneMinusSourceAlpha),
+                    _ => (MTLBlendFactor::One, MTLBlendFactor::One),
+                };
+                a.setSourceRGBBlendFactor(src);
+                a.setDestinationRGBBlendFactor(dst);
+                a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+                a.setDestinationAlphaBlendFactor(if d.blend == Blend::Add {
+                    MTLBlendFactor::One
+                } else {
+                    MTLBlendFactor::OneMinusSourceAlpha
+                });
+            }
+        }
+        let p = sys::at_least(sys::Qos::UserInitiated, || self.device.newRenderPipelineStateWithDescriptor_error(&desc))
+            .map_err(|e| anyhow!("pipeline {}/{}: {}", d.vs, d.fs, e.localizedDescription()))?;
+        let p = RenderPso(p);
+        self.render_psos.lock().insert(h, p.clone());
+        Ok(p)
+    }
+    pub fn compute_pipeline(&self, lib: &Lib, name: &str, consts: &[(u32, Const)]) -> Result<ComputePso> {
+        let mut h = hash64(name.as_bytes(), lib.hash ^ 7);
+        for (i, c) in consts {
+            h = hash64(&((*i as u64) << 48 ^ c.bits()).to_le_bytes(), h)
+        }
+        if let Some(p) = self.compute_psos.lock().get(&h) {
+            return Ok(p.clone());
+        }
+        let _p = perf::scope("gpu.pipeline");
+        making();
+        let f = self.function(lib, name, consts)?;
+        let mut info = None;
+        // SAFETY: a kernel of this library; the reflection is only read below.
+        let p = sys::at_least(sys::Qos::UserInitiated, || unsafe {
+            self.device.newComputePipelineStateWithFunction_options_reflection_error(&f, MTLPipelineOption::BindingInfo, Some(&mut info))
+        })
+        .map_err(|e| anyhow!("compute {name}: {}", e.localizedDescription()))?;
+        let writes = info.with_context(|| format!("compute {name}: no reflection"))?.bindings().iter().map(|b| written_slots(&b)).fold(0, |a, b| a | b);
+        let p = ComputePso { writes, tew: p.threadExecutionWidth(), max: p.maxTotalThreadsPerThreadgroup(), inner: p };
+        self.compute_psos.lock().insert(h, p.clone());
+        Ok(p)
+    }
+}
+thread_local! {
+    static MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+fn making() {
+    MADE.with(|m| m.set(m.get() + 1))
+}
+/// How many libraries and pipelines the calling thread made so far, that is: waited for (tests: the first use of something makes none).
+#[doc(hidden)]
+pub fn made_here() -> u64 {
+    MADE.with(|m| m.get())
+}
+/// The texture slots of a binding that the shader writes.
+fn written_slots(b: &ProtocolObject<dyn MTLBinding>) -> u128 {
+    if b.r#type() != MTLBindingType::Texture || b.access() == MTLBindingAccess::ReadOnly || !b.isUsed() {
+        return 0;
+    }
+    // SAFETY: bindings of this type are texture bindings; the length of an array of textures is a property of those.
+    let n: usize = unsafe { objc2::msg_send![b, arrayLength] };
+    (b.index()..b.index() + n.max(1)).filter(|i| *i < 128).fold(0, |m, i| m | 1 << i)
+}
+/// Attach the offending source lines to a Metal compiler message ("program_source:12:5: error: ...").
+fn annotate(src: &str, msg: &str) -> String {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut o = String::new();
+    for l in msg.lines() {
+        o.push_str(l);
+        o.push('\n');
+        if let Some(rest) = l.strip_prefix("program_source:") {
+            if let Some(n) = rest.split(':').next().and_then(|n| n.parse::<usize>().ok()) {
+                if let Some(s) = lines.get(n.wrapping_sub(1)) {
+                    o.push_str("    > ");
+                    o.push_str(s);
+                    o.push('\n')
+                }
+            }
+        }
+    }
+    o
+}
+
+/// One Metal command queue plus its resource pools.
+/// Holds a queue back until it is dropped.
+#[doc(hidden)]
+pub struct Hold(Retained<ProtocolObject<dyn MTLSharedEvent>>);
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.setSignaledValue(1)
+    }
+}
+pub struct Queue {
+    pub(crate) q: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pub(crate) pool: Arc<Pool>,
+}
+impl Queue {
+    fn new(d: &Device, label: &str, cap: u64) -> Result<Queue> {
+        let q = d.newCommandQueue().context("command queue")?;
+        q.setLabel(Some(&NSString::from_str(label)));
+        Ok(Queue { q, pool: Arc::new(Pool::new(d.clone(), cap)?) })
+    }
+    pub fn cmd(&self, label: &str) -> Cmd {
+        Cmd::new(self, label)
+    }
+    /// A GPU that is slow (tests): what is committed from now on does not begin until the hold is dropped.
+    #[doc(hidden)]
+    pub fn hold(&self) -> Result<Hold> {
+        let e = self.q.device().newSharedEvent().context("shared event")?;
+        let cb = self.q.commandBuffer().context("command buffer")?;
+        cb.encodeWaitForEvent_value(ProtocolObject::from_ref(&*e), 1);
+        cb.commit();
+        Ok(Hold(e))
+    }
+    /// Pooled private GPU texture.
+    pub fn texture(&self, w: u32, h: u32, f: Fmt) -> Tex {
+        Pool::texture(&self.pool, &TexDesc { w, h, fmt: f, ..Default::default() })
+    }
+    pub fn texture_desc(&self, d: &TexDesc) -> Tex {
+        Pool::texture(&self.pool, d)
+    }
+    /// CPU-visible buffer (shared storage).
+    pub fn buffer(&self, len: usize) -> Buf {
+        Pool::buffer(&self.pool, len)
+    }
+    pub fn buffer_with<T: bytemuck::Pod>(&self, data: &[T]) -> Buf {
+        let b = self.buffer(std::mem::size_of_val(data).max(4));
+        b.write(0, data);
+        b
+    }
+    /// Immutable texture from CPU pixels.
+    pub fn texture_from(&self, w: u32, h: u32, f: Fmt, data: &[u8]) -> Tex {
+        let t = Pool::texture(&self.pool, &TexDesc { w, h, fmt: f, shared: true, ..Default::default() });
+        t.upload(0, 0, w, h, data);
+        t
+    }
+    /// 3D texture of RGBA32F texels (x fastest), read-only for the GPU.
+    pub fn texture3d(&self, size: [u32; 3], rgba: &[[f32; 4]]) -> Tex {
+        Pool::texture3d(&self.pool, size, rgba)
+    }
+    /// Memory held by idle pooled resources.
+    pub fn pool_bytes(&self) -> u64 {
+        self.pool.bytes()
+    }
+    /// Most memory idle resources may hold; the longest unused ones go first.
+    pub fn set_pool_cap(&self, bytes: u64) {
+        self.pool.set_cap(bytes)
+    }
+    /// For tests: behave as if the system had no memory left.
+    #[doc(hidden)]
+    pub fn refuse_allocations(&self, on: bool) {
+        self.pool.set_refuse(on)
+    }
+}
+/// Runs f inside an Objective-C autorelease pool: wrap every iteration of long-running worker loops that touch Metal/CoreVideo.
+pub fn autorelease<R>(f: impl FnOnce() -> R) -> R {
+    objc2::rc::autoreleasepool(|_| f())
+}

@@ -1,0 +1,16 @@
+[package]
+name = "pn-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+pn-base.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+[[test]]
+name = "process"
+harness = false

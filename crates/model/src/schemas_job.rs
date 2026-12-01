@@ -1,0 +1,148 @@
+//! Settings of a render job (GT-1 Job). Ids and choice order are part of the file format and of MCP: append only. The exporter reads them by
+//! id (`pn_engine::export::ExportSettings::from_params`), presets are sets of these values.
+use crate::params::ParamDef;
+use crate::schemas::{ch, f, int, on, txt, v2};
+
+pub const KINDS: &[&str] = &["movie", "image_sequence", "audio_only", "still", "animation"];
+pub const CONTAINERS: &[&str] = &["mp4", "mov"];
+pub const CODECS: &[&str] = &["h264", "hevc", "hevc10", "hevc42210", "prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "prores4444_xq"];
+pub const IMAGE_FORMATS: &[&str] = &["png8", "png16", "jpeg", "heic", "tiff8", "tiff16", "exr", "dpx10"];
+pub const RATES: &[&str] = &["timeline", "12", "15", "18", "23.976", "24", "25", "29.97", "30", "47.952", "48", "50", "59.94", "60", "100", "119.88", "120", "12.5", "5", "8", "10"];
+pub const AUDIO_CODECS: &[&str] = &["none", "aac", "alac", "pcm16", "pcm24", "pcm32f"];
+pub const SAMPLE_RATES: &[&str] = &["44100", "48000", "88200", "96000", "22050", "32000", "176400", "192000"];
+/// How a picture of another shape fills the frame that is written.
+pub const FITS: &[&str] = &["fit", "fill", "stretch", "inside"];
+/// What a render does about media that cannot be decoded.
+pub const DAMAGED: &[&str] = &["fail", "conceal"];
+pub const RANGES: &[&str] = &["in_out", "all"];
+/// What becomes of transparent places.
+pub const ALPHAS: &[&str] = &["none", "straight", "premultiplied"];
+/// Pictures that move in one file.
+pub const ANIMATIONS: &[&str] = &["gif", "apng", "webp", "heics"];
+pub const DITHERS: &[&str] = &["diffusion", "ordered", "none"];
+/// One file, or one for every clip.
+pub const MODES: &[&str] = &["single", "individual"];
+/// The mix, every audio track as a stream of its own, or both; the same with buses, and with what tracks are for (`mixing::role`).
+pub const STREAMS: &[&str] = &["main", "tracks", "main_and_tracks", "buses", "main_and_buses", "roles", "main_and_roles"];
+/// The last two with a loss that is not seen.
+pub const EXR: &[&str] = &["zip", "zips", "piz", "rle", "none", "dwaa", "dwab"];
+/// How many encoders share a movie; auto: as many as the Mac has.
+pub const PARALLEL: &[&str] = &["off", "auto", "2", "4"];
+pub const RATE_CONTROLS: &[&str] = &["variable", "constant"];
+/// Of H.264; H.265 has the one of its depth.
+pub const PROFILES: &[&str] = &["auto", "baseline", "main", "high"];
+pub const LEVELS: &[&str] = &["auto", "3.1", "4.0", "4.1", "4.2", "5.0", "5.1", "5.2"];
+/// What the display could show that the picture was graded on (HDR10).
+pub const MASTERS: &[&str] = &["p3_d65", "bt2020", "bt709"];
+/// What is done when the name of a file is taken.
+pub const COLLISIONS: &[&str] = &["ask", "number", "replace", "skip"];
+pub const PLACES: &[&str] = &["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"];
+
+/// Files with the subtitles beside the movie, one per language.
+pub const EMBEDS: &[&str] = &["timed_text", "webvtt"];
+pub const SIDECARS: &[&str] = &["none", "srt", "vtt", "ttml", "ass"];
+
+/// Files with sound alone.
+pub const SOUND_FILES: &[&str] = &["wav", "aiff", "m4a", "flac", "mp3"];
+
+pub(crate) static JOB: [ParamDef; 86] = [
+    txt("file_name", "File name", "文件名", "file"),
+    txt("location", "Location", "存储位置", "file"),
+    ch("range", "Render range", "渲染范围", RANGES, 0, "file"),
+    ch("kind", "Format", "格式", KINDS, 0, "video"),
+    ch("container", "Container", "封装", CONTAINERS, 0, "video"),
+    ch("codec", "Codec", "编码", CODECS, 2, "video"),
+    ch("image_format", "Image format", "图像格式", IMAGE_FORMATS, 1, "video"),
+    v2("size", "Frame size", "画面尺寸", [0., 0.], [0., 16384.], [0., 8192.], "px", "video"),
+    ch("fit", "Scaling", "缩放方式", FITS, 0, "video"),
+    ch("rate", "Frame rate", "帧率", RATES, 0, "video"),
+    f("bitrate_mbps", "Bit rate", "码率", 0., [0., 4000.], [0., 200.], "Mb/s", "video"),
+    f("quality", "Quality", "质量", 75., [0., 100.], [0., 100.], "%", "video"),
+    txt("color_space", "Output", "输出", "color"),
+    on("full_range", "Full range", "全范围", false, "color"),
+    on("excursions", "Keep sub-black and super-white", "保留超黑超白", false, "color"),
+    f("peak_nits", "Peak luminance", "峰值亮度", 0., [0., 10000.], [0., 4000.], "nits", "color"),
+    int("tag_primaries", "Primaries tag", "原色标记", 0., [0., 22.], "color"),
+    int("tag_transfer", "Transfer tag", "传递函数标记", 0., [0., 18.], "color"),
+    int("tag_matrix", "Matrix tag", "矩阵标记", 0., [0., 14.], "color"),
+    on("bypass_grades", "Without grades", "不含调色", false, "color"),
+    ch("audio", "Audio codec", "音频编码", AUDIO_CODECS, 1, "audio"),
+    int("audio_bitrate_kbps", "Audio bit rate", "音频码率", 320., [32., 640.], "audio"),
+    ch("audio_channels", "Channels", "声道", &["mono", "stereo", "5.1", "7.1"], 1, "audio"),
+    ch("sample_rate", "Sample rate", "采样率", SAMPLE_RATES, 1, "audio"),
+    on("loudness_on", "Loudness", "响度", false, "audio"),
+    f("loudness_lufs", "Target Loudness", "目标响度", -14., [-60., 0.], [-30., -10.], "LUFS", "audio"),
+    f("true_peak", "Ceiling", "上限", -1., [-24., 0.], [-12., 0.], "dBTP", "audio"),
+    on("burn_subtitles", "Burn in subtitles", "烧录字幕", true, "burn"),
+    on("burn_timecode", "Burn in timecode", "烧录时间码", false, "burn"),
+    on("all_intra", "All intra", "全帧内编码", false, "advanced"),
+    // 0 = as the codec likes it
+    f("gop_secs", "Keyframe interval", "关键帧间隔", 1., [0., 60.], [0., 5.], "s", "advanced"),
+    on("b_frames", "B-frames", "B 帧", true, "advanced"),
+    on("timecode_track", "Timecode track", "时间码轨道", true, "advanced"),
+    on("faststart", "Index at the start", "索引前置", true, "advanced"),
+    on("use_proxies", "Use proxies", "使用代理", false, "advanced"),
+    txt("title", "Title", "标题", "advanced"),
+    // one "key=value" per line
+    txt("metadata", "Metadata", "元数据", "advanced"),
+    ch("damaged", "Damaged pictures", "损坏画面", DAMAGED, 0, "advanced"),
+    on("embed_subtitles", "Subtitle tracks in the file", "内嵌字幕轨道", false, "burn"),
+    ch("sidecar", "Subtitle files", "字幕文件", SIDECARS, 0, "burn"),
+    ch("alpha", "Alpha", "Alpha 通道", ALPHAS, 0, "video"),
+    ch("animation", "Animation", "动图格式", ANIMATIONS, 0, "video"),
+    int("loops", "Loops (0 = for ever)", "循环次数（0 = 无限）", 0., [0., 65535.], "video"),
+    int("colors", "Colours", "颜色数", 256., [2., 256.], "video"),
+    ch("dither", "Dithering", "抖动", DITHERS, 0, "video"),
+    ch("mode", "Files", "文件", MODES, 0, "file"),
+    int("handles", "Handles", "余量帧数", 0., [0., 1000.], "file"),
+    on("source_size", "Size and rate of the source", "源尺寸与帧率", false, "file"),
+    ch("audio_tracks", "Audio streams", "音频流", STREAMS, 0, "audio"),
+    // texts with words in braces (`pn_engine::burnin::TOKENS`)
+    txt("burn_top_left", "Text top left", "左上文字", "burn"),
+    txt("burn_top", "Text top", "顶部文字", "burn"),
+    txt("burn_top_right", "Text top right", "右上文字", "burn"),
+    txt("burn_bottom_left", "Text bottom left", "左下文字", "burn"),
+    txt("burn_bottom", "Text bottom", "底部文字", "burn"),
+    txt("burn_bottom_right", "Text bottom right", "右下文字", "burn"),
+    f("burn_size", "Text size", "文字大小", 34., [8., 400.], [12., 80.], "pt@1080", "burn"),
+    // a text, or the path of a picture
+    txt("watermark", "Watermark", "水印", "burn"),
+    ch("watermark_position", "Watermark position", "水印位置", PLACES, 8, "burn"),
+    f("watermark_size", "Watermark size", "水印大小", 12., [1., 100.], [2., 50.], "%", "burn"),
+    f("watermark_opacity", "Watermark opacity", "水印不透明度", 60., [0., 100.], [0., 100.], "%", "burn"),
+    on("chapters", "Chapters", "章节", false, "advanced"),
+    txt("cover", "Cover picture", "封面图片", "advanced"),
+    // HDR10; 0 = measured, or that of the display the output is made for
+    f("max_cll", "MaxCLL", "最高内容亮度 MaxCLL", 0., [0., 10000.], [0., 4000.], "nits", "color"),
+    f("max_fall", "MaxFALL", "最高帧均亮度 MaxFALL", 0., [0., 10000.], [0., 1000.], "nits", "color"),
+    f("master_max", "Mastering peak", "母版显示峰值", 0., [0., 10000.], [0., 4000.], "nits", "color"),
+    f("master_min", "Mastering black", "母版显示黑位", 0., [0., 5.], [0., 0.1], "nits", "color"),
+    ch("master_display", "Mastering display", "母版显示原色", MASTERS, 0, "color"),
+    ch("collision", "When the name is taken", "重名时", COLLISIONS, 0, "file"),
+    on("use_kept", "Use render cache", "使用渲染缓存", false, "advanced"),
+    on("without_watermark", "Without the timeline's watermark", "不含时间线水印", false, "burn"),
+    ch("audio_file", "Sound file", "声音文件", SOUND_FILES, 0, "audio"),
+    // "" = the main output, "track:12", "bus:5"
+    txt("audio_of", "Sound of", "声音来自", "audio"),
+    // "" = all that show, "track:12"
+    txt("burn_track", "Subtitles to burn in", "烧录哪条字幕", "burn"),
+    ch("embed_as", "Subtitle tracks as", "字幕轨道格式", EMBEDS, 0, "burn"),
+    // clips and groups that have a version of this name are rendered with it
+    txt("grade_version", "Grade version", "调色版本", "color"),
+    // "zh, Narration=en": of the main output, and of streams by their names
+    txt("audio_languages", "Languages of audio streams", "音频流语言", "audio"),
+    // what the project and its clips say (`burns`), where the job has nothing of its own
+    on("burn_project", "Burn-ins of the project", "烧录项目叠加信息", false, "burn"),
+    // variable: an average where a bit rate is said, else the same quality everywhere
+    ch("rate_control", "Rate control", "码率控制", RATE_CONTROLS, 0, "advanced"),
+    ch("profile", "Profile", "编码档次", PROFILES, 0, "advanced"),
+    ch("level", "Level", "编码级别", LEVELS, 0, "advanced"),
+    // width of a pixel over its height; 0 = that of the timeline
+    f("pixel_aspect", "Pixel aspect", "像素宽高比", 0., [0., 4.], [0., 2.], "×", "video"),
+    on("best_quality", "Highest quality", "最高质量", false, "advanced"),
+    ch("exr_compression", "OpenEXR compression", "OpenEXR 压缩", EXR, 0, "video"),
+    on("exr_float", "OpenEXR of 32 bits", "OpenEXR 32 位浮点", false, "video"),
+    ch("parallel", "Encoders at once", "并行编码器", PARALLEL, 0, "advanced"),
+    // an average bit rate is shared out among the pictures by what a first pass finds
+    on("two_passes", "Two passes", "两遍编码", false, "advanced"),
+];

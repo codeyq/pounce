@@ -1,0 +1,332 @@
+//! What a grade as a file leaves out (E-3), by name and count: as exports of timelines say it.
+use super::*;
+use pn_color as pc;
+use pn_interchange::{Outcome, Warning, cdl};
+use pn_model::schemas::fx_flags::{ANIMATES, GENERATIVE, PIXELWISE, TEMPORAL};
+
+/// One line for each kind, in order of the first.
+#[derive(Default)]
+pub(super) struct Leaves(Vec<Warning>);
+impl Leaves {
+    fn add(&mut self, outcome: Outcome, what: impl Into<String>, n: usize, at: &str) {
+        let what = what.into();
+        if n == 0 {
+            return;
+        }
+        match self.0.iter_mut().find(|w| w.outcome == outcome && w.what == what) {
+            Some(w) => w.count += n,
+            None => self.0.push(Warning { outcome, what, count: n, first: at.into() }),
+        }
+    }
+    fn dropped(&mut self, what: impl Into<String>, n: usize, at: &str) {
+        self.add(Outcome::Dropped, what, n, at)
+    }
+    /// Into an answer; nothing when all of it was written.
+    pub fn tell(self, o: &mut Value) {
+        if !self.0.is_empty() {
+            o["warnings"] = json!(self.0.iter().map(|w| w.to_string()).collect::<Vec<_>>())
+        }
+    }
+}
+const KEYS: &str = "keyframes of a grade: the values at the start of the clip are written";
+fn control(id: &str) -> String {
+    format!("grading control '{}'", schemas::node().def(id).map_or(id, |d| d.en))
+}
+fn place(c: &Clip) -> String {
+    format!("{} '{}'", cid(c.id), c.name)
+}
+/// Values of a node that do something, with their names.
+fn set(n: &Node) -> impl Iterator<Item = &str> {
+    n.params.iter().filter(|v| !n.params.is_off(&v.id) && (v.keys.is_some() || !n.params.is_default(&v.id))).map(|v| &*v.id)
+}
+/// One of the graphs that a clip is graded by.
+pub(super) struct Part<'a> {
+    grade: &'a Grade,
+    /// What its nodes are addressed under: the clip, or the group.
+    owner: String,
+    /// " of the group 'Look' (after)"; nothing for the clip's own.
+    of: String,
+}
+/// What a clip is graded by, in the order of the picture: its group's grade before, its own nodes, its group's grade after.
+pub(super) fn parts<'a>(p: &'a Project, c: &'a Clip) -> Vec<Part<'a>> {
+    let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+    let side = |side: &str, g: &'a GradeGroup, x: &'a Option<Arc<Grade>>| x.as_deref().map(|x| Part { grade: x, owner: format!("group:{}", g.id), of: format!(" of the group '{}' ({side})", g.name) });
+    let own = c.own_grade().map(|g| Part { grade: g, owner: c.id.to_string(), of: String::new() });
+    let before = group.and_then(|g| side("before", g, &g.pre));
+    before.into_iter().chain(own).chain(group.and_then(|g| side("after", g, &g.post))).collect()
+}
+impl Part<'_> {
+    /// The nodes on the way to the output, in the order of the picture.
+    fn reached(&self) -> Vec<&Node> {
+        let mut on: std::collections::HashSet<Id> = Default::default();
+        let mut todo = vec![self.grade.output];
+        while let Some(n) = todo.pop().and_then(|i| self.grade.node(i)) {
+            if on.insert(n.id) {
+                todo.extend(n.inputs.iter().chain([&n.key_in]).copied().filter(|i| *i != 0))
+            }
+            todo.retain(|i| !on.contains(i));
+        }
+        let order = pn_model::edit::topo_order(self.grade).unwrap_or_default();
+        order.iter().filter(|i| on.contains(i)).filter_map(|i| self.grade.node(*i)).collect()
+    }
+    /// Those that change it: on, and not neutral.
+    fn used(&self) -> Vec<&Node> {
+        self.reached().into_iter().filter(|n| n.enabled && does(n)).collect()
+    }
+}
+fn does(n: &Node) -> bool {
+    n.kind == NodeType::Fx || set(n).next().is_some() || n.curves != Curves::default() || !n.lut.is_empty()
+}
+/// What the group of a clip does to its picture, in words; None: nothing.
+pub(super) fn of_group(p: &Project, c: &Clip) -> Option<String> {
+    let g = p.groups.iter().find(|g| c.group != 0 && g.id == c.group)?;
+    let sides: Vec<String> = [("before", &g.pre), ("after", &g.post)]
+        .into_iter()
+        .filter_map(|(side, x)| {
+            let x = Part { grade: x.as_deref()?, owner: String::new(), of: String::new() };
+            let mut names: Vec<String> = vec![];
+            for n in x.used() {
+                let mut add = |s: String| if !names.contains(&s) { names.push(s) };
+                set(n).for_each(|id| add(schemas::node().def(id).map_or(id, |d| d.en).to_string()));
+                (n.curves != Curves::default()).then(|| add("curves".into()));
+                (!n.windows.is_empty()).then(|| add("windows".into()));
+                (!n.lut.is_empty()).then(|| add(format!("LUT {}", n.lut)));
+                (n.kind == NodeType::Fx).then(|| add(format!("effect {}", n.fx)));
+            }
+            let more = names.len().saturating_sub(8);
+            names.truncate(8);
+            if more > 0 {
+                names.push(format!("{more} more"))
+            }
+            (!names.is_empty()).then(|| format!("{side}: {}", names.join(", ")))
+        })
+        .collect();
+    (!sides.is_empty()).then(|| format!("the group '{}' (group:{}) grades it too ({})", g.name, g.id, sides.join("; ")))
+}
+/// A grade was taken from clips: what is taken is their own nodes; of which a group does the rest is said.
+pub(super) fn group_is_not_taken(p: &Project, c: &Clip, what: &str) {
+    if let Some(g) = of_group(p, c).filter(|_| pn_model::actor() != "person") {
+        crate::value::warn(format!("{what} clip:{}'s own nodes; {g}, which is not in it", c.id))
+    }
+}
+/// The same of attributes from the clipboard.
+pub(super) fn pasted(p: &Project, clipboard: &Value) {
+    let of = clipboard["clips"].as_array().into_iter().flatten().find(|i| i["track"] != "audio").map(|i| &i["clip"]);
+    if let Some(c) = of.filter(|_| clipboard["project"] == *p.uuid) {
+        let c = Clip { id: c["id"].as_u64().unwrap_or(0), group: c["group"].as_u64().unwrap_or(0), ..Default::default() };
+        group_is_not_taken(p, &c, "what is pasted are")
+    }
+}
+/// Clips got another grade of their own: their group goes on.
+pub(super) fn group_goes_on(p: &Project, clips: &[Id]) {
+    if pn_model::actor() == "person" {
+        return;
+    }
+    let mut seen: Vec<Id> = vec![];
+    for c in clips.iter().filter_map(|id| p.sequences.values().find_map(|s| s.clip(*id))) {
+        if let Some(g) = of_group(p, c).filter(|_| !seen.contains(&c.group)) {
+            seen.push(c.group);
+            let n = clips.iter().filter_map(|id| p.sequences.values().find_map(|s| s.clip(*id))).filter(|k| k.group == c.group).count();
+            crate::value::warn(format!("clip:{}{}: {g}, and goes on with it", c.id, if n > 1 { format!(" and {} more", n - 1) } else { String::new() }))
+        }
+    }
+}
+/// The correction of a clip, and the node that it is of: the first corrector of its own that does something, else the first of its group's before, else after.
+pub(super) fn cdl(p: &Project, c: &Clip) -> (Option<String>, pc::cdl::Cdl) {
+    let all = parts(p, c);
+    let mut order: Vec<&Part> = all.iter().filter(|x| x.of.is_empty()).collect();
+    order.extend(all.iter().filter(|x| !x.of.is_empty()));
+    let hit = order.iter().find_map(|x| Some((x, x.used().into_iter().find(|n| n.kind == NodeType::Corrector)?)));
+    match hit {
+        Some((x, n)) => (Some(format!("node:{}/{}", x.owner, n.id)), super::color::node_cdl(n)),
+        None => (None, Default::default()),
+    }
+}
+/// Clips inside of a compound or multicam clip that have a grade.
+fn graded_inside(p: &Project, c: &Clip, seen: &mut Vec<Id>) -> usize {
+    if !c.is_nested() || seen.contains(&c.sequence) {
+        return 0;
+    }
+    seen.push(c.sequence);
+    let Some(s) = p.seq(c.sequence) else { return 0 };
+    let own = parts_do(s.grade.as_deref());
+    own as usize + s.video.iter().flat_map(|t| &t.clips).map(|k| parts(p, k).iter().any(|x| !x.used().is_empty()) as usize + graded_inside(p, k, seen)).sum::<usize>()
+}
+/// LUT files that something is made with, and what is wrong with them.
+fn faults(all: Vec<String>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for l in all {
+        if let Some(why) = pn_engine::needs::lut_fault(&l).filter(|_| !out.iter().any(|o| o.0 == l)) {
+            out.push((l, why))
+        }
+    }
+    out
+}
+fn luts_in(x: &Part) -> Vec<String> {
+    x.used().into_iter().flat_map(|n| [n.lut.clone(), if n.kind == NodeType::Fx && n.fx == "lut" { n.params.text("path").to_string() } else { String::new() }]).collect()
+}
+fn luts_of(p: &Project, c: &Clip) -> Vec<(String, String)> {
+    let m = p.read_by(c).filter(|_| c.kind == ClipKind::Media);
+    let pipe = p.resolve_pipeline(c.own_grade().map(|g| &**g), m.as_deref());
+    let mut all: Vec<String> = vec![pipe.lut.to_string(), pipe.look.to_string()];
+    all.extend(parts(p, c).iter().flat_map(luts_in));
+    all.extend(c.fx.iter().filter(|f| f.enabled && f.kind == "lut").map(|f| f.params.text("path").to_string()));
+    // the nodes of compositions, as `pn_engine::needs` looks at them
+    for n in pn_engine::carry::needs::comps_of(p, c).into_iter().filter_map(|g| p.comp(g)).flat_map(|g| g.all_nodes()).filter(|n| n.enabled) {
+        all.push(n.lut.to_string());
+        if n.kind == "fx.lut" {
+            all.push(n.params.text("path").to_string())
+        }
+    }
+    faults(all)
+}
+/// The clips, and those inside of what they show.
+fn inside<'a>(p: &'a Project, clips: impl IntoIterator<Item = &'a ClipRef>) -> Vec<&'a ClipRef> {
+    let mut out: Vec<&ClipRef> = clips.into_iter().collect();
+    let (mut i, mut seen) = (0, vec![]);
+    while let Some(c) = out.get(i).copied() {
+        i += 1;
+        if c.is_nested() && !seen.contains(&c.sequence) {
+            seen.push(c.sequence);
+            out.extend(p.seq(c.sequence).into_iter().flat_map(|s| &s.video).flat_map(|t| &t.clips).filter(|c| c.enabled))
+        }
+    }
+    out
+}
+/// What was looked at is shown without LUTs that are not there: which, and where. "What" was done with it: "measured".
+pub(super) fn without_luts<'a>(p: &'a Project, clips: impl IntoIterator<Item = &'a ClipRef>, what: &str) {
+    if pn_model::actor() == "person" {
+        return;
+    }
+    let mut by: Vec<((String, String), Vec<Id>)> = vec![];
+    for c in inside(p, clips) {
+        for l in luts_of(p, c) {
+            match by.iter_mut().find(|b| b.0 == l) {
+                Some(b) => b.1.push(c.id),
+                None => by.push((l, vec![c.id])),
+            }
+        }
+    }
+    for ((l, why), c) in by {
+        let more = if c.len() > 1 { format!(" and {} more", c.len() - 1) } else { String::new() };
+        crate::value::warn(format!("the LUT {l} {why}: clip:{}{more} {what} without it; lut(op=import) or choose another one", c[0]))
+    }
+}
+/// What lies at a time of a timeline, and its own grade.
+pub(super) fn without_luts_at(p: &Project, s: &Sequence, t: Time, what: &str) {
+    let at: Vec<&ClipRef> = s.video.iter().filter_map(|x| x.at(t)).map(|x| x.1).filter(|c| c.enabled && t < c.end()).collect();
+    without_luts(p, at, what);
+    let own = s.grade.as_deref().map(|g| luts_in(&Part { grade: g, owner: String::new(), of: String::new() })).unwrap_or_default();
+    for (l, why) in faults(own).into_iter().filter(|_| pn_model::actor() != "person") {
+        crate::value::warn(format!("the LUT {l} {why}: '{}' (timeline:{}) {what} without it; lut(op=import) or choose another one", s.name, s.id))
+    }
+}
+/// A file would be made without them.
+pub(super) fn luts_are_there(p: &Project, c: &Clip) -> Result<()> {
+    if let Some((l, why)) = luts_of(p, c).first() {
+        bail!("the LUT {l} {why}: what is made of clip:{} would be without it; lut(op=import) or choose another one. Nothing was written", c.id)
+    }
+    Ok(())
+}
+/// Something grades the clip: its own nodes, or its group's.
+pub(super) fn graded(p: &Project, c: &Clip) -> bool {
+    parts(p, c).iter().any(|x| !x.used().is_empty())
+}
+fn parts_do(g: Option<&Grade>) -> bool {
+    g.is_some_and(|g| !Part { grade: g, owner: String::new(), of: String::new() }.used().is_empty())
+}
+/// What a colour decision list cannot say: one correction of slope, offset, power and saturation.
+pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
+    let mut out = Leaves::default();
+    for c in clips {
+        let at = &place(c);
+        let taken = cdl(p, c).0;
+        for x in parts(p, c) {
+            let of = &x.of;
+            for n in x.used() {
+                if taken.as_deref() == Some(&*format!("node:{}/{}", x.owner, n.id)) {
+                    for id in set(n).filter(|id| !cdl::CARRIED.contains(id)) {
+                        out.dropped(control(id) + of, 1, at)
+                    }
+                    if n.params.iter().any(|v| v.keys.is_some() && cdl::CARRIED.contains(&&*v.id)) {
+                        out.add(Outcome::Approximated, KEYS, 1, at)
+                    }
+                    if !n.params.is_default("offset") && !n.params.is_default("gamma") {
+                        out.add(Outcome::Approximated, "the offset wheel beside gamma: folded in before the power", 1, at)
+                    }
+                } else if of.is_empty() {
+                    out.dropped("other nodes of a grade", 1, at);
+                    continue;
+                } else {
+                    for id in set(n) {
+                        out.dropped(control(id) + of, 1, at)
+                    }
+                    out.dropped(format!("effects inside grades{of}"), (n.kind == NodeType::Fx) as usize, at);
+                }
+                out.dropped(format!("curves of a grade{of}"), (n.curves != Curves::default()) as usize, at);
+                out.dropped(format!("windows of a grade{of}"), n.windows.len(), at);
+                out.dropped(format!("LUTs of nodes{of}"), !n.lut.is_empty() as usize, at);
+            }
+        }
+        out.dropped("LUTs, looks and transforms of clips", c.own_grade().is_some_and(|g| g.pipeline != ColorPipeline::default()) as usize, at);
+        out.dropped("video effects", c.fx.iter().filter(|f| f.enabled).count(), at);
+        out.dropped("grades of clips inside compound clips", graded_inside(p, c, &mut vec![s.id]), at);
+    }
+    out.dropped("the grade of the timeline", parts_do(s.grade.as_deref()) as usize, &s.name);
+    out
+}
+/// Grading controls that look at the place of a pixel, or at its neighbours in space or time.
+fn local(id: &str) -> bool {
+    matches!(id, "mid_detail" | "key_blur" | "qual_clean" | "qual_grow" | "qual_inout" | "qual_clip") || ["blur", "sharpen", "mist", "nr_"].iter().any(|x| id.starts_with(x))
+}
+fn colour_alone(fx: &str) -> bool {
+    schemas::video_fx(fx).is_some_and(|s| s.flags & PIXELWISE != 0 && s.flags & (TEMPORAL | GENERATIVE | ANIMATES) == 0)
+}
+/// A clip with all that grades it, its own nodes and those of its group, without what a LUT cannot hold, and what that is.
+pub(super) fn of_lut(p: &Project, s: &Sequence, c: &Clip) -> (Clip, Leaves) {
+    let mut out = Leaves::default();
+    let (mut k, at) = (c.clone(), &place(c));
+    out.dropped("video effects", k.fx.iter().filter(|f| f.enabled).count(), at);
+    k.fx.clear();
+    let bare = |g: &mut Arc<Grade>, of: &str, out: &mut Leaves| {
+        let works: Vec<Id> = Part { grade: g, owner: String::new(), of: String::new() }.reached().into_iter().map(|n| n.id).collect();
+        for n in &mut Arc::make_mut(g).nodes {
+            let on = n.enabled && works.contains(&n.id);
+            let gone: Vec<String> = set(n).filter(|id| n.kind == NodeType::Corrector && local(id)).map(str::to_string).collect();
+            for id in gone {
+                // (a radius without what it is the radius of does nothing)
+                if on && !matches!(&*id, "sharpen_radius" | "nr_radius" | "nr_mode" | "nr_blend" | "nr_motion" | "nr_frames") {
+                    out.dropped(control(&id) + of, 1, at)
+                }
+                n.params.reset(&id)
+            }
+            if on {
+                out.dropped(format!("windows of a grade{of}: the node counts for the whole picture"), n.windows.len(), at);
+                if n.params.iter().any(|v| v.keys.is_some()) {
+                    out.add(Outcome::Approximated, format!("keyframes of a grade{of}: the values at the start of the clip are written"), 1, at)
+                }
+            }
+            n.windows.clear();
+            if n.kind == NodeType::Fx && !colour_alone(&n.fx) {
+                out.dropped(format!("effects inside grades{of}"), on as usize, at);
+                n.enabled = false
+            }
+        }
+    };
+    if let Some(g) = k.grade.as_mut() {
+        bare(g, "", &mut out)
+    }
+    let mut q = p.clone();
+    if let Some(g) = q.groups.iter_mut().find(|g| c.group != 0 && g.id == c.group) {
+        let name = g.name.clone();
+        for (side, x) in [("before", &mut g.pre), ("after", &mut g.post)] {
+            if let Some(x) = x {
+                bare(x, &format!(" of the group '{name}' ({side})"), &mut out)
+            }
+        }
+    }
+    k.grade = pn_model::edit::effective_grade(&q, &k);
+    k.group = 0;
+    out.dropped("the grade of the timeline", parts_do(s.grade.as_deref()) as usize, &s.name);
+    (k, out)
+}

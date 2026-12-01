@@ -1,0 +1,231 @@
+//! What a command answers (G-14, G-73, G-84): where its result is when the page does not show it, or that there was nothing to do. A key is never
+//! silent.
+use crate::layout::{self, PanelId};
+use crate::objects::Obj;
+use crate::session::{Page, Session};
+use crate::verbs::document::changed;
+use pn_base::Time;
+use pn_model::{Project, ProjectRef, Sequence};
+use pn_ui::i18n::{Entry, trf};
+use pn_ui::prelude::{Toast, ToastKind, Ui, tr};
+use std::sync::Arc;
+
+pub const STRINGS: &[Entry] = &[("answer.show", "Show", "显示")];
+/// Where a result can be seen.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Place {
+    Time(Time),
+    Page(Page),
+}
+/// The world before a command.
+pub struct Before {
+    p: ProjectRef,
+    serial: u64,
+    sel: Vec<Obj>,
+    sub: Vec<Obj>,
+    solo: usize,
+    armed: usize,
+    popup: bool,
+    notices: usize,
+    tasks: usize,
+    said: Option<u64>,
+    t: Time,
+    page: Page,
+    focus: pn_ui::prelude::Id,
+    clipboard: u64,
+    panels: usize,
+    pending: usize,
+}
+impl Before {
+    pub fn of(s: &Session, ui: &mut Ui) -> Before {
+        let doc = &s.app.engine.doc;
+        Before {
+            p: doc.snapshot(),
+            serial: doc.position().1,
+            sel: s.sel.to_vec(),
+            sub: s.sub.to_vec(),
+            solo: s.solo.len(),
+            armed: s.armed.len(),
+            popup: ui.any_popup(),
+            notices: s.notices.len(),
+            tasks: s.tasks.list().len(),
+            said: ui.said().map(|x| x.1),
+            t: s.playback().position(),
+            page: s.page,
+            focus: ui.focus(),
+            clipboard: stamp(s),
+            panels: s.win.panels.len(),
+            pending: ui.commands_pending(),
+        }
+    }
+}
+fn stamp(s: &Session) -> u64 {
+    pn_base::hash64(s.app.clipboard().to_string().as_bytes(), 0)
+}
+/// Commands that change something: one that changed nothing owes an answer.
+fn edits(id: &str) -> bool {
+    const AREAS: [&str; 23] = [
+        "cut.",
+        "trim.",
+        "place.",
+        "gap.",
+        "range.",
+        "fade.",
+        "transition.",
+        "clip.",
+        "keyframe.",
+        "mark.",
+        "marker.add",
+        "node.",
+        "grade.",
+        "window.",
+        "version.",
+        "still.",
+        "bin.",
+        "title.add",
+        "subtitle.add",
+        "audio.normalize",
+        "job.add",
+        "job.quick",
+        "go.",
+    ];
+    const VERBS: [&str; 16] = [
+        "object.remove",
+        "object.removeClose",
+        "object.enable",
+        "object.solo",
+        "object.reset",
+        "object.cut",
+        "object.copy",
+        "object.paste",
+        "object.pasteInsert",
+        "object.pasteOnto",
+        "object.duplicate",
+        "object.edit",
+        "object.open",
+        "selection.prev",
+        "selection.next",
+        "selection.all",
+    ];
+    // these open a panel of the system
+    if id.starts_with("grade.save") || id.starts_with("grade.import") {
+        return false;
+    }
+    // the answer of `clip.speed` is the open value
+    id != "window.fullscreen"
+        && id != "clip.speed"
+        && id != "window.second"
+        && (AREAS.iter().any(|a| id.starts_with(a)) || VERBS.contains(&id) || id.starts_with("object.nudge"))
+}
+/// After a command: its answer.
+pub fn after(s: &mut Session, ui: &mut Ui, id: &str, b: Before) {
+    let doc = s.app.engine.doc.clone();
+    if doc.position().1 != b.serial {
+        if s.page == b.page {
+            announce(s, ui, id, &b, &doc.snapshot());
+        }
+        return;
+    }
+    let quiet = s.sel.iter().eq(b.sel.iter())
+        && s.sub.iter().eq(b.sub.iter())
+        && s.solo.len() == b.solo
+        && s.armed.len() == b.armed
+        && ui.any_popup() == b.popup
+        && s.notices.len() == b.notices
+        && s.tasks.list().len() == b.tasks
+        && ui.said().map(|x| x.1) == b.said
+        && s.playback().position() == b.t
+        && s.page == b.page
+        && ui.focus() == b.focus
+        && stamp(s) == b.clipboard
+        && s.win.panels.len() == b.panels
+        && ui.commands_pending() == b.pending;
+    if quiet && edits(id) {
+        let t = trf("said.nothing", &[("what", &ui.cmds.label(id))]);
+        ui.held_back(format!("{id}: {t}"));
+        s.say(ui, t);
+    }
+}
+/// Pages and panels that show what is different; None = it is in sight.
+fn unseen(s: &Session, ui: &Ui, id: &str, a: &Project, b: &Project) -> Option<Place> {
+    let shown = |p| layout::shown(ui, s.page, p);
+    if a.queue != b.queue {
+        return (!shown(PanelId::Queue)).then_some(Place::Page(Page::Deliver));
+    }
+    let same = |x: &Sequence, y: &Sequence| std::ptr::eq(x, y) || x == y;
+    let (x, y) = (a.active()?, b.active()?);
+    if x.id != y.id || same(x, y) {
+        return None;
+    }
+    let grade_only = {
+        let strip = |q: &Sequence| {
+            let mut q = q.clone();
+            q.grade = None;
+            for t in q.tracks_mut() {
+                for c in &mut Arc::make_mut(t).clips {
+                    let c = Arc::make_mut(c);
+                    c.grade = None;
+                    c.versions.clear();
+                    c.group = 0;
+                }
+            }
+            q
+        };
+        // only after a step of one person: the copy is cheap enough
+        strip(x) == strip(y)
+    };
+    if grade_only {
+        // a look can be seen in the picture; a new node or version cannot
+        let plain = ["node.", "version.", "grade.group", "grade.ungroup", "grade.save"].iter().any(|p| id.starts_with(p));
+        return (plain && s.page != Page::Color && !shown(PanelId::Nodes)).then_some(Place::Page(Page::Color));
+    }
+    let (t0, t1) = changed(a, b)?;
+    if shown(PanelId::Timeline) {
+        let r = s.win.rect_of(PanelId::Timeline)?;
+        let (x0, x1) = (s.tl.x(t0), s.tl.x(t1.max(t0 + Time(1))));
+        return (x1 < 0.0 || x0 > r.w).then_some(Place::Time(t0));
+    }
+    // the overview shows marks and markers
+    let markers = x.markers != y.markers && x.video == y.video && x.audio == y.audio && x.subs == y.subs;
+    if markers && s.page == Page::Color {
+        return None;
+    }
+    Some(Place::Time(t0))
+}
+fn announce(s: &mut Session, ui: &mut Ui, id: &str, before: &Before, b: &Project) {
+    let a = &*before.p;
+    if matches!(id, "edit.undo" | "edit.redo" | "undo.goToIt" | "result.show" | "history.goTo" | "timeline.new" | "timeline.fromMedia")
+        || s.dragging()
+    {
+        return;
+    }
+    let Some(p) = unseen(s, ui, id, a, b) else { return };
+    let Some(label) = s.app.engine.doc.undo_label() else { return };
+    s.win.result = Some(p);
+    let (what, show) = (crate::history::localise(&label), tr("answer.show").text);
+    if s.notices.len() > before.notices {
+        // it was named already: one action, one toast
+        return ui.act_on_toast(show, "result.show");
+    }
+    s.toast(ui, Toast::new(ToastKind::Ok, what).action(show, "result.show"));
+}
+/// Something large is gone from where it cannot be seen that it is: what, and 撤销 (G-84).
+pub fn removed(s: &mut Session, ui: &mut Ui) {
+    let what = s.app.engine.doc.undo_label().map(|l| crate::history::localise(&l)).unwrap_or_default();
+    let undo = ui.cmds.get("edit.undo").map_or("", |d| d.name());
+    s.toast(ui, Toast::new(ToastKind::Info, what).action(undo, "edit.undo"));
+}
+/// 显示: to the place of the last result.
+pub fn show(s: &mut Session, ui: &mut Ui) {
+    match s.win.result.take() {
+        Some(Place::Page(p)) => super::view::go_page(s, ui, p),
+        Some(Place::Time(t)) => {
+            if !layout::shown(ui, s.page, PanelId::Timeline) {
+                super::view::go_page(s, ui, Page::Edit);
+            }
+            s.push_back();
+            s.place_playhead(t, false);
+        }
+        None => {}
+    }
+}

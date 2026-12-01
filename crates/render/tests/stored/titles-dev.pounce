@@ -1,0 +1,2272 @@
+{
+  "format": "pounce",
+  "version": 1,
+  "minor": 2,
+  "uuid": "2e3f5e736080a27a775294cc401eb703",
+  "name": "titles-dev",
+  "next_id": 172,
+  "default_rate": "24",
+  "default_w": 3840,
+  "default_h": 2160,
+  "color": {
+    "working": "davinci-intermediate",
+    "output": "srgb",
+    "peak_nits": 100.0,
+    "paper_white": 203.0,
+    "drt": "pounce",
+    "defaults": {
+      "mode": "managed"
+    }
+  },
+  "media": {},
+  "sequences": {
+    "5": {
+      "id": 5,
+      "name": "wide",
+      "rate": "25",
+      "width": 960,
+      "height": 540,
+      "sample_rate": 48000,
+      "video": [
+        {
+          "id": 1,
+          "kind": "video",
+          "name": "V1",
+          "clips": [
+            {
+              "id": 6,
+              "kind": "generator",
+              "name": "Solid Color",
+              "start": 0,
+              "dur": 70560000000,
+              "gen_params": {
+                "color": [
+                  0.4392157,
+                  0.47843137,
+                  0.4392157,
+                  1
+                ]
+              },
+              "generator": "solid"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "kind": "video",
+          "name": "V2",
+          "clips": [
+            {
+              "id": 7,
+              "kind": "title",
+              "name": "Basic Title",
+              "start": 0,
+              "dur": 2822400000,
+              "gen_params": {
+                "size": 96,
+                "text": "标题"
+              }
+            },
+            {
+              "id": 8,
+              "kind": "title",
+              "name": "Cinematic",
+              "start": 2822400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 9,
+                "anim_in_dur": 1.6,
+                "anim_out": 1,
+                "anim_out_dur": 0.8,
+                "size": 120,
+                "text": "POUNCE",
+                "tracking": 320,
+                "uppercase": 1,
+                "weight": 300
+              }
+            },
+            {
+              "id": 9,
+              "kind": "title",
+              "name": "Lower Third",
+              "start": 5644800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 2,
+                "anim_out": 1,
+                "line": 1,
+                "line_color": [
+                  1,
+                  0.62,
+                  0.2,
+                  1
+                ],
+                "position": [
+                  0.07,
+                  0.88
+                ],
+                "shadow": 1,
+                "size": 44,
+                "text": "姓名\n职务",
+                "valign": 2
+              }
+            },
+            {
+              "id": 10,
+              "kind": "title",
+              "name": "Location",
+              "start": 8467200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 7,
+                "anim_out": 7,
+                "position": [
+                  0.06,
+                  0.9
+                ],
+                "shadow": 1,
+                "size": 40,
+                "text": "新疆 · 赛里木湖",
+                "tracking": 60,
+                "valign": 2,
+                "weight": 500
+              }
+            },
+            {
+              "id": 11,
+              "kind": "title",
+              "name": "Subtitle",
+              "start": 11289600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.93
+                ],
+                "shadow": 1,
+                "shadow_blur": 6,
+                "size": 46,
+                "stroke_width": 2.5,
+                "text": "字幕",
+                "valign": 2,
+                "weight": 500
+              }
+            },
+            {
+              "id": 12,
+              "kind": "title",
+              "name": "Quote",
+              "start": 14112000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 11,
+                "anim_in_dur": 1.4,
+                "anim_out": 1,
+                "line_spacing": 1.4,
+                "size": 64,
+                "text": "“光是时间的笔触。”",
+                "weight": 400
+              }
+            },
+            {
+              "id": 13,
+              "kind": "title",
+              "name": "Boxed Caption",
+              "start": 16934400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 10,
+                "anim_out": 1,
+                "box": 1,
+                "box_color": [
+                  1,
+                  0.62,
+                  0.2,
+                  1
+                ],
+                "color": [
+                  0.08,
+                  0.08,
+                  0.08,
+                  1
+                ],
+                "size": 52,
+                "text": "DAY 01",
+                "tracking": 80,
+                "weight": 700
+              }
+            },
+            {
+              "id": 14,
+              "kind": "title",
+              "name": "Typewriter",
+              "start": 19756800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 8,
+                "anim_in_dur": 1.2,
+                "font": "Menlo",
+                "position": [
+                  0.06,
+                  0.9
+                ],
+                "size": 48,
+                "text": "2026.11.24",
+                "valign": 2
+              }
+            },
+            {
+              "id": 15,
+              "kind": "title",
+              "name": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple P",
+              "start": 22579200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "max_width": 0.6,
+                "size": 64,
+                "text": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple ProRes 格式；《光》“引号”——破折号……，（括号）、顿号。"
+              }
+            },
+            {
+              "id": 16,
+              "kind": "title",
+              "name": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple P",
+              "start": 25401600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "font": "Songti SC",
+                "max_width": 0.5,
+                "position": [
+                  0.1,
+                  0.5
+                ],
+                "size": 48,
+                "text": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple ProRes 格式；《光》“引号”——破折号……，（括号）、顿号。",
+                "weight": 700
+              }
+            },
+            {
+              "id": 17,
+              "kind": "title",
+              "name": "The quick brown fox jumps over the lazy ",
+              "start": 28224000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 2,
+                "max_width": 0.6,
+                "position": [
+                  0.9,
+                  0.5
+                ],
+                "size": 56,
+                "text": "The quick brown fox jumps over the lazy dog, then rests beside the river until dawn breaks over the hills.",
+                "weight": 300
+              }
+            },
+            {
+              "id": 18,
+              "kind": "title",
+              "name": "描边 Stroke",
+              "start": 31046400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "box": 1,
+                "line": 1,
+                "position": [
+                  0.1,
+                  0.5
+                ],
+                "shadow": 1,
+                "shadow_blur": 20,
+                "size": 80,
+                "stroke_width": 6,
+                "text": "描边 Stroke\n第二段 small\n第三段",
+                "tracking": 80
+              }
+            },
+            {
+              "id": 19,
+              "kind": "title",
+              "name": "姓名 Name",
+              "start": 33868800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "line": 1,
+                "line_color": [
+                  1,
+                  0.6,
+                  0.2,
+                  1
+                ],
+                "position": [
+                  0.1,
+                  0.4
+                ],
+                "size": 70,
+                "text": "姓名 Name\n职务 Title\nthird",
+                "weight": 400
+              }
+            },
+            {
+              "id": 20,
+              "kind": "title",
+              "name": "居中 Centre",
+              "start": 36691200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "line": 1,
+                "line_color": [
+                  0.2,
+                  0.6666667,
+                  1,
+                  1
+                ],
+                "size": 90,
+                "text": "居中 Centre\nsecond line 次行",
+                "weight": 800
+              }
+            },
+            {
+              "id": 21,
+              "kind": "title",
+              "name": "مرحبا بالعالم 2026",
+              "start": 39513600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "size": 80,
+                "text": "مرحبا بالعالم 2026\nשלום עולם"
+              }
+            },
+            {
+              "id": 22,
+              "kind": "title",
+              "name": "Emoji 🏔️🚙 新疆 👨‍👩‍👧",
+              "start": 42336000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "italic": 1,
+                "size": 90,
+                "stroke_color": [
+                  0.1254902,
+                  0.1254902,
+                  0.1254902,
+                  1
+                ],
+                "stroke_width": 4,
+                "text": "Emoji 🏔️🚙 新疆 👨‍👩‍👧"
+              }
+            },
+            {
+              "id": 23,
+              "kind": "title",
+              "name": "uppercase abc 中",
+              "start": 45158400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "color": [
+                  1,
+                  0.8,
+                  0.2,
+                  1
+                ],
+                "font": "Helvetica Neue",
+                "size": 90,
+                "text": "uppercase abc 中",
+                "tracking": 200,
+                "uppercase": 1,
+                "weight": 700
+              }
+            },
+            {
+              "id": 24,
+              "kind": "title",
+              "name": "导演\t林晓",
+              "start": 47980800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "line_spacing": 1.8,
+                "roll": 1,
+                "size": 48,
+                "text": "导演\t林晓\n摄影指导\tJane Doe\n剪辑\t周宁"
+              }
+            },
+            {
+              "id": 25,
+              "kind": "title",
+              "name": "滚动字幕 news crawl 一二三四五六七八九十",
+              "start": 50803200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "roll": 2,
+                "size": 60,
+                "text": "滚动字幕 news crawl 一二三四五六七八九十"
+              }
+            },
+            {
+              "id": 26,
+              "kind": "title",
+              "name": "逐词上升 rise by word",
+              "start": 53625600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 11,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "逐词上升 rise by word"
+              }
+            },
+            {
+              "id": 27,
+              "kind": "title",
+              "name": "打字机 typewriter",
+              "start": 56448000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 8,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "打字机 typewriter"
+              }
+            },
+            {
+              "id": 28,
+              "kind": "title",
+              "name": "字距展开 track in",
+              "start": 59270400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 9,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "字距展开 track in"
+              }
+            },
+            {
+              "id": 29,
+              "kind": "title",
+              "name": "模糊 blur in",
+              "start": 62092800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 7,
+                "anim_in_dur": 3,
+                "size": 110,
+                "text": "模糊 blur in"
+              }
+            },
+            {
+              "id": 30,
+              "kind": "title",
+              "name": "近底部 at the bottom",
+              "start": 64915200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.92
+                ],
+                "size": 60,
+                "text": "近底部 at the bottom",
+                "valign": 2
+              }
+            },
+            {
+              "id": 31,
+              "kind": "title",
+              "name": "另一处 another",
+              "start": 67737600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.88
+                ],
+                "size": 60,
+                "text": "另一处 another",
+                "valign": 2
+              }
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 3,
+          "kind": "audio",
+          "name": "A1",
+          "clips": []
+        },
+        {
+          "id": 4,
+          "kind": "audio",
+          "name": "A2",
+          "clips": []
+        }
+      ],
+      "subs": [
+        {
+          "id": 32,
+          "kind": "subtitle",
+          "name": "",
+          "clips": [
+            {
+              "id": 33,
+              "kind": "title",
+              "name": "短",
+              "start": 366912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 34,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 3189312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 35,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 6011712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 36,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 8834112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 37,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 11656512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 38,
+              "kind": "title",
+              "name": "短",
+              "start": 14478912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 39,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 17301312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 40,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 20123712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 41,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 22946112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 42,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 25768512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 43,
+              "kind": "title",
+              "name": "短",
+              "start": 28590912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 44,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 31413312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 45,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 34235712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 46,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 37058112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 47,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 39880512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 48,
+              "kind": "title",
+              "name": "短",
+              "start": 42702912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 49,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 45525312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 50,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 48347712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 51,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 51170112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 52,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 53992512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 53,
+              "kind": "title",
+              "name": "短",
+              "start": 56814912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 54,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 59637312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 55,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 62459712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 56,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 65282112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 57,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 68104512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "62": {
+      "id": 62,
+      "name": "tall",
+      "rate": "25",
+      "width": 540,
+      "height": 960,
+      "sample_rate": 48000,
+      "video": [
+        {
+          "id": 58,
+          "kind": "video",
+          "name": "V1",
+          "clips": [
+            {
+              "id": 63,
+              "kind": "generator",
+              "name": "Solid Color",
+              "start": 0,
+              "dur": 70560000000,
+              "gen_params": {
+                "color": [
+                  0.4392157,
+                  0.47843137,
+                  0.4392157,
+                  1
+                ]
+              },
+              "generator": "solid"
+            }
+          ]
+        },
+        {
+          "id": 59,
+          "kind": "video",
+          "name": "V2",
+          "clips": [
+            {
+              "id": 64,
+              "kind": "title",
+              "name": "Basic Title",
+              "start": 0,
+              "dur": 2822400000,
+              "gen_params": {
+                "size": 96,
+                "text": "标题"
+              }
+            },
+            {
+              "id": 65,
+              "kind": "title",
+              "name": "Cinematic",
+              "start": 2822400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 9,
+                "anim_in_dur": 1.6,
+                "anim_out": 1,
+                "anim_out_dur": 0.8,
+                "size": 120,
+                "text": "POUNCE",
+                "tracking": 320,
+                "uppercase": 1,
+                "weight": 300
+              }
+            },
+            {
+              "id": 66,
+              "kind": "title",
+              "name": "Lower Third",
+              "start": 5644800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 2,
+                "anim_out": 1,
+                "line": 1,
+                "line_color": [
+                  1,
+                  0.62,
+                  0.2,
+                  1
+                ],
+                "position": [
+                  0.07,
+                  0.88
+                ],
+                "shadow": 1,
+                "size": 44,
+                "text": "姓名\n职务",
+                "valign": 2
+              }
+            },
+            {
+              "id": 67,
+              "kind": "title",
+              "name": "Location",
+              "start": 8467200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 7,
+                "anim_out": 7,
+                "position": [
+                  0.06,
+                  0.9
+                ],
+                "shadow": 1,
+                "size": 40,
+                "text": "新疆 · 赛里木湖",
+                "tracking": 60,
+                "valign": 2,
+                "weight": 500
+              }
+            },
+            {
+              "id": 68,
+              "kind": "title",
+              "name": "Subtitle",
+              "start": 11289600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.93
+                ],
+                "shadow": 1,
+                "shadow_blur": 6,
+                "size": 46,
+                "stroke_width": 2.5,
+                "text": "字幕",
+                "valign": 2,
+                "weight": 500
+              }
+            },
+            {
+              "id": 69,
+              "kind": "title",
+              "name": "Quote",
+              "start": 14112000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 11,
+                "anim_in_dur": 1.4,
+                "anim_out": 1,
+                "line_spacing": 1.4,
+                "size": 64,
+                "text": "“光是时间的笔触。”",
+                "weight": 400
+              }
+            },
+            {
+              "id": 70,
+              "kind": "title",
+              "name": "Boxed Caption",
+              "start": 16934400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 10,
+                "anim_out": 1,
+                "box": 1,
+                "box_color": [
+                  1,
+                  0.62,
+                  0.2,
+                  1
+                ],
+                "color": [
+                  0.08,
+                  0.08,
+                  0.08,
+                  1
+                ],
+                "size": 52,
+                "text": "DAY 01",
+                "tracking": 80,
+                "weight": 700
+              }
+            },
+            {
+              "id": 71,
+              "kind": "title",
+              "name": "Typewriter",
+              "start": 19756800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 8,
+                "anim_in_dur": 1.2,
+                "font": "Menlo",
+                "position": [
+                  0.06,
+                  0.9
+                ],
+                "size": 48,
+                "text": "2026.11.24",
+                "valign": 2
+              }
+            },
+            {
+              "id": 72,
+              "kind": "title",
+              "name": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple P",
+              "start": 22579200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "max_width": 0.6,
+                "size": 64,
+                "text": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple ProRes 格式；《光》“引号”——破折号……，（括号）、顿号。"
+              }
+            },
+            {
+              "id": 73,
+              "kind": "title",
+              "name": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple P",
+              "start": 25401600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "font": "Songti SC",
+                "max_width": 0.5,
+                "position": [
+                  0.1,
+                  0.5
+                ],
+                "size": 48,
+                "text": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple ProRes 格式；《光》“引号”——破折号……，（括号）、顿号。",
+                "weight": 700
+              }
+            },
+            {
+              "id": 74,
+              "kind": "title",
+              "name": "The quick brown fox jumps over the lazy ",
+              "start": 28224000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 2,
+                "max_width": 0.6,
+                "position": [
+                  0.9,
+                  0.5
+                ],
+                "size": 56,
+                "text": "The quick brown fox jumps over the lazy dog, then rests beside the river until dawn breaks over the hills.",
+                "weight": 300
+              }
+            },
+            {
+              "id": 75,
+              "kind": "title",
+              "name": "描边 Stroke",
+              "start": 31046400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "box": 1,
+                "line": 1,
+                "position": [
+                  0.1,
+                  0.5
+                ],
+                "shadow": 1,
+                "shadow_blur": 20,
+                "size": 80,
+                "stroke_width": 6,
+                "text": "描边 Stroke\n第二段 small\n第三段",
+                "tracking": 80
+              }
+            },
+            {
+              "id": 76,
+              "kind": "title",
+              "name": "姓名 Name",
+              "start": 33868800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "line": 1,
+                "line_color": [
+                  1,
+                  0.6,
+                  0.2,
+                  1
+                ],
+                "position": [
+                  0.1,
+                  0.4
+                ],
+                "size": 70,
+                "text": "姓名 Name\n职务 Title\nthird",
+                "weight": 400
+              }
+            },
+            {
+              "id": 77,
+              "kind": "title",
+              "name": "居中 Centre",
+              "start": 36691200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "line": 1,
+                "line_color": [
+                  0.2,
+                  0.6666667,
+                  1,
+                  1
+                ],
+                "size": 90,
+                "text": "居中 Centre\nsecond line 次行",
+                "weight": 800
+              }
+            },
+            {
+              "id": 78,
+              "kind": "title",
+              "name": "مرحبا بالعالم 2026",
+              "start": 39513600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "size": 80,
+                "text": "مرحبا بالعالم 2026\nשלום עולם"
+              }
+            },
+            {
+              "id": 79,
+              "kind": "title",
+              "name": "Emoji 🏔️🚙 新疆 👨‍👩‍👧",
+              "start": 42336000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "italic": 1,
+                "size": 90,
+                "stroke_color": [
+                  0.1254902,
+                  0.1254902,
+                  0.1254902,
+                  1
+                ],
+                "stroke_width": 4,
+                "text": "Emoji 🏔️🚙 新疆 👨‍👩‍👧"
+              }
+            },
+            {
+              "id": 80,
+              "kind": "title",
+              "name": "uppercase abc 中",
+              "start": 45158400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "color": [
+                  1,
+                  0.8,
+                  0.2,
+                  1
+                ],
+                "font": "Helvetica Neue",
+                "size": 90,
+                "text": "uppercase abc 中",
+                "tracking": 200,
+                "uppercase": 1,
+                "weight": 700
+              }
+            },
+            {
+              "id": 81,
+              "kind": "title",
+              "name": "导演\t林晓",
+              "start": 47980800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "line_spacing": 1.8,
+                "roll": 1,
+                "size": 48,
+                "text": "导演\t林晓\n摄影指导\tJane Doe\n剪辑\t周宁"
+              }
+            },
+            {
+              "id": 82,
+              "kind": "title",
+              "name": "滚动字幕 news crawl 一二三四五六七八九十",
+              "start": 50803200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "roll": 2,
+                "size": 60,
+                "text": "滚动字幕 news crawl 一二三四五六七八九十"
+              }
+            },
+            {
+              "id": 83,
+              "kind": "title",
+              "name": "逐词上升 rise by word",
+              "start": 53625600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 11,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "逐词上升 rise by word"
+              }
+            },
+            {
+              "id": 84,
+              "kind": "title",
+              "name": "打字机 typewriter",
+              "start": 56448000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 8,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "打字机 typewriter"
+              }
+            },
+            {
+              "id": 85,
+              "kind": "title",
+              "name": "字距展开 track in",
+              "start": 59270400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 9,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "字距展开 track in"
+              }
+            },
+            {
+              "id": 86,
+              "kind": "title",
+              "name": "模糊 blur in",
+              "start": 62092800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 7,
+                "anim_in_dur": 3,
+                "size": 110,
+                "text": "模糊 blur in"
+              }
+            },
+            {
+              "id": 87,
+              "kind": "title",
+              "name": "近底部 at the bottom",
+              "start": 64915200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.92
+                ],
+                "size": 60,
+                "text": "近底部 at the bottom",
+                "valign": 2
+              }
+            },
+            {
+              "id": 88,
+              "kind": "title",
+              "name": "另一处 another",
+              "start": 67737600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.88
+                ],
+                "size": 60,
+                "text": "另一处 another",
+                "valign": 2
+              }
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 60,
+          "kind": "audio",
+          "name": "A1",
+          "clips": []
+        },
+        {
+          "id": 61,
+          "kind": "audio",
+          "name": "A2",
+          "clips": []
+        }
+      ],
+      "subs": [
+        {
+          "id": 89,
+          "kind": "subtitle",
+          "name": "",
+          "clips": [
+            {
+              "id": 90,
+              "kind": "title",
+              "name": "短",
+              "start": 366912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 91,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 3189312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 92,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 6011712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 93,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 8834112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 94,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 11656512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 95,
+              "kind": "title",
+              "name": "短",
+              "start": 14478912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 96,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 17301312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 97,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 20123712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 98,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 22946112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 99,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 25768512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 100,
+              "kind": "title",
+              "name": "短",
+              "start": 28590912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 101,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 31413312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 102,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 34235712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 103,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 37058112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 104,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 39880512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 105,
+              "kind": "title",
+              "name": "短",
+              "start": 42702912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 106,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 45525312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 107,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 48347712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 108,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 51170112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 109,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 53992512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 110,
+              "kind": "title",
+              "name": "短",
+              "start": 56814912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 111,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 59637312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 112,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 62459712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 113,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 65282112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 114,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 68104512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "119": {
+      "id": 119,
+      "name": "square",
+      "rate": "25",
+      "width": 720,
+      "height": 720,
+      "sample_rate": 48000,
+      "video": [
+        {
+          "id": 115,
+          "kind": "video",
+          "name": "V1",
+          "clips": [
+            {
+              "id": 120,
+              "kind": "generator",
+              "name": "Solid Color",
+              "start": 0,
+              "dur": 70560000000,
+              "gen_params": {
+                "color": [
+                  0.4392157,
+                  0.47843137,
+                  0.4392157,
+                  1
+                ]
+              },
+              "generator": "solid"
+            }
+          ]
+        },
+        {
+          "id": 116,
+          "kind": "video",
+          "name": "V2",
+          "clips": [
+            {
+              "id": 121,
+              "kind": "title",
+              "name": "Basic Title",
+              "start": 0,
+              "dur": 2822400000,
+              "gen_params": {
+                "size": 96,
+                "text": "标题"
+              }
+            },
+            {
+              "id": 122,
+              "kind": "title",
+              "name": "Cinematic",
+              "start": 2822400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 9,
+                "anim_in_dur": 1.6,
+                "anim_out": 1,
+                "anim_out_dur": 0.8,
+                "size": 120,
+                "text": "POUNCE",
+                "tracking": 320,
+                "uppercase": 1,
+                "weight": 300
+              }
+            },
+            {
+              "id": 123,
+              "kind": "title",
+              "name": "Lower Third",
+              "start": 5644800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 2,
+                "anim_out": 1,
+                "line": 1,
+                "line_color": [
+                  1,
+                  0.62,
+                  0.2,
+                  1
+                ],
+                "position": [
+                  0.07,
+                  0.88
+                ],
+                "shadow": 1,
+                "size": 44,
+                "text": "姓名\n职务",
+                "valign": 2
+              }
+            },
+            {
+              "id": 124,
+              "kind": "title",
+              "name": "Location",
+              "start": 8467200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 7,
+                "anim_out": 7,
+                "position": [
+                  0.06,
+                  0.9
+                ],
+                "shadow": 1,
+                "size": 40,
+                "text": "新疆 · 赛里木湖",
+                "tracking": 60,
+                "valign": 2,
+                "weight": 500
+              }
+            },
+            {
+              "id": 125,
+              "kind": "title",
+              "name": "Subtitle",
+              "start": 11289600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.93
+                ],
+                "shadow": 1,
+                "shadow_blur": 6,
+                "size": 46,
+                "stroke_width": 2.5,
+                "text": "字幕",
+                "valign": 2,
+                "weight": 500
+              }
+            },
+            {
+              "id": 126,
+              "kind": "title",
+              "name": "Quote",
+              "start": 14112000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 11,
+                "anim_in_dur": 1.4,
+                "anim_out": 1,
+                "line_spacing": 1.4,
+                "size": 64,
+                "text": "“光是时间的笔触。”",
+                "weight": 400
+              }
+            },
+            {
+              "id": 127,
+              "kind": "title",
+              "name": "Boxed Caption",
+              "start": 16934400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 10,
+                "anim_out": 1,
+                "box": 1,
+                "box_color": [
+                  1,
+                  0.62,
+                  0.2,
+                  1
+                ],
+                "color": [
+                  0.08,
+                  0.08,
+                  0.08,
+                  1
+                ],
+                "size": 52,
+                "text": "DAY 01",
+                "tracking": 80,
+                "weight": 700
+              }
+            },
+            {
+              "id": 128,
+              "kind": "title",
+              "name": "Typewriter",
+              "start": 19756800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 8,
+                "anim_in_dur": 1.2,
+                "font": "Menlo",
+                "position": [
+                  0.06,
+                  0.9
+                ],
+                "size": 48,
+                "text": "2026.11.24",
+                "valign": 2
+              }
+            },
+            {
+              "id": 129,
+              "kind": "title",
+              "name": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple P",
+              "start": 22579200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "max_width": 0.6,
+                "size": 64,
+                "text": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple ProRes 格式；《光》“引号”——破折号……，（括号）、顿号。"
+              }
+            },
+            {
+              "id": 130,
+              "kind": "title",
+              "name": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple P",
+              "start": 25401600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "font": "Songti SC",
+                "max_width": 0.5,
+                "position": [
+                  0.1,
+                  0.5
+                ],
+                "size": 48,
+                "text": "在 iPhone 16 Pro 上拍摄 4K 120fps 视频，Apple ProRes 格式；《光》“引号”——破折号……，（括号）、顿号。",
+                "weight": 700
+              }
+            },
+            {
+              "id": 131,
+              "kind": "title",
+              "name": "The quick brown fox jumps over the lazy ",
+              "start": 28224000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 2,
+                "max_width": 0.6,
+                "position": [
+                  0.9,
+                  0.5
+                ],
+                "size": 56,
+                "text": "The quick brown fox jumps over the lazy dog, then rests beside the river until dawn breaks over the hills.",
+                "weight": 300
+              }
+            },
+            {
+              "id": 132,
+              "kind": "title",
+              "name": "描边 Stroke",
+              "start": 31046400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "box": 1,
+                "line": 1,
+                "position": [
+                  0.1,
+                  0.5
+                ],
+                "shadow": 1,
+                "shadow_blur": 20,
+                "size": 80,
+                "stroke_width": 6,
+                "text": "描边 Stroke\n第二段 small\n第三段",
+                "tracking": 80
+              }
+            },
+            {
+              "id": 133,
+              "kind": "title",
+              "name": "姓名 Name",
+              "start": 33868800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "align": 0,
+                "line": 1,
+                "line_color": [
+                  1,
+                  0.6,
+                  0.2,
+                  1
+                ],
+                "position": [
+                  0.1,
+                  0.4
+                ],
+                "size": 70,
+                "text": "姓名 Name\n职务 Title\nthird",
+                "weight": 400
+              }
+            },
+            {
+              "id": 134,
+              "kind": "title",
+              "name": "居中 Centre",
+              "start": 36691200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "line": 1,
+                "line_color": [
+                  0.2,
+                  0.6666667,
+                  1,
+                  1
+                ],
+                "size": 90,
+                "text": "居中 Centre\nsecond line 次行",
+                "weight": 800
+              }
+            },
+            {
+              "id": 135,
+              "kind": "title",
+              "name": "مرحبا بالعالم 2026",
+              "start": 39513600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "size": 80,
+                "text": "مرحبا بالعالم 2026\nשלום עולם"
+              }
+            },
+            {
+              "id": 136,
+              "kind": "title",
+              "name": "Emoji 🏔️🚙 新疆 👨‍👩‍👧",
+              "start": 42336000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "italic": 1,
+                "size": 90,
+                "stroke_color": [
+                  0.1254902,
+                  0.1254902,
+                  0.1254902,
+                  1
+                ],
+                "stroke_width": 4,
+                "text": "Emoji 🏔️🚙 新疆 👨‍👩‍👧"
+              }
+            },
+            {
+              "id": 137,
+              "kind": "title",
+              "name": "uppercase abc 中",
+              "start": 45158400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "color": [
+                  1,
+                  0.8,
+                  0.2,
+                  1
+                ],
+                "font": "Helvetica Neue",
+                "size": 90,
+                "text": "uppercase abc 中",
+                "tracking": 200,
+                "uppercase": 1,
+                "weight": 700
+              }
+            },
+            {
+              "id": 138,
+              "kind": "title",
+              "name": "导演\t林晓",
+              "start": 47980800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "line_spacing": 1.8,
+                "roll": 1,
+                "size": 48,
+                "text": "导演\t林晓\n摄影指导\tJane Doe\n剪辑\t周宁"
+              }
+            },
+            {
+              "id": 139,
+              "kind": "title",
+              "name": "滚动字幕 news crawl 一二三四五六七八九十",
+              "start": 50803200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "roll": 2,
+                "size": 60,
+                "text": "滚动字幕 news crawl 一二三四五六七八九十"
+              }
+            },
+            {
+              "id": 140,
+              "kind": "title",
+              "name": "逐词上升 rise by word",
+              "start": 53625600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 11,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "逐词上升 rise by word"
+              }
+            },
+            {
+              "id": 141,
+              "kind": "title",
+              "name": "打字机 typewriter",
+              "start": 56448000000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 8,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "打字机 typewriter"
+              }
+            },
+            {
+              "id": 142,
+              "kind": "title",
+              "name": "字距展开 track in",
+              "start": 59270400000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 9,
+                "anim_in_dur": 3,
+                "size": 80,
+                "text": "字距展开 track in"
+              }
+            },
+            {
+              "id": 143,
+              "kind": "title",
+              "name": "模糊 blur in",
+              "start": 62092800000,
+              "dur": 2822400000,
+              "gen_params": {
+                "anim_in": 7,
+                "anim_in_dur": 3,
+                "size": 110,
+                "text": "模糊 blur in"
+              }
+            },
+            {
+              "id": 144,
+              "kind": "title",
+              "name": "近底部 at the bottom",
+              "start": 64915200000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.92
+                ],
+                "size": 60,
+                "text": "近底部 at the bottom",
+                "valign": 2
+              }
+            },
+            {
+              "id": 145,
+              "kind": "title",
+              "name": "另一处 another",
+              "start": 67737600000,
+              "dur": 2822400000,
+              "gen_params": {
+                "position": [
+                  0.5,
+                  0.88
+                ],
+                "size": 60,
+                "text": "另一处 another",
+                "valign": 2
+              }
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 117,
+          "kind": "audio",
+          "name": "A1",
+          "clips": []
+        },
+        {
+          "id": 118,
+          "kind": "audio",
+          "name": "A2",
+          "clips": []
+        }
+      ],
+      "subs": [
+        {
+          "id": 146,
+          "kind": "subtitle",
+          "name": "",
+          "clips": [
+            {
+              "id": 147,
+              "kind": "title",
+              "name": "短",
+              "start": 366912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 148,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 3189312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 149,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 6011712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 150,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 8834112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 151,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 11656512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 152,
+              "kind": "title",
+              "name": "短",
+              "start": 14478912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 153,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 17301312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 154,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 20123712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 155,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 22946112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 156,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 25768512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 157,
+              "kind": "title",
+              "name": "短",
+              "start": 28590912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 158,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 31413312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 159,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 34235712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 160,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 37058112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 161,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 39880512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 162,
+              "kind": "title",
+              "name": "短",
+              "start": 42702912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 163,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 45525312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 164,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 48347712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 165,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 51170112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 166,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 53992512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            },
+            {
+              "id": 167,
+              "kind": "title",
+              "name": "短",
+              "start": 56814912000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "短"
+              }
+            },
+            {
+              "id": 168,
+              "kind": "title",
+              "name": "清晨的湖面像一面镜子",
+              "start": 59637312000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "清晨的湖面像一面镜子"
+              }
+            },
+            {
+              "id": 169,
+              "kind": "title",
+              "name": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了",
+              "start": 62459712000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "我们沿着岸边慢慢走，谁也没有说话，因为那一刻实在太安静了"
+              }
+            },
+            {
+              "id": 170,
+              "kind": "title",
+              "name": "Two lines of English",
+              "start": 65282112000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "Two lines of English\nand the second one"
+              }
+            },
+            {
+              "id": 171,
+              "kind": "title",
+              "name": "字幕 with mixed words 2026，标点。",
+              "start": 68104512000,
+              "dur": 2173248000,
+              "gen_params": {
+                "text": "字幕 with mixed words 2026，标点。"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "active_sequence": 119
+}

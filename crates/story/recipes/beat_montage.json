@@ -1,0 +1,25 @@
+{
+  "recipe": 1, "id": "beat_montage", "version": "1.0", "author": "Pounce",
+  "name": {"en": "Montage to music", "zh": "音乐卡点混剪"},
+  "about": {"en": "Cuts the footage to the beats of a piece of music, balances every shot and judges the result.", "zh": "按音乐节拍把素材剪成片，逐镜头平衡曝光与白平衡，并按可测指标评判。"},
+  "params": [
+    {"id": "music", "kind": "media", "about": "The music.", "required": true},
+    {"id": "footage", "kind": "media_list", "about": "Footage (default: all moving pictures)."},
+    {"id": "secs", "kind": "number", "about": "Wanted length in seconds.", "default": 45, "min": 5, "max": 600},
+    {"id": "seed", "kind": "integer", "about": "Another number gives another cut.", "default": 1},
+    {"id": "pace", "kind": "number", "about": "1 = as the music asks, 2 = twice as many cuts.", "default": 1, "min": 0.25, "max": 4},
+    {"id": "size", "kind": "data", "about": "[width, height].", "default": [1920, 1080]},
+    {"id": "balance", "kind": "boolean", "about": "Balance exposure and white of every shot.", "default": true}
+  ],
+  "steps": [
+    {"id": "cut", "about": "Cut to the music", "tool": "assemble", "args": {"op": "montage", "music": "${music}", "ids": "${footage}", "secs": "${secs}", "seed": "${seed}", "pace": "${pace}", "size": "${size}", "images": false}, "look": true, "expect": [{"about": "there are cuts", "path": "cuts.#", "is": ">=", "to": 3}]},
+    {"id": "grade", "about": "Balance every shot", "tool": "grade", "args": {"op": "auto", "clips": ["track:V1"], "strength": 0.8}, "when": "${balance}"},
+    {"id": "judge", "about": "Judge the cut", "tool": "assemble", "args": {"op": "judge"}}
+  ],
+  "checks": [
+    {"about": "cuts stand on beats", "of": "judge", "path": "results.cuts_on_beat.value", "is": ">=", "to": 0.98},
+    {"about": "nothing is seen twice", "of": "judge", "path": "results.no_repeats.pass", "is": "==", "to": true},
+    {"about": "no holes", "of": "judge", "path": "results.no_holes.pass", "is": "==", "to": true},
+    {"about": "score of the cut", "of": "judge", "path": "score", "is": ">=", "to": 70, "soft": true}
+  ]
+}

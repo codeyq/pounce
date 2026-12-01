@@ -1,0 +1,18 @@
+{
+  "recipe": 1, "id": "highlight_reel", "version": "1.0", "author": "Pounce",
+  "name": {"en": "Highlights of long footage", "zh": "长素材精华"},
+  "about": {"en": "Finds the moments of long footage that stand out in sound, movement, faces and words, and cuts them together in their order with a marker that says why.", "zh": "从长素材中找出声音、运动、人脸、台词上突出的时刻，按时间顺序剪成精华，并用标记说明理由。"},
+  "params": [
+    {"id": "footage", "kind": "media_list", "about": "Long recordings.", "required": true},
+    {"id": "secs", "kind": "number", "about": "Wanted length in seconds.", "default": 60, "min": 3, "max": 1800},
+    {"id": "words", "kind": "data", "about": "Words that make a line a highlight, as a list."},
+    {"id": "size", "kind": "data", "about": "[width, height].", "default": [1920, 1080]}
+  ],
+  "steps": [
+    {"id": "cut", "about": "Find and cut the moments", "tool": "assemble", "args": {"op": "highlights", "ids": "${footage}", "secs": "${secs}", "words": "${words}", "size": "${size}", "images": false}, "look": true}
+  ],
+  "checks": [
+    {"about": "there are moments", "of": "cut", "path": "cuts.#", "is": ">=", "to": 1},
+    {"about": "markers say why", "tool": "marker", "args": {"op": "list"}, "path": "markers.#", "is": ">=", "to": 1, "soft": true}
+  ]
+}

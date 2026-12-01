@@ -1,0 +1,125 @@
+[workspace]
+resolver = "3"
+# explicit: a half-written crate must never break everybody else; add a crate here once it has a manifest and compiles
+members = [
+    "crates/base",
+    "crates/model",
+    "crates/color",
+    "crates/demux",
+    "crates/dnx",
+    "crates/gpu",
+    "crates/image",
+    "crates/media",
+    "crates/audio",
+    "crates/render",
+    "crates/engine",
+    "crates/interchange",
+    "crates/mcp",
+    "crates/commands",
+    "crates/ui",
+    "crates/views",
+    "crates/testgen",
+    "crates/vision",
+    "crates/speech",
+    "crates/story",
+    "crates/bench",
+    "crates/pounce",
+]
+default-members = ["crates/pounce"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+publish = false
+
+[workspace.dependencies]
+pn-base = { path = "crates/base" }
+pn-model = { path = "crates/model" }
+pn-color = { path = "crates/color" }
+pn-demux = { path = "crates/demux" }
+pn-dnx = { path = "crates/dnx" }
+pn-gpu = { path = "crates/gpu" }
+pn-image = { path = "crates/image" }
+pn-media = { path = "crates/media" }
+pn-audio = { path = "crates/audio" }
+pn-render = { path = "crates/render" }
+pn-engine = { path = "crates/engine" }
+pn-interchange = { path = "crates/interchange" }
+pn-mcp = { path = "crates/mcp" }
+pn-commands = { path = "crates/commands" }
+pn-ui = { path = "crates/ui" }
+pn-views = { path = "crates/views" }
+pn-testgen = { path = "crates/testgen" }
+pn-vision = { path = "crates/vision" }
+pn-speech = { path = "crates/speech" }
+pn-story = { path = "crates/story" }
+
+anyhow = "1"
+arc-swap = "1"
+bitflags = "2"
+bytemuck = { version = "1", features = ["derive"] }
+crossbeam-channel = "0.5"
+half = { version = "2", features = ["bytemuck"] }
+libc = "0.2"
+memmap2 = "0.9"
+parking_lot = "0.12"
+rayon = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+smallvec = { version = "1", features = ["union"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+regex-syntax = "0.8"
+
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+# bindings of frameworks: a crate links its framework, and the crates its features bring in link theirs, whether used or not; the large
+# ones have their features listed by the crates that use them (one feature per header), tests/frameworks.rs of pounce holds the result
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-core-foundation = "0.3"
+objc2-metal = "0.3"
+objc2-quartz-core = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std"] }
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-video-toolbox = "0.3"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-audio-toolbox = "0.3"
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-core-text = "0.3"
+objc2-core-graphics = "0.3"
+objc2-image-io = "0.3"
+objc2-io-surface = "0.3"
+objc2-uniform-type-identifiers = "0.3"
+objc2-vision = { version = "0.3", default-features = false, features = ["std"] }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+needless_range_loop = "allow"
+collapsible_if = "allow"
+collapsible_else_if = "allow"
+excessive_precision = "allow"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+[profile.release]
+opt-level = 3
+lto = false
+incremental = true
+codegen-units = 16
+debug = "line-tables-only"
+# what users get
+[profile.dist]
+inherits = "release"
+lto = "fat"
+incremental = false
+codegen-units = 1

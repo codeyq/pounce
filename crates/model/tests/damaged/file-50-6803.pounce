@@ -1,0 +1,338 @@
+{
+  "format": "pounce",
+  "version": 1,
+  "minor": 2,
+  "uuid": "000000000000000090c4582217080ba0",
+  "name": "fuzz",
+  "next_id": 23,
+  "default_rate": "24",
+  "default_w": 3840,
+  "default_h": 2160,
+  "color": {
+    "working": "davinci-intermediate",
+    "output": "rec709-g24",
+    "peak_nits": 100.0,
+    "paper_white": 203.0,
+    "drt": "pounce",
+    "defaults": {
+      "mode": "managed"
+    }
+  },
+  "media": {
+    "1": {
+      "id": 1,
+      "name": "clip0.mov",
+      "path": "/nonexistent/clip0.mov",
+      "info": {
+        "container": "mov",
+        "duration": 2173248000,
+        "file_size": 1000,
+        "mtime_ns": 0,
+        "fingerprint": 0,
+        "video": [
+          {
+            "track": 0,
+            "codec": "hevc",
+            "profile": "",
+            "fourcc": "",
+            "width": 1920,
+            "height": 1080,
+            "coded_w": 1920,
+            "coded_h": 1080,
+            "par": 1.0,
+            "rotation": 0,
+            "mirrored": false,
+            "rate": "25",
+            "vfr": false,
+            "frames": 77,
+            "duration": 2173248000,
+            "bit_depth": 10,
+            "chroma": 420,
+            "alpha": false,
+            "interlaced": false,
+            "top_field_first": false,
+            "intra_only": false,
+            "raw": false,
+            "bitrate": 0.0,
+            "tags": {
+              "primaries": 2,
+              "transfer": 2,
+              "matrix": 2,
+              "full_range": false
+            }
+          }
+        ],
+        "audio": [],
+        "drop_frame": false,
+        "reel": "",
+        "meta": {},
+        "color_space": "nlog",
+        "color_reason": "",
+        "color_confidence": 0.0,
+        "range_hint": 0
+      }
+    },
+    "2": {
+      "id": 2,
+      "name": "clip1.mov",
+      "path": "/nonexistent/clip1.mov",
+      "info": {
+        "container": "mov",
+        "duration": 30538368000,
+        "file_size": 1001,
+        "mtime_ns": 0,
+        "fingerprint": 0,
+        "video": [
+          {
+            "track": 0,
+            "codec": "hevc",
+            "profile": "",
+            "fourcc": "",
+            "width": 1920,
+            "height": 1080,
+            "coded_w": 1920,
+            "coded_h": 1080,
+            "par": 1.0,
+            "rotation": 0,
+            "mirrored": false,
+            "rate": "25",
+            "vfr": false,
+            "frames": 1082,
+            "duration": 30538368000,
+            "bit_depth": 10,
+            "chroma": 420,
+            "alpha": false,
+            "interlaced": false,
+            "top_field_first": false,
+            "intra_only": false,
+            "raw": false,
+            "bitrate": 0.0,
+            "tags": {
+              "primaries": 2,
+              "transfer": 2,
+              "matrix": 2,
+              "full_range": false
+            }
+          }
+        ],
+        "audio": [
+          {
+            "track": 0,
+            "codec": "pcm",
+            "sample_rate": 48000,
+            "channels": 2,
+            "bit_depth": 0,
+            "duration": 30538368000,
+            "start": 0,
+            "language": "",
+            "layout": ""
+          },
+          {
+            "track": 0,
+            "codec": "pcm",
+            "sample_rate": 48000,
+            "channels": 2,
+            "bit_depth": 0,
+            "duration": 30538368000,
+            "start": 0,
+            "language": "",
+            "layout": ""
+          }
+        ],
+        "drop_frame": false,
+        "reel": "",
+        "meta": {},
+        "color_space": "rec709",
+        "color_reason": "",
+        "color_confidence": 0.0,
+        "range_hint": 0
+      }
+    },
+    "3": {
+      "id": 3,
+      "name": "clip2.mov",
+      "path": "/nonexistent/clip2.mov",
+      "info": {
+        "container": "mov",
+        "duration": 16275840000,
+        "file_size": 1002,
+        "mtime_ns": 0,
+        "fingerprint": 0,
+        "video": [],
+        "audio": [
+          {
+            "track": 0,
+            "codec": "pcm",
+            "sample_rate": 48000,
+            "channels": 2,
+            "bit_depth": 0,
+            "duration": 16275840000,
+            "start": 0,
+            "language": "",
+            "layout": ""
+          }
+        ],
+        "drop_frame": false,
+        "reel": "",
+        "meta": {},
+        "color_space": "",
+        "color_reason": "",
+        "color_confidence": 0.0,
+        "range_hint": 0
+      }
+    }
+  },
+  "sequences": {
+    "22": {
+      "id": 22,
+      "name": "Timeline 1",
+      "rate": "30000/1001",
+      "width": 1920,
+      "height": 1080,
+      "sample_rate": 48000,
+      "video": [
+        {
+          "id": 5,
+          "kind": "video",
+          "name": "",
+          "clips": []
+        },
+        {
+          "id": 17,
+          "kind": "video",
+          "name": "",
+          "locked": true,
+          "clips": [
+            {
+              "id": 7,
+              "kind": "media",
+              "media": 1,
+              "name": "clip0.mov",
+              "start": 70630560,
+              "dur": 1083001920,
+              "speed": 2.0,
+              "grade": {
+                "nodes": [
+                  {
+                    "id": 8,
+                    "type": "corrector",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ]
+                  }
+                ],
+                "output": 8
+              }
+            },
+            {
+              "id": 9,
+              "kind": "adjustment",
+              "name": "title",
+              "start": 1412611200,
+              "dur": 211891680
+            },
+            {
+              "id": 10,
+              "link": 11,
+              "kind": "media",
+              "media": 2,
+              "name": "clip1.mov",
+              "start": 1624502880,
+              "dur": 1083001920,
+              "src_in": 11204928000
+            },
+            {
+              "id": 13,
+              "link": 14,
+              "kind": "media",
+              "media": 2,
+              "name": "clip1.mov",
+              "start": 2707504800,
+              "dur": 682762080,
+              "src_in": 19785024000,
+              "fade_in": 164804640
+            },
+            {
+              "id": 16,
+              "kind": "title",
+              "name": "title",
+              "start": 3390266880,
+              "dur": 258978720,
+              "gen_params": {
+                "text": "Hello 你好"
+              },
+              "generator": "basic"
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 6,
+          "kind": "audio",
+          "name": "",
+          "clips": []
+        },
+        {
+          "id": 18,
+          "kind": "audio",
+          "name": "",
+          "locked": true,
+          "clips": [
+            {
+              "id": 12,
+              "link": 11,
+              "kind": "media",
+              "media": 2,
+              "name": "clip1.mov",
+              "start": 1624502880,
+              "dur": 1083001920,
+             "src_in": 11204928000
+            },
+            {
+              "id": 15,
+              "link": 14,
+              "kind": "media",
+              "media": 2,
+              "name": "clip1.mov",
+              "start": 2707504800,
+              "dur": 62762080,
+              "src_in": 19785024000
+            }
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": 20,
+          "t": 2895852960,
+          "name": "m20",
+          "color": "none"
+        },
+        {
+          "id": 21,
+          "t": 4708704000,
+          "name": "m21",
+          "color": "none"
+        },
+        {
+          "id": 19,
+          "t": 6686359680,
+          "name": "m19",
+          "color": "none"
+        }
+      ]
+    }
+  },
+  "bins": [
+    {
+      "id": 4,
+      "name": "Bin 1"
+    }
+  ],
+  "active_sequence": 22
+}

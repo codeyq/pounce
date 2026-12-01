@@ -1,0 +1,634 @@
+//! Shots (CO1): the programme down the left edge, one cell per clip of the visible video tracks in timeline order. The cells are the clips: same
+//! selection, menu, keys and drops as in the timeline.
+use crate::favourites;
+use crate::objects::*;
+use crate::session::Session;
+use crate::stamp;
+use crate::verbs::grade as verbs;
+use pn_base::*;
+use pn_commands::strip::{self, Filter, Order, graded};
+use pn_commands::tools::color::version_state;
+use pn_engine::thumbs::Prio;
+use pn_gpu::Tex;
+use pn_model::*;
+use pn_ui::i18n::Entry;
+use pn_ui::prelude::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+type Id = pn_base::Id;
+
+pub const STRINGS: &[Entry] = &[
+    ("shots.filter", "Show", "显示"),
+    ("shots.all", "All", "全部"),
+    ("shots.ungraded", "Ungraded", "未调色"),
+    ("shots.graded", "Graded", "已调色"),
+    ("shots.windows", "With windows", "有窗口"),
+    ("shots.label", "By label", "标签"),
+    ("shots.tracked", "Tracked", "有跟踪"),
+    ("shots.lut", "With a LUT", "有 LUT"),
+    ("shots.animated", "Animated", "有关键帧"),
+    ("shots.flag", "By flag", "旗标"),
+    ("shots.flag_any", "Any flag", "任意旗标"),
+    ("shots.camera", "By camera", "摄影机"),
+    ("shots.camera_unknown", "Unknown camera", "未知摄影机"),
+    ("shots.space", "By colour space", "色彩空间"),
+    ("shots.record", "Timeline order (A)", "时间线顺序（A）"),
+    ("shots.source", "Source order (C)", "源顺序（C）"),
+    ("shots.none", "No clips on the video tracks", "视频轨道上没有片段"),
+    ("shots.own_grade", "This is the shot that is graded: the middle button takes the grade of another one", "这就是正在调色的镜头：中键取用其他镜头的调色"),
+    ("shots.grade_of", "Grade of {name} · {who}", "取用 {name} 的调色 · {who}"),
+    ("shots.none_left", "No clip matches the filter", "没有符合筛选的片段"),
+    ("shots.offline", "Offline", "离线"),
+    ("shots.apply_here", "Apply to {name}", "应用到{name}"),
+];
+/// Its media cannot be found.
+fn offline(p: &Project, c: &Clip) -> bool {
+    c.kind == ClipKind::Media && p.media.get(&c.media).is_none_or(|m| m.offline)
+}
+/// The lines of an offline picture, as in the viewer.
+fn hatch(ui: &mut Ui, r: Rect, c: Color) {
+    ui.draw.push_clip(r);
+    let step = 8.0 * std::f32::consts::SQRT_2;
+    let mut x = r.x - r.h;
+    while x < r.r() {
+        ui.draw.line_butt(vec2(x, r.b()), vec2(x + r.h, r.y), 2.0, c);
+        x += step;
+    }
+    ui.draw.pop_clip();
+}
+/// Size of a thumbnail and height of a row of `n` cells of pictures `aspect` times as high as wide. Beside a scrollbar the thumbnails leave it
+/// its room, so that nothing is cut by it.
+fn measure(body: Rect, n: usize, aspect: f32) -> (f32, f32, f32) {
+    let of = |tw: f32| {
+        let th = (tw * aspect).clamp(tw * 0.3, tw * 1.8).round();
+        (tw, th, th + 14.0 + 8.0)
+    };
+    let full = of((body.w - 16.0).max(40.0));
+    if full.2 * n as f32 > body.h { of((body.w - 24.0).max(40.0)) } else { full }
+}
+/// What a grade contains, for the marks in a cell.
+fn marks(c: &Clip) -> Vec<(&'static str, bool)> {
+    let Some(g) = &c.grade else { return vec![] };
+    let all: Vec<(&'static str, bool)> = g.nodes.iter().flat_map(crate::nodes::glyphs).collect();
+    let has = |n: &str| all.iter().any(|x| x.0 == n);
+    let mut v = vec![];
+    if graded(c) {
+        v.push(("wheel", false));
+    }
+    for n in ["window_circle", "tracker", "lut"] {
+        if has(n) {
+            v.push((n, false));
+        }
+    }
+    if has("keyframe_filled") {
+        v.push(("keyframe_filled", true));
+    }
+    v
+}
+struct Shot {
+    clip: ClipRef,
+    number: usize,
+    track: String,
+    marks: Vec<(&'static str, bool)>,
+    version: (usize, usize),
+}
+#[derive(Default)]
+pub struct Shots {
+    /// The timeline, the filter and the order that the cells were made for, with the project where that says more than the timeline.
+    list: Option<((SequenceRef, Filter, Order, Option<ProjectRef>), Vec<Shot>, usize)>,
+    pics: HashMap<Id, (u64, Tex)>,
+    /// The clip that was brought into view last.
+    shown: Id,
+    /// The press in progress is on the cell that was the selection before it.
+    on_current: bool,
+}
+impl Shots {
+    fn update(&mut self, p: &ProjectRef, q: &SequenceRef, filter: &Filter, order: Order) {
+        let asks = (filter.asks_media() || order == Order::Source).then(|| p.clone());
+        let same = |a: &Option<ProjectRef>, b: &Option<ProjectRef>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if self.list.as_ref().is_some_and(|l| Arc::ptr_eq(&l.0.0, q) && l.0.1 == *filter && l.0.2 == order && same(&l.0.3, &asks)) {
+            return;
+        }
+        let (kept, total) = strip::shots(p, q, filter, order);
+        // clips that did not change keep what was found out about them
+        let old: HashMap<Id, Shot> = self.list.take().map(|l| l.1.into_iter().map(|s| (s.clip.id, s)).collect()).unwrap_or_default();
+        let shots = kept
+            .into_iter()
+            .map(|x| {
+                let (c, track) = (x.clip, format!("V{}", x.track + 1));
+                match old.get(&c.id).filter(|o| Arc::ptr_eq(&o.clip, &c)) {
+                    Some(o) => Shot { number: x.number, track, marks: o.marks.clone(), version: o.version, clip: c },
+                    None => Shot { number: x.number, track, marks: marks(&c), version: version_state(&c), clip: c },
+                }
+            })
+            .collect();
+        self.list = Some(((q.clone(), filter.clone(), order, asks), shots, total));
+    }
+    fn filter_menu(&self, p: &Project, q: &Sequence, filter: &Filter, order: Order) -> Menu {
+        let item = |m: Menu, id: &str, key: &'static str, f: Filter| m.item(id, tr(key).text).checked(*filter == f);
+        let mut m = item(Menu::new(), "all", "shots.all", Filter::All);
+        m = item(m, "ungraded", "shots.ungraded", Filter::Ungraded);
+        m = item(m, "graded", "shots.graded", Filter::Graded);
+        m = item(m, "windows", "shots.windows", Filter::Windows);
+        let mut used: Vec<pn_model::LabelColor> = vec![];
+        for c in q.video.iter().flat_map(|t| t.clips.iter()) {
+            if c.label != pn_model::LabelColor::None && !used.contains(&c.label) {
+                used.push(c.label);
+            }
+        }
+        let mut l = Menu::new();
+        for c in &used {
+            let id = label_id(*c);
+            let name = LABELS.iter().find(|x| x.id == id);
+            l = l.item(&format!("label.{id}"), name.map_or("", |x| pick(x.en, x.zh))).checked(*filter == Filter::Label(*c));
+            if let Some(x) = name {
+                l = l.swatch(x.chip);
+            }
+        }
+        if !used.is_empty() {
+            m = m.sub(tr("shots.label").text, l);
+        }
+        // what the clips of this timeline have, in an order that stays
+        let clips = || q.video.iter().flat_map(|t| t.clips.iter());
+        let flags = flags_of(clips().flat_map(|c| p.flags_seen(c)));
+        if !flags.is_empty() {
+            let mut l = Menu::new().item("flag.any", tr("shots.flag_any").text).checked(*filter == Filter::Flag(None));
+            for c in flags {
+                let id = label_id(c);
+                let x = LABELS.iter().find(|x| x.id == id);
+                l = l.item(&format!("flag.{id}"), x.map_or("", |x| pick(x.en, x.zh))).checked(*filter == Filter::Flag(Some(c)));
+                if let Some(x) = x {
+                    l = l.swatch(x.chip);
+                }
+            }
+            m = m.sub(tr("shots.flag").text, l);
+        }
+        let shown: std::collections::BTreeSet<&str> = clips().filter(|c| c.kind == ClipKind::Media).map(|c| strip::camera(p, c)).collect();
+        if shown.iter().any(|c| !c.is_empty()) {
+            let mut l = Menu::new();
+            for c in &shown {
+                let name = if c.is_empty() { tr("shots.camera_unknown").text } else { c };
+                l = l.item(&format!("camera.{c}"), name).checked(*filter == Filter::Camera(c.to_string()));
+            }
+            m = m.sub(tr("shots.camera").text, l);
+        }
+        let spaces: std::collections::BTreeSet<&str> = clips().filter_map(|c| strip::space(p, c)).collect();
+        if !spaces.is_empty() {
+            let mut l = Menu::new();
+            for id in spaces {
+                let name = pn_color::find_space(id).map_or(id, |x| x.name);
+                l = l.item(&format!("space.{id}"), name).checked(*filter == Filter::Space(id.into()));
+            }
+            m = m.sub(tr("shots.space").text, l);
+        }
+        m.sep()
+            .item("order.record", tr("shots.record").text)
+            .checked(order == Order::Record)
+            .item("order.source", tr("shots.source").text)
+            .checked(order == Order::Source)
+    }
+    pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
+        let _p = perf::scope("ui.shots");
+        let seq = s.seq().cloned();
+        let order = order(ui);
+        if let Some(q) = &seq {
+            self.update(&s.f.p, q, &s.strip, order);
+        }
+        let (n, total) = self.list.as_ref().map_or((0, 0), |l| (l.1.len(), l.2));
+        let text = if n == total { total.to_string() } else { format!("{n}/{total}") };
+        let menu = seq.as_ref().map(|q| self.filter_menu(&s.f.p, q, &s.strip, order)).unwrap_or_default();
+        let on = s.strip != Filter::All || order != Order::Record;
+        let chosen: RefCell<Option<String>> = RefCell::default();
+        let wide = area.w >= 100.0;
+        Panel::new("shots", tr("panel.shots"))
+            .tools(|ui| {
+                let b = IconButton::new("filter", tr("shots.filter")).on(on).show(ui);
+                if let Some(c) = ui.menu_button(&b, move || menu) {
+                    *chosen.borrow_mut() = Some(c);
+                }
+                if wide {
+                    let w = ui.draw.text.width(&text, N10).ceil() + 4.0;
+                    let r = ui.alloc(w, dim::HEADER);
+                    ui.draw.text_in(r, &text, N10, ui.theme.text_3, Align::Right);
+                }
+            })
+            .show(ui, area, |ui| {
+                let body = ui.avail();
+                let Some(q) = seq.filter(|_| n > 0) else {
+                    let key = if total > 0 { "shots.none_left" } else { "shots.none" };
+                    let c = body.centered(body.w - 16.0, 56.0);
+                    ui.draw.text_wrapped(c, tr(key).text, T10, ui.theme.text_3, Align::Center, 4);
+                    return;
+                };
+                self.cells(ui, s, &q, body);
+            });
+        if let Some(c) = chosen.into_inner() {
+            match c.strip_prefix("order.") {
+                Some(o) => ui.persist.set(ORDER, o),
+                None => s.strip = chosen_filter(&c),
+            }
+            ui.repaint();
+        }
+    }
+    fn cells(&mut self, ui: &mut Ui, s: &mut Session, q: &SequenceRef, body: Rect) {
+        let Some(shots) = self.list.as_mut().map(|l| std::mem::take(&mut l.1)) else { return };
+        let keys: Vec<Obj> = shots.iter().map(|x| Obj::Clip(x.clip.id)).collect();
+        let (tw, th, row) = measure(body, shots.len(), q.height as f32 / q.width.max(1) as f32);
+        let mut sel = s.sel.clone();
+        let find = |o: &Obj| keys.iter().position(|k| k == o);
+        let range = |a: &Obj, b: &Obj| -> Vec<Obj> {
+            match (find(a), find(b)) {
+                (Some(a), Some(b)) => keys[a.min(b)..=a.max(b)].to_vec(),
+                _ => vec![b.clone()],
+            }
+        };
+        ui.push_scope("cells");
+        let vid = ui.id_of("rows");
+        let scroll = vec2(0.0, ui.scroll_state(vid).y as f32);
+        // the keys of a subject (a point of a curve, a parameter) are for what shows it
+        let own = s.sub.is_empty();
+        // a part with siblings of its own keeps the arrows; from a parameter they go on to the next shot
+        let nav = s.sub.iter().all(|o| o.kind() == Kind::Param);
+        let arrow = ui.peek_command().is_some_and(|c| matches!(c.0, "selection.prev" | "selection.next" | "selection.first" | "selection.last"));
+        let mut items = Items::begin(ui, "items", body, &mut sel, &range, ItemsOpts { scroll, verbs: own, nav, ..Default::default() });
+        // the current clip stays in view
+        let lead = s.target_clip().map_or(0, |c| c.id);
+        let reveal = (lead != self.shown && lead != 0).then(|| find(&Obj::Clip(lead))).flatten();
+        if reveal.is_some() || lead == 0 {
+            self.shown = lead;
+        }
+        let under = s.clip_under_playhead().map_or(0, |c| c.id);
+        let mut dropped: Option<(Id, Obj)> = None;
+        let mut pressed: Option<Id> = None;
+        let mut view = VirtualList::new("rows", shots.len(), row);
+        view = view.reveal(reveal);
+        let this = RefCell::new(&mut *self);
+        view.show(ui, body, |ui, i, r| {
+            let x = &shots[i];
+            let key = &keys[i];
+            let it = items.item(ui, i, key, r);
+            let drop = this.borrow_mut().cell(ui, s, q, x, r, vec2(tw, th), &it, x.clip.id == under);
+            if it.resp.middle_clicked {
+                pressed = Some(x.clip.id);
+            }
+            if drop.is_some() {
+                dropped = drop;
+            }
+            let (id, lit, addr) = (it.resp.id, it.lit, format!("clip:{}", x.clip.id));
+            let gone = offline(&s.f.p, &x.clip);
+            ui.node(id, ("shot", i), r, Role::GridItem, &x.clip.name, |n| {
+                if gone {
+                    n.value(tr("shots.offline").text.to_string());
+                }
+                n.addr = addr.clone();
+                n.flag(Flags::SELECTED, lit);
+            });
+            if it.resp.pressed {
+                this.borrow_mut().on_current = x.clip.id == lead && s.sel.contains(key);
+            }
+            // the current cell again: the clip itself is the subject (G-07 a)
+            if it.resp.clicked && ui.mods().is_empty() && this.borrow().on_current {
+                s.sub.clear();
+            }
+            if it.resp.hovered {
+                s.hover = Some(key.clone());
+            }
+        });
+        let step = |l: Option<&Obj>, _: i32, dy: i32| -> Option<Obj> {
+            let n = keys.len() as i32;
+            // what is not in this list belongs to another one
+            let i = match l {
+                Some(l) => find(l)? as i32,
+                None => 0,
+            };
+            let j = match dy {
+                i32::MIN => 0,
+                i32::MAX => n - 1,
+                d => (i + d).clamp(0, n - 1),
+            };
+            keys.get(j as usize).cloned()
+        };
+        let (events, _) = items.end(ui, &|| keys.clone(), &step);
+        let mid = ui.id_of("menu");
+        ui.pop_scope();
+        let mut open = false;
+        for e in events {
+            match e {
+                ItemEvent::Selected(true) => {
+                    if let Some(o) = sel.iter().last().cloned() {
+                        // another cell: the parts in use come along; the current one: the clip itself
+                        let (current, parts) = (o == Obj::Clip(lead), s.sub.clone());
+                        s.click(o.clone(), None);
+                        if current {
+                            s.sub.clear();
+                        } else {
+                            s.follow_path(parts);
+                        }
+                        if let Obj::Clip(c) = o {
+                            s.look_at(c);
+                        }
+                    } else {
+                        s.sel.clear();
+                        s.sub.clear();
+                        s.held = false;
+                    }
+                }
+                // ↑ ↓: the shot is gone to, as with a press (G-03); several: held
+                ItemEvent::Selected(false) => match (arrow && sel.len() == 1, sel.lead.clone()) {
+                    (true, Some(Obj::Clip(c))) => {
+                        s.push_back();
+                        s.reach(c);
+                        ui.relayout();
+                    }
+                    _ => {
+                        s.sel = sel.clone();
+                        s.hold();
+                    }
+                },
+                ItemEvent::Verb(c) => verbs::part_verb(s, ui, &c),
+                ItemEvent::Menu(Some(_), _) => open = true,
+                ItemEvent::Open(Obj::Clip(_)) => ui.run("go.source"),
+                ItemEvent::Rename(o) => crate::verbs::object::rename(s, ui, &o),
+                _ => {}
+            }
+        }
+        if open {
+            ui.open_context_menu(mid);
+        }
+        if ui.popup_open(mid) {
+            menu(ui, s, mid);
+        }
+        if let Some((clip, o)) = dropped {
+            apply(ui, s, clip, &o);
+        }
+        if let Some(c) = pressed {
+            take_grade(ui, s, c);
+        }
+        if let Some(l) = &mut self.list {
+            l.1 = shots;
+        }
+    }
+    /// One cell; what was dropped on it.
+    #[allow(clippy::too_many_arguments)]
+    fn cell(&mut self, ui: &mut Ui, s: &mut Session, q: &SequenceRef, x: &Shot, r: Rect, size: Vec2, it: &ItemOut, under: bool) -> Option<(Id, Obj)> {
+        let t = ui.theme;
+        let c = &x.clip;
+        let tr_ = ui.draw.snap_rect(rect(r.x + 8.0, r.y + 4.0, size.x, size.y));
+        let line = rect(tr_.x, tr_.b(), tr_.w, 14.0);
+        let held = it.lit && s.held;
+        let hot = ui.over_free(r);
+        // picture
+        let glyph = match c.kind {
+            ClipKind::Adjustment => Some("adjustment"),
+            ClipKind::Generator => Some("generator"),
+            _ => None,
+        };
+        if let Some(i) = glyph {
+            // no picture of its own
+            ui.draw.rect(tr_, t.bg_lane);
+            ui.draw.icon(tr_, i, 24.0, t.text_4);
+        } else if offline(&s.f.p, c) {
+            // as in the viewer
+            ui.draw.rect(tr_, t.bg_lane);
+            hatch(ui, tr_, t.hist_fill);
+            ui.draw.icon(tr_, "offline", 16.0, t.err);
+        } else if let Some(p) = self.picture(ui, s, q, c, size.y) {
+            let dim = !c.enabled;
+            ui.draw.image(tr_, &p, &ImageOpts { opaque: true, grey: dim, tint: Color::white(if dim { 0.4 } else { 1.0 }), ..Default::default() });
+        } else {
+            // being made: black would read as a black shot
+            ui.draw.rect(tr_, t.bg_well);
+            ui.draw.icon(tr_, crate::inspector::header::icon_of(s, &Obj::Clip(c.id)), 24.0, t.text_4);
+        }
+        if let Some(l) = LABELS.iter().find(|l| l.id == label_id(c.label)) {
+            ui.draw.rect(rect(tr_.x, tr_.y, 3.0, tr_.h), l.chip);
+        }
+        // marks
+        if !x.marks.is_empty() {
+            let w = x.marks.len() as f32 * 12.0 + 4.0;
+            let p = rect(tr_.x + 3.0, tr_.b() - 17.0, w.min(tr_.w - 6.0), 14.0);
+            ui.draw.rrect(p, R2, Color::BLACK.fade(0.6));
+            for (i, (icon, accent)) in x.marks.iter().enumerate() {
+                let ir = rect(p.x + 3.0 + i as f32 * 12.0, p.y + 2.0, 10.0, 10.0);
+                if ir.r() <= p.r() {
+                    ui.draw.icon(ir, icon, 10.0, if *accent { t.accent } else { t.text_1 });
+                }
+            }
+            ui.node(pn_ui::core::Id::NONE, ("state", x.number), p, Role::Text, tr("shots.graded").text, |n| {
+                let word = |icon: &str| match icon {
+                    "wheel" => "shots.graded",
+                    "window_circle" => "shots.windows",
+                    "tracker" => "shots.tracked",
+                    "lut" => "shots.lut",
+                    _ => "shots.animated",
+                };
+                n.value(x.marks.iter().map(|m| tr(word(m.0)).text).collect::<Vec<_>>().join(", "));
+            });
+        }
+        if c.group != 0 {
+            let p = rect(tr_.r() - 17.0, tr_.b() - 17.0, 14.0, 14.0);
+            ui.draw.rrect(p, R2, Color::BLACK.fade(0.6));
+            ui.draw.icon(p, "group", 10.0, t.text_1);
+        }
+        // line
+        if held {
+            ui.draw.rect(line, t.sel_fill);
+        }
+        let ink = |c: Color| if held { t.text_inv } else if it.lit || hot { t.promote(c) } else { c };
+        let mut b = line.inset2(2.0, 0.0);
+        let num = x.number.to_string();
+        let w = ui.draw.text.width(&num, N10).ceil();
+        ui.draw.text_in(b.cut_l(w), &num, N10, ink(t.text_2), Align::Left);
+        b.cut_l(5.0);
+        if x.version.1 > 1 {
+            let v = format!("{}/{}", x.version.0 + 1, x.version.1);
+            let w = ui.draw.text.width(&v, N10).ceil();
+            ui.draw.text_in(b.cut_r(w), &v, N10, ink(t.text_3), Align::Right);
+        }
+        ui.draw.text_in(b, &x.track, N10, ink(t.text_3), Align::Left);
+        // states
+        if it.lit {
+            let (w, c) = if s.clip_follows() { (ui.draw.hair(), t.sel_edge.alpha(0.7)) } else { (1.5, t.sel_edge) };
+            ui.draw.stroke(tr_.inset(-1.0), 0.0, w, c);
+            if !s.held {
+                ui.draw.rrect(rect(r.x + 3.0, tr_.cy() - 12.0, 2.5, 24.0), 1.25, t.accent);
+            }
+        } else if under && s.sel.is_empty() {
+            ui.draw.stroke(tr_.inset(-1.0), 0.0, ui.draw.hair(), t.sel_edge);
+        } else if hot {
+            ui.draw.stroke(tr_, 0.0, ui.draw.hair(), t.line_strong);
+        }
+        if it.lit {
+            ui.mark_subject();
+        }
+        ui.tooltip(&it.resp, &c.name, None, None);
+        // drag out
+        let v: Vec<Obj> = if it.lit { s.sel.iter().filter(|o| o.kind() == Kind::Clip).cloned().collect() } else { vec![Obj::Clip(c.id)] };
+        let (name, n) = (c.name.clone(), v.len());
+        ui.drag_source(&it.resp, || ObjDrag(v), move |ui, p| ui.drag_ghost(p, "film", &name, n));
+        // drop in
+        let ok = |d: &ObjDrag| match d.0.first() {
+            Some(Obj::Lut(_) | Obj::Still(_)) => true,
+            Some(Obj::Preset(p)) => p.starts_with(favourites::GRADE),
+            Some(Obj::Clip(i)) => *i != c.id && d.0.len() == 1,
+            _ => false,
+        };
+        let d = ui.drop_target::<ObjDrag>(r, ok).filter(|d| d.over)?;
+        ui.draw.stroke(tr_.inset(-2.0), 0.0, 2.0, t.accent);
+        ui.drag_plate(&trf("shots.apply_here", &[("name", &c.name)]), false);
+        d.dropped.then(|| (c.id, d.payload.0[0].clone()))
+    }
+    /// The middle frame of a clip; while something is dragged the pictures stay.
+    fn picture(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, h: f32) -> Option<Tex> {
+        let last = self.pics.get(&c.id);
+        if s.dragging() {
+            if let Some(x) = last {
+                return Some(x.1.clone());
+            }
+        }
+        let key = stamp::clip(s, c.id)?;
+        if let Some((k, x)) = last {
+            if *k == key {
+                return Some(x.clone());
+            }
+        }
+        let t = q.rate.snap_down(c.start + c.dur / 2);
+        let px = ((h * ui.draw.scale) as u32).next_multiple_of(18);
+        let made = s.app.engine.thumbs.timeline(key, &s.f.p, q, t, Some(c.id), px, Prio::Visible);
+        if let Some(x) = made {
+            if self.pics.len() > 2000 {
+                self.pics.clear();
+            }
+            self.pics.insert(c.id, (key, x));
+        }
+        self.pics.get(&c.id).map(|x| x.1.clone())
+    }
+}
+/// A look or the grade of another clip dropped on a clip; on one of several selected clips it goes to all of them.
+fn apply(ui: &mut Ui, s: &mut Session, clip: Id, o: &Obj) {
+    let sel = s.ids(Kind::Clip);
+    let ids = if sel.contains(&clip) { sel } else { vec![clip] };
+    let ids: Vec<Id> = ids.into_iter().filter(|i| *o != Obj::Clip(*i)).collect();
+    match favourites::apply(s, o, &ids) {
+        Ok((tool, mut a)) => {
+            let who = if ids.len() == 1 { s.name(&Obj::Clip(ids[0])) } else { format!("{} {}", ids.len(), Kind::Clip.name()) };
+            a["label"] = serde_json::json!(format!("{} · {} · {who}", crate::verbs::object::put(o), favourites::name(s, o)));
+            s.run(ui, tool, a);
+        }
+        Err(e) => {
+            ui.held_back(e);
+            ui.set_hint(e)
+        }
+    }
+}
+/// The middle button on a shot: its grade for the clips that are graded now (the held ones, else the current one).
+fn take_grade(ui: &mut Ui, s: &mut Session, from: Id) {
+    let ids: Vec<Id> = s.target_clips().iter().map(|c| c.id).filter(|c| *c != from && s.is_video(*c)).collect();
+    if ids.is_empty() {
+        ui.set_hint(tr("shots.own_grade").text);
+        return;
+    }
+    let who = if ids.len() == 1 { s.name(&Obj::Clip(ids[0])) } else { format!("{} {}", ids.len(), Kind::Clip.name()) };
+    let label = trf("shots.grade_of", &[("name", &s.name(&Obj::Clip(from))), ("who", &who)]);
+    let clips: Vec<String> = ids.iter().map(|c| format!("clip:{c}")).collect();
+    s.run(ui, "grade", serde_json::json!({"op": "apply", "from": format!("clip:{from}"), "clips": clips, "label": label}));
+}
+/// The menu of a clip with the commands of its grade.
+fn menu(ui: &mut Ui, s: &mut Session, id: pn_ui::prelude::Id) {
+    let Some(o) = s.sel.iter().last().cloned() else { return };
+    let (name, addr) = (s.name(&o), s.addr(&o));
+    let Obj::Clip(clip) = o else { return };
+    let extra = crate::menus::clip_items(ui, s, clip);
+    let avail = crate::menus::verb_reasons(ui);
+    let m = crate::kinds::menu(ui, s, &Obj::Clip(clip), &name, &addr, &avail, extra);
+    if let Some(c) = ui.context_menu_at(id, move || m) {
+        if !crate::menus::clip_choice(s, ui, clip, &c) {
+            verbs::part_verb(s, ui, &c);
+        }
+    }
+}
+/// Where the order is kept for the next start.
+const ORDER: &str = "shots.order";
+pub fn order(ui: &Ui) -> Order {
+    if ui.persist.get(ORDER) == Some("source") { Order::Source } else { Order::Record }
+}
+fn chosen_filter(c: &str) -> Filter {
+    match c.split_once('.') {
+        Some(("label", l)) => label_of(l).map_or(Filter::All, Filter::Label),
+        Some(("flag", l)) => Filter::Flag(label_of(l).filter(|_| l != "any")),
+        Some(("camera", m)) => Filter::Camera(m.into()),
+        Some(("space", id)) => Filter::Space(id.into()),
+        _ => match c {
+            "ungraded" => Filter::Ungraded,
+            "graded" => Filter::Graded,
+            "windows" => Filter::Windows,
+            _ => Filter::All,
+        },
+    }
+}
+fn label_id(l: pn_model::LabelColor) -> &'static str {
+    let t = serde_json::to_value(l).ok();
+    let t = t.as_ref().and_then(|v| v.as_str()).unwrap_or("none");
+    LABELS.iter().find(|x| x.id == t).map_or("none", |x| x.id)
+}
+fn label_of(id: &str) -> Option<pn_model::LabelColor> {
+    serde_json::from_value(serde_json::json!(id)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn thumbnails_leave_room_for_the_scrollbar() {
+        let body = rect(0.0, 0.0, 114.0, 704.0);
+        let (tw, th, row) = measure(body, 4, 9.0 / 16.0);
+        assert_eq!((tw, th), (98.0, 55.0));
+        assert!(row * 4.0 < body.h);
+        // 8 left, the bar 8 wide with 2 at its right, 6 free between it and the selection outline
+        let (tw, ..) = measure(body, 20, 9.0 / 16.0);
+        assert_eq!(tw, 90.0);
+        assert_eq!(measure(body, 20, 9.0 / 16.0), measure(body, 21, 9.0 / 16.0));
+    }
+    /// The marks in a cell and the filter say the same: what has a mark is graded.
+    #[test]
+    fn marks_and_filters_agree() {
+        let mut c = Clip::default();
+        let mut p = Project::default();
+        assert!(!graded(&c) && marks(&c).is_empty());
+        let s = schemas::node();
+        let with = |f: &dyn Fn(&mut pn_model::Node)| {
+            let mut n = pn_model::Node { id: 1, ..Default::default() };
+            f(&mut n);
+            Arc::new(Grade { nodes: vec![n], output: 1, ..Default::default() })
+        };
+        c.grade = Some(with(&|_| {}));
+        assert!(!graded(&c) && marks(&c).is_empty(), "an empty first node is no grade");
+        // every parameter of a node, off its default
+        for d in s.defs.iter().filter(|d| d.ty.comps() > 0) {
+            c.grade = Some(with(&|n| {
+                let v = std::array::from_fn(|i| if d.def[i] == d.max { d.min } else { d.max });
+                n.params.set(s, d.id, v, None).unwrap();
+            }));
+            let n = &c.grade.as_ref().unwrap().nodes[0];
+            assert_eq!(graded(&c), !crate::nodes::glyphs(n).is_empty(), "{}", d.id);
+        }
+        c.grade = Some(with(&|n| n.windows.push(Window { id: 2, ..Default::default() })));
+        assert!(graded(&c) && Filter::Windows.keeps(&p, &c));
+        // what is chosen in the menu is the filter that is marked there
+        c.label = pn_model::LabelColor::Teal;
+        c.flags = vec![pn_model::LabelColor::Pink];
+        c.kind = ClipKind::Media;
+        let mut m = MediaItem { info: MediaInfo { color_space: "nlog".into(), ..Default::default() }, ..Default::default() };
+        m.info.meta.insert("camera.model".into(), "NIKON Z f 2.0".into());
+        c.media = p.add_media(m);
+        for (id, yes) in [("label.teal", true), ("label.pink", false), ("flag.pink", true), ("flag.teal", false), ("flag.any", true), ("camera.NIKON Z f 2.0", true), ("camera.NIKON", false), ("space.nlog", true), ("space.rec709", false), ("all", true), ("graded", true), ("ungraded", false)] {
+            assert_eq!(chosen_filter(id).keeps(&p, &c), yes, "{id}");
+        }
+        assert_eq!(label_of(label_id(pn_model::LabelColor::Teal)), Some(pn_model::LabelColor::Teal));
+    }
+}

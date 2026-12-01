@@ -1,0 +1,13 @@
+[package]
+name = "pn-base"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+libc.workspace = true
+[dev-dependencies]
+serde_json.workspace = true

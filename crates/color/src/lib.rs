@@ -1,0 +1,26 @@
+//! Color science: transfer functions, gamuts, color-space registry, LUTs, CDL, curves, display rendering transform, looks.
+//! f64 reference implementations here are mirrored by `color.metal`; GPU/CPU agreement is tested in pn-render.
+#![forbid(unsafe_code)]
+pub mod cdl;
+pub mod clf;
+pub mod curve;
+pub mod dither;
+pub mod drt;
+pub mod film;
+pub mod looks;
+pub mod lut;
+pub mod lut_text;
+pub mod matrix;
+pub mod own;
+pub mod space;
+pub mod transfer;
+pub mod unpublished;
+pub use curve::*;
+pub use drt::*;
+pub use lut::*;
+pub use matrix::*;
+pub use space::*;
+pub use transfer::*;
+pub use unpublished::*;
+/// Metal source shared by every grading/compositing shader.
+pub const MSL: &str = include_str!("color.metal");

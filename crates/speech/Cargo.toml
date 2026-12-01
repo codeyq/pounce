@@ -1,0 +1,23 @@
+[package]
+name = "pn-speech"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+pn-base.workspace = true
+pn-model.workspace = true
+pn-audio.workspace = true
+block2.workspace = true
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = [
+    "block2", "NSArray", "NSBundle", "NSDate", "NSError", "NSLocale", "NSOperation", "NSProcessInfo", "NSRange", "NSSet", "NSString", "NSURL",
+] }
+crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+[dev-dependencies]
+pn-media.workspace = true
+proptest.workspace = true

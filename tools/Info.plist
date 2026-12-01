@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Pounce</string>
+  <key>CFBundleDisplayName</key><string>Pounce</string>
+  <key>CFBundleIdentifier</key><string>app.pounce.editor</string>
+  <key>CFBundleExecutable</key><string>pounce</string>
+  <key>CFBundleIconFile</key><string>Pounce</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><false/>
+  <key>NSSpeechRecognitionUsageDescription</key><string>在本机把录音转写为文字,用于字幕和文本剪辑 / Transcribes recordings on this Mac, for captions and text-based editing</string>
+  <key>NSMicrophoneUsageDescription</key><string>录制旁白和声音到时间线 / Records voice-over and sound onto the timeline</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleLocalizations</key><array><string>zh_CN</string><string>en</string></array>
+  <key>UTExportedTypeDeclarations</key><array><dict>
+    <key>UTTypeIdentifier</key><string>app.pounce.project</string>
+    <key>UTTypeDescription</key><string>Pounce Project</string>
+    <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+    <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>pounce</string></array></dict>
+  </dict></array>
+  <key>CFBundleDocumentTypes</key><array>
+    <dict><key>CFBundleTypeName</key><string>Pounce Project</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>app.pounce.project</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Media</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.movie</string><string>public.audio</string><string>public.image</string></array></dict>
+  </array>
+</dict></plist>

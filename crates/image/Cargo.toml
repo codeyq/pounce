@@ -1,0 +1,9 @@
+[package]
+name = "pn-image"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+half.workspace = true
+[lints]
+workspace = true

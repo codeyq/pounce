@@ -1,0 +1,417 @@
+//! How the file of a media item is read: what a person chooses before its data become pictures. Whole numbers, so that equal settings are one
+//! key of every cache, and so that a project file says exactly what was decoded.
+use crate::model::{MediaItem, Pictures, dflt};
+use pn_base::*;
+use serde::{Deserialize, Serialize};
+
+crate::foreign::lenient!(Numbered, AlphaMode, RawSpace, Deinterlace, FieldOrder, Demosaic, RawGamut);
+
+/// Is a picture with a number in its name one picture, or a frame of a run?
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum Numbered {
+    /// Film and effects formats (EXR, DPX, PNG, TIFF) in numbers are runs, photographs are not.
+    #[default]
+    Auto,
+    Single,
+    Run,
+}
+/// What the alpha channel of a file means.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum AlphaMode {
+    /// What the file says.
+    #[default]
+    Auto,
+    Ignore,
+    Straight,
+    Premultiplied,
+}
+/// How two fields become a whole picture.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum Deinterlace {
+    /// Still parts of both, moving ones of one.
+    #[default]
+    Adaptive,
+    /// The lines of one field, and what lies between them.
+    Linear,
+    /// Both at once: movement is double.
+    Blend,
+    /// As they are woven: combs where something moves.
+    Off,
+}
+/// Which field comes first, in place of what the file says.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum FieldOrder {
+    #[default]
+    Auto,
+    Progressive,
+    Top,
+    Bottom,
+}
+/// Film that was spread over the fields of 29.97: 2:3, and 2:3:3:2 of cameras.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Pulldown {
+    pub advanced: bool,
+    /// Which frame of the recording, 0 to 4, is the first that shows one picture of film in both fields.
+    pub phase: u8,
+}
+impl Pulldown {
+    /// As a project says it: 1 to 5, and 6 to 10 of the advanced kind.
+    pub fn of(n: u8) -> Option<Pulldown> {
+        (1..=10).contains(&n).then(|| Pulldown { advanced: n > 5, phase: (n - 1) % 5 })
+    }
+    pub fn number(self) -> u8 {
+        self.phase + 1 + self.advanced as u8 * 5
+    }
+    /// The picture of film at a moment of media of a rate: its frame that has the first field, and the one that has the second.
+    pub fn at(self, t: Time, rate: FrameRate) -> (i64, i64) {
+        let fd = rate.frame_dur().0.max(1);
+        // pictures of film since the first one; each lasts five quarters of a frame
+        let into = t.0 - self.phase as i64 * fd;
+        let k = (into * 4 + 2).div_euclid(fd * 5);
+        let (g, r) = (k.div_euclid(4), k.rem_euclid(4));
+        let base = g * 5 + self.phase as i64;
+        let (a, b) = match (r, self.advanced) {
+            (0, _) => (0, 0),
+            (1, _) => (1, 1),
+            (2, false) => (3, 2),
+            (2, true) => (3, 3),
+            _ => (4, 4),
+        };
+        // (before the first frame there is nothing: the frame itself)
+        ((base + a).max(0), (base + b).max(0))
+    }
+}
+/// What a RAW photograph is developed into: a logarithmic space that holds all a sensor sees, so that proxies, LUTs and looks treat it like log
+/// footage (N-Log and S-Log3: like that of the same camera), or linear light.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum RawSpace {
+    #[default]
+    Intermediate,
+    Nlog,
+    Slog3,
+    Acescct,
+    Linear,
+}
+impl RawSpace {
+    /// Colour space of the registry.
+    pub fn id(self) -> &'static str {
+        match self {
+            RawSpace::Intermediate => "davinci-intermediate",
+            RawSpace::Nlog => "nlog",
+            RawSpace::Slog3 => "slog3-sgamut3cine",
+            RawSpace::Acescct => "acescct",
+            RawSpace::Linear => "linear-rec2020",
+        }
+    }
+}
+/// The gamut that camera RAW is developed into, apart from the curve.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum RawGamut {
+    /// That of the space.
+    #[default]
+    Auto,
+    DavinciWide,
+    Rec2020,
+    P3D65,
+    Sgamut3cine,
+    Ap1,
+    Ap0,
+}
+impl RawGamut {
+    pub const ALL: [RawGamut; 7] = [RawGamut::Auto, RawGamut::DavinciWide, RawGamut::Rec2020, RawGamut::P3D65, RawGamut::Sgamut3cine, RawGamut::Ap1, RawGamut::Ap0];
+    /// As the registry of colour spaces names it (`pn_color::GAMUTS`).
+    pub fn id(self) -> &'static str {
+        ["", "davinci-wide", "rec2020", "p3-d65", "sgamut3cine", "ap1", "ap0"][self as usize]
+    }
+}
+impl Develop {
+    /// Colour space of the registry that it is developed into: the curve with its own gamut, or with the one that was chosen ("nlog+ap1").
+    pub fn space_id(&self) -> String {
+        match self.gamut {
+            RawGamut::Auto => self.space.id().into(),
+            g => format!("{}+{}", self.space.id(), g.id()),
+        }
+    }
+}
+/// How the colours of a sensor that every place has one of become pictures (movies; photographs are developed by the system).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum Demosaic {
+    /// Fine, and fast where it has to be.
+    #[default]
+    Auto,
+    Fast,
+    Fine,
+}
+/// Development of camera RAW. Everything here happens in linear scene light, before it is encoded.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Develop {
+    #[serde(skip_serializing_if = "dflt")]
+    pub space: RawSpace,
+    #[serde(skip_serializing_if = "dflt")]
+    pub gamut: RawGamut,
+    /// Hundredths of a stop, on top of what the camera's profile asks for.
+    #[serde(skip_serializing_if = "dflt")]
+    pub exposure: i16,
+    /// The sensitivity that it is developed for, where the file says what it was shot with; 0 = that one.
+    #[serde(skip_serializing_if = "dflt")]
+    pub iso: u32,
+    /// White balance in kelvin; 0 = as shot.
+    #[serde(skip_serializing_if = "dflt")]
+    pub kelvin: u16,
+    /// Tenths, green to magenta; used with `kelvin`.
+    #[serde(skip_serializing_if = "dflt")]
+    pub tint: i16,
+    /// Clipped channels stay clipped instead of being rebuilt from the others.
+    #[serde(skip_serializing_if = "dflt")]
+    pub clip_highlights: bool,
+    /// Per cent of noise reduction; None = as the camera's profile asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<u8>,
+    /// Per cent of sharpening; None = as the camera's profile asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharpness: Option<u8>,
+    /// Lens corrections; None = as the file asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lens: Option<bool>,
+    /// 2 = half size, 4 = a quarter; 0 and 1 = full size.
+    #[serde(skip_serializing_if = "dflt")]
+    pub reduce: u8,
+    #[serde(skip_serializing_if = "dflt")]
+    pub demosaic: Demosaic,
+}
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Decode {
+    /// Which files are meant: of an item what was imported says it (`MediaItem::source`), it is no setting.
+    #[serde(skip)]
+    pub pictures: Pictures,
+    #[serde(skip_serializing_if = "dflt")]
+    pub numbered: Numbered,
+    /// Rate of a run of pictures; None = what the files say, else 24.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate: Option<FrameRate>,
+    #[serde(skip_serializing_if = "dflt")]
+    pub alpha: AlphaMode,
+    /// Width of a pixel over its height in 1/10 000; 0 = what the file says.
+    #[serde(skip_serializing_if = "dflt")]
+    pub par: u32,
+    /// Vector graphics: pixels of the long side; 0 = as large as the file says.
+    #[serde(skip_serializing_if = "dflt")]
+    pub long_side: u16,
+    /// Photoshop: the layer, 1 = the lowest; PDF: the page. 0 = the whole picture, the first page.
+    #[serde(skip_serializing_if = "dflt")]
+    pub part: u16,
+    /// Degrees clockwise on top of how the file is turned: 0, 90, 180, 270.
+    #[serde(skip_serializing_if = "dflt")]
+    pub turn: u16,
+    /// First timecode in frames, in place of the file's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_tc: Option<i64>,
+    #[serde(skip_serializing_if = "dflt")]
+    pub raw: Develop,
+    /// The rate that its frames are played at, one after the other: footage of 120 frames a second at 24 lasts five times as long, with its sound.
+    /// None = as it was recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conform: Option<FrameRate>,
+    #[serde(skip_serializing_if = "dflt")]
+    pub deinterlace: Deinterlace,
+    #[serde(skip_serializing_if = "dflt")]
+    pub field_order: FieldOrder,
+    /// `Pulldown::of`; 0 = there is none.
+    #[serde(skip_serializing_if = "dflt")]
+    pub pulldown: u8,
+}
+impl Decode {
+    /// Settings that decide what the decoder hands out. The others (alpha, pixel aspect, how it is turned, when it was recorded) are not its business.
+    pub fn source(&self) -> Decode {
+        Decode { alpha: AlphaMode::Auto, par: 0, turn: 0, start_tc: None, conform: None, deinterlace: Deinterlace::Adaptive, field_order: FieldOrder::Auto, pulldown: 0, ..*self }
+    }
+    /// Pixel aspect, when it was set.
+    pub fn aspect(&self) -> Option<f64> {
+        (self.par > 0).then(|| self.par as f64 / 1e4)
+    }
+}
+/// Where the file's own first timecode is kept while another one is chosen.
+pub const FILE_TC: &str = "file.timecode";
+impl MediaItem {
+    /// How its file, or its files, are read: what was chosen about them, and which they are.
+    pub fn source(&self) -> Decode {
+        Decode { pictures: self.pictures(), ..self.decode.source() }
+    }
+    /// Of pictures that are two fields: the top one is first, and how they become whole. None: they are whole, or stay as they are woven.
+    pub fn fields(&self, v: &crate::model::VideoStream) -> Option<(bool, Deinterlace)> {
+        let top = match self.decode.field_order {
+            FieldOrder::Auto => v.interlaced.then_some(v.top_field_first),
+            FieldOrder::Progressive => None,
+            FieldOrder::Top => Some(true),
+            FieldOrder::Bottom => Some(false),
+        };
+        top.map(|t| (t, self.decode.deinterlace)).filter(|f| f.1 != Deinterlace::Off)
+    }
+    /// Film that is taken out of the fields of a recording.
+    pub fn film(&self, v: &crate::model::VideoStream) -> Option<(Pulldown, bool)> {
+        let top = match self.decode.field_order {
+            FieldOrder::Bottom => false,
+            FieldOrder::Top => true,
+            _ => !v.interlaced || v.top_field_first,
+        };
+        Pulldown::of(self.decode.pulldown).map(|p| (p, top))
+    }
+    /// Seconds of the recording that one second of a clip of it shows, when nobody asks for a speed: 1 as it was recorded, 0.2 for 120 frames a second
+    /// that are played at 24.
+    pub fn pace(&self) -> f64 {
+        self.pace_at(self.decode.conform)
+    }
+    /// The same if it were played at a rate.
+    pub fn pace_at(&self, conform: Option<FrameRate>) -> f64 {
+        let own = self.info.video.first().map(|v| v.rate).filter(|r| r.num > 0 && r.den > 0);
+        match (conform, own) {
+            // one division, so that a frame is a frame
+            (Some(c), Some(r)) => (c.num as f64 * r.den as f64) / (c.den as f64 * r.num as f64),
+            _ => 1.0,
+        }
+    }
+    /// Rate of a run of pictures, and with it how long it is.
+    pub fn set_run_rate(&mut self, rate: FrameRate) {
+        let i = &mut self.info;
+        if let Some(v) = i.video.first_mut() {
+            (v.rate, v.duration) = (rate, rate.from_frame(v.frames));
+            (i.duration, i.tc_rate) = (v.duration, Some(rate));
+        }
+    }
+    /// A camera RAW photograph, which is developed as settings say.
+    pub fn is_raw_photo(&self) -> bool {
+        self.info.video.first().is_some_and(|v| v.raw && v.codec == "image")
+    }
+    /// A movie of what a sensor saw, which the renderer develops.
+    pub fn is_raw_movie(&self) -> bool {
+        self.info.video.first().is_some_and(|v| v.raw && v.codec.starts_with("prores_raw"))
+    }
+    pub fn is_raw(&self) -> bool {
+        self.is_raw_photo() || self.is_raw_movie()
+    }
+    /// Colour of camera RAW: what it is developed into.
+    pub fn set_raw_space(&mut self) {
+        if self.is_raw() {
+            self.info.color_space = self.decode.raw.space_id();
+        }
+    }
+    /// Turns its pictures: by so many degrees clockwise on top of how the file is turned.
+    pub fn set_turn(&mut self, turn: u16) {
+        let turn = turn / 90 % 4 * 90;
+        let more = (turn + 360 - self.decode.turn) % 360;
+        for v in &mut self.info.video {
+            v.rotation = (v.rotation + more) % 360;
+            if more % 180 == 90 {
+                (v.width, v.height) = (v.height, v.width)
+            }
+        }
+        self.decode.turn = turn;
+    }
+    /// Frames that a second of its timecode counts.
+    pub fn tc_rate(&self) -> Option<FrameRate> {
+        self.info.tc_rate.or(self.info.video.first().map(|v| v.rate)).filter(|r| r.num > 0 && r.den > 0)
+    }
+    /// The first timecode, in frames and whether labels are dropped; None = what the file says.
+    pub fn set_start_tc(&mut self, tc: Option<(i64, bool)>) {
+        let i = &mut self.info;
+        if self.decode.start_tc.is_none() {
+            // what the file says, for when the choice is taken back
+            let own = i.start_tc.map_or(String::new(), |t| format!("{t}{}", if i.drop_frame { ";" } else { "" }));
+            i.meta.insert(FILE_TC.into(), own);
+        }
+        match tc {
+            Some((t, drop)) => (i.start_tc, i.drop_frame, self.decode.start_tc) = (Some(t), drop, Some(t)),
+            None => {
+                let own = i.meta.remove(FILE_TC).unwrap_or_default();
+                i.drop_frame = own.ends_with(';');
+                i.start_tc = own.trim_end_matches(';').parse().ok();
+                self.decode.start_tc = None;
+            }
+        }
+    }
+    /// Pixel aspect of the first picture stream, and with it how wide its pictures are: what was set, else `own`, what the file says.
+    pub fn set_aspect(&mut self, own: f64) {
+        let par = self.decode.aspect().unwrap_or(own);
+        for v in &mut self.info.video {
+            let sound = |x: f64| x.is_finite() && x > 0.0;
+            if !sound(par) || !sound(v.par) {
+                continue;
+            }
+            // the side that pixels are stretched along
+            let side = if v.rotation % 180 == 90 { &mut v.height } else { &mut v.width };
+            *side = ((*side as f64 / v.par * par).round() as u32).max(1);
+            v.par = par;
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::VideoStream;
+    #[test]
+    fn aspect_is_set_and_taken_back() {
+        let mut m = MediaItem::default();
+        m.info.video.push(VideoStream { width: 1920, height: 1080, par: 1.0, ..Default::default() });
+        m.info.video.push(VideoStream { width: 1080, height: 1920, par: 1.0, rotation: 90, ..Default::default() });
+        m.decode.par = 13_333;
+        m.set_aspect(1.0);
+        assert_eq!((m.info.video[0].width, m.info.video[0].height), (2560, 1080));
+        assert_eq!((m.info.video[1].width, m.info.video[1].height), (1080, 2560));
+        m.decode.par = 0;
+        m.set_aspect(1.0);
+        assert_eq!((m.info.video[0].width, m.info.video[0].par, m.info.video[1].height), (1920, 1.0, 1920));
+    }
+    #[test]
+    fn turned_and_turned_back() {
+        let mut m = MediaItem::default();
+        m.info.video.push(VideoStream { width: 1920, height: 1080, par: 1.0, ..Default::default() });
+        m.info.video.push(VideoStream { width: 1080, height: 1920, par: 1.0, rotation: 270, mirrored: true, ..Default::default() });
+        let was = m.clone();
+        let at = |m: &MediaItem| m.info.video.iter().map(|v| (v.width, v.height, v.rotation)).collect::<Vec<_>>();
+        for (turn, want) in [(90, [(1080, 1920, 90), (1920, 1080, 0)]), (180, [(1920, 1080, 180), (1080, 1920, 90)]), (270, [(1080, 1920, 270), (1920, 1080, 180)]), (90, [(1080, 1920, 90), (1920, 1080, 0)])] {
+            m.set_turn(turn);
+            assert_eq!((at(&m), m.decode.turn), (want.to_vec(), turn));
+        }
+        // the pixels stay as wide as they were, along the same side of the file
+        m.decode.par = 20_000;
+        m.set_aspect(1.0);
+        assert_eq!(at(&m), [(1080, 3840, 90), (3840, 1080, 0)]);
+        m.set_turn(0);
+        assert_eq!(at(&m), [(3840, 1080, 0), (1080, 3840, 270)]);
+        m.decode.par = 0;
+        m.set_aspect(1.0);
+        assert_eq!(m, was);
+    }
+    #[test]
+    fn a_timecode_is_chosen_and_taken_back() {
+        for (own, drop) in [(Some(90_000), false), (Some(1798), true), (None, false)] {
+            let mut m = MediaItem::default();
+            (m.info.start_tc, m.info.drop_frame) = (own, drop);
+            let was = m.clone();
+            for t in [(10, true), (0, false), (12_345, false)] {
+                m.set_start_tc(Some(t));
+                assert_eq!((m.info.start_tc, m.info.drop_frame, m.decode.start_tc), (Some(t.0), t.1, Some(t.0)));
+            }
+            m.set_start_tc(None);
+            assert_eq!(m, was);
+        }
+    }
+    #[test]
+    fn written_only_when_chosen_and_read_back() {
+        let m = MediaItem::default();
+        assert!(serde_json::to_value(&m).unwrap().get("decode").is_none());
+        let d = Decode { numbered: Numbered::Run, rate: Some(FrameRate::new(25, 1)), raw: Develop { exposure: 100, lens: Some(false), ..Default::default() }, ..Default::default() };
+        let v = serde_json::to_value(d).unwrap();
+        assert_eq!(v, serde_json::json!({"numbered": "run", "rate": "25", "raw": {"exposure": 100, "lens": false}}));
+        assert_eq!(serde_json::from_value::<Decode>(v).unwrap(), d);
+    }
+}

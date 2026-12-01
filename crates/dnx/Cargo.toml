@@ -1,0 +1,10 @@
+[package]
+name = "pn-dnx"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[lib]
+# the only doc examples would need a frame of video
+doctest = false

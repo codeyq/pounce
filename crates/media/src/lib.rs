@@ -1,0 +1,1223 @@
+//! Media I/O: hardware decode (VideoToolbox) with a global frame cache, audio decode/conform, stills, thumbnails, movie writing.
+//! CONTRACT file — types and signatures are fixed; bodies are implemented by the media engineer in submodules.
+use pn_base::*;
+pub use pn_gpu::{NewPixelBuffer, PixelBuffer, Tex};
+pub use pn_model::Pictures;
+use pn_model::{Decode, MediaInfo, VideoStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+// ------------------------------------------------------------------ decoded frames
+/// Plane layout of a decoded frame, as needed by the shader. `chroma_w`/`chroma_h` are subsampling divisors: (2, 2) is 4:2:0, (2, 1) 4:2:2, (1, 1) 4:4:4.
+/// Frames keep the precision and range the codec produces; nothing is converted before the shader.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Layout {
+    /// 2 planes Y + CbCr, 8-bit (R8/RG8) or 10..16-bit MSB-aligned (R16/RG16).
+    BiPlanar { chroma_w: u8, chroma_h: u8, bits: u8 },
+    /// 3 planes: Y + CbCr + alpha (ProRes 4444, HEVC with alpha).
+    BiPlanarAlpha { chroma_w: u8, chroma_h: u8, bits: u8 },
+    /// Packed RGBA, already RGB (stills, RAW development, generators).
+    Rgba,
+    /// Single-plane Bayer mosaic (ProRes RAW), pattern 0 RGGB 1 GRBG 2 GBRG 3 BGGR.
+    Bayer { pattern: u8 },
+}
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct FrameColor {
+    /// H.273 matrix coefficients: 1 = 709, 6 = 601, 9 = 2020 NCL, 0 = RGB.
+    pub matrix: u16,
+    pub full_range: bool,
+    /// Chroma siting: 0 left (MPEG-2/H.264 default), 1 center, 2 top-left.
+    pub siting: u8,
+    /// Alpha is premultiplied.
+    pub premultiplied: bool,
+    /// Camera raw: gains (red, 1, blue, overall), camera RGB -> linear Rec.2020 matrix (row major), black and white level in sampled values.
+    pub raw_gain: [f32; 4],
+    pub raw_matrix: [f32; 9],
+    pub raw_levels: [f32; 2],
+    /// The light that the recording is balanced for; 0 = not said.
+    pub raw_kelvin: f32,
+}
+impl Default for FrameColor {
+    fn default() -> Self {
+        FrameColor {
+            matrix: 1,
+            full_range: false,
+            siting: 0,
+            premultiplied: false,
+            raw_gain: [1.0; 4],
+            raw_matrix: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            raw_levels: [0., 1.],
+            raw_kelvin: 0.,
+        }
+    }
+}
+pub struct VideoFrame {
+    pub pb: PixelBuffer,
+    pub index: i64,
+    pub pts: Time,
+    pub dur: Time,
+    /// Display size before rotation; planes may be larger (coded size) — sample inside `crop` (x, y, w, h in luma pixels).
+    pub crop: [f32; 4],
+    pub layout: Layout,
+    pub color: FrameColor,
+    /// Metal views of each plane (zero copy).
+    pub planes: Vec<Tex>,
+    /// Not the picture the file should have here: its data is damaged (or a member of an image sequence is missing) and a neighbour stands in,
+    /// or it was decoded from damaged references. Good enough to look at, never to be rendered without saying so.
+    pub concealed: bool,
+}
+impl VideoFrame {
+    pub fn bytes(&self) -> u64 {
+        self.planes.iter().map(|t| t.width() as u64 * t.height() as u64 * pn_gpu::bytes_per_pixel(t.format()) as u64).sum()
+    }
+}
+pub type FrameRef = Arc<VideoFrame>;
+
+// ------------------------------------------------------------------ what can go wrong
+/// Why a picture or sound could not be had.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fault {
+    /// There is no such file.
+    Missing,
+    /// The file is on a volume that is not there at the moment.
+    NotMounted,
+    /// There is no permission to read the file.
+    Forbidden,
+    /// The file cannot be read for another reason: disk or network failure, a file cut short or exchanged. It may be readable again later.
+    Unreadable,
+    /// The data is there but cannot be decoded.
+    #[default]
+    Damaged,
+    /// There is no decoder for this format.
+    Decoder,
+    /// The decoders of the system fail or are not there at the moment, which says nothing about the file. It may work again any time.
+    Unavailable,
+    /// Not answered in time.
+    Late,
+    /// Whoever asked does not want it any more.
+    Cancelled,
+}
+impl Fault {
+    /// As it is written everywhere.
+    pub fn word(self) -> &'static str {
+        match self {
+            Fault::Missing => "missing",
+            Fault::NotMounted => "not_mounted",
+            Fault::Forbidden => "forbidden",
+            Fault::Unreadable => "unreadable",
+            Fault::Damaged => "damaged",
+            Fault::Decoder => "decoder",
+            Fault::Unavailable => "unavailable",
+            Fault::Late => "late",
+            Fault::Cancelled => "cancelled",
+        }
+    }
+    /// The file cannot be read, whatever is in it.
+    pub fn of_file(self) -> bool {
+        matches!(self, Fault::Missing | Fault::NotMounted | Fault::Forbidden | Fault::Unreadable)
+    }
+    /// What an error of the operating system about a file comes to.
+    pub(crate) fn of_io(path: &Path, e: &std::io::Error) -> Fault {
+        match e.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory if absent_volume(path).is_some() => Fault::NotMounted,
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Fault::Missing,
+            std::io::ErrorKind::PermissionDenied => Fault::Forbidden,
+            _ => Fault::Unreadable,
+        }
+    }
+}
+/// The name of the volume a path is on, when that is not there.
+fn absent_volume(path: &Path) -> Option<String> {
+    let name = path.strip_prefix("/Volumes").ok()?.components().next()?.as_os_str();
+    let root = Path::new("/Volumes").join(name);
+    // what is left of a volume that went away is an empty folder, on the same device as its parent
+    use std::os::unix::fs::MetadataExt;
+    let here = |m: &std::fs::Metadata| std::fs::metadata("/Volumes").is_ok_and(|v| v.dev() == m.dev());
+    let gone = match std::fs::symlink_metadata(&root) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(m) => m.is_dir() && here(&m) && std::fs::read_dir(&root).is_ok_and(|mut d| d.next().is_none()),
+    };
+    gone.then(|| name.to_string_lossy().into_owned())
+}
+/// Whether a file can be read; opens it for that.
+pub fn reach(path: &Path) -> std::result::Result<(), MediaError> {
+    reach_as(path, Pictures::Auto)
+}
+/// The same of pictures: a sequence can be read where one of them can.
+pub fn reach_as(path: &Path, how: Pictures) -> std::result::Result<(), MediaError> {
+    let one = |p: &Path| -> std::io::Result<()> {
+        // a folder that is a medium (RED, Blackmagic RAW); a pipe would wait for its writer
+        match std::fs::metadata(p)? {
+            m if m.is_dir() => std::fs::read_dir(p).map(drop),
+            m if m.is_file() => std::fs::File::open(p).map(drop),
+            _ => Err(std::io::Error::other("it is not a file")),
+        }
+    };
+    let Err(e) = one(path) else { return Ok(()) };
+    // the pattern of an image sequence is no file: its first picture stands for it
+    if let Some(first) = imp::first_of_run(path, how) {
+        return one(&first).map_err(|e| unreached(&first, &e));
+    }
+    Err(unreached(path, &e))
+}
+pub(crate) fn unreached(path: &Path, e: &std::io::Error) -> MediaError {
+    let (f, p) = (Fault::of_io(path, e), path.display());
+    let text = match f {
+        Fault::Missing => format!("{p} is missing"),
+        Fault::NotMounted => format!("{p} is not available: the volume '{}' is not mounted", absent_volume(path).unwrap_or_default()),
+        Fault::Forbidden => format!("there is no permission to read {p}"),
+        _ => format!("{p} cannot be read: {e}"),
+    };
+    MediaError::new(f, text)
+}
+/// An error of opening a file says what it is about from the start.
+fn explained(path: &Path, how: Pictures, e: AnyError) -> AnyError {
+    match MediaError::of(&e) {
+        Some(f) if f != Fault::Unreadable => e,
+        f => match reach_as(path, how) {
+            Err(m) => m.into(),
+            Ok(()) if f.is_some() => e,
+            Ok(()) => MediaError::from_error(e).into(),
+        },
+    }
+}
+/// Errors about frames and sound carry a `Fault` somewhere in their chain.
+#[derive(Clone, Debug)]
+pub struct MediaError {
+    pub fault: Fault,
+    pub text: String,
+}
+impl MediaError {
+    pub fn new(fault: Fault, text: impl Into<String>) -> MediaError {
+        MediaError { fault, text: text.into() }
+    }
+    pub fn cancelled(why: &str) -> MediaError {
+        MediaError::new(Fault::Cancelled, format!("cancelled: {why}"))
+    }
+    /// The fault an error is about, if it is one of these.
+    pub fn of(e: &AnyError) -> Option<Fault> {
+        e.chain().find_map(|c| c.downcast_ref::<MediaError>()).map(|e| e.fault)
+    }
+    /// Errors of the operating system mean unreadable, others damaged.
+    pub(crate) fn from_error(e: AnyError) -> MediaError {
+        Self::from_ref(&e)
+    }
+    pub(crate) fn from_ref(e: &AnyError) -> MediaError {
+        MediaError::new(Self::fault(e), format!("{e:#}"))
+    }
+    /// The fault of any error about media.
+    pub fn fault(e: &AnyError) -> Fault {
+        let io = || e.chain().find_map(|c| c.downcast_ref::<std::io::Error>()).map(|e| Fault::of_io(Path::new(""), e));
+        Self::of(e).or_else(io).unwrap_or(Fault::Damaged)
+    }
+}
+impl std::fmt::Display for MediaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+impl std::error::Error for MediaError {}
+/// Frames [from, to) of a stream that could not be had so far, and why.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Damage {
+    pub from: i64,
+    pub to: i64,
+    pub fault: Fault,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct OpenOptions {
+    /// Decode at reduced size when the codec supports it (ProRes): 1, 2, 4.
+    pub downscale: u8,
+    /// What was chosen about the file (pictures: runs, RAW development, layers).
+    pub decode: Decode,
+    /// Vector graphics: what of it is drawn, and how large.
+    pub view: View,
+}
+/// A part of a vector graphic at a size: as a whole it would be `long` pixels long, and of its `1 << level` parts a side it is those from `at` on,
+/// `n` of them. `long` 0: all of it, at the size it has by itself.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct View {
+    pub long: u32,
+    pub level: u8,
+    pub at: [u16; 2],
+    pub n: [u16; 2],
+}
+impl View {
+    /// Pixels a side that a texture has at the most.
+    pub const MOST: u32 = 16384;
+    /// Size of the whole of a drawing of this shape, and what of it is drawn: x, y, width, height.
+    pub fn pixels(&self, w: f64, h: f64) -> ([u32; 2], [u32; 4]) {
+        let k = self.long as f64 / w.max(h);
+        let all = [w, h].map(|v| ((v * k).round() as u32).max(1));
+        let parts = (1u64 << self.level.min(16)) as f64;
+        let edge = |i: usize, p: u32| (all[i] as f64 * p as f64 / parts) as u32;
+        let from = [0, 1].map(|i| edge(i, self.at[i] as u32).min(all[i] - 1));
+        let to = [0, 1].map(|i| edge(i, self.at[i] as u32 + self.n[i] as u32).clamp(from[i] + 1, all[i]));
+        (all, [from[0], from[1], to[0] - from[0], to[1] - from[1]])
+    }
+}
+/// The file is a vector graphic, which is as sharp as it is drawn large.
+pub fn is_vector(path: &Path) -> bool {
+    imp::is_vector(path)
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    Background,
+    Prefetch,
+    Interactive,
+}
+
+/// How frames are needed: how urgently, for how long at most, and whether they still are.
+#[derive(Copy, Clone)]
+pub struct Ask<'a> {
+    /// Interactive for what a person looks at, Background for renders and analysis.
+    pub prio: Priority,
+    pub limit: std::time::Duration,
+    /// Asked every few milliseconds; true ends the wait.
+    pub stop: Option<&'a dyn Fn() -> bool>,
+}
+impl Default for Ask<'_> {
+    fn default() -> Self {
+        Ask { prio: Priority::Interactive, limit: std::time::Duration::from_secs(30), stop: None }
+    }
+}
+pub use imp::{Ticket, Work};
+/// Frames that must be had, of any number of sources at once: decoded in parallel, never dropped for newer requests, answered one for one.
+/// The sources stay open until it returns. Blocks; not for callbacks of `VideoSource::request`.
+pub fn need(frames: &[(Arc<dyn VideoSource>, i64)], ask: &Ask) -> Vec<Result<FrameRef>> {
+    imp::need(frames, ask)
+}
+
+/// Random-access video decoder for one stream of one file, shared by every clip that uses it. Thread-safe.
+/// Maintains several decode cursors so that forward playback, reverse playback, scrubbing and multiple clips of the same file all stay fast;
+/// all frames go through a global LRU cache with a byte budget.
+pub trait VideoSource: Send + Sync {
+    fn info(&self) -> &VideoStream;
+    fn frame_count(&self) -> i64;
+    /// Frame shown at media time t (clamped to valid range).
+    fn frame_at(&self, t: Time) -> i64;
+    fn frame_pts(&self, i: i64) -> Time;
+    /// Cache only, never blocks.
+    fn try_get(&self, i: i64) -> Option<FrameRef>;
+    /// Cache only: the exact frame, else the nearest cached one at most `max_dist` frames away (shuttling, scrubbing placeholders).
+    fn try_get_near(&self, i: i64, max_dist: i64) -> Option<FrameRef> {
+        let _ = max_dist;
+        self.try_get(i)
+    }
+    /// Blocking decode (seek + decode forward when needed), as `need` with the usual limit. Reading errors are errors; data that cannot be
+    /// decoded gives a concealed frame.
+    fn get(&self, i: i64) -> Result<FrameRef>;
+    /// The frame must be had: never dropped while the ticket is alive.
+    fn want(&self, i: i64, prio: Priority, t: Ticket) {
+        let _ = prio;
+        t.answer(self.get(i))
+    }
+    /// Skimming: async and droppable, the latest wins; done runs on a decoder thread. Requests that became stale end with an error that says
+    /// "cancelled".
+    fn request(&self, i: i64, prio: Priority, done: Box<dyn FnOnce(Result<FrameRef>) + Send>);
+    /// Prefetch window for playback. `stream` identifies the caller (clip instance) so that cursors are not stolen from each other;
+    /// dir +1 forward, -1 reverse (decodes whole GOPs backwards), 0 stop. Step > 1 skips frames (fast shuttle: only keyframes when step is large).
+    fn hint(&self, stream: u64, next: i64, dir: i32, ahead: u32, step: u32);
+    /// `hint` for work that must not slow down what a person watches (Background), or for playback (Interactive).
+    fn hint_as(&self, prio: Priority, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
+        let _ = prio;
+        self.hint(stream, next, dir, ahead, step)
+    }
+    /// What was found unreadable or undecodable so far, in order.
+    fn damage(&self) -> Vec<Damage> {
+        vec![]
+    }
+    /// Why another picture stands in for a frame, where the source can say it.
+    fn instead(&self, i: i64) -> Option<String> {
+        let _ = i;
+        None
+    }
+    fn is_hardware(&self) -> bool;
+    /// Refused when the file is not the one any more that was opened: what was measured then is of nothing that has a name.
+    fn unchanged(&self) -> Result<()> {
+        Ok(())
+    }
+}
+pub mod cache {
+    /// Global decoded-frame cache statistics.
+    #[derive(Copy, Clone, Debug, Default, serde::Serialize)]
+    pub struct Stats {
+        pub bytes: u64,
+        pub budget: u64,
+        pub frames: u64,
+        pub hits: u64,
+        pub misses: u64,
+        pub decoded: u64,
+        pub evicted: u64,
+    }
+    pub use crate::imp::{cache_budget as set_budget, cache_clear as clear, cache_stats as stats};
+}
+// ------------------------------------------------------------------ audio
+/// Decoded audio of one stream, conformed to a sample rate as f32, backed by an on-disk cache (memory mapped) so that any range can be read
+/// instantly and without blocking from the mixer thread. Conforming runs in the background the first time.
+/// Frame 0 is media time 0, the first picture of the file: sound that starts later is preceded by silence, sound before it is cut.
+pub trait AudioAsset: Send + Sync {
+    fn sample_rate(&self) -> u32;
+    fn channels(&self) -> u32;
+    /// Total frames (final value known from the container before conforming finishes).
+    fn frames(&self) -> i64;
+    /// Frames already available from the start.
+    fn ready(&self) -> i64;
+    /// Interleaved channels() × n samples starting at frame `start`; out-of-range or not-yet-ready parts are silence. Never blocks on decode, realtime safe after first touch.
+    fn read(&self, start: i64, out: &mut [f32]);
+    /// Block until frame range is ready (export). An error when the sound could not be read; opening it again later tries again.
+    fn wait_ready(&self, up_to: i64) -> Result<()>;
+    /// The same, but gives up (`Fault::Cancelled`) soon after `stop` becomes true.
+    fn wait_until(&self, up_to: i64, _stop: &dyn Fn() -> bool) -> Result<()> {
+        self.wait_ready(up_to)
+    }
+    /// Ranges that are silent because their data cannot be decoded (known once they are ready).
+    fn damage(&self) -> Vec<Damage> {
+        vec![]
+    }
+    /// Min/max peaks per channel: level 0 = 256 frames per bin, each next level 4× coarser. Appends (min, max) pairs for bins [a, b).
+    fn peaks(&self, level: u32, channel: u32, a: i64, b: i64, out: &mut Vec<[f32; 2]>);
+    /// The RMS of the same bins. (Kept beside the peaks; who keeps none reads the samples.)
+    fn rms(&self, level: u32, channel: u32, a: i64, b: i64, out: &mut Vec<f32>) {
+        let (per, ch, n) = (256i64 << (2 * level), self.channels().max(1) as usize, self.frames());
+        for i in a..b {
+            let (from, to) = ((i * per).clamp(0, n), ((i + 1) * per).clamp(0, n));
+            let (mut at, mut sq, mut buf) = (from, 0f64, vec![0f32; 4096 * ch]);
+            while at < to {
+                let k = (to - at).min(4096) as usize;
+                self.read(at, &mut buf[..k * ch]);
+                sq += buf[..k * ch].iter().skip(channel as usize).step_by(ch).map(|v| (*v as f64).powi(2)).sum::<f64>();
+                at += k as i64;
+            }
+            out.push((sq / (to - from).max(1) as f64).sqrt() as f32)
+        }
+    }
+    fn peak_levels(&self) -> u32;
+}
+// ------------------------------------------------------------------ images
+/// CPU image: RGBA f32, row-major, scene/display meaning given by `color_space` (registry id).
+#[derive(Clone, Debug, Default)]
+pub struct Image {
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<[f32; 4]>,
+    pub color_space: String,
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFormat {
+    Png8,
+    Png16,
+    Jpeg,
+    Heic,
+    Tiff8,
+    Tiff16,
+    Exr,
+    Dpx10,
+}
+// ------------------------------------------------------------------ writing
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoCodec {
+    H264,
+    #[default]
+    Hevc,
+    Hevc10,
+    Hevc42210,
+    Prores422Proxy,
+    Prores422Lt,
+    Prores422,
+    Prores422Hq,
+    Prores4444,
+    Prores4444Xq,
+}
+impl VideoCodec {
+    /// Preferred encoder input pixel format.
+    pub fn pixel_format(self) -> u32 {
+        use VideoCodec::*;
+        pn_gpu::fourcc(match self {
+            H264 | Hevc => b"420v",
+            Hevc10 => b"x420",
+            Hevc42210 | Prores422Proxy | Prores422Lt | Prores422 | Prores422Hq => b"x422",
+            Prores4444 | Prores4444Xq => b"x444",
+        })
+    }
+    pub fn is_prores(self) -> bool {
+        !matches!(self, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Hevc10 | VideoCodec::Hevc42210)
+    }
+}
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioCodec {
+    None,
+    #[default]
+    Aac,
+    Pcm16,
+    Pcm24,
+    Pcm32f,
+    Alac,
+}
+/// HDR10: what the display could show that the picture was graded on. Its white is D65.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterDisplay {
+    #[default]
+    P3D65,
+    Bt2020,
+    Bt709,
+}
+impl MasterDisplay {
+    /// Chromaticities of red, green and blue.
+    pub fn primaries(self) -> [[f64; 2]; 3] {
+        match self {
+            MasterDisplay::P3D65 => [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]],
+            MasterDisplay::Bt2020 => [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]],
+            MasterDisplay::Bt709 => [[0.640, 0.330], [0.300, 0.600], [0.150, 0.060]],
+        }
+    }
+}
+/// A file that holds sound only.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundFormat {
+    #[default]
+    Wav,
+    Aiff,
+    M4a,
+    Flac,
+    Mp3,
+}
+impl SoundFormat {
+    pub const ALL: [SoundFormat; 5] = [SoundFormat::Wav, SoundFormat::Aiff, SoundFormat::M4a, SoundFormat::Flac, SoundFormat::Mp3];
+    pub fn ext(self) -> &'static str {
+        ["wav", "aiff", "m4a", "flac", "mp3"][self as usize]
+    }
+    pub fn name(self) -> &'static str {
+        ["WAV", "AIFF", "M4A", "FLAC", "MP3"][self as usize]
+    }
+    pub fn of_ext(ext: &str) -> Option<SoundFormat> {
+        Some(match ext {
+            "wav" | "wave" => SoundFormat::Wav,
+            "aiff" | "aif" | "aifc" => SoundFormat::Aiff,
+            "m4a" => SoundFormat::M4a,
+            "flac" => SoundFormat::Flac,
+            "mp3" => SoundFormat::Mp3,
+            _ => return None,
+        })
+    }
+    /// What it holds.
+    pub fn takes(self, c: AudioCodec) -> bool {
+        use AudioCodec::*;
+        match self {
+            SoundFormat::Wav | SoundFormat::Aiff => matches!(c, Pcm16 | Pcm24 | Pcm32f),
+            SoundFormat::M4a => matches!(c, Aac | Alac),
+            SoundFormat::Flac => matches!(c, Pcm16 | Pcm24),
+            SoundFormat::Mp3 => c != None,
+        }
+    }
+    /// What it holds when nothing is said.
+    pub fn usual(self) -> AudioCodec {
+        if matches!(self, SoundFormat::M4a | SoundFormat::Mp3) { AudioCodec::Aac } else { AudioCodec::Pcm24 }
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct SoundSettings {
+    pub format: SoundFormat,
+    /// PCM: the depth, also of FLAC; AAC or Apple Lossless in M4A.
+    pub codec: AudioCodec,
+    pub rate: u32,
+    pub channels: u32,
+    /// bit/s of AAC and MP3.
+    pub bitrate: u32,
+    pub tags: Vec<(String, String)>,
+    /// JPEG or PNG file.
+    pub cover: Vec<u8>,
+    /// Of M4A: beginning and title.
+    pub chapters: Vec<(Time, String)>,
+    pub taken: Taken,
+}
+/// Writes interleaved samples; the file appears when it is finished.
+pub trait SoundWriter: Send {
+    fn write(&mut self, x: &[f32]) -> Result<()>;
+    /// Bytes of the file and the name it got.
+    fn finish(self: Box<Self>) -> Result<(u64, PathBuf)>;
+}
+/// This Mac can write it (MP3 and FLAC need an encoder of the system).
+pub fn can_write_sound(f: SoundFormat) -> bool {
+    imp::write_sound::can_write(f)
+}
+pub fn create_sound(path: &Path, s: &SoundSettings) -> Result<Box<dyn SoundWriter>> {
+    imp::write_sound::create(path, s).with_context(|| format!("cannot create {}", path.display()))
+}
+/// Why a file like this cannot be written, with what can; None: it can. (The encoders of the system are asked.)
+pub fn sound_problem(s: &SoundSettings) -> Option<String> {
+    imp::write_sound::problem(s)
+}
+/// Chunks with tags that follow the sound of a WAV file.
+pub fn wav_tags(tags: &[(String, String)], cover: &[u8]) -> Vec<u8> {
+    imp::write_sound::wav_tags(tags, cover)
+}
+/// What is wrong with the profile and level of a movie, in words that say what would hold it.
+pub fn level_problem(s: &WriterSettings) -> Option<String> {
+    imp::level_problem(s)
+}
+pub use imp::{Split, engines};
+/// What a movie holds of a constant rate, read from the file.
+pub use imp::{AHEAD, Held, held};
+/// Whether the encoder of this Mac takes two passes of a movie (asked once with a session that encodes nothing, and kept).
+pub use imp::{TwoPasses, simulate_two_passes, two_passes};
+pub use imp::same_language;
+/// Subtitles of one language: times from the beginning of the movie.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TextTrack {
+    /// BCP 47, "" = not known.
+    pub language: String,
+    pub cues: Vec<(Time, Time, String)>,
+}
+/// Profiles of H.264.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    #[default]
+    Auto,
+    Baseline,
+    Main,
+    High,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct WriterSettings {
+    pub codec: VideoCodec,
+    pub width: u32,
+    pub height: u32,
+    pub rate: FrameRate,
+    /// bits/s; 0 = use quality.
+    pub bitrate: u64,
+    /// 0..1 constant quality when bitrate is 0.
+    pub quality: f32,
+    /// Keyframe interval in seconds, 0 = codec default; 1 frame when `all_intra`.
+    pub gop_secs: f32,
+    pub all_intra: bool,
+    pub b_frames: bool,
+    /// The encoder's mode of quality, with a look ahead, in place of its fast one.
+    pub multi_pass: bool,
+    /// Every frame is encoded twice: the first time the encoder finds out where the bits are needed.
+    pub two_passes: bool,
+    /// The bit rate is the cap of every moment, not its average (`Held`).
+    pub constant: bool,
+    pub profile: Profile,
+    /// Ten times the level of H.264 (41 = 4.1); 0 = the lowest that fits.
+    pub level: u8,
+    /// Width and height of a pixel.
+    pub par: (u32, u32),
+    pub primaries: u16,
+    pub transfer: u16,
+    pub matrix: u16,
+    pub full_range: bool,
+    /// HDR10: mastering peak/min nits and MaxCLL/MaxFALL; 0 = omit.
+    pub master_max: f32,
+    pub master_min: f32,
+    pub master_display: MasterDisplay,
+    pub max_cll: f32,
+    pub max_fall: f32,
+    pub audio: AudioCodec,
+    pub audio_rate: u32,
+    pub audio_channels: u32,
+    pub audio_bitrate: u32,
+    pub start_timecode: Option<i64>,
+    pub drop_frame: bool,
+    /// Subtitle tracks inside the movie.
+    pub subtitles: Vec<TextTrack>,
+    /// They are written as WebVTT (MP4 only).
+    pub webvtt: bool,
+    /// ("title", ..), ("com.apple.quicktime.software", ..)
+    pub metadata: Vec<(String, String)>,
+    pub faststart: bool,
+    /// What is there already may be replaced; else the movie gets the next free number.
+    pub replace: bool,
+    /// Transparency is kept (ProRes 4444, HEVC 8 bit): Some(colours are premultiplied).
+    pub alpha: Option<bool>,
+    /// Audio streams, all of `audio_channels`; empty = one.
+    pub streams: Vec<StreamLabel>,
+    /// Beginning and title.
+    pub chapters: Vec<(Time, String)>,
+    /// JPEG or PNG file.
+    pub cover: Vec<u8>,
+    /// Several encoders at once; None: one.
+    pub split: Option<Split>,
+    /// With `replace`: only this file as it was then (None = nothing was there); None = whatever is there.
+    #[serde(skip)]
+    pub only: Option<Option<Seen>>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct StreamLabel {
+    pub name: String,
+    /// ISO 639-2 ("eng", "zho"); "" = not stated.
+    pub language: String,
+}
+impl Default for WriterSettings {
+    fn default() -> Self {
+        WriterSettings {
+            codec: VideoCodec::Hevc10,
+            width: 3840,
+            height: 2160,
+            rate: FrameRate::new(60, 1),
+            bitrate: 0,
+            quality: 0.75,
+            gop_secs: 1.0,
+            all_intra: false,
+            b_frames: true,
+            multi_pass: false,
+            two_passes: false,
+            constant: false,
+            profile: Profile::Auto,
+            level: 0,
+            par: (1, 1),
+            primaries: 1,
+            transfer: 1,
+            matrix: 1,
+            full_range: false,
+            master_max: 0.,
+            master_min: 0.,
+            master_display: MasterDisplay::default(),
+            max_cll: 0.,
+            max_fall: 0.,
+            audio: AudioCodec::Aac,
+            audio_rate: 48000,
+            audio_channels: 2,
+            audio_bitrate: 320_000,
+            start_timecode: None,
+            drop_frame: false,
+            subtitles: vec![],
+            webvtt: false,
+            metadata: vec![],
+            faststart: true,
+            replace: false,
+            alpha: None,
+            streams: vec![],
+            chapters: vec![],
+            cover: vec![],
+            split: None,
+            only: None,
+        }
+    }
+}
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum AnimationKind {
+    #[default]
+    Gif,
+    Apng,
+    Webp,
+    Heics,
+}
+#[derive(Clone, Debug)]
+pub struct AnimationSettings {
+    pub format: AnimationKind,
+    pub width: u32,
+    pub height: u32,
+    pub rate: FrameRate,
+    /// 0 = for ever.
+    pub plays: u32,
+    /// Pictures have transparent places.
+    pub alpha: bool,
+    /// GIF: 2 to 256.
+    pub colors: u32,
+    /// GIF: 0 error diffusion, 1 ordered, 2 none.
+    pub dither: u8,
+    /// HEIC sequences.
+    pub quality: f32,
+    /// What is there already may be replaced; else the file gets the next free number.
+    pub replace: bool,
+    /// With `replace`: only this file as it was then (None = nothing was there); None = whatever is there.
+    pub only: Option<Option<Seen>>,
+}
+/// Writes an animated picture: `add` every picture in order, then `finish`. Dropped before that, nothing stays.
+pub use imp::{Animation, animation_size};
+/// Hardware-encoding movie writer (.mov/.mp4 by extension). Appends may come from one thread; encoding is asynchronous with back-pressure.
+pub trait MovieWriter: Send {
+    /// Recycled IOSurface-backed buffer in the encoder's pixel format (render into its planes with Metal, freeze it when the GPU is done).
+    fn pixel_buffer(&self) -> Result<NewPixelBuffer>;
+    /// A buffer for this frame: the same, or one of the encoder that the frame goes to.
+    fn pixel_buffer_of(&mut self, n: i64) -> Result<NewPixelBuffer> {
+        let _ = n;
+        self.pixel_buffer()
+    }
+    /// Presentation order; frame number n is presented at rate.from_frame(n).
+    fn append_video(&mut self, n: i64, pb: PixelBuffer) -> Result<()>;
+    /// All frames of this pass were appended. Of two passes: the frames (from, until) that have to be appended once more. None: that was all.
+    fn next_pass(&mut self) -> Result<Option<Vec<(i64, i64)>>> {
+        Ok(None)
+    }
+    /// Interleaved f32 at audio_rate, of the first audio stream.
+    fn append_audio(&mut self, samples: &[f32]) -> Result<()> {
+        self.append_stream(0, samples)
+    }
+    /// The same of one of the audio streams.
+    fn append_stream(&mut self, stream: usize, samples: &[f32]) -> Result<()>;
+    /// Content light level (MaxCLL, MaxFALL) measured on the pictures of an HDR10 movie: takes the place of the settings' values.
+    fn set_light(&mut self, max_cll: f32, max_fall: f32) -> Result<()>;
+    /// Flushes and finalizes; returns file size.
+    fn finish(self: Box<Self>) -> Result<u64> {
+        Ok(self.finish_named()?.0)
+    }
+    /// Flushes and finalizes; returns file size and the name the movie got.
+    fn finish_named(self: Box<Self>) -> Result<(u64, std::path::PathBuf)>;
+    fn cancel(self: Box<Self>);
+}
+
+// ------------------------------------------------------------------ entry points (bodies in imp.rs)
+mod imp;
+/// Sound that is being conformed in the background, and how far it is (0..1).
+pub fn conforming() -> Vec<(std::path::PathBuf, f32)> {
+    imp::conforming()
+}
+/// Content id of a file that survives renames and moves (`MediaInfo::fingerprint`), without probing it.
+pub fn fingerprint(path: &Path) -> Result<u64> {
+    Ok(pn_demux::fingerprint(&pn_demux::Reader::open(path)?))
+}
+pub use imp::ident::{Stamp, There};
+/// What lies under a path now: its number, size, time and ends. Whatever keeps something of a file asks this, or the facts of an item that were
+/// compared with it (`there`).
+pub fn stamp(path: &Path) -> Result<Stamp> {
+    imp::ident::stamp(path)
+}
+/// The same of pictures. Of a sequence it is another one when any of them is (its ends are not read).
+pub fn stamp_as(path: &Path, how: Pictures) -> Result<Stamp> {
+    match how {
+        Pictures::Run { first, frames, .. } => imp::ident::stamp_run(path, first, frames),
+        _ => imp::ident::stamp(path),
+    }
+}
+/// What the pictures of a sequence were: as it was imported, or where that is not known as they were at the first look of this session.
+pub fn remembered(path: &Path, was: &MediaInfo) -> pn_model::Members {
+    imp::ident::remembered(path, was)
+}
+/// Whether the pictures with the numbers of a sequence that lie around `path` are those that were imported; None: nothing is remembered of them.
+pub fn same_members(path: &Path, was: &MediaInfo) -> Option<bool> {
+    imp::ident::same_members(path, was)
+}
+/// Pictures of a sequence that have another shape than the sequence has, by their place, with their sizes. Opens nothing.
+pub fn other_shapes(path: &Path, info: &MediaInfo) -> Vec<(i64, (u32, u32))> {
+    imp::other_shapes(path, info)
+}
+/// Pictures that are numbered on before or behind a sequence and were not there when it was imported.
+pub fn new_beside(path: &Path, was: &MediaInfo) -> Vec<std::path::PathBuf> {
+    imp::new_beside(path, was)
+}
+/// What lies under `path`, of which `was` was imported. Without `closely` the ends are read only of files that were touched since a look at them.
+pub fn there(path: &Path, was: &MediaInfo, d: &Decode, closely: bool, read: &dyn Fn(&Path) -> Result<MediaInfo>) -> There {
+    imp::ident::there(path, was, d, closely, read)
+}
+/// What the ends of a file hold, as `MediaInfo::fingerprint`; 0: it cannot be read. Read once for what the folder says of it.
+pub fn ends(path: &Path) -> u64 {
+    imp::ident::alone(path).map_or(0, |s| s.ends)
+}
+/// What the folder says of a file, as a number that changes with everything that is done to it: for long lists, of which nothing is read.
+pub fn mark(path: &Path) -> Option<u64> {
+    Some(mark_of(&std::fs::metadata(path).ok()?))
+}
+pub fn mark_of(m: &std::fs::Metadata) -> u64 {
+    imp::ident::mark(m)
+}
+/// The facts are those of the file that lies there now. What was made of a file is kept under their stamp only if this holds afterwards.
+pub fn still(path: &Path, info: &MediaInfo) -> bool {
+    imp::ident::still(path, info)
+}
+/// Probe any supported file (movies through pn-demux, stills, image sequences "shot.%04d.exr" / first frame, audio files), with AVFoundation as fallback for exotic containers.
+pub fn probe(path: &Path) -> Result<MediaInfo> {
+    imp::probe_as(path, &Decode::default())
+}
+/// `probe` of a file that is read in a certain way.
+pub fn probe_as(path: &Path, d: &Decode) -> Result<MediaInfo> {
+    imp::probe_as(path, d)
+}
+/// Who decodes a codec on this Mac.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct DecoderInfo {
+    pub codec: &'static str,
+    pub fourcc: String,
+    /// hardware, system, extension, Pounce or none.
+    pub by: &'static str,
+    /// The media extension that is active for it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub extension: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+pub fn decoders() -> Vec<DecoderInfo> {
+    imp::decoders()
+}
+/// Chapters and subtitle streams of a movie.
+#[derive(Clone, Debug, Default)]
+pub struct Words {
+    pub chapters: Vec<(Time, String)>,
+    pub streams: Vec<pn_demux::texts::TextStream>,
+}
+pub fn words(path: &Path) -> Result<Words> {
+    let c = pn_demux::open(path)?;
+    Ok(Words { chapters: pn_demux::texts::chapters(&c), streams: pn_demux::texts::streams(&c) })
+}
+/// Text of a subtitle stream: from, to, what, on the media clock.
+pub fn cues(path: &Path, stream: u32) -> Result<Vec<(Time, Time, String)>> {
+    let c = pn_demux::open(path)?;
+    let all = pn_demux::texts::streams(&c);
+    let s = all.get(stream as usize).with_context(|| format!("{} has {} subtitle streams, not {}", path.display(), all.len(), stream as u64 + 1))?;
+    Ok(pn_demux::texts::cues(&c, s)?.into_iter().map(|q| (q.at, q.end, q.text)).collect())
+}
+/// Further files of the recording that a file begins: later pieces, and sound beside the picture. They are read with it (`MediaInfo::meta`
+/// "segments", "sound_files").
+pub fn others(path: &Path) -> Vec<std::path::PathBuf> {
+    pn_demux::spans::spans(path).files().into_iter().filter(|p| p != path).collect()
+}
+/// Numbered pictures: the runs among files, and the first picture of the run that one belongs to.
+pub use imp::{run_of, runs};
+/// Layers of a Photoshop document that have pixels, from the lowest up; empty for other files. The k-th is part k + 1 (`Decode::part`).
+pub fn layers(path: &Path) -> Result<Vec<LayerInfo>> {
+    imp::layers(path)
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct LayerInfo {
+    pub name: String,
+    pub groups: Vec<String>,
+    pub visible: bool,
+    /// Per cent.
+    pub opacity: f32,
+    /// As Photoshop calls it: "norm", "mul ", "scrn", ...
+    pub blend: String,
+    /// OpenEXR: the channels it is of, how they are packed, and whether it is deep (which is not read).
+    pub channels: Vec<String>,
+    pub compression: String,
+    pub deep: bool,
+}
+/// Why the pictures of a file cannot be decoded on this Mac, as a decoder says it of the first one. None: they can be, or it is another matter than
+/// decoders. What every Mac decodes (H.264 and HEVC of 4:2:0, ProRes) is not asked for.
+pub fn undecoded(path: &Path, info: &MediaInfo, decode: Decode) -> Option<String> {
+    let v = info.video.first()?;
+    let sure = match v.codec.as_str() {
+        "h264" => v.bit_depth <= 8 && v.chroma == 420 && !v.interlaced,
+        "hevc" => v.bit_depth <= 10 && v.chroma == 420,
+        c => c.starts_with("prores") && !c.contains("raw") || c == "image",
+    };
+    if sure || info.is_still() || v.frames < 1 {
+        return None;
+    }
+    let e = open_video(path, 0, OpenOptions { downscale: 0, decode, ..Default::default() }).and_then(|s| s.get(0)).err()?;
+    (MediaError::of(&e) == Some(Fault::Decoder)).then(|| format!("{e:#}"))
+}
+/// Can this Mac develop RAW photographs of a camera ("NIKON Z f", "ILCE-7RM5")?
+pub fn develops(model: &str) -> bool {
+    imp::develops(model)
+}
+/// The files behind a path: all pictures of a sequence (gaps left out), else the file itself.
+pub fn files_of(path: &Path, d: &Decode) -> Result<Vec<std::path::PathBuf>> {
+    imp::files_of(path, d)
+}
+/// A still, or a picture of a sequence, by its name.
+pub fn is_image(path: &Path) -> bool {
+    imp::is_image(path)
+}
+/// A picture of a format of film and effects (EXR, DPX): numbered ones are a sequence unless somebody says otherwise.
+pub fn is_film(path: &Path) -> bool {
+    imp::is_film(path)
+}
+/// Width and height of a picture file; None = it is none that can be read.
+pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
+    imp::picture_size(path)
+}
+/// The camera that recorded a file ("Sony ILCE-7RM5"), or recorded the one that a sidecar belongs to: such a file is the only one of its kind and
+/// is never replaced. A link is not what it points to. None: a program made it, or it does not say.
+pub fn recorded_by(path: &Path) -> Option<String> {
+    const MEDIA: &[&str] = &[
+        "mov", "mp4", "m4v", "mxf", "mts", "m2ts", "avi", "mkv", "insv", "braw", "r3d", "nev", "crm", "ari", "arx", "jpg", "jpeg", "heic", "hif", "dng", "nef", "arw", "cr2", "cr3", "raf", "rw2", "orf",
+    ];
+    const BESIDE: &[&str] = &["srt", "xml", "lrf", "lrv", "thm", "xmp", "wav"];
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let of = |f: &Path| {
+        let i = probe(f).ok()?;
+        let what: Vec<&str> = ["camera.make", "camera.model"].iter().filter_map(|k| i.meta.get(*k)).map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        (!what.is_empty()).then(|| what.join(" "))
+    };
+    let ext = file_ext(&path.to_string_lossy());
+    if MEDIA.contains(&ext.as_str()) {
+        return of(path);
+    }
+    if !BESIDE.contains(&ext.as_str()) {
+        return None;
+    }
+    // what Sony cameras write beside a clip says so itself, wherever it was copied to
+    if ext == "xml" {
+        let mut b = vec![];
+        let _ = std::fs::File::open(path).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 16 << 10), &mut b));
+        let t = String::from_utf8_lossy(&b);
+        if t.contains("NonRealTimeMeta") {
+            let of = |k: &str| t.split_once(&format!("{k}=\"")).and_then(|x| x.1.split('"').next()).filter(|x| !x.is_empty() && x.len() < 60).map(str::to_string);
+            let who: Vec<String> = [of("manufacturer"), of("modelName")].into_iter().flatten().collect();
+            return Some(if who.is_empty() { "a camera".into() } else { who.join(" ") });
+        }
+    }
+    let stem = file_stem(&path.to_string_lossy()).to_lowercase();
+    // C0014M01.XML is of C0014.MP4
+    let belongs = |clip: &str| stem == clip || stem.strip_prefix(clip).is_some_and(|r| r.len() == 3 && r.starts_with('m') && r[1..].bytes().all(|b| b.is_ascii_digit()));
+    let beside = std::fs::read_dir(path.parent()?).ok()?.flatten().map(|e| e.path()).filter(|p| {
+        let s = p.to_string_lossy();
+        p != path && belongs(&file_stem(&s).to_lowercase()) && MEDIA.contains(&file_ext(&s).as_str())
+    });
+    beside.take(8).find_map(|f| of(&f))
+}
+/// Start the system's decoders and compile shaders in the background, so that the first clip opens as fast as later ones. Call at launch.
+pub fn warm_up() {
+    imp::warm_up()
+}
+/// The Mac is hot or saves energy: nothing is made only in case it is needed.
+pub fn strained() -> bool {
+    imp::power::strained()
+}
+/// Let go of every file under a path (a volume that is to be ejected): handles are closed and read-ahead and conforming of sound stop. Returns
+/// the files that are still being read; sources stay usable and open their file again when a frame is wanted.
+pub fn release(under: &Path) -> Vec<std::path::PathBuf> {
+    imp::release(under)
+}
+/// Opened sources are shared: the same (path, stream, options) returns the same object while alive.
+pub fn open_video(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn VideoSource>> {
+    let v = imp::open_video(path, stream, o).map_err(|e| explained(path, o.decode.pictures, e))?;
+    if let (Some(p), 0) = (path.to_str(), stream) {
+        let i = v.info();
+        let own = Turned { rotation: i.rotation, mirrored: i.mirrored, width: i.width, height: i.height };
+        // (the lock of reading ends here: opening the same file again writes nothing)
+        let known = TURNED.read().get(p).copied();
+        if known != Some(own) {
+            TURNED.write().insert(p.into(), own);
+        }
+    }
+    Ok(v)
+}
+/// Throws away what is kept of the sound of a file (samples and peaks, every stream and rate): the next that opens it makes it anew, in the
+/// background. Who has it open keeps reading what there was. How many entries there were.
+pub fn forget_sound(path: &Path) -> Result<usize> {
+    imp::forget_audio(path).map_err(|e| explained(path, Pictures::Auto, e))
+}
+/// How the pictures of a file lie in it, as it says itself.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Turned {
+    /// Degrees clockwise, after they are mirrored.
+    pub rotation: u16,
+    pub mirrored: bool,
+    /// Of the upright picture.
+    pub width: u32,
+    pub height: u32,
+}
+static TURNED: parking_lot::RwLock<std::collections::BTreeMap<String, Turned>> = parking_lot::RwLock::new(std::collections::BTreeMap::new());
+/// Of a file that was opened: one that stands in for another (a proxy) need not lie as that one does. Never reads the disk.
+pub fn turned(path: &str) -> Option<Turned> {
+    TURNED.read().get(path).copied()
+}
+pub fn open_audio(path: &Path, stream: u32, rate: u32) -> Result<Arc<dyn AudioAsset>> {
+    imp::open_audio(path, stream, rate).map_err(|e| explained(path, Pictures::Auto, e))
+}
+/// Poster/filmstrip frame scaled to fit max_w×max_h (fast path: nearest keyframe unless exact), upright, raw camera code values converted only YCbCr->RGB (grading is the renderer's job). BGRA8 bytes.
+pub fn thumbnail(path: &Path, stream: u32, t: Time, max_w: u32, max_h: u32, exact: bool) -> Result<(u32, u32, Vec<u8>)> {
+    imp::thumbnail(path, stream, t, max_w, max_h, exact, &Decode::default())
+}
+/// `thumbnail` of a file that is read in a certain way.
+pub fn thumbnail_as(path: &Path, stream: u32, t: Time, max_w: u32, max_h: u32, exact: bool, d: &Decode) -> Result<(u32, u32, Vec<u8>)> {
+    imp::thumbnail(path, stream, t, max_w, max_h, exact, d)
+}
+/// How far in time a small picture that is not `exact` is from the one that is asked for.
+pub fn key_frame_off(path: &Path, stream: u32, t: Time) -> Result<Time> {
+    imp::key_frame_off(path, stream, t)
+}
+/// The decoded picture behind `thumbnail` (nearest keyframe unless exact), full size and untouched, as the renderer takes it. Movies only.
+pub fn poster(path: &Path, stream: u32, t: Time, exact: bool) -> Result<FrameRef> {
+    imp::poster(path, stream, t, exact).map_err(|e| explained(path, Pictures::Auto, e))
+}
+pub fn load_image(path: &Path) -> Result<Image> {
+    imp::load_image(path).map_err(|e| explained(path, Pictures::One, e))
+}
+pub fn save_image(path: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()> {
+    imp::save_image(path, img, f, quality)
+}
+/// Encode to memory (MCP frames): Jpeg/Png8 only.
+pub fn encode_image(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
+    imp::encode_image(img, f, quality)
+}
+/// Film that was spread over the fields of a recording of 29.97, by the fields that repeat (a second of it in three places is decoded).
+pub fn find_pulldown(path: &Path, stream: u32, top_first: bool, d: Decode) -> Result<Option<pn_model::decode::Pulldown>> {
+    imp::find_pulldown(path, stream, top_first, d)
+}
+/// Writes a timecode (frames since 00:00:00:00) and its rate into a picture that was encoded: DPX and OpenEXR have a place for it, others stay as they are.
+pub fn stamp_timecode(picture: &mut Vec<u8>, f: ImageFormat, frame: i64, rate: FrameRate, drop: bool) {
+    imp::stamp_timecode(picture, f, frame, rate, drop)
+}
+/// How an OpenEXR file is packed.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExrCompression {
+    #[default]
+    Zip,
+    Zips,
+    Piz,
+    Rle,
+    None,
+    /// With a loss that is not seen.
+    Dwaa,
+    Dwab,
+}
+impl ExrCompression {
+    pub(crate) fn of(self) -> pn_image::exr::Compression {
+        use pn_image::exr::Compression as C;
+        match self {
+            ExrCompression::Zip => C::Zip,
+            ExrCompression::Zips => C::Zips,
+            ExrCompression::Piz => C::Piz,
+            ExrCompression::Rle => C::Rle,
+            ExrCompression::None => C::None,
+            ExrCompression::Dwaa => C::Dwaa,
+            ExrCompression::Dwab => C::Dwab,
+        }
+    }
+}
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Exr {
+    pub compression: ExrCompression,
+    /// 32 bits a value in place of 16.
+    pub float: bool,
+}
+/// An OpenEXR file; `alpha`: with a channel of transparency also where everything is opaque.
+pub fn encode_exr(img: &Image, alpha: bool, how: Exr) -> Result<Vec<u8>> {
+    imp::encode_exr(img, alpha, how)
+}
+/// `encode_image` with a channel of transparency also where everything is opaque: pictures of a sequence are all laid out alike.
+pub fn encode_image_with_alpha(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
+    imp::encode_image_with_alpha(img, f, quality)
+}
+/// The profile that a picture of this space is written with; none for log and HDR.
+pub fn icc_profile(id: &str) -> Option<Vec<u8>> {
+    imp::icc_profile(id)
+}
+/// A zlib stream.
+pub fn zlib(data: &[u8]) -> Vec<u8> {
+    imp::zlib(data)
+}
+pub fn create_writer(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
+    imp::create_writer(path, s)
+}
+pub fn write_wav(path: &Path, rate: u32, channels: u32, bits: u32, samples: &[f32]) -> Result<()> {
+    imp::write_wav(path, rate, channels, bits, samples)
+}
+
+/// How long a frame is tried again before it is not available (the system's decoders fail at times).
+pub fn patience() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    if let Some(d) = inject::patience() {
+        return d;
+    }
+    std::time::Duration::from_secs(10)
+}
+/// Failures of the system's decoders on demand, for tests (not in release builds).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod inject {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+    use std::sync::{Mutex, RwLock};
+    use std::time::{Duration, Instant};
+    /// For a file and a sample in decoding order (None: a decoder is made): the status that the system gives.
+    pub type Rule = Box<dyn Fn(&Path, Option<u32>) -> Option<i32> + Send + Sync>;
+    static RULES: RwLock<(Vec<(u64, Rule)>, u64, Option<Duration>)> = RwLock::new((Vec::new(), 0, None));
+    /// As long as it lives.
+    pub struct Injected(u64);
+    pub fn rule(r: impl Fn(&Path, Option<u32>) -> Option<i32> + Send + Sync + 'static) -> Injected {
+        let mut g = RULES.write().unwrap_or_else(|e| e.into_inner());
+        g.1 += 1;
+        let id = g.1;
+        g.0.push((id, Box::new(r)));
+        Injected(id)
+    }
+    impl Drop for Injected {
+        fn drop(&mut self) {
+            RULES.write().unwrap_or_else(|e| e.into_inner()).0.retain(|r| r.0 != self.0)
+        }
+    }
+    /// Where the preparing of sound stands still while it is held: before it gets a turn (what a busy Mac does), or with the turn just taken.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    pub enum Turn {
+        Queue,
+        Start,
+    }
+    /// How often each is held, and how many stand at the start.
+    static TURNS: Mutex<([u32; 2], u32)> = Mutex::new(([0; 2], 0));
+    /// As long as it lives.
+    pub struct Held(Turn);
+    pub fn hold_sound(t: Turn) -> Held {
+        TURNS.lock().unwrap_or_else(|e| e.into_inner()).0[t as usize] += 1;
+        Held(t)
+    }
+    impl Drop for Held {
+        fn drop(&mut self) {
+            TURNS.lock().unwrap_or_else(|e| e.into_inner()).0[self.0 as usize] -= 1
+        }
+    }
+    /// How many sounds have their turn and stand at the start.
+    pub fn standing() -> u32 {
+        TURNS.lock().unwrap_or_else(|e| e.into_inner()).1
+    }
+    pub(crate) fn held(t: Turn) -> bool {
+        TURNS.lock().unwrap_or_else(|e| e.into_inner()).0[t as usize] > 0
+    }
+    pub(crate) fn stand() {
+        let count = |by: i32| {
+            let mut g = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+            g.1 = g.1.saturating_add_signed(by)
+        };
+        if held(Turn::Start) {
+            count(1);
+            while held(Turn::Start) {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            count(-1)
+        }
+    }
+    pub fn set_patience(d: Option<Duration>) {
+        RULES.write().unwrap_or_else(|e| e.into_inner()).2 = d
+    }
+    /// What the system's decoders really said that was no success: when, the status, in hardware, and how many sessions there were in hardware
+    /// and in software.
+    pub type Said = (Instant, i32, bool, i32, i32);
+    static SAID: Mutex<Vec<Said>> = Mutex::new(Vec::new());
+    static ALIVE: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+    pub fn alive() -> (i32, i32) {
+        (ALIVE[0].load(Relaxed), ALIVE[1].load(Relaxed))
+    }
+    pub fn said() -> Vec<Said> {
+        std::mem::take(&mut SAID.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    pub(crate) fn count(hardware: bool, by: i32) {
+        ALIVE[!hardware as usize].fetch_add(by, Relaxed);
+    }
+    pub(crate) fn note(status: i32, hardware: bool) {
+        if status != 0 {
+            let mut g = SAID.lock().unwrap_or_else(|e| e.into_inner());
+            if g.len() < 100_000 {
+                g.push((Instant::now(), status, hardware, alive().0, alive().1))
+            }
+        }
+    }
+    pub(crate) fn patience() -> Option<Duration> {
+        RULES.read().unwrap_or_else(|e| e.into_inner()).2
+    }
+    fn ask(p: &Path, sample: Option<u32>) -> Option<i32> {
+        let g = RULES.read().unwrap_or_else(|e| e.into_inner());
+        g.0.iter().find_map(|r| (r.1)(p, sample))
+    }
+    pub(crate) fn decode(p: &Path, sample: u32) -> Option<i32> {
+        ask(p, Some(sample))
+    }
+    pub(crate) fn open(p: &Path) -> Option<i32> {
+        ask(p, None)
+    }
+}

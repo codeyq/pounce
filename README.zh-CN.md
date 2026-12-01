@@ -1,0 +1,138 @@
+<p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
+
+# Pounce
+
+Pounce 是 macOS 上的专业视频剪辑、调色和音频软件，用 Rust 和 Metal 写成，不依赖任何界面框架。每个功能都是一条命令，人（窗口）、脚本（命令行）和 AI（MCP）调用的是同一条。
+
+## 安装
+
+需要 macOS 15 以上、Apple 芯片的 Mac，没有 Intel 版。
+
+1. 从 [Releases](https://github.com/codeyq/pounce/releases) 下载 `Pounce-<版本>-macos-arm64.zip`。发布的都是预览版，没有整体过项目的发布检查。
+2. 想核对的话：`shasum -a 256 -c Pounce-<版本>-macos-arm64.zip.sha256`
+3. 解压，把 Pounce.app 拖进“应用程序”。
+4. 打开。第一次 macOS 会拦住（临时签名，没有公证）：关掉提示，到“系统设置”的“隐私与安全性”，在 Pounce 那一行点“仍要打开”。只对你信得过的副本这样做。
+5. 先退出正在运行的旧版本。重要的工程先另存一份：旧版本打开新文件时，不认识的字段按默认显示。
+
+要卸载，删掉 Pounce.app。设置、资料库和缓存在 `~/Library/Application Support/Pounce` 和设置里写明的缓存文件夹，手册列出了每一处位置。
+
+![剪辑页：素材池、查看器、检查器和时间线](docs/images/edit-zh.jpg)
+
+**状态：开发中，还没到 1.0。** 计划里有 707 项功能，按剪辑师的使用频率排序，分 12 个里程碑。377 项完成（按使用频率加权 72.7%），123 项做了一部分。“完成”是说定义里的每一句都有一条测试，它不成立时测试会失败；做了一部分的功能可能可用，但不作保证。发布的都是预览版，没有整体过项目的发布检查。按版本的更新见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 能做什么
+
+| 页面 | 内容 |
+|---|---|
+| 媒体 | 存储卡拷贝与校验（xxHash、MHL）、识别相机与 Log、规则智能素材箱、查找、按声音和时间码同步、多机位 |
+| 剪辑 | 插入、覆盖、波纹、滚动、滑移、滑动、J/L 切、按数字修剪、变速曲线、转场、标题（中文和日文排版）、字幕、转写文本、关键帧、复合片段、稳定 |
+| 调色 | 相机 Log 的色彩管理，或自选 LUT，或都不用；节点图；一级、对数色轮、HDR 分区、曲线、限定器、窗口、跟踪、镜头匹配、静帧、调色记忆、示波 |
+| 音频 | 混音台和总线，单声道、立体声、5.1、7.1 主输出，自动化，均衡、动态、混响、降噪、自动闪避，响度测量与规整，Audio Unit，静音切除 |
+| 交付 | 队列；H.264、HEVC、ProRes、图像序列（PNG、TIFF、EXR、DPX）、动图和声音文件；SDR、PQ、HLG；EDL、FCPXML、OTIO、XML；写完后核对文件 |
+
+| 调色 | 音频 |
+|---|---|
+| ![调色页：镜头、查看器、节点、示波、色轮和曲线](docs/images/color-zh.jpg) | ![音频页：时间线、混音台、响度](docs/images/audio-zh.jpg) |
+
+![交付页：队列、查看器和时间线](docs/images/deliver-zh.jpg)
+
+图是程序自己画的（没有开窗口），素材是为测试生成的，图里的文件名和相机都是虚构的。
+
+## 怎么搭的
+
+```mermaid
+flowchart LR
+  subgraph callers [谁在用]
+    W[窗口]
+    C[命令行]
+    A[AI，经 MCP]
+  end
+  R[命令登记表<br/>名字、参数、撤销、中英文]
+  W --> R
+  C --> R
+  A --> R
+  R --> E[引擎<br/>工程、撤销历史、队列、缓存]
+  E --> M[模型<br/>不可变快照、精确时间]
+  E --> D[解码<br/>封装由安全 Rust 解析，画面由 VideoToolbox]
+  E --> G[渲染<br/>Metal、半精度浮点、色彩]
+  E --> S[音频<br/>混音、时钟、效果]
+  D --> G
+  G --> V[查看器或文件]
+  S --> V
+```
+
+一帧画面从文件到屏幕，全程不离开 GPU：
+
+```mermaid
+flowchart LR
+  F[媒体文件] --> X[解封装<br/>内存安全] --> H[硬件解码] --> T[GPU 纹理<br/>不复制]
+  T --> I[输入变换<br/>Log 到线性光] --> N[调色节点和特效] --> O[合成<br/>半精度浮点] --> Y[输出变换<br/>SDR、PQ、HLG] --> P[显示器或编码器]
+```
+
+各 crate 只朝一个方向依赖：
+
+```mermaid
+flowchart LR
+  base --> model & color
+  model & color --> gpu --> demux & media
+  demux & media --> audio --> render --> engine --> commands --> mcp & ui & views --> pounce
+```
+
+`unsafe` 只出现在系统的边界（Metal、VideoToolbox、CoreAudio、AppKit、文字排版）。读取外部文件的代码全部禁用 `unsafe`。
+
+## 相机和格式
+
+优先支持 Nikon Z f、Sony A7R V、DJI Osmo Pocket 4、DJI Mini 4 Pro 和 Apple ProRes。Log 由文件的元数据识别；每个片段可以自选色彩管理、官方 LUT、风格或什么都不用。识别规则和 Log 曲线来自公开资料和自己生成的文件，其中几台相机的真机素材还没有测过。仓库里不含任何厂商的 LUT 或 SDK。把 `.cube` 放进 `~/Library/Application Support/Pounce/LUTs/<厂商>/`，程序会按文件内容核对是不是官方文件。不支持 Nikon N-RAW 和 RED R3D。
+
+格式约定见 [docs/FORMATS.md](docs/FORMATS.md)：每边 16 到 16,384 像素，帧率 12 到 240（时间线到 120）。在一台 Apple M4 Pro 的 MacBook 上测得：4K60 时间线播放没有迟到的帧；带四个调色节点的 4K60 HEVC 10 位导出是实时的 1.5 倍。8K60 能读，但不能实时播放。别的 Mac 没有测。已知的限制见手册的[排障与已知限制](docs/manual/zh-CN/troubleshooting.md)。
+
+## 使用手册
+
+[docs/manual/zh-CN](docs/manual/zh-CN/index.md)（简体中文）和 [docs/manual](docs/manual/index.md)（English）：系统要求和安装、十分钟一部片子、五个页面、剪辑、调色、声音、交付、AI、命令行、[全部按键](docs/manual/zh-CN/keys.md)、格式和相机、排障和已知限制。没法试的部分（影片编码、录音、插件窗口）依据程序的规格写。
+
+## 给 AI 用
+
+Pounce 自带 [MCP](https://modelcontextprotocol.io) 服务，列出 59 个工具，全部约 120 个。
+
+```sh
+claude mcp add pounce -- /Applications/Pounce.app/Contents/MacOS/pounce mcp
+```
+
+程序开着时接到正在编辑的项目，否则自己开一个无界面会话。改动可以先试运行（`dry_run`）、一步撤销、原子地批处理，并防止覆盖别人的改动（`expect_rev`）；智能体可以取帧、看示波和测量，自己检查结果。会伤到你文件的动作会被拒绝，或在程序里问你。
+
+## 命令行
+
+```sh
+pounce                                   # 打开应用
+pounce call timeline_get '{}' -p a.pounce
+pounce run -p a.pounce < steps.jsonl     # 每行一个 {"tool": ..., "args": ...}
+pounce render -p a.pounce --preset youtube_4k --out a.mp4
+pounce tools                             # 全部命令
+pounce probe clip.mov                    # 文件里有什么
+```
+
+## 构建
+
+需要 macOS 15 以上、Apple Silicon、Xcode 命令行工具和 Rust 稳定版。着色器在运行时编译。
+
+```sh
+cargo build --release -p pounce
+tools/bundle.sh dist out                 # out/Pounce.app，临时签名
+cargo test -p pn-model                   # 按 crate 测试
+```
+
+自己编译的可以直接打开。有些测试需要生成的素材和硬件编码器，运行前先读 [docs/DEVELOPING.md](docs/DEVELOPING.md)（英文）。
+
+## 更多
+
+- [docs/manual/zh-CN](docs/manual/zh-CN/index.md)：使用手册
+- [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md)：工程文件格式
+- [docs/FORMATS.md](docs/FORMATS.md)：保证支持的素材和交付格式
+- [docs/manual/zh-CN/agents.md](docs/manual/zh-CN/agents.md)：MCP 服务，给写客户端的人
+- [docs/DEVELOPING.md](docs/DEVELOPING.md)：构建和测试
+
+## 许可
+
+源码可见，MIT 加 Commons Clause：可以使用（包括商业使用）、修改和传播，但不允许出售这个软件本身。以 [LICENSE](LICENSE) 的正文为准。程序用到的第三方库及其许可证列在 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)，应用包里也有。因为限制出售，这不是 OSI 认可的“开源”许可证。
+
+Nikon、Sony、DJI、Apple、ProRes、RED 等名称是各自所有者的商标，这里只用来说明 Pounce 支持什么。Pounce 与它们没有关系。

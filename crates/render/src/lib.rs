@@ -1,0 +1,141 @@
+//! GPU renderer: turns a `Plan` (a sequence evaluated at a time) plus decoded frames into a composited image.
+//! One render pass with programmable blending for all pixel-wise layers; only neighbourhood effects, transitions and nested
+//! sequences use intermediate textures. Grades with neighbourhood nodes (noise reduction, blur, effects) run their node graph as
+//! fused compute passes into node-space images; only the last fused segment runs inside the compositing pass.
+pub mod alpha;
+pub mod comp;
+pub mod automatic;
+mod compose;
+pub mod fx;
+pub mod grade;
+pub mod grade_cache;
+mod node_cache;
+mod graph;
+mod groups;
+pub mod identity;
+mod jit;
+mod layer;
+pub mod luts;
+pub mod mattes;
+pub mod optimised;
+pub mod output;
+pub mod plan;
+mod resample;
+pub mod scopes;
+mod shape;
+mod stages;
+pub mod steady;
+pub mod text_ffi;
+pub mod titles;
+mod titles_area;
+pub mod uniforms;
+pub mod viewer;
+mod zones;
+
+pub use compose::Renderer;
+/// Files with the masks of an outline over source frames `first..=last` of a media item.
+pub fn mask_files(media: u64, stream: u32, o: &Outline, first: i64, last: i64) -> Vec<std::path::PathBuf> {
+    pn_vision::mask::pieces(o, first, last).iter().map(|o| pn_vision::mask::file(media, stream, o)).collect()
+}
+pub use output::*;
+pub use plan::*;
+
+use crate::uniforms::*;
+use parking_lot::Mutex;
+use pn_base::*;
+use pn_color::*;
+use pn_gpu::*;
+use pn_media::{FrameRef, Layout};
+use pn_model::schemas::{self, cv};
+use pn_model::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
+
+/// Supplies decoded frames. None = not available (layer is skipped and the result is flagged incomplete).
+pub trait Frames {
+    fn frame(&self, need: &Need) -> Option<FrameRef>;
+}
+impl<F: Fn(&Need) -> Option<FrameRef>> Frames for F {
+    fn frame(&self, n: &Need) -> Option<FrameRef> {
+        self(n)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RenderInfo {
+    pub complete: bool,
+    pub layers: u32,
+    pub passes: u32,
+    /// Pictures of nodes that were kept from before (`node_cache`).
+    pub kept: u32,
+    /// All node programs were drawn by specialised shaders (there was at least one).
+    pub jit: bool,
+    /// Node programs drawn by the interpreter while their shaders are being made.
+    pub interpreted: u32,
+    /// Things that could not be done as asked (missing LUT, failed effect, ...): the picture shows a fallback there.
+    pub warnings: Vec<String>,
+    /// Source frames that were not there, or not what their file holds.
+    pub lacks: Vec<Lack>,
+}
+/// A source frame a picture was made without, or with something in its place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lack {
+    pub clip: Id,
+    pub media: Id,
+    /// Media time.
+    pub t: Time,
+    /// The frame whose place another picture takes; None: nothing was shown.
+    pub concealed: Option<i64>,
+}
+impl RenderInfo {
+    pub(crate) fn warn(&mut self, tag: &str, msg: String) {
+        logw!(tag, "{msg}");
+        self.warnings.push(msg);
+    }
+}
+
+/// Everything recording functions need about the frame being rendered.
+pub(crate) struct Env<'a> {
+    pub plan: &'a Plan,
+    pub frames: &'a dyn Frames,
+    pub q: &'a Queue,
+    /// What the layer being prepared will be composited over (only for layers that asked for it).
+    pub below: Option<&'a Tex>,
+}
+
+/// Compiles shaders on a background thread, so that the first picture, scope, title or effect does not wait for them. Call once at start.
+pub fn warm() {
+    sys::spawn("pounce.warm", sys::Qos::UserInitiated, warm_here);
+}
+/// The same on this thread (tests).
+#[doc(hidden)]
+pub fn warm_here() {
+    for (what, step) in WARM {
+        if let Err(e) = step() {
+            loge!("render", "compiling shaders of {what} ahead: {e:#}")
+        }
+    }
+}
+const WINDOWS: [Fmt; 3] = [fmt::RGBA16F, fmt::BGR10A2, fmt::RGBA8];
+type Step = fn() -> Result<()>;
+const WARM: [(&str, Step); 6] = [
+    ("layers", || Renderer::global().warm()),
+    ("viewer", || WINDOWS.into_iter().try_for_each(viewer::warm)),
+    ("scopes", || WINDOWS.into_iter().try_for_each(scopes::warm)),
+    ("titles", titles::warm),
+    ("effects", fx::warm),
+    ("first uses", fx::first::warm),
+];
+
+/// `Clip::generator` of a watermark that lies on a timeline.
+pub const WATERMARK: &str = "watermark";
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn everything_compiles_ahead() {
+        for (what, step) in super::WARM {
+            step().unwrap_or_else(|e| panic!("{what}: {e:#}"))
+        }
+    }
+}

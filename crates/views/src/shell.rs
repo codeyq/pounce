@@ -1,0 +1,972 @@
+//! The window (ui-spec 4): top bar, page, bottom bar. Pages are arrangements of the same panels and nothing else (G-13).
+use crate::browser::{Browser, View};
+use crate::assemble::Assemble;
+use crate::history::History;
+use crate::host::Host;
+use crate::inspector::{Inspector, Width};
+use crate::keyframes::Keyframes;
+use crate::layout::{self, Dock, PanelId};
+use crate::loudness::Loudness;
+use crate::meters::Meters;
+use crate::mixer::Mixer;
+use crate::nodes::Nodes;
+use crate::overview::Overview;
+use crate::queue::Queue;
+use crate::scopes::Scopes;
+use crate::session::{PAGES, Page, Session};
+use crate::shots::Shots;
+use crate::timeline::Timeline;
+use crate::verbs::{self, view::CLUSTER};
+use crate::viewer::Viewer;
+use crate::win::Second;
+use crate::{agent, bars, displays, keyboard, leave, palette, registry, start, strings, verbs::document};
+use pn_commands::App as Commands;
+use pn_ui::i18n::Entry;
+use pn_ui::prelude::*;
+use std::sync::Arc;
+
+pub const STRINGS: &[Entry] = &[
+    ("app.volume_in_use", "“{name}” is being played or rendered from and cannot be ejected now", "正在播放或渲染“{name}”里的素材，现在不能推出"),
+    ("shell.dock", "Panels of this dock", "此区域的面板"),
+    ("shell.hide_panel", "Hide panel", "隐藏面板"),
+    ("shell.reset_size", "Reset size", "重置大小"),
+    ("shell.drawers", "The panel opens over the page in a tall window", "竖窗中，面板叠在页面上打开"),
+];
+
+/// One of each panel (4.4).
+#[derive(Default)]
+pub struct Panels {
+    pub browser: Browser,
+    pub viewer: Viewer,
+    pub inspector: Inspector,
+    pub timeline: Timeline,
+    pub shots: Shots,
+    pub overview: Overview,
+    pub nodes: Nodes,
+    pub scopes: Scopes,
+    pub keyframes: Keyframes,
+    pub mixer: Mixer,
+    pub loudness: Loudness,
+    pub meters: Meters,
+    pub queue: Queue,
+    pub history: History,
+    pub assemble: Assemble,
+}
+/// A panel being dragged by its title.
+struct PanelDrag(PanelId);
+pub struct Shell {
+    pub s: Session,
+    pub panels: Panels,
+    pub host: Arc<Host>,
+    palette: palette::Palette,
+    start: start::Start,
+    bars: bars::Bars,
+    keys: keyboard::Keyboard,
+    cinema: Cinema,
+    /// Panels of the second window, while it is open.
+    second: Option<Box<displays::Panels>>,
+    ready: bool,
+    applied: Option<(crate::prefs::Prefs, Page)>,
+    was_playing: bool,
+    /// Panel whose title is pressed, and where the press began.
+    grab: Option<(PanelId, Vec2)>,
+    /// A frame has been shown.
+    pub seen: bool,
+}
+/// Transport of the cinema viewer (4.10).
+#[derive(Default)]
+struct Cinema {
+    /// Time of the last pointer motion.
+    moved: f64,
+}
+fn clamp(v: f32, a: f32, b: f32) -> f32 {
+    v.round().clamp(a, b.max(a))
+}
+impl Shell {
+    /// Around an open project, without settings of its own (tests, screenshots). The application uses `Shell::real`.
+    pub fn new(app: Arc<Commands>) -> Shell {
+        strings::register();
+        let host = Host::new(app.clone());
+        Shell {
+            s: Session::new(app),
+            panels: Panels::default(),
+            host,
+            palette: Default::default(),
+            start: Default::default(),
+            bars: Default::default(),
+            keys: Default::default(),
+            cinema: Default::default(),
+            second: None,
+            ready: false,
+            applied: None,
+            was_playing: false,
+            grab: None,
+            seen: false,
+        }
+    }
+    /// The application: settings from disk, journal, agents; the start panel while nothing is open.
+    pub fn real(app: Arc<Commands>) -> Shell {
+        let mut sh = Shell::new(app.clone());
+        let s = &mut sh.s;
+        s.real = true;
+        s.files.journal = true;
+        app.recent.list();
+        let p = crate::prefs::Prefs::load();
+        p.apply_engine();
+        s.set_prefs(p);
+        app.engine.cache.run();
+        let d = app.engine.doc.snapshot();
+        s.open = !(d.path.is_empty() && d.media.is_empty() && d.sequences.is_empty());
+        *app.ui.write() = Some(sh.host.clone());
+        agent::install(&app, &sh.s.agent);
+        crate::prefs::install(&app);
+        sh
+    }
+    /// What is selected and where the playhead is, for those who follow it: by the person, or by the agent whose hand this pass was.
+    fn tell_events(&mut self) {
+        let s = &self.s;
+        let driver = self.host.driver();
+        let actor = if s.driven && !driver.is_empty() { driver } else { "person".into() };
+        let rev = s.app.engine.doc.revision();
+        s.app.events.selection(&actor, rev, s.sel.iter().map(|o| s.addr(o)).collect());
+        // (what is played is the program; the source viewer is the person's own)
+        if let Some(q) = s.seq().filter(|_| !s.dragging()) {
+            s.app.events.hand(&actor, rev, q, s.app.engine.playback.position(), s.app.engine.playback.is_playing())
+        }
+    }
+    fn first(&mut self, ui: &mut Ui) {
+        self.ready = true;
+        ui.cmds.register(registry::CMDS);
+        ui.cmds.register(verbs::view::HIDDEN);
+        keyboard::apply_keys(ui, &self.s.prefs);
+        let e = &self.s.app.engine;
+        let w = ui.waker();
+        e.playback.on_frame(move || w.wake());
+        let w = ui.waker();
+        e.source.on_frame(move || w.wake());
+        let w = ui.waker();
+        e.doc.listen(move |_, _| w.wake());
+        let w = ui.waker();
+        e.cache.listen(move || w.wake());
+        let w = ui.waker();
+        e.background.listen(move || w.wake());
+        let w = ui.waker();
+        self.s.app.activity.listen(move || w.wake());
+        self.s.agent.set_waker(ui.waker());
+        self.s.files.set_waker(ui.waker());
+        self.host.attach(ui.waker());
+        if self.s.real {
+            if let Ok(t) = std::fs::read_to_string(layout_file()) {
+                ui.persist = Persist::load(&t);
+            }
+            self.s.win.displays = ui.plat.displays();
+            displays::restore(ui, &mut self.s);
+        }
+    }
+    /// One pass of the whole window.
+    pub fn ui(&mut self, ui: &mut Ui) {
+        if !self.ready {
+            self.first(ui);
+        }
+        self.host.enter();
+        self.s.driven = self.host.driven();
+        self.s.app.activity.set_driver(&self.host.driver());
+        let want = (self.s.prefs.clone(), self.s.page);
+        if self.applied.as_ref() != Some(&want) {
+            self.s.prefs.apply(ui, self.s.page, self.s.real);
+            if self.applied.as_ref().is_some_and(|w| w.0.keys != want.0.keys) {
+                keyboard::apply_keys(ui, &self.s.prefs);
+                ui.relayout();
+            }
+            self.applied = Some(want);
+        }
+        self.s.begin_frame();
+        self.s.told(ui);
+        document::frame(&mut self.s, ui);
+        crate::health::frame(&mut self.s, ui);
+        crate::replaced::frame(&mut self.s, ui);
+        crate::history::frame(&mut self.s, ui);
+        crate::notes::frame(&mut self.s, ui);
+        crate::diagnostics::frame(&mut self.s, ui);
+        self.host.serve(&mut self.s, &mut self.panels, ui);
+        verbs::update(&mut self.s, ui);
+        let playing = self.s.f.playing || self.s.app.engine.source.is_playing();
+        if playing && !self.was_playing {
+            // counting starts with playback (4.3)
+            self.s.app.engine.playback.reset_stats();
+        }
+        self.was_playing = playing;
+        ui.opts.quiet = playing;
+        crate::inspector::remember_left(ui, &mut self.s);
+        if ui.command(pn_ui::widgets::typed::TYPE_AGAIN) {
+            crate::inspector::type_again(ui, &mut self.s);
+        }
+        self.choice_arrow(ui);
+        crate::inspector::keep_typed(ui, &mut self.s);
+        crate::leave::settled(&mut self.s, ui);
+        self.s.win.rects.clear();
+        let full = ui.screen();
+        if !self.s.open {
+            self.start.ui(&mut self.s, ui, full);
+        } else if self.s.win.cinema {
+            self.whole_display(ui, full);
+        } else {
+            // (a panel may need a pass before its controls are there)
+            match self.s.win.keys_back {
+                Some((id, seen, left)) if ui.focus().is_none() && left > 0 => {
+                    ui.set_focus(id, seen);
+                    self.s.win.keys_back = Some((id, seen, left - 1));
+                    ui.repaint();
+                }
+                _ => self.s.win.keys_back = None,
+            }
+            self.window(ui, full);
+        }
+        if self.s.open {
+            self.windows(ui);
+        }
+        keyboard::overlay(&mut self.keys, &mut self.s, ui);
+        self.palette.ui(&mut self.s, ui);
+        crate::notes::popups(&mut self.s, ui);
+        crate::diagnostics::popups(&mut self.s, ui);
+        crate::gestures::frame(&mut self.s, ui);
+        crate::unsaved::popups(&mut self.s, ui);
+        document::questions(&mut self.s, ui);
+        leave::overlay(&self.s, ui);
+        crate::controls::frame(&mut self.s, ui);
+        self.subject(ui);
+        crate::inspector::requests(ui, &mut self.s);
+        self.escape(ui);
+        if ui.command("view.maximize") {
+            self.maximize(ui);
+        }
+        verbs::dispatch(&mut self.s, ui);
+        if let Some(id) = ui.menu_lit().map(str::to_string) {
+            self.s.hover_verb(ui, &id);
+        }
+        ui.set_run(self.s.moving.run());
+        self.s.end_frame();
+        self.tell_events();
+        if std::mem::take(&mut self.s.relook) {
+            ui.repaint();
+        }
+        if let Some(why) = self.s.undone.take() {
+            ui.held_back(why);
+        }
+        if self.s.real && ui.persist.dirty && !ui.pointer_busy() {
+            ui.persist.dirty = false;
+            self.s.files.write(layout_file(), ui.persist.save().into_bytes());
+        }
+        if playing {
+            ui.repaint();
+        }
+    }
+    fn window(&mut self, ui: &mut Ui, full: Rect) {
+        let mut r = full;
+        let bar = ui.plat.titlebar_height();
+        let top = r.cut_t(if ui.plat.fullscreen() || bar <= 0.0 { dim::TOP } else { bar.clamp(38.0, 52.0) });
+        let bottom = r.cut_b(dim::BOTTOM);
+        ui.focus_place(top, |ui| ui.focus_group(Id::new("top.bar"), |ui| self.bars.top(&mut self.s, ui, top)));
+        leave::banner(&mut self.s, ui, &mut r);
+        let page = self.s.page;
+        // ids do not depend on the page: a panel keeps its scroll, zoom and tabs wherever it appears (G-13); paths name the page
+        ui.push_scope_id(Id::new("page"), page.id());
+        match self.s.win.max {
+            Some(p) => self.panel(ui, p, r, max_dock(page, p)),
+            None if full.w < full.h => self.portrait(ui, r),
+            None => match page {
+                Page::Media => self.media(ui, r),
+                Page::Edit => self.edit(ui, r),
+                Page::Color => self.color(ui, r),
+                Page::Audio => self.audio(ui, r),
+                Page::Deliver => self.deliver(ui, r),
+            },
+        }
+        ui.pop_scope();
+        ui.focus_place(bottom, |ui| ui.focus_group(Id::new("bottom.bar"), |ui| self.bars.bottom(&mut self.s, ui, bottom)));
+        let v = self.s.win.rect_of(PanelId::Viewer);
+        ui.set_toast_anchor(v);
+    }
+    /// The subject of the session and the toolkit's are one (G-07).
+    fn subject(&mut self, ui: &mut Ui) {
+        for c in ui.drain::<Subject>() {
+            self.s.choose(&c.0);
+        }
+        let a = self.s.sub.lead.clone().or_else(|| self.s.sub.iter().last().cloned()).map(|o| self.s.addr(&o)).unwrap_or_default();
+        ui.set_subject(&a);
+        ui.set_subject_param(self.s.sub.lead.as_ref().or(self.s.sub.iter().last()).is_some_and(|o| matches!(o, crate::objects::Obj::Param(_))));
+        ui.set_follows(self.s.follows());
+    }
+    /// An arrow on a choice opens its list (C-09); it does not go to the next clip.
+    fn choice_arrow(&mut self, ui: &mut Ui) {
+        let step = match ui.peek_command() {
+            Some(("selection.next", CmdPhase::Press | CmdPhase::Tap)) => 1,
+            Some(("selection.prev", CmdPhase::Press | CmdPhase::Tap)) => -1,
+            _ => return,
+        };
+        let a = ui.subject().to_string();
+        if a.is_empty() {
+            return;
+        }
+        let kind = ui.subject_kind().or_else(|| self.s.param(&a).map(|(p, i)| p.desc(i).kind));
+        if kind == Some(ParamKind::Choice) {
+            ui.any_command();
+            ui.open_param_at(&a, step);
+        }
+    }
+    /// The rungs of Esc that belong to the window (G-26); the toolkit took gestures, popovers and text before, the session takes the
+    /// subject path and the selection after.
+    fn escape(&mut self, ui: &mut Ui) {
+        if !ui.peek_command().is_some_and(|c| c.0 == "selection.up") {
+            return;
+        }
+        let seen = self.s.end_preview();
+        let w = &mut self.s.win;
+        if seen {
+            // a preview is over: that is one step
+        } else if w.keys != keyboard::Overlay::Off {
+            w.keys = keyboard::Overlay::Off;
+        } else if crate::desk::tracker::take_back(ui) {
+        } else if w.cinema {
+            verbs::view::set_cinema(&mut self.s, ui, false);
+        } else if self.s.sel.is_empty() && self.s.sub.is_empty() && self.s.win.drawer != [false; 2] {
+            self.s.win.drawer = [false; 2];
+        } else if self.s.sel.is_empty() && self.s.sub.is_empty() && self.s.win.max.is_some() {
+            self.s.win.max = None;
+        } else {
+            return;
+        }
+        ui.any_command();
+        ui.relayout();
+    }
+    fn maximize(&mut self, ui: &mut Ui) {
+        let at = self.s.win.panel_at(ui.input.mouse);
+        self.s.win.max = match self.s.win.max {
+            Some(_) => None,
+            None => at,
+        };
+        if at.is_none() && self.s.win.max.is_none() {
+            let h = format!("{}: {}", ui.cmds.label("view.maximize"), tr("reason.no_panel"));
+            ui.say(&h);
+        }
+        ui.relayout();
+    }
+    // ---------------------------------------------------------------- docks
+    /// A dock: its panel, or several as tabs.
+    fn dock(&mut self, ui: &mut Ui, d: Dock, mut r: Rect) {
+        if r.is_empty() {
+            return;
+        }
+        let page = self.s.page;
+        let tabs = layout::tabs(ui, page, d);
+        let Some(cur) = layout::active(ui, page, d) else { return };
+        self.drop_panel(ui, d, r);
+        let mut tools = None;
+        if tabs.len() > 1 {
+            let t = ui.theme;
+            let strip = r.cut_t(dim::HEADER);
+            ui.draw.rect(strip, t.bg_header);
+            ui.push_scope_id(Id::new(("dock", d)), d);
+            let items: Vec<Choice> =
+                tabs.iter().map(|p| Choice { key: p.id(), text: p.name().text, icon: p.icon(), reason: None, sub: "", curve: &[] }).collect();
+            let mut i = tabs.iter().position(|p| *p == cur).unwrap_or(0);
+            let before = i;
+            // the tools of the shown panel stand in the same bar
+            let room = if cur == PanelId::Inspector { 124.0 } else { 56.0 };
+            let out = Tabs::new(tr("shell.dock"), &items).show(ui, rect(strip.x, strip.y, (strip.w - room).max(72.0), strip.h), &mut i);
+            tools = Some(rect(strip.x + out.width + 4.0, strip.y, (strip.w - out.width - 4.0).max(0.0), strip.h));
+            let menu = ui.id_of("menu");
+            if let Some(k) = out.context {
+                i = k;
+                ui.open_context_menu(menu);
+            }
+            if i != before {
+                layout::set_active(ui, page, d, tabs[i]);
+            }
+            let hair = ui.draw.hair();
+            ui.draw.rect(rect(strip.x + out.width, strip.b() - hair, strip.w - out.width, hair), t.bg_app);
+            let p = tabs[i];
+            let fixed = layout::home(d).contains(&p);
+            let pick = ui.context_menu_at(menu, || {
+                Menu::new()
+                    .cmd("view.maximize")
+                    .item("hide", tr("shell.hide_panel").text)
+                    .unavailable(fixed.then(|| tr("layout.page_needs").text))
+            });
+            if pick.as_deref() == Some("hide") {
+                layout::hide(ui, page, p);
+            }
+            ui.pop_scope();
+        }
+        if tools.is_some() {
+            ui.dock_bar(tools);
+        }
+        self.panel(ui, cur, r, d);
+        ui.dock_bar(None);
+    }
+    fn panel(&mut self, ui: &mut Ui, p: PanelId, r: Rect, d: Dock) {
+        if !r.is_empty() {
+            ui.focus_place(r, |ui| self.panel_in(ui, p, r, d));
+        }
+    }
+    fn panel_in(&mut self, ui: &mut Ui, p: PanelId, r: Rect, d: Dock) {
+        self.s.win.rects.push((p, r));
+        let Panels {
+            browser,
+            viewer,
+            inspector,
+            timeline,
+            shots,
+            nodes,
+            scopes,
+            keyframes,
+            mixer,
+            loudness,
+            meters,
+            queue,
+            history,
+            assemble,
+            overview,
+        } = &mut self.panels;
+        let s = &mut self.s;
+        match p {
+            PanelId::Browser => {
+                let v = match d {
+                    "ME1" => View::Locations,
+                    "ME2" => View::Files,
+                    "ME4" => View::Pool,
+                    _ => View::All,
+                };
+                browser.ui(ui, s, r, v)
+            }
+            // a page shows one overview (6.9)
+            PanelId::Viewer if d == "CO2" || d == "DE2" && !layout::shown(ui, s.page, PanelId::Timeline) => {
+                let mut v = r;
+                let over = v.cut_b(dim::OVERVIEW);
+                viewer.ui(ui, s, v);
+                overview.ui(ui, s, over);
+            }
+            PanelId::Viewer => viewer.ui(ui, s, r),
+            PanelId::Inspector => inspector.ui(ui, s, r, if d == "CO5" { Width::Wide } else { Width::Narrow }),
+            PanelId::Timeline => timeline.ui(ui, s, r),
+            PanelId::Shots => shots.ui(ui, s, r),
+            PanelId::Nodes => nodes.ui(ui, s, r),
+            PanelId::Scopes => scopes.ui(ui, s, r),
+            PanelId::Keyframes => keyframes.ui(ui, s, r),
+            PanelId::Mixer => mixer.ui(ui, s, r),
+            PanelId::Loudness => loudness.ui(ui, s, r),
+            PanelId::Meters => meters.ui(ui, s, r),
+            PanelId::Queue => queue.ui(ui, s, r),
+            PanelId::History => history.ui(ui, s, r),
+            PanelId::Assemble => assemble.ui(ui, s, r),
+        }
+        self.panel_menu(ui, p, r, d);
+    }
+    /// Right press on a panel header (C-20).
+    fn panel_menu(&mut self, ui: &mut Ui, p: PanelId, r: Rect, d: Dock) {
+        let head = rect(r.x, r.y, r.w, dim::HEADER);
+        let id = Id::new(("panel-menu", p.id())).child(d);
+        let right = ui.input.pressed.is_some_and(|b| b.0 == MouseButton::Right || (b.0 == MouseButton::Left && ui.mods().ctrl()));
+        // what a control or tab in the header took is not ours
+        let title = ui.id_of(p.id()).child("header");
+        self.drag_panel(ui, p, title, head);
+        if ui.over(head) && right && ui.active() == title {
+            ui.open_context_menu(id);
+        }
+        let page = self.s.page;
+        let max = self.s.win.max.is_some();
+        let why = layout::reason(page, p).map(str::to_string);
+        let pick = ui.context_menu_at(id, || {
+            let m = Menu::new().item("max", tr(if max { "ui.restore" } else { "ui.maximize" }).text).icon(if max {
+                "fullscreen_exit"
+            } else {
+                "fullscreen"
+            });
+            let m = m.item("hide", tr("shell.hide_panel").text).unavailable(why.as_deref());
+            m.sep().cmd("layout.reset")
+        });
+        match pick.as_deref() {
+            Some("max") => self.s.win.max = if max { None } else { Some(p) },
+            Some("hide") => layout::hide(ui, page, p),
+            _ => {}
+        }
+        if pick.is_some() {
+            ui.relayout();
+        }
+    }
+    /// Where a panel that is being dragged may go.
+    fn drop_panel(&mut self, ui: &mut Ui, d: Dock, r: Rect) {
+        let page = self.s.page;
+        let Some(p) = ui.dragged::<PanelDrag>().map(|p| p.0).filter(|p| layout::docks_for(page, *p).contains(&d)) else { return };
+        if layout::dock_of(ui, page, p) == Some(d) {
+            return;
+        }
+        let Some(o) = ui.drop_target::<PanelDrag>(r, |_| true) else { return };
+        if o.over {
+            ui.overlay(|ui| ui.drop_mark(r.inset(2.0)));
+        }
+        if o.dropped {
+            layout::move_to(ui, page, p, d);
+        }
+    }
+    /// Dragging the title of a panel moves it to another dock of its side (4.4).
+    fn drag_panel(&mut self, ui: &mut Ui, p: PanelId, title: Id, head: Rect) {
+        if ui.active() != title {
+            if self.grab.is_some_and(|g| g.0 == p) {
+                self.grab = None;
+            }
+            return;
+        }
+        let at = match self.grab {
+            Some((q, at)) if q == p => at,
+            _ => {
+                self.grab = Some((p, ui.input.mouse));
+                return;
+            }
+        };
+        let far = (ui.input.mouse - at).len() > 4.0;
+        if !far || ui.dragging_any() || layout::docks_for(self.s.page, p).len() < 2 || ui.input.released.is_some() {
+            return;
+        }
+        let o = Response { drag_started: true, button: MouseButton::Left, ..Response::new(title, head) };
+        let name = p.name().text;
+        ui.drag_source(
+            &o,
+            || PanelDrag(p),
+            move |ui, _| {
+                ui.drag_plate(name, false);
+            },
+        );
+        self.grab = None;
+    }
+    /// Rail of a dock that shares its side with another one.
+    fn rail(&mut self, ui: &mut Ui, d: Dock, r: Rect) {
+        let page = self.s.page;
+        let Some(p) = layout::active(ui, page, d) else { return };
+        ui.push_scope_id(Id::new(("rail", d)), d);
+        if ui.rail(r, p.icon(), p.name().text) {
+            layout::set_collapsed(ui, page, d, false);
+        }
+        ui.pop_scope();
+    }
+    // ---------------------------------------------------------------- pages
+    fn media(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let rows =
+            Split::y("media.rows").pane(Pane::flex(220.0)).pane(Pane::fixed(clamp(0.42 * ch, 260.0, 640.0), 180.0, 0.7 * ch)).show(ui, r);
+        let c = Split::x("media.main")
+            .pane(Pane::fixed(clamp(0.125 * w, 160.0, 280.0), 140.0, 400.0).rail("drive", tr("panel.locations").text))
+            .pane(Pane::flex(320.0))
+            .pane(Pane::fixed(clamp(0.30 * w, 360.0, 760.0), 320.0, 900.0).rail("viewer_single", tr("panel.viewer").text))
+            .pane(Pane::fixed(clamp(0.18 * w, 272.0, 400.0), 256.0, 560.0).rail("sliders", tr("panel.inspector").text))
+            .show(ui, rows[0]);
+        for (d, r) in [("ME1", c[0]), ("ME2", c[1]), ("ME3", c[2]), ("ME5", c[3]), ("ME4", rows[1])] {
+            self.dock(ui, d, r);
+        }
+    }
+    fn edit(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let left = clamp(0.205 * w, 264.0, 480.0);
+        let right = clamp(0.18 * w, 272.0, 400.0);
+        let fit = ((w - left - right - 2.0 - 16.0) * 9.0 / 16.0).round();
+        let upper = clamp(fit + 80.0, (0.40 * ch).round(), (0.54 * ch).round());
+        let rows = Split::y("edit.rows").pane(Pane::fixed(upper, 260.0, 0.75 * ch)).pane(Pane::flex(200.0)).show(ui, r);
+        let c = Split::x("edit.main")
+            .pane(Pane::fixed(left, 220.0, 640.0).rail("panel_left", tr("panel.browser").text))
+            .pane(Pane::flex(480.0))
+            .pane(Pane::fixed(right, 256.0, 560.0).rail("sliders", tr("panel.inspector").text))
+            .show(ui, rows[0]);
+        let mut low = rows[1];
+        self.edit_bar(ui, low.cut_t(dim::TOOL));
+        let m =
+            Split::x("edit.time").pane(Pane::flex(640.0)).pane(Pane::locked(64.0).rail("meters", tr("panel.meters").text)).show(ui, low);
+        for (d, r) in [("ED1", c[0]), ("ED2", c[1]), ("ED4", c[2]), ("ED6", m[0]), ("ED7", m[1])] {
+            self.dock(ui, d, r);
+        }
+    }
+    fn edit_bar(&mut self, ui: &mut Ui, r: Rect) {
+        self.panels.timeline.bar(ui, &mut self.s, r);
+    }
+    fn color(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let page = Page::Color;
+        let desk = clamp(0.30 * ch, 252.0, 404.0);
+        let guest = !layout::guests(ui, page, "CG2").is_empty();
+        let stage = ch - desk - 1.0 - if guest { 133.0 } else { 0.0 };
+        let co1 = clamp(0.066 * w, 88.0, 144.0);
+        let pic = stage - 82.0 - 16.0;
+        let ideal = (pic * 16.0 / 9.0).ceil() + 16.0;
+        let side = (w - co1 - ideal - 2.0).clamp(380.0, (0.36 * w).round().max(380.0));
+        let (no_side, no_keys) = (layout::empty(ui, page, "CO3") && layout::empty(ui, page, "CO4"), layout::empty(ui, page, "CO7"));
+        let mut rows = Split::y("color.rows")
+            .pane(Pane::flex(260.0))
+            .pane(Pane::fixed(desk, 252.0, 0.6 * ch).rail("sliders", tr("panel.inspector").text))
+            .show(ui, r);
+        let mut low = rect(0.0, 0.0, 0.0, 0.0);
+        if guest {
+            // the stage gives the space of the row
+            let g = Split::y("color.guest").pane(Pane::flex(200.0)).pane(Pane::fixed(132.0, 96.0, 400.0)).show(ui, rows[0]);
+            (rows[0], low) = (g[0], g[1]);
+        }
+        let none = rect(0.0, 0.0, 0.0, 0.0);
+        let stage =
+            Split::x("color.stage").pane(Pane::fixed(co1, 72.0, 220.0).rail("filmstrip", tr("panel.shots").text)).pane(Pane::flex(480.0));
+        // both docks of the side were emptied by dragging: the picture gets the space
+        let mut c = if no_side { stage.show(ui, rows[0]) } else { stage.pane(Pane::fixed(side, 320.0, 0.5 * w)).show(ui, rows[0]) };
+        c.resize(3, none);
+        let mut mid = c[1];
+        let mut column = rect(0.0, 0.0, 0.0, 0.0);
+        if !layout::guests(ui, page, "CG1").is_empty() {
+            let g = Split::x("color.column")
+                .pane(Pane::fixed(clamp(0.17 * w, 220.0, 360.0), 180.0, 560.0))
+                .pane(Pane::flex(320.0))
+                .show(ui, mid);
+            (column, mid) = (g[0], g[1]);
+        }
+        let gone = [layout::empty(ui, page, "CO3"), layout::empty(ui, page, "CO4")];
+        let (no_nodes, no_scopes) = (gone[0] || layout::collapsed(ui, page, "CO3"), gone[1] || layout::collapsed(ui, page, "CO4"));
+        let mut n = c[2];
+        let (nodes, scopes) = match (no_nodes, no_scopes) {
+            (false, false) => {
+                let v = Split::y("color.side").pane(Pane::frac(0.5, 160.0, 4000.0)).pane(Pane::flex(160.0)).show(ui, n);
+                (v[0], v[1])
+            }
+            (a, b) => {
+                if a && !gone[0] {
+                    let top = n.cut_t(28.0);
+                    n.cut_t(1.0);
+                    self.rail(ui, "CO3", top);
+                }
+                if b && !gone[1] {
+                    let low = n.cut_b(28.0);
+                    n.cut_b(1.0);
+                    self.rail(ui, "CO4", low);
+                }
+                (if a { none } else { n }, if b { none } else { n })
+            }
+        };
+        let desk = Split::x("color.desk").pane(Pane::flex(964.0));
+        let keys = Pane::fixed(clamp(0.20 * w, 256.0, 420.0), 240.0, 560.0).rail("keyframe", tr("panel.keyframes").text);
+        let mut k = if no_keys { vec![rows[1]] } else { desk.pane(keys).show(ui, rows[1]) };
+        k.resize(2, none);
+        for (d, r) in
+            [("CO1", c[0]), ("CG1", column), ("CO2", mid), ("CO3", nodes), ("CO4", scopes), ("CG2", low), ("CO5", k[0]), ("CO7", k[1])]
+        {
+            self.dock(ui, d, r);
+        }
+    }
+    fn audio(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let page = Page::Audio;
+        let mixer = Pane::fixed(clamp(0.38 * ch, 288.0, 480.0), 288.0, 600.0).rail("mixer", tr("panel.mixer").text);
+        let split = Split::y("audio.rows").pane(Pane::flex(220.0));
+        let mut rows = if layout::empty(ui, page, "AU4") { vec![r] } else { split.pane(mixer).show(ui, r) };
+        rows.resize(2, rect(0.0, 0.0, 0.0, 0.0));
+        // what the strips leave free is for Loudness (a mixer that is hidden or elsewhere has no place, and leaves nothing)
+        let free = crate::mixer::free(&self.s, ui, rows[1].w) - 1.0;
+        let beside = free >= layout::BESIDE_W;
+        if beside != layout::beside() {
+            layout::set_beside(beside);
+            ui.relayout();
+        }
+        let mut low = [rows[1], rect(0.0, 0.0, 0.0, 0.0)];
+        if beside {
+            let v = Split::x("audio.mix").pane(Pane::flex(240.0)).pane(Pane::fixed(free.min(640.0), layout::BESIDE_W, free).rail("loudness", tr("panel.loudness").text)).show(ui, rows[1]);
+            low = [v[0], v[1]];
+        }
+        let side = clamp(0.20 * w, 272.0, 420.0);
+        let c = Split::x("audio.main").pane(Pane::flex(640.0)).pane(Pane::fixed(side, 240.0, 640.0)).show(ui, rows[0]);
+        let mut s = c[1];
+        let (viewer, insp) = if layout::collapsed(ui, page, "AU3") {
+            let rail = s.cut_b(28.0);
+            s.cut_b(1.0);
+            self.rail(ui, "AU3", rail);
+            (s, rect(0.0, 0.0, 0.0, 0.0))
+        } else {
+            let v = Split::y("audio.side")
+                .pane(Pane::fixed(28.0 + (side * 9.0 / 16.0).round(), 160.0, 600.0))
+                .pane(Pane::flex(180.0))
+                .show(ui, s);
+            (v[0], v[1])
+        };
+        let mut tl = c[0];
+        let mut column = rect(0.0, 0.0, 0.0, 0.0);
+        if !layout::guests(ui, page, "AG1").is_empty() {
+            let g = Split::x("audio.column")
+                .pane(Pane::fixed(clamp(0.17 * w, 220.0, 360.0), 180.0, 560.0))
+                .pane(Pane::flex(420.0))
+                .show(ui, tl);
+            (column, tl) = (g[0], g[1]);
+        }
+        self.edit_bar(ui, tl.cut_t(dim::TOOL));
+        let tl = self.beside_meters(ui, page, tl);
+        for (d, r) in [("AG1", column), ("AU1", tl), ("AU2", viewer), ("AU3", insp), ("AU4", low[0]), ("AU5", low[1])] {
+            self.dock(ui, d, r);
+        }
+    }
+    fn deliver(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let rows = Split::y("deliver.rows")
+            .pane(Pane::flex(260.0))
+            .pane(Pane::fixed(clamp(0.24 * ch, 168.0, 300.0), 120.0, 400.0).rail("timeline", tr("panel.timeline").text))
+            .show(ui, r);
+        let c = Split::x("deliver.main")
+            .pane(Pane::fixed(clamp(0.235 * w, 304.0, 440.0), 280.0, 560.0).rail("queue", tr("panel.queue").text))
+            .pane(Pane::flex(420.0))
+            .pane(Pane::fixed(clamp(0.24 * w, 320.0, 440.0), 300.0, 520.0).rail("sliders", tr("panel.inspector").text))
+            .show(ui, rows[0]);
+        let tl = self.beside_meters(ui, Page::Deliver, rows[1]);
+        for (d, r) in [("DE1", c[0]), ("DE2", c[1]), ("DE3", c[2]), ("DE4", tl)] {
+            self.dock(ui, d, r);
+        }
+    }
+    /// Level meters as a guest at the right edge of a timeline.
+    fn beside_meters(&mut self, ui: &mut Ui, page: Page, r: Rect) -> Rect {
+        if r.is_empty() || layout::guests(ui, page, "MG").is_empty() {
+            return r;
+        }
+        let v = Split::x("meters.guest").pane(Pane::flex(420.0)).pane(Pane::locked(64.0)).show(ui, r);
+        self.dock(ui, "MG", v[1]);
+        v[0]
+    }
+    /// A window higher than wide (4.4): the picture on top, then desk or timeline; browser and inspector open over the page.
+    fn portrait(&mut self, ui: &mut Ui, r: Rect) {
+        let top = (r.w * 9.0 / 16.0 + 80.0).round().min(r.h * 0.6);
+        let rows = Split::y("portrait.rows").pane(Pane::fixed(top, 240.0, 0.75 * r.h)).pane(Pane::flex(240.0)).show(ui, r);
+        self.dock(ui, if self.s.page == Page::Color { "CO2" } else { "ED2" }, rows[0]);
+        let mut low = rows[1];
+        match self.s.page {
+            Page::Media => self.dock(ui, "ME4", low),
+            Page::Edit => {
+                self.edit_bar(ui, low.cut_t(dim::TOOL));
+                self.dock(ui, "ED6", low);
+            }
+            Page::Color => {
+                let desk = clamp(0.30 * r.h, 252.0, 404.0).min(low.h * 0.6);
+                let v = Split::y("portrait.color").pane(Pane::flex(200.0)).pane(Pane::fixed(desk, 220.0, 600.0)).show(ui, low);
+                let c = Split::x("portrait.color.side").pane(Pane::frac(0.5, 200.0, 4000.0)).pane(Pane::flex(200.0)).show(ui, v[0]);
+                for (d, r) in [("CO3", c[0]), ("CO4", c[1]), ("CO5", v[1])] {
+                    self.dock(ui, d, r);
+                }
+            }
+            Page::Audio => {
+                layout::set_beside(false);
+                let v = Split::y("portrait.audio").pane(Pane::flex(180.0)).pane(Pane::fixed(320.0, 288.0, 600.0)).show(ui, low);
+                let mut t = v[0];
+                self.edit_bar(ui, t.cut_t(dim::TOOL));
+                self.dock(ui, "AU1", t);
+                self.dock(ui, "AU4", v[1]);
+            }
+            Page::Deliver => {
+                let v = Split::y("portrait.deliver").pane(Pane::flex(240.0)).pane(Pane::fixed(200.0, 120.0, 400.0)).show(ui, low);
+                let c = Split::x("portrait.deliver.side").pane(Pane::frac(0.5, 280.0, 4000.0)).pane(Pane::flex(280.0)).show(ui, v[0]);
+                for (d, r) in [("DE1", c[0]), ("DE3", c[1]), ("DE4", v[1])] {
+                    self.dock(ui, d, r);
+                }
+            }
+        }
+        // drawers, 320 wide, above everything
+        let has_inspector = matches!(self.s.page, Page::Color | Page::Deliver);
+        for (i, p, d) in [(0, PanelId::Browser, "ED1"), (1, PanelId::Inspector, "ED4")] {
+            if !self.s.win.drawer[i] || (i == 1 && has_inspector) {
+                continue;
+            }
+            let w = 320f32.min(r.w);
+            let d_r = if i == 0 { rect(r.x, r.y, w, r.h) } else { rect(r.r() - w, r.y, w, r.h) };
+            ui.overlay(|ui| {
+                let t = ui.theme;
+                ui.draw.shadow(d_r, 0.0, &E1, false);
+                ui.draw.rect(d_r, t.bg_panel);
+                self.panel(ui, p, d_r, d);
+            });
+        }
+    }
+    // ---------------------------------------------------------------- cinema
+    /// Cinema viewer: a window over the display of the main window, or the main window itself where there are no others.
+    fn whole_display(&mut self, ui: &mut Ui, full: Rect) {
+        let Some(d) = displays::home(&self.s).map(|d| d.id) else {
+            ui.push_scope_id(Id::new("page"), "cinema");
+            self.cinema(ui, full);
+            ui.pop_scope();
+            return;
+        };
+        ui.draw.rect(full, ui.theme.bg_black);
+        let title = ui.cmds.label("viewer.cinema");
+        let o = WindowOpts { kind: WindowKind::Display(d), title, ..Default::default() };
+        let w = ui.window("cinema", &o, |ui| {
+            let r = ui.screen();
+            self.cinema(ui, r)
+        });
+        if w.closed {
+            verbs::view::set_cinema(&mut self.s, ui, false);
+        }
+    }
+    /// The picture on the whole display (4.10): everything else is keys; timecode and transport come with the pointer.
+    fn cinema(&mut self, ui: &mut Ui, r: Rect) {
+        let t = ui.theme;
+        ui.draw.rect(r, t.bg_black);
+        self.s.win.rects.push((PanelId::Viewer, r));
+        self.panels.viewer.picture(ui, &mut self.s, r);
+        let now = ui.time();
+        if ui.input.delta != vec2(0.0, 0.0) || self.cinema.moved == 0.0 {
+            self.cinema.moved = now;
+        }
+        let left = 1.5 - (now - self.cinema.moved);
+        let mut band = r;
+        let band = band.cut_b(48.0);
+        let shown = left > 0.0 || ui.over(band);
+        if shown {
+            if left > 0.0 {
+                ui.repaint_after(left as f32 + 0.01);
+            }
+            ui.draw.rect(band, t.plate);
+            bars::transport(&mut self.s, ui, band);
+        } else {
+            ui.cursor(Cursor::Hidden);
+        }
+    }
+    // ---------------------------------------------------------------- further windows
+    /// The second window and the clean pictures on other displays: open as long as they are built.
+    fn windows(&mut self, ui: &mut Ui) {
+        if let Some(mut layout) = self.s.win.second {
+            let o = WindowOpts { title: tr("second.title").text.into(), size: vec2(960.0, 600.0), min: vec2(480.0, 320.0), ..Default::default() };
+            let w = ui.window("second", &o, |ui| {
+                let r = ui.screen();
+                self.second(ui, r, &mut layout)
+            });
+            displays::set_layout(ui, &mut self.s, layout);
+            if w.closed {
+                displays::set_second(ui, &mut self.s, false);
+            }
+        } else {
+            self.second = None;
+        }
+        // the cinema viewer covers the main window's display only
+        for d in displays::others(&self.s) {
+            if displays::feed_on(ui, &d) {
+                let o = WindowOpts { kind: WindowKind::Display(d.id), title: d.name.clone(), ..Default::default() };
+                let video = displays::video(ui, &self.s, &d);
+                ui.window(&format!("feed{}", d.id), &o, |ui| {
+                    let r = ui.screen();
+                    self.panels.viewer.reference(ui, &mut self.s, r, d.headroom > 1.02, video);
+                    displays::hide_pointer(ui, r);
+                });
+            }
+        }
+    }
+    /// Content of the second window (4.11). Same session, other arrangement.
+    fn second(&mut self, ui: &mut Ui, full: Rect, layout: &mut Second) {
+        let t = ui.theme;
+        let mut own = self.second.take().unwrap_or_default();
+        // it can be on any of them
+        let light = self.s.win.displays.iter().any(|d| d.headroom > 1.02);
+        ui.draw.rect(full, t.bg_app);
+        let mut r = full;
+        let head = r.cut_t(32.0);
+        ui.draw.rect(head, t.bg_header);
+        ui.title_bar(head);
+        let inset = if ui.plat.fullscreen() { 12.0 } else { ui.plat.titlebar_inset().max(12.0) };
+        let title = tr("second.title");
+        let w = ui.draw.text.width(title.text, T11.weight(600)).ceil();
+        ui.draw.text_in(rect(head.x + inset, head.y, w, head.h), title.text, T11.weight(600), t.text_1, Align::Left);
+        let names = [
+            ("reference", "second.reference", "viewer_single"),
+            ("scopes", "panel.scopes", "scope_waveform"),
+            ("grade", "second.grade", "wheels"),
+            ("media", "page.media", "grid_view"),
+            ("mixer", "panel.mixer", "mixer"),
+        ];
+        let items: Vec<Choice> = names.iter().map(|n| Choice { key: n.0, text: tr(n.1).text, icon: n.2, reason: None, sub: "", curve: &[] }).collect();
+        let tabs = rect(head.x + inset + w + 16.0, head.y + 2.0, (head.r() - head.x - inset - w - 16.0 - 40.0).max(0.0), 28.0);
+        let mut i = *layout as usize;
+        Tabs::new(title, &items).show(ui, tabs, &mut i);
+        *layout = Second::ALL[i.min(Second::ALL.len() - 1)];
+        // this window's, not the main one's
+        let b = rect(head.r() - 34.0, head.cy() - 11.0, 22.0, 22.0);
+        if IconButton::new("fullscreen", Caption::keyed("full_screen", tr("displays.full_screen").text)).at(b).show(ui).clicked {
+            ui.plat.toggle_fullscreen();
+        }
+        let tall = r.h > r.w;
+        match layout {
+            Second::Reference => {
+                self.panels.viewer.reference(ui, &mut self.s, r, light, None);
+            }
+            Second::Scopes | Second::Grade => {
+                let pic = if tall {
+                    r.cut_t((r.w * 9.0 / 16.0).round())
+                } else {
+                    let p = r.cut_l((r.w * 0.6).round());
+                    r.cut_l(1.0);
+                    p
+                };
+                self.panels.viewer.reference(ui, &mut self.s, pic, light, None);
+                let info = r.cut_t(28.0);
+                bars::info(&mut self.s, ui, info);
+                if *layout == Second::Scopes {
+                    own.scopes.ui(ui, &mut self.s, r);
+                } else {
+                    let nodes = r.cut_t((r.h * 520.0 / 1251.0).round());
+                    r.cut_t(1.0);
+                    let keys = r.cut_t((r.h * 340.0 / 730.0).round());
+                    r.cut_t(1.0);
+                    own.nodes.ui(ui, &mut self.s, nodes);
+                    own.keyframes.ui(ui, &mut self.s, keys);
+                    own.inspector.ui(ui, &mut self.s, r, Width::Narrow);
+                }
+            }
+            Second::Media => own.browser.ui(ui, &mut self.s, r, View::Pool),
+            Second::Mixer => {
+                let l = if tall {
+                    let l = r.cut_t(360.0);
+                    r.cut_t(1.0);
+                    l
+                } else {
+                    let l = r.cut_r(420.0);
+                    r.cut_r(1.0);
+                    l
+                };
+                own.loudness.ui(ui, &mut self.s, l);
+                own.mixer.ui(ui, &mut self.s, r);
+            }
+        }
+        self.second = Some(own);
+    }
+    /// Last call before the process ends: everything is on disk when this returns.
+    pub fn quit(&mut self, ui: &mut Ui) {
+        // the person has already been asked (may_quit); the window closes when the encoder has let go
+        self.s.app.engine.exporter.close();
+        if self.s.real {
+            let looked = self.s.app.engine.doc.untouched() == Some(pn_model::Unsaved::Older);
+            if !self.s.files.read_only && !self.s.f.p.path.is_empty() && self.s.files.unsaved() && self.s.prefs.autosave && !looked {
+                self.s.files.save(None);
+            }
+            self.s.files.write(layout_file(), ui.persist.save().into_bytes());
+            self.s.keep_view();
+            self.s.files.clean();
+            self.s.files.flush(std::time::Duration::from_secs(10));
+        }
+        self.s.app.engine.playback.pause();
+        self.s.app.engine.exporter.shutdown(pn_engine::LET_GO);
+    }
+}
+/// Where the panels of the window are remembered.
+pub fn layout_file() -> std::path::PathBuf {
+    pn_base::support_dir().join("layout.txt")
+}
+/// The dock whose form of a panel fits a whole page.
+fn max_dock(page: Page, p: PanelId) -> Dock {
+    match p {
+        PanelId::Inspector if page == Page::Color => "CO5",
+        PanelId::Viewer if page == Page::Color => "CO2",
+        PanelId::Browser if page == Page::Media => "ME4",
+        _ => layout::home_dock(page, p).unwrap_or("MAX"),
+    }
+}
+/// All pages in order, for tests and screenshots.
+pub fn pages() -> [Page; 5] {
+    PAGES
+}
+/// The toggles of the state cluster.
+pub fn cluster() -> &'static [&'static str] {
+    &CLUSTER
+}

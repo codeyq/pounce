@@ -1,0 +1,138 @@
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
+
+# Pounce
+
+Pounce is a professional video editor, colour grading desk and audio mixer for macOS. It is written in Rust and Metal without an interface framework. Every function is a command, and a person (the window), a script (the command line) and an AI (MCP) call the same one.
+
+## Install
+
+Requirements: macOS 15 or later, a Mac with Apple silicon. There is no version for Intel.
+
+1. Download `Pounce-<version>-macos-arm64.zip` from [Releases](https://github.com/codeyq/pounce/releases). Releases are previews: they have not passed all of the project's release checks.
+2. Check it, if you like: `shasum -a 256 -c Pounce-<version>-macos-arm64.zip.sha256`
+3. Unpack it and move Pounce.app to Applications.
+4. Open it. macOS refuses the first time, because the app is signed ad hoc and not notarised: close the warning, then open System Settings, Privacy & Security, and press Open Anyway beside the line about Pounce. Do this only for a copy you trust.
+5. Quit an older running version first. Keep a copy of important projects: an older version that meets a newer file shows the defaults of fields it does not know.
+
+To remove it, delete Pounce.app. Settings, the library and caches are in `~/Library/Application Support/Pounce` and the cache folder named in the settings; the manual lists every place.
+
+![Edit page: media pool, viewer, inspector and timeline](docs/images/edit-en.jpg)
+
+**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them, in twelve milestones. 377 of them are finished (72.7 % when weighted by use) and 123 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
+
+## What it does
+
+| Page | Contents |
+|---|---|
+| Media | Copies from cards with checksums (xxHash, MHL), detection of the camera and its log, smart bins by rules, search, synchronisation by sound and timecode, multicam |
+| Edit | Insert, overwrite, ripple, roll, slip and slide, J and L cuts, trims by number, speed curves, transitions, titles with Chinese and Japanese setting, subtitles, transcripts, keyframes, compound clips, stabilisation |
+| Colour | Managed colour for camera logs, or a LUT of your choice, or neither; a graph of nodes; primaries, log wheels, HDR zones, curves, qualifiers, windows, tracking, matching, stills, memories, scopes |
+| Audio | Mixer with buses, mono, stereo, 5.1 and 7.1 mains, automation, equaliser, dynamics, reverb, noise reduction, ducking, loudness measurement and normalising, Audio Units, cutting of silence |
+| Deliver | A queue; H.264, HEVC, ProRes, image sequences (PNG, TIFF, EXR, DPX), animated pictures and sound files; SDR, PQ and HLG; EDL, FCPXML, OTIO, XML; a check of the file after it is written |
+
+| Colour | Audio |
+|---|---|
+| ![Colour page: shots, viewer, nodes, scopes, wheels and curves](docs/images/color-en.jpg) | ![Audio page: timeline, mixer, loudness](docs/images/audio-en.jpg) |
+
+![Deliver page: queue, viewer and timeline](docs/images/deliver-en.jpg)
+
+The pictures show the program itself, drawn without a window, with footage generated for tests. The file names and cameras in them are made up.
+
+## How it is built
+
+```mermaid
+flowchart LR
+  subgraph callers [Who asks]
+    W[Window]
+    C[Command line]
+    A[AI over MCP]
+  end
+  R[Command registry<br/>name, parameters, undo, words in two languages]
+  W --> R
+  C --> R
+  A --> R
+  R --> E[Engine<br/>project, undo history, queue, cache]
+  E --> M[Model<br/>immutable snapshots, exact time]
+  E --> D[Decode<br/>containers in safe Rust, pictures by VideoToolbox]
+  E --> G[Render<br/>Metal, half-float, colour]
+  E --> S[Audio<br/>mixer, clock, effects]
+  D --> G
+  G --> V[Viewer or file]
+  S --> V
+```
+
+A picture travels from the file to the screen without leaving the GPU:
+
+```mermaid
+flowchart LR
+  F[Media file] --> X[Demuxer<br/>memory safe] --> H[Hardware decoder] --> T[GPU texture<br/>no copy]
+  T --> I[Input transform<br/>log to linear light] --> N[Grade nodes and effects] --> O[Composite<br/>half float] --> Y[Output transform<br/>SDR, PQ, HLG] --> P[Display or encoder]
+```
+
+The crates depend on each other in one direction:
+
+```mermaid
+flowchart LR
+  base --> model & color
+  model & color --> gpu --> demux & media
+  demux & media --> audio --> render --> engine --> commands --> mcp & ui & views --> pounce
+```
+
+`unsafe` is used only at the edges of the system (Metal, VideoToolbox, CoreAudio, AppKit, text layout). The code that reads files from elsewhere forbids it.
+
+## Cameras and formats
+
+The project's first goals are the Nikon Z f, the Sony A7R V, the DJI Osmo Pocket 4, the DJI Mini 4 Pro and Apple ProRes. Their logs are identified from the files' metadata and each clip can use managed colour, the maker's own LUT, a look or nothing. Identification and log curves come from public documents and from generated files; footage from some of these cameras has not been tested yet. No maker's LUTs or SDKs are in this repository. Put your `.cube` files in `~/Library/Application Support/Pounce/LUTs/<maker>/`; the program checks by content whether they are the official ones. Nikon N-RAW and RED R3D are not supported.
+
+The contract for formats is [docs/FORMATS.md](docs/FORMATS.md): 16 to 16,384 pixels a side, frame rates from 12 to 240 (timelines to 120). Measured on one MacBook with an Apple M4 Pro: 4K60 timelines play without late frames, and a 4K60 HEVC 10-bit export with four colour nodes runs at 1.5 times real time. 8K60 files are read but do not play in real time. Other Macs were not measured. Known limits are in the manual, [troubleshooting](docs/manual/troubleshooting.md).
+
+## Manual
+
+[docs/manual](docs/manual/index.md) (English) and [docs/manual/zh-CN](docs/manual/zh-CN/index.md) (简体中文): requirements and installation, a film in ten minutes, the five pages, editing, colour, sound, delivery, agents, command line, [every key](docs/manual/keys.md), formats and cameras, troubleshooting and known limits. Parts of it that could not be tried (movie encodes, recording, plug-in windows) rest on the program's specification.
+
+## For AI agents
+
+Pounce has a native [MCP](https://modelcontextprotocol.io) server with 59 listed tools, and about 120 in all.
+
+```sh
+claude mcp add pounce -- /Applications/Pounce.app/Contents/MacOS/pounce mcp
+```
+
+A running program is joined when it is open; otherwise the agent gets a session without a window. Edits can be rehearsed (`dry_run`), are undoable as one step, can be batched atomically, and are guarded against overwriting someone else's changes (`expect_rev`). The agent can fetch frames, scopes and measurements and check its own work. What can harm a person's files is refused or asked for in the program.
+
+## Command line
+
+```sh
+pounce                                   # open the application
+pounce call timeline_get '{}' -p a.pounce
+pounce run -p a.pounce < steps.jsonl     # one {"tool": ..., "args": ...} per line
+pounce render -p a.pounce --preset youtube_4k --out a.mp4
+pounce tools                             # all commands
+pounce probe clip.mov                    # what is in a file
+```
+
+## Build
+
+You need macOS 15 or later, Apple Silicon, the Xcode command line tools and the stable Rust toolchain. The shaders are compiled when the program runs.
+
+```sh
+cargo build --release -p pounce
+tools/bundle.sh dist out                 # out/Pounce.app, signed ad hoc
+cargo test -p pn-model                   # one crate
+```
+
+A bundle that you built yourself opens as it is. Some tests need generated footage and the hardware encoder; read [docs/DEVELOPING.md](docs/DEVELOPING.md) before you run them.
+
+## More
+
+- [docs/manual](docs/manual/index.md): the manual
+- [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md): the file format of projects
+- [docs/FORMATS.md](docs/FORMATS.md): which media and deliveries are promised
+- [docs/manual/agents.md](docs/manual/agents.md): the MCP server, for people who write clients
+- [docs/DEVELOPING.md](docs/DEVELOPING.md): building and testing
+
+## License
+
+Source-available under the MIT License with the Commons Clause: use it, also commercially, change it and pass it on; do not sell the software itself. The text that counts is in [LICENSE](LICENSE). The crates that the program is linked of are listed with their licences in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md); it is also inside the app. Because selling is restricted this is not an OSI-approved open-source license.
+
+Nikon, Sony, DJI, Apple, ProRes, RED and the other names used here are trademarks of their owners and are used only to say what Pounce works with. Pounce is not affiliated with them.

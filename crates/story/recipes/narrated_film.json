@@ -1,0 +1,22 @@
+{
+  "recipe": 1, "id": "narrated_film", "version": "1.0", "author": "Pounce",
+  "name": {"en": "Film to a narration", "zh": "旁白成片"},
+  "about": {"en": "Lays a narration or interview down, takes the good takes, covers it with footage that shows what is said, adds music that ducks under the voice.", "zh": "以旁白或采访为骨架：选好条、去口头语，用画面内容匹配的素材覆盖，配乐自动闪避。"},
+  "params": [
+    {"id": "voice", "kind": "media_list", "about": "Recordings of who speaks, and the footage to cover with.", "required": true},
+    {"id": "lines", "kind": "data", "about": "[{media, start, end, text, speaker}] in source seconds; left out: the transcript, else stretches of speech."},
+    {"id": "brief", "kind": "text", "about": "What it is about; text in quotes has to be in it.", "default": ""},
+    {"id": "secs", "kind": "number", "about": "Wanted length (left out: everything worth it).", "min": 3, "max": 3600},
+    {"id": "music", "kind": "media", "about": "Music."},
+    {"id": "seed", "kind": "integer", "about": "Another number gives another choice of pictures.", "default": 1},
+    {"id": "size", "kind": "data", "about": "[width, height].", "default": [1920, 1080]}
+  ],
+  "steps": [
+    {"id": "cut", "about": "Cut the voice and cover it", "tool": "assemble", "args": {"op": "rough_cut", "ids": "${voice}", "lines": "${lines}", "brief": "${brief}", "secs": "${secs}", "music": "${music}", "seed": "${seed}", "size": "${size}", "images": false}, "look": true, "expect": [{"about": "there are pictures", "path": "cuts.#", "is": ">=", "to": 1}]},
+    {"id": "judge", "about": "Judge the cut", "tool": "assemble", "args": {"op": "judge"}}
+  ],
+  "checks": [
+    {"about": "no holes", "of": "judge", "path": "results.no_holes.pass", "is": "==", "to": true, "soft": true},
+    {"about": "nothing is seen twice", "of": "judge", "path": "results.no_repeats.pass", "is": "==", "to": true, "soft": true}
+  ]
+}

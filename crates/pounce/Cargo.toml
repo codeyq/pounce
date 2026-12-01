@@ -1,0 +1,19 @@
+[package]
+name = "pounce"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+pn-base.workspace = true
+pn-model.workspace = true
+pn-engine.workspace = true
+pn-commands.workspace = true
+pn-mcp.workspace = true
+pn-media.workspace = true
+pn-gpu.workspace = true
+pn-audio.workspace = true
+pn-ui.workspace = true
+pn-views.workspace = true
+serde_json.workspace = true

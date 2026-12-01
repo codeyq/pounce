@@ -1,0 +1,739 @@
+//! Files that appear under their name only when they are complete. The work goes on beside the destination (".name.part-…") and is renamed at
+//! the end: over what is there when that was agreed to, else exclusively. What a process that died left behind is removed by the next one.
+use crate::*;
+use std::collections::HashSet;
+use std::fs::File;
+use std::io;
+use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// When something is there already at the end.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Taken {
+    /// It was agreed to replace it. What cannot be replaced (a folder, a locked file) stays, and what was made is kept like with `Number`.
+    Replace,
+    /// It was agreed to replace what was there then: this file, as it was, or nothing. What came or changed since, whoever wrote it, stays, and what
+    /// was made is kept like with `Number`.
+    Only(Option<Seen>),
+    /// The same, but then it is an error and what was made is dropped: for what has no other name (a frame has its number).
+    OnlyOrFail(Option<Seen>),
+    /// What was made is kept under the next free number: "name 2.mov".
+    #[default]
+    Number,
+    /// An error; what was made is dropped.
+    Fail,
+}
+/// Which file has a name, and its state: what an agreement to replace it is about. A link is itself, not what it points to.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    modified: (i64, i64),
+}
+impl Seen {
+    pub fn of(p: &Path) -> Option<Seen> {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::symlink_metadata(p).ok()?;
+        Some(Seen { dev: m.dev(), ino: m.ino(), len: m.len(), modified: (m.mtime(), m.mtime_nsec()) })
+    }
+}
+pub struct Output {
+    path: PathBuf,
+    tmp: PathBuf,
+    f: File,
+    taken: Taken,
+    /// Position of `Write` and `Seek`.
+    pos: u64,
+    full: Option<Arc<AtomicU64>>,
+    /// Nothing was written since it was flushed to the disk.
+    settled: AtomicBool,
+    done: bool,
+}
+impl Output {
+    pub fn create(path: &Path, taken: Taken) -> Result<Output> {
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let name = path.file_name().context("no file name")?.to_string_lossy().into_owned();
+        if let Some(d) = path.parent() {
+            sweep(d);
+        }
+        // a name of full length still has room for the rest
+        let mut cut = name.len().min(190);
+        while !name.is_char_boundary(cut) {
+            cut -= 1
+        }
+        let tmp = path.with_file_name(format!(".{}{MARK}{}-{}-{}", &name[..cut], origin(), std::process::id(), SEQ.fetch_add(1, Relaxed)));
+        // who may not read what is there may not read what is going to be there
+        let was = replaced(path).filter(|_| !matches!(taken, Taken::Number | Taken::Fail));
+        let mode = was.map_or(0o666, |m| m.permissions().mode() & 0o666 | 0o600);
+        let f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(mode).open(&tmp);
+        let f = f.with_context(|| format!("cannot write {}", path.display()))?;
+        fault::step("part");
+        let full = full_for(path);
+        Ok(Output { path: path.into(), tmp, f, taken, pos: 0, full, settled: AtomicBool::new(false), done: false })
+    }
+    /// Where the work goes on until it is complete.
+    pub fn temporary(&self) -> &Path {
+        &self.tmp
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// The number of the file, which it keeps with its name.
+    pub fn number(&self) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        self.f.metadata().map_or(0, |m| m.ino())
+    }
+    fn room(&self, n: usize) -> io::Result<()> {
+        let Some(left) = &self.full else { return Ok(()) };
+        match left.try_update(AcqRel, Acquire, |l| l.checked_sub(n as u64)) {
+            Ok(_) => Ok(()),
+            Err(_) => Err(io::Error::from(io::ErrorKind::StorageFull)),
+        }
+    }
+    pub fn write_all_at(&self, d: &[u8], at: u64) -> io::Result<()> {
+        self.room(d.len())?;
+        self.settled.store(false, Relaxed);
+        if fault::any() {
+            // in pieces, with a step between them
+            for (i, c) in d.chunks(64 << 10).enumerate() {
+                self.f.write_all_at(c, at + (i << 16) as u64)?;
+                fault::step("bytes");
+            }
+            return Ok(());
+        }
+        self.f.write_all_at(d, at)
+    }
+    pub fn read_exact_at(&self, d: &mut [u8], at: u64) -> io::Result<()> {
+        self.f.read_exact_at(d, at)
+    }
+    pub fn set_len(&self, n: u64) -> io::Result<()> {
+        self.settled.store(false, Relaxed);
+        self.f.set_len(n)
+    }
+    /// Flush to disk and take the name. Returns the name that was taken: what is complete is hours of work and is kept under another name
+    /// when this one cannot be had, in the folder where it was made, wherever that is now. Only `Taken::Fail` drops it.
+    pub fn commit(mut self) -> Result<PathBuf> {
+        life::check()?;
+        let r = match self.flushed() {
+            Ok(()) if self.drops() => self.exactly(),
+            Ok(()) => self.somewhere(),
+            // it may be whole all the same: it stays, and the message says where
+            Err(e) if self.drops() => Err(e),
+            Err(e) => match self.somewhere() {
+                Ok(p) => Err(e.context(format!("what was written is in {}", p.display()))),
+                Err(_) => Err(e),
+            },
+        };
+        // without any name it still has the one it was made under
+        self.done = r.is_ok() || !self.drops();
+        told(&r);
+        r.with_context(|| format!("cannot write {}", self.path.display()))
+    }
+    /// Without the name it is dropped.
+    fn drops(&self) -> bool {
+        matches!(self.taken, Taken::Fail | Taken::OnlyOrFail(_))
+    }
+    /// What was written is on the disk: after this only the name can fail.
+    pub fn settle(&self) -> Result<()> {
+        self.flushed().with_context(|| format!("cannot write {}", self.path.display()))
+    }
+    fn flushed(&self) -> Result<()> {
+        if !self.settled.load(Relaxed) {
+            self.f.sync_all().context("flushing to disk")?;
+            fault::step("on disk");
+            self.settled.store(true, Relaxed);
+        }
+        Ok(())
+    }
+    /// The name or nothing: for data that somebody still has.
+    pub fn commit_exactly(mut self) -> Result<PathBuf> {
+        life::check()?;
+        let r = self.flushed().and_then(|_| self.exactly());
+        self.done = r.is_ok();
+        told(&r);
+        r.with_context(|| format!("cannot write {}", self.path.display()))
+    }
+    fn exactly(&self) -> Result<PathBuf> {
+        let at = self.named()?;
+        fault::step("named");
+        Ok(at)
+    }
+    fn named(&self) -> Result<PathBuf> {
+        match self.taken {
+            Taken::Replace => self.replace()?,
+            Taken::Only(was) | Taken::OnlyOrFail(was) => match (was, Seen::of(&self.path)) {
+                (Some(was), Some(now)) if was == now => self.replace()?,
+                // nothing is there (any more): only as long as that is so
+                (_, None) => match sys::rename_new(&self.tmp, &self.path) {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists && matches!(self.taken, Taken::Only(_)) => return free(&self.tmp, &self.path),
+                    r => r?,
+                },
+                (was, _) if matches!(self.taken, Taken::OnlyOrFail(_)) => {
+                    let what = if was.is_some() { "what is there is not the file that was there when it was agreed to replace it" } else { "a file came to this place meanwhile" };
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, what).into());
+                }
+                _ => return free(&self.tmp, &self.path),
+            },
+            Taken::Fail => sys::rename_new(&self.tmp, &self.path)?,
+            Taken::Number => return free(&self.tmp, &self.path),
+        }
+        Ok(self.path.clone())
+    }
+    /// Takes the place of a file, with everything that it has besides its bytes. Not of one that may not be changed.
+    fn replace(&self) -> Result<()> {
+        if replaced(&self.path).is_some() {
+            changeable(&self.path)?;
+            let left = sys::wear(&self.path, &self.f);
+            if !left.is_empty() {
+                let said = format!("{}: {} could not be kept", self.path.display(), left.join(", "));
+                logw!("files", "{said}");
+                LEFT.with_borrow_mut(|l| if l.len() < 20 { l.push(said) })
+            }
+            fault::step("worn");
+        }
+        Ok(std::fs::rename(&self.tmp, &self.path)?)
+    }
+    fn somewhere(&self) -> Result<PathBuf> {
+        let first = match self.exactly() {
+            Ok(p) => return Ok(p),
+            Err(e) => e,
+        };
+        // the folder was renamed or moved meanwhile: the file went with it
+        let now = sys::path_of(&self.f).filter(|p| p.exists()).unwrap_or_else(|| self.tmp.clone());
+        let name = self.path.file_name().unwrap_or_default();
+        match free(&now, &now.with_file_name(name)) {
+            Ok(p) => Ok(p),
+            Err(_) if now.exists() => {
+                // read-only: whoever cleans up here later leaves it alone
+                if let Ok(m) = self.f.metadata() {
+                    let mut m = m.permissions();
+                    m.set_readonly(true);
+                    let _ = self.f.set_permissions(m);
+                }
+                Err(first.context(format!("what was made is in {}", now.display())))
+            }
+            Err(_) => match self.path.parent().filter(|d| !d.exists()) {
+                Some(d) => Err(first.context(format!("the folder {} was removed meanwhile, and what was made with it", d.display()))),
+                None => Err(first),
+            },
+        }
+    }
+}
+impl io::Write for Output {
+    fn write(&mut self, d: &[u8]) -> io::Result<usize> {
+        self.room(d.len())?;
+        self.settled.store(false, Relaxed);
+        let n = self.f.write_at(d, self.pos)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl io::Seek for Output {
+    fn seek(&mut self, p: io::SeekFrom) -> io::Result<u64> {
+        let at = match p {
+            io::SeekFrom::Start(n) => n as i64,
+            io::SeekFrom::Current(d) => self.pos as i64 + d,
+            io::SeekFrom::End(d) => self.f.metadata()?.len() as i64 + d,
+        };
+        self.pos = u64::try_from(at).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        Ok(self.pos)
+    }
+}
+impl Drop for Output {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
+}
+/// What is at a path and can be replaced: a file, itself (what a link points to is not).
+fn replaced(p: &Path) -> Option<std::fs::Metadata> {
+    std::fs::symlink_metadata(p).ok().filter(std::fs::Metadata::is_file)
+}
+/// A file that its owner does not want changed (read-only, locked) is not replaced either, although its folder would allow that. What is not there
+/// may be made.
+pub fn changeable(p: &Path) -> io::Result<()> {
+    use std::os::macos::fs::MetadataExt;
+    let Some(m) = replaced(p).filter(|_| !sys::may_write(p)) else { return Ok(()) };
+    let why = if m.st_flags() & (libc::UF_IMMUTABLE | libc::UF_APPEND) != 0 { "it is locked (operation not permitted); it stays as it is until it is unlocked" } else { "it is read-only (its permissions); it stays as it is until they are changed" };
+    Err(io::Error::new(io::ErrorKind::PermissionDenied, why))
+}
+thread_local! {
+    static LEFT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+/// Something that whoever asked for a file to be written should know, although it was.
+pub fn say(s: String) {
+    LEFT.with_borrow_mut(|l| if l.len() < 20 && !l.contains(&s) { l.push(s) })
+}
+/// What files that this thread has replaced had, and the new ones could not be given; and what else is to be said of them.
+pub fn not_kept() -> Vec<String> {
+    LEFT.take()
+}
+/// A file of somebody has its name now (what Pounce keeps for itself is no news).
+fn told(r: &Result<PathBuf>) {
+    if let Ok(p) = r {
+        life::did_file(p)
+    }
+}
+/// A whole file at once.
+pub fn write_output(path: &Path, data: &[u8], taken: Taken) -> Result<PathBuf> {
+    let o = Output::create(path, taken)?;
+    o.write_all_at(data, 0).with_context(|| format!("cannot write {}", path.display()))?;
+    o.commit_exactly()
+}
+/// "name 2.mov"
+pub fn numbered(p: &Path, n: usize) -> PathBuf {
+    let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    match name.rfind('.').filter(|i| *i > 0) {
+        Some(i) => p.with_file_name(format!("{} {n}{}", &name[..i], &name[i..])),
+        None => p.with_file_name(format!("{name} {n}")),
+    }
+}
+/// Gives a file the first of "name", "name 2", … that nothing has.
+fn free(from: &Path, to: &Path) -> Result<PathBuf> {
+    for n in 1..10_000 {
+        let p = if n == 1 { to.to_path_buf() } else { numbered(to, n) };
+        match sys::rename_new(from, &p) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("no free name")
+}
+const MARK: &str = ".part-";
+/// This computer and this start of it, so that process numbers mean something.
+fn origin() -> &'static str {
+    static O: OnceLock<String> = OnceLock::new();
+    O.get_or_init(|| {
+        let h = |s: &str| s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) as u32;
+        format!("{:08x}-{:08x}", h(&sys::host_name()), h(&sys::boot_id()))
+    })
+}
+/// Is this what an ended process of this computer left behind?
+fn abandoned(name: &str) -> bool {
+    let Some((_, tail)) = name.strip_prefix('.').and_then(|n| n.rsplit_once(MARK)) else { return false };
+    let v: Vec<&str> = tail.split('-').collect();
+    let [host, boot, pid, _] = v[..] else { return false };
+    let Some((h, b)) = origin().split_once('-') else { return false };
+    let Ok(pid) = pid.parse::<i32>() else { return false };
+    host == h && (boot != b || !sys::process_alive(pid))
+}
+/// Removes what ended processes left in a folder, once per folder.
+fn sweep(dir: &Path) {
+    static SEEN: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.get_or_insert_default().insert(dir.to_path_buf()) {
+        return;
+    }
+    drop(seen);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let kept = || e.metadata().is_ok_and(|m| m.permissions().readonly());
+        if e.file_name().to_str().is_some_and(abandoned) && !kept() {
+            match std::fs::remove_file(e.path()) {
+                Ok(()) => logi!("files", "removed {}, left behind by a process that ended", e.path().display()),
+                Err(x) => logw!("files", "cannot remove {}: {x}", e.path().display()),
+            }
+        }
+    }
+}
+type Full = Mutex<Vec<(PathBuf, Arc<AtomicU64>)>>;
+fn fulls() -> &'static Full {
+    static F: Full = Mutex::new(vec![]);
+    &F
+}
+fn full_for(p: &Path) -> Option<Arc<AtomicU64>> {
+    fulls().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|x| p.starts_with(&x.0)).map(|x| x.1.clone())
+}
+/// For tests: outputs created below this folder from now on fail like on a full disk after so many bytes; None ends it.
+#[doc(hidden)]
+pub fn simulate_full(dir: &Path, bytes: Option<u64>) {
+    let mut v = fulls().lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|x| x.0 != dir);
+    if let Some(n) = bytes {
+        v.push((dir.into(), Arc::new(AtomicU64::new(n))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, Write};
+    fn dir(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pn-output-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    fn names(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+    /// A name that was taken with an empty file is given back; what somebody has put there meanwhile stays.
+    #[test]
+    fn only_an_empty_file_of_its_own_is_taken_back() {
+        let d = dir("back");
+        let f = d.join("x.mov");
+        let new = || std::fs::OpenOptions::new().write(true).create_new(true).open(&f).unwrap().metadata().unwrap();
+        let mine = new();
+        sys::take_back(&mine, &f);
+        assert!(!f.exists());
+        let mine = new();
+        std::fs::write(&f, "theirs").unwrap();
+        sys::take_back(&mine, &f);
+        assert!(f.exists());
+        std::fs::rename(&f, d.join("away")).unwrap();
+        let other = new();
+        sys::take_back(&mine, &f);
+        assert!(f.exists() && other.len() == 0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn appears_when_complete() {
+        let d = dir("whole");
+        let p = d.join("a.wav");
+        std::fs::write(&p, b"old").unwrap();
+        let mut o = Output::create(&p, Taken::Replace).unwrap();
+        o.write_all(b"new stuff").unwrap();
+        o.seek(io::SeekFrom::Start(0)).unwrap();
+        o.write_all(b"NEW").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"old", "the old file is there until the new one is complete");
+        assert_eq!(o.commit().unwrap(), p);
+        assert_eq!(std::fs::read(&p).unwrap(), b"NEW stuff");
+        // given up: nothing changes and nothing stays
+        let mut o = Output::create(&p, Taken::Replace).unwrap();
+        o.write_all(b"x").unwrap();
+        drop(o);
+        assert_eq!((std::fs::read(&p).unwrap().as_slice(), names(&d)), (&b"NEW stuff"[..], vec!["a.wav".to_string()]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// An agreement to replace is about the file that was there then, not about its name. Every state in which it can be found at the end.
+    #[test]
+    fn only_what_was_there_is_replaced() {
+        let d = dir("only");
+        let p = d.join("a.mov");
+        let there = |s: &[u8]| std::fs::write(&p, s).unwrap();
+        // (what was there at the start, what happens while it is made, replaced?)
+        type Happens<'a> = Box<dyn Fn() + 'a>;
+        let cases: Vec<(&str, bool, Happens, bool)> = vec![
+            ("nothing happens", true, Box::new(|| {}), true),
+            ("nothing is there", false, Box::new(|| {}), true),
+            ("it goes away", true, Box::new(|| std::fs::remove_file(&p).unwrap()), true),
+            ("one comes", false, Box::new(|| there(b"somebody's")), false),
+            ("it is written anew", true, Box::new(|| there(b"somebody's")), false),
+            ("the same length, another time", true, Box::new(|| { std::thread::sleep(std::time::Duration::from_millis(20)); there(b"old") }), false),
+            ("another file takes its name", true, Box::new(|| { std::fs::write(d.join("n"), b"old").unwrap(); std::fs::rename(d.join("n"), &p).unwrap() }), false),
+            ("a link takes its name", true, Box::new(|| { std::fs::remove_file(&p).unwrap(); std::os::unix::fs::symlink("else", &p).unwrap() }), false),
+            ("a folder takes its name", true, Box::new(|| { std::fs::remove_file(&p).unwrap(); std::fs::create_dir(&p).unwrap() }), false),
+        ];
+        for (what, was, happens, replaced) in &cases {
+            for fail in [false, true] {
+                let _ = std::fs::remove_dir_all(&d);
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("else"), b"target").unwrap();
+                if *was {
+                    there(b"old")
+                }
+                let seen = Seen::of(&p);
+                assert_eq!(seen.is_some(), *was);
+                let o = Output::create(&p, if fail { Taken::OnlyOrFail(seen) } else { Taken::Only(seen) }).unwrap();
+                o.write_all_at(b"hours of work", 0).unwrap();
+                happens();
+                let r = if fail { o.commit_exactly() } else { o.commit() };
+                let found = std::fs::symlink_metadata(&p).ok().map(|m| m.len());
+                match (replaced, fail) {
+                    (true, _) => assert_eq!((r.unwrap(), std::fs::read(&p).unwrap()), (p.clone(), b"hours of work".to_vec()), "{what}"),
+                    (false, false) => {
+                        let q = r.unwrap();
+                        assert_eq!((&q, std::fs::read(&q).unwrap()), (&d.join("a 2.mov"), b"hours of work".to_vec()), "{what}");
+                        assert_ne!(found, Some(13), "{what}");
+                    }
+                    (false, true) => {
+                        let e = format!("{:#}", r.unwrap_err());
+                        assert!(e.contains("is not the file that was there") || e.contains("came to this place"), "{what}: {e}");
+                        assert!(!names(&d).iter().any(|n| n.contains(MARK) || n.contains(" 2")), "{what}: {:?}", names(&d));
+                    }
+                }
+                assert_eq!(std::fs::read(d.join("else")).unwrap(), b"target", "{what}: what a link points to stays");
+            }
+        }
+        // a link that was there is replaced as a link, one that was turned to another file is not
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for (turned, at) in [(false, "a.mov"), (true, "a 2.mov")] {
+            let _ = std::fs::remove_file(&p);
+            std::fs::write(d.join("else"), b"target").unwrap();
+            std::os::unix::fs::symlink("else", &p).unwrap();
+            let o = Output::create(&p, Taken::Only(Seen::of(&p))).unwrap();
+            o.write_all_at(b"x", 0).unwrap();
+            if turned {
+                std::fs::remove_file(&p).unwrap();
+                std::os::unix::fs::symlink("other", &p).unwrap();
+            }
+            assert_eq!(o.commit().unwrap(), d.join(at));
+            assert_eq!(std::fs::read(d.join("else")).unwrap(), b"target");
+        }
+        // the folder was renamed meanwhile: it is there, and over nothing
+        let (old, new) = (d.join("old"), d.join("new"));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("b.mov"), b"old").unwrap();
+        let o = Output::create(&old.join("b.mov"), Taken::Only(Seen::of(&old.join("b.mov")))).unwrap();
+        o.write_all_at(b"hours of work", 0).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        let q = o.commit().unwrap();
+        assert_eq!((q.file_name().unwrap().to_str(), std::fs::read(&q).unwrap()), (Some("b 2.mov"), b"hours of work".to_vec()));
+        assert_eq!(std::fs::read(new.join("b.mov")).unwrap(), b"old");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    fn run(c: &str, a: &[&str], f: &Path) -> String {
+        let o = std::process::Command::new(c).args(a).arg(f).output().unwrap();
+        assert!(o.status.success(), "{c} {a:?} {}: {}", f.display(), String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+    /// Mode, group, flags, dates, attributes, access list.
+    fn worn(f: &Path) -> (u32, u32, u32, u32, i64, i64, Vec<String>, Vec<String>) {
+        use std::os::macos::fs::MetadataExt as _;
+        use std::os::unix::fs::MetadataExt as _;
+        let m = std::fs::symlink_metadata(f).unwrap();
+        let acl = run("/bin/ls", &["-lde"], f).lines().skip(1).map(String::from).collect();
+        // (but for what the system writes)
+        let names = run("/usr/bin/xattr", &[], f);
+        let x = names.lines().filter(|n| *n != "com.apple.provenance").map(|n| format!("{n}: {}", run("/usr/bin/xattr", &["-px", n], f))).collect();
+        (m.mode() & 0o7777, m.uid(), m.gid(), m.st_flags() & 0x8001, m.st_birthtime(), m.st_birthtime_nsec(), acl, x)
+    }
+    /// What takes the place of a file has what that had, whoever writes it and for whatever reason; a new file has what new files have.
+    #[test]
+    fn what_takes_a_place_wears_what_was_there() {
+        let d = dir("worn");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // (a folder that gives every file in it an access list, as a shared one does)
+        for given in [false, true] {
+            if given {
+                run("/bin/chmod", &["+a", "everyone allow readattr,file_inherit"], &d);
+            }
+            let old = d.join(format!("old {given}"));
+            let groups = String::from_utf8(std::process::Command::new("/usr/bin/id").arg("-G").output().unwrap().stdout).unwrap();
+            let groups: Vec<&str> = groups.split_whitespace().collect();
+            for (k, mode) in [0o600, 0o664, 0o640, 0o755, 0o4711].into_iter().enumerate() {
+                let _ = std::fs::remove_file(&old);
+                std::fs::write(&old, "old").unwrap();
+                run("/bin/chmod", &["-N"], &old);
+                // born a year ago
+                run("/usr/bin/touch", &["-t", "202501020304.05"], &old);
+                run("/usr/bin/touch", &[], &old);
+                run("/usr/bin/chgrp", &[groups[k % groups.len().min(3)]], &old);
+                for (n, v) in [("com.apple.metadata:_kMDItemUserTags", "red"), ("com.apple.metadata:kMDItemFinderComment", "mine"), ("com.apple.FinderInfo", "0123456789abcdef0123456789abcdef"), ("empty", ""), ("com.apple.quarantine", "0081;00000000;Safari;")] {
+                    if n.ends_with("Info") {
+                        run("/usr/bin/xattr", &["-wx", n, "0000000000000000001000000000000000000000000000000000000000000000"], &old);
+                    } else {
+                        run("/usr/bin/xattr", &["-w", n, v], &old);
+                    }
+                }
+                run("/usr/bin/chflags", &["hidden"], &old);
+                if k % 2 == 0 {
+                    run("/bin/chmod", &["+a", "everyone deny readextattr"], &old);
+                    run("/bin/chmod", &["+a", "group:staff allow read"], &old);
+                }
+                std::fs::set_permissions(&old, std::fs::Permissions::from_mode(mode)).unwrap();
+                if k % 2 == 0 {
+                    // (what may not be read by whoever looks cannot be compared)
+                    run("/bin/chmod", &["-a#", "0"], &old);
+                }
+                let before = worn(&old);
+                assert!(before.4 == 1_735_787_045 || before.4 > 1_735_000_000, "{before:?}");
+                for (n, taken) in [Taken::Replace, Taken::Only(Seen::of(&old)), Taken::OnlyOrFail(None)].into_iter().enumerate() {
+                    let taken = if n == 2 { Taken::OnlyOrFail(Seen::of(&old)) } else { taken };
+                    let text = format!("new {n}");
+                    let o = Output::create(&old, if n == 1 { Taken::Only(Seen::of(&old)) } else { taken }).unwrap();
+                    let part = std::fs::metadata(o.temporary()).unwrap().permissions().mode() & 0o777;
+                    assert!(part & !(mode | 0o600) == 0, "{mode:o} {part:o}: nobody reads it while it is made");
+                    o.write_all_at(text.as_bytes(), 0).unwrap();
+                    assert_eq!(if n == 0 { o.commit_exactly() } else { o.commit() }.unwrap(), old);
+                    assert_eq!(worn(&old), before, "{mode:o} {n}");
+                    assert!(not_kept().is_empty());
+                    assert!(std::fs::metadata(&old).unwrap().modified().unwrap().elapsed().unwrap().as_secs() < 60, "its time is its own");
+                }
+            }
+            // what is new has nothing of it, and with a name that is taken, beside it, neither
+            let new = write_output(&old, b"x", Taken::Number).unwrap();
+            assert!(new != old && worn(&new).7.is_empty() && worn(&new).0 == 0o644, "{:?}", worn(&new));
+            let _ = std::fs::remove_file(new);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Read-only, locked, denied by its access list: it stays, and what was made is kept beside it or is an error, as it was asked for.
+    #[test]
+    fn what_may_not_be_changed_is_not_replaced() {
+        let d = dir("shut");
+        let f = d.join("a.mov");
+        type Shut<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a str);
+        let ways: [Shut; 3] = [("/bin/chmod", &["444"], &["644"], "read-only"), ("/usr/bin/chflags", &["uchg"], &["nouchg"], "locked"), ("/bin/chmod", &["+a", "everyone deny write"], &["-N"], "read-only")];
+        for (c, shut, open, why) in ways {
+            std::fs::write(&f, "old").unwrap();
+            run(c, shut, &f);
+            let e = format!("{:#}", changeable(&f).unwrap_err());
+            assert!(e.contains(why), "{e}");
+            let seen = Seen::of(&f);
+            for taken in [Taken::Replace, Taken::OnlyOrFail(seen)] {
+                let o = Output::create(&f, taken).unwrap();
+                o.write_all_at(b"new", 0).unwrap();
+                let e = format!("{:#}", o.commit_exactly().unwrap_err());
+                assert!(e.contains(why), "{e}");
+            }
+            for taken in [Taken::Replace, Taken::Only(seen)] {
+                let o = Output::create(&f, taken).unwrap();
+                o.write_all_at(b"hours of work", 0).unwrap();
+                let beside = o.commit().unwrap();
+                assert!(beside != f && std::fs::read(&beside).unwrap() == b"hours of work");
+                std::fs::remove_file(beside).unwrap();
+            }
+            assert!(std::fs::read(&f).unwrap() == b"old" && names(&d) == ["a.mov"], "{:?}", names(&d));
+            run(c, open, &f);
+            assert!(changeable(&f).is_ok());
+            write_output(&f, b"new", Taken::Replace).unwrap();
+            assert_eq!(std::fs::read(&f).unwrap(), b"new");
+        }
+        // what is not there, what is a folder, what is a link: as before
+        assert!(changeable(&d.join("none")).is_ok() && changeable(&d).is_ok());
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        write_output(&link, b"of its own", Taken::Replace).unwrap();
+        assert!(std::fs::read(&f).unwrap() == b"new" && std::fs::symlink_metadata(&link).unwrap().is_file());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn never_over_what_was_not_agreed() {
+        let d = dir("excl");
+        let p = d.join("a.mov");
+        let (a, b) = (Output::create(&p, Taken::Number).unwrap(), Output::create(&p, Taken::Number).unwrap());
+        a.write_all_at(b"first", 0).unwrap();
+        b.write_all_at(b"second", 0).unwrap();
+        assert_eq!(a.commit().unwrap(), p);
+        assert_eq!(b.commit().unwrap(), d.join("a 2.mov"), "finished work is kept beside");
+        assert_eq!(std::fs::read(&p).unwrap(), b"first");
+        let e = write_output(&p, b"third", Taken::Fail).unwrap_err();
+        assert!(e.chain().any(|c| c.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::AlreadyExists)), "{e:#}");
+        assert_eq!(names(&d), ["a 2.mov", "a.mov"]);
+        assert_eq!(write_output(&d.join("long".repeat(60)), b"x", Taken::Fail).unwrap().file_name().unwrap().len(), 240);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// A-43: what is complete is never thrown away.
+    #[test]
+    fn finished_work_is_kept() {
+        let d = dir("kept");
+        let made = |p: &Path, taken| {
+            let o = Output::create(p, taken).unwrap();
+            o.write_all_at(b"hours of work", 0).unwrap();
+            o
+        };
+        let whole = |p: &Path| std::fs::read(p).unwrap() == b"hours of work";
+        // a folder has the name
+        let p = d.join("a.mov");
+        std::fs::create_dir(&p).unwrap();
+        for taken in [Taken::Replace, Taken::Number] {
+            let q = made(&p, taken).commit().unwrap();
+            assert!(q != p && whole(&q), "{q:?}");
+        }
+        assert!(made(&p, Taken::Fail).commit().is_err());
+        assert_eq!(names(&d), ["a 2.mov", "a 3.mov", "a.mov"]);
+        // data that the caller has is not scattered about
+        assert!(write_output(&p, b"x", Taken::Replace).is_err());
+        assert_eq!(names(&d).len(), 3);
+        // the folder was renamed meanwhile: it is there
+        let (old, new) = (d.join("old"), d.join("new"));
+        std::fs::create_dir(&old).unwrap();
+        let o = made(&old.join("b.mov"), Taken::Number);
+        std::fs::rename(&old, &new).unwrap();
+        let q = o.commit().unwrap();
+        assert!(q.ends_with("new/b.mov") && whole(&q), "{q:?}");
+        // the folder is a link that was turned to another folder meanwhile: it is where it was made, and nothing there is touched
+        let (one, two, link) = (d.join("one"), d.join("two"), d.join("link"));
+        for (taken, agreed) in [(Taken::Number, false), (Taken::Replace, false), (Taken::Number, true)] {
+            for f in [&one, &two] {
+                let _ = std::fs::remove_dir_all(f);
+                std::fs::create_dir(f).unwrap();
+            }
+            std::fs::write(two.join("l.mov"), b"somebody's").unwrap();
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink("one", &link).unwrap();
+            let to = link.join("l.mov");
+            if agreed {
+                std::fs::write(&to, b"old").unwrap();
+            }
+            let o = made(&to, if agreed { Taken::Only(Seen::of(&to)) } else { taken });
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("two", &link).unwrap();
+            let q = o.commit().unwrap();
+            assert!(whole(&q) && q.canonicalize().unwrap().starts_with(one.canonicalize().unwrap()), "{taken:?} {agreed}: {q:?}");
+            assert_eq!((names(&two), std::fs::read(two.join("l.mov")).unwrap().as_slice()), (vec!["l.mov".to_string()], &b"somebody's"[..]));
+            assert_eq!(std::fs::read(one.join("l.mov")).unwrap().as_slice(), if agreed { &b"old"[..] } else { &b"hours of work"[..] });
+        }
+        // the folder is gone, and the unfinished file with it: an error that says so, never another place
+        for taken in [Taken::Number, Taken::Replace] {
+            let gone = d.join("gone");
+            std::fs::create_dir(&gone).unwrap();
+            let o = made(&gone.join("g.mov"), taken);
+            std::fs::remove_dir_all(&gone).unwrap();
+            let before = names(&d);
+            let e = format!("{:#}", o.commit().unwrap_err());
+            assert!(e.contains("g.mov") && e.contains("was removed"), "{e}");
+            assert_eq!(names(&d), before);
+        }
+        // nothing can be renamed in the folder: the message says where it is
+        use std::os::unix::fs::PermissionsExt;
+        let shut = d.join("shut");
+        std::fs::create_dir(&shut).unwrap();
+        let o = made(&shut.join("c.mov"), Taken::Replace);
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let e = format!("{:#}", o.commit().unwrap_err());
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let left = names(&shut);
+        assert!(left.len() == 1 && e.contains(&left[0]) && whole(&shut.join(&left[0])), "{e} {left:?}");
+        assert!(std::fs::metadata(shut.join(&left[0])).unwrap().permissions().readonly(), "cleaning up would remove it");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn leftovers_of_the_dead_only() {
+        let d = dir("sweep");
+        let (h, b) = origin().split_once('-').unwrap();
+        // a process that ended (this one's child), one that lives, another boot, another computer, a file of the user
+        let mut c = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let dead = c.id();
+        c.wait().unwrap();
+        let me = std::process::id();
+        let kept = d.join(format!(".k.mov.part-{h}-{b}-{dead}-1"));
+        std::fs::write(&kept, b"").unwrap();
+        let mut m = std::fs::metadata(&kept).unwrap().permissions();
+        m.set_readonly(true);
+        std::fs::set_permissions(&kept, m).unwrap();
+        for n in [format!(".a.mov.part-{h}-{b}-{dead}-1"), format!(".b.mov.part-{h}-{b}-{me}-1"), format!(".c.mov.part-{h}-00000000-{me}-1"), format!(".d.mov.part-00000000-{b}-{dead}-1"), "x.part-1".into(), ".e.part-1".into()] {
+            std::fs::write(d.join(n), b"").unwrap();
+        }
+        let _o = Output::create(&d.join("z.mov"), Taken::Fail).unwrap();
+        let v = names(&d);
+        assert!(!v.iter().any(|n| n.starts_with(".a.mov") || n.starts_with(".c.mov")), "{v:?}");
+        assert!(kept.exists(), "what could not be renamed was made read-only to be kept");
+        std::fs::remove_file(&kept).unwrap();
+        assert_eq!(v.iter().filter(|n| n.starts_with(".b.mov") || n.starts_with(".d.mov") || n.contains("part-1") || n.starts_with(".z.mov")).count(), 5, "{v:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn a_full_disk_is_an_io_error() {
+        let d = dir("full");
+        simulate_full(&d, Some(10));
+        let e = write_output(&d.join("a"), &[0; 11], Taken::Fail).unwrap_err();
+        assert!(e.chain().any(|c| c.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::StorageFull)), "{e:#}");
+        assert!(names(&d).is_empty());
+        simulate_full(&d, None);
+        write_output(&d.join("a"), &[0; 11], Taken::Fail).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

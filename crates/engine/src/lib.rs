@@ -1,0 +1,283 @@
+//! Pounce engine: document + media + renderer + playback + export, shared by GUI, CLI and MCP.
+pub mod adaptive;
+pub mod analysis;
+pub mod angles;
+pub mod background;
+pub mod burnin;
+pub mod cache;
+pub mod carry;
+pub mod chosen;
+pub mod export;
+pub mod framing;
+pub mod files;
+pub mod lazy;
+pub mod needs;
+pub mod unheard;
+pub mod numbers;
+pub mod copies;
+pub mod clones;
+pub mod damage;
+pub mod disks;
+pub mod frames;
+pub mod hash;
+pub mod import;
+pub mod ingest;
+pub mod job;
+pub mod job_log;
+mod kept_ahead;
+pub mod lapse;
+pub mod looks;
+pub mod luts;
+pub mod query;
+pub mod light;
+pub mod light_report;
+pub mod loudness;
+pub mod naming;
+pub mod overview;
+pub mod playback;
+pub mod plugins;
+pub mod proxies;
+#[cfg(test)]
+mod play_counts;
+mod rank;
+pub mod reached;
+pub mod relink;
+pub mod render_presets;
+pub mod review;
+mod shown;
+pub mod sound;
+pub mod sounds;
+pub mod subtitles;
+pub mod takes;
+pub mod thumbs;
+pub mod library;
+pub mod variables;
+pub mod versions;
+pub mod spaces;
+pub mod walk;
+
+use pn_base::*;
+use pn_gpu::gpu;
+use pn_media::Image;
+use pn_model::*;
+use pn_render::*;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+/// Engines of this process, for `shutdown_all`. A render keeps its exporter alive when the engine is gone already, so both are kept.
+static LIVE: parking_lot::Mutex<Vec<(Weak<Engine>, Weak<export::Exporter>)>> = parking_lot::Mutex::new(Vec::new());
+/// How long the end of the process waits for the encoder.
+pub const LET_GO: Duration = Duration::from_secs(120);
+/// Before the process ends, whatever the reason: renders are cancelled and have left the encoder; with `keep` unsaved work goes into an autosave
+/// (a command line call that was told to save nothing leaves nothing behind).
+pub fn shutdown_all(keep: bool) {
+    let live = LIVE.lock().clone();
+    // first every encoder is told, so that a slow disk below does not keep one busy
+    let renders: Vec<_> = live.iter().filter_map(|l| l.1.upgrade()).collect();
+    renders.iter().for_each(|x| x.close());
+    for e in live.iter().filter_map(|l| l.0.upgrade()) {
+        e.shutdown(keep);
+    }
+    for x in renders {
+        x.shutdown(LET_GO);
+    }
+}
+pub struct Engine {
+    pub doc: Arc<Document>,
+    pub frames: Arc<frames::FrameServer>,
+    /// The timeline.
+    pub playback: Arc<playback::Playback>,
+    /// The media item being looked at (the source side of the viewer).
+    pub source: Arc<playback::Playback>,
+    pub exporter: Arc<export::Exporter>,
+    pub sound: Arc<sound::Sound>,
+    /// Recording of voice.
+    pub voice: takes::VoiceOver,
+    pub thumbs: Arc<thumbs::Thumbs>,
+    pub files: files::Files,
+    pub looks: looks::Looks,
+    /// Pictures that were drawn and are kept.
+    pub cache: Arc<cache::Cache>,
+    /// Everything that works in the background.
+    pub background: Arc<background::Background>,
+    pub luts: luts::Luts,
+}
+/// A rendered picture, for whoever reads something from it.
+pub struct Picture {
+    pub image: Image,
+    pub info: RenderInfo,
+    /// Media that are not in it (the field that stands for them says nothing), or with another picture of theirs (`shown`).
+    pub lacks: Vec<frames::FrameFault>,
+    /// Clips that show the last picture of media that end before; with the compound they are inside of.
+    pub behind: Vec<(reached::Behind, Option<(Id, String)>)>,
+    /// Pictures of sequences that have another shape than theirs, in words.
+    pub shapes: Vec<String>,
+    project: ProjectRef,
+}
+impl Picture {
+    /// What is not there at all.
+    pub fn missing(&self) -> impl Iterator<Item = &frames::FrameFault> {
+        self.lacks.iter().filter(|f| !f.shown)
+    }
+    /// Refuses a picture that lacks something: its numbers would be those of the field that stands for it.
+    pub fn whole(&self) -> Result<()> {
+        whole(&self.project, &self.lacks, self.info.complete)
+    }
+}
+/// Whether a picture is there, for who renders it: see `Picture::whole`.
+pub(crate) fn whole(p: &Project, lacks: &[frames::FrameFault], complete: bool) -> Result<()> {
+    let missing = || lacks.iter().filter(|f| !f.shown);
+    let Some(f) = missing().next() else {
+        ensure!(complete, "no picture: it could not be rendered completely; see the log");
+        return Ok(());
+    };
+    let name = p.media.get(&f.media).map_or("?", |m| &m.name);
+    let more = match missing().count() - 1 {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    bail!("no picture: '{name}' (clip:{}) is {}: {}{more}", f.clip, f.fault.word(), f.text)
+}
+impl Drop for Engine {
+    /// The thread of a player that rests looks up once a minute, and has the player and the pictures it keeps ready until then: it ends now.
+    fn drop(&mut self) {
+        self.playback.shutdown();
+        self.source.shutdown();
+    }
+}
+impl Engine {
+    pub fn new() -> Arc<Engine> {
+        Engine::with(Document::default())
+    }
+    /// From now on files on the internal disk are held for a playhead that rests, as far as the Mac has power to spare. Without this every file
+    /// counts as one on a volume that may be pulled out.
+    pub fn know_volumes(&self) {
+        let h = frames::Hold { volume: Box::new(files::volume_of), strained: Box::new(pn_media::strained), ..Default::default() };
+        self.frames.set_hold(h)
+    }
+    pub fn with(doc: Document) -> Arc<Engine> {
+        // plug-ins that were looked at before are effects like any other from the start
+        pn_audio::au::load_known();
+        // and so are colour spaces of one's own
+        spaces::connect();
+        // a project that is saved in its archive is the archive's
+        pn_model::serialize::on_saved(carry::folder::saved);
+        let doc = Arc::new(doc);
+        let frames = Arc::new(frames::FrameServer::default());
+        let sound = Arc::new(sound::Sound::default());
+        let player = || {
+            let p = playback::Playback::new(doc.clone(), frames.clone());
+            sound.attach(&p);
+            p
+        };
+        let exporter = export::Exporter::new(doc.clone(), frames.clone());
+        let background = Arc::new(background::Background::default());
+        let cache = cache::Cache::new(doc.clone(), frames.clone(), background.clone());
+        exporter.set_kept(&cache);
+        exporter.set_mix(sound.mix_factory());
+        exporter.set_assets(sound.assets.clone());
+        let playback = player();
+        let engine = Arc::new(Engine {
+            voice: takes::VoiceOver::new(doc.clone(), sound.clone(), playback.clone()),
+            playback,
+            source: player(),
+            exporter,
+            sound: sound.clone(),
+            thumbs: Arc::new(thumbs::Thumbs::default()),
+            files: files::Files::default(),
+            looks: looks::Looks::default(),
+            cache,
+            background,
+            luts: luts::Luts::default(),
+            doc,
+            frames,
+        });
+        engine.playback.set_cache(engine.cache.clone());
+        background::connect(&engine);
+        proxies::connect(&engine);
+        let mut live = LIVE.lock();
+        live.retain(|l| l.0.strong_count() + l.1.strong_count() > 0);
+        live.push((Arc::downgrade(&engine), Arc::downgrade(&engine.exporter)));
+        drop(live);
+        engine.doc.set_looker(Arc::new(reached::Eyes));
+        let d = Arc::downgrade(&engine.doc);
+        engine.frames.on_replaced(move || {
+            if let Some(d) = d.upgrade() {
+                d.look_soon()
+            }
+        });
+        // what was found to be another file is opened again with the next picture
+        let (f, met) = (engine.frames.clone(), parking_lot::Mutex::new(HashMap::<Id, usize>::new()));
+        engine.doc.listen(move |p, _| {
+            let mut met = met.lock();
+            if met.is_empty() && p.media.values().all(|m| m.replaced.is_none()) {
+                return;
+            }
+            let now: HashMap<Id, usize> = p.media.iter().filter_map(|(id, m)| Some((*id, Arc::as_ptr(m.replaced.as_ref()?) as usize))).collect();
+            let paths: std::collections::HashSet<&str> = p.media.iter().filter(|(id, _)| now.get(id) != met.get(id)).map(|(_, m)| m.path.as_str()).collect();
+            pn_render::identity::look_again(paths.iter().map(std::path::Path::new));
+            f.look_again(&paths);
+            *met = now;
+        });
+        let players = [&engine.playback, &engine.source].map(Arc::downgrade);
+        pn_render::steady::when_ready(move || players.iter().filter_map(Weak::upgrade).map(|p| p.invalidate()).count() > 0);
+        engine
+    }
+    /// Ends everything this engine does; nothing new starts afterwards. Safe to call twice.
+    pub fn shutdown(&self, keep: bool) {
+        self.exporter.close();
+        self.background.shutdown();
+        self.cache.shutdown();
+        self.playback.shutdown();
+        self.source.shutdown();
+        if let Some(p) = self.sound.opened() {
+            p.pause();
+        }
+        if keep {
+            if let Err(e) = self.doc.autosave_at_end(keeper::A_WRITE) {
+                loge!("engine", "autosave while closing: {e:#}");
+            }
+        }
+        self.exporter.shutdown(LET_GO);
+        self.doc.end_undo();
+        self.doc.unlock();
+    }
+    pub fn project(&self) -> ProjectRef {
+        self.doc.snapshot()
+    }
+    pub fn active(&self) -> Result<SequenceRef> {
+        self.project().active().cloned().context("no active timeline — create one first")
+    }
+    /// Synchronous full-quality frame of a sequence (MCP views, stills, thumbnails).
+    pub fn render_frame(&self, seq: &SequenceRef, t: Time, o: &RenderOpts) -> Result<Image> {
+        Ok(self.render_frame_info(seq, t, o)?.0)
+    }
+    /// The same, with what could not be done as asked.
+    pub fn render_frame_info(&self, seq: &SequenceRef, t: Time, o: &RenderOpts) -> Result<(Image, RenderInfo)> {
+        let p = self.project();
+        let plan = Plan::build(&p, seq, seq.rate.snap_down(t), o);
+        let set = self.frames.collect(&plan);
+        let lookup = self.frames.lookup(&set);
+        let (img, info) = render_image(&gpu().background, &plan, &lookup)?;
+        if !info.complete {
+            logw!("engine", "frame at {} rendered with missing media", t.clock())
+        }
+        Ok((img, info))
+    }
+    /// A picture, and what it lacks.
+    pub fn picture(&self, plan: &Plan) -> Result<Picture> {
+        self.picture_in(plan, pn_gpu::fmt::RGBA16F)
+    }
+    /// The same, worked out in a target of this format (`RGBA32F`: for files).
+    pub fn picture_in(&self, plan: &Plan, format: pn_gpu::Fmt) -> Result<Picture> {
+        let set = self.frames.collect(plan);
+        let (image, info) = render_image_in(&gpu().background, plan, &self.frames.lookup(&set), format)?;
+        Ok(Picture { image, info, lacks: self.frames.lacking(plan, &set), behind: reached::behind_at(&plan.project, &plan.seq, plan.t), shapes: reached::shapes_at(&plan.project, &plan.seq, plan.t), project: plan.project.clone() })
+    }
+    /// Frame size that fits inside (w, h) with the sequence aspect.
+    pub fn fit_size(seq: &Sequence, w: u32, h: u32) -> (u32, u32) {
+        let k = (w as f64 / seq.width.max(1) as f64).min(h as f64 / seq.height.max(1) as f64).min(1.0);
+        (((seq.width as f64 * k / 2.0).round() as u32 * 2).max(2), ((seq.height as f64 * k / 2.0).round() as u32 * 2).max(2))
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "recipe": 1, "id": "balance_and_match", "version": "1.0", "author": "Pounce",
+  "name": {"en": "Balance and match", "zh": "平衡与匹配"},
+  "about": {"en": "Balances exposure, white and contrast of the clips, matches them to a hero clip when there is one, and looks for faults.", "zh": "先平衡曝光、白平衡与反差，再按基准镜头匹配，最后做视觉自检。"},
+  "params": [
+    {"id": "clips", "kind": "clips", "about": "Clips.", "default": ["track:V1"]},
+    {"id": "hero", "kind": "text", "about": "clip:12 the others are matched to."},
+    {"id": "strength", "kind": "number", "about": "0 to 1.", "default": 0.8, "min": 0, "max": 1}
+  ],
+  "steps": [
+    {"id": "balance", "about": "Balance", "tool": "grade", "args": {"op": "auto", "clips": "${clips}", "strength": "${strength}"}, "look": true},
+    {"id": "match", "about": "Match to the hero clip", "tool": "grade", "args": {"op": "match", "clips": "${clips}", "reference": "${hero}", "strength": "${strength}"}, "when": "${hero}"},
+    {"id": "faults", "about": "Look for faults", "tool": "qc", "args": {"op": "visual", "images": false}}
+  ],
+  "checks": [
+    {"about": "no clipped, black or frozen pictures came out of it", "of": "faults", "path": "pass", "is": "==", "to": true, "soft": true}
+  ]
+}

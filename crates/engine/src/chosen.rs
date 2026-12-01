@@ -1,0 +1,66 @@
+//! Folders that Pounce writes into by itself (kept pictures, proxies) because a project names them: inside of the project's own folder, or chosen by somebody
+//! on this Mac. A project that comes from elsewhere names no other place here.
+use parking_lot::Mutex;
+use pn_base::*;
+use pn_model::Project;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+type Chosen = BTreeMap<String, Vec<String>>;
+fn file() -> PathBuf {
+    support_dir().join("Folders.json")
+}
+fn read() -> Chosen {
+    // (asked for often, and it changes seldom)
+    static KEPT: Mutex<Option<(PathBuf, SystemTime, u64, Chosen)>> = Mutex::new(None);
+    let f = file();
+    let Ok(m) = f.metadata() else { return Chosen::new() };
+    let at = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut k = KEPT.lock();
+    if let Some((of, t, n, v)) = &*k {
+        if *of == f && *t == at && *n == m.len() {
+            return v.clone();
+        }
+    }
+    let v: Chosen = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice(&b).map_err(|e| logw!("folders", "{}: {e}", f.display())).ok()).unwrap_or_default();
+    *k = Some((f, at, m.len(), v.clone()));
+    v
+}
+/// The folder `f` of a project, when it may be written into: what a name leads to counts, through links as well.
+pub fn folder(p: &Project, f: &str) -> Option<PathBuf> {
+    let d = pn_model::places::folder(p, f)?;
+    let plain = |d: &Path| pn_model::guard::plain(d);
+    let base = Path::new(&p.path).parent().filter(|d| !d.as_os_str().is_empty()).map(plain);
+    let within = base.is_some_and(|b| plain(&d).starts_with(b));
+    (within || read().get(&p.uuid).is_some_and(|v| v.iter().any(|c| Path::new(c) == d))).then_some(d)
+}
+/// A project was saved under another name: what it was written into goes on, for the copy as well.
+pub fn carry(before: &Project, after: &Project) -> Result<()> {
+    let same = |a: &str, b: &str| !b.is_empty() && folder(before, a).is_some() && pn_model::places::folder(before, a) == pn_model::places::folder(after, b);
+    if same(&before.folders.cache, &after.folders.cache) || same(&before.folders.proxies, &after.folders.proxies) {
+        keep(after, &[same(&before.folders.cache, &after.folders.cache).then_some(&after.folders.cache), same(&before.folders.proxies, &after.folders.proxies).then_some(&after.folders.proxies)])?
+    }
+    Ok(())
+}
+/// Somebody at this Mac chose the folders that a project names now.
+pub fn choose(p: &Project) -> Result<()> {
+    keep(p, &[Some(&p.folders.cache), Some(&p.folders.proxies)])
+}
+fn keep(p: &Project, folders: &[Option<&String>]) -> Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock();
+    let mut all = read();
+    let mut changed = false;
+    for f in folders.iter().copied().flatten() {
+        let Some(d) = pn_model::places::folder(p, f).map(|d| d.to_string_lossy().into_owned()) else { continue };
+        if folder(p, f).is_none() {
+            all.entry(p.uuid.clone()).or_default().push(d);
+            changed = true;
+        }
+    }
+    if changed {
+        write_atomic(&file(), &serde_json::to_vec_pretty(&all)?)?;
+    }
+    Ok(())
+}

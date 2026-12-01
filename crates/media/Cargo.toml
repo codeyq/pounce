@@ -1,0 +1,34 @@
+[package]
+name = "pn-media"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+pn-base.workspace = true
+pn-model.workspace = true
+pn-color.workspace = true
+pn-demux.workspace = true
+pn-gpu.workspace = true
+pn-image.workspace = true
+pn-dnx.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+bytemuck.workspace = true
+half.workspace = true
+memmap2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSProcessInfo", "NSString", "NSURL", "NSValue"] }
+objc2-core-foundation.workspace = true
+objc2-core-media.workspace = true
+objc2-core-video.workspace = true
+objc2-video-toolbox.workspace = true
+objc2-av-foundation = { workspace = true, features = ["AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat"] }
+objc2-audio-toolbox.workspace = true
+objc2-core-audio-types.workspace = true
+objc2-core-graphics.workspace = true
+objc2-image-io.workspace = true

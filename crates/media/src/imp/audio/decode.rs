@@ -1,0 +1,937 @@
+//! Sequential audio decoding on the media clock: PCM directly, compressed packets through AudioConverter, whole files through ExtAudioFile.
+//!
+//! Every source yields one continuous stream of interleaved f32 whose frame 0 is media time 0: priming before it is dropped, gaps and late
+//! starts become silence, so audio lines up with the picture to the sample.
+use crate::imp::cf::{os_err, url};
+use crate::imp::source::{self, Opened};
+use crate::imp::track::{File, FileId};
+use crate::imp::write::audio_enc::{check, float_format, layout_tag, set};
+use crate::{Fault, MediaError};
+use objc2_audio_toolbox::*;
+use objc2_core_audio_types::*;
+use pn_base::*;
+use pn_demux::{AudioDesc, Container, Kind, Sample, Track};
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
+
+pub trait Source: Send {
+    fn rate(&self) -> u32;
+    fn channels(&self) -> u32;
+    /// Total frames at `rate`, counted from media time 0.
+    fn frames(&self) -> i64;
+    /// Appends the next interleaved frames; false at the end. What cannot be read is an error, what cannot be decoded is silent (see `damage`).
+    fn next(&mut self, out: &mut Vec<f32>) -> Result<bool>;
+    /// Ranges of frames whose data could not be decoded.
+    fn damage(&self) -> &[(i64, i64)];
+}
+pub fn file(path: &Path) -> Result<Box<dyn Source>> {
+    Ok(Box::new(FileSource::open(path)?))
+}
+pub fn open(path: &Path, stream: u32) -> Result<Box<dyn Source>> {
+    match source::open(path) {
+        Ok(Opened { c, data }) => {
+            let t = c.nth(Kind::Audio, stream).with_context(|| format!("{} has no audio stream {stream}", path.display()))?.clone();
+            if t.samples.is_empty() {
+                let elementary = if c.format == "avi" { source::elementary(path, stream)? } else { path.into() };
+                return Ok(match mpeg(&elementary) {
+                    Some(s) => Box::new(s?),
+                    None => Box::new(FileSource::open(&elementary)?),
+                });
+            }
+            Ok(Box::new(TrackSource::open(&data, c, t)?))
+        }
+        // MP3, AMR and other plain audio files the demuxer does not know
+        Err(e) if stream == 0 => FileSource::open(path).map(|s| Box::new(s) as Box<dyn Source>).map_err(|_| e),
+        Err(e) => Err(e),
+    }
+}
+
+/// A file of MP3: frame by frame, since the system knows nothing of what is said of its ends where it is mono or of less than 32 kHz.
+fn mpeg(path: &Path) -> Option<Result<TrackSource>> {
+    let c = pn_demux::open(path).ok()?;
+    let w = pn_demux::mpa_frames(&c)?;
+    let t = c.nth(Kind::Audio, 0)?.clone();
+    Some(TrackSource::open(&[path.into()], c, t).map(|s| TrackSource { grow: Some(w), ..s }))
+}
+
+// ------------------------------------------------------------------ PCM
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Pcm {
+    U8,
+    I16,
+    I24,
+    I32,
+    /// Low-aligned integer of n bits in 4 bytes.
+    Low(u32),
+    F32,
+    F64,
+    MuLaw,
+    ALaw,
+}
+#[derive(Copy, Clone, Debug)]
+struct PcmFormat {
+    kind: Pcm,
+    be: bool,
+    bytes: usize,
+    frame: usize,
+    channels: usize,
+}
+fn pcm_format(codec: &str, a: &AudioDesc) -> Option<PcmFormat> {
+    let ch = a.channels.max(1) as usize;
+    let frame = a.bytes_per_frame as usize;
+    let bytes = frame / ch;
+    let kind = match codec {
+        "mulaw" => Pcm::MuLaw,
+        "alaw" => Pcm::ALaw,
+        "pcm" => match (a.float, bytes, a.bits) {
+            (true, 4, _) => Pcm::F32,
+            (true, 8, _) => Pcm::F64,
+            (false, 1, _) if a.signed => return Some(PcmFormat { kind: Pcm::Low(8), be: false, bytes: 1, frame, channels: ch }),
+            (false, 1, _) => Pcm::U8,
+            (false, 2, _) => Pcm::I16,
+            (false, 3, _) => Pcm::I24,
+            (false, 4, 1..=31) => Pcm::Low(a.bits),
+            (false, 4, _) => Pcm::I32,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (frame >= bytes * ch && bytes > 0).then_some(PcmFormat { kind, be: a.big_endian, bytes, frame, channels: ch })
+}
+fn mulaw(b: u8) -> f32 {
+    let u = !b;
+    let t = (((u as i32 & 15) << 3) + 0x84) << (u >> 4 & 7);
+    (if u & 0x80 != 0 { 0x84 - t } else { t - 0x84 }) as f32 / 32768.0
+}
+fn alaw(b: u8) -> f32 {
+    let a = b ^ 0x55;
+    let seg = a >> 4 & 7;
+    let t = (a as i32 & 15) << 4;
+    let t = match seg {
+        0 => t + 8,
+        1 => t + 0x108,
+        s => (t + 0x108) << (s - 1),
+    };
+    (if a & 0x80 != 0 { t } else { -t }) as f32 / 32768.0
+}
+/// Interleaved bytes to f32. Integers map exactly (value / 2^(bits-1)).
+fn unpack(f: PcmFormat, d: &[u8], out: &mut Vec<f32>) {
+    out.reserve(d.len() / f.bytes);
+    for fr in d.chunks_exact(f.frame) {
+        for s in fr[..f.bytes * f.channels].chunks_exact(f.bytes) {
+            let i32of = |n: usize| {
+                let mut b = [0u8; 4];
+                // left-justified
+                for k in 0..n {
+                    b[4 - n + k] = if f.be { s[n - 1 - k] } else { s[k] }
+                }
+                i32::from_le_bytes(b)
+            };
+            out.push(match f.kind {
+                Pcm::U8 => (s[0] as f32 - 128.0) / 128.0,
+                Pcm::I16 => (if f.be { i16::from_be_bytes([s[0], s[1]]) } else { i16::from_le_bytes([s[0], s[1]]) }) as f32 / 32768.0,
+                Pcm::I24 => (i32of(3) >> 8) as f32 / 8_388_608.0,
+                Pcm::I32 => (i32of(4) as f64 / 2_147_483_648.0) as f32,
+                Pcm::Low(8) => s[0] as i8 as f32 / 128.0,
+                Pcm::Low(n) => ((i32of(4) << (32 - n)) as f64 / 2_147_483_648.0) as f32,
+                Pcm::F32 => {
+                    let b = [s[0], s[1], s[2], s[3]];
+                    if f.be { f32::from_be_bytes(b) } else { f32::from_le_bytes(b) }
+                }
+                Pcm::F64 => {
+                    let b: [u8; 8] = s[..8].try_into().unwrap_or_default();
+                    (if f.be { f64::from_be_bytes(b) } else { f64::from_le_bytes(b) }) as f32
+                }
+                Pcm::MuLaw => mulaw(s[0]),
+                Pcm::ALaw => alaw(s[0]),
+            })
+        }
+    }
+}
+
+// ------------------------------------------------------------------ AudioConverter
+struct Converter {
+    c: AudioConverterRef,
+    channels: usize,
+    data: Vec<u8>,
+    desc: Vec<AudioStreamPacketDescription>,
+    at: usize,
+    /// Packets that may be taken now.
+    until: usize,
+    ending: bool,
+}
+// SAFETY: an AudioConverter may be used from any single thread at a time.
+unsafe impl Send for Converter {}
+const PAUSE: i32 = i32::from_be_bytes(*b"wait");
+unsafe extern "C-unwind" fn feed(
+    _c: AudioConverterRef,
+    n: NonNull<u32>,
+    list: NonNull<AudioBufferList>,
+    d: *mut *mut AudioStreamPacketDescription,
+    user: *mut c_void,
+) -> i32 {
+    // SAFETY: user is the Converter passed to AudioConverterFillComplexBuffer, alive and not otherwise borrowed during the call.
+    let me = unsafe { &mut *(user as *mut Converter) };
+    let left = me.until.min(me.desc.len()).saturating_sub(me.at);
+    // SAFETY: CoreAudio passes valid pointers; packets and descriptions stay valid until the next call.
+    unsafe {
+        if left == 0 {
+            *n.as_ptr() = 0;
+            return if me.ending { 0 } else { PAUSE };
+        }
+        // one packet at a time: after a decode error we know exactly which one was bad
+        let l = &mut *list.as_ptr();
+        l.mNumberBuffers = 1;
+        l.mBuffers[0] =
+            AudioBuffer { mNumberChannels: me.channels as u32, mDataByteSize: me.data.len() as u32, mData: me.data.as_mut_ptr().cast() };
+        if !d.is_null() {
+            *d = me.desc.as_mut_ptr().add(me.at)
+        }
+        me.at += 1;
+        *n.as_ptr() = 1;
+    }
+    0
+}
+/// Apple Positional Audio: of a scene of sound (ambisonics).
+const APAC: u32 = u32::from_be_bytes(*b"apac");
+/// Channels and their layout as the decoder of the system says; of `apac` the container says something else.
+pub fn positional(cookie: &[u8]) -> Option<(u32, u32)> {
+    let f = richest(cookie, APAC)?;
+    Some((f.mASBD.mChannelsPerFrame, f.mChannelLayoutTag))
+}
+/// (format, cookie to give the decoder) for a compressed track.
+fn packet_format(t: &Track, a: &AudioDesc) -> Result<(AudioStreamBasicDescription, Vec<u8>)> {
+    let id = match t.codec.as_str() {
+        "aac" => kAudioFormatMPEG4AAC,
+        "alac" => kAudioFormatAppleLossless,
+        "mp3" => kAudioFormatMPEGLayer3,
+        "mp2" => kAudioFormatMPEGLayer2,
+        "mp1" => kAudioFormatMPEGLayer1,
+        "ac3" => kAudioFormatAC3,
+        "eac3" => kAudioFormatEnhancedAC3,
+        "opus" => kAudioFormatOpus,
+        "flac" => kAudioFormatFLAC,
+        "ima4" => kAudioFormatAppleIMA4,
+        "apac" => APAC,
+        "adpcm_ima_wav" | "adpcm_ms" => u32::from_be_bytes(t.fourcc),
+        c => bail!("audio codec '{c}' is not supported"),
+    };
+    let fixed = matches!(t.codec.as_str(), "ima4");
+    let mut f = AudioStreamBasicDescription {
+        mSampleRate: a.sample_rate,
+        mFormatID: id,
+        mFormatFlags: 0,
+        mBytesPerPacket: if fixed { 34 * a.channels } else { 0 },
+        mFramesPerPacket: a.frames_per_packet,
+        mBytesPerFrame: 0,
+        mChannelsPerFrame: a.channels,
+        mBitsPerChannel: 0,
+        mReserved: 0,
+    };
+    let mut cookie = a.cookie.clone();
+    match t.codec.as_str() {
+        "aac" => {
+            cookie = aac_cookie(&a.cookie);
+            if let Some(x) = richest_format(&cookie, id) {
+                f = x
+            }
+        }
+        "apac" => f = richest_format(&cookie, id).context("its configuration is not understood")?,
+        "alac" | "flac" => {
+            f.mFormatFlags = match a.bits {
+                16 => 1,
+                20 => 2,
+                24 => 3,
+                32 => 4,
+                _ => 0,
+            }
+        }
+        // only CoreAudio's own cookie means something to its decoder
+        "opus" if cookie.len() != 28 => cookie = vec![],
+        _ => {}
+    }
+    Ok((f, cookie))
+}
+/// Elementary stream descriptor, whether the container gave the whole `esds` payload, the descriptor, or just the AudioSpecificConfig.
+fn aac_cookie(c: &[u8]) -> Vec<u8> {
+    if c.first() == Some(&3) {
+        return c.to_vec();
+    }
+    if c.len() > 4 && c[..4] == [0; 4] && c[4] == 3 {
+        return c[4..].to_vec();
+    }
+    if c.is_empty() {
+        return vec![];
+    }
+    let n = c.len() as u8;
+    let mut o =
+        vec![3, 25u8.saturating_add(n - 2), 0, 0, 0, 4, 17u8.saturating_add(n - 2), 0x40, 0x15, 0, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, n];
+    o.extend(c);
+    o.extend([6, 1, 2]);
+    let total = o.len() as u8 - 2;
+    o[1] = total;
+    o[6] = 13 + 2 + n;
+    o
+}
+/// The best decodable interpretation of an AAC stream (with SBR/PS when present), straight from CoreAudio.
+fn richest_format(cookie: &[u8], id: u32) -> Option<AudioStreamBasicDescription> {
+    richest(cookie, id).map(|i| i.mASBD)
+}
+fn richest(cookie: &[u8], id: u32) -> Option<AudioFormatListItem> {
+    if cookie.is_empty() {
+        return None;
+    }
+    let mut f = AudioStreamBasicDescription {
+        mSampleRate: 0.,
+        mFormatID: id,
+        mFormatFlags: 0,
+        mBytesPerPacket: 0,
+        mFramesPerPacket: 0,
+        mBytesPerFrame: 0,
+        mChannelsPerFrame: 0,
+        mBitsPerChannel: 0,
+        mReserved: 0,
+    };
+    let info =
+        AudioFormatInfo { mASBD: f, mMagicCookie: NonNull::new(cookie.as_ptr() as *mut c_void)?, mMagicCookieSize: cookie.len() as u32 };
+    let size = std::mem::size_of::<AudioFormatInfo>() as u32;
+    let spec = (&raw const info).cast::<c_void>();
+    let mut n = 0u32;
+    // SAFETY: size query, then a read into a buffer of that size; the cookie outlives both calls.
+    unsafe {
+        if AudioFormatGetPropertyInfo(kAudioFormatProperty_FormatList, size, spec, NonNull::from(&mut n)) == 0 && n > 0 {
+            let count = n as usize / std::mem::size_of::<AudioFormatListItem>();
+            let mut items: Vec<std::mem::MaybeUninit<AudioFormatListItem>> = Vec::with_capacity(count.max(1));
+            if AudioFormatGetProperty(kAudioFormatProperty_FormatList, size, spec, &mut n, items.as_mut_ptr().cast()) == 0
+                && n as usize >= std::mem::size_of::<AudioFormatListItem>()
+            {
+                items.set_len(1);
+                return Some(items[0].assume_init_ref().clone());
+            }
+        }
+        let mut n = std::mem::size_of::<AudioStreamBasicDescription>() as u32;
+        (AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, size, spec, &mut n, (&raw mut f).cast()) == 0).then_some(AudioFormatListItem { mASBD: f, mChannelLayoutTag: 0 })
+    }
+}
+impl Converter {
+    fn new(input: &AudioStreamBasicDescription, cookie: &[u8]) -> Result<Converter> {
+        let ch = input.mChannelsPerFrame.max(1);
+        let output = float_format(input.mSampleRate, ch);
+        let mut c: AudioConverterRef = std::ptr::null_mut();
+        // SAFETY: valid descriptions and out pointer.
+        let r = unsafe { AudioConverterNew(NonNull::from(input), NonNull::from(&output), NonNull::from(&mut c)) };
+        check(r, "no decoder for this audio")?;
+        let me = Converter { c, channels: ch as usize, data: vec![], desc: vec![], at: 0, until: 0, ending: false };
+        if !cookie.is_empty() {
+            // SAFETY: cookie is valid for its length; formats that need none ignore it.
+            let r = unsafe {
+                AudioConverterSetProperty(
+                    c,
+                    kAudioConverterDecompressionMagicCookie,
+                    cookie.len() as u32,
+                    NonNull::new(cookie.as_ptr() as *mut c_void).unwrap(),
+                )
+            };
+            if r != 0 {
+                logd!("media", "audio decoder configuration not accepted: {}", os_err(r))
+            }
+        }
+        // (a scene of sound is handed out as it is)
+        if ch > 2 && input.mFormatID != APAC {
+            // film order, as the mixer expects it
+            let l = AudioChannelLayout {
+                mChannelLayoutTag: layout_tag(ch),
+                mChannelBitmap: AudioChannelBitmap(0),
+                mNumberChannelDescriptions: 0,
+                mChannelDescriptions: [AudioChannelDescription {
+                    mChannelLabel: 0,
+                    mChannelFlags: AudioChannelFlags(0),
+                    mCoordinates: [0.; 3],
+                }],
+            };
+            set(c, kAudioConverterOutputChannelLayout, &l);
+        }
+        Ok(me)
+    }
+    fn load(&mut self, data: Vec<u8>, desc: Vec<AudioStreamPacketDescription>) {
+        (self.data, self.until, self.desc, self.at) = (data, desc.len(), desc, 0)
+    }
+    /// Decode loaded packets until they are used up (Ok) or one fails (Err; `at` then points past it).
+    fn pull(&mut self, out: &mut Vec<f32>) -> std::result::Result<(), i32> {
+        const N: usize = 4096;
+        loop {
+            let from = out.len();
+            out.resize(from + N * self.channels, 0.0);
+            let mut list = AudioBufferList {
+                mNumberBuffers: 1,
+                mBuffers: [AudioBuffer {
+                    mNumberChannels: self.channels as u32,
+                    mDataByteSize: (N * self.channels * 4) as u32,
+                    mData: out[from..].as_mut_ptr().cast(),
+                }],
+            };
+            let mut n = N as u32;
+            let user = self as *mut Converter as *mut c_void;
+            // SAFETY: feed only touches self through user; the output buffer outlives the call.
+            let r = unsafe {
+                AudioConverterFillComplexBuffer(
+                    self.c,
+                    Some(feed),
+                    user,
+                    NonNull::from(&mut n),
+                    NonNull::from(&mut list),
+                    std::ptr::null_mut(),
+                )
+            };
+            out.truncate(from + n as usize * self.channels);
+            if r == PAUSE || (r == 0 && n == 0) {
+                return Ok(());
+            }
+            if r != 0 {
+                return Err(r);
+            }
+        }
+    }
+    fn reset(&mut self) {
+        // SAFETY: valid converter.
+        unsafe { AudioConverterReset(self.c) };
+        self.ending = false
+    }
+}
+impl Drop for Converter {
+    fn drop(&mut self) {
+        // SAFETY: created by AudioConverterNew, disposed once.
+        unsafe { AudioConverterDispose(self.c) };
+    }
+}
+
+/// What every decoder of MP3 is late; that of the system leaves it out.
+const MP3_LATE: i64 = pn_demux::MPEG_LATE;
+
+// ------------------------------------------------------------------ container tracks
+enum Codec {
+    Pcm(PcmFormat),
+    Packets(Converter),
+}
+struct TrackSource {
+    c: Container,
+    t: Track,
+    file: File,
+    codec: Codec,
+    rate: u32,
+    channels: u32,
+    frames: i64,
+    /// Next sample to read.
+    i: usize,
+    /// Frames handed out so far (= media clock position).
+    written: i64,
+    /// Where the run that is decoded ends at the latest: there the sound of the next file begins (`Track::joins`).
+    stop: i64,
+    /// Current run of gapless packets: position of its first frame, frames decoded and frames its packets stand for.
+    run: i64,
+    produced: i64,
+    expected: i64,
+    /// Media position at which the next packet is expected; None at the start of a run.
+    next_at: Option<i64>,
+    ended: bool,
+    /// Files of MPEG sound: the frames that are not in the table yet.
+    grow: Option<pn_demux::MpaFrames>,
+    errors: usize,
+    damage: Vec<(i64, i64)>,
+    scratch: Vec<f32>,
+}
+impl TrackSource {
+    fn open(paths: &[std::path::PathBuf], c: Container, t: Track) -> Result<TrackSource> {
+        let a = t.audio.clone().context("not an audio track")?;
+        let (codec, rate, channels) = match pcm_format(&t.codec, &a) {
+            Some(p) => (Codec::Pcm(p), a.sample_rate, a.channels.max(1)),
+            None => {
+                let (f, cookie) = packet_format(&t, &a)?;
+                let conv = Converter::new(&f, &cookie).with_context(|| format!("audio codec '{}'", t.codec))?;
+                (Codec::Packets(conv), f.mSampleRate, f.mChannelsPerFrame.max(1))
+            }
+        };
+        ensure!((1.0..=1e7).contains(&rate), "bad audio sample rate {rate}");
+        let rate = rate.round() as u32;
+        let frames = (t.start + t.duration).to_scale(rate as i64).max(0);
+        Ok(TrackSource {
+            file: File::joined(paths)?,
+            c,
+            t,
+            codec,
+            rate,
+            channels,
+            frames,
+            i: 0,
+            written: 0,
+            stop: i64::MAX,
+            run: 0,
+            produced: 0,
+            expected: 0,
+            next_at: None,
+            ended: false,
+            grow: None,
+            errors: 0,
+            damage: vec![],
+            scratch: vec![],
+        })
+    }
+    /// Media position of a sample in frames.
+    fn position(&self, s: &Sample) -> i64 {
+        (self.t.start + Time::from_scale(s.pts, self.t.timescale)).to_scale(self.rate as i64)
+    }
+    /// Frames a timestamp may be off before it means a real gap: one tick of the clock, or 20 ms for coarse clocks.
+    fn tolerance(&self) -> i64 {
+        let tick = self.rate as i64 / self.t.timescale.max(1) + 1;
+        if self.t.timescale >= self.rate as i64 { tick.max(2) } else { (self.rate as i64 / 50).max(tick) }
+    }
+    /// Place decoded frames at a media position: cut what was already written, fill gaps with silence.
+    fn place(&mut self, at: i64, x: &[f32], out: &mut Vec<f32>) {
+        let ch = self.channels as usize;
+        // what lies behind the beginning of the next file is the filling of a packet
+        if at >= self.stop {
+            return;
+        }
+        let x = &x[..(self.stop.saturating_sub(at).clamp(0, (x.len() / ch) as i64) as usize) * ch];
+        let n = (x.len() / ch) as i64;
+        let skip = (self.written - at).clamp(0, n);
+        let gap = (at - self.written).clamp(0, (self.frames - self.written).max(0));
+        out.resize(out.len() + gap as usize * ch, 0.0);
+        self.written += gap;
+        out.extend_from_slice(&x[skip as usize * ch..]);
+        self.written += n - skip
+    }
+    fn read(&self, from: usize, n: usize) -> Result<(Vec<u8>, Vec<(usize, usize)>)> {
+        let s = &self.t.samples[from..from + n];
+        let total: usize = s.iter().map(|x| x.size as usize).sum();
+        let mut buf = Vec::with_capacity(total);
+        let mut parts = Vec::with_capacity(n);
+        if self.t.ts.is_some() {
+            for x in s {
+                let d = self.c.read_sample(&self.t, x).map_err(|e| anyhow!(MediaError::new(Fault::Unreadable, format!("{e:#}"))))?;
+                parts.push((buf.len(), d.len()));
+                buf.extend(d)
+            }
+            return Ok((buf, parts));
+        }
+        buf.resize(total, 0);
+        let (mut k, mut at) = (0, 0);
+        while k < n {
+            // one read per contiguous stretch
+            let (start, mut len, mut j) = (s[k].offset, 0usize, k);
+            while j < n && s[j].offset == start + len as u64 {
+                parts.push((at + len, s[j].size as usize));
+                len += s[j].size as usize;
+                j += 1
+            }
+            self.file.read_into(start, &mut buf[at..at + len])?;
+            at += len;
+            k = j
+        }
+        Ok((buf, parts))
+    }
+    fn pcm(&mut self, f: PcmFormat, out: &mut Vec<f32>) -> Result<()> {
+        let s = self.t.samples[self.i];
+        let at = self.position(&s);
+        self.i += 1;
+        let n = s.size as usize / f.frame * f.frame;
+        if n == 0 {
+            return Ok(());
+        }
+        let mut x = std::mem::take(&mut self.scratch);
+        x.clear();
+        let (d, _) = self.read(self.i - 1, 1)?;
+        unpack(f, &d[..n.min(d.len())], &mut x);
+        // runs are contiguous by construction: only real gaps move the write position
+        let at = if (at - self.written).abs() <= self.tolerance() && self.written > 0 { self.written } else { at };
+        self.place(at, &x, out);
+        self.scratch = x;
+        Ok(())
+    }
+    /// Undecodable audio becomes silence of the same length, and is remembered; only a hopeless stream is an error.
+    fn damaged(&mut self, why: &str, frames: usize, x: &mut Vec<f32>) -> Result<()> {
+        let at = (self.run + self.produced + (x.len() / self.channels as usize) as i64).max(0);
+        x.resize(x.len() + frames * self.channels as usize, 0.0);
+        self.damaged_at(why, at, frames)
+    }
+    fn damaged_at(&mut self, why: &str, at: i64, frames: usize) -> Result<()> {
+        if self.errors == 0 {
+            logw!(
+                "media",
+                "audio of {} is damaged near {} ({why}); silent there, further places are in the damage list",
+                self.c.format,
+                Time::from_scale(at, self.rate as i64).clock()
+            )
+        }
+        self.errors += 1;
+        ensure!(self.errors < 64 || self.errors * 2 < self.i, "audio cannot be decoded: {why}");
+        self.silent(at, frames);
+        Ok(())
+    }
+    fn silent(&mut self, at: i64, frames: usize) {
+        // packets decode into their neighbours
+        let (from, to) = (at.saturating_sub(1024).max(0), at + frames as i64 + 1024);
+        match self.damage.last_mut() {
+            Some(d) if from <= d.1 => d.1 = d.1.max(to),
+            _ => self.damage.push((from, to)),
+        }
+    }
+    /// The packets that are loaded, of MP3, one at a time. What the decoder gives for one ends where the packet ends, but for what every decoder is late;
+    /// it leaves that out at its beginning, and again after a fault, and frames that refer to lost ones entirely: so nothing but the end tells where it lies.
+    fn mp3(&mut self, packets: usize, x: &mut Vec<f32>) -> Result<()> {
+        let ch = self.channels as usize;
+        // (the time of the last one may be shorter in a film; what it decodes to is not)
+        let d = if self.rate < 32000 { 576 } else { 1152 };
+        for k in 0..packets {
+            let Codec::Packets(c) = &mut self.codec else { bail!("not a packet codec") };
+            (c.at, c.until) = (k, k + 1);
+            let from = x.len();
+            let r = c.pull(x);
+            if r.is_err() {
+                c.reset();
+                x.truncate(from)
+            }
+            self.expected += d;
+            let n = ((x.len() - from) / ch) as i64;
+            let end = self.expected - MP3_LATE;
+            let (have, begins) = (self.produced + (from / ch) as i64, end - n);
+            if n > 0 && begins > have {
+                x.splice(from..from, std::iter::repeat_n(0.0, (begins - have) as usize * ch));
+            }
+            let missing = if n > 0 { (begins - have).max(0) } else { 0 };
+            match r {
+                Err(e) => self.damaged_at(&os_err(e), (self.run + end - d).max(0), d as usize)?,
+                Ok(()) if missing > 0 && self.errors == 0 => self.damaged_at("frames are missing", (self.run + have).max(0), missing as usize)?,
+                Ok(()) if missing > 0 => self.silent((self.run + have).max(0), missing as usize),
+                Ok(()) => {}
+            }
+        }
+        Ok(())
+    }
+    /// The frames that are decoded next come into the table.
+    fn grow(&mut self) -> Result<()> {
+        let Some(w) = &mut self.grow else { return Ok(()) };
+        if self.t.samples.len() > self.i + 256 {
+            return Ok(());
+        }
+        let v = std::sync::Arc::make_mut(&mut self.t.samples);
+        while v.len() < self.i + 1024 {
+            let Some((offset, size)) = w.next().map_err(|e| anyhow!(MediaError::new(Fault::Unreadable, format!("{e:#}"))))? else {
+                self.grow = None;
+                break;
+            };
+            let pts = v.len() as i64 * w.per - w.before;
+            v.push(Sample { offset, size, dts: pts, pts, dur: w.per as u32, sync: true })
+        }
+        Ok(())
+    }
+    /// Feed the next group of packets. Returns after a discontinuity with the old run flushed.
+    fn packets(&mut self, out: &mut Vec<f32>) -> Result<()> {
+        let n = self.t.samples.len();
+        let first = self.t.samples[self.i];
+        let at = self.position(&first);
+        if let Some(e) = self.next_at {
+            if (at - e).abs() > self.tolerance() {
+                self.flush(out)?;
+            }
+        }
+        if self.next_at.is_none() {
+            let late = if self.t.codec == "mp3" { MP3_LATE } else { 0 };
+            (self.run, self.produced, self.expected) = (at + late, 0, 0)
+        }
+        let join = self.t.joins.iter().find(|j| j.0 > self.i).copied();
+        self.stop = join.map_or(i64::MAX, |j| (self.t.start + Time::from_scale(j.1, self.t.timescale)).to_scale(self.rate as i64));
+        // gapless packets, at most 256 of them or 512 KB
+        let (mut j, mut bytes, mut pos) = (self.i, 0usize, at);
+        while j < n && j - self.i < 256 && bytes < 512 << 10 && join.is_none_or(|x| j < x.0) {
+            let s = &self.t.samples[j];
+            if j > self.i && (self.position(s) - pos).abs() > self.tolerance() {
+                break;
+            }
+            pos += self.frames_of(s);
+            bytes += s.size as usize;
+            j += 1
+        }
+        let (from, count) = (self.i, j - self.i);
+        self.i = j;
+        self.next_at = Some(pos);
+        let durations: Vec<i64> = self.t.samples[from..j].iter().map(|s| self.frames_of(s)).collect();
+        let mut x = std::mem::take(&mut self.scratch);
+        x.clear();
+        match self.read(from, count) {
+            Ok((data, parts)) => {
+                let desc: Vec<AudioStreamPacketDescription> = parts
+                    .iter()
+                    .zip(&durations)
+                    .map(|(p, d)| AudioStreamPacketDescription {
+                        mStartOffset: p.0 as i64,
+                        mVariableFramesInPacket: self.variable(*d),
+                        mDataByteSize: p.1 as u32,
+                    })
+                    .collect();
+                let Codec::Packets(c) = &mut self.codec else { bail!("not a packet codec") };
+                c.load(data, desc);
+                if self.t.codec == "mp3" {
+                    self.mp3(count, &mut x)?
+                }
+                while let Codec::Packets(c) = &mut self.codec {
+                    let before = c.at;
+                    let r = c.pull(&mut x);
+                    let used: i64 = durations[before..c.at].iter().sum();
+                    self.expected += used;
+                    if let Err(e) = r {
+                        c.reset();
+                        // everything up to and including the bad packet is accounted for, then decoding goes on after it
+                        let have = self.produced + (x.len() / self.channels as usize) as i64;
+                        let missing = (self.expected - have).max(0) as usize;
+                        self.damaged(&os_err(e), missing, &mut x)?;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        let got = (x.len() / self.channels as usize) as i64;
+        if self.produced == 0 {
+            // CoreAudio's decoders return their first frame without the decoding delay that packet timestamps count on (measured)
+            self.run += match self.t.codec.as_str() {
+                "opus" => 120,
+                "ac3" | "eac3" => 256,
+                "mp1" | "mp2" => {
+                    (count as i64 * self.t.audio.as_ref().map_or(1152, |a| a.frames_per_packet) as i64 - got).clamp(0, 1152)
+                }
+                _ => 0,
+            }
+        }
+        let at = self.run + self.produced;
+        self.produced += got;
+        self.place(at, &x, out);
+        self.scratch = x;
+        Ok(())
+    }
+    fn frames_of(&self, s: &Sample) -> i64 {
+        Time::from_scale(s.dur as i64, self.t.timescale).to_scale(self.rate as i64).max(1)
+    }
+    /// Frame count for the packet description of formats with variable packets.
+    fn variable(&self, frames: i64) -> u32 {
+        match self.t.audio.as_ref().map_or(0, |a| a.frames_per_packet) {
+            0 => frames as u32,
+            _ => 0,
+        }
+    }
+    /// End of a run: let the decoder give up what it holds, but never more than the packets stand for.
+    fn flush(&mut self, out: &mut Vec<f32>) -> Result<()> {
+        self.next_at = None;
+        let Codec::Packets(c) = &mut self.codec else { return Ok(()) };
+        let mut x = vec![];
+        c.load(vec![], vec![]);
+        c.ending = true;
+        let _ = c.pull(&mut x);
+        c.reset();
+        let left = (self.expected - self.produced).max(0) as usize * self.channels as usize;
+        x.truncate(left);
+        let at = self.run + self.produced;
+        self.produced += (x.len() / self.channels as usize) as i64;
+        self.place(at, &x, out);
+        Ok(())
+    }
+}
+impl Source for TrackSource {
+    fn damage(&self) -> &[(i64, i64)] {
+        &self.damage
+    }
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn channels(&self) -> u32 {
+        self.channels
+    }
+    fn frames(&self) -> i64 {
+        self.frames
+    }
+    fn next(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        if self.ended || self.written >= self.frames {
+            return Ok(false);
+        }
+        self.grow()?;
+        if self.i < self.t.samples.len() {
+            match self.codec {
+                Codec::Pcm(f) => self.pcm(f, out)?,
+                Codec::Packets(_) => self.packets(out)?,
+            }
+        } else {
+            self.ended = true;
+            self.flush(out)?
+        }
+        Ok(true)
+    }
+}
+
+// ------------------------------------------------------------------ whole files
+struct FileSource {
+    path: PathBuf,
+    id: FileId,
+    damage: Vec<(i64, i64)>,
+    f: ExtAudioFileRef,
+    rate: u32,
+    channels: u32,
+    frames: i64,
+    given: i64,
+}
+// SAFETY: an ExtAudioFile may be used from any single thread at a time.
+unsafe impl Send for FileSource {}
+impl FileSource {
+    fn open(path: &Path) -> Result<FileSource> {
+        let u = url(path)?;
+        let mut f: ExtAudioFileRef = std::ptr::null_mut();
+        // SAFETY: valid URL and out pointer.
+        check(unsafe { ExtAudioFileOpenURL(&u, NonNull::from(&mut f)) }, &format!("cannot read audio from {}", path.display()))?;
+        let mut me = FileSource { path: path.into(), id: FileId::of(path)?, damage: vec![], f, rate: 0, channels: 0, frames: 0, given: 0 };
+        let mut d = float_format(0., 0);
+        let mut n = std::mem::size_of_val(&d) as u32;
+        // SAFETY: the buffer has the size the property needs.
+        check(
+            unsafe {
+                ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, NonNull::from(&mut n), NonNull::from(&mut d).cast())
+            },
+            "audio format",
+        )?;
+        me.rate = d.mSampleRate.round() as u32;
+        me.channels = d.mChannelsPerFrame;
+        ensure!(me.rate > 0 && me.channels > 0, "audio without a sample rate");
+        let client = float_format(me.rate as f64, me.channels);
+        // SAFETY: as above.
+        check(
+            unsafe {
+                ExtAudioFileSetProperty(
+                    f,
+                    kExtAudioFileProperty_ClientDataFormat,
+                    std::mem::size_of_val(&client) as u32,
+                    NonNull::from(&client).cast(),
+                )
+            },
+            "audio decoder",
+        )?;
+        let mut len = 0i64;
+        let mut n = 8u32;
+        // SAFETY: as above.
+        check(
+            unsafe {
+                ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileLengthFrames, NonNull::from(&mut n), NonNull::from(&mut len).cast())
+            },
+            "audio length",
+        )?;
+        me.frames = len.max(0);
+        Ok(me)
+    }
+}
+impl Drop for FileSource {
+    fn drop(&mut self) {
+        // SAFETY: opened by ExtAudioFileOpenURL, disposed once.
+        unsafe { ExtAudioFileDispose(self.f) };
+    }
+}
+impl Source for FileSource {
+    fn damage(&self) -> &[(i64, i64)] {
+        &self.damage
+    }
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn channels(&self) -> u32 {
+        self.channels
+    }
+    fn frames(&self) -> i64 {
+        self.frames
+    }
+    fn next(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        const N: usize = 32768;
+        let ch = self.channels as usize;
+        let from = out.len();
+        out.resize(from + N * ch, 0.0);
+        let mut n = N as u32;
+        let mut list = AudioBufferList {
+            mNumberBuffers: 1,
+            mBuffers: [AudioBuffer {
+                mNumberChannels: self.channels,
+                mDataByteSize: (N * ch * 4) as u32,
+                mData: out[from..].as_mut_ptr().cast(),
+            }],
+        };
+        // SAFETY: one interleaved buffer of the announced size.
+        let r = unsafe { ExtAudioFileRead(self.f, NonNull::from(&mut n), NonNull::from(&mut list)) };
+        out.truncate(from + n as usize * ch);
+        self.given += n as i64;
+        if r != 0 && self.given < self.frames {
+            // CoreAudio does not tell a disk that fails from data that makes no sense
+            readable(&self.path, &self.id)?;
+            logw!(
+                "media",
+                "audio of {} is damaged after {} ({}); the rest is silent",
+                self.path.display(),
+                Time::from_scale(self.given, self.rate as i64).clock(),
+                os_err(r)
+            );
+            self.damage.push((self.given, self.frames));
+            return Ok(false);
+        }
+        if n == 0 && self.given < self.frames {
+            // shorter than announced: an estimate, or a file that was cut short meanwhile
+            readable(&self.path, &self.id)?
+        }
+        Ok(n > 0)
+    }
+}
+
+/// The whole file is there and can be read.
+fn readable(path: &Path, id: &FileId) -> Result<()> {
+    let gone = |e: String| anyhow!(MediaError::new(Fault::Unreadable, format!("{} cannot be read: {e}", path.display())));
+    crate::reach(path)?;
+    let now = FileId::of(path).map_err(|e| gone(format!("{e:#}")))?;
+    if now != *id {
+        return Err(gone("it changed while it was being read".into()));
+    }
+    let mut f = std::fs::File::open(path).map_err(|e| gone(e.to_string()))?;
+    let n = std::io::copy(&mut f, &mut std::io::sink()).map_err(|e| gone(e.to_string()))?;
+    if n == id.size { Ok(()) } else { Err(gone(format!("{n} of {} bytes", id.size))) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pcm_conversion_is_exact() {
+        let f = |kind, be, bytes| PcmFormat { kind, be, bytes, frame: bytes, channels: 1 };
+        let get = |f: PcmFormat, d: &[u8]| {
+            let mut o = vec![];
+            unpack(f, d, &mut o);
+            o
+        };
+        assert_eq!(get(f(Pcm::I16, false, 2), &[0, 0x80, 0xff, 0x7f]), [-1.0, 32767. / 32768.]);
+        assert_eq!(get(f(Pcm::I16, true, 2), &[0x80, 0, 0x40, 0]), [-1.0, 0.5]);
+        assert_eq!(get(f(Pcm::I24, false, 3), &[0, 0, 0x80, 1, 0, 0]), [-1.0, 1. / 8388608.]);
+        assert_eq!(get(f(Pcm::I24, true, 3), &[0xff, 0xff, 0xff]), [-1. / 8388608.]);
+        assert_eq!(get(f(Pcm::I32, true, 4), &[0xc0, 0, 0, 0]), [-0.5]);
+        assert_eq!(get(f(Pcm::Low(24), false, 4), &[0, 0, 0x40, 0]), [0.5]);
+        assert_eq!(get(f(Pcm::U8, false, 1), &[0, 128, 255]), [-1.0, 0.0, 127. / 128.]);
+        assert_eq!(get(f(Pcm::F32, true, 4), &0.125f32.to_be_bytes()), [0.125]);
+        assert_eq!(get(f(Pcm::F64, false, 8), &(-0.25f64).to_le_bytes()), [-0.25]);
+        assert_eq!((mulaw(0xff), mulaw(0x80), alaw(0xd5)), (0.0, 32124. / 32768., 8. / 32768.));
+        assert_eq!((mulaw(0x00), alaw(0x2a)), (-32124. / 32768., -32256. / 32768.));
+        // 2 channels with padding after each frame
+        assert_eq!(get(PcmFormat { kind: Pcm::I16, be: false, bytes: 2, frame: 6, channels: 2 }, &[0, 0x40, 0, 0xc0, 9, 9]), [0.5, -0.5]);
+    }
+    #[test]
+    fn cookies() {
+        let es = [3u8, 25, 0, 0];
+        assert_eq!(aac_cookie(&es), es);
+        assert_eq!(aac_cookie(&[0, 0, 0, 0, 3, 25, 0, 0]), es);
+        let w = aac_cookie(&[0x11, 0x90]);
+        assert_eq!((w[0], w[1] as usize, w.len()), (3, w.len() - 2, 2 + w[1] as usize));
+        assert_eq!(&w[w.len() - 7..], &[5, 2, 0x11, 0x90, 6, 1, 2]);
+        let f = richest_format(&w, kAudioFormatMPEG4AAC).unwrap();
+        assert_eq!((f.mSampleRate, f.mChannelsPerFrame, f.mFramesPerPacket), (48000., 2, 1024));
+    }
+}

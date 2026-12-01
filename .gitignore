@@ -1,0 +1,8 @@
+/target*/
+/out/
+/media/
+.DS_Store
+*.pounce.autosave
+.claude/settings.local.json
+__pycache__/
+*.pyc

@@ -1,0 +1,705 @@
+//! Clips in a frame of another size: the size of their timeline changes, or they come from a timeline of another size. The film looks the same.
+//!
+//! - **The same shape of frame**: what counts pixels of the timeline (position, anchor, crop and its softness, blur, sharpening and key blur of
+//!   nodes), with its keys, by the one factor of the frame. Everything else follows the frame by its unit: shares of it, pixels of 1080 lines, points
+//!   of its shorter side.
+//! - A picture that is shown pixel by pixel has the factor of a fitted one, by its zoom.
+//! - **Another shape**: the picture is fitted as its clip says. The place of a picture in the frame stays the same share of it, what is measured in
+//!   pixels or in shares of the frame has the factor of the picture that it belongs to: windows and the regions of effects lie on the same part of
+//!   the picture, a border is as wide to it as it was. Titles and subtitles have their places as shares and their sizes in points of the shorter
+//!   side: they stay what they are.
+//!
+//! What cannot stay is named with its clip.
+use super::transaction::all_or_nothing;
+use crate::model::*;
+use crate::params::{ParamDef, ParamSchema, ParamSet, ParamType};
+use crate::schemas::{self, np};
+use crate::vector::VShape;
+use pn_base::*;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+/// What cannot stay as it was.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Left {
+    /// A part of the picture that was in the frame is not.
+    OutOfFrame,
+    /// A value was beyond its limits.
+    Limit,
+    /// A picture that is turned in space, in a frame of another shape.
+    Perspective,
+    /// A picture that moves below its windows or the regions of its effects, in a frame of another shape.
+    Moving,
+    /// A corner pin, in a frame of another shape.
+    Pin,
+    /// The grade of its group is used in other timelines too.
+    Group,
+    /// A composition, in a frame of another shape.
+    Composition,
+}
+impl Left {
+    pub fn id(self) -> &'static str {
+        match self {
+            Left::OutOfFrame => "out_of_frame",
+            Left::Limit => "limit",
+            Left::Perspective => "perspective",
+            Left::Moving => "moving",
+            Left::Pin => "pin",
+            Left::Group => "group",
+            Left::Composition => "composition",
+        }
+    }
+}
+/// Clips that met another frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Followed {
+    pub timeline: Id,
+    pub from: (u32, u32),
+    pub to: (u32, u32),
+    /// Those that were changed so that they look the same.
+    pub clips: Vec<Id>,
+    pub left: Vec<(Id, Left)>,
+}
+thread_local! { static SCOPE: RefCell<Option<Vec<Followed>>> = const { RefCell::new(None) }; }
+/// Runs edits and reports what followed the size of a frame.
+pub fn following<R>(f: impl FnOnce() -> R) -> (R, Vec<Followed>) {
+    struct Restore(Option<Vec<Followed>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCOPE.set(self.0.take())
+        }
+    }
+    let _before = Restore(SCOPE.replace(Some(vec![])));
+    let r = f();
+    (r, SCOPE.take().unwrap_or_default())
+}
+fn tell(f: Followed) {
+    SCOPE.with_borrow_mut(|s| {
+        if let Some(s) = s.as_mut() {
+            s.push(f)
+        }
+    })
+}
+
+type V2 = [f64; 2];
+fn each(f: impl Fn(usize) -> f64) -> V2 {
+    [f(0), f(1)]
+}
+/// From one frame to another.
+#[derive(Copy, Clone, Debug)]
+struct Frames {
+    from: V2,
+    to: V2,
+    /// Of what lies over the whole frame: windows of an adjustment clip and of the timeline's grade, lengths of a generator.
+    whole: f64,
+    /// How pictures are scaled whose clips do not say it (`Sequence::scaling`).
+    usual: i32,
+}
+/// What fills a frame: how large it is says how large everything is that lies over it.
+#[derive(Copy, Clone)]
+enum Main {
+    /// Pictures of this size: a frame that is changed in two steps is the same as in one.
+    Picture(V2),
+    /// Nothing but titles and generators: the shorter side, as their points.
+    Titles,
+    /// Not known: a picture of the shape of the old frame.
+    Frame,
+}
+impl Frames {
+    fn new(from: (u32, u32), to: (u32, u32), main: Main, usual: u8) -> Option<Frames> {
+        let (a, b) = ([from.0 as f64, from.1 as f64], [to.0 as f64, to.1 as f64]);
+        let whole = match main {
+            Main::Picture(src) => {
+                let fit = (usual == 1) as i32;
+                layer(fit, src, b)[0] / layer(fit, src, a)[0]
+            }
+            Main::Titles => b[0].min(b[1]) / a[0].min(a[1]),
+            Main::Frame => (b[0] / a[0]).min(b[1] / a[1]),
+        };
+        (from != to && a.iter().chain(&b).all(|x| *x > 0.0)).then_some(Frames { from: a, to: b, whole, usual: usual as i32 })
+    }
+    /// Of the frame, per axis.
+    fn by(&self) -> V2 {
+        each(|i| self.to[i] / self.from[i])
+    }
+    /// The same shape, but for the pixel that a size was rounded by.
+    fn alike(&self) -> bool {
+        let k = self.by();
+        (k[0] / k[1] - 1.0).abs() < 0.005
+    }
+}
+/// How large a picture is in a frame, before its zoom, as the renderer has it.
+fn layer(fit: i32, src: V2, frame: V2) -> V2 {
+    let k = each(|i| frame[i] / src[i].max(1.0));
+    let k = match fit {
+        1 => [k[0].max(k[1]); 2],
+        2 => k,
+        3 => [1.0; 2],
+        _ => [k[0].min(k[1]); 2],
+    };
+    each(|i| src[i].max(1.0) * k[i])
+}
+/// How the picture of a clip is scaled: what the clip says, else what is usual in its timeline.
+fn fit_of(c: &Clip, t: Time, usual: i32) -> i32 {
+    if c.video.find("fit").is_none() || c.video.is_off("fit") { usual } else { c.video.value(schemas::clip_video(), "fit", t)[0] as i32 }
+}
+/// The picture of a clip: its own size, or that of the frame.
+fn picture(p: &Project, c: &Clip) -> Option<V2> {
+    match c.kind {
+        ClipKind::Media => {
+            let m = p.media.get(&c.media)?;
+            let v = m.info.video.get(c.stream as usize).or(m.info.video.first()).filter(|v| v.width > 0 && v.height > 0)?;
+            Some([v.width as f64, v.height as f64])
+        }
+        _ if c.is_nested() => p.seq(c.sequence).map(|s| [s.width as f64, s.height as f64]),
+        _ => None,
+    }
+}
+/// The pictures that these clips show longest.
+fn main_of<'a>(p: &Project, clips: impl Iterator<Item = &'a Clip>) -> Main {
+    let mut by: std::collections::BTreeMap<(u64, u64), i64> = Default::default();
+    for c in clips.filter(|c| c.enabled) {
+        if let Some(s) = picture(p, c) {
+            *by.entry((s[0] as u64, s[1] as u64)).or_default() += c.dur.0
+        }
+    }
+    by.into_iter().max_by_key(|x| x.1).map_or(Main::Titles, |((w, h), _)| Main::Picture([w as f64, h as f64]))
+}
+/// The clip as a picture in a frame.
+#[derive(Copy, Clone)]
+struct Pose {
+    /// Its size in the frame before the zoom.
+    layer: V2,
+    /// Where the anchor is from the middle of the frame, and where the picture's middle is from the anchor.
+    at: V2,
+    off: V2,
+    /// Turned and scaled, flat.
+    turn: [V2; 2],
+}
+fn pose(c: &Clip, t: Time, src: V2, frame: V2, usual: i32) -> Pose {
+    let s = schemas::clip_video();
+    let v = |id: &str| c.video.value(s, id, t);
+    let rad = |id: &str| (v(id)[0] as f64).to_radians();
+    let flip = |id: &str| if v(id)[0] != 0.0 { -1.0 } else { 1.0 };
+    let (z, x, y) = (rad("rotation"), rad("pitch"), rad("yaw"));
+    let (zoom, anchor) = (v("zoom"), v("anchor"));
+    let zoom = [zoom[0] as f64 * flip("flip_h"), zoom[1] as f64 * flip("flip_v")];
+    let r = [[y.cos() * z.cos() + y.sin() * x.sin() * z.sin(), -y.cos() * z.sin() + y.sin() * x.sin() * z.cos()], [x.cos() * z.sin(), x.cos() * z.cos()]];
+    let turn = r.map(|r| [r[0] * zoom[0], r[1] * zoom[1]]);
+    let off = each(|i| -(turn[i][0] * anchor[0] as f64 + turn[i][1] * anchor[1] as f64));
+    let at = v("position");
+    Pose { layer: layer(fit_of(c, t, usual), src, frame), at: [at[0] as f64, at[1] as f64], off, turn }
+}
+/// How much of the picture is in the frame, 0..1 (flat: what is turned in space is asked about where it stands).
+fn seen(c: &Clip, t: Time, src: V2, frame: V2, usual: i32) -> f64 {
+    let p = pose(c, t, src, frame, usual);
+    let crop = c.video.value(schemas::clip_video(), "crop", t).map(|v| v as f64);
+    let (x, y) = ([crop[0] - p.layer[0] * 0.5, p.layer[0] * 0.5 - crop[1]], [crop[2] - p.layer[1] * 0.5, p.layer[1] * 0.5 - crop[3]]);
+    if x[0] >= x[1] || y[0] >= y[1] {
+        return 1.0;
+    }
+    const N: usize = 24;
+    let mut n = 0;
+    for i in 0..N * N {
+        let q = [x[0] + (x[1] - x[0]) * ((i % N) as f64 + 0.5) / N as f64, y[0] + (y[1] - y[0]) * ((i / N) as f64 + 0.5) / N as f64];
+        let d = each(|a| p.at[a] + p.off[a] + p.turn[a][0] * q[0] + p.turn[a][1] * q[1]);
+        n += (d[0].abs() <= frame[0] * 0.5 && d[1].abs() <= frame[1] * 0.5) as usize
+    }
+    n as f64 / (N * N) as f64
+}
+
+// ------------------------------------------------------------------ what belongs to a picture
+/// Where a part of the old frame is in the new one, and how large.
+#[derive(Copy, Clone)]
+struct Onto {
+    f: Frames,
+    /// Places in the frame go along; else they keep their share of it.
+    along: bool,
+    from: V2,
+    to: V2,
+    /// Of the picture.
+    k: V2,
+}
+impl Onto {
+    /// What lies over the whole frame.
+    fn whole(f: Frames) -> Onto {
+        Onto { f, along: true, from: [0.0; 2], to: [0.0; 2], k: [f.whole; 2] }
+    }
+    fn size(&self) -> f64 {
+        (self.k[0] * self.k[1]).sqrt()
+    }
+    /// A place, 0..1 of the frame.
+    fn place(&self, u: V2) -> V2 {
+        if !self.along {
+            return u;
+        }
+        each(|i| 0.5 + (self.to[i] + self.k[i] * ((u[i] - 0.5) * self.f.from[i] - self.from[i])) / self.f.to[i])
+    }
+    fn back(&self, u: V2) -> V2 {
+        if !self.along {
+            return u;
+        }
+        each(|i| 0.5 + (self.from[i] + ((u[i] - 0.5) * self.f.to[i] - self.to[i]) / self.k[i]) / self.f.from[i])
+    }
+    /// Of a length in shares of the frame, per axis.
+    fn share(&self) -> V2 {
+        let by = self.f.by();
+        each(|i| self.k[i] / by[i])
+    }
+    /// Of a length in shares of the frame's height, and in pixels of 1080 lines.
+    fn lines(&self) -> f64 {
+        self.size() / self.f.by()[1]
+    }
+}
+fn mul(k: f64) -> impl Fn(Time, [f32; 4]) -> [f32; 4] {
+    move |_, v| v.map(|x| (x as f64 * k) as f32)
+}
+fn mul2(k: V2) -> impl Fn(Time, [f32; 4]) -> [f32; 4] {
+    move |_, v| [(v[0] as f64 * k[0]) as f32, (v[1] as f64 * k[1]) as f32, v[2], v[3]]
+}
+/// A place in the frame, 0..1 of it.
+fn is_place(d: &ParamDef) -> bool {
+    d.ty == ParamType::Vec2 && d.unit.is_empty() && d.min == -4.0 && d.max == 5.0
+}
+/// Lengths in shares of the frame: of its width and height, of its height.
+const SHARES: &[(&str, &str)] = &[("mosaic", "region_size"), ("shape_mask", "size"), ("tilt_shift", "width"), ("tilt_shift", "feather"), ("lens_blur", "width"), ("lens_blur", "feather"), ("sky_gradient", "softness"), ("warp", "radius")];
+
+/// Something of a clip is being changed; whether that was possible.
+struct Work<'a> {
+    left: &'a mut BTreeSet<Left>,
+    /// A place lies on the picture.
+    places: bool,
+}
+impl Work<'_> {
+    fn map(&mut self, set: &mut ParamSet, s: &ParamSchema, id: &str, at: Time, f: &dyn Fn(Time, [f32; 4]) -> [f32; 4]) {
+        if set.map_values(s, id, at, f) {
+            self.left.insert(Left::Limit);
+        }
+    }
+    /// Effects, generators, transitions: only a frame of another shape changes them.
+    fn look(&mut self, kind: &str, s: &ParamSchema, set: &mut ParamSet, at: Time, onto: &dyn Fn(Time) -> Onto) {
+        let o = onto(at);
+        for d in s.defs {
+            if d.unit.starts_with("px@1080") {
+                self.map(set, s, d.id, at, &mul(o.lines()))
+            } else if let Some(x) = SHARES.iter().find(|x| **x == (kind, d.id)) {
+                let _ = x;
+                if d.ty == ParamType::Vec2 { self.map(set, s, d.id, at, &mul2(o.share())) } else { self.map(set, s, d.id, at, &mul(o.lines())) }
+            } else if is_place(d) && kind != "corner_pin" && o.along {
+                let was = set.value(s, d.id, at);
+                self.places = true;
+                // what stands in the middle of the frame because nobody moved it is about the frame
+                if kind == "vignette" && !set.animated(d.id) && was[..2] == d.def[..2] {
+                    continue;
+                }
+                self.map(set, s, d.id, at, &|t, v| {
+                    let q = onto(t).place([v[0] as f64, v[1] as f64]);
+                    [q[0] as f32, q[1] as f32, v[2], v[3]]
+                })
+            }
+        }
+        if kind == "corner_pin" && o.along {
+            self.pin(s, set, at, onto)
+        }
+    }
+    /// The picture is bent in the same way: the corners of the new frame are where the bending takes them.
+    fn pin(&mut self, s: &ParamSchema, set: &mut ParamSet, at: Time, onto: &dyn Fn(Time) -> Onto) {
+        const CORNERS: [(&str, V2); 4] = [("top_left", [0.0, 0.0]), ("top_right", [1.0, 0.0]), ("bottom_left", [0.0, 1.0]), ("bottom_right", [1.0, 1.0])];
+        let was = set.clone();
+        let quad = |t: Time| CORNERS.map(|c| was.value(s, c.0, t)).map(|v| [v[0] as f64, v[1] as f64]);
+        self.places = true;
+        for (id, corner) in CORNERS {
+            let bad = std::cell::Cell::new(false);
+            let f = |t: Time, v: [f32; 4]| {
+                let o = onto(t);
+                match bend(quad(t)).and_then(|m| through(&m, o.back(corner))).map(|q| o.place(q)) {
+                    Some(q) => [q[0] as f32, q[1] as f32, v[2], v[3]],
+                    None => {
+                        bad.set(true);
+                        v
+                    }
+                }
+            };
+            let beyond = set.map_values(s, id, at, &f);
+            if beyond || bad.get() {
+                self.left.insert(Left::Pin);
+            }
+        }
+    }
+    /// `own`: outlines lie on the picture of the clip and go where it goes; else they lie on the frame.
+    fn effects(&mut self, list: &mut [Effect], at: Time, own: bool, onto: &dyn Fn(Time) -> Onto) {
+        for e in list {
+            match schemas::video_fx(&e.kind) {
+                Some(s) => self.look(&e.kind, s, &mut e.params, at, onto),
+                // what it draws is drawn for a frame
+                None if e.comp != 0 => drop(self.left.insert(Left::Composition)),
+                None => {}
+            }
+            if own {
+                continue;
+            }
+            for m in &mut e.masks {
+                self.outline(Arc::make_mut(m), onto)
+            }
+            if !e.masks.is_empty() {
+                self.map(&mut e.mask_params, schemas::window(), "track_pos", at, &|t, v| mul2(onto(t).share())(t, v))
+            }
+        }
+    }
+    /// An outline that an effect is limited to.
+    fn outline(&mut self, m: &mut VShape, onto: &dyn Fn(Time) -> Onto) {
+        for st in &mut m.states {
+            let o = onto(st.t);
+            self.places |= o.along;
+            for q in &mut st.points {
+                for x in [&mut q.p, &mut q.h_in, &mut q.h_out] {
+                    *x = o.place(x.map(|x| x as f64)).map(|x| x as f32)
+                }
+                q.feather = q.feather.map(|x| (x as f64 * o.lines()) as f32)
+            }
+        }
+    }
+    /// `px`: of a length in pixels of the timeline.
+    fn grade(&mut self, g: &mut Grade, px: f64, alike: bool, at: Time, onto: &dyn Fn(Time) -> Onto) {
+        for n in &mut g.nodes {
+            match n.kind {
+                NodeType::Corrector => {
+                    let s = schemas::node();
+                    self.map(&mut n.params, s, "blur", at, &mul(px));
+                    self.map(&mut n.params, s, "key_blur", at, &mul(px));
+                    if !n.params.is_default("sharpen") {
+                        self.map(&mut n.params, s, "sharpen_radius", at, &mul(px))
+                    }
+                    self.map(&mut n.params, s, s.defs[np::QUAL_CLEAN].id, at, &|_, v| [v[0], v[1], v[2], (v[3] as f64 * px) as f32]);
+                }
+                NodeType::Fx if !alike => {
+                    if let Some(s) = schemas::video_fx(&n.fx) {
+                        self.look(&n.fx.clone(), s, &mut n.params, at, onto)
+                    }
+                }
+                _ => {}
+            }
+            if alike {
+                continue;
+            }
+            for w in n.windows.iter_mut().filter(|w| w.kind != WindowType::Unknown) {
+                self.window(w, at, onto)
+            }
+        }
+    }
+    fn window(&mut self, w: &mut Window, at: Time, onto: &dyn Fn(Time) -> Onto) {
+        let (s, o) = (schemas::window(), onto(at));
+        // an outline is of the source
+        if w.kind != WindowType::Matte {
+            self.places |= o.along;
+            let place = |t: Time, v: [f32; 4]| {
+                let q = onto(t).place([v[0] as f64, v[1] as f64]);
+                [q[0] as f32, q[1] as f32, v[2], v[3]]
+            };
+            self.map(&mut w.params, s, "center", at, &place);
+            self.map(&mut w.params, s, "size", at, &mul2(o.share()));
+            self.map(&mut w.params, s, "track_pos", at, &mul2(o.share()));
+            for q in &mut w.points {
+                *q = o.place([q[0] as f64, q[1] as f64]).map(|x| x as f32)
+            }
+        }
+        // softness of these is in heights of the frame, of the others in shares of their size
+        if matches!(w.kind, WindowType::Polygon | WindowType::Bezier | WindowType::Gradient | WindowType::Matte) {
+            self.map(&mut w.params, s, "softness", at, &mul(o.lines()))
+        }
+    }
+}
+type M3 = [[f64; 3]; 3];
+/// Takes the unit square to a quad (top left, top right, bottom left, bottom right).
+fn bend(q: [V2; 4]) -> Option<M3> {
+    let [a, b, d, c] = q;
+    let (x1, y1, x2, y2) = (b[0] - c[0], b[1] - c[1], d[0] - c[0], d[1] - c[1]);
+    let (sx, sy) = (a[0] - b[0] + c[0] - d[0], a[1] - b[1] + c[1] - d[1]);
+    let det = x1 * y2 - x2 * y1;
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let (g, h) = ((sx * y2 - x2 * sy) / det, (x1 * sy - sx * y1) / det);
+    Some([[b[0] - a[0] + g * b[0], d[0] - a[0] + h * d[0], a[0]], [b[1] - a[1] + g * b[1], d[1] - a[1] + h * d[1], a[1]], [g, h, 1.0]])
+}
+fn through(m: &M3, p: V2) -> Option<V2> {
+    let r = m.map(|r| r[0] * p[0] + r[1] * p[1] + r[2]);
+    // behind the horizon of the bending there is nothing
+    (r[2] > 1e-3).then(|| [r[0] / r[2], r[1] / r[2]])
+}
+
+// ------------------------------------------------------------------ a clip
+/// A clip of a picture track or of subtitles in another frame. `src`: the size of its picture before and after (none: that of the frame).
+fn clip(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, left: &mut BTreeSet<Left>) {
+    let was = c.clone();
+    let (s, alike, by) = (schemas::clip_video(), f.alike(), f.by());
+    let (from, to) = src.unwrap_or((f.from, f.to));
+    let at0 = was.key_origin;
+    let fit = |t: Time| fit_of(&was, t, f.usual);
+    // of the picture before its zoom; and one that is shown pixel by pixel has the factor of a fitted one by its zoom
+    let k = |t: Time| {
+        let (a, b) = (layer(fit(t), from, f.from), layer(fit(t), to, f.to));
+        each(|i| b[i] / a[i])
+    };
+    let z = |t: Time| if fit(t) == 3 && src.is_some() { layer(0, to, f.to)[0] / layer(0, from, f.from)[0] / k(t)[0] } else { 1.0 };
+    let mut w = Work { left, places: false };
+    w.map(&mut c.video, s, "zoom", at0, &|t, v| mul(z(t))(t, v));
+    w.map(&mut c.video, s, "anchor", at0, &|t, v| mul2(k(t))(t, v));
+    w.map(&mut c.video, s, "crop", at0, &|t, v| {
+        let k = k(t);
+        [(v[0] as f64 * k[0]) as f32, (v[1] as f64 * k[0]) as f32, (v[2] as f64 * k[1]) as f32, (v[3] as f64 * k[1]) as f32]
+    });
+    w.map(&mut c.video, s, "crop_soft", at0, &|t, v| {
+        let (k, z) = (k(t), z(t));
+        mul((k[0] * k[1]).sqrt() * z)(t, v)
+    });
+    let first = was.video.keys("position").and_then(|k| k.first()).map_or(at0, |k| k.t);
+    let (p0, p1) = (pose(&was, first, from, f.from, f.usual), pose(c, first, to, f.to, f.usual));
+    if alike {
+        w.map(&mut c.video, s, "position", at0, &|t, v| mul2(by)(t, v))
+    } else {
+        // the middle of the picture keeps its share of the frame
+        w.map(&mut c.video, s, "position", at0, &|_, v| {
+            let q = each(|i| by[i] * (v[i] as f64 + p0.off[i]) - p1.off[i]);
+            // (nobody moved it: it is not moved by what a sum leaves)
+            let q = q.map(|x| if x.abs() < 1e-3 { 0.0 } else { x });
+            [q[0] as f32, q[1] as f32, v[2], v[3]]
+        })
+    }
+    // what lies over the picture goes where the picture is
+    let now = c.clone();
+    let mid = |c: &Clip, t: Time, src: V2, frame: V2| {
+        let p = pose(c, t, src, frame, f.usual);
+        each(|i| p.at[i] + p.off[i])
+    };
+    let onto = |t: Time| {
+        match was.kind {
+            ClipKind::Adjustment => Onto::whole(f),
+            ClipKind::Title => {
+                let side = |v: V2| v[0].min(v[1]);
+                Onto { along: false, k: [side(f.to) / side(f.from); 2], ..Onto::whole(f) }
+            }
+            ClipKind::Generator => Onto { along: false, ..Onto::whole(f) },
+            _ => Onto { f, along: true, from: mid(&was, t, from, f.from), to: mid(&now, t, to, f.to), k: k(t).map(|k| k * z(t)) },
+        }
+    };
+    if !alike {
+        w.effects(&mut c.fx, at0, was.kind != ClipKind::Adjustment, &onto);
+        if let Some(s) = schemas::generator(&was.generator).filter(|_| was.kind == ClipKind::Generator) {
+            w.look("", s, &mut c.gen_params, at0, &onto)
+        }
+        for t in [&mut c.head, &mut c.tail].into_iter().flatten() {
+            if let Some(s) = schemas::transition(&t.kind) {
+                let o = Onto { along: false, ..Onto::whole(f) };
+                w.look("", s, &mut t.params, Time::ZERO, &|_| o)
+            }
+        }
+    }
+    let px = if alike { by[1] } else { onto(at0).size() };
+    for g in c.grade.iter_mut().chain(&mut c.versions) {
+        let mut n = Grade::clone(g);
+        w.grade(&mut n, px, alike, at0, &onto);
+        if n != **g {
+            *g = Arc::new(n)
+        }
+    }
+    if alike {
+        return;
+    }
+    let drawn = was.kind == ClipKind::Comp;
+    let moves = ["position", "zoom", "rotation", "anchor"].iter().any(|i| was.video.animated(i));
+    if w.places && moves {
+        left.insert(Left::Moving);
+    }
+    if drawn {
+        left.insert(Left::Composition);
+    }
+    if ["pitch", "yaw"].iter().any(|i| was.video.animated(i) || was.video.value(s, i, at0)[0] != 0.0) {
+        left.insert(Left::Perspective);
+    }
+    // at its ends and at its keys
+    if src.is_some() {
+        let mut times: Vec<Time> = ["position", "zoom", "rotation", "anchor", "crop"].iter().filter_map(|i| was.video.keys(i)).flat_map(|k| k.iter().map(|k| k.t)).collect();
+        times.sort();
+        times.dedup();
+        times.truncate(16);
+        times.extend([at0, at0 + was.dur]);
+        if times.iter().any(|t| seen(c, *t, to, f.to, f.usual) < seen(&was, *t, from, f.from, f.usual) - 0.02) {
+            left.insert(Left::OutOfFrame);
+        }
+    }
+}
+/// Clips that come from a timeline of another size.
+pub(super) struct Met {
+    from: (u32, u32),
+    to: (u32, u32),
+    main: Main,
+    usual: u8,
+    clips: Vec<Id>,
+    left: Vec<(Id, Left)>,
+}
+impl Met {
+    /// `to`: the timeline that they come into.
+    pub fn new<'a>(p: &Project, from: (u32, u32), to: &Sequence, clips: impl Iterator<Item = &'a Clip>) -> Met {
+        Met { from, to: (to.width, to.height), main: main_of(p, clips), usual: to.scaling, clips: vec![], left: vec![] }
+    }
+    /// The same shape of frame, or the same frame.
+    pub fn alike(&self) -> bool {
+        Frames::new(self.from, self.to, self.main, self.usual).is_none_or(|f| f.alike())
+    }
+    pub fn clip(&mut self, p: &Project, c: &mut Clip) {
+        let Some(f) = Frames::new(self.from, self.to, self.main, self.usual) else { return };
+        let (was, mut mine) = (c.clone(), BTreeSet::new());
+        clip(c, f, picture(p, c).map(|s| (s, s)), &mut mine);
+        // the grade of its group is that of the others in it
+        let g = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+        if g.is_some_and(|g| g.graphs().any(|g| grade_by(g, f) != **g)) {
+            mine.insert(Left::Group);
+        }
+        self.left.extend(mine.into_iter().map(|l| (c.id, l)));
+        if *c != was {
+            self.clips.push(c.id)
+        }
+    }
+    /// What was found of one clip is true of these.
+    pub fn of(mut self, ids: &[Id]) -> Met {
+        let why: BTreeSet<Left> = self.left.iter().map(|l| l.1).filter(|l| !matches!(l, Left::OutOfFrame | Left::Group)).collect();
+        self.left = ids.iter().flat_map(|c| why.iter().map(|l| (*c, *l))).collect();
+        if !self.clips.is_empty() {
+            self.clips = ids.to_vec()
+        }
+        self
+    }
+    pub fn told(self, timeline: Id) {
+        told(timeline, self.from, self.to, self.clips, self.left)
+    }
+}
+/// A clip of a timeline of a size as it is in another one.
+pub fn clip_into(p: &Project, c: &Clip, from: (u32, u32), to: &Sequence) -> Clip {
+    let mut n = c.clone();
+    Met::new(p, from, to, std::iter::once(c)).clip(p, &mut n);
+    n
+}
+/// A grade that comes from a clip of a timeline of another size.
+pub fn grade_into(g: &Grade, from: (u32, u32), to: (u32, u32)) -> Grade {
+    Frames::new(from, to, Main::Frame, 0).map_or_else(|| g.clone(), |f| grade_by(g, f))
+}
+fn grade_by(g: &Grade, f: Frames) -> Grade {
+    let (mut n, mut left, o) = (g.clone(), BTreeSet::new(), Onto::whole(f));
+    let mut w = Work { left: &mut left, places: false };
+    w.grade(&mut n, if f.alike() { f.by()[1] } else { o.size() }, f.alike(), Time::ZERO, &|_| o);
+    n
+}
+fn told(timeline: Id, from: (u32, u32), to: (u32, u32), clips: Vec<Id>, left: Vec<(Id, Left)>) {
+    if !clips.is_empty() || !left.is_empty() {
+        tell(Followed { timeline, from, to, clips, left })
+    }
+}
+
+// ------------------------------------------------------------------ a timeline
+/// The frame of a timeline as it is stored: `w` by `h` pixels that are this much wider than high. What lies in it stays where it is seen.
+pub fn set_frame(p: &mut Project, seq: Id, (w, h): (u32, u32), aspect: (u32, u32)) -> Result<()> {
+    let (pixels, seen) = crate::pixels::Pixels::new(w, aspect)?;
+    all_or_nothing(p, |p| {
+        resize(p, seq, seen, h)?;
+        p.seq_mut(seq)?.pixels = pixels;
+        Ok(())
+    })
+}
+/// Gives a timeline another size, as it is seen, and everything in it that counts pixels follows; so do the clips of other timelines that show it.
+pub fn resize(p: &mut Project, seq: Id, w: u32, h: u32) -> Result<()> {
+    all_or_nothing(p, |p| {
+        let from = p.seq(seq).map(|s| (s.width, s.height)).with_context(|| format!("no timeline with id {seq}"))?;
+        let main = main_of(p, p.seq(seq).into_iter().flat_map(|s| &s.video).flat_map(|t| &t.clips).map(|c| &**c));
+        let usual = p.seq(seq).map_or(0, |s| s.scaling);
+        let Some(f) = Frames::new(from, (w, h), main, usual) else {
+            let s = p.seq_mut(seq)?;
+            (s.width, s.height, s.pixels) = (w, h, s.pixels.filter(|_| s.width == w));
+            return Ok(());
+        };
+        let (mut clips, mut left): (Vec<Id>, Vec<(Id, Left)>) = (vec![], vec![]);
+        let before = p.clone();
+        let mut each_clip = |c: &mut ClipRef, f: Frames, src: Option<(V2, V2)>| {
+            let (mut n, mut mine) = (Clip::clone(c), BTreeSet::new());
+            clip(&mut n, f, src, &mut mine);
+            left.extend(mine.into_iter().map(|l| (n.id, l)));
+            if n != **c {
+                clips.push(n.id);
+                *c = Arc::new(n)
+            }
+        };
+        let s = p.seq_mut(seq)?;
+        for t in s.video.iter_mut().chain(&mut s.subs) {
+            let mut n = Track::clone(t);
+            n.clips.iter_mut().for_each(|c| each_clip(c, f, picture(&before, c).map(|s| (s, s))));
+            if n != **t {
+                *t = Arc::new(n)
+            }
+        }
+        if let Some(g) = &s.grade {
+            s.grade = Some(Arc::new(grade_by(g, f)))
+        }
+        (s.width, s.height, s.pixels) = (w, h, s.pixels.filter(|_| s.width == w));
+        // clips that show it, in frames that stay what they are
+        let shows: Vec<Id> = before.sequences.iter().filter(|(id, q)| **id != seq && q.video.iter().flat_map(|t| &t.clips).any(|c| c.is_nested() && c.sequence == seq)).map(|x| *x.0).collect();
+        for id in shows {
+            let q = p.seq_mut(id)?;
+            let (own, usual) = ([q.width as f64, q.height as f64], q.scaling as i32);
+            for t in &mut q.video {
+                let mut n = Track::clone(t);
+                n.clips.iter_mut().filter(|c| c.is_nested() && c.sequence == seq).for_each(|c| {
+                    let (mut x, was) = (Clip::clone(c), c.clone());
+                    shown(&mut x, own, usual, (f.from, f.to), f.alike());
+                    if x != *was {
+                        clips.push(x.id);
+                        *c = Arc::new(x)
+                    }
+                });
+                if n != **t {
+                    *t = Arc::new(n)
+                }
+            }
+        }
+        // grades of groups, when nobody else uses them
+        let mut groups: BTreeSet<Id> = before.seq(seq).into_iter().flat_map(|s| &s.video).flat_map(|t| &t.clips).map(|c| c.group).filter(|g| *g != 0).collect();
+        for g in p.groups.iter_mut().filter(|g| groups.remove(&g.id)) {
+            let refit = |g: &Option<Arc<Grade>>| g.as_ref().map(|g| Arc::new(grade_by(g, f)));
+            let (pre, post) = (refit(&g.pre), refit(&g.post));
+            let versions: Vec<GroupVersion> = g.versions.iter().map(|v| GroupVersion { name: v.name.clone(), pre: refit(&v.pre), post: refit(&v.post) }).collect();
+            if (&pre, &post, &versions) == (&g.pre, &g.post, &g.versions) {
+                continue;
+            }
+            let elsewhere = before.sequences.iter().any(|(id, q)| *id != seq && q.video.iter().flat_map(|t| &t.clips).any(|c| c.group == g.id));
+            let mine = before.seq(seq).into_iter().flat_map(|s| &s.video).flat_map(|t| &t.clips).filter(|c| c.group == g.id).map(|c| c.id);
+            if elsewhere {
+                left.extend(mine.map(|c| (c, Left::Group)))
+            } else {
+                (g.pre, g.post, g.versions) = (pre, post, versions);
+                clips.extend(mine)
+            }
+        }
+        clips.sort();
+        clips.dedup();
+        told(seq, from, (w, h), clips, left);
+        Ok(())
+    })
+}
+/// A clip that shows a timeline which has another size now: what counts pixels of its picture.
+fn shown(c: &mut Clip, frame: V2, usual: i32, (from, to): (V2, V2), alike: bool) {
+    let (s, was) = (schemas::clip_video(), c.clone());
+    let fit = |t: Time| fit_of(&was, t, usual);
+    let k = |t: Time| {
+        let (a, b) = (layer(fit(t), from, frame), layer(fit(t), to, frame));
+        each(|i| b[i] / a[i])
+    };
+    let at = was.key_origin;
+    if alike {
+        c.video.map_values(s, "zoom", at, &|t, v| mul2(k(t).map(|k| if (k - 1.0).abs() > 0.01 { 1.0 / k } else { 1.0 }))(t, v));
+    }
+    c.video.map_values(s, "anchor", at, &|t, v| mul2(k(t))(t, v));
+    c.video.map_values(s, "crop", at, &|t, v| {
+        let k = k(t);
+        [(v[0] as f64 * k[0]) as f32, (v[1] as f64 * k[0]) as f32, (v[2] as f64 * k[1]) as f32, (v[3] as f64 * k[1]) as f32]
+    });
+}

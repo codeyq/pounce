@@ -1,0 +1,85 @@
+# Supported formats: the contract
+
+Nothing in the engine is tied to 4K60: sizes are arbitrary (16 to 16384 per side, even), rates are rationals, time is exact. This matrix is what must be **tested and fast**, not a limit. Priority cameras first (Nikon Zf, Sony A7R V, DJI Pocket 4, DJI Mini 4 Pro, Apple ProRes).
+
+## Timeline and delivery
+
+| Family | Sizes |
+|---|---|
+| HD | 1280×720, 1920×1080 |
+| 2K/2.7K | 2048×1080, 2048×1152, 2560×1440, 2688×1512, 2720×1530 |
+| 4K | 3840×2160, 4096×2160 (DCI), 3840×1600 and 4096×1716 (2.39:1), 3840×2880 (4:3 open gate) |
+| 5K to 8K | 5120×2880, 5120×2700, 5312×2988, 5760×3240, 6144×3456, 7680×4320, 8192×4320 |
+| Vertical and social | 1080×1920, 2160×3840, 1512×2688, 1080×1350 (4:5), 1080×1080 and 2160×2160 (1:1), 1920×1920 |
+| Anamorphic | 1.33×, 1.5×, 1.6×, 1.8×, 2× desqueeze (pixel aspect per clip) |
+
+| Rates | Notes |
+|---|---|
+| 23.976, 24, 25, 29.97 (DF/NDF), 30 | cinema, PAL, NTSC |
+| 47.952, 48, 50, 59.94 (DF/NDF), 60 | high frame rate |
+| 100, 119.88, 120, 200, 239.76, 240 | slow motion sources; timelines up to 120 |
+| Variable frame rate | phones, screen recordings, DJI; presented by time, never by count |
+| 50i, 59.94i | interlaced HD: field-aware decode; motion-adaptive, linear, blended or no deinterlacing, field rate on timelines of it; field order by the file or set; 3:2 and 2:3:3:2 pulldown found and taken out |
+| 12, 15, 18 | legacy and stop motion |
+
+Mixed rates on one timeline are normal: every source maps by time, with nearest, frame-blend or optical-flow conversion per clip.
+
+Fades and dissolves have the value of their curve at the middle of each frame: the first and the last frame of a fade are never nothing (the last one of a linear fade to black over 24 frames has 2 % of the picture), and only a dissolve of an odd number of frames has one that is half of each clip.
+
+## Sources
+
+| Codec | Depth / chroma | Structure |
+|---|---|---|
+| H.264 | 8-bit 4:2:0; 10-bit 4:2:0 / 4:2:2 | long GOP, open GOP, all-intra |
+| HEVC | 8/10-bit 4:2:0, 10-bit 4:2:2, 4:4:4 10-bit, alpha; 12-bit 4:2:0, 4:2:2 and 4:4:4 decoded in software (this Mac has no hardware decoder for it; the others are hardware, `pn-media` `proof.rs`) | long GOP, all-intra, Dolby Vision 8.4 base layer |
+| ProRes | Proxy, LT, 422, HQ, 4444, 4444 XQ (alpha) | intra |
+| ProRes RAW, RAW HQ | the mosaic of the sensor, developed by the renderer into a log space or linear light (`raw_space`), on its own primaries or others (`raw_gamut`), with `raw_exposure`, `raw_iso`, `raw_temperature`, `raw_tint`, `raw_highlights`, `raw_demosaic`; measured with mosaics of known light, not yet with recordings | intra |
+| AV1, VP9, MPEG-2, MPEG-4 Simple Profile, MJPEG | 8/10-bit | any |
+| DNxHD, DNxHR | 8/10/12-bit 4:2:2, 10/12-bit 4:4:4 and RGB (`pn-dnx`; an installed decoder goes first); alpha is not decoded, its coding is not public | intra, interlaced HD |
+| Stills and sequences | JPEG, PNG 8/16, TIFF 8/16/float, HEIC, EXR, DPX 10, camera JPEG; runs with holes | any size up to 16384; numbered pictures are stills, one clip when asked for (`as_sequence`, a pattern, the choice of the import panel); EXR and DPX of one size are one clip by themselves |
+| Animated pictures | GIF, PNG (APNG), WebP as clips: every picture at its own time, one pass; their number of plays is in the metadata | as stills; jumping in long ones is not measured |
+| Camera RAW | NEF, ARW, DNG and what else the system develops; into a log space or linear light, on its own primaries or others (`raw_gamut`), with controls | stills and time-lapses |
+| Layers, vector graphics | PSD/PSB flattened or by layer, SVG, PDF by page | drawn at the size that is wanted |
+| Audio | AAC, PCM 16/24/32/float, ALAC, MP3, FLAC, Opus, AC-3; 8 to 192 kHz; mono to 7.1 | in any container or alone |
+| Containers | MOV, MP4/M4V (incl. fragmented), MXF OP1a and OP-Atom, MKV/WebM, MTS/M2TS, AVI, WAV/BWF/RF64, AIFF, CAF | |
+| Recordings in pieces | GoPro chapters, DJI pieces of 4 GB, AVCHD, P2 with its sound files | one item, exact across the joins |
+
+Known limit: MPEG-4 with the tools of the Advanced Simple Profile (B-frames, quarter-pel motion, MPEG quantisation) is refused when it is opened,
+whatever profile its label says; the system has no decoder for it.
+
+Without a tag pictures of 720 lines or 1280 columns and more are BT.709, smaller ones BT.601, JPEG is BT.601 in full range. OpenEXR is read by
+`pn_image::exr`: scan lines and tiles, none, RLE, ZIPS, ZIP, PIZ, PXR24, B44, B44A, DWAA and DWAB, whole numbers, half and float, several parts and
+layers (`part`, `media_get fields=layers`), data windows of any place, luminance and chroma; deep pictures are refused with words. It is written with
+none, RLE, ZIPS, ZIP, PIZ, DWAA or DWAB, half or float, as scan lines of one part, with timecode and rate.
+
+Known limit: damage in MJPEG and MPEG-2 may show as wrong pictures without a mark. Their decoders say nothing about data that makes no sense, so
+nobody can know; the same holds for a few wrong bits in ProRes and for much in VP9. H.264, HEVC and AV1 are marked from the first picture on that
+the decoder refuses; what AV1 hides before that (a few wrong bits) is not marked either.
+
+| Picture | |
+|---|---|
+| Dynamic range | SDR (Rec.709, sRGB, P3), HLG, PQ/HDR10, every log in `pn_color::SPACES` |
+| Levels | video, full, per-clip override |
+| Geometry | rotation flags 0/90/180/270, mirrored, clean aperture, pixel aspect |
+| Length | 1 frame to 24 h; files beyond 4 GB; growing/truncated files |
+
+## Priority camera modes (must be real-time, graded, on the reference Mac)
+
+| Camera | Modes |
+|---|---|
+| Nikon Zf | 4K 23.976/25/29.97/50/59.94/60, FHD to 120, HEVC 10-bit 4:2:0 and 8-bit, H.264 8-bit; N-Log, HLG, SDR |
+| Sony A7R V | 8K 23.976/25 HEVC 10-bit 4:2:0, 4K to 59.94 HEVC/H.264 4:2:0 and 4:2:2 10-bit, S-I all-intra to 600 Mb/s, FHD to 119.88; S-Log3, S-Log2, HLG, S-Cinetone |
+| DJI Pocket 4 | 4K to 120/240 slow motion as recorded, FHD, vertical; HEVC 10-bit; D-Log, HDR, normal |
+| DJI Mini 4 Pro | 4K 24 to 60, 4K100, FHD to 200, 2.7K vertical; HEVC 10-bit D-Log M / HLG, H.264/HEVC 8-bit |
+| iPhone and ProRes cameras | 1080p to 4K120 ProRes and HEVC, Apple Log / Log 2, HLG/Dolby Vision, VFR; spatial video is known as such (one eye is decoded), depth, disparity and Cinematic tracks are named and stay in copies (no delivery has them), ambisonic sound (PCM with its layout, Apple Positional Audio) is chosen by its stream and heard in stereo |
+
+## Where the files are
+
+A playhead that rests keeps the next pictures, the decoders and the first sound ready, so that the second picture of playing is on time.
+
+| Files on | Kept open | Start of playing |
+|---|---|---|
+| the internal disk | up to 30 s after the last picture; not while the Mac is hot, saves power or Pounce is in the background | on time |
+| cards, other disks, servers | about 2 s after the last picture, so that they can be ejected | may be late by opening the file and decoding from its key frame, also after a short rest |
+
+`media_release` (also with `eject`), a volume that is ejected in the Finder and one that is gone close their files at once, also what is kept for the playhead. What is played, rendered or copied (from it or to it) keeps its files: `media_release` says so, also in the interface (Media page, 推出 / Eject), and the Finder says that the disk is in use. A card that is pulled out all the same shows incomplete pictures, and is there again when it is put back in (`media_faults a_card_is_ejected`, run by hand).

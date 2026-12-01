@@ -1,0 +1,777 @@
+//! The identity of a picture: a key of everything that can change a pixel of it. Two plans with one key give the same picture, bit for bit, so a
+//! picture that was kept under its key can take the place of making it again.
+//!
+//! What is forgotten here is a wrong picture on the screen, so forgetting is made hard. The structures of a plan and of the model are taken apart
+//! field by field, without `..`: a new field does not compile until somebody has decided here. Structures below them are written with all their
+//! fields by name (`canon`). What is left out on purpose is marked `_` and is either evaluated by the plan already or cannot be seen;
+//! `tests/identity.rs` changes every parameter and every field and compares pictures with keys, and looks for reads of what is left out.
+//!
+//! Parameters count by what they can be around the moment (`AROUND`): a keyframe that is changed minutes away leaves the picture alone.
+mod canon;
+mod files;
+mod memo;
+use crate::plan::Woven;
+use crate::*;
+use canon::Canon;
+use files::Files;
+use memo::Memo;
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct Key(pub [u64; 2]);
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:016x}{:016x}", self.0[0], self.0[1])
+    }
+}
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+impl Key {
+    pub fn parse(s: &str) -> Option<Key> {
+        let half = |r: std::ops::Range<usize>| u64::from_str_radix(s.get(r)?, 16).ok();
+        (s.len() == 32).then_some(Key([half(0..16)?, half(16..32)?]))
+    }
+    fn of(b: &[u8]) -> Key {
+        Key([hash64(b, 0x9e37), hash64(b, 0x7f4a)])
+    }
+}
+/// What the picture of a plan is.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Identity {
+    pub key: Key,
+    /// No file it is made from has changed lately: whoever made the picture cannot have read an older one. Pictures are kept only then.
+    pub rested: bool,
+}
+/// Files that were found to be others than before: their pictures have other names from the next one on.
+pub fn look_again<'a>(paths: impl Iterator<Item = &'a std::path::Path>) {
+    Files::global().again(paths)
+}
+/// Why a picture has no identity.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Unkeyed {
+    /// A clip alone or a key instead of the picture: something to look at for a moment.
+    Passing,
+    /// Media is missing.
+    Offline,
+    /// The pictures of an image sequence may change one by one without the sequence seeming to.
+    ImageSequence,
+}
+/// A parameter may be read this far from the moment that is shown (motion blur looks half a frame around it).
+const AROUND: Time = Time::SECOND;
+
+/// Identity of a part of the project that does not depend on the moment.
+#[derive(Default)]
+struct Part {
+    key: Key,
+    /// Some parameter has keyframes.
+    moving: bool,
+    /// Files it names.
+    files: Vec<std::path::PathBuf>,
+    /// Colour spaces it names: those of one's own are what they are made of, whenever it is asked.
+    spaces: Vec<String>,
+    outlines: Vec<Outline>,
+}
+#[derive(Default)]
+struct Parts {
+    clips: Memo<Clip, Part>,
+    grades: Memo<Grade, Part>,
+    media: Memo<MediaItem, Part>,
+    tracks: Memo<Track, Part>,
+    /// Of titles: every parameter with all its keyframes, read at any time.
+    titles: Memo<Clip, Part>,
+}
+fn parts() -> &'static Parts {
+    static P: OnceLock<Parts> = OnceLock::new();
+    P.get_or_init(Parts::default)
+}
+impl Plan {
+    /// What the picture of this plan is. The way it is made (`exact`, `live`) is not part of it: pictures that were not made completely and with
+    /// the final shaders must not be kept (`RenderInfo::final_`).
+    pub fn identity(&self) -> Result<Identity, Unkeyed> {
+        self.walk(true, false)
+    }
+    /// The same with a look at every file right now: for whoever has just made the picture and wants to keep it. What was decoded a moment ago was
+    /// decoded from the file that is there only if nobody has touched it since.
+    pub fn identity_now(&self) -> Result<Identity, Unkeyed> {
+        self.walk(true, true)
+    }
+    /// What has to be done for this picture, whichever source frames it is made of: pictures with the same recipe cost about the same.
+    pub fn recipe(&self) -> Result<Key, Unkeyed> {
+        self.walk(false, false).map(|i| i.key)
+    }
+    fn walk(&self, moment: bool, fresh: bool) -> Result<Identity, Unkeyed> {
+        thread_local! { static BYTES: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) } }
+        BYTES.with_borrow_mut(|out| {
+            out.clear();
+            let mut w = Walk { out, rested: true, no: None, moment, fresh };
+            w.key(Key(files::machine()));
+            canon::write(w.out, &self.project.color);
+            w.plan(self);
+            match w.no {
+                Some(no) => Err(no),
+                None => Ok(Identity { rested: w.rested, key: Key::of(w.out) }),
+            }
+        })
+    }
+}
+impl RenderInfo {
+    /// The picture is what its plan means: nothing was missing, stood in for something else, or was made by code that is being replaced.
+    pub fn final_(&self) -> bool {
+        self.complete && self.interpreted == 0 && self.warnings.is_empty() && self.lacks.is_empty()
+    }
+}
+struct Walk<'a> {
+    out: &'a mut Vec<u8>,
+    rested: bool,
+    no: Option<Unkeyed>,
+    moment: bool,
+    fresh: bool,
+}
+fn num(out: &mut Vec<u8>, v: u64) {
+    Canon(out).num(v)
+}
+fn text(out: &mut Vec<u8>, s: &str) {
+    Canon(out).text(s)
+}
+fn key(out: &mut Vec<u8>, k: Key) {
+    k.0.iter().for_each(|v| num(out, *v))
+}
+impl Walk<'_> {
+    fn num(&mut self, v: u64) {
+        num(self.out, v)
+    }
+    fn f32(&mut self, v: f32) {
+        self.num(v.to_bits() as u64)
+    }
+    fn key(&mut self, k: Key) {
+        key(self.out, k)
+    }
+    fn time(&mut self, t: Time) {
+        if self.moment {
+            self.num(t.0 as u64)
+        }
+    }
+    fn seen(&mut self, s: files::Seen) {
+        self.rested &= s.rested;
+        self.num(s.id)
+    }
+    fn file(&mut self, p: &std::path::Path) {
+        self.seen(Files::global().see(p, self.fresh))
+    }
+    fn named(&mut self, s: &str) {
+        text(self.out, s);
+        if let Some(p) = path_of(s) {
+            self.file(&p)
+        }
+    }
+    fn space(&mut self, s: ColorSpace) {
+        let ColorSpace { gamut, tf } = s;
+        // one of one's own is what it is made of
+        match gamut {
+            pn_color::Gamut::Own(_) => self.num(gamut.number()),
+            _ => canon::write(self.out, &gamut),
+        }
+        self.num(tf.number())
+    }
+    fn plan(&mut self, p: &Plan) {
+        // project: what layers and needs say of it, and its colour settings
+        // what stands over a multicam timeline is in its layers: their grade and the time of it
+        let Plan { project: _, seq, t, opts, out, working, drt, peak, items, needs, wishes, over: _ } = p;
+        let Sequence {
+            id: _,
+            name: _,
+            rate,
+            width,
+            height,
+            sample_rate: _,
+            start_tc,
+            drop_frame,
+            bin: _,
+            multicam: _,
+            auto: _,
+            angle_sound: _,
+            sound_angle: _,
+            off: _,
+            video: _,
+            audio: _,
+            subs: _, // with titles
+            markers: _,
+            comments: _,
+            mark_in: _,
+            mark_out: _,
+            sound_in: _,
+            sound_out: _,
+            grade,
+            fx: _, // with the layers they are on
+            master: _,
+            master_fx: _,
+            master_muted: _,
+            main_format: _,
+            automation_follows: _,
+            buses: _,
+            vcas: _,
+            script: _,
+            notes: _,
+            scaling,
+            pixels: _,    // of what is stored: a frame is as it is seen
+            output: _,    // out
+            peak_nits: _, // peak
+            loudness: _,
+            true_peak: _,
+            others: _,
+        } = &**seq;
+        [rate.num as u64, rate.den as u64, *width as u64, *height as u64, start_tc.0 as u64, *drop_frame as u64]
+            .into_iter()
+            .for_each(|v| self.num(v));
+        let RenderOpts {
+            w,
+            h,
+            quality,
+            exact: _,
+            live: _,
+            bypass_grades,
+            raw,
+            proxy: _, // which files are needed
+            optimised: _,
+            decode: _, // needs
+            transparent,
+            only,
+            bypass_fx,
+            bypass_comps,
+            key,
+            hide_subtitles: _, // which items there are
+            subtitles_of: _,   // the same
+            hide_watermark: _, // the same
+            output: _,         // out
+            peak_nits: _,      // peak
+        } = opts;
+        if only.is_some() || key.is_some() {
+            self.no = Some(Unkeyed::Passing)
+        }
+        let flags = *bypass_grades as u64 | (*raw as u64) << 1 | (*transparent as u64) << 2 | (*bypass_fx as u64) << 3 | (*bypass_comps as u64) << 4 | (*scaling as u64) << 5;
+        [*w as u64, *h as u64, *quality as u64, flags, *drt as u64, peak.to_bits() as u64].into_iter().for_each(|v| self.num(v));
+        self.space(*out);
+        self.space(*working);
+        let around = AROUND.max(seq.rate.frame_dur());
+        match grade {
+            None => self.num(0),
+            Some(g) => {
+                self.num(1);
+                // what depends on the time in it counts from the start of the timeline
+                self.time(*t);
+                self.grade(g, *t, around);
+            }
+        }
+        self.num(needs.len() as u64);
+        for n in needs {
+            // (the levels are those of the medium, which is in the identity)
+            let Need { clip: _, media: _, path, stream, t, step, frame, speed, still, end, scale, decode, levels: _, view: _ /* wishes alone */ } = n;
+            self.named(path);
+            canon::write(self.out, decode);
+            [*stream as u64, frame.0 as u64, speed.to_bits(), *still as u64, end.0 as u64, *scale as u64]
+                .into_iter()
+                .for_each(|v| self.num(v));
+            self.time(*t);
+            self.num(*step as i64 as u64);
+        }
+        // (vector graphics that are drawn larger than they are by themselves; a picture without any is called what it was)
+        if !wishes.is_empty() {
+            self.num(wishes.len() as u64);
+            for n in wishes {
+                self.named(&n.path);
+                text(self.out, &format!("{:?}", n.view));
+            }
+        }
+        self.num(items.len() as u64);
+        for i in items {
+            match i {
+                Item::Layer(l) => {
+                    self.num(1);
+                    self.layer(p, l, around)
+                }
+                Item::Transition { tr, progress, a, b, matte, seed } => {
+                    self.num(2);
+                    let Transition { kind, dur, align, params, off: _, others: _ } = tr;
+                    text(self.out, kind);
+                    self.num(dur.0 as u64);
+                    self.f32(*align);
+                    let mut part = Part::default();
+                    whole(self.out, params, &mut part);
+                    self.part(&part);
+                    if self.moment {
+                        self.f32(*progress)
+                    }
+                    // flicker and leaks count from the start of the timeline; the clip decides where they begin
+                    self.time(*t);
+                    self.num(*seed);
+                    for l in [a.as_ref(), b.as_ref(), matte.as_deref()] {
+                        match l {
+                            None => self.num(0),
+                            Some(l) => {
+                                self.num(1);
+                                self.layer(p, l, around)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn layer(&mut self, p: &Plan, l: &Layer, around: Time) {
+        let Layer { clip, media, stand_in: _ /* Need::path */, content, seq_t, local_t, opacity, blend, grade, graded, pipeline, src_space, near, woven, echoes, stages, comps, notes: _ /* warnings */, sharp: _ /* Plan::wishes */ } = l;
+        let k = parts().clips.get(clip, clip_part);
+        self.part(&k);
+        if k.moving && self.moment {
+            moving(self.out, &clip.video, *local_t, around);
+            for f in &clip.fx {
+                moving(self.out, &f.params, *local_t, around);
+                moving(self.out, &f.mask_params, *local_t, around)
+            }
+        }
+        // what moves by itself (grain, shake) counts from the start of the content: it stays with the clip wherever that is
+        self.time(*local_t);
+        if self.moment {
+            self.f32(*opacity)
+        }
+        self.num(*blend as u64);
+        match media {
+            None => self.num(0),
+            Some(m) => {
+                self.num(1);
+                if m.info.container == "image_sequence" {
+                    self.no = Some(Unkeyed::ImageSequence)
+                }
+                let k = parts().media.get(m, media_part);
+                self.part(&k);
+                if let Some(s) = &clip.stabilization {
+                    self.file(&steady::place(s, m, clip.stream))
+                }
+            }
+        }
+        match grade {
+            None => self.num(0),
+            Some(g) => {
+                self.num(1);
+                // in the time of the clip that it belongs to, which is not always this one
+                self.time(graded.1);
+                let k = self.grade(g, graded.1, around);
+                for o in &k.outlines {
+                    self.outline(p, l, o)
+                }
+            }
+        }
+        let ColorPipeline { mode, lut, lut_input, lut_output, lut_mix, look, look_mix } = pipeline;
+        canon::write(self.out, mode);
+        self.named(lut);
+        text(self.out, lut_input);
+        text(self.out, lut_output);
+        self.own_space(lut_input);
+        self.own_space(lut_output);
+        self.f32(*lut_mix);
+        self.named(look);
+        self.f32(*look_mix);
+        self.space(*src_space);
+        match content {
+            Content::Frame { need, blend } => {
+                self.num(1);
+                self.num(*need as u64);
+                match blend {
+                    None => self.num(0),
+                    Some((n, mix)) => {
+                        self.num(1 + *n as u64);
+                        if self.moment {
+                            self.f32(*mix)
+                        }
+                    }
+                }
+            }
+            Content::Title => {
+                self.num(2);
+                self.title(p, clip);
+                self.time(*seq_t - clip.life_run().0);
+            }
+            Content::Generator => {
+                self.num(3);
+                let (from, long) = clip.life_run();
+                self.num(long.0 as u64);
+                // counters show the time of the timeline and what is left of the clip
+                self.time(*seq_t);
+                self.time(from + long - *seq_t);
+                let k = parts().titles.get(clip, title_part);
+                self.part(&k);
+                self.seen(files::fonts(self.fresh));
+            }
+            Content::Nested(n) => {
+                self.num(4);
+                self.plan(n)
+            }
+            Content::Adjustment => self.num(5),
+            Content::Comp(c) => {
+                self.num(6);
+                self.comp(p, c, around)
+            }
+            Content::Offline => self.no = Some(Unkeyed::Offline),
+        }
+        self.num(comps.len() as u64);
+        for (id, c) in comps {
+            // which effect it is of: the stack says in what order
+            self.num(clip.fx.iter().position(|f| f.id == *id).map_or(0, |i| i as u64 + 1));
+            self.comp(p, c, around)
+        }
+        self.num(near.len() as u64);
+        near.iter().for_each(|(k, n)| {
+            self.num(*k as i64 as u64);
+            self.num(*n as u64)
+        });
+        self.num(woven.len() as u64);
+        for w in woven {
+            let Woven { need, later, top_first, how, near } = w;
+            let near = near.map_or([0, 0], |(a, b)| [1 + a as u64, b as u64]);
+            // (the first one is what there always was)
+            let how = *how as u64;
+            [*need as u64, *later as u64, *top_first as u64 | how << 1, near[0], near[1]].into_iter().for_each(|v| self.num(v));
+        }
+        self.num(echoes.len() as u64);
+        for (k, e) in echoes {
+            self.num(*k as i64 as u64);
+            self.layer(p, e, around);
+        }
+        match stages {
+            None => self.num(0),
+            Some(Stages { node, convert, out }) => {
+                self.num(1);
+                self.space(*node);
+                self.num(*convert as u64);
+                match out {
+                    OutStage::None => self.num(0),
+                    OutStage::Drt => self.num(1),
+                    OutStage::Convert => self.num(2),
+                    OutStage::Lut { out } => {
+                        self.num(3);
+                        self.space(*out)
+                    }
+                }
+            }
+        }
+    }
+    /// A composition: its graph as it is evaluated now, the files it names, the layers it loads.
+    fn comp(&mut self, p: &Plan, c: &comp::CompPlan, around: Time) {
+        let mut b = vec![];
+        c.write(self.moment, &mut b);
+        self.num(b.len() as u64);
+        self.out.extend(b);
+        c.files().iter().for_each(|f| self.named(f));
+        self.num(c.layers().count() as u64);
+        for l in c.layers() {
+            self.layer(p, l, around)
+        }
+    }
+    fn part(&mut self, p: &Part) {
+        self.key(p.key);
+        p.files.iter().for_each(|f| self.file(f));
+        p.spaces.iter().for_each(|s| self.own_space(s))
+    }
+    /// A colour space of one's own by its name: what it is made of.
+    fn own_space(&mut self, name: &str) {
+        if let Some(n) = pn_color::own::stamp_of(name) {
+            self.num(n)
+        }
+    }
+    fn grade(&mut self, g: &Arc<Grade>, t: Time, around: Time) -> Arc<Part> {
+        let k = parts().grades.get(g, grade_part);
+        self.part(&k);
+        if k.moving && self.moment {
+            for n in &g.nodes {
+                moving(self.out, &n.params, t, around);
+                n.windows.iter().for_each(|w| moving(self.out, &w.params, t, around))
+            }
+        }
+        k
+    }
+    /// A title and what it makes room for (titles_place.rs).
+    fn title(&mut self, p: &Plan, c: &Arc<Clip>) {
+        let k = parts().titles.get(c, title_part);
+        self.part(&k);
+        let (from, long) = c.life_run();
+        self.num(long.0 as u64);
+        self.num((c.key_origin - c.life.before).0 as u64);
+        self.seen(files::fonts(self.fresh));
+        for t in &p.seq.subs {
+            let k = parts().tracks.get(t, style_part);
+            self.part(&k);
+            self.num(t.muted as u64);
+            let own = t.clips.get(t.clips.partition_point(|x| x.start < c.start)).is_some_and(|x| x.id == c.id);
+            self.num(own as u64);
+            for x in t.clips[t.lower_bound(from)..].iter().take_while(|x| x.start < from + long) {
+                let k = parts().titles.get(x, title_part);
+                self.num(1);
+                self.part(&k);
+                [(x.start - from).0 as u64, x.dur.0 as u64, x.key_origin.0 as u64, x.enabled as u64]
+                    .into_iter()
+                    .for_each(|v| self.num(v));
+            }
+        }
+    }
+    /// The files with the outline of somebody around the frame that is shown (mattes.rs).
+    fn outline(&mut self, p: &Plan, l: &Layer, o: &Outline) {
+        let (Some(m), Content::Frame { need, .. }) = (&l.media, &l.content) else { return };
+        let (n, stream) = (&p.needs[*need], l.clip.stream);
+        let rate = m.info.video.get(stream as usize).or(m.info.video.first()).map(|v| v.rate).filter(|r| r.num > 0);
+        let Some(rate) = rate.filter(|_| pn_vision::mask::is_open(o) && self.moment) else {
+            return self.file(&mattes::place(o, m, stream));
+        };
+        // pieces that hold the frame, or its neighbours where the media has no even rate
+        let f = rate.to_frame(n.t) + n.step as i64;
+        for o in pn_vision::mask::pieces(o, f - pn_vision::mask::PIECE, f + pn_vision::mask::PIECE) {
+            self.file(&pn_vision::mask::file(m.info.fingerprint, stream, &o))
+        }
+    }
+}
+/// The file that a LUT (or whatever else effects read) is in.
+fn path_of(s: &str) -> Option<std::path::PathBuf> {
+    match s.as_bytes() {
+        [] => None,
+        [b'~', b'/', ..] => Some(abs_path(s)),
+        _ if s.starts_with("builtin:") => None,
+        _ => Some(s.into()),
+    }
+}
+// ------------------------------------------------------------------ parts that do not depend on the moment
+fn clip_part(c: &Clip) -> Part {
+    let Clip {
+        id: _, // transitions begin their flicker with it
+        link: _,
+        kind,
+        media: _,    // Layer::media
+        sequence: _, // Content::Nested
+        stream,
+        angle: _, // the nested plan
+        comp: _,  // Content::Comp
+        runs: _,  // title_part
+        name: _,
+        enabled: _,  // which items there are
+        off_with: _, // what is enabled with it
+        label: _,
+        flags: _, // marks for people
+        note: _,
+        // where it is and what it shows there is evaluated: needs, opacity, local time
+        start: _,
+        dur: _,
+        src_in: _,
+        speed: _,
+        reverse: _,
+        freeze: _,
+        preserve_pitch: _,
+        retime,
+        remap: _,
+        key_origin: _,
+        video,
+        fx,
+        grade: _, // Layer::grade
+        versions: _,
+        group: _,      // Layer::grade
+        gen_params: _, // title_part
+        generator,
+        stabilization,
+        audio: _,
+        afx: _,
+        channel_mode: _,
+        channel_order: _,
+        fade_in: _,
+        fade_out: _, // opacity
+        fade_in_part: _,
+        fade_out_part: _,
+        life: _, // Content
+        head: _,
+        tail: _, // items
+        markers: _,
+        words: _, // title_part
+        others: _,
+        angle_grade: _,
+        input: _, // Layer::media
+        burn: _, // what a render writes over it (titles of its own)
+        grade_off: _, // Layer::grade, here and of the nested plan
+        takes: _,
+        shared: _, // its grade is that of the clip
+        take: _, // what is in use is the clip itself
+    } = c;
+    let (mut b, mut part) = (vec![], Part::default());
+    canon::write(&mut b, kind);
+    num(&mut b, *stream as u64);
+    canon::write(&mut b, retime);
+    text(&mut b, generator);
+    canon::write(&mut b, stabilization);
+    still(&mut b, video, &mut part);
+    num(&mut b, fx.len() as u64);
+    for f in fx {
+        let Effect { id: _, kind, enabled, params, comp: _ /* Layer::comps */, masks, mask_params, light } = f;
+        text(&mut b, kind);
+        num(&mut b, *enabled as u64);
+        still(&mut b, params, &mut part);
+        canon::write(&mut b, masks);
+        still(&mut b, mask_params, &mut part);
+        num(&mut b, light.map_or(u64::MAX, |l| l.light.to_bits() as u64));
+    }
+    Part { key: Key::of(&b), ..part }
+}
+fn grade_part(g: &Grade) -> Part {
+    let Grade { name: _, nodes, output, pipeline: _ /* Layer::pipeline */, off: _ /* its nodes say what is on */ } = g;
+    let (mut b, mut part) = (vec![], Part::default());
+    num(&mut b, *output);
+    num(&mut b, nodes.len() as u64);
+    for n in nodes {
+        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx } = n;
+        num(&mut b, *id);
+        canon::write(&mut b, kind);
+        num(&mut b, *enabled as u64);
+        canon::write(&mut b, inputs);
+        num(&mut b, *key_in);
+        still(&mut b, params, &mut part);
+        canon::write(&mut b, curves);
+        text(&mut b, lut);
+        part.files.extend(path_of(lut));
+        num(&mut b, lut_mix.to_bits() as u64);
+        text(&mut b, fx);
+        num(&mut b, windows.len() as u64);
+        for w in windows {
+            let Window { id: _, kind, name: _, disabled, invert, op, params, points, outline, raw } = w;
+            canon::write(&mut b, kind);
+            num(&mut b, *disabled as u64 | (*invert as u64) << 1);
+            canon::write(&mut b, op);
+            still(&mut b, params, &mut part);
+            canon::write(&mut b, points);
+            canon::write(&mut b, outline);
+            canon::write(&mut b, raw);
+            part.outlines.extend(outline.clone());
+        }
+    }
+    Part { key: Key::of(&b), ..part }
+}
+fn media_part(m: &MediaItem) -> Part {
+    let MediaItem {
+        id: _,
+        name: _,
+        path: _, // Need::path
+        info,
+        bin: _,
+        label: _,
+        flags: _,
+        rating: _,
+        notes: _,
+        keywords: _,
+        mark_in: _,
+        mark_out: _,
+        sound_in: _,
+        sound_out: _,
+        color_space_override,
+        range_override,
+        exposure,
+        pipeline: _, // Layer::pipeline
+        channel_mode: _,
+        channel_order: _,
+        proxy_path: _, // Need::path
+        order: _,
+        transcripts: _,
+        fields: _,
+        good: _,
+        limit: _, // the edits that respect it
+        decode,
+        original: _,
+        synced: _,
+        offline: _, // Content::Offline
+        proxy_gone: _, // Need::path, the recording then
+        grades: _, // those of clips are in the clips
+        default_grade: _,
+        replaced: _, // `info` is what lies there
+    } = m;
+    let mut b = vec![];
+    canon::write(&mut b, info);
+    text(&mut b, color_space_override);
+    canon::write(&mut b, range_override);
+    num(&mut b, exposure.to_bits() as u64);
+    canon::write(&mut b, decode);
+    Part { key: Key::of(&b), ..Part::default() }
+}
+fn title_part(c: &Clip) -> Part {
+    let (mut b, mut part) = (vec![], Part::default());
+    whole(&mut b, &c.gen_params, &mut part);
+    // the words of a caption and when they light up; letters that look different
+    canon::write(&mut b, &c.words);
+    canon::write(&mut b, &c.runs);
+    Part { key: Key::of(&b), ..part }
+}
+fn style_part(t: &Track) -> Part {
+    let (mut b, mut part) = (vec![], Part::default());
+    whole(&mut b, &t.style, &mut part);
+    Part { key: Key::of(&b), ..part }
+}
+// ------------------------------------------------------------------ parameters
+/// Parameters without keyframes; of the others, which they are.
+fn still(b: &mut Vec<u8>, s: &ParamSet, part: &mut Part) {
+    part.files.extend(s.iter().filter_map(|p| p.text.as_deref().and_then(path_of)));
+    part.spaces.extend(s.iter().filter(|p| matches!(&*p.id, "in_space" | "out_space")).filter_map(|p| p.text.as_deref().filter(|t| !t.is_empty()).map(str::to_string)));
+    values(b, s, part)
+}
+fn values(b: &mut Vec<u8>, s: &ParamSet, part: &mut Part) {
+    num(b, s.iter().count() as u64);
+    for p in s.iter() {
+        let ParamValue { id, comps, v, keys, around, text: t } = p;
+        text(b, id);
+        num(b, *comps as u64 | (s.is_off(id) as u64) << 8);
+        canon::write(b, t);
+        match keys.as_ref().filter(|k| !k.is_empty()) {
+            None => v.iter().for_each(|x| num(b, x.to_bits() as u64)),
+            Some(_) => {
+                num(b, u64::MAX);
+                num(b, (around.before as u64) << 8 | around.after as u64);
+                part.moving = true;
+            }
+        }
+    }
+}
+/// Parameters that are read at other times too: with all their keyframes.
+fn whole(b: &mut Vec<u8>, s: &ParamSet, part: &mut Part) {
+    // letters are no files
+    part.files.extend(s.iter().filter_map(|p| p.text.as_deref().filter(|t| t.starts_with(['/', '~'])).and_then(path_of)));
+    values(b, s, part);
+    for p in s.iter() {
+        let Some(k) = &p.keys else { continue };
+        num(b, k.len() as u64);
+        k.iter().for_each(|k| keyframe(b, k));
+    }
+}
+/// The keyframes that decide what parameters are from `t - around` to `t + around`.
+fn moving(b: &mut Vec<u8>, s: &ParamSet, t: Time, around: Time) {
+    for p in s.iter() {
+        let Some(k) = p.keys.as_ref().filter(|k| !k.is_empty()) else { continue };
+        let (lo, hi) = (t - around, t + around);
+        let outside = k.first().is_some_and(|x| lo < x.t) && p.around.before != Again::Stay || k.last().is_some_and(|x| hi > x.t) && p.around.after != Again::Stay;
+        if outside {
+            // (what is repeated comes from all of them)
+            num(b, t.0 as u64);
+            k.iter().for_each(|x| keyframe(b, x));
+            continue;
+        }
+        let before = k[..k.partition_point(|x| x.t <= lo)].iter().rev().find(|x| !x.off);
+        let after = k[k.partition_point(|x| x.t <= hi)..].iter().find(|x| !x.off);
+        let inside = k[k.partition_point(|x| x.t <= lo)..k.partition_point(|x| x.t <= hi)].iter().filter(|x| !x.off);
+        let mut n = 0;
+        for x in before.into_iter().chain(inside).chain(after) {
+            keyframe(b, x);
+            n += 1;
+        }
+        if n == 0 {
+            // all are disabled: the first stands for the value
+            keyframe(b, &k[0])
+        }
+        num(b, n);
+    }
+}
+fn keyframe(b: &mut Vec<u8>, k: &Keyframe) {
+    let Keyframe { t, v, interp, ease, off, h } = k;
+    num(b, t.0 as u64);
+    v.iter().chain(ease).chain(h.as_flattened()).for_each(|x| num(b, x.to_bits() as u64));
+    num(b, (*interp as u64) << 1 | *off as u64);
+}
