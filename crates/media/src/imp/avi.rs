@@ -2,7 +2,7 @@
 //!
 //! Limits: AVI stores no presentation times, so H.264 with B-frames is refused. Safe code; every read is bounds checked.
 #![forbid(unsafe_code)]
-use super::nal;
+use super::{nal, plain};
 use pn_base::*;
 use pn_demux::{AudioDesc, Container, Framing, Kind, Reader, Sample, Track, VideoDesc};
 use pn_model::ColorTags;
@@ -37,6 +37,8 @@ struct Stream {
     fields: u32,
     super_index: Vec<u64>,
     chunks: Vec<Chunk>,
+    /// Changes of the palette, and how many pictures there are before each.
+    palettes: Vec<(usize, Chunk)>,
 }
 #[derive(Default)]
 struct Avi {
@@ -84,7 +86,12 @@ fn parse(r: &Reader) -> Result<Avi> {
         at = end + (end & 1)
     }
     ensure!(!a.streams.is_empty() && !a.movi.is_empty(), "AVI without streams");
-    if !open_dml(r, &mut a) && !idx1(r, &mut a) {
+    if open_dml(r, &mut a) {
+        // (its indexes are of pictures alone)
+        let mut b = Avi { streams: a.streams.iter().map(|_| Stream::default()).collect(), movi: a.movi.clone(), idx1: a.idx1 };
+        idx1(r, &mut b);
+        a.streams.iter_mut().zip(b.streams).for_each(|(s, o)| s.palettes = o.palettes);
+    } else if !idx1(r, &mut a) {
         walk(r, &mut a)
     }
     Ok(a)
@@ -130,6 +137,15 @@ fn header(b: &[u8], a: &mut Avi) {
         }
     }
 }
+impl Stream {
+    /// A chunk of it as the index or the file has it: a picture, sound, or a change of the palette ("01pc").
+    fn push(&mut self, id: [u8; 4], c: Chunk) {
+        match &id[2..] {
+            b"pc" | b"PC" => self.palettes.push((self.chunks.len(), c)),
+            _ => self.chunks.push(c),
+        }
+    }
+}
 /// Stream number in a chunk id such as "01wb".
 fn number(id: [u8; 4]) -> Option<usize> {
     (id[0].is_ascii_digit() && id[1].is_ascii_digit()).then(|| ((id[0] - b'0') * 10 + id[1] - b'0') as usize)
@@ -138,6 +154,8 @@ fn open_dml(r: &Reader, a: &mut Avi) -> bool {
     if a.streams.iter().all(|s| s.super_index.is_empty()) {
         return false;
     }
+    // (a file holds no more chunks than it has room for their heads, however often and from how many streams it names one index)
+    let mut left = plausible(u64::MAX, r);
     for s in &mut a.streams {
         for at in &s.super_index {
             let h = r.read_some(*at, 32);
@@ -145,7 +163,8 @@ fn open_dml(r: &Reader, a: &mut Avi) -> bool {
             if h.len() < 32 || h[10] != 0 || h[11] != 1 || u16le(&h, 8) != 2 {
                 continue;
             }
-            let n = plausible(u32le(&h, 12) as u64, r);
+            let n = plausible(u32le(&h, 12) as u64, r).min(left);
+            left = left.saturating_sub(n);
             let base = u64::from_le_bytes(h[20..28].try_into().unwrap_or_default());
             let d = r.read_some(*at + 32, n * 8);
             s.chunks.extend(d.as_chunks::<8>().0.iter().map(|e| Chunk {
@@ -173,7 +192,7 @@ fn idx1(r: &Reader, a: &mut Avi) -> bool {
     };
     for e in entries {
         if let Some(s) = number(fcc(e, 0)).and_then(|n| a.streams.get_mut(n)) {
-            s.chunks.push(Chunk { offset: base + u32le(e, 8) as u64 + 8, size: u32le(e, 12), key: u32le(e, 4) & 0x10 != 0 })
+            s.push(fcc(e, 0), Chunk { offset: base + u32le(e, 8) as u64 + 8, size: u32le(e, 12), key: u32le(e, 4) & 0x10 != 0 })
         }
     }
     true
@@ -201,8 +220,11 @@ fn from_even(p: u64, at: u64) -> u64 {
 }
 /// No index (damaged or unfinished file): hop from chunk to chunk.
 fn walk(r: &Reader, a: &mut Avi) {
+    // (lists may say that they lie in one another: each place is walked once)
+    let mut done = 0;
     for (from, to) in a.movi.clone() {
-        let mut p = from + 4;
+        let mut p = (from + 4).max(done);
+        done = done.max(to);
         let (mut win, mut win_at) = (vec![], 0u64);
         while p + 8 <= to {
             // many small chunks are read at once
@@ -225,7 +247,7 @@ fn walk(r: &Reader, a: &mut Avi) {
             }
             match number(id).and_then(|n| a.streams.get_mut(n)) {
                 // key frames are found out from the data
-                Some(s) => s.chunks.push(Chunk { offset: p + 8, size: size as u32, key: false }),
+                Some(s) => s.push(id, Chunk { offset: p + 8, size: size as u32, key: false }),
                 None if matches!(&id, b"idx1" | b"RIFF") => break,
                 None => {}
             }
@@ -242,7 +264,7 @@ pub fn open(path: &Path) -> Result<Container> {
         let t = match &fcc(&s.header, 0) {
             // type 1 DV: picture and sound in one stream
             b"vids" | b"iavs" => video(&r, s, i as u32 + 1),
-            b"auds" => audio(s, i as u32 + 1),
+            b"auds" => audio(&r, s, i as u32 + 1),
             _ => continue,
         };
         match t {
@@ -288,24 +310,25 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
     let compression = fcc(&s.format, 16);
     let (scale, rate) = (u32le(&s.header, 20).max(1) as i64, u32le(&s.header, 24) as i64);
     ensure!(rate > 0, "no frame rate");
-    // an empty chunk repeats the picture before it
+    // an empty chunk repeats the picture before it. (Numbers of a file have no bounds but their bits: what has no room is as long as there is room)
+    let at = |n: usize| (n as i64).saturating_mul(scale);
     let mut samples: Vec<Sample> = Vec::with_capacity(s.chunks.len());
     for (n, c) in s.chunks.iter().enumerate() {
         if c.size > 0 && c.offset.saturating_add(c.size as u64) <= r.len {
             samples.push(Sample {
                 offset: c.offset,
                 size: c.size,
-                dts: n as i64 * scale,
-                pts: n as i64 * scale,
+                dts: at(n),
+                pts: at(n),
                 dur: scale as u32,
                 sync: c.key,
             })
         } else if let Some(p) = samples.last_mut() {
-            p.dur += scale as u32
+            p.dur = p.dur.saturating_add(scale as u32)
         }
     }
     ensure!(!samples.is_empty(), "no frames");
-    let duration = Time::from_scale(s.chunks.len() as i64 * scale, rate);
+    let duration = Time::from_scale(at(s.chunks.len()), rate);
     let head = |s: &Sample, n: usize| r.read_some(s.offset, (s.size as usize).min(n));
     let first = head(&samples[0], 1 << 16);
     let mut v =
@@ -316,10 +339,17 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
     let (codec, fourcc) = match &up {
         b"MJPG" | b"JPEG" | b"DMB1" | b"AVRN" | b"IJPG" => {
             let (sof_w, sof_h, chroma) = jpeg(&first).context("not a JPEG picture")?;
-            // two fields per chunk
+            // two fields per chunk, in the order of time
             v.interlaced = sof_h * 2 == h;
-            ensure!(!v.interlaced, "interlaced Motion-JPEG is not supported");
-            (w, h, v.chroma) = (sof_w, sof_h, chroma);
+            if v.interlaced {
+                let all = r.read_some(samples[0].offset, (samples[0].size as usize).min(1 << 24));
+                let f = super::jpegs::fields(&all).filter(|f| f.size.1 == sof_h);
+                let f = f.context("interlaced Motion-JPEG with one field in a chunk is not supported")?;
+                v.top_field_first = f.lower != Some(true);
+            } else {
+                h = sof_h;
+            }
+            (w, v.chroma) = (sof_w, chroma);
             v.tags = ColorTags { primaries: 1, transfer: 1, matrix: 6, full_range: true, ..v.tags };
             samples.iter_mut().for_each(|s| s.sync = true);
             ("mjpeg", *b"jpeg")
@@ -370,10 +400,50 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
             // the DSF and aspect bits of the first VAUX source control pack are not worth trusting: 4:3 unless the header says otherwise
             v.par = if pal { (16, 15) } else { (8, 9) };
             v.tags = ColorTags { primaries: if pal { 5 } else { 6 }, transfer: 1, matrix: 6, ..v.tags };
-            ("dv", if pal { *b"dvcp" } else { *b"dvc " })
+            match pn_demux::dv_header(&first) {
+                Some(x) => {
+                    (w, h) = (x.w, x.h);
+                    v.interlaced = x.fields.is_some();
+                    v.top_field_first = x.fields == Some(true);
+                    if x.h > 576 {
+                        // pixels are as wide as the picture is
+                        let g = gcd(16 * h as u64, 9 * w as u64) as u32;
+                        v.par = (16 * h / g, 9 * w / g);
+                        v.tags = ColorTags { primaries: 1, transfer: 1, matrix: 1, ..v.tags };
+                    }
+                    ("dv", x.fourcc)
+                }
+                None => ("dv", if pal { *b"dvcp" } else { *b"dvc " }),
+            }
         }
-        _ => bail!("codec '{}' in AVI is not supported", String::from_utf8_lossy(&compression)),
+        b"V210" => {
+            (v.bit_depth, v.chroma, v.interlaced) = (10, 422, s.fields == 2);
+            ("v210", *b"v210")
+        }
+        b"UYVY" | b"2VUY" | b"HDYC" | b"Y422" | b"UYNV" => {
+            v.chroma = 422;
+            ("uyvy", *b"2vuy")
+        }
+        b"YUY2" | b"YUYV" | b"YUVS" | b"YUNV" => {
+            v.chroma = 422;
+            ("yuyv", *b"yuvs")
+        }
+        b"I420" | b"IYUV" | b"YV12" => {
+            atoms.push(plain::Kind::Planes { v_first: up == *b"YV12" }.atom());
+            ("raw_video", *b"I420")
+        }
+        // RGB as Windows lays it out: lines from below, unless the height is negative
+        [0, 0, 0, 0] | [3, 0, 0, 0] | b"DIB " | b"RGB " | b"RAW " if u16le(&s.format, 14) > 0 => {
+            atoms.push(rgb(r, s, compression[0] == 3)?.atom());
+            v.chroma = 444;
+            v.tags.full_range = true;
+            ("raw_video", *b"raw ")
+        }
+        _ => bail!("codec '{}' in AVI is not supported", called(compression)),
     };
+    if matches!(codec, "v210" | "uyvy" | "yuyv" | "raw_video") {
+        samples.iter_mut().for_each(|s| s.sync = true);
+    }
     ensure!((16..=16384).contains(&w) && (16..=16384).contains(&h), "bad picture size {w}x{h}");
     if let Some((x, y)) = s.aspect {
         // display aspect -> pixel aspect
@@ -391,6 +461,61 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
     let mut t = track(id, Kind::Video, fourcc, codec, rate, samples, duration);
     (t.video, t.atoms, t.framing) = (Some(v), atoms, framing);
     Ok(t)
+}
+/// What a picture is coded in, in words: the numbers of BITMAPINFOHEADER have names, four letters are told as they are, and anything else by its number.
+fn called(c: [u8; 4]) -> String {
+    match c {
+        [1, 0, 0, 0] => "RLE8 (RGB packed by run lengths)".into(),
+        [2, 0, 0, 0] => "RLE4 (RGB packed by run lengths)".into(),
+        [4, 0, 0, 0] => "BI_JPEG".into(),
+        [5, 0, 0, 0] => "BI_PNG".into(),
+        c if c.iter().all(|b| (0x20..0x7f).contains(b)) => String::from_utf8_lossy(&c).into(),
+        c => format!("0x{:08x}", u32::from_le_bytes(c)),
+    }
+}
+/// Uncompressed RGB: how many bits a picture's points have, where red, green and blue lie in them, the palette that they are numbers of.
+fn rgb(r: &Reader, s: &Stream, masked: bool) -> Result<plain::Kind> {
+    let (bits, below) = (u16le(&s.format, 14), u32le(&s.format, 8).cast_signed() > 0);
+    let masks = |m: [u32; 3]| {
+        plain::Kind::masked(bits as usize / 8, m, below)
+            .with_context(|| format!("RGB of {bits} bits with the masks {:x}, {:x} and {:x} in AVI is not supported", m[0], m[1], m[2]))
+    };
+    Ok(match bits {
+        16 | 32 if masked => masks([0, 4, 8].map(|k| u32le(&s.format, 40 + k)))?,
+        16 => masks([0x7c00, 0x3e0, 0x1f])?,
+        24 | 32 => plain::Kind::Bgr { bytes: bits as usize / 8, below },
+        1 | 2 | 4 | 8 => {
+            let all = 1usize << bits;
+            // (a number of colours of 0: all that there can be; they lie behind the header, however long it is)
+            let n = match u32le(&s.format, 32) as usize {
+                0 => all,
+                n => n.min(all),
+            };
+            let colors = s.format.get((u32le(&s.format, 0) as usize).max(40)..).unwrap_or(&[]).as_chunks::<4>().0;
+            let mut palette = [[0; 4]; 256];
+            palette.iter_mut().zip(colors).take(n).for_each(|(o, c)| *o = *c);
+            let mut known = !colors.is_empty();
+            for (before, c) in &s.palettes {
+                let was = palette;
+                // the first one, how many (0: 256), and red, green, blue of each
+                let d = r.read_some(c.offset, (c.size as usize).min(4 + 1024));
+                let first = d.first().copied().unwrap_or(0) as usize;
+                let n = match d.get(1) {
+                    Some(0) => 256,
+                    n => n.copied().unwrap_or(0) as usize,
+                };
+                for (o, e) in palette.iter_mut().skip(first).take(n).zip(d.get(4..).unwrap_or(&[]).as_chunks::<4>().0) {
+                    *o = [e[2], e[1], e[0], 0];
+                }
+                let same = was.iter().zip(&palette).all(|(a, b)| a[..3] == b[..3]);
+                ensure!(*before == 0 || same && known, "RGB of {bits} bits whose palette changes in AVI is not supported");
+                known = true;
+            }
+            ensure!(known, "RGB of {bits} bits without a palette in AVI is not supported");
+            plain::Kind::Numbers { bits: bits as usize, palette: Arc::new(palette), below }
+        }
+        _ => bail!("RGB of {bits} bits in AVI is not supported"),
+    })
 }
 fn gcd(a: u64, b: u64) -> u64 {
     if b == 0 { a } else { gcd(b, a % b) }
@@ -495,7 +620,7 @@ fn esds(config: &[u8]) -> Vec<u8> {
     o.extend([6, 1, 2]);
     o
 }
-fn audio(s: &Stream, id: u32) -> Result<Track> {
+fn audio(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
     let f = &s.format;
     let (mut tag, channels, rate, block, bits) = (u16le(f, 0), u16le(f, 2) as u32, u32le(f, 4), u16le(f, 12) as u32, u16le(f, 14) as u32);
     ensure!((1..=64).contains(&channels) && (1000..=768_000).contains(&rate), "bad audio format");
@@ -509,7 +634,8 @@ fn audio(s: &Stream, id: u32) -> Result<Track> {
         for c in &s.chunks {
             let n = c.size / a.bytes_per_frame.max(1);
             if n > 0 {
-                samples.push(Sample { offset: c.offset, size: n * a.bytes_per_frame, dts: at, pts: at, dur: n, sync: true });
+                // (what lies behind the end is silent: its place is the end, not a number that nothing can be added to)
+                samples.push(Sample { offset: c.offset.min(r.len), size: n * a.bytes_per_frame, dts: at, pts: at, dur: n, sync: true });
                 at += n as i64
             }
         }
@@ -519,9 +645,9 @@ fn audio(s: &Stream, id: u32) -> Result<Track> {
     };
     let compressed = |codec: &str, fourcc: &[u8; 4], a: AudioDesc| -> Track {
         // byte-counted or chunk-counted, the header's length is in these units
-        let (scale, r, len) = (u32le(&s.header, 20).max(1) as i64, u32le(&s.header, 24).max(1) as i64, u32le(&s.header, 32) as i64);
+        let (scale, per, len) = (u32le(&s.header, 20).max(1) as i64, u32le(&s.header, 24).max(1) as i64, u32le(&s.header, 32) as i64);
         // chunks of compressed audio do not line up with its packets: decoded as an elementary stream (see `elementary`)
-        let mut t = track(id, Kind::Audio, *fourcc, codec, rate as i64, vec![], Time::from_scale(len.saturating_mul(scale), r));
+        let mut t = track(id, Kind::Audio, *fourcc, codec, rate as i64, vec![], Time::from_scale(len.saturating_mul(scale), per));
         t.audio = Some(a);
         t
     };
@@ -605,6 +731,73 @@ mod tests {
             assert_eq!(a.streams[0].chunks.len(), want, "{gap}");
             assert!(t.elapsed() < std::time::Duration::from_secs(3), "{gap}: {:?}", t.elapsed());
         }
+        std::fs::remove_file(f).unwrap();
+    }
+    /// Files that take much from few bytes: an index that is named forty thousand times, lists that lie in one another, chunks at places where nothing can be added
+    /// to, pictures that are longer than there is room for.
+    #[test]
+    fn few_bytes_take_little() {
+        let list = |id: &[u8; 4], d: &[u8]| chunk(b"LIST", &[&id[..], d].concat());
+        let head = |streams: usize, kind: &[u8; 8], scale: u32, rate: u32, format: &[u8], index: &[u8]| {
+            let mut strh = kind.to_vec();
+            strh.resize(56, 0);
+            strh[20..24].copy_from_slice(&scale.to_le_bytes());
+            strh[24..28].copy_from_slice(&rate.to_le_bytes());
+            let indx = if index.is_empty() { vec![] } else { chunk(b"indx", index) };
+            list(b"hdrl", &list(b"strl", &[chunk(b"strh", &strh), chunk(b"strf", format), indx].concat()).repeat(streams))
+        };
+        let bitmap = [&40u32.to_le_bytes()[..], &32u32.to_le_bytes(), &32u32.to_le_bytes(), &[1, 0, 24, 0], &[0; 24]].concat();
+        let f = std::env::temp_dir().join(format!("pn-little-{}.avi", std::process::id()));
+        let written = |d: &[u8]| {
+            std::fs::write(&f, d).unwrap();
+            Reader::open(&f).unwrap()
+        };
+        let within = |t: std::time::Instant, what: &str| assert!(t.elapsed() < std::time::Duration::from_secs(5), "{what}: {:?}", t.elapsed());
+        // one index of 4000 chunks, at the end of the file, named 5,000 times by each of eight streams
+        let names = |at: u64| {
+            let mut d = vec![4, 0, 0, 0];
+            d.extend(5000u32.to_le_bytes());
+            d.resize(24, 0);
+            (0..5000).for_each(|_| d.extend([&at.to_le_bytes()[..], &[0; 8]].concat()));
+            d
+        };
+        let movi = list(b"movi", &chunk(b"00db", &[7; 3072]));
+        let file = |at: u64| [&b"RIFF\0\0\0\0AVI "[..], &head(8, b"vidsDIB ", 1, 25, &bitmap, &names(at)), &movi].concat();
+        let at = file(0).len() as u64;
+        let mut d = file(at);
+        d.extend(b"ix00\0\0\0\0\x02\0\0\x01");
+        d.extend(4000u32.to_le_bytes());
+        d.extend([0; 4]);
+        d.extend(at.to_le_bytes());
+        d.extend([0; 4]);
+        (0..4000u32).for_each(|k| d.extend([&k.to_le_bytes()[..], &3u32.to_le_bytes()].concat()));
+        let t = std::time::Instant::now();
+        let a = parse(&written(&d)).unwrap();
+        let all: usize = a.streams.iter().map(|s| s.chunks.len()).sum();
+        assert!(a.streams.len() == 8 && (4000..=d.len() / 8).contains(&all), "{all} of {}", d.len());
+        within(t, "one index");
+        // lists that are too short to be lists, each of which runs to the end of the file, with an empty chunk behind each
+        let nested: Vec<u8> = (0..2000).flat_map(|_| *b"LIST\x03\0\0\0movi00db\0\0\0\0").collect();
+        let d = [&b"RIFF\0\0\0\0AVI "[..], &head(1, b"vidsDIB ", 1, 25, &bitmap, &[]), &nested].concat();
+        let t = std::time::Instant::now();
+        let a = parse(&written(&d)).unwrap();
+        assert!(a.movi.len() == 2000 && a.streams[0].chunks.len() == 2000, "{} lists, {} chunks", a.movi.len(), a.streams[0].chunks.len());
+        within(t, "lists");
+        // pictures, and sound at the last place of all
+        let long = |scale: u32| Stream {
+            header: { let mut h = b"vidsDIB ".to_vec(); h.resize(56, 0); h[20..24].copy_from_slice(&scale.to_le_bytes()); h[24] = 1; h },
+            format: bitmap.clone(),
+            chunks: [3072, 0, 0, 0, 3072].map(|size| Chunk { offset: 0, size, key: true }).to_vec(),
+            ..Default::default()
+        };
+        let r = written(&[0; 4096]);
+        for (scale, dur, next) in [(1, 4, 4), (0x4000_0000, u32::MAX, 0x1_0000_0000), (u32::MAX, u32::MAX, 4 * u32::MAX as i64)] {
+            let t = video(&r, &long(scale), 1).unwrap();
+            assert_eq!((t.samples[0].dur, t.samples[1].pts), (dur, next), "{scale}");
+        }
+        let sound = Stream { format: vec![1, 0, 2, 0, 0x80, 0xbb, 0, 0, 0, 0xee, 2, 0, 4, 0, 16, 0], chunks: vec![Chunk { offset: u64::MAX, size: u32::MAX, key: true }; 3], ..Default::default() };
+        let t = audio(&r, &sound, 1).unwrap();
+        assert!(t.samples.iter().all(|s| s.offset == r.len && s.offset.checked_add(s.size as u64).is_some()), "{:?}", t.samples);
         std::fs::remove_file(f).unwrap();
     }
 }

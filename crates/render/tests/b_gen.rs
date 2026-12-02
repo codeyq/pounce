@@ -128,3 +128,148 @@ fn the_clock_is_that_of_the_timeline() {
     let f = 1.0 / 24.0;
     assert!(at(1.0, 0.0).px != at(1.0 + f, 0.0).px && at(1.0, 0.0).px == at(0.0, 1.0).px);
 }
+/// The code that a swatch (sRGB) has in Rec.709.
+fn swatch(hex: u32) -> [f64; 3] {
+    [16, 8, 0].map(|s| {
+        let v = (hex >> s & 255) as f64 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }.powf(1.0 / 2.4)
+    })
+}
+/// Lines of a grid go through the middle and at every spacing from it, as wide as they say, every pixel covered by its share; in their colour; in a preview too.
+#[test]
+fn a_grid_has_its_lines_where_they_belong() {
+    let colour = swatch(0xff8000);
+    for (w, h) in [(640u32, 360u32), (320, 180), (360, 640)] {
+        // (pixels at 1080 lines)
+        let k = h as f64 / 1080.0;
+        for (spacing, width) in [(120.0, 12.0), (90.0, 3.0), (200.0, 40.0)] {
+            let p = shot("grid", json!({"spacing": spacing, "width": width, "color": "#ff8000"}), w, h, 1.0, 10.0, None);
+            let (s, half) = (spacing * k, 0.5 * width * k);
+            // the share of a pixel from x to x + 1 that lies in a line
+            let cover = |x: f64, size: f64| {
+                let (a, b) = (x - size * 0.5, x + 1.0 - size * 0.5);
+                (-40..=40).map(|i| (b.min(i as f64 * s + half) - a.max(i as f64 * s - half)).max(0.0)).sum::<f64>().min(1.0)
+            };
+            let mut worst = 0f64;
+            for y in 0..h {
+                for x in 0..w {
+                    let (cx, cy) = (cover(x as f64, w as f64), cover(y as f64, h as f64));
+                    let want = 1.0 - (1.0 - cx) * (1.0 - cy);
+                    let c = p.at(x as usize, y as usize);
+                    worst = worst.max((c[3] as f64 - want).abs());
+                    assert!(c[3] < 0.02 || (0..3).all(|k| ((c[k] / c[3]) as f64 - colour[k]).abs() < 0.01), "{c:?}");
+                }
+            }
+            assert!(worst < 0.02, "{w}x{h} {spacing} {width}: {worst}");
+        }
+    }
+}
+/// A gradient goes from its first colour in one corner to its second in the other along its angle (0 to the right, 90 down), a radial one from the middle to the
+/// corners; in between every value is the mixture.
+#[test]
+fn gradients_go_along_their_angle() {
+    let (w, h) = (320u32, 180u32);
+    for (angle, radial) in [(0.0, false), (90.0, false), (180.0, false), (30.0, false), (-60.0, false), (0.0, true)] {
+        let p = shot("gradient", json!({"color_a": "#202020", "color_b": "#e08040", "angle": angle, "radial": radial}), w, h, 1.0, 10.0, None);
+        let a = (angle as f64).to_radians();
+        let (dx, dy) = (a.cos(), a.sin());
+        let (from, to) = (swatch(0x202020), swatch(0xe08040));
+        for y in 0..h {
+            for x in 0..w {
+                let (u, v) = (x as f64 + 0.5 - w as f64 * 0.5, y as f64 + 0.5 - h as f64 * 0.5);
+                let t = if radial { u.hypot(v) / (0.5 * (w as f64).hypot(h as f64)) } else { (u * dx + v * dy) / (dx.abs() * w as f64 + dy.abs() * h as f64) + 0.5 };
+                let c = p.at(x as usize, y as usize);
+                for k in 0..3 {
+                    let want = from[k] + (to[k] - from[k]) * t.clamp(0.0, 1.0);
+                    assert!((c[k] as f64 - want).abs() < 0.006, "{angle} {radial} at {x},{y}: {c:?}, channel {k} is not {want:.3}");
+                }
+            }
+        }
+    }
+}
+/// The digits that are drawn are those of their moment: of all candidates the right one lies best over them.
+#[test]
+fn digits_are_those_of_their_moment() {
+    use pn_render::titles::{self, Encoding, Request};
+    let (w, h) = (640u32, 360u32);
+    // white letters of a font at a size (px), as a mask
+    let written = |text: &str, font: &str, weight: u32, size: f64, tnum: bool| -> Vec<(i32, i32)> {
+        let mut p = ParamSet::default();
+        let features = if tnum { "tnum" } else { "" };
+        for (k, v) in json!({"text": text, "font": font, "weight": weight, "size": size * 1080.0 / h as f64, "max_width": 4, "features": features}).as_object().unwrap() {
+            p.set_json(schemas::title(), k, v, None).unwrap()
+        }
+        let enc = Encoding::new(pn_color::space("rec709"), 203.0, 100.0);
+        let r = Request { params: &p, t: Time::ZERO, tau: 0.0, dur: 4.0, w, h, enc };
+        let i = read_image(&pn_gpu::gpu().main, &titles::render_framed(&pn_gpu::gpu().main, &r, &[], Time::ZERO, 0.04).unwrap(), "rec709").unwrap();
+        (0..(w * h) as i32).filter(|k| i.px[*k as usize][3] > 0.5).map(|k| (k % w as i32, k / w as i32)).collect()
+    };
+    // how well a mask lies over the marked pixels, at its best place near by: both ways
+    let fits = |mask: &[(i32, i32)], on: &dyn Fn(i32, i32) -> bool, around: i32| -> f64 {
+        let own: std::collections::HashSet<(i32, i32)> = mask.iter().copied().collect();
+        let (x0, x1) = (mask.iter().map(|p| p.0).min().unwrap(), mask.iter().map(|p| p.0).max().unwrap());
+        let (y0, y1) = (mask.iter().map(|p| p.1).min().unwrap(), mask.iter().map(|p| p.1).max().unwrap());
+        let mut best = 0f64;
+        for dy in -around..=around {
+            for dx in -6..=6 {
+                let hit = mask.iter().filter(|p| on(p.0 + dx, p.1 + dy)).count() as f64;
+                let mut over = 0.0;
+                for y in y0 - 4..=y1 + 4 {
+                    for x in x0 - 30..=x1 + 30 {
+                        over += (on(x + dx, y + dy) && !own.contains(&(x, y))) as u32 as f64
+                    }
+                }
+                best = best.max(hit / (mask.len() as f64 + over))
+            }
+        }
+        best
+    };
+    let choose = |what: &str, right: &str, others: &[String], of: &dyn Fn(&str) -> f64| {
+        let mine = of(right);
+        for o in others.iter().filter(|o| *o != right) {
+            let x = of(o);
+            assert!(x < mine, "{what}: '{o}' fits better ({x:.3}) than '{right}' ({mine:.3})");
+        }
+    };
+    // the leader: dark digits, of the seconds that are left
+    for (t, n) in [(0.0, 10), (0.96, 10), (1.0, 9), (6.5, 4), (9.5, 1)] {
+        let p = shot("countdown", json!({}), w, h, t, 10.0, None);
+        let on = |x: i32, y: i32| (0..w as i32).contains(&x) && (0..h as i32).contains(&y) && p.at(x as usize, y as usize)[0] < 0.2;
+        let of = |s: &str| fits(&written(s, "Helvetica Neue", 700, h as f64 * if s.len() > 1 { 0.36 } else { 0.56 }, false), &on, 14);
+        choose(&format!("leader at {t}"), &n.to_string(), &(1..=10).map(|k| k.to_string()).collect::<Vec<_>>(), &of);
+    }
+    // the clock of the timeline: white digits on a plate
+    for t in [0.0, 1.0 + 7.0 / 24.0, 3.5] {
+        let p = shot("timecode", json!({"size": 120}), w, h, t, 10.0, Some(Time::from_secs(3600.0)));
+        let (mut n, mut sy) = (0, 0);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if p.at(x as usize, y as usize)[0] > 0.6 {
+                    (n, sy) = (n + 1, sy + y)
+                }
+            }
+        }
+        // (it stands lower than a title in the middle)
+        let down = sy / n.max(1) - h as i32 / 2;
+        let on = |x: i32, y: i32| (0..w as i32).contains(&x) && (0..h as i32).contains(&(y + down)) && p.at(x as usize, (y + down) as usize)[0] > 0.6;
+        let f = (t * 24.0).round() as i64;
+        let tc = |f: i64, hour: i64| format!("{:02}:{:02}:{:02}:{:02}", hour, f / 1440, f / 24 % 60, f % 24);
+        let others = vec![tc(f + 1, 1), tc(f + 24, 1), tc((f - 1).max(0) + 2, 1), tc(f, 0), tc(f + 10, 1)];
+        let of = |s: &str| fits(&written(s, "Menlo", 700, 120.0 * h as f64 / 1080.0, false), &on, 8);
+        choose(&format!("clock at {t}"), &tc(f, 1), &others, &of);
+    }
+    // a timer
+    for (v, t, right, others) in [
+        (json!({"size": 240}), 3.0, "0:03", vec!["0:02", "0:04", "0:30", "3:00"]),
+        (json!({"size": 240, "mode": "down", "start": 75}), 3.0, "1:12", vec!["1:11", "1:13", "0:03", "1:15"]),
+        (json!({"size": 200, "format": "hundredths", "start": 5}), 2.0 + 6.0 / 24.0, "7.25", vec!["7.24", "7.26", "2.25", "7.20"]),
+    ] {
+        let mut v = v.clone();
+        v["plate"] = json!(false);
+        let p = shot("timer", v.clone(), w, h, t, 10.0, None);
+        let on = |x: i32, y: i32| (0..w as i32).contains(&x) && (0..h as i32).contains(&y) && p.at(x as usize, y as usize)[3] > 0.5;
+        let size = v["size"].as_f64().unwrap() * h as f64 / 1080.0;
+        let of = |s: &str| fits(&written(s, "SF Pro", 600, size, true), &on, 12);
+        choose(&format!("timer {right}"), right, &others.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &of);
+    }
+}

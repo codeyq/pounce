@@ -62,6 +62,8 @@ pub(super) struct Off {
     pub what: &'static str,
     /// How much: decibels, or the peak of the difference.
     pub by: f32,
+    /// What the two channels are called.
+    pub names: [&'static str; 2],
 }
 pub(super) struct Same {
     /// How much later the file sounds, seconds. None: there is nothing to tell it by.
@@ -293,8 +295,86 @@ fn wrong(all: &[Win], i: usize, coded: bool, one: bool, usual: &[f32; 2]) -> Vec
         hit.map(|(what, by)| (Some(c), what, by))
     }).collect()
 }
+/// Two channels of a main output of more than two, of what a render writes or of a file (from the place that a channel has there), as a sound of two.
+enum Many {
+    Mix(Box<dyn MixSource>),
+    /// The sound of a file, where each channel of the main output stands in it, and the sample at which it begins.
+    File(Arc<dyn pn_media::AudioAsset>, Vec<usize>, i64),
+}
+struct Pair {
+    of: Many,
+    channels: usize,
+    pair: usize,
+    buf: Vec<f32>,
+}
+impl MixSource for Pair {
+    fn render(&mut self, start: i64, out: &mut [f32]) -> Result<()> {
+        let (n, frames) = (self.channels, out.len() / 2);
+        self.buf.resize(frames * n, 0.0);
+        let at = match &mut self.of {
+            Many::Mix(m) => {
+                m.render_bed(start, &mut self.buf)?;
+                [2 * self.pair, 2 * self.pair + 1]
+            }
+            Many::File(a, places, begins) => {
+                let start = start - *begins;
+                a.wait_ready((start + frames as i64).clamp(0, a.frames()))?;
+                a.read(start, &mut self.buf);
+                [places[2 * self.pair], places[2 * self.pair + 1]]
+            }
+        };
+        for (o, f) in out.as_chunks_mut::<2>().0.iter_mut().zip(self.buf.chunks_exact(n)) {
+            *o = [f[at[0]], f[at[1]]]
+        }
+        Ok(())
+    }
+}
+/// The same for a main output of more than two channels: pair by pair, all of them at one offset.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compare_bed(
+    f: ChannelFormat,
+    own: &dyn Fn() -> Result<Box<dyn MixSource>>,
+    (from, n): (i64, i64),
+    file: &Arc<dyn pn_media::AudioAsset>,
+    (begins, len): (i64, i64),
+    rate: u32,
+    coded: bool,
+    told: &dyn Fn(f64) -> bool,
+) -> Result<Vec<Same>> {
+    let channels = f.channels();
+    let order = pn_audio::bed::wav_order(f).0;
+    let places: Vec<usize> = (0..channels).map(|c| order.iter().position(|x| *x == c).unwrap_or(c)).collect();
+    let names = pn_audio::bed::names(f);
+    let all = f.pairs();
+    let one = |k: usize, lag: Option<i64>, told: &dyn Fn(f64) -> bool| -> Result<Same> {
+        let mine = || Ok(Box::new(Pair { of: Many::Mix(own()?), channels, pair: k, buf: vec![] }) as Box<dyn MixSource>);
+        let its = || Ok(Box::new(Pair { of: Many::File(file.clone(), places.clone(), begins), channels, pair: k, buf: vec![] }) as Box<dyn MixSource>);
+        let mut s = compare_at(&Tape { make: &mine, from, n }, &Tape { make: &its, from: 0, n: len }, rate, false, coded, lag, told)?;
+        s.off.iter_mut().for_each(|o| o.names = [names[2 * k], names[2 * k + 1]]);
+        Ok(s)
+    };
+    // where all of it lies is told by a pair that is like itself
+    let (mut lag, mut out) = (None, vec![]);
+    for k in 0..all {
+        let s = one(k, None, &|t| told((k as f64 + t) / (2 * all) as f64))?;
+        if let Some(l) = s.late.filter(|_| s.alike.abs() > 0.8) {
+            lag = Some((l * rate as f64).round() as i64);
+            break;
+        }
+    }
+    let lag = lag.unwrap_or(0);
+    for k in 0..all {
+        out.push(one(k, Some(lag), &|t| told(0.5 + (k as f64 + t) / (2 * all) as f64))?)
+    }
+    Ok(out)
+}
 /// `one`: the file has one channel, both together. `coded`: a coder that leaves something out has made it.
 pub(super) fn compare(own: &Tape, file: &Tape, rate: u32, one: bool, coded: bool, told: &dyn Fn(f64) -> bool) -> Result<Same> {
+    compare_at(own, file, rate, one, coded, None, told)
+}
+/// `given`: the offset is known.
+#[allow(clippy::too_many_arguments)]
+fn compare_at(own: &Tape, file: &Tape, rate: u32, one: bool, coded: bool, given: Option<i64>, told: &dyn Fn(f64) -> bool) -> Result<Same> {
     let every = (rate as i64 / FINE).max(1);
     let fine = rate as f64 / every as f64;
     let (x, y) = (Slow::of(own, every, &|t| told(t * 0.2))?, Slow::of(file, every, &|t| told(0.2 + t * 0.2))?);
@@ -312,6 +392,7 @@ pub(super) fn compare(own: &Tape, file: &Tape, rate: u32, one: bool, coded: bool
     }
     drop((x, y));
     let lag = match &best {
+        _ if given.is_some() => given.unwrap_or(0),
         Some((pair, f)) if f.alike.abs() > 0.3 => sharpen(own, file, *pair, f.lag * every, every * 4, (f.from + f.len / 2) as i64 * every, rate)?,
         _ => 0,
     };
@@ -371,7 +452,7 @@ pub(super) fn compare(own: &Tape, file: &Tape, rate: u32, one: bool, coded: bool
                         o.by = by
                     }
                 }
-                None => out.off.push(Off { at, secs, channel, what, by }),
+                None => out.off.push(Off { at, secs, channel, what, by, names: ["left", "right"] }),
             }
         }
     }
@@ -380,10 +461,9 @@ pub(super) fn compare(own: &Tape, file: &Tape, rate: u32, one: bool, coded: bool
 impl Off {
     pub fn text(&self, one: bool) -> String {
         let of = match self.channel {
-            _ if one => "the sound",
-            Some(0) => "left",
-            Some(_) => "right",
-            None => "left and right",
+            _ if one => "the sound".to_string(),
+            Some(c) => self.names[c].to_string(),
+            None => self.names.join(" and "),
         };
         let long = format!("{:.2} s", self.secs);
         match self.what {
@@ -402,7 +482,7 @@ impl Off {
         let r = |x: f64| (x * 1e4).round() / 1e4;
         let mut o = json!({"at": r(self.at), "seconds": r(self.secs), "what": self.what, "by": r(self.by as f64), "text": self.text(one)});
         if let (false, Some(c)) = (one, self.channel) {
-            o["channel"] = json!(["left", "right"][c])
+            o["channel"] = json!(self.names[c])
         }
         o
     }

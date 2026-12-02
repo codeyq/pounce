@@ -12,7 +12,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             schema: || obj(json!({"id": st("Comment id."), "ids": strs("Comment ids."), "at": time_s(), "dur": dur_s("Length."), "text": st("Text."), "author": st("Who."), "shapes": objs("Drawings."), "on": boolean("Resolved or open again."), "status": en(&["open", "resolved"], "Which."), "path": st("File."), "movie": strs("Rendered movies, newest first."), "embed": boolean("Movies inside the page (default true), else beside it."), "height": int("Height of the movie that is rendered (default 720)."), "title": st("Title of the page."), "about": st("Line below it."), "language": en(&["zh", "en"], "Language of the page."), "password": st("Of the page; kept nowhere."), "color": st("Marker colour."), "overwrite": boolean("Replace an existing file."), "timeline": tl_s()})), run }.into(),
     ]
 }
-fn shapes(a: &Args) -> Result<Option<Vec<Drawing>>> {
+pub(super) fn shapes(a: &Args) -> Result<Option<Vec<Drawing>>> {
     let Some(v) = a.get("shapes") else { return Ok(None) };
     let s: Vec<Drawing> = serde_json::from_value(v.clone()).map_err(|e| anyhow!("shapes cannot be read: {e}; e.g. [{{\"kind\": \"arrow\", \"points\": [[0.1, 0.1], [0.5, 0.5]]}}]"))?;
     if let Some(e) = s.iter().find_map(Drawing::problem) {

@@ -214,7 +214,7 @@ fn part(ui: &mut Ui, r: Rect, what: Shown, read: &Read, off: &mut HashSet<&'stat
             let x = &read.bundle.sections[i];
             let mut c = r;
             let check = c.cut_l(26.0);
-            let o = ui.interact(c, id, Sense::CLICK);
+            let o = ui.press_row("diagnostics", c, id);
             ui.row_fill(c, on, o.hovered, false);
             let mut wanted = !off.contains(x.id);
             let name = tr(NAMES[i]).text;
@@ -244,7 +244,7 @@ fn part(ui: &mut Ui, r: Rect, what: Shown, read: &Read, off: &mut HashSet<&'stat
             let x = &read.reports[i];
             let mut c = r;
             c.cut_l(26.0);
-            let o = ui.interact(c, id, Sense::CLICK);
+            let o = ui.press_row("diagnostics", c, id);
             ui.row_fill(c, on, o.hovered, false);
             let icon = if x.crash { "error" } else { "warning" };
             ui.draw.icon(rect(c.x + 6.0, c.y, 12.0, c.h), icon, 12.0, if x.crash { t.err } else { t.warn });

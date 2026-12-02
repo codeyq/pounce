@@ -56,7 +56,7 @@ pub(crate) fn idle(p: &Project, seq: &Sequence, t: &Target, id: &str) -> Option<
             let s = sort(p, seq, *c)?;
             // (pitch is both: the tilt of a picture, the height of a sound)
             let of_sound = schemas::clip_audio().def(id).is_some() && id != "pitch" || matches!(id, "channel_mode" | "channel_order" | "preserve_pitch");
-            let of_picture = schemas::clip_video().def(id).is_some() && id != "pitch" || matches!(id, "retime" | "freeze" | "color_space" | "range" | "alpha") || id.starts_with("stab_");
+            let of_picture = schemas::clip_video().def(id).is_some() && id != "pitch" || matches!(id, "retime" | "flow_range" | "flow_quality" | "freeze" | "color_space" | "range" | "alpha") || id.starts_with("stab_");
             let what = match s {
                 Sort::Footage | Sort::Still | Sort::Nested => "a picture",
                 Sort::Generator => "a generator",
@@ -81,11 +81,13 @@ pub(crate) fn idle(p: &Project, seq: &Sequence, t: &Target, id: &str) -> Option<
                 }
                 id if id.starts_with("raw_") && !p.media.get(&k.media).is_some_and(|m| m.is_raw()) => Some(format!("{id} is of camera RAW, and {} is none", name(*c))),
                 "color_space" | "range" | "alpha" if !matches!(s, Sort::Footage | Sort::Still) => Some(format!("{id} says how a recorded picture is read, and {} is {what}", name(*c))),
+                "stretch" if s == Sort::NestedSound => Some(format!("stretch is of the sound of media; {} is the mix of a timeline, which is always stretched as a whole (general)", name(*c))),
                 "channel_mode" | "channel_order" if s == Sort::NestedSound => Some(format!("{id} is of the sound of media; {} is the mix of a timeline", name(*c))),
                 "alpha" if k.kind == ClipKind::Media && p.media.get(&k.media).is_some_and(|m| crate::tools::decode::get(m, "alpha").is_none()) => {
                     Some(format!("alpha is of pictures that have an alpha channel, and those of {} have none", name(*c)))
                 }
-                "retime" if s != Sort::Footage => Some(format!("retime is of the frames of media that moves, and {} is {}", name(*c), if s == Sort::Still { "a still" } else { what })),
+                "retime" | "flow_range" | "flow_quality" if s != Sort::Footage => Some(format!("{id} is of the frames of media that moves, and {} is {}", name(*c), if s == Sort::Still { "a still" } else { what })),
+                id if id.starts_with("input_") && s == Sort::Adjustment => Some(format!("{id} is of the picture inside of its own frame, and {} has none of its own: position and zoom move what is below it", name(*c))),
                 "fit" if matches!(s, Sort::Generator | Sort::Composition | Sort::Title | Sort::Subtitle | Sort::Adjustment) => Some(format!("fit is of pictures with a size of their own; {} is {what}, made as large as the timeline: zoom scales it", name(*c))),
                 // (footage may be told before it is analysed, see `later`)
                 "stab_strength" | "stab_zoom" if k.stabilization.is_none() && s != Sort::Footage => Some(format!("{id}: {} is {}, which is not stabilised", name(*c), if s == Sort::Still { "a still" } else if s == Sort::Nested { "a nested timeline" } else { what })),
@@ -94,17 +96,29 @@ pub(crate) fn idle(p: &Project, seq: &Sequence, t: &Target, id: &str) -> Option<
         }
         // a grade is of a picture
         Target::Node(c, _) if sort(p, seq, *c).is_some_and(sound) => Some(format!("{id} is of a grade, and {} is sound: {}", name(*c), half(seq, *c, "picture"))),
-        Target::Node(c, n) if id == "blend" => {
+        Target::Node(c, n) if matches!(id, "blend" | "join" | pn_model::shapes::CURVES) => {
             let clip = seq.clip(*c).and_then(|c| c.grade.as_ref());
             let line = p.seq(*c).and_then(|s| s.grade.as_ref());
             let all = clip.into_iter().chain(line).chain(p.groups.iter().filter(|g| g.id == *c).flat_map(|g| g.pre.iter().chain(&g.post)));
             let x = all.flat_map(|g| &g.nodes).find(|x| x.id == *n)?;
-            (x.kind == NodeType::Parallel).then(|| format!("blend is of a layer mixer, where one picture lies over another; node:{c}/{n} is a parallel mixer, which makes the mean of its inputs: opacity is its share"))
+            match (id, x.kind) {
+                (pn_model::shapes::CURVES, NodeType::Corrector) => (!x.params.animated(id)).then(|| format!("{id} is of the keyframes of curves, and node:{c}/{n} has none: keyframe op=add param={id} makes one")),
+                ("blend", NodeType::Parallel) => Some(format!("blend is of a layer mixer, where one picture lies over another; node:{c}/{n} is a parallel mixer, which joins its inputs: opacity is its share, join says whether it is their average or the sum of what they change")),
+                ("join", NodeType::Layer) => Some(format!("join is of a parallel mixer, whose inputs are side by side; node:{c}/{n} is a layer mixer, where one picture lies over another: blend says how")),
+                _ => None,
+            }
         }
-        Target::Window(w) if matches!(id, "size" | "track_scale") => {
+        Target::Window(w) if matches!(id, "size" | "track_scale" | pn_model::shapes::POINTS) || id.starts_with("matte_") => {
             let clips = seq.tracks().flat_map(|t| &t.clips).filter_map(|c| c.grade.as_ref());
             let all = clips.chain(seq.grade.iter()).chain(p.groups.iter().flat_map(|g| g.pre.iter().chain(&g.post)));
             let x = all.flat_map(|g| &g.nodes).flat_map(|n| &n.windows).find(|x| x.id == *w)?;
+            if id == pn_model::shapes::POINTS {
+                let own = matches!(x.kind, WindowType::Polygon | WindowType::Bezier);
+                return (!own || !x.params.animated(id)).then(|| format!("{id} is of the keyframes of the points of a polygon or a curve, and window:{w} has none: keyframe op=add param={id} makes one"));
+            }
+            if id.starts_with("matte_") {
+                return (x.kind != WindowType::Matte).then(|| format!("{id} is of the mask of an outline; window:{w} is a shape: softness is its edge"));
+            }
             (x.kind == WindowType::Gradient).then(|| format!("{id} is of a shape with an outside; window:{w} is a gradient: softness is its length, center and rotation its place"))
         }
         Target::Master if id.starts_with("duck_") && schemas::track_audio().def(id).is_some() => {

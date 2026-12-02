@@ -54,6 +54,8 @@ pub struct Pool {
     /// Search field, for `find.open`.
     pub field: Option<WidgetId>,
     loaded: bool,
+    /// A bin in a window of its own, and under which name its view is kept.
+    own: Option<(Id, String)>,
     closed: HashSet<Id>,
     list: Option<Cached>,
     rename: Option<(Obj, String)>,
@@ -85,18 +87,28 @@ impl Pool {
         }
         self.loaded = true;
         let p = &ui.persist;
-        self.tools.table = p.bool("browser/pool/table").unwrap_or(false);
-        self.tools.size = p.f32("browser/pool/size").unwrap_or(card::SIZES[1]).clamp(card::SIZES[0], card::SIZES[2]);
-        if let Some(x) = p.get("browser/pool/sort") {
+        let [table, size, search, sort] = ["table", "size", "search", "sort"].map(|k| self.key(k));
+        self.tools.table = p.bool(&table).unwrap_or(false);
+        self.tools.size = p.f32(&size).unwrap_or(card::SIZES[1]).clamp(card::SIZES[0], card::SIZES[2]);
+        if self.own.is_some() {
+            self.tools.search = p.get(&search).unwrap_or_default().to_string();
+        }
+        if let Some(x) = p.get(&sort) {
             self.tools.sort = x.split(' ').filter_map(|c| c.split_once(':')).map(|(k, d)| (k.to_string(), d == "1")).collect();
         }
         self.closed = p.get("browser/pool/closed").map(|x| x.split(' ').filter_map(|i| i.parse().ok()).collect()).unwrap_or_default();
     }
+    fn key(&self, k: &str) -> String {
+        self.own.as_ref().map_or_else(|| format!("browser/pool/{k}"), |o| format!("browser/{}/{k}", o.1))
+    }
     fn save(&self, ui: &mut Ui) {
-        ui.persist.set_bool("browser/pool/table", self.tools.table);
-        ui.persist.set_f32("browser/pool/size", self.tools.size);
+        ui.persist.set_bool(&self.key("table"), self.tools.table);
+        ui.persist.set_f32(&self.key("size"), self.tools.size);
         let sort: Vec<String> = self.tools.sort.iter().map(|(k, d)| format!("{k}:{}", *d as u8)).collect();
-        ui.persist.set("browser/pool/sort", sort.join(" "));
+        ui.persist.set(&self.key("sort"), sort.join(" "));
+        if self.own.is_some() {
+            return ui.persist.set(&self.key("search"), self.tools.search.clone());
+        }
         let mut c: Vec<String> = self.closed.iter().map(Id::to_string).collect();
         c.sort();
         ui.persist.set("browser/pool/closed", c.join(" "));
@@ -197,6 +209,40 @@ impl Pool {
     /// What is shown, in order.
     pub fn shown(&self) -> Vec<Obj> {
         self.list.as_ref().map(|c| c.v.to_vec()).unwrap_or_default()
+    }
+    /// A bin for a window of its own.
+    pub fn of(bin: Id, project: &str) -> Pool {
+        Pool { own: Some((bin, format!("bin.{project}.{bin}"))), open: bin, ..Default::default() }
+    }
+    /// What is in it, as it is looked at there: the panel of the pool stays at its bin.
+    pub fn window(&mut self, ui: &mut Ui, s: &mut Session, cat: &Catalog, area: Rect) {
+        let Some((bin, _)) = self.own.clone() else { return };
+        self.load(ui);
+        let kept = (s.media.bin, s.media.manual);
+        (s.media.bin, s.media.manual) = (bin, self.tools.sort.first().is_some_and(|x| x.0 == "manual") && self.tools.search.trim().is_empty());
+        let mut c = area;
+        let bar = c.cut_t(dim::HEADER);
+        let t = ui.theme;
+        let hair = ui.draw.hair();
+        ui.draw.rect(rect(bar.x, bar.b() - hair, bar.w, hair), t.line_soft);
+        let cell = RefCell::new(std::mem::take(&mut self.tools));
+        let field = RefCell::new(self.field);
+        ui.row_right_in(bar.inset2(6.0, 3.0), |ui| {
+            ui.gap(2.0);
+            Pool::controls(ui, &cell, &field, true);
+        });
+        self.tools = cell.into_inner();
+        self.field = field.into_inner();
+        self.content(ui, s, cat, c);
+        self.drops(ui, s, c, bin);
+        self.popups(ui, s);
+        self.save(ui);
+        (s.media.bin, s.media.manual) = kept;
+        // a bin that is opened in it is opened in the pool
+        if self.open != bin {
+            ui.post(OpenBin(self.open));
+            self.open = bin;
+        }
     }
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, cat: &Catalog, area: Rect, tools_in_header: bool) {
         self.load(ui);
@@ -781,12 +827,12 @@ impl Pool {
                 let on = s.sel.contains(&o);
                 ui.draw.rect(a, if on { t.bg_sel } else if hov { t.bg_hover } else { t.bg_panel });
                 let id = ui.make_id(c.bin);
-                let it = ui.interact(a, id, Sense::CLICK);
+                let it = ui.press_row("cameras", a, id);
                 if it.clicked {
                     s.sel.replace(o.clone());
                     s.hold();
                 }
-                if it.double_clicked {
+                if it.double_clicked || ui.pressed_by_key(id) {
                     self.open = c.bin;
                 }
                 ui.node(id, c.name().as_str(), a, Role::Row, &c.name(), |n| {
@@ -1139,7 +1185,7 @@ fn cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, col: &str
             }
             let st = card::State { text: short_space(m.color_space()), icon: "", unsure: super::catalog::unsure(&m) };
             let mut l = r;
-            let o = card::state_mark(ui, &mut l, &st, it.resp.id, one, T11, true);
+            let o = card::state_mark(ui, &mut l, &st, it, one, T11, true);
             if o.clicked {
                 return Some(o.rect);
             }
@@ -1159,7 +1205,7 @@ fn cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, col: &str
             }
             let l = colour::level_of(&s.f.p, &m);
             let id = it.resp.id.child("transform");
-            let o = ui.interact(r, id, Sense::CLICK);
+            let o = ui.interact(r, id, if it.lit { Sense::PART } else { Sense::CLICK });
             let ink = if o.hovered { t.text_1 } else if l == colour::Level::Project { two } else { one };
             ui.draw.text_elided(r, &x, T11, ink, Align::Left, Elide::End);
             ui.tooltip(&o, colour::level_text(l), None, None);

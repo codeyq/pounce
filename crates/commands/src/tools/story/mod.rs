@@ -16,6 +16,8 @@ pub(crate) mod glyphs;
 mod eval;
 pub(crate) mod preview;
 mod qc;
+pub(crate) mod qc_pace;
+pub(crate) mod qc_flash;
 mod qc_scan;
 mod qc_sound;
 mod qc_verify;

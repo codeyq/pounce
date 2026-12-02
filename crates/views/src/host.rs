@@ -714,6 +714,16 @@ fn set_view(s: &mut Session, ui: &mut Ui, k: &str, v: &Value) -> Result<()> {
         }
         return Ok(());
     }
+    if let Some(p) = k.strip_prefix("float.") {
+        let id = PanelId::parse(p).filter(|p| layout::FLOATS.contains(p)).with_context(|| format!("no panel '{p}' that can have a window of its own. Panels: {}", layout::FLOATS.map(|p| p.id()).join(", ")))?;
+        layout::float(ui, id, v.as_bool().context("true or false")?);
+        return Ok(());
+    }
+    if let Some(p) = k.strip_prefix("page.") {
+        let id = Page::parse(p).with_context(|| format!("no page '{p}'. Pages: media, edit, color, audio, deliver"))?;
+        let on = v.as_bool().context("true: in the page bar, false: hidden")?;
+        return layout::hide_page(ui, id, !on).map_err(|e| anyhow!("{e}"));
+    }
     match k {
         "maximize" => {
             s.win.max = match v.as_str() {
@@ -722,8 +732,35 @@ fn set_view(s: &mut Session, ui: &mut Ui, k: &str, v: &Value) -> Result<()> {
             }
         }
         "cinema" => verbs::view::set_cinema(s, ui, v.as_bool().context("true or false")?),
+        "multicam.grid" => {
+            let n = if v.as_str() == Some("all") { Some(0) } else { v.as_u64() };
+            let n = n.and_then(|n| u8::try_from(n).ok()).filter(|n| crate::viewer::angles::GRIDS.contains(n)).context("all, 2, 4, 9, 16 or 25")?;
+            crate::viewer::angles::set_grid(s, n)
+        }
+        "multicam.page" => s.viewer.grid_page = u32::try_from(v.as_u64().filter(|n| *n > 0).context("a page, from 1")? - 1)?,
         "timeline.origin" => s.tl.origin = Time::from_secs(v.as_f64().context("seconds")?.max(0.0)),
         "timeline.scale" => s.tl.scale = v.as_f64().context("points per second")?.clamp(0.001, 20000.0),
+        "workspace" => {
+            let n = v.as_str().context("the name of a workspace")?;
+            if !crate::workspaces::load(s, ui, n) {
+                bail!("no workspace '{n}'. Workspaces: {}", crate::workspaces::known(ui).join(", "))
+            }
+        }
+        "workspace.save" => {
+            let n = v.as_str().map(str::trim).filter(|n| !n.is_empty()).context("a name for the workspace")?;
+            crate::workspaces::save(s, ui, &n.replace('/', "∕"))
+        }
+        "workspace.remove" => {
+            let n = v.as_str().context("the name of a workspace")?;
+            if !crate::workspaces::remove(s, ui, n) {
+                bail!("no workspace '{n}' was kept. Kept: {}", crate::workspaces::names(ui).join(", "))
+            }
+        }
+        // of the line of a comparison
+        "wipe.softness" => {
+            let x = v.as_f64().filter(|x| (0.0..=1.0).contains(x)).context("0 to 1, a share of the height of the picture")?;
+            s.viewer.line.soft = x as f32;
+        }
         _ => {
             let on = v.as_bool().context("true or false")?;
             if k == "play.loop" {
@@ -732,7 +769,7 @@ fn set_view(s: &mut Session, ui: &mut Ui, k: &str, v: &Value) -> Result<()> {
                 }
                 return Ok(());
             }
-            let t = verbs::view::toggle(s, k).with_context(|| format!("no view setting '{k}'. Use command ids of toggles (toggle.snap, viewer.falseColor …), panel.<name>, app.<setting>, maximize, cinema, timeline.origin, timeline.scale"))?;
+            let t = verbs::view::toggle(s, k).with_context(|| format!("no view setting '{k}'. Use command ids of toggles (toggle.snap, viewer.falseColor …), panel.<name>, app.<setting>, float.<panel> (a window of its own), page.<name> (in the page bar), workspace, workspace.save, workspace.remove, maximize, cinema, multicam.grid, multicam.page, timeline.origin, timeline.scale, wipe.softness"))?;
             *t = on;
         }
     }
@@ -822,6 +859,7 @@ pub fn state(s: &Session, ui: &Ui) -> Value {
     let at = seq.as_ref().map(|q| q.rate.timecode(q.rate.to_frame(s.f.t + q.start_tc), q.drop_frame));
     json!({
         "page": s.page.id(),
+        "displays": ui.plat.displays().iter().map(|d| json!({"name": d.name, "main": d.main, "size": [d.size.x, d.size.y], "scale": d.scale, "hz": d.hz, "edr": {"now": d.now, "most": d.headroom, "peak_nits": (d.headroom as f64 * pn_color::HDR_WHITE_NITS).round()}, "reference_mode": d.reference > 1.0, "reference": if d.reference > 1.0 { json!(d.reference) } else { Value::Null }})).collect::<Vec<_>>(),
         "project": {"name": s.f.p.name, "path": s.f.p.path, "open": s.open, "rev": s.app.engine.doc.revision(), "unsaved": s.files.unsaved()},
         "timeline": seq.as_ref().map(|q| json!({"address": format!("timeline:{}", q.id), "name": q.name})),
         "playhead": {"seconds": s.f.t.secs(), "timecode": at},
@@ -836,7 +874,17 @@ pub fn state(s: &Session, ui: &Ui) -> Value {
         "source": if let Some(r) = &s.source.reel { json!({"reel": Obj::Bin(r.bin).addr(None), "order": r.order, "shows": s.reel_at(s.app.engine.source.position()).map(|(m, t)| json!({"media": format!("media:{}", m.id), "s": t.secs()}))}) } else if s.source.media != 0 { json!(format!("media:{}", s.source.media)) } else { Value::Null },
         "toggles": toggles,
         "preview": s.preview,
+        // the trim editor is under the pictures of the edit that is chosen; of a multicam clip its angles are shown
+        "trim_editor": s.trim.as_ref().and_then(|t| t.edit.as_ref()).map(|e| json!({"out": e.left.map(|c| format!("clip:{c}.tail")), "in": e.right.map(|c| format!("clip:{c}.head")), "loop": s.viewer.edit_loop.is_some()})),
+        "angles": crate::viewer::angles::target(s).and_then(|c| s.f.p.seq(c.sequence).cloned()).map(|q| {
+            let all = q.video.len().max(q.audio.len());
+            let g = crate::viewer::angles::Grid::of(s.viewer.grid, all, s.viewer.grid_page as usize);
+            json!({"grid": if s.viewer.grid == 0 { json!("all") } else { json!(s.viewer.grid) }, "page": g.first / (if s.viewer.grid == 0 { 25 } else { s.viewer.grid as usize }) + 1, "pages": g.pages, "first": g.first, "shown": g.n, "of": all, "full_screen": s.viewer.grid_full, "beside": s.toggles.beside})
+        }),
         "panels": layout::ALL.iter().filter(|p| layout::shown(ui, s.page, **p)).map(|p| p.id()).collect::<Vec<_>>(),
+        "floating": layout::FLOATS.iter().filter(|p| layout::floating(ui, **p)).map(|p| p.id()).collect::<Vec<_>>(),
+        "pages": layout::pages_shown(ui, s.page).iter().map(|p| p.id()).collect::<Vec<_>>(),
+        "workspaces": {"known": crate::workspaces::known(ui), "used": crate::workspaces::used(ui)},
         "maximized": s.win.max.map(|p| p.id()),
         "cinema": s.win.cinema,
         "view": {"timeline.origin": s.tl.origin.secs(), "timeline.scale": s.tl.scale},

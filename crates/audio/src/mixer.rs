@@ -20,10 +20,14 @@ pub struct RenderOpts {
     pub max_preroll: f32,
     /// Meters cost about 0.2 % of a core; off returns an empty frame.
     pub meters: bool,
+    /// A bus that is given out instead of the main output, behind its fader (0: the main output). Meters stay with the main output. For listening only.
+    pub listen: pn_base::Id,
+    /// Tracks of sound that a layer of theirs is heard instead of (track, layer), through the strip of the track. For listening only: never offline.
+    pub audition: Vec<(pn_base::Id, pn_base::Id)>,
 }
 impl Default for RenderOpts {
     fn default() -> Self {
-        RenderOpts { offline: false, parallel: false, edge_ms: 1.0, max_preroll: 1.0, meters: true }
+        RenderOpts { offline: false, parallel: false, edge_ms: 1.0, max_preroll: 1.0, meters: true, listen: 0, audition: vec![] }
     }
 }
 impl RenderOpts {
@@ -32,6 +36,17 @@ impl RenderOpts {
     }
 }
 
+/// A timeline in which these tracks have the clips of these layers.
+fn auditioned(s: &Sequence, of: &[(pn_base::Id, pn_base::Id)]) -> Sequence {
+    let mut q = s.clone();
+    for (track, layer) in of {
+        let Some(clips) = s.audio.iter().find(|t| t.id == *layer && t.feed.layer_of == *track).map(|t| t.clips.clone()) else { continue };
+        if let Some(t) = q.audio.iter_mut().find(|t| t.id == *track) {
+            Arc::make_mut(t).clips = clips
+        }
+    }
+    q
+}
 pub struct Mixer {
     rate: u32,
     stream: Stream,
@@ -42,6 +57,8 @@ pub struct Mixer {
     r: Vec<f32>,
     /// Impulse responses that the snapshot sounds with, kept while it does.
     responses: Vec<Arc<crate::ir::Slot>>,
+    /// A timeline with layers in the place of tracks: what it was made of, and it.
+    auditioned: Option<(Arc<Sequence>, Vec<(pn_base::Id, pn_base::Id)>, Arc<Sequence>)>,
 }
 /// Interleaved frames converted per pass.
 const PASS: usize = crate::engine::MAX_PASS * Q;
@@ -57,6 +74,7 @@ impl Mixer {
             l: vec![0.0; PASS],
             r: vec![0.0; PASS],
             responses: vec![],
+            auditioned: None,
         }
     }
     pub fn rate(&self) -> u32 {
@@ -92,6 +110,18 @@ impl Mixer {
     /// Adopts an edited snapshot without disturbing what is playing: parameters glide, changed clips crossfade, untouched DSP state survives.
     /// `render` does this by itself when it sees a new snapshot; call it ahead of time to keep the (allocating) diff out of the render call.
     pub fn set_project(&mut self, p: &Arc<Project>, s: &Arc<Sequence>, o: &RenderOpts) {
+        if !o.audition.is_empty() && !o.offline {
+            let heard = match self.auditioned.take().filter(|a| Arc::ptr_eq(&a.0, s) && a.1 == o.audition) {
+                Some(a) => a,
+                None => (s.clone(), o.audition.clone(), Arc::new(auditioned(s, &o.audition))),
+            };
+            let s = heard.2.clone();
+            self.auditioned = Some(heard);
+            return self.adopt(p, &s, o);
+        }
+        self.adopt(p, s, o)
+    }
+    fn adopt(&mut self, p: &Arc<Project>, s: &Arc<Sequence>, o: &RenderOpts) {
         if self.stream.engine.same_snapshot(p, s) {
             return;
         }
@@ -102,10 +132,15 @@ impl Mixer {
         self.meters.set_channels(s.main_format.channels(), self.rate as f64);
         self.responses = if o.offline { crate::ir::settle(p, s, self.rate) } else { crate::ir::used(p, s).iter().map(|f| crate::ir::get(f, self.rate)).collect() };
         self.stream.engine.set_snapshot(p, s, o.edge_ms.max(0.0) as f64 * 1e-3);
+        self.stream.engine.listen_at(o.listen);
         self.frame.tracks.clear();
         self.frame.tracks.extend(s.audio.iter().map(|t| TrackMeter { track: t.id, ..Default::default() }));
         self.frame.buses.clear();
         self.frame.buses.extend(s.buses.iter().map(|b| TrackMeter { track: b.id, ..Default::default() }));
+    }
+    /// What is given out instead of the main output from here on, see `RenderOpts::listen`.
+    pub fn listen_at(&mut self, bus: pn_base::Id) {
+        self.stream.engine.listen_at(bus)
     }
     /// Prepares voices (opens media, allocates) for the next `frames` frames and frees what is finished. Call between renders.
     pub fn prefetch(&mut self, p: &Arc<Project>, frames: i64, assets: &dyn Assets, o: &RenderOpts) {

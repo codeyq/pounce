@@ -68,7 +68,7 @@ fn timeline(g: &mut Gen) -> (Project, Id, Id) {
             0 => (c.speed, c.retime) = (g.of(&[0.5, 2.0, 1.5, 0.3]), g.of(&[RetimeMode::Nearest, RetimeMode::Blend])),
             1 => c.reverse = true,
             2 => (c.reverse, c.speed) = (true, 2.0),
-            3 => c.remap = vec![RemapPoint { t: Time::ZERO, src: f(60), interp: Interp::Linear }, RemapPoint { t: f(len / 2), src: f(70), interp: Interp::Linear }, RemapPoint { t: f(len), src: f(70 + len), interp: Interp::Linear }],
+            3 => c.remap = vec![RemapPoint { t: Time::ZERO, src: f(60), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(len / 2), src: f(70), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(len), src: f(70 + len), interp: Interp::Linear, ..Default::default() }],
             4 => {
                 c.kind = ClipKind::Generator;
                 c.generator = g.of(&["noise", "timecode", "countdown", "timer", "gradient"]).into();

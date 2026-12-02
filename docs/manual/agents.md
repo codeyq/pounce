@@ -58,7 +58,7 @@ Use folders when you let an agent work with material of somebody else. Texts in 
 
 ## How an agent works with it
 
-25 tools are always listed. The other commands (124 in all) are described by `schema_get` and run by `command_run`. Things have addresses: `clip:12`, `node:12/1`, `track:V1`, `media:3`, `timeline:1`, `fx:5`, `job:2`. Times are seconds (`"4.5"`), frames (`"120f"`), timecode, or words (`"playhead"`, `"clip:12.end"`, `"+12f"`). Clips can be named by what they are: `camera:sony`, `track:V1`, `selected`, `ungraded`.
+25 tools are always listed, with the arguments that are used most. The other commands (127 in all) and every argument are described by `schema_get`; `command_run` runs any of them. Things have addresses: `clip:12`, `node:12/1`, `track:V1`, `media:3`, `timeline:1`, `fx:5`, `job:2`. Times are seconds (`"4.5"`), frames (`"120f"`), timecode, or words (`"playhead"`, `"clip:12.end"`, `"+12f"`). Clips can be named by what they are: `camera:sony`, `track:V1`, `selected`, `ungraded`.
 
 Resources: `pounce://guide`, `pounce://project`, `pounce://timeline/{id}`, `pounce://events`. Prompts: rough_cut, grade, deliver and one for every reviewed recipe.
 
@@ -97,7 +97,7 @@ Pounce keeps the state before the first edit of an agent since the project was o
 
 ## Recipes
 
-A recipe is a named list of commands with parameters and checks, as a JSON file. Pounce brings some: balance and match, cut to the beats of music, film to a narration, highlights, social versions, organise footage, check before delivery.
+A recipe is a named list of commands with parameters and checks, as a JSON file. Pounce brings some: rough cut, montage to music, film to a narration, highlights, balance and match, versions for other screens, organise footage, cover for privacy, check before delivery.
 
 ```sh
 pounce call recipe '{"op":"list"}'
@@ -129,6 +129,8 @@ pounce call recipe '{"op":"review","id":"name_and_mark","note":"read"}' --allow 
 ```
 
 What a recipe says about itself counts for nothing.
+
+**Trying a client.** `recipe` with `tasks` lists tasks with a project, a request in words and checks; `setup` makes the project of one, `score` says what an agent made of it. `eval` runs them with scripted steps. No model is asked and nothing is fetched.
 
 ## What an agent did
 

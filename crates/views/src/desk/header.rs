@@ -101,7 +101,7 @@ impl Info {
             let w = ui.draw.text.width(tr("desk.disabled").text, T10) + 18.0;
             let c = b.cut_r(w.min(b.w));
             let id = ui.make_id("disabled");
-            let o = ui.interact(c.mid_strip(20.0), id, Sense::CLICK);
+            let o = ui.interact(c.mid_strip(20.0), id, Sense::PART);
             ui.draw.icon(rect(c.x, c.cy() - 6.0, 12.0, 12.0), "power", 12.0, if o.hovered { t.text_1 } else { t.warn });
             ui.draw.text_in(rect(c.x + 15.0, c.y, c.w - 15.0, c.h), tr("desk.disabled").text, T10, if o.hovered { t.text_1 } else { t.warn }, Align::Left);
             let node = self.path.iter().rev().find(|p| matches!(p.0, Obj::Node(..))).map_or("", |p| p.1.as_str());
@@ -147,7 +147,7 @@ impl Info {
                 let w = if i == 0 { first } else { widths[i] }.min((b.r() - x).max(0.0));
                 let c = rect(x, b.y, w, b.h);
                 let id = ui.make_id(i);
-                let resp = ui.interact(c.mid_strip(20.0), id, Sense::CLICK);
+                let resp = ui.press_row("desk.path", c.mid_strip(20.0), id);
                 let last = i + 1 == n;
                 let ink = if last || resp.hovered { t.text_1 } else { t.text_2 };
                 ui.draw.text_elided(c, name, T11, ink, Align::Left, if i == 0 { Elide::Middle } else { Elide::End });

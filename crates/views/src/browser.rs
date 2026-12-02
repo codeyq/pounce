@@ -8,6 +8,7 @@ pub mod columns;
 pub mod files;
 pub mod find;
 pub mod comments;
+pub mod tracks;
 pub mod versus;
 pub mod index;
 pub mod library;
@@ -63,6 +64,8 @@ pub struct ShowTab(pub &'static str);
 pub struct Browser {
     cat: catalog::Catalog,
     pool: pool::Pool,
+    /// Bins in windows of their own.
+    bins: std::collections::HashMap<pn_base::Id, pool::Pool>,
     files: files::Files,
     locations: locations::Locations,
     library: library::Library,
@@ -169,6 +172,20 @@ impl Browser {
             self.tab = tab;
             ui.persist.set("browser/tab", TABS[tab].0);
             ui.relayout();
+        }
+    }
+    /// A bin in a window of its own.
+    pub fn bin(&mut self, ui: &mut Ui, s: &mut Session, bin: pn_base::Id) {
+        self.cat.update(s, &ui.waker());
+        let area = ui.screen();
+        ui.draw.rect(area, ui.theme.bg_app);
+        let project = s.f.p.uuid.clone();
+        self.bins.entry(bin).or_insert_with(|| pool::Pool::of(bin, &project)).window(ui, s, &self.cat, area);
+    }
+    /// Those that are no window any more are forgotten; how they are looked at is kept.
+    pub fn bins_of(&mut self, open: &[pn_base::Id]) {
+        if self.bins.len() > open.len() {
+            self.bins.retain(|b, _| open.contains(b))
         }
     }
     /// Objects in the shown bin in their order, for tests.

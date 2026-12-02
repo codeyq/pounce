@@ -137,6 +137,33 @@ pub fn thread_priority() -> i32 {
         i.pth_curpri
     }
 }
+/// The threads of this process, by their names ("" of one that has none).
+pub fn thread_names() -> Vec<String> {
+    let pid = std::process::id() as i32;
+    let mut ids = vec![0u64; 1024];
+    // (by number: PROC_PIDLISTTHREADS, PROC_PIDTHREADINFO)
+    let n = loop {
+        let room = std::mem::size_of_val(&ids[..]) as i32;
+        // SAFETY: the call writes at most `room` bytes into the list.
+        let n = unsafe { libc::proc_pidinfo(pid, 6, 0, ids.as_mut_ptr().cast(), room) }.max(0);
+        if n < room {
+            break n as usize / 8;
+        }
+        ids.resize(ids.len() * 4, 0)
+    };
+    ids[..n].iter()
+        .filter_map(|id| {
+            // SAFETY: plain data that the call fills; a thread that is gone meanwhile fills nothing, which it says.
+            let i = unsafe {
+                let mut i: libc::proc_threadinfo = std::mem::zeroed();
+                let n = std::mem::size_of_val(&i) as i32;
+                (libc::proc_pidinfo(pid, 5, *id, (&raw mut i).cast(), n) == n).then_some(i)
+            }?;
+            let name: Vec<u8> = i.pth_name.iter().map(|c| *c as u8).take_while(|c| *c != 0).collect();
+            Some(String::from_utf8_lossy(&name).into_owned())
+        })
+        .collect()
+}
 fn class(q: Qos) -> u32 {
     match q {
         Qos::UserInteractive => 0x21,
@@ -1168,4 +1195,81 @@ mod copies {
         pretend_volume(Path::new("/no/such"), Some("x"));
         assert_eq!((volume(Path::new("/no/such/file")), volume(Path::new("/no/suchlike"))), (Some("x".into()), a));
     }
+}
+#[cfg(test)]
+mod threads {
+    use super::*;
+    /// More of them than the first list has room for, each by its name, and none that is gone.
+    #[test]
+    fn every_thread_is_named_while_it_is_there() {
+        let gate = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let all: Vec<_> = (0..1100)
+            .map(|_| {
+                let g = gate.clone();
+                spawn("counted", Qos::Utility, move || drop(g.1.wait_while(g.0.lock().unwrap(), |open| !*open).unwrap()))
+            })
+            .collect();
+        let n = || thread_names().iter().filter(|n| *n == "counted").count();
+        // (one takes its name when it begins to run, and is taken off the list of the system a moment after it was joined)
+        let until = |want: usize| {
+            let t0 = std::time::Instant::now();
+            while n() != want && t0.elapsed().as_secs() < 60 {
+                std::thread::sleep(std::time::Duration::from_millis(5))
+            }
+            assert_eq!(n(), want);
+        };
+        until(1100);
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        all.into_iter().for_each(|t| t.join().unwrap());
+        until(0);
+    }
+}
+
+/// Those of these files that another program of this user has open and may write into. One look at every open file of every process, however many are asked for.
+pub fn written_by_others(files: &[std::path::PathBuf]) -> std::collections::HashSet<std::path::PathBuf> {
+    use std::collections::{HashMap, HashSet};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn proc_listallpids(out: *mut libc::c_void, room: libc::c_int) -> libc::c_int;
+        fn proc_pidfdinfo(pid: libc::c_int, fd: libc::c_int, flavor: libc::c_int, out: *mut libc::c_void, room: libc::c_int) -> libc::c_int;
+    }
+    // libproc.h and sys/proc_info.h: descriptors of a process, 8 bytes each (number, kind: 1 is a file); what a descriptor is, with its path
+    // (24 bytes of the descriptor, the first four of which say how it was opened; 152 of the file; 1,024 of the path)
+    const LIST_FDS: i32 = 1;
+    const FD_VNODE: u32 = 1;
+    const VNODE_PATH: i32 = 2;
+    const PATH_AT: usize = 24 + 152;
+    const INFO: usize = PATH_AT + 1024;
+    let want: HashMap<Vec<u8>, &std::path::PathBuf> = files.iter().filter_map(|p| Some((p.canonicalize().ok()?.as_os_str().as_bytes().to_vec(), p))).collect();
+    let mut found = HashSet::new();
+    if want.is_empty() {
+        return found;
+    }
+    let mut pids = vec![0i32; 16384];
+    let room = std::mem::size_of_val(&pids[..]) as i32;
+    // SAFETY: the buffer has `room` bytes.
+    let n = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), room) };
+    pids.truncate((n.max(0) as usize).min(pids.len()));
+    let me = std::process::id() as i32;
+    let mut fds = vec![[0u32; 2]; 16384];
+    for pid in pids.into_iter().filter(|x| *x > 0 && *x != me) {
+        let room = std::mem::size_of_val(&fds[..]) as i32;
+        // SAFETY: the buffer has `room` bytes. (A process of another user gives none.)
+        let n = unsafe { libc::proc_pidinfo(pid, LIST_FDS, 0, fds.as_mut_ptr().cast(), room) };
+        for f in fds.iter().take((n.max(0) as usize / 8).min(fds.len())).filter(|f| f[1] == FD_VNODE) {
+            let mut b = [0u8; INFO];
+            // SAFETY: the buffer has INFO bytes.
+            let n = unsafe { proc_pidfdinfo(pid, f[0] as i32, VNODE_PATH, b.as_mut_ptr().cast(), INFO as i32) };
+            // FWRITE (sys/fcntl.h)
+            if n != INFO as i32 || u32::from_ne_bytes([b[0], b[1], b[2], b[3]]) & 2 == 0 {
+                continue;
+            }
+            let path = b[PATH_AT..].split(|x| *x == 0).next().unwrap_or(&[]);
+            if let Some(p) = want.get(path) {
+                found.insert((*p).clone());
+            }
+        }
+    }
+    found
 }

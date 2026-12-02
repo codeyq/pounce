@@ -106,11 +106,35 @@ fn first_frame() {
     if let Some(t) = START.get() {
         pn_base::logi!("start", "first frame after {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     }
+    prepare();
+}
+/// What the first clicks need, made beside them.
+pub fn prepare() {
+    pn_base::sys::spawn("pounce.shapes", pn_base::sys::Qos::UserInitiated, shapes);
     pn_render::warm();
     pn_media::warm_up();
 }
+/// The shaders of it, on this thread (tests).
+#[doc(hidden)]
+pub fn prepare_here() {
+    shapes();
+    pn_render::warm_here();
+}
+/// What the interface itself draws with, for both formats of windows.
+fn shapes() {
+    for f in [pn_gpu::fmt::BGR10A2, pn_gpu::fmt::RGBA16F] {
+        if let Err(e) = crate::timeline::warm(f).and_then(|()| pn_ui::widgets::warm(f)) {
+            pn_base::loge!("ui", "shaders of panels ahead: {e:#}")
+        }
+    }
+}
 /// The interface of a new session: what a crash left is back, else the start panel (or what is already open) is shown.
 pub fn launch(app: Arc<pn_commands::App>) -> Shell {
+    // (the first frame has a timeline, and the thread that draws it has other things to do until then)
+    pn_base::sys::spawn("pounce.timeline", pn_base::sys::Qos::UserInteractive, || {
+        drop(crate::timeline::warm(pn_gpu::fmt::BGR10A2));
+        pn_render::warm_shown()
+    });
     let orderly = files::ended_well();
     let restored = files::crashed().and_then(|c| match files::recover(&app, &c) {
         Ok(at) => Some(at),

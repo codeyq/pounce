@@ -1,5 +1,6 @@
 //! What lies in a range of a timeline, as it goes to the clipboard.
-use super::clipboard::{Payload, copy_clips};
+use super::clipboard::{Payload, copied};
+use super::locked::open_places;
 use super::transaction::{Tr, tx};
 use crate::model::*;
 use pn_base::*;
@@ -10,6 +11,8 @@ use serde_json::Value;
 /// but empty time.
 pub fn copy_range(p: &Project, seq: Id, a: Time, b: Time, tracks: &[Id]) -> Result<Option<Value>> {
     let mut part = p.clone();
+    // (what is copied stays where it is)
+    open_places(&mut part, seq);
     let mut inside = vec![];
     let (a, b) = tx(&mut part, seq, |e| {
         let (a, b) = (e.snap(a), e.snap(b));
@@ -29,7 +32,7 @@ pub fn copy_range(p: &Project, seq: Id, a: Time, b: Time, tracks: &[Id]) -> Resu
         return Ok(None);
     }
     let first = part.seq(seq).and_then(|s| inside.iter().filter_map(|c| s.clip(*c)).map(|c| c.start).min()).unwrap_or(a);
-    let mut load = Payload::parse(&copy_clips(&part, seq, &inside)?)?;
+    let mut load = Payload::parse(&copied(&part, seq, &inside, true)?)?;
     (load.lead, load.span) = (first - a, b - a);
     Ok(Some(serde_json::to_value(load)?))
 }

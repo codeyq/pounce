@@ -273,7 +273,7 @@ impl<'a> RangeStrip<'a> {
                 c.num = id;
             }
             let prefix = if cols[i].w >= wide { name } else { "" };
-            let cfg = NumCfg { def: d.def[i], font: N10, prefix, ..NumCfg::of(&nd, v) };
+            let cfg = NumCfg { def: d.def[i], font: N10, prefix, names: !v.addr.is_empty(), ..NumCfg::of(&nd, v) };
             let n: NumOut = ui.number(id, cols[i], v.v[i], &NumCfg { key: KeyState::None, ..cfg });
             c.take_number(ui, &n.resp, id);
             if prefix.is_empty() {

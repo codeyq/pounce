@@ -1,7 +1,7 @@
 //! `fx` op=measure: what is bright in a clip where a glow, a halation or light rays stand, stored with the effect. Their threshold comes from it when nobody
 //! set it, and an edit that lets the clip show something else there (a grade, another recording, a trim) measures it again, in its own step. With the number
 //! stands what it was measured of: one that is of something else (from an older version, a merge, or a measurement that took longer than a person waits)
-//! says so, and the next edit or fx(op=measure) measures it.
+//! says so until it is measured: behind a person's edit that did not wait for it, into that edit's own step; by the next edit; by fx(op=measure).
 use super::*;
 use pn_engine::Engine;
 use pn_model::found_light::{FoundLight, MEASURED};
@@ -101,8 +101,9 @@ fn stale(p: &Project, seq: &Sequence) -> Vec<(Id, Id)> {
     seq.video.iter().flat_map(|t| &t.clips).filter(|c| c.fx.iter().any(|e| e.light.is_some())).flat_map(of).collect()
 }
 /// Some clip of the timeline that is open has light that was measured.
-pub(crate) fn stored(doc: &Document) -> bool {
-    doc.snapshot().active().is_some_and(|s| s.video.iter().flat_map(|t| &t.clips).any(|c| c.fx.iter().any(|e| e.light.is_some())))
+pub(crate) fn stored(app: &App) -> bool {
+    let p = app.engine.doc.snapshot();
+    p.active().is_some_and(|s| app.lit.lock().of(&s.video, |t| t.clips.iter().any(|c| c.fx.iter().any(|e| e.light.is_some()))).contains(&true))
 }
 /// The light of what is stale in a project: nothing of it when nobody waits any longer.
 fn measure(e: &Engine, p: &ProjectRef, until: Option<Instant>) -> Option<(Id, Vec<(Id, Id, FoundLight)>)> {
@@ -171,8 +172,10 @@ fn follow(app: &App, base: ProjectRef, draft: Project) {
     let (e, until, done) = (app.engine.clone(), f.until, f.done.clone());
     *app.following.lock() = Some(f);
     sys::spawn("pounce.light", sys::Qos::UserInitiated, move || {
+        let mine = || e.doc.gesture_base().is_some_and(|b| Arc::ptr_eq(&b, &base));
+        let mut there = false;
         if let Some((sid, found)) = measure(&e, &Arc::new(draft.clone()), Some(until))
-            && e.doc.gesture_base().is_some_and(|b| Arc::ptr_eq(&b, &base))
+            && mine()
         {
             // into this gesture and no other one: another begins from another state, and the closure refuses it
             let r = pn_model::acting_as("person", || {
@@ -182,12 +185,38 @@ fn follow(app: &App, base: ProjectRef, draft: Project) {
                     put(x, sid, &found)
                 })
             });
-            if let Err(e) = r {
-                logd!("light", "left: {e:#}")
+            match r {
+                Ok(()) => there = true,
+                Err(e) => logd!("light", "left: {e:#}"),
             }
         }
         done.store(true, Ordering::Release);
+        if !there {
+            // (the gesture ends with the next pass of the window, or with whatever comes first)
+            let t = Instant::now();
+            while mine() && t.elapsed() < std::time::Duration::from_secs(5) {
+                std::thread::sleep(std::time::Duration::from_millis(5))
+            }
+            late(&e)
+        }
     });
+}
+/// Nobody waited for the number of the last step: it is measured all the same, and goes into that step while it is the last thing that happened. Nothing is
+/// written into anything else: an undo, another edit (which has its own number) or an open drag, and what it was measured of is what is shown.
+fn late(e: &Engine) {
+    // (a number that came too late because of something that came and went, a drag that was let go where it began, is tried again)
+    for _ in 0..4 {
+        let (p, rev) = e.doc.now();
+        if e.doc.can_redo() {
+            return;
+        }
+        let Some((sid, found)) = measure(e, &p, None) else { return };
+        match pn_model::acting_as("person", || e.doc.amend(rev, |x| put(x, sid, &found))) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(e) => return logd!("light", "left: {e:#}"),
+        }
+    }
 }
 impl App {
     /// Ends the gesture of an edit whose light was measured, or that nobody waits for any longer (`now`: that nobody waits for). For the thread that drags, once
@@ -210,7 +239,7 @@ impl App {
     /// The drag that ends now changed what some effect sees: it stays open until its number is in it (`light_followed` ends it). For the thread that drags.
     pub fn light_follows_drag(&self) -> bool {
         let doc = &self.engine.doc;
-        let Some(base) = doc.gesture_base().filter(|_| stored(doc)) else { return false };
+        let Some(base) = doc.gesture_base().filter(|_| stored(self)) else { return false };
         let now = doc.snapshot();
         if !changed(&now) {
             return false;

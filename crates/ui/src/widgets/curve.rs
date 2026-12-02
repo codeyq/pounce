@@ -4,7 +4,7 @@ use super::*;
 use crate::color::Color;
 use crate::core::value::quantize;
 use crate::core::{CmdPhase, EditPhase, ItemEvent, Items, ItemsMove, ItemsOpts, Key, Mods, MouseButton, NavOpts, PopupOpts, Selection, Side, View, grammar};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::render::Align;
 use crate::theme::*;
 use pn_base::{Rect, Vec2, rect, vec2};
@@ -532,7 +532,7 @@ impl<'a> CurveEditor<'a> {
         let name = self.lines.get(line).map_or("", |l| l.name);
         let n_pts = pts.len();
         ui.node(id, self.key, area, Role::Curve, name, |n| {
-            n.value(format!("{n_pts} points"));
+            n.value(trf("ui.n_points", &[("n", &n_pts.to_string())]));
             n.addr = subj.into();
             n.reset = true;
         });

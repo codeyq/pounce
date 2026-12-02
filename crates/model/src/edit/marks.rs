@@ -1,6 +1,6 @@
 //! Markers of timelines and of clips. A clip's marker stays on its content: its time counts as keyframes of the clip do (`Clip::key_origin`). Here and
 //! for whoever calls, times are always those of the timeline.
-use super::transaction::{Ed, MAX_TIMELINE, Tr, tx};
+use super::transaction::{Ed, MAX_TIMELINE, Tr, in_place};
 use crate::model::*;
 use pn_base::*;
 
@@ -64,7 +64,7 @@ fn identify(e: &mut Ed, m: &mut Marker) -> Result<Id> {
 }
 /// Returns the marker's id (a new one unless given).
 pub fn add_marker(p: &mut Project, seq: Id, m: Marker) -> Result<Id> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let mut m = on_grid(e, m)?;
         let id = identify(e, &mut m)?;
         e.s.markers.push(m);
@@ -73,7 +73,7 @@ pub fn add_marker(p: &mut Project, seq: Id, m: Marker) -> Result<Id> {
 }
 /// A marker on a clip; `m.t` is a time of the timeline inside of it.
 pub fn add_clip_marker(p: &mut Project, seq: Id, clip: Id, m: Marker) -> Result<Id> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let (tr, i) = e.target(clip)?;
         let mut m = inside(e, tr, i, on_grid(e, m)?)?;
         let id = identify(e, &mut m)?;
@@ -92,7 +92,7 @@ fn inside(e: &Ed, tr: Tr, i: usize, m: Marker) -> Result<Marker> {
 }
 /// The marker with that id becomes this one; `m.t` is a time of the timeline. One of a clip stays with its clip.
 pub fn update_marker(p: &mut Project, seq: Id, m: Marker) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let m = on_marker(e, m)?;
         match place_of(e, m.id)? {
             None => {
@@ -135,7 +135,7 @@ fn place_of(e: &Ed, id: Id) -> Result<Option<(Tr, usize)>> {
     found.map(Some).with_context(|| format!("no marker with id {id}"))
 }
 pub fn remove_marker(p: &mut Project, seq: Id, marker: Id) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         match place_of(e, marker)? {
             None => e.s.markers.retain(|m| m.id != marker),
             Some((tr, i)) => {

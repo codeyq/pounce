@@ -54,6 +54,11 @@ struct ProjU {
 }
 /// `last`: there is nothing to come behind it.
 pub(crate) fn projective(c: &mut Ctx, t: &Tex, maps: &[Mat3], edge: Edge, last: bool) -> Result<Tex> {
+    let (u, plain) = maps_of(maps);
+    let pass = c.pass(&M, "ds_proj").modes(&[plain as i32, edge as i32]).ins(&[t]).params(&[u]);
+    if last { pass.out(t) } else { pass.within().like(t) }
+}
+fn maps_of(maps: &[Mat3]) -> (ProjU, bool) {
     let mut u: ProjU = bytemuck::Zeroable::zeroed();
     let n = maps.len().clamp(1, 9);
     for (o, m) in u.m.iter_mut().zip(maps) {
@@ -62,8 +67,17 @@ pub(crate) fn projective(c: &mut Ctx, t: &Tex, maps: &[Mat3], edge: Edge, last: 
     u.a[0] = n as f32;
     // (a little under what `fetch` takes for a reduction: the lengths are its own only up to their last bits)
     let plain = |m: &Mat3| m.0[6] == 0.0 && m.0[7] == 0.0 && m.0[8] == 1.0 && m.0[0].hypot(m.0[3]).max(m.0[1].hypot(m.0[4])) < 1.34;
-    let pass = c.pass(&M, "ds_proj").modes(&[maps.iter().all(plain) as i32, edge as i32]).ins(&[t]).params(&[u]);
-    if last { pass.out(t) } else { pass.within().like(t) }
+    (u, maps.iter().all(plain))
+}
+/// A long way of the shutter: `fine` is a part of it, and what that has smeared is smeared over the parts of `coarse`. The picture between them is light.
+pub(crate) fn projective_twice(c: &mut Ctx, t: &Tex, fine: &[Mat3], coarse: &[Mat3], edge: Edge) -> Result<Tex> {
+    let ((f, plain), (g, as_well)) = (maps_of(fine), maps_of(coarse));
+    if !(plain && as_well) || fine.len() < 2 {
+        let near = projective(c, t, fine, edge, false)?;
+        return projective(c, &near, coarse, edge, true);
+    }
+    let near = c.pass(&M, "ds_proj").modes(&[2, edge as i32]).ins(&[t]).params(&[f]).at(t.width(), t.height(), fmt::RGBA16F)?;
+    c.pass(&M, "ds_proj").modes(&[3, edge as i32]).ins(&[&near]).params(&[g]).out(t)
 }
 /// Maps the unit square to a quad (top left, top right, bottom left, bottom right). None: degenerate.
 pub(crate) fn square_to_quad(q: [[f64; 2]; 4]) -> Option<Mat3> {
@@ -160,11 +174,13 @@ pub(crate) fn warp(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let (kind, a, turn) = (p.i("type"), p.rad("angle"), p.f("speed") * c.secs() * std::f32::consts::TAU);
     // ripples and waves travel, the other shapes breathe
     let (amount, phase) = match kind {
+        // (its angle is the side that it is pressed from)
+        5 => (p.pct("amount") * turn.cos(), 0.0),
         0 => (p.pct("amount"), turn + a),
         1 => (p.pct("amount"), turn),
         _ => (p.pct("amount") * turn.cos(), a),
     };
-    if amount == 0.0 && !(kind == 3 && phase != 0.0) {
+    if amount == 0.0 && !(matches!(kind, 3 | 6) && phase != 0.0) {
         return Ok(t.clone());
     }
     let (q, h) = (center_px(p, t), t.height() as f32);
@@ -179,4 +195,72 @@ pub(crate) fn kaleidoscope(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let q = center_px(p, t);
     let u = [[q[0], q[1], p.i("segments").max(2) as f32, p.rad("angle")], [p.rad("spin"), 1.0 / p.f("zoom").max(0.01), 0.0, 0.0]];
     c.pass(&M, "ds_kaleido").modes(&[0, Edge::Mirror as i32]).ins(&[t]).u(&u).out(t)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    const W: usize = 480;
+    const H: usize = 270;
+    /// A picture with edges, gradients, fine noise and points of light, drawn by `f`, as it comes out.
+    fn drawn(f: impl FnOnce(&mut Ctx, &Tex) -> Result<Tex>) -> Vec<f32> {
+        let q = &gpu().main;
+        let mut p = Project::default();
+        let s = p.add_sequence(Sequence { width: W as u32, height: H as u32, ..Default::default() });
+        let p = Arc::new(p);
+        let plan = Plan::build(&p, p.seq(s).unwrap(), Time::ZERO, &RenderOpts::new(W as u32, H as u32));
+        let none = |_: &Need| None;
+        let env = Env { plan: &plan, frames: &none, q, below: None };
+        let mut x = 7u32;
+        let mut noise = || {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            (x >> 20) as f32 / 4096.0
+        };
+        let px: Vec<half::f16> = (0..W * H)
+            .flat_map(|i| {
+                let (u, v) = ((i % W) as f32 / W as f32, (i / W) as f32 / H as f32);
+                let edge = if (u * 6.0).fract() < 0.5 { 0.75 } else { 0.12 };
+                let c = match (v * 4.0) as u32 {
+                    0 => [edge, edge * 0.8, 0.3],
+                    1 => [u, 1.0 - u, v],
+                    2 => [0.2 + 0.5 * noise(), 0.4, 0.2 + 0.3 * noise()],
+                    _ if i % 611 == 0 => [1.0, 1.0, 0.9],
+                    _ => [0.05, 0.06, 0.08],
+                };
+                [c[0], c[1], c[2], 1.0].map(half::f16::from_f32)
+            })
+            .collect();
+        let t = q.texture_from(W as u32, H as u32, fmt::RGBA16F, bytemuck::cast_slice(&px));
+        let mut cmd = q.cmd("shutter");
+        let out = f(&mut Ctx::new(&mut cmd, &env, Time::ZERO, space("rec709")), &t).unwrap();
+        let b = q.buffer(W * H * 8);
+        cmd.copy_to_buffer(&out, &b);
+        cmd.commit().wait().unwrap();
+        b.read::<half::f16>(0, W * H * 4).into_iter().map(|v| v.to_f32()).collect()
+    }
+    /// The second way of a long shutter adds up light that was sampled plainly, at a fifth of the work: a picture that is smeared already is the same on the
+    /// whole as by the curves of the first way. (The most that differs are lamps of one pixel, whose streaks are a little wider.)
+    #[test]
+    fn a_long_shutter_in_light() {
+        let turn = |dx: f64, dy: f64, a: f64| {
+            let (s, c) = a.sin_cos();
+            let (x, y) = (W as f64 / 2.0, H as f64 / 2.0);
+            Mat3([c, -s, x - c * (x + dx) + s * (y + dy), s, c, y - s * (x + dx) - c * (y + dy), 0.0, 0.0, 1.0])
+        };
+        let mut worst = (0.0f32, 0.0f32);
+        for (dx, dy, a) in [(24.0, 6.0, 0.02), (-9.0, 21.0, -0.03), (60.0, -3.0, 0.0)] {
+            let parts = |n: usize, k: f64| -> Vec<Mat3> { (0..n).map(|i| ((i as f64 + 0.5) / n as f64 - 0.5) * k).map(|x| turn(dx * x, dy * x, a * x)).collect() };
+            let (fine, coarse) = (parts(9, 1.0 / 9.0), parts(9, 1.0));
+            let was = drawn(|c, t| {
+                let near = projective(c, t, &fine, Edge::Mirror, false)?;
+                projective(c, &near, &coarse, Edge::Mirror, true)
+            });
+            let is = drawn(|c, t| projective_twice(c, t, &fine, &coarse, Edge::Mirror));
+            let d: Vec<f32> = was.iter().zip(&is).map(|(a, b)| (a - b).abs()).collect();
+            let (mean, most) = (d.iter().sum::<f32>() / d.len() as f32, d.iter().copied().fold(0.0, f32::max));
+            println!("{dx} {dy}: mean {mean:.5}, most {most:.5}");
+            worst = (worst.0.max(mean), worst.1.max(most));
+        }
+        assert!(worst.0 < 0.002 && worst.1 < 0.2, "{worst:?}");
+    }
 }

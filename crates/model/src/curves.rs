@@ -110,6 +110,12 @@ pub(crate) fn eased(e: [f32; 4], x: f64) -> f64 {
     let (y1, y2) = (e[1] as f64, e[3] as f64);
     ((1.0 - 3.0 * y2 + 3.0 * y1) * s + (3.0 * y2 - 6.0 * y1)) * s * s + 3.0 * y1 * s
 }
+/// The steepest place of y(x) of such a cubic that rises all the way.
+pub fn steepest(e: [f32; 4]) -> f64 {
+    let e = e.map(f64::from);
+    let d = |a: f64, b: f64, u: f64| 3.0 * (a * (1.0 - u) * (1.0 - u) + 2.0 * (b - a) * u * (1.0 - u) + (1.0 - b) * u * u);
+    (0..=64).map(|i| i as f64 / 64.0).map(|u| d(e[1], e[3], u) / d(e[0], e[2], u).max(1e-4)).fold(1.0, f64::max)
+}
 /// y(x) of a course that has no handles: 0 at 0, 1 at 1.
 pub(crate) fn course(i: Interp, side: CourseSide, x: f64) -> f64 {
     use std::f64::consts::PI;
@@ -302,23 +308,36 @@ pub fn smooth(keys: &mut [Keyframe], which: impl Fn(usize) -> bool, path: bool) 
 pub const EASE_LINEAR: [f32; 4] = [1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
 /// The direction of motion of a position at `t` (first two components); where it stands still, the one it came with or will leave with.
 pub fn direction(keys: &[Keyframe], around: Around, t: Time) -> Option<[f32; 2]> {
-    let on: Vec<&Keyframe> = keys.iter().filter(|k| !k.off).collect();
-    let (first, last) = (on.first()?, on.last()?);
-    if first.t == last.t {
+    let on: Vec<Time> = keys.iter().filter(|k| !k.off).map(|k| k.t).collect();
+    way(&on, &|t| eval_around(keys, around, t, false), t)
+}
+/// The direction of motion of a parameter that is a place, whether its axes have keyframes of their own or not.
+pub fn direction_of(p: &ParamSet, id: &str, t: Time) -> Option<[f32; 2]> {
+    let v = p.find(id)?;
+    let Some(axes) = &v.axes else { return direction(v.keys.as_ref()?, v.around, t) };
+    let mut on: Vec<Time> = axes.iter().take(2).flatten().filter(|k| !k.off).map(|k| k.t).collect();
+    on.sort_unstable();
+    on.dedup();
+    way(&on, &|t| v.at(t, false), t)
+}
+/// The direction in which `at` goes, which moves between these times.
+fn way(on: &[Time], at: &dyn Fn(Time) -> [f32; 4], t: Time) -> Option<[f32; 2]> {
+    let (first, last) = (*on.first()?, *on.last()?);
+    if first == last {
         return None;
     }
     let step = |t: Time| -> Option<[f32; 2]> {
-        let d = Time((last.t - first.t).0 / 4000 + 1).max(Time(FLICKS / 2000));
-        let (a, b) = (eval_around(keys, around, t - d, false), eval_around(keys, around, t + d, false));
+        let d = Time((last - first).0 / 4000 + 1).max(Time(FLICKS / 2000));
+        let (a, b) = (at(t - d), at(t + d));
         let v = [b[0] - a[0], b[1] - a[1]];
         let l = v[0].hypot(v[1]);
         (l > 1e-7).then(|| [v[0] / l, v[1] / l])
     };
     step(t).or_else(|| {
         // inside of the nearest earlier segment that moves, else the nearest later one
-        let inner = |w: &[&Keyframe]| step(w[0].t + Time((w[1].t - w[0].t).0 * 999 / 1000));
-        let outer = |w: &[&Keyframe]| step(w[0].t + Time((w[1].t - w[0].t).0 / 1000));
-        on.windows(2).rev().filter(|w| w[1].t <= t).find_map(inner).or_else(|| on.windows(2).filter(|w| w[1].t > t).find_map(outer))
+        let inner = |w: &[Time]| step(w[0] + Time((w[1] - w[0]).0 * 999 / 1000));
+        let outer = |w: &[Time]| step(w[0] + Time((w[1] - w[0]).0 / 1000));
+        on.windows(2).rev().filter(|w| w[1] <= t).find_map(inner).or_else(|| on.windows(2).filter(|w| w[1] > t).find_map(outer))
     })
 }
 /// How far a picture is turned along the path of its position, in degrees clockwise: nothing where it does not move.
@@ -327,8 +346,7 @@ pub fn turn_along(p: &ParamSet, t: Time) -> f32 {
     if !p.b(s, crate::schemas::cv::ORIENT, t) || p.is_off("position") {
         return 0.0;
     }
-    let way = p.keys("position").and_then(|k| direction(k, p.around("position"), t));
-    way.map_or(0.0, |d| d[1].atan2(d[0]).to_degrees())
+    direction_of(p, "position", t).map_or(0.0, |d| d[1].atan2(d[0]).to_degrees())
 }
 
 #[cfg(test)]

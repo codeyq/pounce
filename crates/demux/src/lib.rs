@@ -218,10 +218,16 @@ mod mpa;
 mod mpegts;
 mod mxf;
 mod order;
+pub use codec::dv_header;
+/// How large a JPEG picture says it is.
+pub fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
+    codec::jpeg_header(d).map(|x| (x.2, x.3))
+}
 pub use order::rare_fields;
 mod poly;
 mod probe;
 pub mod refs;
+pub mod whole;
 mod vendor;
 pub mod spans;
 pub mod texts;

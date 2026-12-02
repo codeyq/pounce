@@ -16,6 +16,8 @@ pub const STRINGS: &[Entry] = &[
     ("mcs.locked", "One", "固定"),
     ("mcs.follow", "Follow", "跟随"),
     ("mcs.mix", "Mix", "混合"),
+    ("mcs.tracks", "Every track", "每条音轨"),
+    ("mcs.adaptive", "All channels", "全部声道"),
     ("mcs.heard", "Heard", "监听机位"),
     ("mcs.grade", "Grade", "调色"),
     ("mcs.per_angle", "Angle", "机位"),
@@ -102,7 +104,7 @@ fn angles(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &ClipRef, q: &SequenceR
             continue;
         }
         let id = ui.make_id(("mc.angle", i));
-        let o = ui.interact(r, id, Sense::CLICK);
+        let o = ui.press_row("mc.angles", r, id);
         let on = c.angle as usize == i && c.kind == ClipKind::Multicam;
         let off = q.video.get(i).or(q.audio.get(i)).is_some_and(|k| k.muted);
         if on {
@@ -142,12 +144,13 @@ fn angles(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &ClipRef, q: &SequenceR
     // what is heard
     let r = ui.alloc_fill(28.0);
     let r = labelled(ui, r, tr("mcs.sound").text);
-    let items = [Choice::new("locked", tr("mcs.locked").text), Choice::new("follow", tr("mcs.follow").text), Choice::new("mix", tr("mcs.mix").text)];
+    const MODES: [&str; 5] = ["locked", "follow", "mix", "tracks", "adaptive"];
+    let items = MODES.map(|m| Choice::new(m, tr(match m { "locked" => "mcs.locked", "follow" => "mcs.follow", "mix" => "mcs.mix", "tracks" => "mcs.tracks", _ => "mcs.adaptive" }).text));
     let mut i = q.angle_sound as usize;
-    if Segmented::new(tr("mcs.sound"), &items).key("mc.sound").at(r.mid_strip(dim::CTL)).show(ui, &mut i).changed {
-        verb::sound(s, ui, c, ["locked", "follow", "mix"][i.min(2)], None);
+    if Dropdown::new(Caption::keyed("mc.sound", tr("mcs.sound").text), &items).at(r.mid_strip(dim::CTL)).show(ui, &mut i).changed {
+        verb::sound(s, ui, c, MODES[i.min(4)], None);
     }
-    if q.angle_sound == AngleSound::Locked {
+    if matches!(q.angle_sound, AngleSound::Locked | AngleSound::Tracks | AngleSound::Adaptive) {
         let r = ui.alloc_fill(28.0);
         let r = labelled(ui, r, tr("mcs.heard").text);
         let names: Vec<String> = (0..q.audio.len()).map(|i| name_of(q, i)).collect();
@@ -155,7 +158,7 @@ fn angles(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &ClipRef, q: &SequenceR
         let items: Vec<Choice> = names.iter().enumerate().map(|(i, n)| Choice::new("", n).reason(empty(i))).collect();
         let mut i = (q.sound_angle as usize).min(items.len().saturating_sub(1));
         if Dropdown::new(Caption::keyed("mc.heard", tr("mcs.heard").text), &items).at(r.mid_strip(dim::CTL)).show(ui, &mut i).changed {
-            verb::sound(s, ui, c, "locked", Some(i));
+            verb::sound(s, ui, c, MODES[(q.angle_sound as usize).min(4)], Some(i));
         }
     }
     if c.kind == ClipKind::Multicam && s.track_of(c.id).is_some_and(|t| t.0.kind == TrackKind::Video) {
@@ -266,7 +269,7 @@ fn voice(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &ClipRef, q: &SequenceRe
             continue;
         }
         let id = ui.make_id(("mc.cut", k));
-        let o = ui.interact(r, id, Sense::CLICK);
+        let o = ui.press_row("mc.cuts", r, id);
         if o.hovered {
             ui.draw.rect(r, t.bg_hover);
             if !s.f.playing {
@@ -322,7 +325,7 @@ fn takes(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         let on = k == c.take as usize;
         let name = if on { &c.name } else { &x.name };
         let id = ui.make_id(("take", k));
-        let o = ui.interact(r, id, Sense::CLICK);
+        let o = ui.press_row("takes", r, id);
         if on {
             ui.draw.rect(rect(r.x, r.y, 2.0, r.h), t.accent);
         } else if o.hovered {

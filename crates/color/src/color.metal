@@ -65,11 +65,11 @@ struct DrtU {
     float4 luma;              // luminance weights of the display gamut, lead of green on the way of blues to white
     float4 ts;                // g, t1, s2, m2
     float4 clip;              // shoulder of a camera that clips: display code at `from`, slope per stop, bend, stops
-    float peak; float scale; uint light; /* what `drt_convert` is given: LIGHT_… */ uint mode; /* 0 none, 1 rendering, 2 one that keeps the hue */ float hlgInvGamma; float shoulder; float from; /* light where the shoulder of a camera begins, 0: none */ float clipped; /* light at which it clips */ TF outTf;
-    float4 power;             // x: power of the light before the curve (1: none), what it is about is in ts.z
-    float3x3 hueOf, shown;    // mode 2: linear node RGB and linear display RGB -> cones of OKLab
+    float peak; float scale; uint light; /* what `drt_convert` is given: LIGHT_… */ uint mode; /* 0 none, 1 rendering, 2 one that keeps the hue, 3 ACES 2.0 (`toDisplay` goes to AP1) */ float hlgInvGamma; float shoulder; float from; /* light where the shoulder of a camera begins, 0: none */ float clipped; /* light at which it clips */ TF outTf;
+    float4 power;             // x: power of the light before the curve (1: none), what it is about is in ts.z (mode 3: about 0.18)
+    float3x3 hueOf, shown;    // mode 2: linear node RGB and linear display RGB -> cones of OKLab; mode 3: linear RGB of the output -> of the gamut it is limited to, and back
 };
-enum { LIGHT_CODED = 0 /* whatever the encoding means by 1 */, LIGHT_DISPLAY = 1 /* 1 = 203 nits on the display */, LIGHT_HLG = 2 /* HLG scene light, 1 = its reference white */ };
+enum { LIGHT_CODED = 0 /* whatever the encoding means by 1 */, LIGHT_DISPLAY = 1 /* 1 = 203 nits on the display */, LIGHT_HLG = 2 /* HLG scene light, 1 = its reference white */, LIGHT_EXPANDED = 3 /* SDR, ts: the scales of BT.2446 A, reference white */, LIGHT_TO_SDR = 4 /* HDR for SDR, ts: peak, reference white, HLG */ };
 // scene light -> nits, without the shoulder of a camera
 inline float4 tonescale(constant DrtU& d, float4 x) { x = clamp(x, 0.0f, 1e6f); if (d.power.x != 1.0f) x = pow(x, d.power.x); float4 f = d.ts.w * pow(x / (x + d.ts.z), d.ts.x); f = f * f / (f + d.ts.y); return f * rsqrt(1.0f + d.shoulder * f * f) * 100.0f; }
 // light beyond `from` -> display light 0..1 on the shoulder of a camera
@@ -82,6 +82,11 @@ inline float3 tonescale_inv(constant DrtU& d, float3 nits) {
     return select(x, d.from * exp2(s), up > 0.0f);
 }
 inline float3 rgc_compress(float3 d, float thr, float3 s) { float3 x = max(d - thr, 0.0f) / s; return select(d, thr + s * x / pow(1.0f + pow(x, 1.2f), 1.0f / 1.2f), d > thr); }
+// reference gamut compression of ACES 1.3 (linear AP1)
+inline float3 gamut_compress_13(float3 c) {
+    const float3 thr = float3(0.815f, 0.803f, 0.880f), s = float3(0.327301877f, 0.285938029f, 0.146821458f); float a = max3(c.x, c.y, c.z); if (a == 0.0f) return c;
+    float3 d = (a - c) / abs(a), x = max(d - thr, 0.0f) / s; return a - select(d, thr + s * x / pow(1.0f + pow(x, 1.2f), 1.0f / 1.2f), d >= thr) * abs(a);
+}
 // linear node RGB -> linear display RGB 0..1 (1 = peak); in gamut by construction
 inline float3 drt_render(constant DrtU& u, float3 lin) {
     float3 d = u.toDisplay * lin; float a = max3(d.x, d.y, d.z);
@@ -129,10 +134,33 @@ inline float3 display_decode(constant DrtU& d, float3 v) {
     if (d.outTf.kind != TF_HLG) return tf_decode(d.outTf.kind, d.outTf.k, v);
     float3 e = hlg_inv(v); return e * (pow(max(dot(e, d.luma.xyz), 1e-7f), 1.0f / d.hlgInvGamma - 1.0f) * d.peak / 203.0f);
 }
+// SDR with its highlights stretched to reference white (pn_color::Expansion, on the largest component), and back
+inline float3 expanded(float3 l, float3 k) {
+    float m = max3(l.x, l.y, l.z) / k.z; if (m <= 0.0f || m >= 1.0f) return l;
+    float y = log(1.0f + (k.x - 1.0f) * pow(m, 1.0f / 2.4f)) / log(k.x);
+    float p = y < 1.077f * 0.7399f ? y / 1.077f : y < 0.99545f ? (2.7811f - sqrt(max(2.7811f * 2.7811f - 4.604f * (0.6302f + y), 0.0f))) / 2.302f : 2.0f * y - 1.0f;
+    return l * (pow((exp(log(k.y) * p) - 1.0f) / (k.y - 1.0f), 2.4f) / m);
+}
+inline float3 expanded_inv(float3 l, float3 k) {
+    float m = max3(l.x, l.y, l.z) / k.z; if (m <= 0.0f || m >= 1.0f) return l;
+    float p = log(1.0f + (k.y - 1.0f) * pow(m, 1.0f / 2.4f)) / log(k.y);
+    float y = p < 0.7399f ? 1.077f * p : p < 0.9909f ? (-1.151f * p + 2.7811f) * p - 0.6302f : 0.5f * p + 0.5f;
+    return l * (pow((exp(log(k.x) * y) - 1.0f) / (k.x - 1.0f), 2.4f) / m);
+}
+// light of HDR -> light of SDR (1 = its white): reference white where that of SDR is, what is above it by the EETF of BT.2408
+inline float3 to_sdr(float3 l, constant DrtU& d) { if (d.ts.z > 0.0f) l = hlg_light(l, d.luma.xyz); return eetf(max(l, 0.0f) * d.ts.y, d.ts.x, 100.0f) / 100.0f; }
+inline float3 to_sdr_inv(float3 l, constant DrtU& d) {
+    l *= 100.0f; float m = max3(l.x, l.y, l.z); if (m <= 0.0f) return l;
+    float lo = min(m, d.ts.x), hi = d.ts.x; // (the curve rises; above its end there is nothing)
+    for (int i = 0; i < 24; i++) { float c = 0.5f * (lo + hi); if (eetf(float3(c), d.ts.x, 100.0f).x < m) lo = c; else hi = c; }
+    l *= hi / m / d.ts.y; return d.ts.z > 0.0f ? hlg_light_inv(l, d.luma.xyz) : l;
+}
 // linear node-space RGB that is not rendered -> encoded output RGB
 inline float3 drt_convert(constant DrtU& d, float3 lin) {
     float3 l = d.toDisplay * lin;
     if (d.light == LIGHT_HLG) l = eetf(hlg_light(l, d.luma.xyz) * 203.0f, 1000.0f, d.peak) / 203.0f;
+    if (d.light == LIGHT_EXPANDED) l = expanded(l, d.ts.xyz);
+    if (d.light == LIGHT_TO_SDR) return tf_encode(d.outTf.kind, d.outTf.k, to_sdr(l, d));
     return d.light == LIGHT_CODED ? tf_encode(d.outTf.kind, d.outTf.k, l) : display_code(d, l);
 }
 // linear node-space RGB -> encoded display RGB
@@ -146,6 +174,104 @@ inline float3 drt_apply(constant DrtU& d, float3 lin) {
 // approximate inverse of the rendering for display-referred material entering a scene-referred node: per-channel inverse tonescale
 // (`fromDisplay` = inverse of toDisplay). Exact for neutrals.
 inline float3 drt_inverse(constant DrtU& u, float3x3 fromDisplay, float3 displayLinear01) { return fromDisplay * tonescale_inv(u, saturate(displayLinear01) * u.peak); }
+
+// ----------------------------------------------------------------------- the output transform of ACES 2.0 (pn_color::aces2), T: `Aces2::rows`
+constant uint ACES_HUES = 360, ACES_DEG = 16, ACES_CUSPS = 376;
+inline float4 aces_row(constant float* T, uint i) { return float4(T[4 * i], T[4 * i + 1], T[4 * i + 2], T[4 * i + 3]); }
+inline float3 aces_mul(constant float* T, uint i, float3 v) { return float3(dot(aces_row(T, i).xyz, v), dot(aces_row(T, i + 1).xyz, v), dot(aces_row(T, i + 2).xyz, v)); }
+inline float3 aces_cone(float fl, float3 v) { float3 x = pow(fl * 0.01f * abs(v), 0.42f); return sign(v) * 400.0f * x / (27.13f + x); }
+inline float3 aces_cone_inv(float fl, float3 v) { float3 a = min(abs(v), 399.9f); return sign(v) * (100.0f / fl) * pow(27.13f * a / (400.0f - a), 1.0f / 0.42f); }
+// light -> what a neutral as bright gives the cones, colourfulness, hue (cos, sin, degrees)
+struct AcesSeen { float p, m; float2 dir; float h; };
+inline AcesSeen aces_seen(constant float* T, uint cones, float3 rgb) {
+    float4 k = aces_row(T, 3); float3 c = aces_cone(k.z, aces_mul(T, cones, rgb)); float2 ab = float2(c.x - 12.0f / 11.0f * c.y + c.z / 11.0f, (c.x + c.y - 2.0f * c.z) / 9.0f);
+    float len = length(ab), h = atan2(ab.y, ab.x) * (180.0f / M_PI_F); if (h < 0) h += 360.0f;
+    return {max(2.0f * c.x + c.y + 0.05f * c.z, 0.0f) / 3.05f, 43.0f * 0.9f * len, len > 0 ? ab / len : float2(1, 0), h >= 360.0f ? 0.0f : h};
+}
+inline float3 aces_light(constant float* T, uint back, AcesSeen s) {
+    float2 ab = s.dir * (s.m / (43.0f * 0.9f)); float b = 460.0f * 3.05f * s.p;
+    float3 v = float3(b + 451.0f * ab.x + 288.0f * ab.y, b - 891.0f * ab.x - 261.0f * ab.y, b - 220.0f * ab.x - 6300.0f * ab.y) / 1403.0f;
+    return aces_mul(T, back, aces_cone_inv(aces_row(T, 3).z, v));
+}
+constant float ACES_CZ = 0.59f * 1.92721359549996f;
+inline float aces_meets(float at, float slope, float power, float j, float m, float of) { return of * pow(max(at / of, 0.0f), power) * m / (j - slope * m); }
+inline float aces_toe(float x, float limit, float k1, float k2) {
+    if (x > limit) return x; k2 = max(k2, 0.001f); k1 = sqrt(k1 * k1 + k2 * k2); float k3 = (limit + k1) / (limit + k2), b = k3 * x - k1; return 0.5f * (b + sqrt(b * b + 4.0f * k2 * k3 * x));
+}
+inline float aces_toe_inv(float x, float limit, float k1, float k2) { if (x > limit) return x; k2 = max(k2, 0.001f); k1 = sqrt(k1 * k1 + k2 * k2); return (x * x + k1 * x) / ((limit + k1) / (limit + k2) * (x + k2)); }
+// what is known of a hue: how far AP1 reaches, the cusp (lightness, colourfulness) and the bend above it
+struct AcesHue { float reach, j, m, upper; };
+inline AcesHue aces_hue(constant float* T, float h) {
+    uint d = min(uint(h), ACES_HUES - 1); float4 deg = aces_row(T, ACES_DEG + d); uint i = uint(deg.z);
+    for (int k = 0; k < 4 && i + 1 < ACES_HUES && T[4 * (ACES_CUSPS + i + 1)] <= h; k++) i++;
+    float4 a = aces_row(T, ACES_CUSPS + i), b = aces_row(T, ACES_CUSPS + i + 1); float3 c = mix(a.yzw, b.yzw, saturate((h - a.x) / (b.x - a.x)));
+    return {mix(deg.x, deg.y, h - float(d)), c.x, c.y, c.z};
+}
+inline float aces_axis(float j, float m, float focus, float gain, float jmax) {
+    float a = m / (focus * gain), b = j < focus ? 1.0f - m / gain : -(1.0f + m / gain + jmax * m / (focus * gain)), c = j < focus ? -j : jmax * m / gain + j, root = sqrt(max(b * b - 4.0f * a * c, 0.0f));
+    return 2.0f * c / (j < focus ? -b - root : -b + root);
+}
+inline float aces_gain(constant float* T, float j, float cusp) {
+    float4 q = aces_row(T, 0); float from = mix(cusp, q.x, 0.3f), g = j > from ? log10((q.x - from) / max(q.x - j, 1e-4f)) : 0.0f; return q.w * (1.0f + g * g);
+}
+// along the line through a colour (of `gain`) into the gamut, or back out of it; lightness, colourfulness
+inline float2 aces_moved(constant float* T, float j, float m, AcesHue H, float gain, bool back) {
+    float4 q = aces_row(T, 0); float focus = mix(H.j, q.y, min(1.0f, 1.3f - H.j / q.x));
+    float at = aces_axis(j, m, focus, gain, q.x), slope = (at < focus ? at : q.x - at) * (at - focus) / (focus * gain), of = aces_axis(H.j, H.m, focus, gain, q.x);
+    float lo = aces_meets(at, slope, q.z, H.j, H.m, of), hi = aces_meets(q.x - at, -slope, H.upper, q.x - H.j, H.m, q.x - of), s = 0.12f * H.m, x = max(s - abs(lo - hi), 0.0f) / s;
+    float edge = min(lo, hi) - x * x * x * s / 6.0f; if (edge <= 0.0f) return float2(j, 0);
+    float reach = aces_meets(at, slope, 1.0f / ACES_CZ, q.x, H.reach, q.x), share = max(edge / reach, 0.75f), from = share * edge;
+    if (m > from && share < 1.0f) { float all = reach - from, k = all / (all / (edge - from) - 1.0f), n = (m - from) / k; m = from + k * n / (back ? 1.0f - min(n, 0.999f) : 1.0f + n); }
+    return float2(at + m * slope, m);
+}
+inline float aces_norm(constant float* T, float2 d) {
+    float c = d.x, s = d.y, c2 = 2 * c * c - 1, s2 = 2 * s * c, c3 = c * (4 * c * c - 3), s3 = s * (3 - 4 * s * s);
+    return (11.34072f * c + 16.46899f * c2 + 7.88380f * c3 + 14.66441f * s - 6.37224f * s2 + 9.19364f * s3 + 77.12896f) * T[7];
+}
+// linear node RGB -> linear display RGB 0..1 (1 = peak)
+inline float3 aces2_render(constant DrtU& u, constant float* T, float3 lin) {
+    float4 q = aces_row(T, 0), ch = aces_row(T, 1), ts = aces_row(T, 2), k = aces_row(T, 3);
+    AcesSeen s = aces_seen(T, 4, clamp(u.toDisplay * lin, 0.0f, k.x)); if (s.p <= 0.0f) return float3(0);
+    // the tone scale: what a neutral as bright becomes
+    float y = aces_cone_inv(k.z, float3(s.p)).x * 0.01f; if (u.power.x != 1.0f) y = 0.18f * pow(y / 0.18f, u.power.x);
+    float f = ts.w * pow(y / (y + ts.z), ts.x); f = f * f / (f + ts.y); float p = aces_cone(k.z, float3(f * 100.0f)).x, j = 100.0f * pow(p / k.w, ACES_CZ);
+    AcesHue H = aces_hue(T, s.h);
+    if (s.m > 0.0f && p > 0.0f && j <= q.x) {
+        float norm = aces_norm(T, s.dir), n = j / q.x, rest = max(1.0f - n, 0.0f), top = k.w * pow(q.x * 0.01f, 1.0f / ACES_CZ), limit = p / top * H.reach / norm;
+        float m = s.m * (p / s.p) / norm; m = limit - aces_toe(limit - m, limit - 0.001f, rest * ch.y, sqrt(n * n + ch.z)); m = max(aces_toe(m, limit, n * ch.x, rest) * norm, 0.0f);
+        float2 o = aces_moved(T, j, m, H, aces_gain(T, j, H.j), false); j = o.x; s.m = o.y; p = k.w * pow(max(j, 0.0f) * 0.01f, 1.0f / ACES_CZ);
+    } else s.m = 0;
+    s.p = p; return saturate(u.shown * (clamp(aces_light(T, 7, s), 0.0f, k.y) / k.y));
+}
+// linear display RGB 0..1 -> linear AP1 that is rendered as it
+inline float3 aces2_unrender(constant DrtU& u, constant float* T, float3 shown) {
+    float4 q = aces_row(T, 0), ch = aces_row(T, 1), ts = aces_row(T, 2), k = aces_row(T, 3);
+    AcesSeen s = aces_seen(T, 10, clamp(u.hueOf * shown, 0.0f, 1.0f) * k.y); if (s.p <= 0.0f) return float3(0);
+    float j = 100.0f * pow(s.p / k.w, ACES_CZ); AcesHue H = aces_hue(T, s.h);
+    if (s.m > 0.0f && j <= q.x) {
+        float from = j, bend = mix(H.j, q.x, 0.3f); float2 o = float2(j, s.m);
+        for (int i = 0; i < 16; i++) { o = aces_moved(T, j, s.m, H, aces_gain(T, from, H.j), true); if (abs(o.x - from) < 1e-4f || (from <= bend && o.x <= bend)) break; from = o.x; }
+        j = o.x; s.m = o.y;
+    }
+    float p = k.w * pow(max(j, 0.0f) * 0.01f, 1.0f / ACES_CZ), v = clamp(aces_cone_inv(k.z, float3(p)).x * 0.01f, 0.0f, k.y * 0.99999f), h = 0.5f * (v + sqrt(v * (4.0f * ts.y + v)));
+    float y = h > 0.0f ? ts.z / (pow(ts.w / h, 1.0f / ts.x) - 1.0f) : 0.0f; if (u.power.x != 1.0f) y = 0.18f * pow(y / 0.18f, 1.0f / u.power.x);
+    s.p = aces_cone(k.z, float3(y * 100.0f)).x;
+    if (s.m > 0.0f && p > 0.0f) {
+        float norm = aces_norm(T, s.dir), n = j / q.x, rest = max(1.0f - n, 0.0f), limit = p / (k.w * pow(q.x * 0.01f, 1.0f / ACES_CZ)) * H.reach / norm;
+        float m = aces_toe_inv(s.m / norm, limit, n * ch.x, rest); m = limit - aces_toe_inv(limit - m, limit - 0.001f, rest * ch.y, sqrt(n * n + ch.z)); s.m = max(m * norm * (s.p / p), 0.0f);
+    }
+    return aces_light(T, 13, s);
+}
+// linear node-space RGB -> encoded display RGB
+inline float3 aces2_apply(constant DrtU& d, constant float* T, float3 lin) {
+    if (d.mode != 3) return drt_apply(d, lin);
+    float3 nits = aces2_render(d, T, lin) * d.peak;
+    if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
+    if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); }
+    return tf_encode(d.outTf.kind, d.outTf.k, nits / d.scale);
+}
+// `drt_inverse` of every rendering (`fromDisplay`: AP1 -> where it goes)
+inline float3 aces2_inverse(constant DrtU& u, constant float* T, float3x3 fromDisplay, float3 shown) { return u.mode == 3 ? fromDisplay * aces2_unrender(u, T, saturate(shown)) : drt_inverse(u, fromDisplay, shown); }
 
 // ----------------------------------------------------------------------- LUT sampling
 // `Lut::texels`: a cube over 0..1 (depth = width), or a header, shaper rows and a cube in the slices behind them
@@ -179,17 +305,17 @@ inline float3 lut3(texture3d<float> t, float3 v) { // tetrahedral
 // baked 1D curve, N samples over 0..1, linear outside extrapolation
 constant int CURVE_N = 1024;
 inline float curve1(constant float* c, float x) {
-    float p = x * float(CURVE_N - 1); int i = clamp(int(floor(p)), 0, CURVE_N - 2); return mix(c[i], c[i + 1], p - float(i));
+    float p = x * float(CURVE_N - 1); int i = clamp(int(floor(p)), 0, CURVE_N - 2); float2 v = float2(*reinterpret_cast<constant packed_float2*>(c + i)); return mix(v.x, v.y, p - float(i));
 }
 constant int HCURVE_N = 512;
-inline float curve_wrap(constant float* c, float x) { float p = fract(x) * float(HCURVE_N); int i = int(p); float f = p - float(i); return mix(c[i % HCURVE_N], c[(i + 1) % HCURVE_N], f); }
-inline float curve_clamp(constant float* c, float x) { float p = saturate(x) * float(HCURVE_N - 1); int i = min(int(p), HCURVE_N - 2); return mix(c[i], c[i + 1], p - float(i)); }
+// (after its last value stands the first one again)
+inline float curve_wrap(constant float* c, float x) { float p = fract(x) * float(HCURVE_N); int i = int(p); float2 v = float2(*reinterpret_cast<constant packed_float2*>(c + (i & (HCURVE_N - 1)))); return mix(v.x, v.y, p - float(i)); }
+inline float curve_clamp(constant float* c, float x) { float p = saturate(x) * float(HCURVE_N - 1); int i = min(int(p), HCURVE_N - 2); float2 v = float2(*reinterpret_cast<constant packed_float2*>(c + i)); return mix(v.x, v.y, p - float(i)); }
 
 // ----------------------------------------------------------------------- color models
 inline float3 rgb2hsv(float3 c) {
-    float4 K = float4(0.0f, -1.0f / 3.0f, 2.0f / 3.0f, -1.0f);
-    float4 p = mix(float4(c.bg, K.wz), float4(c.gb, K.xy), step(c.b, c.g));
-    float4 q = mix(float4(p.xyw, c.r), float4(c.r, p.yzx), step(p.x, c.r));
+    float4 p = c.g >= c.b ? float4(c.g, c.b, 0.0f, -1.0f / 3.0f) : float4(c.b, c.g, -1.0f, 2.0f / 3.0f);
+    float4 q = c.r >= p.x ? float4(c.r, p.y, p.z, p.x) : float4(p.x, p.y, p.w, c.r);
     float d = q.x - min(q.w, q.y);
     return float3(abs(q.z + (q.w - q.y) / (6.0f * d + 1e-10f)), d / (q.x + 1e-10f), q.x);
 }

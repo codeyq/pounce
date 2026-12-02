@@ -13,8 +13,6 @@ use pn_model::{NodeType, ParamDef, ParamSchema, ParamType, schemas};
 use pn_ui::i18n::{Entry, pick, trf};
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 mod offer;
@@ -167,10 +165,6 @@ pub struct Palette {
 }
 const ROW: f32 = 32.0;
 const HEAD: f32 = 20.0;
-thread_local! {
-    /// Pinyin and initials of texts that were looked up.
-    static LATIN: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
-}
 /// Characters with two readings in this trade, and one that sounds like the other reading: 曝光 is found by bg and pg.
 const OTHER: [(char, char); 16] = [
     ('曝', '抱'),
@@ -195,19 +189,26 @@ fn latin(s: &str) -> String {
     if s.is_ascii() {
         return String::new();
     }
-    LATIN.with(|c| {
-        let mut c = c.borrow_mut();
-        c.entry(s.to_string())
-            .or_insert_with(|| {
-                let one = |s: &str| {
-                    let l = pn_ui::text::ct::to_latin(s).to_lowercase();
-                    format!("{} {}", l.split_whitespace().collect::<String>(), latin_initials(s))
-                };
-                let (a, b) = (one(s), one(&s.chars().map(|c| OTHER.iter().find(|o| o.0 == c).map_or(c, |o| o.1)).collect::<String>()));
-                if a == b { a } else { format!("{a} {b}") }
-            })
-            .clone()
-    })
+    let one = |s: &str| {
+        let l = pn_ui::text::latin::to_latin(s).to_lowercase();
+        format!("{} {}", l.split_whitespace().collect::<String>(), latin_initials(s))
+    };
+    let other = s.chars().any(|c| OTHER.iter().any(|o| o.0 == c));
+    let (a, b) = (one(s), if other { one(&other_reading(s)) } else { String::new() });
+    if !other || a == b { a } else { format!("{a} {b}") }
+}
+fn other_reading(s: &str) -> String {
+    s.chars().map(|c| OTHER.iter().find(|o| o.0 == c).map_or(c, |o| o.1)).collect()
+}
+/// Names that the palette knows in every project: asked for before somebody opens it.
+pub(crate) fn names_ahead() {
+    let cmds = crate::registry::CMDS.iter().flat_map(|d| [d.zh, d.words]);
+    let schemas = [schemas::node(), schemas::clip_video(), schemas::clip_audio(), schemas::title(), schemas::track_audio()];
+    let kinds = || schemas::VIDEO_FX.iter().chain(schemas::AUDIO_FX).chain(schemas::TRANSITIONS).chain(schemas::GENERATORS);
+    let params = schemas.into_iter().flat_map(|s| s.defs.iter().flat_map(|d| [d.zh, d.group]));
+    let all: Vec<&str> = cmds.chain(params).chain(kinds().map(|x| x.zh)).chain(schemas::TITLE_PRESETS.iter().map(|x| x.zh)).chain(prefs::DEFS.iter().map(|d| d.zh)).collect();
+    let others: Vec<String> = all.iter().filter(|t| t.chars().any(|c| OTHER.iter().any(|o| o.0 == c))).map(|t| other_reading(t)).collect();
+    pn_ui::text::latin::ahead(all.into_iter().chain(others.iter().map(String::as_str)));
 }
 /// Everything something is found by. What is a whole name, or its pinyin, stands on a line of its own.
 fn find_words(names: &[&str]) -> String {
@@ -488,6 +489,12 @@ impl Palette {
             return false;
         }
         self.cache.stamp = stamp;
+        let v = pn_ui::text::latin::together(|| self.made(s, ui, scope));
+        self.cache.items = v;
+        self.cache.latin = false;
+        true
+    }
+    fn made(&self, s: &Session, ui: &Ui, scope: Scope) -> Vec<Item> {
         let mut v: Vec<Item> = vec![];
         let push = |v: &mut Vec<Item>, key: String, text: String, path: String, icon, sec, words: String, what| {
             v.push(Item { key, text, path, icon, sec, words, what })
@@ -611,7 +618,16 @@ impl Palette {
                 What::Fx(x.id),
             );
         }
+        let graphic = |x: &'static pn_model::graphics::Graphic| (pick(x.en, x.zh).to_string(), known_by(&[x.en, x.zh], &[x.id, x.cat]));
+        for x in pn_model::graphics::GRAPHICS.iter().filter(|x| x.id == pn_model::graphics::MAGNIFIER) {
+            let (name, words) = graphic(x);
+            push(&mut v, format!("fx:{}", x.id), name, tr("cat.callout").text.into(), "fx", Sec::Fx, words, What::Fx(x.id));
+        }
         if scope == Scope::All {
+            for x in pn_model::graphics::GRAPHICS.iter().filter(|x| x.id != pn_model::graphics::MAGNIFIER) {
+                let (name, words) = graphic(x);
+                push(&mut v, format!("generator:{}", x.id), name, tr(crate::browser::library::cat_key(x.cat)).text.into(), "generator", Sec::Generators, words, What::Generator(x.id));
+            }
             for x in schemas::TRANSITIONS {
                 push(
                     &mut v,
@@ -664,9 +680,7 @@ impl Palette {
                 );
             }
         }
-        self.cache.items = v;
-        self.cache.latin = false;
-        true
+        v
     }
     /// Parameters of the target: clip, its node, its sound, the track or timeline that is selected.
     fn parameters(&self, s: &Session, v: &mut Vec<Item>) {
@@ -716,15 +730,18 @@ impl Palette {
     fn read_looks(&mut self, s: &Session) {
         let Ok(o) = s.app.call(&pn_commands::Ctx::none(), "lut", json!({"op": "list"})) else { return };
         let t = |x: &Value, k: &str| x[k].as_str().unwrap_or("").to_string();
-        self.looks.clear();
-        for x in o.json["looks"].as_array().into_iter().flatten() {
-            let (en, zh) = (t(x, "name"), t(x, "name_zh"));
-            self.looks.push((t(x, "lut"), pick(&en, &zh).to_string(), find_words(&[&en, &zh, &t(x, "lut")])));
-        }
-        for x in o.json["files"].as_array().into_iter().flatten() {
-            let n = t(x, "name");
-            self.looks.push((t(x, "lut"), n.clone(), find_words(&[&n])));
-        }
+        self.looks = pn_ui::text::latin::together(|| {
+            let mut v = vec![];
+            for x in o.json["looks"].as_array().into_iter().flatten() {
+                let (en, zh) = (t(x, "name"), t(x, "name_zh"));
+                v.push((t(x, "lut"), pick(&en, &zh).to_string(), find_words(&[&en, &zh, &t(x, "lut")])));
+            }
+            for x in o.json["files"].as_array().into_iter().flatten() {
+                let n = t(x, "name");
+                v.push((t(x, "lut"), n.clone(), find_words(&[&n])));
+            }
+            v
+        });
         self.cache.items.clear();
     }
     fn search(&mut self, s: &Session, ui: &Ui, scope: Scope, recent: &[String]) {
@@ -735,7 +752,10 @@ impl Palette {
         let low = q.to_lowercase();
         if !self.cache.latin && low.len() > 1 && low.is_ascii() {
             self.cache.latin = true;
-            for it in self.cache.items.iter_mut().filter(|i| matches!(i.sec, Sec::Clips | Sec::Media) && !i.text.is_ascii()) {
+            let named = |i: &&Item| matches!(i.sec, Sec::Clips | Sec::Media) && !i.text.is_ascii();
+            let others: Vec<String> = self.cache.items.iter().filter(named).map(|i| other_reading(&i.text)).collect();
+            pn_ui::text::latin::ahead(self.cache.items.iter().filter(named).map(|i| i.text.as_str()).chain(others.iter().map(String::as_str)));
+            for it in self.cache.items.iter_mut().filter(|i| named(&&**i)) {
                 spelled(&it.text, &mut it.words);
             }
         }
@@ -1159,7 +1179,7 @@ impl Palette {
                 let about = target.first().map(|c| About::Cut(c.id, crate::objects::Edge::Head));
                 s.hover_choice(ui, &text, &key, "transition", transition(&clips, id), about)
             }
-            What::Fx(id) if schemas::video_fx(id).is_some() => s.hover_preset(ui, None, &Obj::Preset(format!("fx:{id}").into()), By::List),
+            What::Fx(id) if crate::objects::picture_fx(id) => s.hover_preset(ui, None, &Obj::Preset(format!("fx:{id}").into()), By::List),
             What::Look(id) => {
                 let (tool, a) = crate::browser::apply::look(s, &id, &target.iter().map(|c| c.id).collect::<Vec<_>>());
                 s.hover_preview(ui, &text, &key, tool, a)

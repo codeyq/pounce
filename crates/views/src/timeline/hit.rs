@@ -15,10 +15,12 @@ pub struct Quasi {
     pub slide: bool,
     /// A range of time is chosen, whatever is pressed.
     pub range: bool,
+    /// Sound: the upper half of a clip chooses a range, the lower half is the pointer's.
+    pub focus: bool,
 }
 impl Quasi {
     pub fn now(ui: &Ui) -> Quasi {
-        Quasi { blade: ui.quasimode("cut.split"), ripple: ui.quasimode("trim.ripple"), slip: ui.quasimode("trim.slip"), slide: ui.quasimode("trim.slide"), range: ui.quasimode("range.pick") }
+        Quasi { blade: ui.quasimode("cut.split"), ripple: ui.quasimode("trim.ripple"), slip: ui.quasimode("trim.slip"), slide: ui.quasimode("trim.slide"), range: ui.quasimode("range.pick"), focus: ui.quasimode("range.focus") }
     }
 }
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -52,6 +54,8 @@ pub enum Part {
     TransFrom,
     TransTo,
     Marker(Id),
+    /// A warp marker of a clip of sound, where it stands on the timeline.
+    Warp(Time),
 }
 #[derive(Clone, Debug)]
 pub struct Hit {
@@ -119,23 +123,19 @@ pub const GRIP_MIN: f32 = 72.0;
 pub fn grips(cx: &Cx, l: &Lane, c: &Clip, r: Rect, body: Rect) -> [Option<Rect>; 2] {
     near::grips(cx, l, c, r, body, !c.has_source() || pn_model::edit::handle_tail(cx.p, c) == Time::MAX)
 }
-/// Boundaries of the speed lane: (x, percent of the stretch before it). The last one is the end of the clip.
-pub fn speed_marks(cx: &Cx, c: &Clip) -> Vec<(f32, f64)> {
+/// Boundaries of the speed lane: (which, x, percent of the stretch before it). The last one is the end of the clip; those of stretches that were trimmed away
+/// are none.
+pub fn speed_marks(cx: &Cx, c: &Clip) -> Vec<(usize, f32, f64)> {
     let ax = &cx.g.ax;
     if c.remap.len() < 2 {
-        return vec![(ax.x(c.end()), if c.reverse { -c.speed } else { c.speed })];
+        return vec![(0, ax.x(c.end()), if c.reverse { -c.speed } else { c.speed })];
     }
-    c.remap
-        .windows(2)
-        .map(|w| {
-            let t = c.start + (w[1].t - c.key_origin);
-            (ax.x(t.clamp(c.start, c.end())), (w[1].src - w[0].src).0 as f64 / (w[1].t - w[0].t).0.max(1) as f64)
-        })
-        .collect()
+    let all = c.remap.windows(2).enumerate().map(|(n, w)| (n, c.start + (w[1].t - c.key_origin), (w[1].src - w[0].src).0 as f64 / (w[1].t - w[0].t).0.max(1) as f64));
+    all.filter(|m| m.1 > c.start).map(|(n, t, k)| (n, ax.x(t.min(c.end())), k)).collect()
 }
 /// The boundary of the speed lane at x: they are drawn 3 pt wide and are taken 3 pt more on both sides.
 fn boundary(cx: &Cx, c: &Clip, x: f32) -> Option<usize> {
-    let near = speed_marks(cx, c).into_iter().enumerate().map(|(n, m)| (n, (m.0 - 1.5 - x).abs())).filter(|m| m.1 <= 4.5);
+    let near = speed_marks(cx, c).into_iter().map(|m| (m.0, (m.1 - 1.5 - x).abs())).filter(|m| m.1 <= 4.5);
     near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|m| m.0)
 }
 pub fn at(cx: &Cx, p: Vec2, q: Quasi) -> Place {
@@ -214,7 +214,7 @@ fn on_clip(cx: &Cx, li: usize, l: &Lane, p: Vec2, q: Quasi, t: Time) -> Option<H
     for k in near.clone() {
         let ps = parts(k).speed;
         if ps.h > 0.0 && p.y >= ps.y && p.y < ps.b() && !ps.contains(p) {
-            if let Some(n) = boundary(cx, &clips[k], p.x).filter(|n| !nearer((speed_marks(cx, &clips[k])[*n].0 - p.x).abs())) {
+            if let Some(n) = boundary(cx, &clips[k], p.x).filter(|n| speed_marks(cx, &clips[k]).iter().all(|m| m.0 != *n || !nearer((m.1 - p.x).abs()))) {
                 return Some(mk(k, Part::Speed(n), 0, None));
             }
         }
@@ -242,6 +242,11 @@ fn on_clip(cx: &Cx, li: usize, l: &Lane, p: Vec2, q: Quasi, t: Time) -> Option<H
         }
         if ps.speed.h > 0.0 && ps.speed.contains(p) {
             return Some(mk(k, boundary(cx, c, p.x).map_or(Part::SpeedLane, Part::Speed), 0, None));
+        }
+        for (t, _) in pn_model::edit::warp::markers(c) {
+            if l.kind == TrackKind::Audio && (ax.x(t) - p.x).abs() <= 5.0 && p.y >= ps.body.b() - super::clip::WARP - 2.0 && ps.body.contains(p) {
+                return Some(mk(k, Part::Warp(t), 0, None));
+            }
         }
         for m in super::clip::marks(ax, c) {
             let x = ax.x(c.start + (m.t - c.key_origin));
@@ -376,5 +381,6 @@ pub fn cursor(p: &Part, q: Quasi, locked: bool) -> Option<Cursor> {
         Part::TransFrom | Part::TransTo => Cursor::Icon("trim", 12.0, 12.0),
         Part::TransBody => Cursor::Icon("roll", 12.0, 12.0),
         Part::Marker(_) => Cursor::Pointer,
+        Part::Warp(_) => Cursor::Icon("rate_stretch", 12.0, 12.0),
     })
 }

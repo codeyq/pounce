@@ -162,7 +162,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
             };
             let (t0, t1) = ends(&seq, now);
-            let old = now.video.keys("zoom").or(now.video.keys("position")).and_then(|k| k.first().copied());
+            let had = ["zoom", "position"].into_iter().find(|k| now.video.animated(k));
             let c = p.clip_mut(seq.id, *i)?;
             if op == "clear" {
                 c.video.reset("position");
@@ -170,19 +170,39 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 continue;
             }
             if op == "swap" {
-                ensure!(old.is_some(), "{} '{}' has no move to swap", cid(*i), c.name);
+                ensure!(had.is_some(), "{} '{}' has no move to swap", cid(*i), c.name);
             }
             let (a0, a1) = (x.look(fw, fh, anchor(now)), y.look(fw, fh, anchor(now)));
             for (id, v0, v1) in [("position", a0.0, a1.0), ("zoom", a0.1, a1.1)] {
+                // how it goes now: both as the zoom (else the position) does, or every axis in a way of its own
+                let of = if op == "swap" || kept { had.map(|h| if now.video.split(id) { id } else { h }) } else { None };
+                let first = |l: &[Keyframe]| l.first().map(|k| (k.interp, k.ease));
+                let axes: Option<Vec<(Interp, [f32; 4])>> = of.and_then(|o| {
+                    let l: Vec<_> = now.video.axes(o)?.iter().map(|l| first(l)).collect();
+                    let any = l.iter().flatten().next().copied()?;
+                    Some(l.into_iter().map(|x| x.unwrap_or(any)).collect())
+                });
+                let whole = match (&axes, of.and_then(|o| now.video.keys(o)), ease) {
+                    (Some(l), ..) => Some(l[0]),
+                    (_, Some(k), _) => first(k),
+                    (.., Some(e)) => Some((Interp::Bezier, e)),
+                    _ => None,
+                };
                 c.video.reset(id);
                 let mut k = Keyframe::vec(t0, v0);
-                match (op == "swap" || kept, old, ease) {
-                    (true, Some(o), _) => (k.interp, k.ease) = (o.interp, o.ease),
-                    (_, _, Some(e)) => (k.interp, k.ease) = (Interp::Bezier, e),
-                    _ => {}
+                if let Some((i, e)) = whole {
+                    (k.interp, k.ease) = (i, e)
                 }
                 if t1 > t0 {
-                    c.video.set_keys(sc, id, vec![k, Keyframe::vec(t1, v1)])?
+                    c.video.set_keys(sc, id, vec![k, Keyframe::vec(t1, v1)])?;
+                    if let Some(l) = axes {
+                        c.video.separate(sc, id)?;
+                        c.video.change_keys(sc, id, |c, k| {
+                            let mut k = k.to_vec();
+                            (k[0].interp, k[0].ease) = l[c.unwrap_or(0)];
+                            Ok(k)
+                        })?;
+                    }
                 } else {
                     c.video.set(sc, id, v0, None)?
                 }

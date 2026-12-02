@@ -5,8 +5,17 @@ use serde_json::{Map, Value, json};
 /// What a number may be, for every argument that is one ("*": wherever it is called that). Part of every full schema, so that a number outside
 /// is refused with the range and never turned into another one. A test fails when an argument is missing here.
 const RANGES: &[(&str, &str, f64, f64)] = &[
+    ("comp", "pressure", 0.0, 1.0),
+    ("comp", "at_xy", 0.0, 1.0),
+    ("comp", "range", -1e9, 1e9),
+    ("comp", "rect", -1e6, 1e6),
+    ("comp", "place", 0.0, 1e5),
+    ("comp", "number", 1.0, 1000.0),
     ("*", "expect_rev", 0.0, 9e15),
     ("scope_read", "region", 0.0, 1.0),
+    ("grade", "columns", 2.0, 40.0),
+    ("place", "scale", 1.05, 4.0),
+    ("place", "point", 0.0, 1.0),
     // places in lists: the command says what there is ("index must be 0 to 3, not -5"), here is only what can be read
     ("*", "index", -1e5, 1e5),
     ("*", "limit", 1.0, 5000.0),
@@ -19,6 +28,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("grade_version", "to", -1e5, 1e5),
     ("grade_version", "step", -1e5, 1e5),
     ("grade_node", "input", 0.0, 63.0),
+    ("keyframe", "tolerance", 0.0, 1e6),
     ("grade_node", "pos", -1e6, 1e6),
     ("edit", "dtrack", -1000.0, 1000.0),
     ("timeline", "video_tracks", 0.0, 100.0),
@@ -30,12 +40,20 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("job", "timeout", 0.0, 3600.0),
     ("speed", "speed", pn_model::limits::SPEED[0], pn_model::limits::SPEED[1]),
     ("ui_control", "speed", -64.0, 64.0),
+    ("mask", "expand", -4000.0, 4000.0),
     ("ui_control", "frames", -1e6, 1e6),
     // sizes
     ("*", "size", pn_model::limits::SIDE[0] as f64, pn_model::limits::SIDE[1] as f64),
     ("lut", "size", 5.0, 65.0),
     ("mask", "size", 128.0, 3840.0),
+    ("mask", "radius", 0.0005, 1.0),
+    ("grade", "range", 0.02, 2.0),
+    ("mask", "soft", 0.0, 1.0),
+    ("motion_track", "factor", 0.05, 20.0),
+    ("motion_track", "angle", -3600.0, 3600.0),
+    ("motion_track", "center", -8.0, 8.0),
     ("media_transcode", "height", 180.0, 2160.0),
+    ("media_transcode", "deblur", 5.0, 100.0),
     ("media_proxy", "height", 180.0, 2160.0),
     ("*", "width", 64.0, 4096.0),
     ("frame_get", "count", 1.0, 24.0),
@@ -53,6 +71,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("audio_measure", "width", 64.0, 1568.0),
     ("audio_measure", "height", 48.0, 784.0),
     ("audio_measure", "rate", 16000.0, 48000.0),
+    ("audio_measure", "size", 1024.0, 65536.0),
     ("audio_measure", "min_silence", 0.0, 3600.0),
     ("audio_process", "level", -70.0, 0.0),
     ("audio_process", "max_true_peak", -70.0, 0.0),
@@ -93,6 +112,11 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("frame_get", "max_tokens", 60.0, 8000.0),
     ("*", "offset", 0.0, 1e6),
     ("conform", "limit", 1.0, 20_000.0),
+    ("conform", "limit_unlike", 0.001, 1.0),
+    ("render", "picture", 0.0, 1e8),
+    ("vfx", "handles", 0.0, 1000.0),
+    ("vfx", "start", 0.0, 1e7),
+    ("vfx", "step", 1.0, 100_000.0),
     ("timeline_index", "limit", 1.0, 20_000.0),
     ("timeline_compare", "limit", 1.0, 10_000.0),
     ("match_frame", "limit", 1.0, 10_000.0),
@@ -128,6 +152,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("multicam", "shift", -3.6e6, 3.6e6),
     ("*", "max_offset", 0.1, 86_400.0),
     ("*", "offsets", -3.6e6, 3.6e6),
+    ("media_analyze", "cuts", 0.0, 3.6e6),
     ("*", "distances", 0.0, 2000.0),
     ("*", "least", 0.0, 1.0),
     ("media_search", "least", -1.0, 1.0),
@@ -156,21 +181,35 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("title", "size", 1.0, 100.0),
     ("title", "opacity", 0.0, 100.0),
     ("title", "margin", 0.0, 40.0),
+    ("title", "version", 1.0, 1e6),
     // sound
     ("audio_process", "threshold", -120.0, 0.0),
     ("audio_process", "min_silence", 0.05, 60.0),
     ("audio_process", "pad", 0.0, 10.0),
     ("audio_process", "clean", 0.0, 100.0),
     ("audio_process", "way", 0.0, 100.0),
+    ("audio_process", "amount", 0.0, 100.0),
+    ("audio_process", "within", 0.0005, 0.1),
+    ("audio_process", "samples", -8.0, 8.0),
     ("audio_process", "music", -70.0, 70.0),
     ("audio_bus", "level", -1000.0, 1000.0),
     ("audio_bus", "pan", -100.0, 100.0),
     ("audio_monitor", "dim", -100.0, 0.0),
+    ("audio_monitor", "level", -100.0, 12.0),
+    ("audio_monitor", "reference", -100.0, 12.0),
+    ("audio_monitor", "dbfs", -100.0, 0.0),
+    ("audio_monitor", "hz", 10.0, 1e5),
+    ("audio_monitor", "every", 0.2, 60.0),
+    ("audio_monitor", "channels", 1.0, 512.0),
+    ("audio_monitor", "trim", -60.0, 12.0),
+    ("audio_monitor", "delay", 0.0, 100.0),
     ("audio_automation", "v0", -3.4e38, 3.4e38),
     ("audio_automation", "v1", -3.4e38, 3.4e38),
     ("audio_automation", "period", 0.02, 1e6),
     ("audio_automation", "width", 0.0, 100.0),
     ("audio_record", "preroll", 0.0, 60.0),
+    ("audio_record", "inputs", 0.0, 8.0),
+    ("audio_record", "passes", 0.0, 1000.0),
     ("audio_record", "count", 0.0, 64.0),
     ("audio_record", "beat", 0.05, 10.0),
     ("audio_units", "number", -1e6, 1e6),
@@ -211,6 +250,11 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
 ];
 /// How many numbers a list of them has.
 const LENGTHS: &[(&str, &str, u64, u64)] = &[
+    ("comp", "pressure", 1, 4096),
+    ("comp", "at_xy", 2, 2),
+    ("comp", "range", 2, 2),
+    ("comp", "rect", 4, 4),
+    ("audio_process", "samples", 1, 4800), ("audio_record", "inputs", 1, 64), ("audio_monitor", "channels", 2, 2), ("audio_monitor", "trim", 2, 2), ("audio_monitor", "delay", 2, 2),
     ("grade", "xy", 2, 2),
     ("grade", "patch", 4, 4),
     ("scope_read", "region", 4, 4),
@@ -226,12 +270,14 @@ const LENGTHS: &[(&str, &str, u64, u64)] = &[
     ("*", "feather", 2, 2),
     ("comp", "pos", 2, 2),
     ("motion_track", "offset", 2, 2),
+    ("motion_track", "center", 2, 2),
     ("title", "chars", 2, 2),
     ("media_sync", "offsets", 1, 1000),
     ("media_sync", "distances", 1, 1000),
     ("multicam", "offsets", 1, 1000),
     ("multicam", "distances", 1, 1000),
     ("compound", "offsets", 1, 1000),
+    ("media_analyze", "cuts", 1, 5000),
 ];
 /// Writes the ranges into the schema of a tool.
 pub fn bound(tool: &str, schema: &mut Value) {
@@ -289,10 +335,12 @@ pub const MEMBERS: &[(&str, &str, Members)] = &[
     ("multicam", "cuts", || json!({"at": time(), "angle": id()})),
     ("multicam", "rules", || {
         let mut p = numbers(&["min_shot", "max_shot", "reaction", "lead", "opening"]);
+        p["lips"] = json!({"type": "boolean"});
         p["wide"] = json!({"type": ["string", "integer", "array"], "items": id()});
         p
     }),
     ("speed", "segments", || json!({"part": number(), "percent": number()})),
+    ("speed", "keys", || json!({"t": number(), "percent": number()})),
     ("trim", "edits", || json!({"clip": id(), "edge": {"type": "string", "enum": ["head", "tail"]}})),
     ("select", "edits", || json!({"clip": id(), "edge": {"type": "string", "enum": ["head", "tail"]}})),
     ("transcript", "items", || json!({"text": text(), "start": time(), "end": time()})),
@@ -306,6 +354,7 @@ pub const MEMBERS: &[(&str, &str, Members)] = &[
     }),
     ("motion_track", "export", || json!({"position": text(), "x": text(), "y": text(), "rotation": text(), "scale": text()})),
     ("review", "shapes", || json!({"kind": text(), "points": {"type": "array"}, "color": text(), "width": number()})),
+    ("marker", "shapes", || json!({"kind": text(), "points": {"type": "array"}, "color": text(), "width": number()})),
 ];
 type Members = fn() -> Value;
 fn text() -> Value {

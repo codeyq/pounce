@@ -1,5 +1,5 @@
 //! Sound files: what is decoded has the length and the level of what was written, and the tags are read back. Software encoders of the system only.
-use pn_media::{AudioCodec, SoundFormat, SoundSettings, can_write_sound, create_sound, open_audio};
+use pn_media::{AudioCodec, SoundFormat, SoundSettings, create_sound, open_audio, sound_problem};
 use std::path::{Path, PathBuf};
 
 const RATE: u32 = 48000;
@@ -64,6 +64,7 @@ fn all() -> Vec<(SoundFormat, AudioCodec, f64)> {
         (M4a, Aac, f64::MAX),
         (Flac, Pcm16, 1.0 / 32768.0),
         (Flac, Pcm24, 1.0 / 8_388_608.0),
+        (Mp3, Aac, f64::MAX),
     ]
 }
 #[test]
@@ -71,7 +72,7 @@ fn what_is_read_is_what_was_written() {
     let d = dir("same");
     for (format, codec, most) in all() {
         for (rate, channels) in [(RATE, 2u32), (RATE, 1), (44100, 2), (96000, 2)] {
-            if format == SoundFormat::M4a && codec == AudioCodec::Aac && rate == 96000 {
+            if codec == AudioCodec::Aac && rate == 96000 {
                 continue;
             }
             let name = format!("{format:?} {codec:?} {rate} {channels}");
@@ -121,6 +122,7 @@ fn tags_are_read_back() {
                 (SoundFormat::Aiff, _) => "pcm_f32be",
                 (SoundFormat::M4a, AudioCodec::Aac) => "aac",
                 (SoundFormat::M4a, _) => "alac",
+                (SoundFormat::Mp3, _) => "mp3",
                 _ => "flac",
             };
             assert_eq!((st["codec_name"].as_str(), st["sample_rate"].as_str(), st["channels"].as_u64()), (Some(want), Some("48000"), Some(2)), "{name}");
@@ -156,16 +158,46 @@ fn what_cannot_be_written_is_refused_and_leaves_nothing() {
         assert!(e.contains(why), "{e}");
         assert!(!f.takes(c));
     }
-    if !can_write_sound(SoundFormat::Mp3) {
-        let e = format!("{:#}", create_sound(&d.join("x.mp3"), &s(SoundFormat::Mp3, Aac)).err().unwrap());
-        assert!(e.contains("no encoder"), "{e}");
+    // MP3 has rates of its own, of samples and of bits; they are named
+    for (rate, bitrate, why) in [(96000, 320_000, "44100, 48000, 32000"), (RATE, 200_000, "192, 224, 256"), (22050, 320_000, "144, 160")] {
+        let x = SoundSettings { rate, bitrate, ..s(SoundFormat::Mp3, Aac) };
+        let e = format!("{:#}", create_sound(&d.join("x.mp3"), &x).err().unwrap());
+        assert!(e.contains(why) && sound_problem(&x).is_some_and(|p| p.contains(why)), "{e}");
     }
     // one that is given up leaves nothing either
-    for (f, c) in [(SoundFormat::Aiff, Pcm24), (SoundFormat::M4a, Alac), (SoundFormat::Flac, Pcm24)] {
-        let mut w = create_sound(&d.join(format!("y.{}", f.ext())), &s(f, c)).unwrap();
+    for (f, c) in [(SoundFormat::Aiff, Pcm24), (SoundFormat::M4a, Alac), (SoundFormat::Flac, Pcm24), (SoundFormat::Mp3, Aac)] {
+        let mut w = create_sound(&d.join(format!("y.{}", f.ext())), &SoundSettings { bitrate: 320_000, ..s(f, c) }).unwrap();
         w.write(&signal(RATE, 2)).unwrap();
         drop(w);
     }
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+/// The system reads an MP3 as Pounce and ffmpeg do: its length to the sample, its bit rate, and what is heard (afconvert, of the system itself).
+#[test]
+fn the_system_reads_an_mp3() {
+    let d = dir("system");
+    for (rate, channels, kbps) in [(48000u32, 2u32, 320u32), (44100, 2, 192), (44100, 1, 128), (32000, 2, 96), (22050, 1, 64)] {
+        let x = signal(rate, channels);
+        let s = SoundSettings { format: SoundFormat::Mp3, codec: AudioCodec::Aac, rate, channels, bitrate: kbps * 1000, tags: tags(), ..Default::default() };
+        let at = write(&d.join("a.mp3"), &s, &x);
+        let wav = d.join("a.wav");
+        let o = std::process::Command::new("/usr/bin/afconvert").args(["-f", "WAVE", "-d", "LEF32"]).arg(&at).arg(&wav).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let (n, y) = read(&wav, rate);
+        let name = format!("{rate} {channels} {kbps}");
+        assert_eq!(n, x.len() as i64 / channels as i64, "{name}: length");
+        let k = y.len() / n as usize;
+        for c in 0..channels as usize {
+            let (a, b) = (rms(&x, c, channels as usize), rms(&y, c.min(k - 1), k));
+            assert!((20.0 * (a / b).log10()).abs() < 0.05, "{name}: level {a} {b}");
+            let off = x.iter().skip(c).step_by(channels as usize).zip(y.iter().skip(c.min(k - 1)).step_by(k)).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / n as f64;
+            assert!(off.sqrt() < a * 0.02, "{name}: not in its place, {} of {a}", off.sqrt());
+        }
+        let o = std::process::Command::new("/usr/bin/afinfo").arg(&at).output().unwrap();
+        let said = String::from_utf8_lossy(&o.stdout).into_owned();
+        let rate: f64 = said.split("bit rate: ").nth(1).and_then(|x| x.split(' ').next()).and_then(|x| x.parse().ok()).unwrap_or(0.0);
+        assert!((rate / kbps as f64 / 1000.0 - 1.0).abs() < 0.01, "{said}");
+    }
     std::fs::remove_dir_all(&d).unwrap();
 }

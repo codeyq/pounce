@@ -15,7 +15,7 @@ use crate::strip::{Post, Strip, pan_gains};
 use pn_base::{Id, Time};
 use pn_model::duck::Ear;
 use pn_model::schemas::{self, sp, ta};
-use pn_model::{ChannelFormat, Feed, Heard, Sequence, Vca, bus_order};
+use pn_model::{ChannelFormat, Feed, Heard, Sequence, bus_order};
 
 const SILENCE: [f32; Q] = [0.0; Q];
 /// Change of a gate per quantum (about 7 ms at 48 kHz).
@@ -162,39 +162,37 @@ impl Outs {
     }
 }
 
-/// The fader group of a strip.
+/// The fader groups of a strip, from the inside out: their gains multiply.
 pub(crate) struct Group {
     rate: u32,
-    live: Option<(Id, LiveSet)>,
+    live: Vec<(Id, LiveSet)>,
     g: f32,
     /// Rest of a jump caused by an edit (another group).
     off: f32,
     decay: f32,
 }
 impl Group {
-    pub fn new(v: Option<&Vca>, rate: u32) -> Group {
-        let live = v.map(|v| (v.id, LiveSet::new(schemas::vca(), &v.params, rate as f64)));
-        Group { rate, live, g: 1.0, off: 0.0, decay: (-(Q as f64) / (0.012 * rate as f64)).exp() as f32 }
+    pub fn new(s: &Sequence, vca: Id, rate: u32) -> Group {
+        Group { rate, live: Self::of(s, vca, rate), g: 1.0, off: 0.0, decay: (-(Q as f64) / (0.012 * rate as f64)).exp() as f32 }
+    }
+    fn of(s: &Sequence, vca: Id, rate: u32) -> Vec<(Id, LiveSet)> {
+        s.groups(vca).map(|v| (v.id, LiveSet::new(schemas::vca(), &v.params, rate as f64))).collect()
     }
     fn target(&self) -> f32 {
-        self.live.as_ref().map_or(1.0, |l| fader(l.1.f(0)))
+        self.live.iter().map(|l| fader(l.1.f(0))).product()
     }
-    pub fn set(&mut self, v: Option<&Vca>, now: Time) {
-        match (&mut self.live, v) {
-            (Some((id, l)), Some(v)) if *id == v.id => l.set(&v.params, now),
-            (live, v) => {
-                *live = v.map(|v| (v.id, LiveSet::new(schemas::vca(), &v.params, self.rate as f64)));
-                if let Some((_, l)) = live {
-                    l.reset(now);
-                }
-                self.off = self.g - self.target();
-            }
+    pub fn set(&mut self, s: &Sequence, vca: Id, now: Time) {
+        if s.groups(vca).map(|v| v.id).eq(self.live.iter().map(|l| l.0)) {
+            self.live.iter_mut().zip(s.groups(vca)).for_each(|((_, l), v)| l.set(&v.params, now));
+            return;
         }
+        self.live = Self::of(s, vca, self.rate);
+        self.live.iter_mut().for_each(|(_, l)| l.reset(now));
+        self.off = self.g - self.target();
     }
     pub fn reset(&mut self, sample: i64) {
-        if let Some((_, l)) = &mut self.live {
-            l.reset(Time::from_scale(sample, self.rate as i64));
-        }
+        let t = Time::from_scale(sample, self.rate as i64);
+        self.live.iter_mut().for_each(|(_, l)| l.reset(t));
         self.off = 0.0;
         self.g = self.target();
     }
@@ -203,9 +201,7 @@ impl Group {
     }
     /// Its gains at both ends of a quantum.
     pub fn step(&mut self, sample: i64) -> (f32, f32) {
-        if let Some((_, l)) = &mut self.live
-            && l.moving()
-        {
+        for (_, l) in self.live.iter_mut().filter(|l| l.1.moving()) {
             l.tick(Time::from_scale(sample + Q as i64, self.rate as i64));
         }
         self.off *= self.decay;
@@ -309,6 +305,9 @@ pub(crate) struct Graph {
     tap_at: usize,
     /// Quanta that the tap of a track is ahead of its fader.
     look: usize,
+    /// A bus that somebody listens to (0: nobody), and the stereo of its last quantum.
+    pub heard_at: Id,
+    pub tapped: Block,
 }
 impl Graph {
     pub fn new(s: &Sequence, heard: &Heard, rate: u32, origin: i64) -> Graph {
@@ -341,7 +340,7 @@ impl Graph {
                 more: (1..b.feed.format.pairs()).map(|k| Lane::new(k, &b.afx, &b.audio, r)).collect(),
                 fold: (b.feed.format == ChannelFormat::Mono) as u8 as f32,
                 outs: Outs::new(&b.feed, b.id, &|i, e| !sounds || heard.open(i, e), rate),
-                group: Group::new(s.vca(b.feed.vca), rate),
+                group: Group::new(s, b.feed.vca, rate),
                 dests,
                 inbox: Inbox::new(0, b.feed.format.pairs()),
                 audible: sounds,
@@ -361,7 +360,7 @@ impl Graph {
         }
         let look = crate::engine::look(rate) / Q;
         let main = Inbox::new(depth / Q, s.main_format.pairs());
-        let mut g = Graph { rate, nodes, main, format: s.main_format, beds: s.beds(), bed: Box::new(bed::SILENT), added: 0, depth, keys: vec![], tracks: 0, key_at: 0, heard: vec![], taps: vec![], tap_at: 0, look };
+        let mut g = Graph { rate, nodes, main, format: s.main_format, beds: s.beds(), bed: Box::new(bed::SILENT), added: 0, depth, keys: vec![], tracks: 0, key_at: 0, heard: vec![], taps: vec![], tap_at: 0, look, heard_at: 0, tapped: Block::ZERO };
         g.resize(s.audio.len());
         g.listen();
         g
@@ -470,7 +469,7 @@ impl Graph {
             n.strip.listen(s, b.id, &b.audio);
             n.audible = heard.sounds(b.id);
             n.outs.set(&b.feed, b.id, &|i, e| heard.open(i, e), n.audible, t(at));
-            n.group.set(s.vca(b.feed.vca), t(at));
+            n.group.set(s, b.feed.vca, t(at));
         }
         self.listen();
     }
@@ -577,6 +576,9 @@ impl Graph {
             b.ramp(x, y);
             (0..bed::PAIRS).filter(|k| pairs >> k & 1 == 1).for_each(|k| self.bed[k].ramp(x, y));
             n.levels.push(&b);
+            if n.id == self.heard_at {
+                self.tapped = b;
+            }
             let (audible, lead, main, added, is) = ((a0, n.post.audible), n.out, &mut self.main, &mut self.added, self.format);
             n.outs.run(&pre, &b, placed.then_some((&*self.bed, pairs, goes)), audible, at, &mut |dest, of, pair, b| {
                 if dest == 0 {
@@ -674,6 +676,9 @@ impl Graph {
         w.iter_mut().for_each(|b| b.ramp(x, y));
         let stereo = bed::lo_ro(w);
         n.levels.push(&stereo);
+        if n.id == self.heard_at {
+            self.tapped = stereo;
+        }
         let (audible, lead, main, added, is) = ((a0, n.post.audible), n.out, &mut self.main, &mut self.added, self.format);
         let all = (1u8 << pairs) - 1;
         n.outs.run(&pre, &stereo, Some((&*self.bed, all, n.format)), audible, at, &mut |dest, of, pair, b| {
@@ -684,6 +689,10 @@ impl Graph {
                 d.inbox.deliver((lead - d.lead) / Q, of, d.format, pair, b);
             }
         });
+    }
+    /// Frames that the output of a bus is ahead of the program bus.
+    pub fn ahead_of(&self, bus: Id) -> Option<usize> {
+        self.nodes.iter().find(|n| n.id == bus).map(|n| n.out)
     }
     /// The first effect of a bus that does not do what it should, and why.
     pub fn fault(&self) -> Option<(&'static str, &str)> {

@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 pub const MEASURED: [&str; 3] = ["glow", "halation", "light_rays"];
 /// The threshold is this share of it.
 pub const SHARE: f32 = 0.75;
+/// Where the light of a clip was measured, light of less than this (1 = diffuse white) makes less of a glow, a halo, a ray: what is bright in a dark picture
+/// is not a light. It is told beside the number that was measured.
+pub const DIM: f32 = 0.2;
 /// Nothing is brighter.
 const MOST: f32 = 1e4;
 
@@ -32,7 +35,7 @@ impl FoundLight {
         let how = (c.retime, &c.remap, c.key_origin, &c.video, &c.stabilization, &c.generator, &c.gen_params);
         let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group).map(|g| (&g.pre, &g.post));
         let before: Vec<_> = c.fx.iter().take_while(|x| x.id != f).map(|x| (&x.kind, x.enabled, &x.params, x.comp, &x.masks, &x.mask_params)).collect();
-        let text = serde_json::to_vec(&(shows, how, media, c.own_grade(), group, before, &p.color)).unwrap_or_default();
+        let text = serde_json::to_vec(&(shows, how, media, c.own_grade(), group, before, &p.color.rendered())).unwrap_or_default();
         let h = hash64(&text, 0);
         (h ^ (h >> 32)) as u32
     }

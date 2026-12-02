@@ -707,7 +707,7 @@ fn request(s: &mut Session, ui: &mut Ui, q: &Request) {
             let w = ui.draw.text.width(&name, T11).ceil().min(120.0);
             let c = rect(x, l.y, w, l.h);
             let id = ui.make_id(("object", a.as_str()));
-            let o = ui.interact(c, id, Sense::CLICK);
+            let o = ui.press_row("agent.objects", c, id);
             ui.draw.text_elided(c, &name, T11, if o.hovered { t.text_1 } else { t.info }, Align::Left, Elide::Middle);
             ui.node(id, ("object", a.as_str()), c, Role::Link, &name, |n| n.addr = a.clone());
             if let (true, Some(obj)) = (o.clicked, obj) {
@@ -738,7 +738,7 @@ fn request(s: &mut Session, ui: &mut Ui, q: &Request) {
 fn run_row(s: &mut Session, ui: &mut Ui, run: &Run, (hist, rev): (&[pn_model::HistoryItem], u64), r: Rect) {
     let t = ui.theme;
     let id = ui.make_id("run");
-    let o = ui.interact(r, id, Sense::CLICK);
+    let o = ui.press_row("agent.runs", r, id);
     if o.hovered {
         ui.draw.rrect(r, R3, t.bg_sel);
     }
@@ -812,7 +812,7 @@ fn connect(ui: &mut Ui, v: &mut View, http: Option<(String, String)>) {
     let items: Vec<Choice> = how.iter().map(|h| Choice::new(h.0, h.1)).collect();
     v.how = v.how.min(how.len() - 1);
     ui.row(22.0, |ui| {
-        Segmented::new(tr("agent.connect"), &items).fill().show(ui, &mut v.how);
+        Segmented::new(Caption::keyed("agent.how", tr("agent.connect").text), &items).fill().show(ui, &mut v.how);
     });
     let (_, _, words, text) = &how[v.how];
     ui.space(2.0);

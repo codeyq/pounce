@@ -1,0 +1,19 @@
+{
+  "recipe": 1, "id": "privacy", "version": "1.0", "author": "Pounce",
+  "name": {"en": "Cover for privacy", "zh": "隐私打码"},
+  "about": {"en": "Finds faces, number plates and screens, follows them, covers all but the entries that stay visible, and checks every finished picture.", "zh": "查找并跟踪人脸、车牌与屏幕，除指定保留的以外全部打码，再逐帧检查成片。"},
+  "params": [
+    {"id": "clips", "kind": "clips", "about": "Clips to cover.", "required": true},
+    {"id": "kinds", "kind": "data", "about": "What is covered: faces, plates, screens.", "default": ["faces", "plates", "screens"]},
+    {"id": "exclude", "kind": "data", "about": "Entries that stay visible, as the review names them: person:1.", "default": []},
+    {"id": "style", "kind": "choice", "about": "How it is covered.", "choices": ["mosaic", "blur"], "default": "mosaic"}
+  ],
+  "steps": [
+    {"id": "find", "about": "Look for them and follow them", "tool": "privacy", "args": {"op": "find", "clips": "${clips}", "kinds": "${kinds}"}, "look": true},
+    {"id": "cover", "about": "Cover them", "tool": "privacy", "args": {"op": "apply", "review": "${find.review}", "exclude": "${exclude}", "style": "${style}"}, "when": "${find.covers}", "look": true},
+    {"id": "check", "about": "Check every finished picture", "tool": "privacy", "args": {"op": "check", "clips": "${clips}", "kinds": "${kinds}"}, "when": "!${exclude}"}
+  ],
+  "checks": [
+    {"about": "nothing of it is seen", "of": "check", "path": "pass", "is": "==", "to": true, "soft": true}
+  ]
+}

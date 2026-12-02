@@ -47,6 +47,8 @@ pub struct HeadOut {
     pub toggled: bool,
     pub reset: bool,
     pub resp: Response,
+    /// What was chosen of `Grid::extra`.
+    pub choice: Option<String>,
 }
 /// One pass over the contents of the Inspector.
 pub struct Grid {
@@ -64,6 +66,61 @@ pub struct Grid {
     /// A dragged effect is over a place of its own.
     pub over_fx: bool,
     keys: Vec<String>,
+    /// What the menu of the next header has beside the verbs of its object.
+    extra: Option<Menu>,
+}
+/// Choices of the menu of a section begin with this.
+const SECTION: &str = "section.";
+/// What presets of a group of parameters are of: "picture.transform". None: it is not one of a clip.
+fn section_base(p: &Params, group: &str) -> Option<String> {
+    if !p.address(0).starts_with("clip:") {
+        return None;
+    }
+    let half = match p.schema().id {
+        "clip_video" => "picture",
+        "clip_audio" => "sound",
+        _ => return None,
+    };
+    Some(format!("{half}.{group}"))
+}
+fn presets(base: &str) -> Menu {
+    let shelf = pn_engine::library::shelf();
+    let mine: Vec<(String, String)> = shelf.own.iter().filter(|o| o.kind == "section" && o.base == base).map(|o| (format!("{SECTION}{}", o.key()), o.name.clone())).collect();
+    let m = Menu::new().sep().item("section.save", tr("fx.keep").text).icon("save");
+    if mine.is_empty() {
+        return m;
+    }
+    let list = mine.into_iter().fold(Menu::new(), |m, (k, n)| m.item(&k, n));
+    m.sub(format!("{}##presets", tr("inspector.presets").text), list)
+}
+fn chosen_preset(ui: &mut Ui, s: &mut Session, p: &Params, base: &str, choice: &str) {
+    let group = base.split('.').nth(1).unwrap_or(base);
+    let clips: Vec<String> = (0..p.objects()).map(|i| clip_of(p.address(i))).collect();
+    if choice == "section.save" {
+        let a = serde_json::json!({"op": "save", "from": clips[0], "kind": "section", "section": group, "name": crate::params::group_name(group)});
+        if let Some(o) = crate::verbs::media::library(s, ui, a) {
+            let name = o["name"].as_str().unwrap_or("").to_string();
+            s.toast(ui, Toast::new(ToastKind::Ok, trf("fx.kept", &[("name", &name)])));
+        }
+    } else if let Some(k) = choice.strip_prefix(SECTION) {
+        let label = format!("{} · {}", tr("inspector.presets").text, crate::params::group_name(group));
+        s.run(ui, "library", serde_json::json!({"op": "apply", "keys": [k], "clips": clips, "label": label}));
+    }
+}
+/// A preset that is lit in the menu of its section: what it would do, on the clips (G-81). What is heard is not looked at.
+fn lit_preset(ui: &mut Ui, s: &mut Session, p: &Params, base: &str) {
+    let Some(k) = ui.menu_lit().and_then(|k| k.strip_prefix(SECTION)).map(str::to_string) else { return };
+    let shelf = pn_engine::library::shelf();
+    let Some(o) = shelf.own(&k).filter(|o| o.kind == "section" && o.base == base && base.starts_with("picture.")) else { return };
+    let clips: Vec<String> = (0..p.objects()).map(|i| clip_of(p.address(i))).collect();
+    let ids = clips.iter().filter_map(|c| c.strip_prefix("clip:")?.parse().ok()).collect();
+    let runs = o.values.values().any(|v| v.get("keys").is_some() || v.get("axes").is_some());
+    let args = serde_json::json!({"op": "apply", "keys": [k], "clips": clips});
+    s.hover_choice(ui, &o.name, &format!("section.{k}"), "library", args, Some(crate::moving::About::Runs(ids, runs)))
+}
+/// "clip:12" of the address of a table of it.
+fn clip_of(addr: &str) -> String {
+    addr.split(['.', '/']).next().unwrap_or(addr).to_string()
 }
 /// Sections that were on screen last, for "open all".
 pub fn known(ui: &mut Ui) -> Vec<String> {
@@ -77,7 +134,7 @@ pub fn remember(ui: &mut Ui, g: &Grid) {
 }
 impl Grid {
     pub fn new(tab: Tab, find: &str, modified: bool, reveal: Option<String>) -> Grid {
-        Grid { tab, find: find.into(), modified, shown: 0, reveal, pins_rect: Rect::default(), reason: None, over_fx: false, keys: vec![] }
+        Grid { tab, find: find.into(), modified, shown: 0, reveal, pins_rect: Rect::default(), reason: None, over_fx: false, keys: vec![], extra: None }
     }
     /// Does this tab list things of that kind? Searching looks everywhere.
     pub fn on(&self, t: Tab) -> bool {
@@ -109,6 +166,7 @@ impl Grid {
     /// Section header. Its menu is the menu of the object it stands for (G-24). `inside`: something in it is to be brought into view.
     pub fn head(&mut self, ui: &mut Ui, h: &Head, inside: bool) -> HeadOut {
         self.keys.push(h.key.to_string());
+        let (extra, mut choice) = (self.extra.take(), None);
         if (inside || self.holds(h.addr)) && !self.is_open(ui, h.key, h.closed) {
             ui.persist.set_bool(&format!("section/{}", h.key), true);
         }
@@ -143,11 +201,11 @@ impl Grid {
                     _ => Err(tr("ui.not_for_param").text.into()),
                 }
             };
-            if let Some(v) = ui.context_menu_at(id, || Menu::object(kind, h.title, h.addr, &avail, Menu::new())) {
-                ui.run(&v);
+            if let Some(v) = ui.context_menu_at(id, || Menu::object(kind, h.title, h.addr, &avail, extra.unwrap_or_default())) {
+                if v.starts_with(SECTION) { choice = Some(v) } else { ui.run(&v) }
             }
         }
-        HeadOut { open: o.open || !self.find.is_empty() || self.modified, toggled: o.toggled, reset: o.reset, resp: o.resp }
+        HeadOut { open: o.open || !self.find.is_empty() || self.modified, toggled: o.toggled, reset: o.reset, resp: o.resp, choice }
     }
     /// A group of parameters as a section; `extra` adds rows of its own below them.
     pub fn group(&mut self, ui: &mut Ui, s: &mut Session, p: &mut Params, group: &str, h: Head, skip: &[&str], extra: impl FnOnce(&mut Grid, &mut Ui, &mut Session, &mut Params)) {
@@ -173,7 +231,18 @@ impl Grid {
         let title = if h.title.is_empty() { crate::params::group_name(group) } else { h.title };
         let inside = self.reveal.as_deref().is_some_and(|a| rows.iter().any(|i| on_row(p, *i, a)));
         let head = Head { title, addr: &addr, enable, modified: groups.iter().any(|g| p.modified(Some(g))), ..h };
+        // presets of sections of a clip (what a clip has of its own, its name and speed, has none)
+        let base = section_base(p, group);
+        if let (Some(b), 1) = (&base, groups.len()) {
+            self.extra = Some(presets(b));
+        }
         let o = self.head(ui, &head, inside);
+        if let (Some(c), Some(b)) = (&o.choice, &base) {
+            chosen_preset(ui, s, p, b, c);
+        }
+        if let (Some(b), 1) = (&base, groups.len()) {
+            lit_preset(ui, s, p, b);
+        }
         if o.toggled {
             match switch {
                 Some(i) => p.act(i, ParamAct::Set { v: [!on as u8 as f32, 0.0, 0.0, 0.0], comps: 1, delta: None, phase: EditPhase::Once }),

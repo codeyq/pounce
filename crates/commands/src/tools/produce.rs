@@ -10,7 +10,7 @@ use pn_model::edit as ed;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew"];
+pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples"];
 pub(super) fn props(mut o: Value) -> Value {
     for (k, v) in [
         ("ids", strs("renew: media:7 ...")),
@@ -23,6 +23,16 @@ pub(super) fn props(mut o: Value) -> Value {
         ("every", en(&["beat", "bar"], "beats: what is marked.")),
         ("mark", boolean("beats: puts markers on the clips (default true).")),
         ("fx", st("learn_noise: fx:88.")),
+        ("by", en(&["speaker", "shot"], "checkerboard: what parts it.")),
+        ("edge", en(&["head", "tail", "both"], "zero_crossing: which (default both).")),
+        ("within", num("zero_crossing: seconds that an edge may move (0.01).")),
+        ("samples", nums("repair_samples: values of the recording from what is heard at `from` on; without them the range is filled in.")),
+        ("channels", en(&["both", "left", "right"], "repair_samples: the channels of the recording heard on that side alone (default: all).")),
+        ("ref", st("match: what it is made like, clip:12 or media:7.")),
+        ("kinds", strs("match: eq, level, room (default: all).")),
+        ("amount", num("match: how much, 0..100.")),
+        ("amounts", json!({"type": "object", "properties": {"eq": {"type": "number", "minimum": 0, "maximum": 100}, "level": {"type": "number", "minimum": 0, "maximum": 100}, "room": {"type": "number", "minimum": 0, "maximum": 100}}, "description": "match: how much of each, 0..100."})),
+        ("crossfade", dur_s("checkerboard: overlap of the parts (default 20 ms; \"0\" = none).")),
     ] {
         o["properties"][k] = v
     }
@@ -36,6 +46,10 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "auto_mix" => auto_mix(app, c, a),
         "fit_music" => fit_music(app, c, a),
         "beats" => beats(app, c, a),
+        "checkerboard" => super::checkerboard::run(app, a),
+        "match" => super::matching::run(app, c, a),
+        "zero_crossing" => super::samples::zero_crossing(app, a),
+        "repair_samples" => super::samples::repair(app, a),
         _ => learn_noise(app, c, a),
     }
 }
@@ -49,7 +63,7 @@ fn cancel(c: &Ctx) -> Result<()> {
     Ok(())
 }
 /// A timeline on which nothing sounds but these clips, with their own effects and volume.
-fn only_clips(p: &Project, seq: &Sequence, ids: &[Id]) -> Result<(ProjectRef, SequenceRef)> {
+pub(super) fn only_clips(p: &Project, seq: &Sequence, ids: &[Id]) -> Result<(ProjectRef, SequenceRef)> {
     let mut q = p.clone();
     let s = q.seq_mut(seq.id)?;
     s.master = Default::default();

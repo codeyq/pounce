@@ -215,6 +215,7 @@ impl<'a> Section<'a> {
         ui.draw.hline(r.x, r.y, r.w, if self.depth > 0 { t.line_soft } else { t.bg_app });
         if subject {
             ui.mark_subject();
+            ui.subject_at(r);
             ui.draw.slit(vec2(r.x + 4.2, r.cy()), 2.5, 12.0, t.accent, None);
         }
         let mut out = SectionOut { open, toggled: false, reset: false, more: false, resp: o };

@@ -276,6 +276,7 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"source": {"media": g("sound"), "in": "1s", "out": "2s"}, "mode": "overwrite", "at": "1s", "audio_track": "A2"}),
             json!({"source": {"media": g("still_media"), "duration": "1s"}, "mode": "insert", "at": "1s"}),
             json!({"source": {"media": g("still_media"), "duration": "1s"}, "mode": "replace", "at": "1s", "track": "V1"}),
+            json!({"mode": "close_up", "clip": c, "at": "1s", "point": [0.5, 0.5]}),
         ],
     );
     add(
@@ -328,6 +329,7 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"op": "rename", "timeline": g("other"), "name": "R"}),
             json!({"op": "duplicate", "timeline": g("other")}),
             json!({"op": "delete", "timeline": g("other")}),
+            json!({"op": "cleanup", "arrange": "lowest", "clips": [c]}),
         ],
     );
     add(
@@ -357,6 +359,8 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"op": "ease", "target": c, "param": "opacity", "at": "10f", "interp": "bezier"}),
             json!({"op": "ease", "target": c, "param": "opacity", "at": "10f", "preset": "bounce_out"}),
             json!({"op": "loop", "target": c, "param": "opacity", "mode": "loop", "side": "after"}),
+            json!({"op": "reverse", "target": c, "param": "opacity"}),
+            json!({"op": "sheet", "targets": [c], "from": "0s", "to": "20f"}),
             json!({"op": "list", "target": c, "param": "opacity"}),
             json!({"op": "clear", "target": c, "param": "opacity"}),
         ],
@@ -451,6 +455,23 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"op": "window_duplicate", "window": g("window")}),
             json!({"op": "window_convert", "window": g("window"), "at": "1s"}),
             json!({"op": "paste", "clip": c2, "still": g("still")}),
+            json!({"op": "share", "clip": c, "node": g("node_id"), "name": "swept", "clips": [c2]}),
+            json!({"op": "share", "node": node, "name": "swept too"}),
+            json!({"op": "preset_save", "node": node, "name": "swept", "params": ["hdr"], "overwrite": true}),
+            json!({"op": "preset_apply", "targets": [node], "name": "Vignette"}),
+            json!({"op": "preset_apply", "clip": c, "node": g("node_id"), "name": "Vignette"}),
+            json!({"op": "add", "clip": c, "kind": "matte", "media": g("still_media")}),
+            json!({"op": "matte", "clip": c, "node": g("node_id"), "media": g("still_media")}),
+        ],
+    );
+    add(
+        "sizing",
+        vec![
+            json!({"op": "get", "clip": c, "at": "1s"}),
+            json!({"op": "apply", "target": c, "place": "input", "name": "125 %"}),
+            json!({"op": "apply", "targets": [c, c2], "name": "Mirrored"}),
+            json!({"op": "apply", "target": node, "name": "150 %"}),
+            json!({"op": "reset", "targets": [c]}),
         ],
     );
     add(
@@ -580,6 +601,7 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             "media_analyze",
             vec![
                 json!({"op": "scene_cuts", "ids": [g("movie")]}),
+                json!({"op": "subclips", "ids": [g("movie")], "cuts": [0.2], "bin": g("bin")}),
                 json!({"op": "quality", "ids": [g("movie")], "from": 1, "to": 2, "step": 10}),
                 json!({"op": "quality", "clips": [shot], "step": 25}),
                 json!({"op": "split_at_cuts", "clips": [shot]}),
@@ -712,7 +734,8 @@ fn calls_of_edits(s: &Stage) -> Vec<(&'static str, Value)> {
         "trim",
         vec![json!({"op": "dynamic", "clip": pic, "edge": "tail", "delta": "-2f"}), json!({"op": "dynamic", "clip": pic, "edge": "tail", "to": "5s"})],
     );
-    add("conform", vec![json!({"op": "report", "bin": g("bin")}), json!({"op": "report", "which": "all"})]);
+    add("conform", vec![json!({"op": "report", "bin": g("bin")}), json!({"op": "report", "which": "all"}), json!({"op": "conflicts", "clips": [pic]})]);
+    add("vfx", vec![json!({"op": "list", "clips": [pic]})]);
     add("help", vec![json!({"op": "get", "id": "command:trim"})]);
     add("keywords", vec![json!({"op": "apply", "ids": [g("still_media")], "names": ["sea"]}), json!({"op": "rate", "ids": [g("still_media")], "rating": 3})]);
     add("light_report", vec![json!({"from": "1s", "to": "3s", "step": 25})]);
@@ -760,11 +783,12 @@ fn only_wrong(s: &Stage) -> Vec<(&'static str, Value)> {
     add("qc", vec![json!({"op": "verify", "job": g("job")})]);
     add("render", ["start", "cancel", "pause", "resume"].map(|op| json!({"op": op, "job": g("job")})).to_vec());
     add("render", vec![json!({"op": "remove", "jobs": [g("job")]})]);
-    add("library", vec![json!({"op": "save", "from": g("fx"), "name": "p"})]);
+    add("library", vec![json!({"op": "save", "from": g("fx"), "name": "p"}), json!({"op": "apply", "keys": ["own:1"], "clips": [g("clip")]})]);
+    add("lens", vec![json!({"op": "save", "clip": g("clip")}), json!({"op": "apply", "clips": [g("clip")]})]);
     // the clipboard holds none; the bin holds nothing
     add("gap", vec![json!({"op": "paste", "at": "1s", "tracks": ["V1"]})]);
     add("timeline_build", vec![json!({"op": "media", "bin": g("bin")})]);
-    add("conform", vec![json!({"op": "link", "clip": g("pic"), "media": g("other_still")})]);
+    add("conform", vec![json!({"op": "link", "clip": g("pic"), "media": g("other_still")}), json!({"op": "compare", "media": g("sound"), "from": "1s"})]);
     add("media_text", vec![json!({"op": "list", "id": g("still_media")}), json!({"op": "subtitles", "id": g("still_media"), "clip": g("pic")})]);
     add("media_subclip", vec![json!({"op": "lift", "ids": [g("still_media")]})]);
     add("render_preset", vec![json!({"op": "export", "ids": [g("own_preset")], "folder": s.dir})]);
@@ -794,6 +818,7 @@ fn only_wrong(s: &Stage) -> Vec<(&'static str, Value)> {
                 json!({"op": "planar", "clip": g("shot"), "points": [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], "at": "7s"}),
             ],
         );
+        add("lens", vec![json!({"op": "analyze", "clips": [g("shot")], "at": "7s"})]);
         add(
             "stabilize",
             vec![
@@ -1081,6 +1106,7 @@ swept!(
     job,
     keyframe,
     keywords,
+    lens,
     library,
     light_report,
     link,
@@ -1128,6 +1154,7 @@ swept!(
     snapshot,
     bin_file,
     sound_library,
+    sizing,
     speed,
     stabilize,
     still,
@@ -1148,6 +1175,7 @@ swept!(
     transition,
     trim,
     variables,
+    vfx,
     ui_control,
 );
 /// Arguments that name something or somewhere.
@@ -1186,11 +1214,20 @@ const NAMES: &[&str] = &[
 ];
 /// (tool, argument, why it is in no call here). "*": every argument of the tool.
 const ELSEWHERE: &[(&str, &str, &str)] = &[
+    ("media_sync", "at", "a moment where nothing lies has no angles: b_edit what_was_recorded_at_a_moment_is_an_angle"),
+    ("place", "angle", "a recording of the moment: b_edit what_was_recorded_at_a_moment_is_an_angle"),
+    ("timeline", "from", "a timeline or a state of it: b_edit changes_are_taken_over"),
     ("schema_get", "id", "a name of the schemas"),
+    ("conform", "to", "of a movie that has pictures: b_conform.rs"),
     ("command_run", "id", "a command of the interface"),
     ("ui_control", "id", "a command of the interface"),
     ("ui_control", "clips", "needs the window"),
     ("project", "media", "a switch"),
+    ("audio_monitor", "reference", "a level"),
+    ("audio_monitor", "to", "a choice of sides"),
+    ("audio_monitor", "source", "a bus of the open timeline: room.rs in pn-views"),
+    ("audio_record", "from", "a range of a layer, which has to be one: b_sound_layers.rs"),
+    ("audio_record", "to", "a range of a layer, which has to be one: b_sound_layers.rs"),
     ("grade_node", "fx", "a kind of effect"),
     ("grade_node", "key", "a switch"),
     ("comp", "key", "a switch"),
@@ -1207,6 +1244,7 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("media_location", "from", "a path"),
     ("media_location", "to", "a path"),
     ("media_manage", "to", "a folder"),
+    ("media_manage", "bin", "names of bins, made where they are not there: b_ingest.rs"),
     ("project_manager", "to", "a folder"),
     ("project_package", "to", "a folder"),
     ("project_package", "media", "a switch"),
@@ -1266,7 +1304,7 @@ fn changes(s: &Stage) -> Vec<(&'static str, Value)> {
 /// Tools that change the project and are in none of those calls. They need footage that moves, speech, files of other programs, or what another call
 /// answered; each has tests of its own with it.
 const WITH_FOOTAGE: &[&str] = &[
-    "assemble", "conform", "diff", "interchange", "media_analyze", "media_location", "media_manage", "media_proxy", "media_relink", "media_sync", "media_text", "motion_track", "privacy", "project_check", "project_package",
+    "assemble", "conform", "diff", "interchange", "lens", "media_analyze", "media_location", "media_manage", "media_proxy", "media_relink", "media_sync", "media_text", "motion_track", "privacy", "project_check", "project_package", "vfx",
     "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
 ];
 /// Tools that change no project, or work outside of the history.

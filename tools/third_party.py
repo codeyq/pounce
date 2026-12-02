@@ -16,6 +16,18 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
+# publications that numbers of colour and tables of codecs came from or were checked against: name, where, for what, the file of its licence in assets/licenses
+COLOUR = [
+    ("colour-science", "https://github.com/colour-science/colour", "curves, gamuts and patches of charts, checked", "colour-science.txt"),
+    ("OpenColorIO and its ACES configurations", "https://github.com/AcademySoftwareFoundation/OpenColorIO", "tonescale of ACES 2 and its test values, parameters of curves", "opencolorio.txt"),
+    ("ACES", "https://github.com/aces-aswf", "tonescale, output presets, gamut compression, camera spaces", "aces-apache-2.0.txt"),
+    ("ACES 1.3", "https://github.com/ampas/aces-dev", "camera matrices, gamut compression", "aces-dev-1.3.txt"),
+    ("dlogm-dctl", "https://github.com/jens-krause/dlogm-dctl", "measurements of D-Log M", "dlogm-dctl.txt"),
+    ("utility-dctls", "https://github.com/thatcherfreeman/utility-dctls", "curves, checked", "utility-dctls.txt"),
+    ("MediaInfoLib", "https://github.com/MediaArea/MediaInfoLib", "names of the metadata that Sony cameras write", "mediainfo.txt"),
+    ("minimp3", "https://github.com/lieff/minimp3", "code tables, bands and window of MP3", "minimp3.txt"),
+]
+
 
 def linked():
     m = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--offline"], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
@@ -64,6 +76,14 @@ def main():
         authors = sorted({re.sub(r"\s*<[^>]*>", "", a) for p in bare for a in p["authors"]})
         lines += ["### Crates without a licence file in their package", "", ", ".join(f"{p['name']} {p['version']}" for p in bare) + ".", ""]
         lines += ["Copyright (c) " + ("; ".join(authors) if authors else "the authors named in the repository above"), "", "```text", MIT, "```", ""]
+    d = ROOT / "crates/dnx"
+    read = lambda f: f.read_text(encoding="utf-8").strip()
+    lines += ["## A part of Pounce under another licence", "", "The DNxHD and DNxHR decoder (`crates/dnx`, in the source of this version of Pounce) is under the GNU Lesser General Public License, version 2.1 or later.", ""]
+    notice = read(d / "NOTICE.md").split("\n", 1)[1].replace("[LICENSE](LICENSE)", "the text below").replace("[DEVELOPING](../../docs/DEVELOPING.md)", "docs/DEVELOPING.md")
+    lines += [notice.strip(), "", "```text", read(d / "LICENSE"), "```", ""]
+    lines += ["## Numbers and methods", "", "Numbers of colour spaces and cameras, how they are rendered, and tables of codecs were taken from or checked against these publications. The code of Pounce is its own.", ""]
+    for name, url, what, f in COLOUR:
+        lines += [f"### {name}", "", f"{url} ({what})", "", "```text", read(ROOT / "assets/licenses" / f), "```", ""]
     text = "\n".join(lines).rstrip() + "\n"
     if "--check" in sys.argv:
         ok = OUT.exists() and OUT.read_text(encoding="utf-8") == text

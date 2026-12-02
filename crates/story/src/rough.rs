@@ -136,7 +136,7 @@ pub fn plan(lines: &[Line], sources: &[Source], o: &Options) -> Result<Plan> {
         let b = &lines[best];
         let mut why = vec![];
         if takes.len() > 1 {
-            why.push(Reason::new("take", takes.len() as f64, 0.0, format!("take {} of {}: {} heard with {:.2}, the most complete", takes.iter().position(|t| *t == best).unwrap_or(0) + 1, takes.len(), if b.confidence > 0.0 { "" } else { "not" }, b.confidence)));
+            why.push(Reason::new("take", takes.len() as f64, 0.0, format!("take {} of {}: {}heard with {:.2}, the most complete", takes.iter().position(|t| *t == best).unwrap_or(0) + 1, takes.len(), if b.confidence > 0.0 { "" } else { "not " }, b.confidence)));
         }
         let hits: Vec<&String> = terms.iter().filter(|t| b.text.to_lowercase().contains(t.as_str())).collect();
         let must = wishes.iter().any(|w| b.text.to_lowercase().contains(&w.to_lowercase()) || likeness(&b.text, w) > 0.8);
@@ -305,6 +305,8 @@ fn short(s: &str) -> String {
     }
     t
 }
+/// Other shots that stand beside one, at most.
+const ALTERNATES: usize = 2;
 /// Footage that shows what is spoken of.
 struct Roll {
     sources: Vec<Source>,
@@ -329,7 +331,7 @@ impl Roll {
             return None;
         }
         let hits = self.hits(l);
-        let mut best: Option<(f32, Cut)> = None;
+        let mut fit: Vec<(f32, Cut)> = vec![];
         for s in &self.sources {
             for (k, x) in s.facts.shots.iter().enumerate() {
                 if x.secs() < secs || unfit(x, secs.min(x.secs()), false).is_some() {
@@ -352,16 +354,30 @@ impl Roll {
                 };
                 let twin = self.used.iter().any(alike);
                 let score = relevance * 1.2 + 0.5 * x.keeper - 0.6 * seen - if twin { 0.5 } else { 0.0 } + 0.01 * crate::seed::noise(seed, s.media, k as u64 + from as u64);
-                if best.as_ref().is_none_or(|b| score > b.0) {
-                    let why = vec![
-                        Reason::new("words", relevance as f64, relevance * 1.2, if relevance > 0.2 { format!("shows what is said: {}", hit.map_or("", |h| h.why.as_str())) } else { "nothing shows what is said; a good shot".into() }),
-                        Reason::new("quality", x.keeper as f64, 0.5 * x.keeper, format!("keeper {:.2}, {}", x.keeper, x.movement().replace('_', " "))),
-                    ];
-                    best = Some((score, Cut { start: from, frames: to - from, track, media: s.media, name: s.name.clone(), shot: k, at, text: l.text.clone(), score, why, ..Default::default() }));
-                }
+                let why = vec![
+                    Reason::new("words", relevance as f64, relevance * 1.2, if relevance > 0.2 { format!("shows what is said: {}", hit.map_or("", |h| h.why.as_str())) } else { "nothing shows what is said; a good shot".into() }),
+                    Reason::new("quality", x.keeper as f64, 0.5 * x.keeper, format!("keeper {:.2}, {}", x.keeper, x.movement().replace('_', " "))),
+                ];
+                fit.push((score, Cut { start: from, frames: to - from, track, media: s.media, name: s.name.clone(), shot: k, at, text: l.text.clone(), score, why, ..Default::default() }));
             }
         }
-        let c = best?.1;
+        // (of equals the first)
+        fit.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut fit = fit.into_iter();
+        let (score, mut c) = fit.next()?;
+        // the next best stand beside it, as takes of the same place
+        c.others = fit
+            .take(ALTERNATES)
+            .map(|(s, x)| Other {
+                media: x.media,
+                name: x.name,
+                shot: x.shot,
+                at: x.at,
+                behind: ((score - s) * 1000.0).round() / 1000.0,
+                text: format!("another shot: {}", x.why.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join("; ")),
+                secs,
+            })
+            .collect();
         self.used.push((c.media, c.shot, c.at, c.at + secs));
         Some(c)
     }
@@ -408,6 +424,17 @@ mod tests {
         assert!(!said.iter().any(|s| s.contains("with sno") && !s.contains("snow")) && !said.iter().any(|s| s.starts_with("Um")), "{said:?}");
         let mountain = p.cuts.iter().find(|c| c.text.contains("snow and")).unwrap();
         assert!(mountain.others.len() == 1 && mountain.others[0].text.contains("another take"));
+        // what covers a joint has the next best shots beside it, as long as itself, never itself
+        let over: Vec<&Cut> = p.cuts.iter().filter(|c| c.track == 2).collect();
+        assert!(over.iter().any(|c| c.others.len() == ALTERNATES), "{over:?}");
+        for c in over {
+            // (what has been used is none: the last one to choose has what is left)
+            assert!((1..=ALTERNATES).contains(&c.others.len()), "{c:?}");
+            for x in &c.others {
+                assert!((x.secs - c.secs(p.rate)).abs() < 1e-9 && (x.media, x.shot) != (c.media, c.shot) && x.behind >= 0.0 && x.text.starts_with("another shot"), "{x:?}");
+            }
+            assert!(c.others.windows(2).all(|w| w[0].behind <= w[1].behind && w[0].media != w[1].media), "{c:?}");
+        }
         assert!(p.titles.len() == 1 && p.titles[0].text == "Anna" && p.markers.len() == said.len());
         assert!(p.left.iter().any(|l| l.why.contains("says nothing")));
         // the joints are covered with what is spoken of

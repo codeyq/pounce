@@ -283,10 +283,14 @@ impl Start {
         let rows = self.rows.clone();
         let n = rows.len();
         // arrows and Tab move, Return opens (7.1)
-        if !ui.editing_text() && !ui.any_popup() && n > 0 {
-            let step = if ui.key(Key::Down) || ui.key(Key::Tab) {
+        // (with full keyboard access Tab goes through everything that is here, and what has the keyboard is the one)
+        let walks = ui.tab_walks();
+        if walks && !ui.focus().is_none() {
+            self.hi = None;
+        } else if !ui.editing_text() && !ui.any_popup() && n > 0 {
+            let step = if ui.key(Key::Down) || !walks && ui.key(Key::Tab) {
                 1
-            } else if ui.key(Key::Up) || ui.input.take(Mods::SHIFT, Key::Tab) {
+            } else if ui.key(Key::Up) || !walks && ui.input.take(Mods::SHIFT, Key::Tab) {
                 n - 1
             } else {
                 0
@@ -309,7 +313,7 @@ impl Start {
             let b = rect(r.x + 16.0, y, r.w - 32.0, h);
             y += h;
             let id = ui.make_id(w.key.as_str());
-            let o = ui.interact(b, id, Sense::PART);
+            let o = ui.press_row("start", b, id);
             if o.hovered {
                 ui.draw.rrect(b, R3, t.bg_hover);
             }
@@ -427,8 +431,10 @@ impl Start {
                 }
                 What::Demo => {
                     document::begin(s, ui);
-                    if let Err(e) = demo(s) {
-                        s.toast(ui, Toast::new(ToastKind::Error, format!("{e:#}")));
+                    match demo(s) {
+                        // what to try it with stands beside it
+                        Ok(()) => crate::guide::open(s, ui),
+                        Err(e) => s.toast(ui, Toast::new(ToastKind::Error, format!("{e:#}"))),
                     }
                 }
                 What::Open(p) => document::open(s, ui, p.clone()),

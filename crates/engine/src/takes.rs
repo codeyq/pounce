@@ -20,10 +20,20 @@ pub const TRACK: &str = "take.track";
 pub const SEQ: &str = "take.timeline";
 pub const NUMBER: &str = "take.number";
 
+/// A track that is recorded, and which channel of the input it gets (from 1 on; 0: all of them, as the file has them).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Armed {
+    pub track: Id,
+    pub input: u32,
+}
 #[derive(Clone)]
 pub struct Plan {
     pub seq: Id,
-    pub track: Id,
+    /// At least one.
+    pub tracks: Vec<Armed>,
+    /// The range `at` to `until`, which is that of the marks, is played again and again: every pass becomes a layer of each track. As often as this; 0: until
+    /// it is stopped. None: once, and no layers.
+    pub passes: Option<u32>,
     /// Punch in; the clip begins here. What was recorded before (the pre-roll) is a handle of it.
     pub at: Time,
     /// Punch out; None = until it is stopped.
@@ -65,6 +75,10 @@ pub struct Status {
     /// The input was taken out of the output because it fed back.
     pub feedback_cut: bool,
     pub last: Option<Take>,
+    /// All that came of the last recording: one per track, and per pass of a loop.
+    pub all: Vec<Take>,
+    /// Passes of a loop that are finished.
+    pub passes: u32,
     pub error: String,
 }
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
@@ -80,6 +94,9 @@ pub struct Take {
     pub file_start: Time,
     pub lost_frames: u64,
     pub clipped: u64,
+    /// The layer that it is on, and which pass of the loop it is (from 1 on); 0: none.
+    pub layer: Id,
+    pub pass: u32,
 }
 #[derive(Default)]
 struct Shared {
@@ -96,10 +113,12 @@ pub struct VoiceOver {
     fake: Mutex<Option<Arc<Fake>>>,
     /// Input device where a recording names none, "" = the system's default.
     input: Mutex<String>,
+    /// Tracks that the next recording is for, where it names none.
+    armed: Mutex<Vec<Armed>>,
 }
 impl VoiceOver {
     pub fn new(doc: Arc<Document>, sound: Arc<Sound>, playback: Arc<Playback>) -> VoiceOver {
-        VoiceOver { doc, sound, playback, sh: Arc::default(), run: Mutex::new(None), fake: Mutex::new(None), input: Mutex::default() }
+        VoiceOver { doc, sound, playback, sh: Arc::default(), run: Mutex::new(None), fake: Mutex::new(None), input: Mutex::default(), armed: Mutex::default() }
     }
     /// Tests: recordings come from here and never from a device.
     pub fn set_fake(&self, f: Option<Arc<Fake>>) {
@@ -108,6 +127,12 @@ impl VoiceOver {
     /// The input device of recordings that name none; "" follows the system.
     pub fn set_input(&self, uid: &str) {
         *self.input.lock() = uid.into()
+    }
+    pub fn arm(&self, tracks: Vec<Armed>) {
+        *self.armed.lock() = tracks
+    }
+    pub fn armed(&self) -> Vec<Armed> {
+        self.armed.lock().clone()
     }
     /// What a recording that names this device is made with.
     pub fn source(&self, named: &str) -> Source {
@@ -140,8 +165,17 @@ impl VoiceOver {
         }
         let (opened, p) = self.doc.here();
         let s = p.seq(plan.seq).context("no such timeline")?;
-        let t = s.audio.iter().find(|t| t.id == plan.track).context("that is not an audio track")?;
-        ensure!(!t.locked, "track {} is locked", s.track_label(t.id));
+        ensure!(!plan.tracks.is_empty(), "no track is named or armed");
+        for (i, x) in plan.tracks.iter().enumerate() {
+            let t = s.audio.iter().find(|t| t.id == x.track).context("that is not an audio track")?;
+            ensure!(!t.locked, "track {} is locked", s.track_label(t.id));
+            ensure!(plan.tracks[..i].iter().all(|y| y.track != x.track), "track {} is named twice", s.track_label(t.id));
+            ensure!(plan.passes.is_none() || t.feed.layer_of == 0, "{} is a layer: a loop is recorded for the track that it belongs to", s.track_label(t.id));
+        }
+        if plan.passes.is_some() {
+            ensure!(s.mark_in == Some(plan.at) && s.mark_out.is_some() && s.mark_out == plan.until, "a loop is recorded between the marks of the timeline: set in and out (timeline op=set_range) and leave at and until out");
+            ensure!(plan.until.is_some_and(|u| (u - plan.at).secs() >= 0.5), "the marked range is shorter than half a second");
+        }
         ensure!(plan.until.is_none_or(|u| u > plan.at), "the punch out is not behind the punch in");
         ensure!((0.0..=30.0).contains(&plan.preroll) && plan.count <= 16 && (0.2..=4.0).contains(&plan.beat), "pre-roll 0 to 30 s, up to 16 beeps, 0.2 to 4 s apart");
         if plan.monitor && let Some(why) = self.monitor_problem() {
@@ -155,6 +189,9 @@ impl VoiceOver {
             None => self.source(&plan.device),
         };
         let mut rec = Recorder::open(&src, player.listen().clone())?;
+        if let Some(x) = plan.tracks.iter().find(|x| x.input > rec.channels) {
+            bail!("the input has {} channels: there is no channel {} for {}", rec.channels, x.input, s.track_label(x.track));
+        }
         std::fs::create_dir_all(&plan.dir).with_context(|| format!("cannot make the folder {}", plan.dir.display()))?;
         let path = free_name(&plan.dir, &plan.name);
         rec.start(&path)?;
@@ -181,7 +218,10 @@ impl VoiceOver {
             };
             let mut s = sh.status.lock();
             match r {
-                Ok(t) => s.last = t,
+                Ok(t) => {
+                    s.all = t.unwrap_or_default();
+                    s.last = s.all.last().cloned();
+                }
                 Err(e) => {
                     logw!("audio", "recording: {e:#}");
                     s.error = format!("{e:#}")
@@ -236,9 +276,9 @@ fn free_name(dir: &std::path::Path, name: &str) -> PathBuf {
 }
 /// What is known about time when a recording ends.
 struct End {
-    /// Timeline position minus host time, in seconds.
-    map: f64,
-    /// Where the take ends on the timeline.
+    /// Timeline position minus host time, in seconds; of a loop for every pass, as if it went on.
+    maps: Vec<f64>,
+    /// Where the take ends on the timeline (of a loop as if it went on).
     until: Option<Time>,
 }
 fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playback: &Arc<Playback>, doc: &Arc<Document>, sh: &Shared) -> End {
@@ -252,6 +292,10 @@ fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playbac
     // without pictures or sound to roll, time runs from here
     let mut map = plan.at.secs() - (begun as f64 * ns + lead);
     let mut sure = false;
+    // a loop: its length, what every pass was measured by, whether the marks were repeated before
+    let turn = plan.passes.and(plan.until).map(|u| (u - plan.at).secs());
+    let mut maps: Vec<f64> = vec![];
+    let looped = playback.state().looping;
     if plan.count > 0 && wait > 0.0 {
         let first = begun + ((lead - plan.count as f64 * plan.beat) * 1e9) as u64;
         player.listen().count_in(first, step, plan.count);
@@ -267,6 +311,9 @@ fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playbac
         if !playing && now as f64 * ns >= begun as f64 * ns + wait && runs() {
             playing = true;
             playback.set_sequence(plan.seq);
+            if turn.is_some() {
+                playback.set_loop(true);
+            }
             playback.seek(from, false);
             playback.play(1.0);
         }
@@ -274,7 +321,14 @@ fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playbac
             let (t, host) = player.clock();
             // the clock stands until the first sample is heard
             if t > from + Time(FLICKS / 20) {
+                // a loop comes back to where it was: it is counted on
+                let k = turn.filter(|_| sure).map_or(0.0, |l| ((host as f64 * ns + map - t.secs()) / l).round().max(0.0));
+                let t = t + Time::from_secs(k * turn.unwrap_or(0.0));
                 let m = t.secs() - host as f64 * ns;
+                if turn.is_some() {
+                    maps.resize(maps.len().max(k as usize + 1), m);
+                    maps[k as usize] = m;
+                }
                 if !sure && plan.count > 0 {
                     let at = ((plan.at.secs() - m) * 1e9) as u64;
                     player.listen().count_in(at.saturating_sub(step * plan.count as u64), step, plan.count);
@@ -288,17 +342,21 @@ fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playbac
             s.input = Some(rec.state());
             s.to_go = plan.at.secs() - here;
             s.beats_left = if plan.count == 0 { 0 } else { ((s.to_go / plan.beat).ceil().max(0.0) as u32).min(plan.count) };
+            s.passes = turn.map_or(0, |l| ((here - plan.at.secs()) / l).max(0.0) as u32);
             s.phase = if here >= plan.at.secs() { Phase::Recording } else if playing { Phase::PreRoll } else { Phase::CountIn };
         }
-        if let Some(u) = plan.until
-            && rec.reached() as f64 * ns + map >= u.secs() + 0.02
-        {
+        // (a loop ends with the last of its passes)
+        let last = match (turn, plan.passes) {
+            (Some(l), Some(n)) => (n > 0).then_some(plan.at.secs() + l * n as f64),
+            _ => plan.until.map(|u| u.secs()),
+        };
+        if last.is_some_and(|u| rec.reached() as f64 * ns + map >= u + 0.02) {
             break;
         }
         // the person paused the timeline (at its end the recording goes on)
         if playing && sure && !playback.is_playing() {
             let end = doc.snapshot().seq(plan.seq).map_or(Time::ZERO, |s| s.duration());
-            if Time::from_secs(here) + Time(FLICKS / 4) < end {
+            if turn.is_some() || Time::from_secs(here) + Time(FLICKS / 4) < end {
                 stopped_early = true;
                 break;
             }
@@ -312,50 +370,121 @@ fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playbac
     if playing {
         playback.pause();
     }
+    if turn.is_some() {
+        playback.set_loop(looped);
+        let most = plan.passes.filter(|n| *n > 0).map_or(f64::MAX, |n| plan.at.secs() + turn.unwrap_or(0.0) * n as f64);
+        return End { maps: if maps.is_empty() { vec![map] } else { maps }, until: Some(Time::from_secs(here.max(0.0).min(most))) };
+    }
     let until = plan.until.filter(|u| !stopped_early && u.secs() <= here + 0.1).unwrap_or_else(|| Time::from_secs(here.max(0.0)));
-    End { map, until: Some(until) }
+    End { maps: vec![map], until: Some(until) }
 }
-/// The take becomes a media item and a clip.
+/// The recording becomes a media item, and a clip of it on every track (of a loop, for every pass, on a layer of it).
 /// The project that was open when the recording began gets it, no other one; the file is kept in any case.
-fn keep(plan: &Plan, r: &Recorded, end: End, doc: &Arc<Document>, opened: u64) -> Result<Take> {
+fn keep(plan: &Plan, r: &Recorded, end: End, doc: &Arc<Document>, opened: u64) -> Result<Vec<Take>> {
     ensure!(r.frames > 0, "nothing was recorded");
-    let t0 = Time::from_secs(r.host as f64 * 1e-9 + end.map);
-    let have = t0 + Time::from_scale(r.frames as i64, r.rate as i64);
+    let began = |map: f64| Time::from_secs(r.host as f64 * 1e-9 + map);
+    let long = Time::from_scale(r.frames as i64, r.rate as i64);
+    let t0 = began(end.maps.first().copied().unwrap_or(0.0));
+    let have = t0 + long;
     let mut item = crate::import::item(&r.path)?;
     let path = item.path.clone();
     let until = end.until.unwrap_or(have).min(have);
-    let (take, _) = doc.edit_in(Some(opened), None, "Record voice", "", |p| {
+    let first = plan.tracks[0].track;
+    let label = if plan.tracks.len() > 1 { "Record tracks" } else { "Record voice" };
+    let (takes, _) = doc.edit_in(Some(opened), None, label, "", |p| {
         let seq = p.seq(plan.seq).cloned().context("the timeline is gone; the recording is kept as a file")?;
         let rate = seq.rate;
         let start = rate.snap(plan.at.max(t0 + rate.frame_dur() - Time(1)).max(Time::ZERO));
         let stop = rate.snap_down(until);
         ensure!(stop > start, "the recording ended before the punch in; it is kept as {path}");
-        let number = takes(p, plan.seq, plan.track).last().map_or(1, |t| t.1 + 1);
-        for (k, v) in [(T0, t0.0.to_string()), (TRACK, plan.track.to_string()), (SEQ, plan.seq.to_string()), (NUMBER, number.to_string())] {
+        let number = takes(p, plan.seq, first).last().map_or(1, |t| t.1 + 1);
+        let on = plan.tracks.iter().map(|x| x.track.to_string()).collect::<Vec<_>>().join(",");
+        for (k, v) in [(T0, t0.0.to_string()), (TRACK, on), (SEQ, plan.seq.to_string()), (NUMBER, number.to_string())] {
             item.info.meta.insert(k.into(), v);
         }
         item.name = format!("{} take {number}", plan.name);
         item.bin = bin(p);
         let media = p.add_media(item.clone());
-        let track = if fits(p, &seq, plan.track, start, stop) { plan.track } else { free(p, plan.seq, start, stop)? };
-        let src = SourceSpec { media, want_video: false, want_audio: true, src_in: Some((start - t0).max(Time::ZERO)), src_out: Some(stop - t0), ..Default::default() };
-        let placed = place(p, plan.seq, &src, PlaceMode::Overwrite, start, None, Some(track), None)?;
-        let clip = *placed.audio.first().context("the take was not placed")?;
-        let c = p.clip_mut(plan.seq, clip)?;
-        // to the sample, not to the frame of the source
-        c.src_in = (start - t0).max(Time::ZERO);
-        c.dur = c.dur.min(have - t0 - c.src_in);
-        Ok(Take { media, clip, track, number, path: path.clone(), start, dur: c.dur, file_start: t0, lost_frames: r.lost, clipped: r.clipped })
+        // a part of the file, to the sample, on a track: [start, stop) of the timeline, whose first sample is `from` in the file
+        let mut put = |p: &mut Project, track: Id, input: u32, (start, stop): (Time, Time), from: Time| -> Result<(Id, Time)> {
+            let src = SourceSpec { media, want_video: false, want_audio: true, src_in: Some(from), src_out: Some((from + (stop - start)).min(long)), ..Default::default() };
+            let placed = place(p, plan.seq, &src, PlaceMode::Overwrite, start, None, Some(track), None)?;
+            let clip = *placed.audio.first().context("the take was not placed")?;
+            let c = p.clip_mut(plan.seq, clip)?;
+            // to the sample, not to the frame of the source
+            c.src_in = from;
+            c.dur = c.dur.min(long - from);
+            if input > 0 {
+                c.channel_mode = 3 + input as u8;
+            }
+            Ok((clip, c.dur))
+        };
+        let mut out = vec![];
+        let take = |clip: Id, dur: Time, track: Id, start: Time, file_start: Time| Take { media, clip, track, number, path: path.clone(), start, dur, file_start, lost_frames: r.lost, clipped: r.clipped, layer: 0, pass: 0 };
+        if plan.passes.is_none() {
+            for x in &plan.tracks {
+                let track = if fits(p, &seq, x.track, start, stop) { x.track } else { free(p, plan.seq, start, stop)? };
+                let (clip, dur) = put(p, track, x.input, (start, stop), (start - t0).max(Time::ZERO))?;
+                out.push(take(clip, dur, track, start, t0));
+            }
+            return Ok(out);
+        }
+        // every pass, by what it was measured by itself: whole ones, and the last one as far as it goes
+        let turn = plan.until.map_or(Time::ZERO, |u| u - plan.at);
+        let mut parts: Vec<(u32, Time, Time, Time)> = vec![];
+        for (k, map) in end.maps.iter().enumerate() {
+            let t0 = began(*map);
+            let from = plan.at + Time(turn.0 * k as i64);
+            let reach = until.min(from + turn).min(t0 + long);
+            // (the first one may have begun a little late)
+            let late = rate.snap_down((t0 - from).max(Time::ZERO) + rate.frame_dur() - Time(1)).min(turn);
+            let long = rate.snap_down(reach - from);
+            if long - late >= Time(FLICKS / 4) {
+                parts.push((k as u32 + 1, plan.at + late, plan.at + long, from + late - t0));
+            }
+        }
+        ensure!(!parts.is_empty(), "the recording ended before a pass was a quarter of a second long; it is kept as {path}");
+        for x in &plan.tracks {
+            for (pass, a, b, from) in &parts {
+                let name = format!("{} pass {pass}", plan.name);
+                let layer = pn_model::edit::layers::add_layer(p, plan.seq, x.track, &name)?;
+                let (clip, dur) = put(p, layer, x.input, (*a, *b), *from)?;
+                out.push(Take { layer, pass: *pass, ..take(clip, dur, x.track, *a, began(end.maps[*pass as usize - 1])) });
+            }
+            // what was there stays, as a layer; the newest whole pass is what is heard
+            let whole = parts.iter().rev().find(|v| v.2 - v.1 == turn).or(parts.last()).copied();
+            let Some((pass, a, b, from)) = whole else { continue };
+            let s = p.seq(plan.seq).cloned().context("timeline")?;
+            let was: Vec<ClipRef> = s.track(x.track).map(|t| t.clips.iter().filter(|c| c.start < b && c.end() > a).cloned().collect()).unwrap_or_default();
+            if !was.is_empty() {
+                let keep = pn_model::edit::layers::add_layer(p, plan.seq, x.track, &format!("{} before", plan.name))?;
+                for c in was {
+                    let id = p.new_id();
+                    let mut k = (*c).clone();
+                    (k.id, k.link, k.head, k.tail) = (id, 0, None, None);
+                    for e in &mut k.afx {
+                        e.id = p.new_id()
+                    }
+                    k.markers.clear();
+                    p.track_mut(plan.seq, keep)?.clips.push(Arc::new(k));
+                }
+            }
+            let (clip, dur) = put(p, x.track, x.input, (a, b), from)?;
+            out.push(Take { pass, ..take(clip, dur, x.track, a, began(end.maps[pass as usize - 1])) });
+        }
+        Ok(out)
     })?;
-    Ok(take)
+    Ok(takes)
 }
 /// Takes of a track: (media, number, start of the file on the timeline), by number.
 pub fn takes(p: &Project, seq: Id, track: Id) -> Vec<(Id, u32, Time)> {
     let num = |m: &MediaItem, k: &str| m.info.meta.get(k).and_then(|v| v.parse::<i64>().ok());
+    // (a recording for several tracks is a take of each)
+    let of = |m: &MediaItem| m.info.meta.get(TRACK).is_some_and(|v| v.split(',').any(|t| t.parse() == Ok(track)));
     let mut v: Vec<(Id, u32, Time)> = p
         .media
         .values()
-        .filter(|m| num(m, SEQ) == Some(seq as i64) && num(m, TRACK) == Some(track as i64))
+        .filter(|m| num(m, SEQ) == Some(seq as i64) && of(m))
         .filter_map(|m| Some((m.id, num(m, NUMBER)? as u32, Time(num(m, T0)?))))
         .collect();
     v.sort_by_key(|t| t.1);
@@ -491,7 +620,7 @@ mod tests {
         })
     }
     fn plan(seq: Id, track: Id, dir: &Path) -> Plan {
-        Plan { seq, track, at: Time::SECOND * 2, until: Some(Time::SECOND * 4), preroll: 1.0, count: 2, beat: 0.4, device: String::new(), monitor: false, dir: dir.into(), name: "VO".into() }
+        Plan { seq, tracks: vec![Armed { track, input: 0 }], passes: None, at: Time::SECOND * 2, until: Some(Time::SECOND * 4), preroll: 1.0, count: 2, beat: 0.4, device: String::new(), monitor: false, dir: dir.into(), name: "VO".into() }
     }
     /// Where the clicks of a take are on the timeline.
     fn clicks(e: &Engine, seq: Id, clip: Id) -> Vec<f64> {
@@ -632,6 +761,160 @@ mod tests {
         }
         stop.store(true, Release);
         m.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// aud-layers: eight tracks from one input of eight channels: what came at one moment lies at one sample of the timeline on all of them, each track has its
+    /// own channel of it, and it lies where it was played.
+    #[test]
+    fn eight_tracks_lie_at_one_sample() {
+        let (e, _, seq, track) = rig(10);
+        let mut tracks = vec![track];
+        e.doc.edit("Tracks", "", |p| {
+            for _ in 0..7 {
+                tracks.push(pn_model::edit::add_track(p, seq, TrackKind::Audio, None, "")?);
+            }
+            Ok(())
+        }).unwrap();
+        let f = Fake::new(8, 48000.0);
+        e.voice.set_fake(Some(f.clone()));
+        let dir = scratch("eight");
+        let stop = Arc::new(AtomicBool::new(false));
+        // channel k hears the click at 0.1·(k+1) of full scale
+        let h = {
+            let (e, f, stop) = (e.clone(), f.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let t0 = host_time_ns();
+                let mut n = 0u64;
+                while !stop.load(Acquire) {
+                    let due = t0 + n * 1_000_000_000 / 48000;
+                    if due + 10_000_000 > host_time_ns() {
+                        std::thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    let mut x = vec![0.0f32; 480 * 8];
+                    if let Some(p) = e.sound.opened().filter(|p| p.is_playing()) {
+                        for (i, v) in x.chunks_exact_mut(8).enumerate() {
+                            let t = p.position_at(due + i as u64 * 1_000_000_000 / 48000).secs();
+                            if t > 0.5 && t.fract() < 0.001 {
+                                v.iter_mut().enumerate().for_each(|(k, v)| *v = 0.1 * (k + 1) as f32);
+                            }
+                        }
+                    }
+                    f.push(&x, due);
+                    n += 480;
+                }
+            })
+        };
+        let armed: Vec<Armed> = tracks.iter().enumerate().map(|(k, t)| Armed { track: *t, input: k as u32 + 1 }).collect();
+        // (what there is not is said before anything rolls)
+        let nine = Plan { tracks: vec![Armed { track, input: 9 }], ..plan(seq, track, &dir) };
+        let why = format!("{:#}", e.voice.start(nine).unwrap_err());
+        assert!(why.contains("8 channels") && why.contains("channel 9"), "{why}");
+        let twice = Plan { tracks: vec![armed[0], armed[0]], ..plan(seq, track, &dir) };
+        assert!(format!("{:#}", e.voice.start(twice).unwrap_err()).contains("twice"));
+        let before = e.project();
+        e.voice.start(Plan { tracks: armed, ..plan(seq, track, &dir) }).unwrap();
+        e.voice.wait().unwrap().unwrap();
+        let all = e.voice.status().all;
+        assert_eq!(all.iter().map(|t| t.track).collect::<Vec<_>>(), tracks);
+        assert!(all.iter().all(|t| t.media == all[0].media && t.start == all[0].start && t.dur == all[0].dur), "{all:?}");
+        stop.store(true, Release);
+        h.join().unwrap();
+        // what every track sounds like alone
+        let p = e.project();
+        let s = p.seq(seq).unwrap().clone();
+        let mut at: Vec<Vec<usize>> = vec![];
+        let m = p.media_item(all[0].media).unwrap();
+        e.sound.assets.get_blocking(m);
+        for (k, t) in tracks.iter().enumerate() {
+            let mut q = (*s).clone();
+            for x in &mut q.audio {
+                let x = Arc::make_mut(x);
+                x.muted = x.id != *t;
+            }
+            let (from, n) = (95_000i64, 100_000usize);
+            let mut y = vec![0.0f32; n * 2];
+            let o = pn_audio::RenderOpts { meters: false, ..pn_audio::RenderOpts::offline() };
+            pn_audio::Mixer::new(48000).render(&p, &Arc::new(q), from, &mut y, &*e.sound.assets, &o);
+            let want = 0.1 * (k + 1) as f32;
+            let top = y.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            assert!((top / want - 1.0).abs() < 0.02 || (top * std::f32::consts::SQRT_2 / want - 1.0).abs() < 0.02, "track {k} has {top}, not channel {}", k + 1);
+            let on: Vec<usize> = (1..n).filter(|i| y[2 * i].abs() > top * 0.5 && y[2 * (i - 1)].abs() <= top * 0.5).collect();
+            assert!(!on.is_empty(), "track {k}");
+            at.push(on);
+        }
+        for (k, v) in at.iter().enumerate() {
+            assert_eq!(v.len(), at[0].len());
+            for (a, b) in v.iter().zip(&at[0]) {
+                assert!(a.abs_diff(*b) <= 1, "track {k}: {v:?} and {:?}", at[0]);
+            }
+        }
+        for i in &at[0] {
+            let t = (95_000 + i) as f64 / 48000.0;
+            assert!((t - t.round()).abs() < 0.005, "{t}");
+        }
+        e.doc.undo();
+        assert_eq!(*e.project(), *before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// A loop over the marks: every pass is a layer, each where it was played; the newest whole one is on the track, what was there before is a layer too; one
+    /// step of undo takes all of it; layers are not heard.
+    #[test]
+    fn a_loop_is_recorded_into_layers() {
+        let (e, f, seq, track) = rig(10);
+        let dir = scratch("loop");
+        let (a, b) = (Time::SECOND, Time::SECOND * 3);
+        let p0 = plan(seq, track, &dir);
+        let no = Plan { at: a, until: Some(b), passes: Some(3), ..plan(seq, track, &dir) };
+        assert!(format!("{:#}", e.voice.start(no).unwrap_err()).contains("marks"));
+        e.doc.edit("Marks", "", |p| {
+            let s = p.seq_mut(seq)?;
+            (s.mark_in, s.mark_out) = (Some(a), Some(b));
+            Ok(())
+        }).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let m = mic(&e, &f, &stop);
+        // something is there before
+        e.voice.start(Plan { at: a, until: Some(b), preroll: 0.3, count: 0, ..plan(seq, track, &dir) }).unwrap();
+        let first = e.voice.wait().unwrap().unwrap();
+        let before = e.project();
+        e.voice.start(Plan { at: a, until: Some(b), passes: Some(3), preroll: 0.5, count: 0, ..p0 }).unwrap();
+        e.voice.wait().unwrap().unwrap();
+        stop.store(true, Release);
+        m.join().unwrap();
+        let st = e.voice.status();
+        assert_eq!(st.error, "");
+        let p = e.project();
+        let s = p.seq(seq).unwrap().clone();
+        let layers: Vec<Id> = s.layers(track).map(|t| t.id).collect();
+        assert_eq!(layers.len(), 4, "three passes and what was there: {:?}", s.layers(track).map(|t| &t.name).collect::<Vec<_>>());
+        let passes: Vec<(u32, Id)> = st.all.iter().filter(|t| t.layer != 0).map(|t| (t.pass, t.layer)).collect();
+        assert_eq!(passes.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 3]);
+        for (pass, layer) in &passes {
+            let c = &s.track(*layer).unwrap().clips[0];
+            assert!(c.start >= a && c.end() <= b && (c.dur.secs() - 2.0).abs() < 0.1, "pass {pass}: {:?} {:?}", c.start, c.dur);
+            // clicks of the timeline lie at whole seconds of it, whichever pass they came in
+            let k: Vec<f64> = clicks(&e, seq, c.id).into_iter().filter(|x| *x > a.secs() + 0.1 && *x < b.secs() - 0.1).collect();
+            assert!(!k.is_empty(), "pass {pass}");
+            for x in &k {
+                assert!((x - x.round()).abs() < 0.005, "pass {pass}: {k:?}");
+            }
+        }
+        // the passes are other parts of the file
+        let from: Vec<Time> = passes.iter().map(|x| s.track(x.1).unwrap().clips[0].src_in).collect();
+        assert!(from.windows(2).all(|w| (w[1] - w[0] - Time::SECOND * 2).secs().abs() < 0.1), "{from:?}");
+        // the track has the newest whole one
+        let home = &s.track(track).unwrap().clips;
+        assert_eq!(home.len(), 1, "{:?} {:?}", home.iter().map(|c| (c.start.secs(), c.end().secs(), c.src_in.secs())).collect::<Vec<_>>(), st.all);
+        assert_eq!(home[0].src_in, *from.last().unwrap());
+        // what was there is kept
+        let kept = s.layers(track).find(|t| !passes.iter().any(|x| x.1 == t.id)).unwrap();
+        assert_eq!((kept.clips[0].media, kept.clips[0].src_in), (first.media, p.seq(seq).map(|_| before.seq(seq).unwrap().clip(first.clip).unwrap().src_in).unwrap()));
+        // not a layer is heard
+        let h = pn_model::mixing::Heard::of(&s);
+        assert!(layers.iter().all(|l| !h.sounds(*l)) && h.sounds(track));
+        e.doc.undo();
+        assert_eq!(*e.project(), *before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
     /// The place is right to 5 ms (here to 1) of inputs of other rates and channels.

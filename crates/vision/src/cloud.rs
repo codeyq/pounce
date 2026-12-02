@@ -151,6 +151,55 @@ pub fn track_behind(
     o: &TrackOptions,
     hidden: &dyn Fn(i64) -> Vec<Vec<P2>>,
     ctl: &Ctl,
+    seen: impl FnMut(&PlaneSample, &[TrackPoint]) -> bool,
+) -> Result<PlaneTrack> {
+    track_chosen(src, region, reference, from, to, o, &Chosen::default(), hidden, ctl, seen)
+}
+/// What somebody says of the features in a region, as it lies in the reference frame (normalized).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chosen {
+    /// Places with a radius (in heights of the picture) where no feature counts; they go where the region goes.
+    pub leave_out: Vec<(P2, f64)>,
+    /// Features that are there besides.
+    pub add: Vec<P2>,
+}
+impl Chosen {
+    /// The places that are left out, moved by what the region did.
+    fn outlines(&self, m: &Mat3, aspect: f64) -> Vec<Vec<P2>> {
+        let ring = |(c, r): &(P2, f64)| (0..16).map(|i| (i as f64 / 16.0 * std::f64::consts::TAU).sin_cos()).map(|(s, k)| apply(m, [c[0] + k * r / aspect, c[1] + s * r])).collect();
+        self.leave_out.iter().map(ring).collect()
+    }
+    fn tracker(&self, first: Arc<Pyramid>, reference: i64, region: &Region, o: &TrackOptions, hidden: Vec<Vec<P2>>) -> Result<CloudTracker> {
+        let aspect = first.w() as f64 / first.h() as f64;
+        let out: Vec<Vec<P2>> = self.outlines(&Mat3::ID, aspect);
+        let mut t = CloudTracker::behind(first, reference, region, o, &[hidden, out].concat())?;
+        // (also those that were only near enough to be measured)
+        let out = &self.leave_out;
+        t.remove_points(|p| out.iter().any(|(c, r)| ((p.p[0] - c[0]) * aspect).hypot(p.p[1] - c[1]) <= *r));
+        for p in &self.add {
+            t.add_point(*p)?;
+        }
+        ensure!(t.points().len() >= 3, "{} feature(s) are left in the region: leave fewer out, or add some", t.points().len());
+        Ok(t)
+    }
+}
+/// The features that a region would be followed by, in a frame.
+pub fn features(src: &Arc<dyn VideoSource>, region: &Region, reference: i64, o: &TrackOptions, chosen: &Chosen) -> Result<Vec<TrackPoint>> {
+    let first = gray(start(src, reference, &Want::luma(o.size, 5))?)?;
+    Ok(chosen.tracker(first, reference, region, o, vec![])?.points().to_vec())
+}
+/// The same with a word about its features.
+#[allow(clippy::too_many_arguments)]
+pub fn track_chosen(
+    src: &Arc<dyn VideoSource>,
+    region: &Region,
+    reference: i64,
+    from: i64,
+    to: i64,
+    o: &TrackOptions,
+    chosen: &Chosen,
+    hidden: &dyn Fn(i64) -> Vec<Vec<P2>>,
+    ctl: &Ctl,
     mut seen: impl FnMut(&PlaneSample, &[TrackPoint]) -> bool,
 ) -> Result<PlaneTrack> {
     checked(src.as_ref(), reference, from, to)?;
@@ -166,14 +215,14 @@ pub fn track_behind(
         if end == reference || !go {
             continue;
         }
-        let mut t = CloudTracker::behind(first.clone(), reference, region, o, &hidden(reference))?;
+        let mut t = chosen.tracker(first.clone(), reference, region, o, hidden(reference))?;
         out.push(t.start());
         let base = done;
         let progress = |p: f64| (ctl.progress)((base + p * (end - reference).abs() as f64) / total);
         let dir = (end - reference).signum();
         read_all(src, Order::new(reference + dir, end), &want, &Ctl { progress: &progress, cancelled: ctl.cancelled }, |f| {
             let i = f.index;
-            t.hide(&hidden(i));
+            t.hide(&[hidden(i), chosen.outlines(&t.last, w / h)].concat());
             let s = if f.concealed { t.missed(i) } else { t.step(i, gray(f)?) };
             out.push(s);
             go = seen(&s, t.points());
@@ -182,7 +231,7 @@ pub fn track_behind(
         done += (end - reference).abs() as f64;
     }
     if out.samples.is_empty() {
-        out.push(CloudTracker::behind(first, reference, region, o, &hidden(reference))?.start());
+        out.push(chosen.tracker(first, reference, region, o, hidden(reference))?.start());
     }
     out.fill_gaps();
     Ok(out)
@@ -262,5 +311,22 @@ fn bridge(t: &mut PointTrack) {
             let x = (i - w[0]) as f64 / (w[1] - w[0]) as f64;
             t.samples[i].p = [a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// What is left out lies on the region: where that went, turned and grew, its places are.
+    #[test]
+    fn what_is_left_out_lies_on_the_region() {
+        let c = Chosen { leave_out: vec![([0.5, 0.5], 0.1)], add: vec![] };
+        let mid = |o: &[P2]| o.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / o.len() as f64, a[1] + p[1] / o.len() as f64]);
+        let here = &c.outlines(&Mat3::ID, 2.0)[0];
+        assert!((mid(here)[0] - 0.5).abs() < 1e-9 && here.iter().all(|p| (((p[0] - 0.5) * 2.0).hypot(p[1] - 0.5) - 0.1).abs() < 1e-9), "a circle of the picture");
+        let there = &c.outlines(&Mat3([2.0, 0.0, -0.4, 0.0, 2.0, -0.6, 0.0, 0.0, 1.0]), 2.0)[0];
+        let m = mid(there);
+        assert!((m[0] - 0.6).abs() < 1e-9 && (m[1] - 0.4).abs() < 1e-9, "{m:?}");
+        assert!(there.iter().all(|p| (((p[0] - m[0]) * 2.0).hypot(p[1] - m[1]) - 0.2).abs() < 1e-9), "twice as large");
     }
 }

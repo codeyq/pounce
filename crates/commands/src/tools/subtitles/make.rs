@@ -183,15 +183,19 @@ pub(super) fn pair(app: &App, a: &Args) -> Result<Out> {
     let first = a.track("track", &seq)?.or(seq.subs.first().map(|t| t.id)).context("there is no subtitle track")?;
     let t = seq.subs.iter().find(|t| t.id == first).cloned().context("track: that is not a subtitle track")?;
     if a.op() == "unpair" {
+        let pairs: Vec<(Id, Id)> = t.clips.iter().flat_map(|c| twins(&seq, t.id, c)).collect();
+        ensure!(!pairs.is_empty(), "track {} has no pair", seq.track_label(first));
+        // what is linked to a clip stays linked to it here, and goes alone there
         let links: std::collections::HashSet<Id> = t.clips.iter().map(|c| c.link).filter(|l| *l != 0).collect();
-        ensure!(!links.is_empty(), "track {} has no pair", seq.track_label(first));
         let (_, info) = app.mutate(a, "Unpair subtitles", |p| {
             for x in &mut p.seq_mut(seq.id)?.subs {
                 if x.clips.iter().any(|c| links.contains(&c.link)) {
                     let x = Arc::make_mut(x);
                     x.style.reset("position");
                     for c in x.clips.iter_mut().filter(|c| links.contains(&c.link)) {
-                        Arc::make_mut(c).link = 0
+                        if !seq.links_clips(c.link) || pairs.iter().any(|p| p.1 == c.id) {
+                            Arc::make_mut(c).link = 0
+                        }
                     }
                 }
             }
@@ -260,7 +264,9 @@ pub(super) fn pair(app: &App, a: &Args) -> Result<Out> {
         }
         ensure!(!pairs.is_empty(), "no subtitles of the two tracks are shown at the same time");
         for (x, y, from, to) in &pairs {
-            let link = p.new_id();
+            // (one that is linked to a clip takes the other one to it)
+            let of = |c: Id| seq.clip(c).map_or(0, |c| c.link);
+            let link = [of(*x), of(*y)].into_iter().find(|l| seq.links_clips(*l)).unwrap_or_else(|| p.new_id());
             p.clip_mut(seq.id, *x)?.link = link;
             let k = p.clip_mut(seq.id, *y)?;
             k.link = link;
@@ -278,12 +284,13 @@ pub(super) fn pair(app: &App, a: &Args) -> Result<Out> {
 }
 /// Subtitles in another language by the caller: without texts what is to be translated, with them the other track of a pair, its times those of the first.
 /// What the glossary has is translated as it says, or nothing is written.
-pub(super) fn translate(app: &App, a: &Args) -> Result<Out> {
-    match a.str("provider").unwrap_or("caller") {
-        "caller" => (),
-        "apple" => bail!("provider: the translation of macOS can be reached from Swift only and is not part of Pounce; provider=caller (default) gives the texts to whoever calls, who gives them back translated"),
-        x => bail!("provider: there is no '{x}'. Pounce sends nothing to a network and runs no other program for this; provider=caller (default) gives the texts to whoever calls, who gives them back translated"),
-    }
+pub(super) fn translate(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    let apple = match a.str("provider").unwrap_or("caller") {
+        "caller" => false,
+        "apple" => true,
+        x => bail!("provider: there is no '{x}'. Pounce sends nothing to a network and runs no other program for this; provider=caller (default) gives the texts to whoever calls, who gives them back translated; provider=apple is the translation of macOS on this Mac"),
+    };
+    ensure!(!apple || a.get("texts").is_none(), "texts are for provider=caller: provider=apple translates them itself");
     let seq = app.seq(a)?;
     let to = a.need("language")?;
     let to = pn_speech::Language::find(to).with_context(|| format!("language: '{}' is not known", to.chars().take(40).collect::<String>()))?;
@@ -318,15 +325,40 @@ pub(super) fn translate(app: &App, a: &Args) -> Result<Out> {
             })
             .collect::<Result<_>>()?,
     };
-    // whole words where words are parted, in either case
-    let has = |text: &str, term: &str| -> bool {
-        let (t, k) = (breaks::unbroken(text).to_lowercase(), term.to_lowercase());
-        let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() || pn_model::transcript::is_wide(c));
-        t.match_indices(&k).any(|(i, _)| pn_speech::language::looks_wide(&k) || edge(t[..i].chars().next_back()) && edge(t[i + k.len()..].chars().next()))
+    let has = |text: &str, term: &str| !term_at(&breaks::unbroken(text).to_lowercase(), &term.to_lowercase()).is_empty();
+    // a term that lies in a longer one is meant where it stands by itself
+    let said = |c: &Clip| -> Vec<&(String, String)> {
+        let at = terms_in(&breaks::unbroken(text_of(c)), &glossary);
+        glossary.iter().enumerate().filter(|(k, _)| at.iter().any(|x| x.2 == *k)).map(|x| x.1).collect()
     };
-    let said = |c: &Clip| -> Vec<&(String, String)> { glossary.iter().filter(|g| has(text_of(c), &g.0)).collect() };
     let r = Rules::of(&to.id);
-    let Some(texts) = a.get("texts").map(|_| a.strings("texts")) else {
+    let mut own = None;
+    if apple {
+        use pn_speech::apple::translate as system;
+        ensure!(!from.is_empty(), "language: that of the subtitles is not known; track(op=set, language) says it");
+        if let Some(why) = system::refusal(system::status(&from, &to.id), &from, &to.id) {
+            bail!("{why}")
+        }
+        if DRY.get() || a.bool("dry_run") == Some(true) {
+            return Ok(json!({"dry_run": true, "track": seq.track_label(t.id), "from": from, "to": to.id, "count": v.len()}).into());
+        }
+        let lines: Vec<String> = v.iter().map(|c| breaks::unbroken(text_of(c))).collect();
+        let work = |texts: &[String]| system::translate(&from, &to.id, texts, &|x| (c.progress)(x, "translating"), c.cancelled);
+        let mut out = work(&lines)?;
+        // a term that came out otherwise: the sentence once more, with a sign in its place that stays what it is, which becomes what the glossary says
+        let again: Vec<usize> = (0..v.len()).filter(|n| out[*n].trim().is_empty() || said(&v[*n]).iter().any(|g| !has(&out[*n], &g.1))).collect();
+        if !again.is_empty() {
+            let marked: Vec<String> = again.iter().map(|n| replaced(&lines[*n], &terms_in(&lines[*n], &glossary))).collect();
+            for (n, x) in again.iter().zip(work(&marked)?) {
+                let x = glossary.iter().enumerate().fold(x, |x, (k, g)| x.replace(&sign(k), &g.1));
+                if said(&v[*n]).iter().all(|g| has(&x, &g.1)) && !x.trim().is_empty() {
+                    out[*n] = x
+                }
+            }
+        }
+        own = Some(out)
+    }
+    let Some(texts) = own.or_else(|| a.get("texts").map(|_| a.strings("texts"))) else {
         let items: Vec<Value> = v
             .iter()
             .enumerate()
@@ -369,7 +401,7 @@ pub(super) fn translate(app: &App, a: &Args) -> Result<Out> {
         let mut new = 0;
         for (c, x) in v.iter().zip(&texts) {
             let text = if x.contains('\n') { x.clone() } else { r.fit(x.trim(), None).unwrap_or_else(|| x.trim().to_string()) };
-            let there = p.seq(seq.id).and_then(|q| q.track(second)).and_then(|t| t.clips.iter().find(|k| c.link != 0 && k.link == c.link)).map(|k| k.id);
+            let there = twins(&seq, t.id, c).into_iter().find(|k| k.0 == second).map(|k| k.1);
             match there {
                 Some(k) => set_text(p.clip_mut(seq.id, k)?, &text),
                 None => {
@@ -399,6 +431,70 @@ pub(super) fn translate(app: &App, a: &Args) -> Result<Out> {
         }
     }
     Ok(with(info, o).into())
+}
+/// A sign that a translation leaves as it is.
+fn sign(k: usize) -> String {
+    format!("QX{k}Z")
+}
+/// Where a term stands by itself: whole words where words are parted, in either case; where they are not anywhere, but not inside of a number or of Latin letters. What
+/// is written with its word (`leaning`) is no part of it.
+fn term_at(text: &str, term: &str) -> Vec<(usize, usize)> {
+    use pn_model::transcript::word_edge;
+    let edge = |i: usize| word_edge(text[..i].chars().next_back(), text[i..].chars().next());
+    let begins = |i: usize| edge(i) || edge(i - leaning(&text[..i]));
+    text.match_indices(term).map(|x| (x.0, x.0 + term.len())).filter(|x| begins(x.0) && edge(x.1)).collect()
+}
+/// How many bytes at the end of a text are particles of Arabic or Hebrew that are written with the word behind them: "and", "so", then a preposition of one letter,
+/// then the article, each or none (Hebrew: conjunctions, prepositions and the article are letters of their own, several of them in a row).
+fn leaning(before: &str) -> usize {
+    let mut rest = before;
+    let mut off = |list: &[&str]| {
+        if let Some(s) = list.iter().find_map(|p| rest.strip_suffix(p)) {
+            rest = s
+        }
+    };
+    match before.chars().next_back() {
+        Some('\u{0600}'..='\u{06ff}') => {
+            off(&["ال", "لل"]);
+            off(&["ب", "ك", "ل"]);
+            off(&["و", "ف"]);
+        }
+        Some('\u{05d0}'..='\u{05ea}') => (0..3).for_each(|_| off(&["ו", "ה", "ב", "ל", "מ", "ש", "כ"])),
+        _ => {}
+    }
+    before.len() - rest.len()
+}
+/// Where the terms of a glossary stand in a text: from, to (of the text in small letters), which. Of two that lie over each other the longer one stands there.
+fn terms_in(text: &str, glossary: &[(String, String)]) -> Vec<(usize, usize, usize)> {
+    let low = text.to_lowercase();
+    let mut terms: Vec<(usize, String)> = glossary.iter().enumerate().map(|(k, g)| (k, g.0.to_lowercase())).collect();
+    terms.sort_by_key(|x| std::cmp::Reverse(x.1.chars().count()));
+    let mut out: Vec<(usize, usize, usize)> = vec![];
+    for (k, t) in &terms {
+        for (a, b) in term_at(&low, t) {
+            if out.iter().all(|x| b <= x.0 || x.1 <= a) {
+                out.push((a, b, *k))
+            }
+        }
+    }
+    out.sort();
+    out
+}
+/// A text with a sign wherever a term stands in it.
+fn replaced(text: &str, at: &[(usize, usize, usize)]) -> String {
+    // (letters whose small form has another length: the text stays as it is)
+    if text.to_lowercase().len() != text.len() || at.iter().any(|x| !text.is_char_boundary(x.0) || !text.is_char_boundary(x.1)) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut from = 0;
+    for (a, b, k) in at {
+        out.push_str(&text[from..*a]);
+        out.push_str(&sign(*k));
+        from = *b;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 /// A pair whose look was changed and that stands where `pair` put it stands on each other again.
 pub(super) fn restack(p: &mut Project, seq: Id, changed: &[Id]) -> Result<()> {

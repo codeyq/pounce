@@ -20,6 +20,7 @@ Metal                   the GPU
 QuartzCore              CAMetalLayer, display link
 SoundAnalysis           kinds of sound in a recording, on this Mac only (vision apple/sounds)
 Speech                  words of a recording, on this Mac only (speech apple)
+Translation             words of subtitles, on this Mac only (speech apple)
 UniformTypeIdentifiers  file types in open and save panels
 UserNotifications       finished renders (ui shell)
 VideoToolbox            hardware decoders and encoders (media)
@@ -28,3 +29,11 @@ libSystem               the system
 libobjc                 Objective-C
 libiconv                the Rust standard library asks for it
 libcompression          zlib for EXR (media)
+/usr/lib/swift/libswift_Builtin_float.dylib  the Swift runtime, for the on-device translation (speech)
+/usr/lib/swift/libswift_Concurrency.dylib  the same
+/usr/lib/swift/libswiftCore.dylib  the same
+/usr/lib/swift/libswiftCoreFoundation.dylib  the same
+/usr/lib/swift/libswiftDispatch.dylib  the same
+/usr/lib/swift/libswiftIOKit.dylib  the same
+/usr/lib/swift/libswiftObjectiveC.dylib  the same
+/usr/lib/swift/libswiftXPC.dylib  the same

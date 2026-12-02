@@ -73,7 +73,7 @@ impl RulerState {
             asks.push(Ask::Menu);
         }
         if let Some(f) = out.hover {
-            if s.toggles.skim && !s.f.playing && f >= 0.0 {
+            if crate::browser::card::skims(ui, s) && !s.f.playing && f >= 0.0 {
                 s.skim = Some(rate.from_frame(f.floor() as i64));
             }
         }

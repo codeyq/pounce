@@ -164,14 +164,7 @@ fn start(app: &App, _c: &Ctx, a: &Args, p: &ProjectRef) -> Result<Out> {
 fn baked(c: &Clip, media: Id, handle: Time) -> Clip {
     let mut video = ParamSet::default();
     for k in ["opacity", "blend", "fade_curve"] {
-        if let Some(v) = c.video.find(k) {
-            let s = schemas::clip_video();
-            let _ = match &v.keys {
-                Some(keys) if !keys.is_empty() => video.set_keys(s, k, keys.to_vec()).and_then(|()| video.set_around(s, k, v.around)),
-                _ => video.set(s, k, v.v, None),
-            };
-            let _ = video.set_off(s, k, c.video.is_off(k));
-        }
+        video.take(k, &c.video)
     }
     Clip {
         kind: ClipKind::Media,
@@ -287,18 +280,7 @@ fn original(p: &Project, seq: &Sequence, c: &Clip) -> Result<Clip> {
     (x.fade_in, x.fade_out, x.head, x.tail, x.markers) = (c.fade_in, c.fade_out, c.head.clone(), c.tail.clone(), c.markers.clone());
     (x.fade_in_part, x.fade_out_part) = (c.fade_in_part, c.fade_out_part);
     for k in ["opacity", "blend", "fade_curve"] {
-        x.video.reset(k);
-        if let Some(v) = c.video.find(k) {
-            let s = schemas::clip_video();
-            match &v.keys {
-                Some(keys) if !keys.is_empty() => {
-                    x.video.set_keys(s, k, keys.to_vec())?;
-                    x.video.set_around(s, k, v.around)?
-                }
-                _ => x.video.set(s, k, v.v, None)?,
-            }
-            x.video.set_off(s, k, c.video.is_off(k))?;
-        }
+        x.video.take(k, &c.video)
     }
     Ok(x)
 }

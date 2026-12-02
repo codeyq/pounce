@@ -11,32 +11,38 @@ pub mod zip;
 pub use needs::{MediaUse, Needs, needs};
 
 use pn_base::*;
-use std::collections::HashSet;
+use crate::recording::Taken;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 /// Names that are free in a folder, also where the file system does not tell "A" from "a".
 #[derive(Default)]
 pub struct Names {
-    taken: HashSet<String>,
+    taken: HashMap<String, Taken>,
 }
 impl Names {
     /// "dir/name", numbered when it is taken.
     pub fn give(&mut self, dir: &str, name: &str) -> String {
         let name = clean(name);
+        let t = self.taken.entry(dir.to_lowercase()).or_default();
         let mut n = 1;
         loop {
             let f = if n == 1 { name.clone() } else { output::numbered(Path::new(&name), n).to_string_lossy().into_owned() };
-            let full = if dir.is_empty() { f } else { format!("{dir}/{f}") };
             // the same letter in two spellings is one name on every file system of this system
-            if self.taken.insert(fold(&full)) {
-                return full;
+            if t.insert(&f) {
+                return in_dir(dir, &f);
             }
             n += 1;
         }
     }
+    /// A recording (the first name) and what lies beside it, under one number: what is there of another one is never beside it.
+    pub fn give_together(&mut self, dir: &str, names: &[String]) -> Vec<String> {
+        let names: Vec<String> = names.iter().map(|n| clean(n)).collect();
+        self.taken.entry(dir.to_lowercase()).or_default().together(&names).iter().map(|f| in_dir(dir, f)).collect()
+    }
 }
-fn fold(s: &str) -> String {
-    s.to_lowercase()
+fn in_dir(dir: &str, f: &str) -> String {
+    if dir.is_empty() { f.to_string() } else { format!("{dir}/{f}") }
 }
 /// A name that every file system takes.
 pub fn clean(name: &str) -> String {

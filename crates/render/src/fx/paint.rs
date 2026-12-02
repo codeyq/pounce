@@ -18,7 +18,7 @@ pub(super) static M: Module = Module::new("fx.paint", &[include_str!("paint.meta
 pub(super) fn recipe(kind: &str) -> Option<i32> {
     match kind {
         "tint" | "split_tone" => Some(2),
-        "invert" | "posterize" | "threshold" => Some(1),
+        "invert" | "posterize" | "threshold" | "emboss" | "pencil" | "watercolor" | "abstraction" | "halftone" | "dither" => Some(1),
         "mosaic" | "scanlines" | "edge_detect" | "vhs" | "jpeg_damage" => Some(0),
         _ => None,
     }
@@ -49,7 +49,8 @@ fn tones(f: &Effect, t: Time) -> Option<f32> {
     let part = match f.kind.as_str() {
         "tint" => p.pct("amount"),
         "split_tone" if p.pct("strength") > 0.0 => 1.0,
-        "invert" | "posterize" | "threshold" => 1.0,
+        "invert" | "posterize" | "threshold" | "emboss" | "pencil" | "watercolor" | "abstraction" | "halftone" => 1.0,
+        "dither" => p.pct("strength"),
         // lines over the picture leave it what it is
         "edge_detect" if p.i("style") != OUTLINE => 1.0,
         _ => return None,

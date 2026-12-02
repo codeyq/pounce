@@ -54,6 +54,8 @@ struct Inner {
     tail: u32,
     bytes: u64,
     budget: u64,
+    /// What decoders keep for themselves (`lines`): it is of the same budget.
+    beside: u64,
     pressure: u8,
     checked: Option<Instant>,
     windows: Vec<Window>,
@@ -71,6 +73,7 @@ pub fn cache() -> &'static Cache {
             tail: NIL,
             bytes: 0,
             budget: default_budget(),
+            beside: 0,
             pressure: 0,
             checked: None,
             windows: vec![],
@@ -143,7 +146,7 @@ impl Inner {
         self.windows.iter().any(|w| w.src == k.0 && (w.lo..=w.hi).contains(&k.1))
     }
     fn limit(&self) -> u64 {
-        self.budget >> self.pressure
+        (self.budget >> self.pressure).saturating_sub(self.beside)
     }
     /// Evict from the cold end until within budget; protected frames are moved to the warm end instead.
     fn shrink(&mut self, out: &mut Vec<FrameRef>) {
@@ -296,6 +299,22 @@ impl Cache {
         drop(g);
         drop(out);
     }
+    /// How much decoders may keep for themselves, all together: a quarter of the budget.
+    pub fn room_beside(&self) -> u64 {
+        let mut g = self.0.lock();
+        g.poll_pressure();
+        (g.budget >> g.pressure) / 4
+    }
+    /// What decoders keep for themselves now.
+    pub fn set_beside(&self, bytes: u64) {
+        let mut out = vec![];
+        {
+            let mut g = self.0.lock();
+            g.beside = bytes;
+            g.shrink(&mut out)
+        }
+        drop(out);
+    }
     /// 0 restores the default.
     pub fn set_budget(&self, bytes: u64) {
         let mut out = vec![];
@@ -308,6 +327,6 @@ impl Cache {
     }
     pub fn stats(&self) -> Stats {
         let g = self.0.lock();
-        Stats { bytes: g.bytes, budget: g.budget, frames: g.map.len() as u64, ..g.stats }
+        Stats { bytes: g.bytes + g.beside, budget: g.budget, frames: g.map.len() as u64, ..g.stats }
     }
 }

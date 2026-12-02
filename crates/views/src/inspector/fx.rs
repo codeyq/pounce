@@ -20,6 +20,10 @@ pub const STRINGS: &[Entry] = &[
     ("fx.kept", "{name} is in the browser's effects", "{name} 已加入浏览器的特效"),
     ("fx.measure", "Measure the light", "测量亮度"),
     ("fx.sample", "Sample the screen", "取样幕布"),
+    ("fx.depth", "Guess the depth", "估算深度"),
+    ("fx.depth.hint", "How near things are, guessed from how they move, where they stand and the haze between: it orders them and measures no distances", "根据运动、位置与雾气估算远近：只排出先后，不是实际距离"),
+    ("fx.cat.art", "Artistic", "艺术"),
+    ("fx.cat.time", "Time", "时间"),
     ("fx.unknown", "This effect is not available in this version", "此版本没有这个特效"),
     ("fx.cat.blur", "Blur", "模糊"),
     ("fx.cat.sharpen", "Sharpen", "锐化"),
@@ -157,7 +161,7 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
     let e = list.fx[n].clone();
     let obj = Obj::Fx(list.owner, e.id);
     let addr = format!("fx:{}", e.id);
-    let name = name_of(&e.kind);
+    let name = effect_name(&s.f.p, &e);
     let mut p = Params::table(s, &same(s, list, n, clips), Table::Main, |_| true);
     // an effect is listed when its name or one of its parameters is what is looked for
     let named = g.hit(&name);
@@ -220,6 +224,7 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
                 ui.pop_scope();
                 found(g, ui, s, list, n, clips, &name);
                 limited(g, ui, s, &e);
+                super::outline::rows(g, ui, s, &e, list.owner);
                 ui.space(6.0);
             }
         }
@@ -235,6 +240,8 @@ fn found(g: &Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips: &
     let of_a_clip = s.seq().and_then(|q| q.clip(list.owner)).is_some_and(|c| c.kind != pn_model::ClipKind::Adjustment);
     let (op, icon, words) = match &e.kind[..] {
         "chroma_key" => ("sample", "eyedropper", "fx.sample"),
+        "depth" | "focus" | "haze" => ("depth", "matte", "fx.depth"),
+        "lens_blur" if schemas::video_fx("lens_blur").is_some_and(|d| e.params.float(d, "focus", pn_base::Time::ZERO).round() as i32 == 3) => ("depth", "matte", "fx.depth"),
         k if pn_model::found_light::MEASURED.contains(&k) => ("measure", "scope_waveform", "fx.measure"),
         _ => return,
     };
@@ -243,6 +250,17 @@ fn found(g: &Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips: &
     }
     let r = ui.alloc_fill(30.0).inset2(dim::PAD, 3.0);
     let b = Button::new(tr(words)).icon(icon).at(r.left_strip(148.0)).show(ui);
+    if op == "depth" {
+        ui.tooltip(&b, tr("fx.depth.hint").text, None, None);
+        if b.clicked {
+            let label = format!("{} · {name}", tr(words).text);
+            for o in clips {
+                let a = json!({"op": "make", "clip": s.addr(o), "subject": "depth", "label": label});
+                crate::verbs::grade::background(s, ui, &label, icon, "mask", a, |_| None)
+            }
+        }
+        return;
+    }
     if b.clicked {
         let all: Vec<String> = same(s, list, n, clips).iter().map(|o| s.addr(o)).collect();
         let label = format!("{} · {name}", tr(words).text);
@@ -298,7 +316,7 @@ fn drop_at(g: &mut Grid, ui: &mut Ui, s: &mut Session, r: Rect, list: &List, cli
 }
 fn fits(o: &Obj, sound: bool) -> bool {
     match o {
-        Obj::Preset(p) => crate::browser::apply::effect_id(p).is_some_and(|k| if sound { schemas::audio_fx(&k).is_some() } else { schemas::video_fx(&k).is_some() }),
+        Obj::Preset(p) => crate::browser::apply::effect_id(p).is_some_and(|k| if sound { schemas::audio_fx(&k).is_some() } else { picture_fx(&k) }),
         Obj::Fx(..) => true,
         _ => false,
     }

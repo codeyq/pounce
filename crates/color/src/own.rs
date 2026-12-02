@@ -231,8 +231,8 @@ impl Own {
         let [r, g, b] = self.primaries;
         let w = self.white;
         for (n, p) in [("red", r), ("green", g), ("blue", b), ("white", w)] {
-            ensure!(p.0.is_finite() && p.1.is_finite() && p.0.abs() <= 2.0 && p.1.abs() <= 2.0, "{n} is no chromaticity: x {} y {}", p.0, p.1);
-            ensure!(p.1.abs() > 1e-6, "{n} has y 0: it is no light");
+            ensure!(p.0.is_finite() && p.1.is_finite() && p.0.abs() <= 2.0 && p.1.abs() <= 2.0, "the chromaticity of {n} is none: x {} y {}", p.0, p.1);
+            ensure!(p.1.abs() > 1e-6, "the chromaticity of {n} has y 0: it is no light");
         }
         ensure!(w.1 > 0.05 && w.0 > 0.0 && w.0 + w.1 < 1.0, "the white point ({}, {}) is no white", w.0, w.1);
         let cross = |a: Xy, b: Xy, c: Xy| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
@@ -270,7 +270,7 @@ impl Own {
             return Ok(&e.def);
         }
         let i = COUNT.load(Ordering::Acquire);
-        ensure!(i < MOST, "{MOST} colour spaces of one's own were seen since Pounce was started: start it again");
+        ensure!(i < MOST, "more than {MOST} colour spaces of one's own were seen since Pounce was started: start it again");
         let clip = self.clip.or_else(|| same_curve(&self.curve).filter(|t| self.scene && t.scene_referred()).and_then(|t| t.sensor_clip()));
         let e = PLACES[i].get_or_init(|| Entry { own: self.clone(), def: self.def(i as u16), clip, stamp: self.stamp() });
         COUNT.store(i + 1, Ordering::Release);
@@ -293,8 +293,8 @@ pub(crate) fn stamp_at(i: u16) -> u64 {
 /// The curve that a pair of 1D LUTs describes (code to linear light and back), and how far in code values it is from the first of them at most.
 pub fn curve_of_luts(to: &Lut, from: &Lut) -> Result<(Curve, f64)> {
     for (l, n) in [(to, "to_linear"), (from, "from_linear")] {
-        ensure!(!l.is_3d() && l.shaper.len() >= 16, "{n} is no curve: a 1D LUT with 16 entries or more");
-        ensure!(l.shaper.iter().all(|r| r.iter().all(|v| v.is_finite()) && (r[0] - r[1]).abs() <= 1e-3 * r[0].abs().max(0.05) && (r[0] - r[2]).abs() <= 1e-3 * r[0].abs().max(0.05)), "{n} is no curve: its three channels differ");
+        ensure!(!l.is_3d() && l.shaper.len() >= 16, "the LUT {n} is no curve: a 1D LUT with 16 entries or more");
+        ensure!(l.shaper.iter().all(|r| r.iter().all(|v| v.is_finite()) && (r[0] - r[1]).abs() <= 1e-3 * r[0].abs().max(0.05) && (r[0] - r[2]).abs() <= 1e-3 * r[0].abs().max(0.05)), "the LUT {n} is no curve: its three channels differ");
     }
     const N: usize = 256;
     let look = |l: &Lut, v: f64| l.sample([v as f32; 3])[0] as f64;
@@ -493,9 +493,9 @@ mod tests {
         }
         bad(&|o| o.name = "  ".into(), "name");
         bad(&|o| o.primaries[1] = (0.395, 0.195), "on a line");
-        bad(&|o| o.primaries[0] = (f64::NAN, 0.3), "red is no chromaticity");
+        bad(&|o| o.primaries[0] = (f64::NAN, 0.3), "the chromaticity of red is none");
         bad(&|o| o.primaries[2] = (0.15, 0.0), "y 0");
-        bad(&|o| o.primaries[2] = (3.0, 0.1), "blue is no chromaticity");
+        bad(&|o| o.primaries[2] = (3.0, 0.1), "the chromaticity of blue is none");
         bad(&|o| o.white = (0.7, 0.2), "not inside of the triangle");
         bad(&|o| o.white = (0.0, 0.0), "y 0");
         bad(&|o| o.white = (0.5, 0.6), "no white");

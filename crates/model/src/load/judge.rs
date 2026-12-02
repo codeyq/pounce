@@ -34,13 +34,13 @@ impl Judge<'_> {
         let mut load = Load {
             n: &mut n,
             known: self.known,
-            used: HashSet::with_hasher(Quick::default()),
+            used: HashSet::default(),
             next: 0,
-            media: HashMap::new(),
-            timelines: HashMap::new(),
-            comps: HashMap::new(),
-            groups: HashSet::new(),
-            bins: HashSet::new(),
+            media: HashMap::default(),
+            timelines: HashMap::default(),
+            comps: HashMap::default(),
+            groups: HashSet::default(),
+            bins: HashSet::default(),
         };
         f(&mut load);
         let mut found = n.judge.unwrap_or_default();
@@ -60,7 +60,7 @@ impl Judge<'_> {
         let old = old(self);
         let mut new: Vec<String> = found.into_iter().filter(|x| !old.contains(x)).collect();
         // once, although a clip and a version of its grade say the same
-        let mut said = HashSet::new();
+        let mut said = HashSet::default();
         new.retain(|x| said.insert(x.clone()));
         if !new.is_empty() {
             let who = who();
@@ -79,7 +79,8 @@ impl Judge<'_> {
             && a.lut_dirs == b.lut_dirs
             && a.luts == b.luts
             && a.spaces == b.spaces
-            && a.draft == b.draft;
+            && a.draft == b.draft
+            && a.media_fields == b.media_fields;
         if !same {
             let own = |p: &Project| Project { media: Default::default(), sequences: Default::default(), comps: Default::default(), ..p.clone() };
             let look = |j: &Self, p: &Project| j.look(|l| l.project(&mut own(p)));
@@ -94,6 +95,9 @@ impl Judge<'_> {
         }
     }
     fn media(&mut self) {
+        if self.a.media.same(&self.b.media) {
+            return;
+        }
         for (id, m) in &self.a.media {
             let old = self.b.media.get(id);
             if old.is_some_and(|o| Arc::ptr_eq(o, m)) {
@@ -154,13 +158,14 @@ impl Judge<'_> {
         for (i, x) in a.stills.iter().enumerate() {
             let o = old(&b.stills, i, |x| x.id, x.id);
             let grade = !o.is_some_and(|o| Arc::ptr_eq(&o.grade, &x.grade));
-            if grade || o.is_none_or(|o| (&o.name, &o.album, &o.image_path, o.time) != (&x.name, &x.album, &x.image_path, x.time)) {
+            if grade || o.is_none_or(|o| (&o.name, &o.album, &o.image_path, o.time, &o.sizing) != (&x.name, &x.album, &x.image_path, x.time, &x.sizing)) {
                 let look = |j: &Self, x: &Still| {
                     j.look(|l| {
                         for (s, what) in [(&x.name, "name"), (&x.album, "album"), (&x.image_path, "path")] {
                             cut(l.n, &mut s.clone(), NAME, &String::new, what);
                         }
                         clamp_time(l.n, "timeline.markers", &mut x.time.clone(), -MAX_T, MAX_T, &String::new, "time");
+                        l.params(&mut x.sizing.clone(), Some(schemas::reference_sizing()), &String::new);
                         if grade {
                             l.grade(&mut x.grade.clone(), false, &String::new);
                         }
@@ -200,7 +205,7 @@ impl Judge<'_> {
         // ids that belong to changed objects, after and before
         let (mut new, mut old): (Vec<Id>, Vec<Id>) = (vec![], vec![]);
         // clips that came from another track
-        let mut elsewhere: Option<HashMap<Id, &ClipRef>> = None;
+        let (mut elsewhere, mut asked): (Option<HashMap<Id, &ClipRef>>, usize) = (None, 0);
         let (a, b) = (self.a, self.b);
         // what compositions load lies in a timeline too
         let mut nested = a.comps.iter().any(|(k, c)| !b.comps.get(k).is_some_and(|o| Arc::ptr_eq(o, c)) && !c.sources().1.is_empty());
@@ -240,8 +245,13 @@ impl Judge<'_> {
                         }
                         // a new one was nowhere before
                         if from.is_none() && c.id < b.next_id {
-                            let all = || b.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).map(|c| (c.id, c)).collect();
-                            from = elsewhere.get_or_insert_with(all).get(&c.id).copied();
+                            let all = || b.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips);
+                            asked += 1;
+                            // (one or two are looked for as they come)
+                            from = match &mut elsewhere {
+                                None if asked <= 8 => all().find(|x| x.id == c.id),
+                                e => e.get_or_insert_with(|| all().map(|c| (c.id, c)).collect()).get(&c.id).copied(),
+                            };
                         }
                         self.clip(s.rate, kind, c, from, &at);
                         nested |= c.is_nested() && from.is_none_or(|o| o.sequence != c.sequence);
@@ -269,11 +279,15 @@ impl Judge<'_> {
                 && o.markers == s.markers
                 && o.grade == s.grade
                 && o.master == s.master
+                && o.sizing == s.sizing
                 && o.master_fx == s.master_fx
                 && o.fx == s.fx
                 && o.comments == s.comments
+                && o.guides == s.guides
                 && o.buses == s.buses
                 && o.vcas == s.vcas
+                && o.linked == s.linked
+                && o.folders == s.folders
                 && o.audio.len() == s.audio.len()
                 && o.audio.iter().zip(&s.audio).all(|(x, y)| Arc::ptr_eq(x, y) || x.feed == y.feed)
         });
@@ -344,7 +358,7 @@ impl Judge<'_> {
             return;
         }
         // who has them: everything, because it is rare
-        let mut n: HashMap<Id, usize> = HashMap::new();
+        let mut n: HashMap<Id, usize> = HashMap::default();
         let p = self.a;
         let mut all: Vec<Id> = p.media.keys().chain(p.sequences.keys()).copied().collect();
         all.extend(p.bins.iter().map(|x| x.id).chain(p.groups.iter().map(|x| x.id)).chain(p.stills.iter().map(|x| x.id)));

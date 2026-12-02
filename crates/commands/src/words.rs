@@ -199,10 +199,24 @@ fn node(w: &mut Vec<String>, a: &Node, b: &Node) {
         }
     }
     field(w, &format!("{who} lut"), &a.lut, &b.lut);
+    if a.shapes != b.shapes {
+        w.push(format!("{who} keyed curves {}→{}", a.shapes.len(), b.shapes.len()))
+    }
+    if a.warp != b.warp {
+        w.push(format!("{who} warp {}→{} points", a.warp.len(), b.warp.len()))
+    }
     field(w, &format!("{who} lut_mix"), &num(a.lut_mix), &num(b.lut_mix));
     field(w, &format!("{who} effect"), &a.fx, &b.fx);
     field(w, &format!("{who} inputs"), &a.inputs, &b.inputs);
     field(w, &format!("{who} key"), &a.key_in, &b.key_in);
+    if a.strokes != b.strokes {
+        w.push(format!("{who} key strokes {}→{}", a.strokes.len(), b.strokes.len()))
+    }
+    flag(w, !a.shared.is_empty(), !b.shared.is_empty(), &format!("{who} shared"), &format!("{who} is its clip's own"));
+    if !b.shared.is_empty() && !a.shared.is_empty() && a.shared != b.shared {
+        w.push(format!("{who} is another shared node"))
+    }
+    flag(w, a.locked, b.locked, &format!("{who} locked"), &format!("{who} unlocked"));
     for x in a.windows.iter().filter(|x| !b.windows.iter().any(|y| y.id == x.id)) {
         w.push(format!("{who} removed window {}", x.id))
     }
@@ -224,6 +238,9 @@ fn node(w: &mut Vec<String>, a: &Node, b: &Node) {
         params(w, &who, Some(schemas::window()), &x.params, &y.params);
         if x.points != y.points {
             w.push(format!("{who} {}→{} points", x.points.len(), y.points.len()))
+        }
+        if x.paint != y.paint {
+            w.push(format!("{who} mask strokes {}→{}", x.paint.len(), y.paint.len()))
         }
         if x.outline != y.outline || w.len() == before {
             w.push(format!("{who} outline"))
@@ -303,6 +320,10 @@ pub fn grade(w: &mut Vec<String>, a: Option<&Grade>, b: Option<&Grade>) {
     }
 }
 fn markers(w: &mut Vec<String>, r: FrameRate, a: &[Marker], b: &[Marker]) {
+    // (a timeline has hundreds, and hardly any edit is about them)
+    if a == b {
+        return;
+    }
     for m in a.iter().filter(|m| !b.iter().any(|x| x.id == m.id)) {
         w.push(format!("removed marker:{} {}f", m.id, r.to_frame_round(m.t)))
     }
@@ -318,6 +339,9 @@ fn markers(w: &mut Vec<String>, r: FrameRate, a: &[Marker], b: &[Marker]) {
         field(w, &who("note"), &x.note, &m.note);
         field(w, &who("color"), &x.color, &m.color);
         field(w, &who("keywords"), &x.keywords, &m.keywords);
+        if x.shapes != m.shapes {
+            w.push(format!("marker:{} shapes {}→{}", m.id, x.shapes.len(), m.shapes.len()))
+        }
         if let (Some(a), Some(b)) = (&x.chapter, &m.chapter) {
             field(w, &who("title"), &a.title, &b.title);
             frames(w, &who("thumbnail"), r, x.thumb(), m.thumb());
@@ -325,7 +349,7 @@ fn markers(w: &mut Vec<String>, r: FrameRate, a: &[Marker], b: &[Marker]) {
         flag(w, x.chapter.is_none(), m.chapter.is_none(), &who("is no chapter"), &who("is a chapter"));
         flag(w, x.off, m.off, &who("disabled"), &who("enabled"))
     }
-    if w.is_empty() && a != b {
+    if w.is_empty() {
         w.push("markers".into())
     }
 }
@@ -359,6 +383,8 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
     field(w, "label", &a.label, &b.label);
     field(w, "flags", &a.flags, &b.flags);
     field(w, "note", &a.note, &b.note);
+    field(w, "role", &a.role, &b.role);
+    field(w, "keys_go", &a.keys_go, &b.keys_go);
     field(w, "kind", &a.kind, &b.kind);
     field(w, "media", &a.media, &b.media);
     field(w, "nested timeline", &a.sequence, &b.sequence);
@@ -366,7 +392,11 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
     if a.runs != b.runs {
         w.push(format!("{} styled runs of characters", b.runs.len()))
     }
-    field(w, "stream", &a.stream, &b.stream);
+    if pn_model::ALL_STREAMS == b.stream && a.stream != b.stream {
+        w.push("all recorded channels as one sound".into())
+    } else {
+        field(w, "stream", &a.stream, &b.stream);
+    }
     field(w, "read as", &a.input.space, &b.input.space);
     field(w, "read as full range", &a.input.full, &b.input.full);
     field(w, "read with alpha", &a.input.alpha, &b.input.alpha);
@@ -380,6 +410,7 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
     field(w, "angle", &a.angle, &b.angle);
     field(w, "grade on its angle", &a.angle_grade, &b.angle_grade);
     flag(w, a.grade_off, b.grade_off, "own grade set aside", "own grade seen");
+    flag(w, a.conform_lock, b.conform_lock, "conform locked", "conform unlocked");
     if a.takes.len() != b.takes.len() {
         w.push(format!("takes {}→{}", a.takes.len().max(1), b.takes.len().max(1)))
     } else if a.takes != b.takes {
@@ -399,6 +430,8 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
     }
     flag(w, a.preserve_pitch, b.preserve_pitch, "preserve_pitch on", "preserve_pitch off");
     field(w, "quality", &a.retime, &b.retime);
+    field(w, "motion range", &a.flow.range, &b.flow.range);
+    field(w, "flow quality", &a.flow.quality, &b.flow.quality);
     frames(w, "fade_in", r, a.fade_in, b.fade_in);
     frames(w, "fade_out", r, a.fade_out, b.fade_out);
     // what a cut left of something that goes on in another clip
@@ -484,6 +517,7 @@ pub fn track(a: &Track, b: &Track) -> Vec<String> {
     field(w, "kind", &a.kind, &b.kind);
     field(w, "label", &a.label, &b.label);
     flag(w, a.locked, b.locked, "locked", "unlocked");
+    flag(w, a.position_lock, b.position_lock, "position_lock on", "position_lock off");
     let (m, u) = if b.kind == TrackKind::Audio { ("muted", "not muted") } else { ("hidden", "shown") };
     flag(w, a.muted, b.muted, m, u);
     flag(w, a.solo, b.solo, "solo", "not solo");
@@ -498,6 +532,7 @@ pub fn track(a: &Track, b: &Track) -> Vec<String> {
     effects(w, &a.fx, &b.fx, schemas::video_fx);
     effects(w, &a.afx, &b.afx, schemas::audio_fx);
     feed(w, "", &a.feed, &b.feed);
+    field(w, "folder", &a.folder, &b.folder);
     std::mem::take(w)
 }
 /// What belongs to the timeline itself.
@@ -530,6 +565,12 @@ pub fn timeline(a: &Sequence, b: &Sequence) -> Vec<String> {
     field(w, "angle_sound", &a.angle_sound, &b.angle_sound);
     field(w, "sound_angle", &a.sound_angle, &b.sound_angle);
     flag(w, a.off, b.off, "disabled", "enabled");
+    flag(w, a.decompose, b.decompose, "placed as its clips", "placed as one clip");
+    if a.guides != b.guides {
+        w.push(format!("guides {}→{}", a.guides.len(), b.guides.len()))
+    }
+    flag(w, a.markers_stay, b.markers_stay, "markers stay when time ripples", "markers go with ripples");
+    flag(w, a.position_lock, b.position_lock, "position_lock on", "position_lock off");
     for (n, x, y) in [("in", a.mark_in, b.mark_in), ("out", a.mark_out, b.mark_out), ("sound in", a.sound_in, b.sound_in), ("sound out", a.sound_out, b.sound_out)] {
         match (x, y) {
             (x, y) if x == y => {}
@@ -544,6 +585,7 @@ pub fn timeline(a: &Sequence, b: &Sequence) -> Vec<String> {
     field(w, "main format", &a.main_format.id(), &b.main_format.id());
     flag(w, a.automation_follows, b.automation_follows, "automation follows edits", "automation stays where it is when clips are edited");
     params(w, "master", Some(schemas::track_audio()), &a.master, &b.master);
+    params(w, "output sizing", Some(schemas::output_sizing()), &a.sizing, &b.sizing);
     let before = w.len();
     effects(w, &a.master_fx, &b.master_fx, schemas::audio_fx);
     w[before..].iter_mut().for_each(|x| *x = format!("master {x}"));
@@ -551,6 +593,19 @@ pub fn timeline(a: &Sequence, b: &Sequence) -> Vec<String> {
     effects(w, &a.fx, &b.fx, schemas::video_fx);
     w[before..].iter_mut().for_each(|x| *x = format!("timeline {x}"));
     mixer(w, a, b);
+    for x in a.folders.iter().filter(|x| b.folder(x.id).is_none()) {
+        w.push(format!("removed folder:{} {}", x.id, x.name))
+    }
+    for x in &b.folders {
+        match a.folder(x.id) {
+            None => w.push(format!("added folder:{} {}", x.id, x.name)),
+            Some(o) => {
+                field(w, &format!("folder:{} name", x.id), &o.name, &x.name);
+                field(w, &format!("folder:{} label", x.id), &o.label, &x.label);
+                flag(w, o.closed, x.closed, &format!("folder:{} closed", x.id), &format!("folder:{} open", x.id));
+            }
+        }
+    }
     field(w, "prompter script", &a.script.len(), &b.script.len());
     if a.script != b.script && a.script.len() == b.script.len() {
         w.push("prompter script".into())
@@ -613,6 +668,10 @@ fn feed(w: &mut Vec<String>, who: &str, a: &Feed, b: &Feed) {
         }
     }
     field(w, &format!("{who}group"), &a.vca, &b.vca);
+    let of = |f: &Feed| if f.layer_of == 0 { "none".to_string() } else { format!("track:{}", f.layer_of) };
+    if a.layer_of != b.layer_of {
+        w.push(format!("{who}layer of {}→{}", of(a), of(b)))
+    }
     field(w, &format!("{who}format"), &a.format, &b.format);
     field(w, &format!("{who}automation"), &a.auto, &b.auto);
 }
@@ -660,6 +719,31 @@ fn mixer(w: &mut Vec<String>, a: &Sequence, b: &Sequence) {
         flag(w, old.muted, x.muted, &format!("{who}muted"), &format!("{who}not muted"));
         flag(w, old.solo, x.solo, &format!("{who}solo"), &format!("{who}not solo"));
         params(w, who.trim_end(), Some(schemas::vca()), &old.params, &x.params);
+        field(w, &format!("{who}group"), &old.vca, &x.vca);
+    }
+    for x in a.linked.iter().filter(|x| !b.linked.iter().any(|y| y.id == x.id)) {
+        w.push(format!("removed link:{} {}", x.id, x.name))
+    }
+    let new = Linked::default();
+    for x in &b.linked {
+        let old = a.linked.iter().find(|y| y.id == x.id);
+        if old.is_none() {
+            w.push(format!("added link:{} {}", x.id, x.name))
+        }
+        let (who, old) = (format!("link:{} ", x.id), old.unwrap_or(&new));
+        if old.id != 0 {
+            field(w, &format!("{who}name"), &old.name, &x.name);
+        }
+        flag(w, old.off, x.off, &format!("{who}off"), &format!("{who}on"));
+        if old.members != x.members {
+            w.push(format!("{who}members"))
+        }
+        if old.params != x.params {
+            w.push(format!("{who}controls {}", x.params.join(", ")))
+        }
+        if old.id != 0 && old.still != x.still {
+            w.push(format!("{who}one moved by itself"))
+        }
     }
 }
 pub fn marker_words(a: &Sequence, b: &Sequence) -> Vec<String> {
@@ -821,6 +905,10 @@ pub fn project(a: &Project, b: &Project) -> Vec<String> {
     }
     field(w, "notes", &a.notes, &b.notes);
     words_of(w, &a.vars, &b.vars);
+    if a.media_fields != b.media_fields {
+        let names = |p: &Project| p.media_fields.iter().map(|f| format!("{} ({})", f.name, f.kind.id())).collect::<Vec<_>>().join(", ");
+        w.push(format!("fields of one's own [{}]→[{}]", names(a), names(b)))
+    }
     burns(w, &a.burn, &b.burn);
     if a.raw != b.raw {
         w.push("how camera RAW is developed".into())
@@ -872,6 +960,7 @@ pub fn project(a: &Project, b: &Project) -> Vec<String> {
         let w = &mut vec![];
         field(w, "name", &x.name, &y.name);
         field(w, "album", &x.album, &y.album);
+        params(w, "reference sizing", Some(schemas::reference_sizing()), &x.sizing, &y.sizing);
         grade(w, Some(&x.grade), Some(&y.grade));
         std::mem::take(w)
     });
@@ -975,9 +1064,9 @@ mod tests {
         let t = |f| R.from_frame(f);
         let tr = Transition { kind: "wipe".into(), dur: t(4), align: 0.2, off: true, ..Default::default() };
         Clip {
-            id: 7, link: 3, kind: ClipKind::Generator, media: 4, sequence: 5, comp: 12, runs: vec![TextRun { to: 3, ..Default::default() }], stream: 1, input: pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Ignore, raw: Some(Develop { exposure: 100, ..Default::default() }) }, burn: [("burn_top".to_string(), "x".to_string())].into(), angle: 2, angle_grade: AngleGrade::Replace, grade_off: true, takes: vec![Take::default(), Take { name: "t".into(), ..Default::default() }], take: 1, name: "n".into(), enabled: false, off_with: 12, label: LabelColor::Blue, flags: vec![LabelColor::Pink],
-            note: "x".into(), start: t(10), dur: t(20), src_in: t(3), speed: 2.0, reverse: true, freeze: true, preserve_pitch: false,
-            retime: RetimeMode::Blend, remap: vec![RemapPoint { t: t(0), src: t(0), interp: Interp::Linear }, RemapPoint { t: t(9), src: t(4), interp: Interp::Linear }],
+            id: 7, link: 3, kind: ClipKind::Generator, media: 4, sequence: 5, comp: 12, runs: vec![TextRun { to: 3, ..Default::default() }], stream: 1, input: pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Ignore, raw: Some(Develop { exposure: 100, ..Default::default() }) }, burn: [("burn_top".to_string(), "x".to_string())].into(), angle: 2, angle_grade: AngleGrade::Replace, grade_off: true, conform_lock: true, takes: vec![Take::default(), Take { name: "t".into(), ..Default::default() }], take: 1, name: "n".into(), enabled: false, off_with: 12, label: LabelColor::Blue, flags: vec![LabelColor::Pink],
+            note: "x".into(), role: "music".into(), keys_go: KeysGo::Stretch, keys_from: Default::default(), start: t(10), dur: t(20), src_in: t(3), speed: 2.0, reverse: true, freeze: true, preserve_pitch: false,
+            retime: RetimeMode::Blend, flow: Flow { range: FlowRange::Large, quality: FlowQuality::Best }, remap: vec![RemapPoint { t: t(0), src: t(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: t(9), src: t(4), interp: Interp::Linear, ..Default::default() }],
             key_origin: t(2), video: set(schemas::clip_video(), &[("opacity", 50.0)]), fx: vec![Effect::new(9, "glow")],
             grade: Some(Arc::new(Grade::default())), versions: vec![Arc::new(Grade::default())], shared: "Day".into(), group: 6,
             gen_params: set(schemas::title(), &[("tracking", 5.0)]), generator: "noise".into(), stabilization: Some(Stabilize::default()),
@@ -1003,10 +1092,10 @@ mod tests {
     #[test]
     fn tracks_and_timelines() {
         let t = Track {
-            id: 1, kind: TrackKind::Audio, name: "n".into(), label: LabelColor::Blue, locked: true, muted: true, solo: true, sync_lock: false, target: false, auto_select: false, source: 2,
+            id: 1, kind: TrackKind::Audio, name: "n".into(), label: LabelColor::Blue, locked: true, position_lock: true, muted: true, solo: true, sync_lock: false, target: false, auto_select: false, source: 2,
             height: 80.0, audio: set(schemas::track_audio(), &[("volume", -3.0)]), afx: vec![Effect::new(2, "eq")], fx: vec![Effect::new(3, "vignette")],
             style: set(schemas::title(), &[("tracking", 5.0)]), language: "en".into(),
-            feed: Feed { out: 3, sends: vec![SendTo { id: 5, bus: 3, ..Default::default() }], ..Default::default() }, clips: vec![], others: None,
+            feed: Feed { out: 3, sends: vec![SendTo { id: 5, bus: 3, ..Default::default() }], ..Default::default() }, folder: 9, clips: vec![], others: None,
         };
         assert!(every_field(&t, &["id", "clips"], track) >= 10);
         let q = Sequence {
@@ -1014,7 +1103,8 @@ mod tests {
             multicam: true, angle_sound: AngleSound::Follow, sound_angle: 1, off: true, mark_in: Some(Time::SECOND), mark_out: Some(Time::SECOND * 2), grade: Some(Arc::new(Grade::default())),
             comments: vec![Comment { uid: "c".into(), text: "x".into(), ..Default::default() }],
             master: set(schemas::track_audio(), &[("volume", -3.0)]), master_fx: vec![Effect::new(2, "eq")], fx: vec![Effect::new(3, "vignette")], master_muted: true,
-            buses: vec![Arc::new(Bus { id: 7, ..Default::default() })], vcas: vec![Vca { id: 8, ..Default::default() }], script: "s".into(), sound_in: Some(Time::SECOND), sound_out: Some(Time::SECOND * 2),
+            buses: vec![Arc::new(Bus { id: 7, ..Default::default() })], vcas: vec![Vca { id: 8, ..Default::default() }], linked: vec![Linked { id: 9, ..Default::default() }], folders: vec![Folder { id: 10, ..Default::default() }], script: "s".into(), sound_in: Some(Time::SECOND), sound_out: Some(Time::SECOND * 2),
+            position_lock: true, markers_stay: true, guides: vec![pn_model::drawn::Guide::default()],
             notes: "cut two".into(), scaling: 2, output: "pq".into(), peak_nits: Some(600.0), loudness: Some(-16.0), true_peak: Some(-2.0), ..Default::default()
         };
         let n = every_field(&q, &["id", "name", "video", "audio", "subs", "markers"], timeline);
@@ -1041,9 +1131,10 @@ mod tests {
         let full = Node {
             id, kind: NodeType::Corrector, label: "l".into(), color: LabelColor::Teal, enabled: false, held: true, pos: [5.0, 6.0], inputs: vec![0, 3], key_in: 4,
             params: set(schemas::node(), &[("exposure", 0.5)]), curves: Curves { y: vec![[0.0, 0.1], [1.0, 1.0]], ..Default::default() },
-            windows: vec![Window { id: 9, ..Default::default() }], lut: "/a".into(), lut_mix: 0.5, fx: "glow".into(),
+            windows: vec![Window { id: 9, ..Default::default() }], lut: "/a".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: false, colors: vec![[0.5; 3]] }], shared: "s".into(), shared_at: Time::SECOND, locked: true,
+            shapes: vec![Curves { y: vec![[0.0, 0.2], [1.0, 1.0]], ..Default::default() }], warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }],
         };
-        assert!(every_field(&full, &["id", "pos"], |a, b| { let mut w = vec![]; node(&mut w, a, b); w }) >= 8);
+        assert!(every_field(&full, &["id", "pos", "shared_at"], |a, b| { let mut w = vec![]; node(&mut w, a, b); w }) >= 8);
     }
     #[test]
     fn media_and_project() {
@@ -1056,12 +1147,12 @@ mod tests {
         assert!(every_field(&m, &["id"], media) >= 20);
         let p = Project {
             name: "n".into(), default_rate: FrameRate::new(60, 1), default_w: 640, default_h: 480, default_chosen: true, default_sample_rate: 96000, default_scaling: 1, notes: "x".into(), bins: vec![Bin { id: 1, ..Default::default() }],
-            stills: vec![Still { id: 2, name: "s".into(), album: String::new(), grade: Arc::new(Grade::default()), image_path: String::new(), frame: (0, 0), source_clip: 0, time: Time::ZERO }],
+            stills: vec![Still { id: 2, name: "s".into(), album: String::new(), grade: Arc::new(Grade::default()), image_path: String::new(), frame: (0, 0), source_clip: 0, time: Time::ZERO, sizing: Default::default() }],
             groups: vec![GradeGroup { id: 3, name: "g".into(), fx: vec![Effect::new(3, "vignette")], ..Default::default() }], queue: vec![RenderJob { id: 4, ..Default::default() }],
             draft: RenderJob { name: "d".into(), ..Default::default() }, lut_dirs: vec!["/l".into()], vars: [("client".to_string(), "x".to_string())].into(),
             burn: [("burn_top".to_string(), "x".to_string())].into(), raw: Develop { exposure: 100, ..Default::default() },
             folders: Folders { media: "Media".into(), ..Default::default() }, snapshots: vec![Snapshot { uid: "u".into(), name: "s".into(), ..Default::default() }],
-            handoffs: vec![Handoff { uid: "u".into(), name: "h".into(), at: 1 }],
+            handoffs: vec![Handoff { uid: "u".into(), name: "h".into(), at: 1 }], media_fields: vec![pn_model::drawn::FieldDef { name: "unit".into(), ..Default::default() }],
             story: Arc::new(Story { recipes: [("r".to_string(), serde_json::json!({}))].into(), ..Default::default() }), ..Default::default()
         };
         // ids and timelines are told elsewhere, the state of the interface is not an edit

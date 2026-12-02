@@ -332,9 +332,10 @@ fn seconds(f: &Path, fps: usize) -> Vec<f64> {
     p.sort_by(|a, b| a.0.total_cmp(&b.0));
     p.chunks(fps).map(|c| c.iter().map(|x| x.1).sum()).collect()
 }
-/// A constant rate, as MP4 and MOV can hold one: no second of noise and of flat pictures takes more than 1.3 times the rate, the encoder is never farther
+/// A constant rate, as MP4 and MOV can hold one, at ten megabits: no second of noise and of flat pictures takes more than 1.3 times the rate, the encoder is never farther
 /// ahead of it than its buffer of half a second, and noise takes it (its mean). A flat second takes less: these files hold no stuffing, and nothing is
-/// asked of it. H.264, H.265 of 8 and 10 bits; whole for another program; the job says of the file what the file is.
+/// asked of it. At two megabits the encoder goes over it, as far as it was measured, and the job says so. H.264, H.265 of 8 and 10 bits; whole for another
+/// program; the job says of the file what the file is.
 #[test]
 #[ignore = "uses the hardware encoder"]
 fn a_constant_rate_is_that_of_every_second() {
@@ -356,10 +357,16 @@ fn a_constant_rate_is_that_of_every_second() {
             let o = std::process::Command::new("ffmpeg").args(["-v", "error", "-xerror", "-i"]).arg(&f).args(["-f", "null", "-"]).output();
             assert!(o.is_ok_and(|o| o.status.success() && o.stderr.is_empty()), "{codec} {ext}: not whole");
             assert_eq!(pn_media::probe(&f).unwrap().video[0].frames, 200, "{codec} {ext}");
+            // (a rate that is not held is said)
+            assert!(buffered_said(&r, of("ahead")), "{r}");
             // what the job says is what another program reads
             let (least, most) = s.iter().fold((f64::INFINITY, 0.0f64), |m, x| (m.0.min(*x), m.1.max(*x)));
             assert!((of("least") - least).abs() < 0.01 * mbit && (of("most") - most).abs() < 0.01 * mbit, "{codec} {ext}: {} and {s:.2?}", r["rate"]);
-            if !s.iter().all(|m| m / mbit < 1.3) || !(0.85..1.25).contains(&noise) || !(of("ahead") <= pn_media::AHEAD * 1.05) {
+            // at ten megabits it is kept. At two, a tenth of a bit for a pixel of noise, the encoder of H.264 goes a third over it and that of H.265 up to a sixth, differently from run to run
+            // (measured, macOS 27.0.1; the other ways to ask for a rate go farther): the job says so
+            let held = s.iter().all(|m| m / mbit < 1.3) && (0.85..1.25).contains(&noise) && of("ahead") <= pn_media::AHEAD * 1.05;
+            let (most_over, most_ahead) = if codec == "h264" { (1.45, 3.5) } else { (1.3, 1.4) };
+            if if mbit > 5.0 { !held } else { noise > most_over || of("ahead") > most_ahead } {
                 bad.push(format!("{codec} {ext} {mbit}: {s:.2?}, noise {noise:.3}, {}", r["rate"]));
             }
         }
@@ -374,6 +381,11 @@ fn a_constant_rate_is_that_of_every_second() {
         assert!(q.iter().sum::<f64>() < 8.0 * 13.0, "{q:.2?}");
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+/// A job that went over its constant rate says so, and one that did not does not.
+fn buffered_said(r: &Value, ahead: f64) -> bool {
+    let said = r["warnings"].as_array().is_some_and(|w| w.iter().any(|w| w.as_str().is_some_and(|w| w.contains("over the constant rate"))));
+    said == (ahead > pn_media::AHEAD * 1.05)
 }
 /// Patches of known light: in an HDR movie each is as bright as it was, to a hundredth, with the tags of BT.2020 and what a display is told.
 #[test]

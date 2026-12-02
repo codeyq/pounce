@@ -4,20 +4,22 @@
 use crate::compose::Renderer;
 use crate::*;
 
-/// A node program: structure hash (0 = none), operations, registers stored at the end (compute stages), extended operations.
+/// A node program: structure hash (0 = none), operations and what their nodes have, registers stored at the end (compute stages), extended operations.
 #[derive(Copy, Clone)]
 pub(crate) struct Code<'a> {
     pub sig: u64,
     pub ops: &'a [[u32; 4]],
+    pub shapes: &'a [u32],
     pub stores: &'a [u32],
     pub ext: bool,
 }
 impl Code<'_> {
     fn key(&self) -> u64 {
-        if self.ext { self.sig ^ 0x5eed_0000_0000 } else { self.sig }
+        let sig = hash64(bytemuck::cast_slice(self.shapes), self.sig);
+        if self.ext { sig ^ 0x5eed_0000_0000 } else { sig }
     }
     fn source(&self) -> String {
-        compose::layer_source(Some(&grade::jit_stage(self.ops, self.stores)), self.ext)
+        compose::layer_source(Some(&grade::jit_stage(self.ops, self.shapes, self.stores)), self.ext)
     }
 }
 type Job = Box<dyn FnOnce() + Send>;
@@ -30,7 +32,18 @@ struct State {
     /// Newest last; it is compiled first because it is what is being looked at.
     queue: Vec<(u64, Job)>,
     running: Option<u64>,
+    /// How layers with programs were drawn lately for those who wait, the last one first (`ahead`).
+    ways: Vec<Way>,
 }
+/// What a pipeline of a layer is made with beside its program.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Way {
+    pub variant: u64,
+    pub constants: Vec<(u32, Const)>,
+    pub format: Fmt,
+}
+/// A timeline has pictures of a few cameras, each with and without what else it may be drawn with.
+const WAYS: usize = 4;
 #[derive(Default)]
 pub(crate) struct Jit(Mutex<State>);
 /// Waiting jobs; older ones are asked for again when they are needed again.
@@ -94,6 +107,56 @@ impl Jit {
     }
 }
 impl Renderer {
+    /// Layers of some program are drawn this way: those of others will be.
+    pub(crate) fn way(&self, w: Way) {
+        let mut s = self.jit.0.lock();
+        if s.ways.first() != Some(&w) {
+            s.ways.retain(|x| *x != w);
+            s.ways.insert(0, w);
+            s.ways.truncate(WAYS)
+        }
+    }
+    /// Makes of a program what is not there yet: its library, and the pipelines of the ways in which others were drawn. Returns how many.
+    fn made_ahead(&self, code: Code) -> usize {
+        let key = code.key();
+        let (known, ways) = {
+            let s = self.jit.0.lock();
+            let id = |w: &Way| hash64(&w.variant.to_le_bytes(), key);
+            (s.libs.contains_key(&key), s.ways.iter().filter(|w| !s.ready.contains(&id(w))).cloned().collect::<Vec<_>>())
+        };
+        let mut n = !known as usize;
+        let Some(lib) = self.jit.library(key, || code.source()) else { return n };
+        for w in ways {
+            // (of a library that is good, a pipeline that cannot be made is no reason to give it up: it may never be asked for)
+            if layer::pipeline(&lib, &w.constants, w.format).is_ok() {
+                self.jit.0.lock().ready.insert(hash64(&w.variant.to_le_bytes(), key));
+                n += 1
+            }
+        }
+        n
+    }
+    /// What the pictures of `plan` need of the compiler and is not there yet is made, and nothing is drawn: the programs of its grades. For a render that draws
+    /// something else meanwhile and would wait for each of them at its cut. Returns how many things were made.
+    pub fn ahead(&self, plan: &Plan) -> usize {
+        let timeline = compose::of_timeline(plan);
+        let layers = plan.items.iter().flat_map(|i| match i {
+            Item::Layer(l) => [Some(l), None],
+            Item::Transition { a, b, .. } => [a.as_ref(), b.as_ref()],
+        });
+        let mut n = 0;
+        for l in layers.flatten().chain(&timeline) {
+            if let Content::Nested(p) = &l.content {
+                n += self.ahead(p)
+            }
+            let c = self.compile(plan, l, &mut RenderInfo::default());
+            // (one that looks at its surroundings is drawn in stages, with what it finds there)
+            if c.graph.is_none() && c.sig != 0 {
+                let shapes = c.shapes(&c.ops);
+                n += self.made_ahead(Code { sig: c.sig, ops: &c.ops, shapes: &shapes, stores: &[], ext: c.ext() })
+            }
+        }
+        n
+    }
     /// The pipeline of a program made by `make` from a shader library. `variant` identifies everything else `make` depends on.
     pub(crate) fn pipeline_of<P>(
         &self,

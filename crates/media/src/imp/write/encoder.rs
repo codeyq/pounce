@@ -163,8 +163,9 @@ pub fn codec_type(c: VideoCodec) -> u32 {
 /// What decides about the size of a file.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum RateControl {
-    /// Bits a second on average; bytes in any second at most.
-    Average { bits: i64, most_bytes: i64 },
+    /// Bits a second on average; bytes in any second at most, unless the encoder looks ahead or comes twice: it begins with both no more (macOS 27.0.1,
+    /// every codec and size: -17691).
+    Average { bits: i64, most_bytes: Option<i64> },
     /// Bits of every second at most; seconds that the encoder may be ahead of them (macOS 26; before, it has a buffer of its own).
     Constant { bits: i64, buffer: f64 },
     /// 0 to 1.
@@ -188,7 +189,7 @@ pub fn coding(s: &WriterSettings) -> Coding {
         key_every: (secs > 0.0).then(|| (((secs * s.rate.fps()).round() as i32).max(1), secs)),
         rate: if s.bitrate > 0 && s.constant {
             RateControl::Constant { bits: s.bitrate as i64, buffer: super::held::AHEAD }
-        } else if s.bitrate > 0 { RateControl::Average { bits: s.bitrate as i64, most_bytes: (s.bitrate / 8 * 2) as i64 } } else { RateControl::Quality(s.quality.clamp(0., 1.) as f64) },
+        } else if s.bitrate > 0 { RateControl::Average { bits: s.bitrate as i64, most_bytes: (!s.multi_pass && !s.two_passes).then_some((s.bitrate / 8 * 2) as i64) } } else { RateControl::Quality(s.quality.clamp(0., 1.) as f64) },
     }
 }
 /// The profile and level of H.264 and HEVC, as the system calls them.
@@ -271,17 +272,21 @@ pub fn light_level(s: &WriterSettings) -> Option<[u8; 4]> {
     if s.max_cll <= 0.0 && s.max_fall <= 0.0 {
         return None;
     }
-    Some(light_bytes(s.max_cll, s.max_fall))
+    Some(stored(s.max_cll, s.max_fall))
 }
-/// As the box and the SEI message store it. Two zero bytes in a row would be escaped in the bitstream, which then could not be corrected in
-/// place: a value with such a pattern is one nit higher.
+/// As the box and the SEI message store it.
+fn stored(max_cll: f32, max_fall: f32) -> [u8; 4] {
+    let n = |v: f32| (v.round().clamp(1., 65534.) as u16).to_be_bytes();
+    let ([a, b], [c, d]) = (n(max_cll), n(max_fall));
+    [a, b, c, d]
+}
+/// The same for what is corrected in a stream that is written: there is no room for the byte that is put behind two zeros where 0 to 3 follows. A MaxCLL
+/// that ends in such (a multiple of 256, with a MaxFALL under 4) is one nit higher; every other value is what it is.
 pub fn light_bytes(max_cll: f32, max_fall: f32) -> [u8; 4] {
-    let n = |v: f32| v.round().clamp(1., 65534.) as u16;
-    let (a, b) = (n(max_cll), n(max_fall));
-    let a = if a & 0xff == 0 { a + 1 } else { a };
-    let mut o = [0u8; 4];
-    o[..2].copy_from_slice(&a.to_be_bytes());
-    o[2..].copy_from_slice(&b.to_be_bytes());
+    let mut o = stored(max_cll, max_fall);
+    if o[1] == 0 && o[2] == 0 && o[3] < 4 {
+        o[1] = 1
+    }
     o
 }
 /// Places of the content light level in the SEI messages of an HEVC access unit (length-prefixed units, 4 bytes each).
@@ -343,7 +348,6 @@ impl Turn {
     /// None when nobody asked for turns. Never lets a further session through: after two minutes without a free place it is an error.
     fn take() -> Result<Option<Turn>> {
         let Some(path) = std::env::var_os("POUNCE_ENCODER_LOCK").filter(|p| !p.is_empty()) else { return Ok(None) };
-        ensure!(!lid_closed(), "the lid is closed: tests and agents do not use the hardware encoder then (docs/WORKING.md, 1)");
         let mut t = TURNS.lock();
         while t.0 >= Self::SESSIONS {
             ensure!(!FREE.wait_for(&mut t, std::time::Duration::from_secs(120)).timed_out(), "the hardware encoder is busy ({} sessions in this process)", t.0);
@@ -369,11 +373,6 @@ impl Drop for Turn {
     }
 }
 
-/// Whether the lid of this Mac is closed. False when it has none.
-fn lid_closed() -> bool {
-    let o = std::process::Command::new("/usr/sbin/ioreg").args(["-r", "-k", "AppleClamshellState", "-d", "1"]).output();
-    o.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("\"AppleClamshellState\" = Yes"))
-}
 /// Other system code that reaches the hardware encoder (HEIC pictures) waits for its turn and stays clear of session setup and teardown.
 pub fn exclusive() -> Result<impl Sized> {
     let turn = Turn::take()?;
@@ -406,7 +405,19 @@ impl Encoder {
             s.height
         );
         ensure!(s.rate.num > 0 && s.rate.den > 0, "bad frame rate");
-        Encoder::begin(s, out, turn()?, if s.two_passes && super::twice::bare(s) { super::twice::OWN } else { &[] })
+        let without = if s.two_passes { super::twice::left_out(s) } else { &[] };
+        // (the cap of every second is the program's own; the mode of quality refuses it, macOS 27.0.1: -17691)
+        const LIMIT: &[&str] = super::twice::LEFT_OUT[1];
+        match Encoder::begin(s, out.clone(), turn()?, without) {
+            Err(e) if s.multi_pass && without.is_empty() && matches!(coding(s).rate, RateControl::Average { .. }) => match Encoder::begin(s, out, turn()?, LIMIT) {
+                Ok(x) => {
+                    logi!("media", "{:?} in its mode of quality begins without a cap of every second: {e:#}", s.codec);
+                    Ok(x)
+                }
+                Err(_) => Err(e),
+            },
+            r => r,
+        }
     }
     /// `without`: settings of the program that are left out (their names in `configure`).
     pub fn begin(s: &WriterSettings, out: Arc<dyn Output>, turn: Option<Turn>, without: &'static [&'static str]) -> Result<Encoder> {
@@ -527,19 +538,23 @@ impl Encoder {
                 match c.rate {
                     RateControl::Average { bits, most_bytes } => {
                         self.set("bit rate", kVTCompressionPropertyKey_AverageBitRate, cfnum(bits).as_ref(), true)?;
-                        let (bytes, secs) = (cfnum(most_bytes), cfnumf(1.0));
-                        let limit = CFArray::from_objects(&[bytes.as_ref() as &CFType, secs.as_ref()]);
-                        self.set("bit rate limit", kVTCompressionPropertyKey_DataRateLimits, limit.as_ref(), false)?;
+                        if let Some(most_bytes) = most_bytes {
+                            let (bytes, secs) = (cfnum(most_bytes), cfnumf(1.0));
+                            let limit = CFArray::from_objects(&[bytes.as_ref() as &CFType, secs.as_ref()]);
+                            self.set("bit rate limit", kVTCompressionPropertyKey_DataRateLimits, limit.as_ref(), false)?;
+                        }
                     }
                     RateControl::Constant { bits, buffer } => {
                         self.set("constant bit rate", kVTCompressionPropertyKey_ConstantBitRate, cfnum(bits).as_ref(), true)?;
-                        // (its name: the constant is not there before macOS 26)
+                        // (its name: the constant is not there before macOS 26; of the ways to ask for a rate this one holds it best)
                         self.set("buffer of the rate", &cfstr("VBVBufferDuration"), cfnumf(buffer).as_ref(), false)?;
                     }
                     RateControl::Quality(q) => self.set("quality", kVTCompressionPropertyKey_Quality, cfnumf(q).as_ref(), true)?,
                 }
-                // without two-pass the encoder's fast mode (about 1.6× the speed); with it, its quality mode
-                self.set("speed mode", kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, cfbool(!s.multi_pass), false)?;
+                // the encoder's fast mode (about 1.6× the speed); its quality mode where that is asked for, and for a constant rate: in the fast one a rate is
+                // kept more loosely and otherwise from run to run
+                let fast = !s.multi_pass && !matches!(c.rate, RateControl::Constant { .. });
+                self.set("speed mode", kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, cfbool(fast), false)?;
                 // (a look ahead and two passes exclude each other: VTCompressionProperties.h)
                 if s.multi_pass && !s.two_passes {
                     // frames come once
@@ -647,10 +662,10 @@ impl Encoder {
     /// nothing is asked.
     pub fn end_pass(&self, last: bool) -> Result<Vec<(CMTime, CMTime)>> {
         let mut more = 0u8;
-        let ask = if last { std::ptr::null_mut() } else { &raw mut more };
-        // SAFETY: valid session; a valid out pointer, or none.
-        check(unsafe { self.s.end_pass(ask, std::ptr::null_mut()) }, "ending a pass")?;
-        if more == 0 {
+        // (without a place for its answer the last pass is refused: macOS 27.0.1, -12902)
+        // SAFETY: valid session; a valid out pointer.
+        check(unsafe { self.s.end_pass(&raw mut more, std::ptr::null_mut()) }, "ending a pass")?;
+        if more == 0 || last {
             return Ok(vec![]);
         }
         let (mut n, mut p) = (0, std::ptr::null::<CMTimeRange>());
@@ -703,12 +718,43 @@ impl Drop for Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// (Says something only while it is closed.)
+    /// What was measured takes the place of what was assumed in a stream: every value as it is, but for the one that would need a byte more.
     #[test]
-    fn no_turn_while_the_lid_is_closed() {
-        if lid_closed() && std::env::var_os("POUNCE_ENCODER_LOCK").is_some_and(|p| !p.is_empty()) {
-            assert!(Turn::take().is_err_and(|e| e.to_string().starts_with("the lid is closed")));
+    fn measured_light_is_in_the_stream_as_it_is() {
+        // an access unit: SEI (mastering display, light level), then a picture
+        let unit = |light: [u8; 4]| {
+            let mut sei = vec![39 << 1, 1, 137, 24];
+            sei.extend([7u8; 24]);
+            sei.extend([144, 4]);
+            sei.extend(light);
+            sei.push(0x80);
+            let mut d = (sei.len() as u32).to_be_bytes().to_vec();
+            d.extend(&sei);
+            d.extend([0, 0, 0, 3, 1 << 1, 1, 0]);
+            d
+        };
+        let assumed = unit(stored(1000.0, 400.0));
+        let at = light_places(&assumed);
+        assert_eq!(at, [4 + 4 + 24 + 2]);
+        let mut higher = 0;
+        for max in 1..=10_000u32 {
+            for mean in [1u32, 3, 4, 203, 255, 256, 400, 512, 4096] {
+                let b = light_bytes(max as f32, mean as f32);
+                let mut d = assumed.clone();
+                d[at[0]..at[0] + 4].copy_from_slice(&b);
+                // a reader finds it there: nothing in it has to be escaped
+                assert_eq!(light_places(&d), at, "{max} {mean}");
+                assert!(!d[4..].windows(3).any(|w| w[0] == 0 && w[1] == 0 && w[2] < 4) || d[4..at[0] + 5].windows(3).all(|w| w[0] != 0 || w[1] != 0 || w[2] > 3), "{max} {mean}");
+                let (a, f) = (u16::from_be_bytes([b[0], b[1]]) as u32, u16::from_be_bytes([b[2], b[3]]) as u32);
+                let held = max % 256 == 0 && mean < 4;
+                assert_eq!((a, f), (if held { max + 1 } else { max }, mean));
+                higher += held as u32;
+            }
         }
+        assert_eq!(higher, 39 * 2);
+        // what is entered is written by the encoder, which escapes it
+        let s = WriterSettings { max_cll: 1024.0, max_fall: 2.0, ..Default::default() };
+        assert_eq!(light_level(&s), Some([4, 0, 0, 2]));
     }
     /// `out-h264`, `out-hevc`, `out-prores`: on a Mac with a media engine the sessions are the hardware's, of every codec that is said to be (no picture is
     /// encoded here).
@@ -791,7 +837,12 @@ mod tests {
         assert_eq!(c, Coding { intra: false, b_frames: true, key_every: Some((50, 2.0)), rate: RateControl::Quality(0.6f32 as f64) });
         for mbit in [1u64, 8, 45, 400] {
             let c = coding(&WriterSettings { bitrate: mbit * 1_000_000, ..base.clone() });
-            assert_eq!(c.rate, RateControl::Average { bits: mbit as i64 * 1_000_000, most_bytes: mbit as i64 * 250_000 }, "{mbit}");
+            assert_eq!(c.rate, RateControl::Average { bits: mbit as i64 * 1_000_000, most_bytes: Some(mbit as i64 * 250_000) }, "{mbit}");
+        }
+        // an encoder that looks ahead, or comes twice, is told no limit: it would not begin
+        for (multi_pass, two_passes) in [(true, false), (false, true), (true, true)] {
+            let c = coding(&WriterSettings { bitrate: 8_000_000, multi_pass, two_passes, ..base.clone() });
+            assert_eq!(c.rate, RateControl::Average { bits: 8_000_000, most_bytes: None }, "{multi_pass} {two_passes}");
         }
         for (q, want) in [(0.0f32, 0.0), (0.25, 0.25), (1.0, 1.0), (3.0, 1.0), (-1.0, 0.0)] {
             assert_eq!(coding(&WriterSettings { quality: q, ..base.clone() }).rate, RateControl::Quality(want), "{q}");

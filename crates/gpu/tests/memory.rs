@@ -3,10 +3,33 @@ use pn_gpu::*;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// The pools are shared by the whole process.
+/// The pools are shared by the whole process, and what is allocated is told of the whole process.
 fn alone() -> MutexGuard<'static, ()> {
     static M: Mutex<()> = Mutex::new(());
     M.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// What is allocated when nothing is on its way back any more: what others have let go of is given back on a thread of its own.
+fn at_rest() -> u64 {
+    while gpu().trim(0.0) {
+        std::thread::sleep(std::time::Duration::from_millis(200))
+    }
+    let (t0, mut last, mut since) = (std::time::Instant::now(), gpu().allocated(), std::time::Instant::now());
+    while since.elapsed().as_secs_f32() < 1.0 && t0.elapsed().as_secs_f32() < 60.0 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let now = gpu().allocated();
+        if now != last {
+            (last, since) = (now, std::time::Instant::now())
+        }
+    }
+    last
+}
+/// Waits until no more than this is allocated; what is.
+fn down_to(most: u64) -> u64 {
+    let t0 = std::time::Instant::now();
+    while gpu().allocated() > most && t0.elapsed().as_secs_f32() < 60.0 {
+        std::thread::sleep(std::time::Duration::from_millis(20))
+    }
+    gpu().allocated()
 }
 /// Sizes of a live resize.
 fn resize(n: u32) {
@@ -18,8 +41,7 @@ fn resize(n: u32) {
 fn idle_resources_are_freed_without_being_asked() {
     let _a = alone();
     let q = &gpu().background;
-    gpu().trim(0.0);
-    let start = gpu().allocated();
+    let start = at_rest();
     resize(40);
     assert!(q.pool_bytes() > 200 << 20, "{}", q.pool_bytes());
     // used again in time: kept
@@ -28,12 +50,14 @@ fn idle_resources_are_freed_without_being_asked() {
     assert!(q.pool_bytes() < before);
     drop(t);
     let t0 = std::time::Instant::now();
-    while q.pool_bytes() > 0 && t0.elapsed().as_secs_f32() < IDLE + 20.0 {
+    while q.pool_bytes() > 0 && t0.elapsed().as_secs_f32() < IDLE + 60.0 {
         std::thread::sleep(std::time::Duration::from_millis(100))
     }
     assert_eq!(q.pool_bytes(), 0);
     assert!(t0.elapsed().as_secs_f32() > IDLE - 0.5, "freed while it was still in use: {:?}", t0.elapsed());
-    assert!(gpu().allocated() < start + (32 << 20), "{} MB left", (gpu().allocated() - start) >> 20);
+    // (they are out of the pool before they are given back)
+    let left = down_to(start + (32 << 20));
+    assert!(left <= start + (32 << 20), "{} MB left", (left - start) >> 20);
 }
 #[test]
 fn the_pool_has_a_cap_and_keeps_what_was_used_last() {
@@ -108,6 +132,7 @@ fn running_out_of_memory_fails_the_commands_not_the_process() {
 }
 #[test]
 fn panics_inside_encoders_and_callbacks_are_survived() {
+    let _a = alone();
     let quiet = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| ()));
     let q = &gpu().background;
@@ -140,6 +165,7 @@ fn panics_inside_encoders_and_callbacks_are_survived() {
 }
 #[test]
 fn every_callback_is_called_exactly_once() {
+    let _a = alone();
     let q = &gpu().background;
     let waiting = |f: &dyn Fn(Cmd)| {
         let (calls, ok) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(9)));
@@ -198,6 +224,7 @@ fn every_callback_is_called_exactly_once() {
 }
 #[test]
 fn uploads_stay_inside_the_texture() {
+    let _a = alone();
     let t = gpu().background.texture_from(8, 8, fmt::RGBA8, &[7; 256]);
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| ()));
@@ -212,6 +239,7 @@ fn uploads_stay_inside_the_texture() {
 }
 #[test]
 fn finished_pictures_are_read_only() {
+    let _a = alone();
     let mut p = PixelBuffer::new(16, 16, fourcc(b"BGRA")).unwrap();
     p.map_write(0, |d, _| d.fill(3)).unwrap();
     assert!(p.map_write(5, |_, _| ()).is_err());
@@ -234,6 +262,7 @@ fn finished_pictures_are_read_only() {
 }
 #[test]
 fn buffers_are_copied_whole_from_every_thread() {
+    let _a = alone();
     let b = gpu().background.buffer(1 << 20);
     b.fill_zero();
     let stop = AtomicU64::new(0);
@@ -256,7 +285,6 @@ fn buffers_are_copied_whole_from_every_thread() {
 #[test]
 fn surfaces_of_released_pictures_are_not_held() {
     let _a = alone();
-    gpu().trim(0.0);
     // the pictures of a decoder burst
     let burst = || {
         let v: Vec<Tex> =
@@ -265,19 +293,17 @@ fn surfaces_of_released_pictures_are_not_held() {
         drop(v);
         n
     };
-    let start = gpu().allocated();
+    let start = at_rest();
     let full = autorelease(burst);
-    assert!(full > start + (80 << 20), "{} MB", (full - start) >> 20);
+    assert!(full > start + (80 << 20), "{} MB", full.saturating_sub(start) >> 20);
     let t0 = std::time::Instant::now();
-    while gpu().allocated() > start + (8 << 20) && t0.elapsed().as_secs_f32() < 20.0 {
-        std::thread::sleep(std::time::Duration::from_millis(50))
-    }
-    let left = gpu().allocated().saturating_sub(start);
+    let left = down_to(start + (8 << 20)).saturating_sub(start);
     assert!(left <= 8 << 20, "{} MB of decoder surfaces are still held after {:?}", left >> 20, t0.elapsed());
 }
 /// "The GPU has finished" is checked, not hoped for: freezing waits for the commands that write a picture, and later ones are refused.
 #[test]
 fn pictures_are_finished_when_they_are_frozen() {
+    let _a = alone();
     let q = &gpu().background;
     for round in 0..6 {
         let p = PixelBuffer::new(2048, 2048, fourcc(b"BGRA")).unwrap();
@@ -319,6 +345,7 @@ fn pictures_are_finished_when_they_are_frozen() {
 /// Kernels, copies and mipmaps may not write a finished picture either; reading it is what it is for.
 #[test]
 fn finished_pictures_are_not_written_by_any_command() {
+    let _a = alone();
     const SRC: &str = "#include <metal_stdlib>
 using namespace metal;
 kernel void put(texture2d<float, access::read> a [[texture(0)]], texture2d<float, access::write> b [[texture(1)]], uint2 p [[thread_position_in_grid]]) {

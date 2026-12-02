@@ -248,10 +248,10 @@ fn speed_ramp_follows_the_remap() {
     r.edit(c, |c| {
         c.preserve_pitch = false;
         c.remap = vec![
-            RemapPoint { t: Time::ZERO, src: Time::ZERO, interp: Interp::Linear },
-            RemapPoint { t: Time::SECOND, src: Time::SECOND, interp: Interp::Linear },
-            RemapPoint { t: Time::SECOND * 2, src: Time::SECOND * 3, interp: Interp::Linear },
-            RemapPoint { t: Time::SECOND * 3, src: Time::from_secs(3.5), interp: Interp::Linear },
+            RemapPoint { t: Time::ZERO, src: Time::ZERO, interp: Interp::Linear, ..Default::default() },
+            RemapPoint { t: Time::SECOND, src: Time::SECOND, interp: Interp::Linear, ..Default::default() },
+            RemapPoint { t: Time::SECOND * 2, src: Time::SECOND * 3, interp: Interp::Linear, ..Default::default() },
+            RemapPoint { t: Time::SECOND * 3, src: Time::from_secs(3.5), interp: Interp::Linear, ..Default::default() },
         ];
     });
     let y = left(&r.render(0, 48000 * 3));

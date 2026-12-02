@@ -44,6 +44,16 @@ pub struct Display {
     pub hz: f32,
     /// Extra light it can show above SDR white: 1 = none.
     pub headroom: f32,
+    /// The same at this moment, as the display is set.
+    pub now: f32,
+    /// It is in a reference mode (a preset for grading): up to here light is shown as it is meant, whatever the brightness is set to. 0: it is in none.
+    pub reference: f32,
+}
+impl Display {
+    /// How bright a picture may be on a display: what it can show now, and in a reference mode no more than is shown as it is meant.
+    pub fn most(now: f32, reference: f32) -> f32 {
+        if reference > 1.0 { now.min(reference) } else { now }.max(1.0)
+    }
 }
 /// A window as the host has it now.
 #[derive(Copy, Clone, Debug, PartialEq)]

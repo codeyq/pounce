@@ -266,6 +266,80 @@ impl Ui {
 }
 
 // ------------------------------------------------------------------ tooltips
+/// What a command does to a few clips, shown in its tooltip (ui-help): a strip of them before it and after it, in frames of a small timeline.
+#[derive(Debug)]
+pub struct Demo {
+    /// Tracks, from the top, and how many frames stand beside each other.
+    pub rows: u8,
+    pub len: f32,
+    /// Where the playhead stands.
+    pub head: Option<f32>,
+    pub boxes: &'static [DemoBox],
+}
+#[derive(Debug)]
+pub struct DemoBox {
+    pub name: &'static str,
+    /// From the top.
+    pub row: u8,
+    /// Where it begins and ends before and after; empty: it is not there.
+    pub before: [f32; 2],
+    pub after: [f32; 2],
+    /// It comes from elsewhere, or lies over others (a transition).
+    pub kind: DemoKind,
+    /// Places of its content, before and after: what it shows is seen to move under its edges.
+    pub shows: Option<[f32; 2]>,
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DemoKind {
+    Clip,
+    Source,
+    Transition,
+}
+/// Seconds: before, on the way, after.
+const DEMO: [f64; 3] = [0.7, 0.8, 1.3];
+const DEMO_ROW: f32 = 18.0;
+impl Demo {
+    fn height(&self) -> f32 {
+        self.rows as f32 * DEMO_ROW + 12.0
+    }
+    fn paint(&self, ui: &mut Ui, r: Rect, k: f32) {
+        let t = ui.theme;
+        ui.draw.rrect(r, R3, t.bg_well);
+        let x = |f: f32| r.x + 4.0 + f / self.len * (r.w - 8.0);
+        let hair = ui.draw.hair();
+        for row in 0..self.rows {
+            let lane = rect(r.x + 4.0, r.y + 6.0 + row as f32 * DEMO_ROW, r.w - 8.0, DEMO_ROW - 2.0);
+            ui.draw.rect(lane, t.bg_lane);
+        }
+        ui.draw.push_clip(r.inset(2.0));
+        for b in self.boxes {
+            let at = [0, 1].map(|i| b.before[i] + (b.after[i] - b.before[i]) * k);
+            if at[1] - at[0] < 0.05 {
+                continue;
+            }
+            let c = rect(x(at[0]), r.y + 6.0 + b.row as f32 * DEMO_ROW, x(at[1]) - x(at[0]), DEMO_ROW - 2.0).inset2(0.5, 0.0);
+            let (fill, ink) = match b.kind {
+                DemoKind::Clip => (t.bg_on, t.text_1),
+                DemoKind::Source => (t.info, t.bg_app),
+                DemoKind::Transition => (t.text_3.fade(0.6), t.bg_app),
+            };
+            ui.draw.rrect(c, R2, fill);
+            if let Some(s) = b.shows {
+                let m = x(s[0] + (s[1] - s[0]) * k);
+                if m > c.x && m < c.r() {
+                    ui.draw.rect(rect(m - hair, c.y + 2.0, hair * 2.0, c.h - 4.0), t.text_2);
+                }
+            }
+            if c.w > 12.0 && !b.name.is_empty() {
+                ui.draw.text_in(c, b.name, T10, ink, Align::Center);
+            }
+        }
+        if let Some(h) = self.head {
+            ui.draw.rect(rect(x(h) - hair, r.y + 2.0, hair * 2.0, r.h - 4.0), t.accent);
+        }
+        ui.draw.pop_clip();
+    }
+}
 #[derive(Default)]
 pub(crate) struct TipState {
     id: Id,
@@ -285,6 +359,7 @@ struct TipReq {
     text: String,
     sub: Option<String>,
     key: Option<Shortcut>,
+    demo: Option<&'static Demo>,
 }
 impl TipState {
     /// Keep the current tooltip away until the pointer leaves its widget.
@@ -298,8 +373,12 @@ const TIP_KEEP: f64 = 0.3;
 impl Ui {
     /// Request a tooltip for a hovered widget: text, optional shortcut, optional secondary line.
     pub fn tooltip(&mut self, r: &Response, text: &str, key: Option<Shortcut>, sub: Option<&str>) {
+        self.tooltip_of(r, text, key, sub, "")
+    }
+    /// The same of a command, which may have something to show (`Ui::demos`).
+    pub fn tooltip_of(&mut self, r: &Response, text: &str, key: Option<Shortcut>, sub: Option<&str>, command: &str) {
         if r.hovered && !r.held && !text.is_empty() && !self.opts.quiet && self.m.dnd.is_none() && self.forced == 0 {
-            self.m.tip.req = Some(TipReq { z: self.layer_z(), win: self.win, id: r.id, rect: r.rect, text: text.into(), sub: sub.map(str::to_string), key });
+            self.m.tip.req = Some(TipReq { z: self.layer_z(), win: self.win, id: r.id, rect: r.rect, text: text.into(), sub: sub.map(str::to_string), key, demo: self.demos.and_then(|f| f(command)) });
         }
     }
     fn draw_tip(&mut self) {
@@ -350,7 +429,12 @@ impl Ui {
         let p = self.draw.text.wrap(&q.text, T11, max - kw);
         let sub = q.sub.as_ref().map(|s| self.draw.text.wrap(s, T11, max));
         let w = (p.width.ceil() + kw).max(sub.as_ref().map_or(0.0, |s| s.width.ceil())) + 16.0;
+        let w = if q.demo.is_some() { w.max(216.0) } else { w };
         let h = (p.height + sub.as_ref().map_or(0.0, |s| s.height) + 6.0).max(dim::TIP);
+        let text_h = h;
+        // what it does, and it again after a while; without motion the two of them above each other
+        let still = self.reduced_motion();
+        let h = h + q.demo.map_or(0.0, |d| if still { d.height() * 2.0 + 12.0 } else { d.height() + 8.0 });
         let o = PopupOpts { anchor: q.rect, side: Side::Below, align: 0.5, gap: 6.0, width: w, height: Some(h), pad: 0.0, radius: R6, still: false };
         let r = self.draw.snap_rect(o.place(w, h, self.screen()));
         self.layer(Z_TIP, rect(0.0, 0.0, 0.0, 0.0), false, Id::NONE, |ui| {
@@ -372,6 +456,22 @@ impl Ui {
                 x -= kw;
                 ui.draw_keycap(rect(x, r.y + 3.0, kw, 16.0), k);
                 x -= 2.0;
+            }
+            if let Some(d) = q.demo {
+                let area = rect(r.x + 8.0, r.y + text_h, r.w - 16.0, d.height());
+                let since = ui.time() - ui.m.tip.since;
+                let at = since.rem_euclid(DEMO.iter().sum());
+                let k = (((at - DEMO[0]) / DEMO[1]).clamp(0.0, 1.0)) as f32;
+                let k = if still { 0.0 } else { k * k * (3.0 - 2.0 * k) };
+                d.paint(ui, area, k);
+                if still {
+                    d.paint(ui, rect(area.x, area.b() + 4.0, area.w, area.h), 1.0);
+                } else {
+                    ui.repaint();
+                }
+                ui.node(q.id.child("demo"), "demo", area, Role::Image, &q.text, |n| {
+                    n.value(format!("{k:.2}"));
+                });
             }
             ui.node(q.id.child("tip"), "tooltip", r, Role::Tooltip, &q.text, |_| {});
         });

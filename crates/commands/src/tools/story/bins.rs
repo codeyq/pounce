@@ -47,8 +47,8 @@ fn bins(p: &Project, kind: &str, facts: &BTreeMap<Id, Facts>) -> Vec<(String, St
             Some((format!("{f} fps"), format!("kind:video fps:{f}")))
         })),
         "keyword" => some(said(&|m| m.keywords.clone()), &|k| format!("key:={}", quote(k))),
-        // by the names that their voices have in transcripts; "people" says whether anybody is seen
-        "person" => some(said(&|m| m.transcripts.iter().flat_map(|t| &t.speakers).map(|s| s.name.clone()).collect()), &|k| format!("person:={}", quote(k))),
+        // by the names that their voices have in transcripts, or their faces; "people" says whether anybody is seen
+        "person" => some(said(&|m| m.transcripts.iter().flat_map(|t| &t.speakers).map(|s| s.name.clone()).chain(m.info.meta.get("faces.people").into_iter().flat_map(|s| s.split(", ")).map(str::to_string)).filter(|n| !n.is_empty()).collect()), &|k| format!("person:={}", quote(k))),
         "content" => {
             let mut n: BTreeMap<String, usize> = BTreeMap::new();
             for f in facts.values() {

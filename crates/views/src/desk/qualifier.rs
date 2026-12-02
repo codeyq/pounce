@@ -89,6 +89,12 @@ pub fn body(ui: &mut Ui, s: &mut Session, p: &mut Params, input: Option<&NodeInp
                     strip(ui, id, Ramp::To(rgb_scale(c, 0.6)), hist(3 + i), tr(name));
                 }
             }
+            3 => {
+                for id in ["qual_space", "qual_size", "qual_soft", "qual_despill"] {
+                    let r = ui.alloc_fill(dim::ROW);
+                    show(ui, p, r, id, ParamLook::Row, None);
+                }
+            }
             _ => strip(ui, "qual_lum", Ramp::Grey, hist(2), tr("desk.q_lum")),
         }
         if right.is_none() {

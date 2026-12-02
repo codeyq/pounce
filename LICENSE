@@ -2,6 +2,13 @@ Pounce is licensed under the MIT License with the Commons Clause License Conditi
 In short: use it freely, also commercially; change it; pass it on; do not sell the software itself.
 The text below is what counts.
 
+One part has another license: the folder crates/dnx (the DNxHD and DNxHR decoder)
+is under the GNU Lesser General Public License, version 2.1 or later; see
+crates/dnx/LICENSE and crates/dnx/NOTICE.md. Neither the MIT License nor the
+Commons Clause below applies to that folder, and "the Software" below does not
+include it. Nothing below keeps you from changing Pounce for your own use or from
+reverse engineering it to debug changes of that folder.
+
 --------------------------------------------------------------------------------
 "Commons Clause" License Condition v1.0
 

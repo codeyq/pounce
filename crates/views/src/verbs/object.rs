@@ -8,12 +8,18 @@ use pn_model::schemas::{ca, cv};
 use pn_model::*;
 use pn_ui::i18n::Entry;
 use pn_ui::prelude::{
-    Align, Button, Caption, Checkbox, Choice, CmdPhase, Elide, Flags, Id as WId, LABELS, Menu, PopupOpts, R3, RectExt, Role, Segmented, Sense, Side, T11, TextField, Timecode, TimeBase, Ui, tr, trf,
+    Align, Button, Caption, Checkbox, Choice, CmdPhase, Elide, Flags, Id as WId, LABELS, Menu, PopupOpts, R3, RectExt, Role, Segmented, Sense, Side, T11, TextField, Timecode, TimeBase, Toast, ToastKind, Ui, tr, trf,
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub const STRINGS: &[Entry] = &[
+    ("meta.changes", "Cells that change: {n}", "更改 {n} 个单元格"),
+    ("meta.unmatched", "rows without a match: {n} (lines {lines})", "{n} 行没有对应素材（第 {lines} 行）"),
+    ("meta.ambiguous", "rows with several matches: {n} (lines {lines})", "{n} 行对应多个素材（第 {lines} 行）"),
+    ("meta.refused", "values that do not fit: {n} (lines {lines})", "{n} 个值不合规（第 {lines} 行）"),
+    ("meta.none", "Nothing would change", "没有可更改的"),
+    ("meta.import", "Import · {n}", "导入 · {n}"),
     ("obj.enable", "Enable", "启用"),
     ("obj.disable", "Disable", "停用"),
     ("obj.rename", "Rename", "重命名"),
@@ -132,6 +138,8 @@ enum Pop {
     Preset { id: Option<String>, name: String, icon: String },
     Number(super::numbers::Number),
     Why { title: String, lines: Vec<(String, String)> },
+    /// What a list of metadata would change.
+    Metadata { path: String, rows: Vec<[String; 3]>, more: usize, note: String },
 }
 #[derive(Default)]
 struct Pops {
@@ -177,6 +185,7 @@ fn pops(s: &mut Session, ui: &mut Ui) {
     if let Some(p) = &mut st.pop {
         let w = match p {
             Pop::Why { .. } => 320.0,
+            Pop::Metadata { .. } => 420.0,
             Pop::Four { .. } | Pop::Preset { .. } => 300.0,
             Pop::Marker { .. } | Pop::Number(_) => 280.0,
             _ => 240.0,
@@ -193,6 +202,7 @@ fn pops(s: &mut Session, ui: &mut Ui) {
                 close = n.show(s, ui, label, fresh);
             }
             Pop::Why { title, lines } => why_pop(ui, title, lines),
+            Pop::Metadata { path, rows, more, note } => close = metadata_pop(s, ui, path, rows, *more, note),
             Pop::Preset { id, name, icon } => close = crate::render_presets::pop(s, ui, id, name, icon, fresh),
         });
     }
@@ -200,6 +210,60 @@ fn pops(s: &mut Session, ui: &mut Ui) {
     if close {
         ui.close_popup(id);
     }
+}
+/// What a list would change, before it does (media-metadata-csv).
+pub fn open_metadata(s: &mut Session, ui: &mut Ui, path: &str) {
+    let o = match s.app.call(&pn_commands::Ctx::none(), "media_table", json!({"op": "import", "path": path, "dry_run": true})) {
+        Ok(o) => o.json,
+        Err(e) => {
+            s.toast(ui, Toast::new(ToastKind::Error, crate::said::why(&format!("{e:#}"))));
+            return;
+        }
+    };
+    let list = |k: &str| o[k].as_array().cloned().unwrap_or_default();
+    let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    let all = list("changes");
+    let rows: Vec<[String; 3]> = all.iter().take(14).map(|c| [text(&c["name"]), text(&c["column"]), format!("{} → {}", text(&c["from"]), text(&c["to"]))]).collect();
+    let mut note = vec![trf("meta.changes", &[("n", &all.len().to_string())])];
+    for (k, key) in [("unmatched", "meta.unmatched"), ("ambiguous", "meta.ambiguous"), ("refused", "meta.refused")] {
+        let v = list(k);
+        if !v.is_empty() {
+            let lines: Vec<String> = v.iter().take(6).map(|x| x["line"].to_string()).collect();
+            note.push(trf(key, &[("n", &v.len().to_string()), ("lines", &lines.join(", "))]));
+        }
+    }
+    let more = all.len() - rows.len();
+    open(ui, Pop::Metadata { path: path.into(), rows, more, note: note.join(" · ") });
+}
+fn metadata_pop(s: &mut Session, ui: &mut Ui, path: &str, rows: &[[String; 3]], more: usize, note: &str) -> bool {
+    let t = ui.theme;
+    head(ui, &format!("{} · {}", ui.cmds.label("media.importList"), pn_base::file_name(path)));
+    let r = ui.alloc_fill(30.0);
+    ui.draw.text_elided(r, note, T11, t.text_2, Align::Left, Elide::End);
+    ui.node(pn_ui::prelude::Id::NONE, "note", r, Role::Text, note, |_| {});
+    for (i, [name, column, what]) in rows.iter().enumerate() {
+        let mut r = ui.alloc_fill(18.0);
+        let a = r.cut_l(r.w * 0.34);
+        let b = r.cut_l(r.w * 0.24);
+        ui.draw.text_elided(a, name, T11, t.text_1, Align::Left, Elide::Middle);
+        ui.draw.text_elided(b, column, T11, t.text_3, Align::Left, Elide::End);
+        ui.draw.text_elided(r, what, T11, t.text_1, Align::Left, Elide::End);
+        ui.node(pn_ui::prelude::Id::NONE, ("change", i), r, Role::Row, name, |n| {
+            n.value(format!("{column} {what}"));
+        });
+    }
+    if more > 0 {
+        let r = ui.alloc_fill(18.0);
+        ui.draw.text_elided(r, &trf("versus.more", &[("n", &more.to_string())]), T11, t.text_3, Align::Left, Elide::End);
+    }
+    ui.space(6.0);
+    let r = ui.alloc_fill(26.0);
+    let none = rows.is_empty().then(|| tr("meta.none").text);
+    if Button::new(Caption::keyed("import", &trf("meta.import", &[("n", &(rows.len() + more).to_string())]))).primary().unavailable(none).at(r.right_strip(160.0)).show(ui).clicked {
+        let label = format!("{} · {}", ui.cmds.label("media.importList"), pn_base::file_name(path));
+        return s.run(ui, "media_table", json!({"op": "import", "path": path, "label": label})).is_some();
+    }
+    false
 }
 fn head(ui: &mut Ui, text: &str) {
     let t = ui.theme;
@@ -261,7 +325,7 @@ fn marker_pop(s: &mut Session, ui: &mut Ui, id: Id, (name, note, words, frames):
     for (i, l) in LABELS.iter().enumerate() {
         let r = rect(row.x + i as f32 * w, row.y, w, row.h);
         let wid = ui.make_id(l.id);
-        let o2 = ui.interact(r, wid, Sense::CLICK);
+        let o2 = ui.press_row("labels", r, wid);
         let c = r.centered(w.min(12.0), 12.0);
         ui.draw.rrect(c, R3, l.chip);
         let on = m.color as usize == i + 1;
@@ -482,6 +546,16 @@ fn locked(s: &Session, v: &[Obj]) -> bool {
         _ => false,
     })
 }
+/// Clips that stay where they are.
+fn held(s: &Session, v: &[Obj]) -> bool {
+    let Some(q) = s.seq() else { return false };
+    v.iter().take(16).any(|o| match o {
+        Obj::Clip(i) | Obj::Cut(i, _) => q.find(*i).is_some_and(|f| q.holds(f.0)),
+        Obj::Gap(k, _) => q.track(*k).is_some_and(|t| q.holds(t)),
+        Obj::Track(k) => q.track(*k).is_some_and(|t| q.holds(t) && !t.clips.is_empty()),
+        _ => false,
+    })
+}
 const VERBS: [&str; 12] = [
     "object.remove", "object.removeClose", "object.enable", "object.solo", "object.reset", "object.cut", "object.copy", "object.duplicate", "object.address", "object.why", "object.label",
     "object.note",
@@ -519,6 +593,7 @@ fn avail(s: &Session, v: &[Obj], id: &str) -> Result<(), &'static str> {
         ("object.note", Kind::Cut | Kind::Transition | Kind::Gap | Kind::Fx | Kind::Track) => no("reason.not_for"),
         ("object.address" | "object.why" | "object.copy" | "object.label" | "object.note", _) => Ok(()),
         _ if locked(s, v) => no("tl.locked"),
+        _ if (TAKES.contains(&id) || NUDGES.contains(&id) || id == "object.duplicate") && held(s, v) => no("tl.held_here"),
         _ => Ok(()),
     }
 }
@@ -548,6 +623,17 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         }
     } else {
         for id in VERBS.iter().chain(&NUDGES).chain(&["object.edit", "object.open"]) {
+            ui.cmds.enable(id, Ok(()));
+        }
+    }
+    // what has the keyboard is changed by them, whatever is chosen
+    if ui.value_has_keys() || ui.part_has_keys() {
+        for id in NUDGES {
+            ui.cmds.enable(id, Ok(()));
+        }
+    }
+    if ui.part_has_keys() {
+        for id in VERBS.iter().chain(&["object.edit", "object.open"]) {
             ui.cmds.enable(id, Ok(()));
         }
     }
@@ -968,7 +1054,7 @@ fn siblings(s: &Session, o: &Obj) -> Vec<Obj> {
             crate::marks::all(q).into_iter().map(|m| Obj::Marker(m.id)).collect()
         }
         Obj::Key(a, _) => {
-            let keys = s.param_at(a).and_then(|(o, t, id)| s.table_ref(&o, t).and_then(|r| r.set.keys(&id).cloned()));
+            let keys = s.param_at(a).and_then(|(o, t, id)| s.table_ref(&o, t).and_then(|r| r.set.keys_of(r.schema, &id)));
             keys.iter().flat_map(|k| k.iter()).map(|k| Obj::Key(a.clone(), k.t)).collect()
         }
         Obj::Gap(k, _) => super::gap::siblings(q, *k),
@@ -1364,14 +1450,28 @@ fn cut_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
             let own: HashSet<Id> = cuts.iter().map(|c| c.0).collect();
             let at: Vec<Time> = cuts.iter().filter_map(|(c, e)| q.clip(*c).map(|c| if *e == Edge::Head { c.start } else { c.end() })).collect();
             let n = nudge(s, x, &at[..1.min(at.len())], &own);
-            // all of them as one; a cut that is chosen on both sides rolls, an edge alone covers what is beside it
-            let a = json!({"op": "resize", "edits": edges_json(&cuts), "delta": format!("{n}f"), "overwrite": true, "linked": linked, "merge": true, "label": label});
-            let got = s.run(ui, "trim", a).map(|o| o.json["applied_f"].as_i64().unwrap_or(n));
-            if let Some(short) = got.map(|g| (n - g).abs()).filter(|x| *x != 0) {
-                ui.set_hint(&trf("obj.cut_stops", &[("n", &short.to_string())]));
-            }
+            shift_edges(s, ui, &cuts, n, label);
         }
         _ => {}
+    }
+}
+/// Edges by so many frames, all of them as one; a cut that is chosen on both sides rolls, an edge alone covers what is beside it, with T it ripples.
+pub(super) fn shift_edges(s: &mut Session, ui: &mut Ui, cuts: &[(Id, Edge)], n: i64, label: String) {
+    let linked = crate::timeline::linked(ui, s);
+    let ripple = ui.quasimode("trim.ripple");
+    let mut a = json!({"op": if ripple { "ripple" } else { "resize" }, "edits": edges_json(cuts), "delta": format!("{n}f"), "linked": linked, "merge": true, "label": label});
+    if ripple {
+        ui.use_quasimode();
+        a = crate::timeline::in_sync(s, a, true);
+    } else {
+        a["overwrite"] = json!(true);
+    }
+    let own: Vec<Id> = cuts.iter().map(|c| c.0).collect();
+    let name = ui.cmds.label("trim.ripple");
+    let run = |s: &mut Session, ui: &mut Ui| s.run(ui, "trim", a).map(|o| o.json);
+    let got = if ripple { cut::rippling(s, ui, &name, &own, run) } else { run(s, ui) };
+    if let Some(short) = got.map(|o| (n - o["applied_f"].as_i64().unwrap_or(n)).abs()).filter(|x| *x != 0) {
+        ui.set_hint(&trf("obj.cut_stops", &[("n", &short.to_string())]));
     }
 }
 // ------------------------------------------------------------------ transitions

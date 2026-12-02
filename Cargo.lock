@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "pn-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -546,8 +546,8 @@ dependencies = [
  "objc2-core-audio",
  "objc2-core-audio-types",
  "objc2-core-foundation",
- "parking_lot",
  "pn-base",
+ "pn-lock",
  "pn-media",
  "pn-model",
  "rayon",
@@ -556,8 +556,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pn-avc"
+version = "0.2.0"
+
+[[package]]
 name = "pn-base"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -567,10 +571,9 @@ dependencies = [
 
 [[package]]
 name = "pn-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
- "parking_lot",
  "pn-audio",
  "pn-base",
  "pn-color",
@@ -578,6 +581,7 @@ dependencies = [
  "pn-demux",
  "pn-engine",
  "pn-gpu",
+ "pn-lock",
  "pn-mcp",
  "pn-media",
  "pn-model",
@@ -591,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "pn-color"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "pn-base",
@@ -600,17 +604,18 @@ dependencies = [
 
 [[package]]
 name = "pn-commands"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "half",
- "parking_lot",
  "pn-audio",
  "pn-base",
  "pn-color",
+ "pn-demux",
  "pn-engine",
  "pn-gpu",
  "pn-image",
  "pn-interchange",
+ "pn-lock",
  "pn-mcp",
  "pn-media",
  "pn-model",
@@ -627,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "pn-demux"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pn-base",
  "pn-model",
@@ -637,22 +642,23 @@ dependencies = [
 
 [[package]]
 name = "pn-dnx"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "pn-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "bytemuck",
  "crossbeam-channel",
  "half",
- "parking_lot",
  "pn-audio",
  "pn-base",
  "pn-color",
+ "pn-demux",
  "pn-gpu",
  "pn-interchange",
+ "pn-lock",
  "pn-media",
  "pn-model",
  "pn-render",
@@ -662,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "pn-gpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2",
  "bytemuck",
@@ -675,20 +681,20 @@ dependencies = [
  "objc2-io-surface",
  "objc2-metal",
  "objc2-quartz-core",
- "parking_lot",
  "pn-base",
+ "pn-lock",
 ]
 
 [[package]]
 name = "pn-image"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "half",
 ]
 
 [[package]]
 name = "pn-interchange"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pn-base",
  "pn-model",
@@ -697,19 +703,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "pn-lock"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "lock_api",
+ "parking_lot",
+]
+
+[[package]]
 name = "pn-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
- "parking_lot",
  "pn-base",
+ "pn-lock",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "pn-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
@@ -727,33 +742,39 @@ dependencies = [
  "objc2-foundation",
  "objc2-image-io",
  "objc2-video-toolbox",
- "parking_lot",
+ "pn-avc",
  "pn-base",
  "pn-color",
  "pn-demux",
  "pn-dnx",
  "pn-gpu",
  "pn-image",
+ "pn-lock",
  "pn-model",
+ "pn-mp3",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "pn-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
- "parking_lot",
  "pn-base",
+ "pn-lock",
  "proptest",
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "pn-mp3"
+version = "0.2.0"
+
+[[package]]
 name = "pn-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "half",
@@ -762,10 +783,10 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-core-text",
  "objc2-foundation",
- "parking_lot",
  "pn-base",
  "pn-color",
  "pn-gpu",
+ "pn-lock",
  "pn-media",
  "pn-model",
  "pn-vision",
@@ -775,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "pn-speech"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -793,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "pn-story"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pn-audio",
  "pn-base",
@@ -808,15 +829,15 @@ dependencies = [
 
 [[package]]
 name = "pn-testgen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "half",
- "parking_lot",
  "pn-base",
  "pn-color",
  "pn-demux",
  "pn-gpu",
+ "pn-lock",
  "pn-media",
  "pn-model",
  "rayon",
@@ -826,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "pn-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2",
  "bytemuck",
@@ -839,36 +860,37 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "objc2-uniform-type-identifiers",
- "parking_lot",
  "pn-base",
  "pn-gpu",
+ "pn-lock",
 ]
 
 [[package]]
 name = "pn-views"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "half",
- "parking_lot",
  "pn-audio",
  "pn-base",
  "pn-color",
  "pn-commands",
  "pn-engine",
  "pn-gpu",
+ "pn-lock",
  "pn-media",
  "pn-model",
  "pn-render",
  "pn-speech",
  "pn-ui",
+ "pn-vision",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "pn-vision"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -879,10 +901,10 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-vision",
- "parking_lot",
  "pn-base",
  "pn-color",
  "pn-gpu",
+ "pn-lock",
  "pn-media",
  "pn-model",
  "rayon",
@@ -892,7 +914,7 @@ dependencies = [
 
 [[package]]
 name = "pounce"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pn-audio",
  "pn-base",
@@ -902,6 +924,7 @@ dependencies = [
  "pn-mcp",
  "pn-media",
  "pn-model",
+ "pn-speech",
  "pn-ui",
  "pn-views",
  "serde_json",

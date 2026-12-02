@@ -49,7 +49,7 @@ pub fn command(s: &Session, o: &Obj, clips: &[Id]) -> Result<(&'static str, Valu
         Obj::Lut(p) => Ok(lut(s, p, &video)),
         Obj::Preset(p) if p.starts_with("own:") => own(s, p, clips),
         Obj::Preset(p) => match p.split_once(':').unwrap_or(("", p)) {
-            ("fx", k) if schemas::video_fx(k).is_some() && (!video.is_empty() || schemas::audio_fx(k).is_none()) => {
+            ("fx", k) if picture_fx(k) && (!video.is_empty() || schemas::audio_fx(k).is_none()) => {
                 if video.is_empty() { Err(tr("reason.no_clip").text) } else { Ok(("fx", json!({"op": "add", "clips": addr(&video), "type": k, "domain": "video"}))) }
             }
             ("afx" | "fx", k) if schemas::audio_fx(k).is_some() => {
@@ -215,6 +215,7 @@ pub fn preset_title(x: &str) -> String {
         Some(("afx", id)) => schemas::audio_fx(id).map_or(id.into(), |f| schema_name(f).to_string()),
         Some(("transition", id)) => schemas::transition(id).map_or(id.into(), |f| schema_name(f).to_string()),
         Some(("generator", "adjustment")) => tr("browser.adjustment").text.into(),
+        Some(("generator", id)) if id.starts_with(TEMPLATE) || pn_model::graphics::graphic(id).is_some() => preset_name(x),
         Some(("generator", id)) => schemas::generator(id).map_or(id.into(), |f| schema_name(f).to_string()),
         _ => preset_name(x),
     }

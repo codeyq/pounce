@@ -5,6 +5,7 @@
 //! that priorities are re-evaluated between samples. Decoding is asynchronous: frames arrive on VideoToolbox threads, go into the global
 //! cache and complete whoever waits for them. Locks are never nested except `state -> cache`; no foreign code runs under a lock or on a
 //! VideoToolbox thread (user callbacks run on the `exec` threads).
+mod about;
 mod cursor;
 mod damage;
 mod queue;
@@ -19,6 +20,7 @@ use super::vt::{self, Sink};
 use super::wait::{self, Done, Ticket, Waiter, cancelled, finish};
 use super::{exec, format};
 use crate::*;
+use about::{About, Reads};
 use damage::{Troubles, Verdict};
 use parking_lot::{Condvar, Mutex};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -127,6 +129,8 @@ pub struct Inner {
     frame_bytes: AtomicU64,
     /// Pictures that nothing wanted refers to are left out.
     thin: Option<Thin>,
+    /// How long the disk takes.
+    reads: Reads,
     /// What was done so far.
     work: [AtomicU64; 4],
     /// Damage was reported; unreadable data was.
@@ -231,6 +235,8 @@ struct State {
     last_target: (i64, i64),
     /// What lies in front of the frame that was looked for last is made when there is time.
     before: Option<Before>,
+    /// The groups of pictures that somebody looks about in.
+    about: About,
     backoff: Option<Instant>,
     outage: Option<service::Outage>,
     /// Decoders that were opened, and the newest one that decoded something.
@@ -259,6 +265,7 @@ impl Movie {
                 id,
                 downscale: o.downscale.max(1),
                 thin: Thin::of(&t),
+                reads: Reads::default(),
                 work: Default::default(),
                 t,
                 st: Mutex::new(State { last_get: i64::MIN, last_target: (i64::MIN, 0), ..Default::default() }),
@@ -303,7 +310,7 @@ fn frame_bytes(t: &VTrack) -> u64 {
     let (w, h) = (t.desc.coded_w as u64, t.desc.coded_h as u64);
     let px = match t.runs[0].formats.first().map(|f| f.to_be_bytes()).as_ref() {
         Some(b"420v" | b"420f") => 12,
-        Some(b"422v" | b"422f") => 16,
+        Some(b"422v" | b"422f" | b"2vuy") => 16,
         Some(b"444v" | b"444f" | b"x420" | b"xf20") => 24,
         Some(b"x422" | b"xf22" | b"sv22" | b"BGRA") => 32,
         Some(b"s4as" | b"RGhA" | b"l64r") => 64,

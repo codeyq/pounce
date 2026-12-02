@@ -337,6 +337,7 @@ fn what_is_no_number_says_so() {
     for (text, field) in [
         ("abc", Field::Float),
         ("=abc", Field::Float),
+        ("@clip:1.opacity", Field::Float),
         ("=100*3", Field::Float),
         ("1/0", Field::Float),
         ("", Field::Timecode),

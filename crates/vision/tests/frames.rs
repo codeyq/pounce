@@ -171,6 +171,33 @@ fn what_stands_in_for_damaged_frames_is_not_measured() {
             .contains("damaged")
     );
 }
+/// What a person turned, and whose pixels a person made wider, is looked at as it is shown: the size and the turn of the item, whatever the file says, and its pixels.
+#[test]
+fn a_source_lies_as_a_person_turned_it() {
+    for own in [0, 90, 180, 270] {
+        for turn in [0, 90, 180, 270] {
+            for par in [0, 20_000] {
+                let src = Reel::luma8(64, 48, 4, pattern).rotated(own).shared();
+                let mut m = pn_model::MediaItem::default();
+                m.info.video.push(src.info().clone());
+                m.set_turn(turn);
+                m.decode.par = par;
+                m.set_aspect(1.0);
+                let dressed = of_media(src.clone(), &m);
+                let of = |v: &pn_model::VideoStream| (v.width, v.height, v.rotation, v.par);
+                assert_eq!(of(dressed.info()), of(&m.info.video[0]), "{own} {turn} {par}");
+                assert_eq!(display_size(dressed.as_ref()), (m.info.video[0].width, m.info.video[0].height));
+                if par == 0 {
+                    // the same pictures as of a file that says the whole turn itself
+                    let file = Reel::luma8(64, 48, 4, pattern).rotated((own + turn) % 360).shared();
+                    let seen = |s: &Arc<dyn pn_media::VideoSource>| grab(s, 2, &Want::luma(64, 1)).unwrap().luma.unwrap().levels[0].clone();
+                    let (a, b) = (seen(&dressed), seen(&file));
+                    assert!((a.w, a.h) == (b.w, b.h) && a.px == b.px, "{own} {turn}");
+                }
+            }
+        }
+    }
+}
 #[test]
 fn a_source_with_another_range_is_read_ahead_as_well() {
     // `want` goes to the source itself, not through one blocking `get` after the other

@@ -24,6 +24,14 @@ pub const STRINGS: &[Entry] = &[
     ("vision.nobody", "Nobody was recognised in this clip", "此片段中没有识别到人物"),
     ("vision.nothing", "Nothing stands out from the background in this clip", "此片段中没有从背景中突出的物体"),
     ("vision.nothing_there", "Nothing was recognised there", "此处没有识别到主体"),
+    ("vision.by_name", "Outline by name", "按名称查找轮廓"),
+    ("vision.name_hint", "Outline by name: person, dog, car", "按名称查找轮廓：人、狗、汽车"),
+    ("vision.paint_here", "Drag over what belongs to the mask · Esc ends", "拖过应属于遮罩的部分 · Esc 结束"),
+    ("vision.erase_here", "Drag over what does not belong to the mask · Esc ends", "拖过不属于遮罩的部分 · Esc 结束"),
+    ("vision.no_outline_chosen", "Choose an outline window", "请选择轮廓窗口"),
+    ("vision.no_strokes", "Nothing was painted over this mask", "此遮罩没有笔触"),
+    ("vision.brush", "Brush", "笔刷"),
+    ("vision.brush_for", "A stroke is for", "笔触用于"),
     ("vision.click_subject", "Click the person or thing · Esc cancels", "点按画面中的人或物 · Esc 取消"),
     ("vision.one_clip", "A place belongs to the picture of one clip", "点选只适用于单个片段的画面"),
     ("vision.not_shown", "The playhead is not in this clip", "播放头不在此片段中"),
@@ -33,6 +41,12 @@ pub const STRINGS: &[Entry] = &[
     ("vision.missing_mask", "The mask is not on this Mac", "遮罩不在本机"),
     ("vision.missing_motion", "The camera motion is not on this Mac: measure it again", "本机没有运动数据:请重新分析"),
     ("vision.shake", "Shake {a} → {b} px", "抖动 {a} → {b} 像素"),
+    ("vision.same_shape", "The picture has the shape of the timeline: nothing to choose", "画面与时间线的比例相同，无需重构图"),
+    ("vision.reframed", "Reframed · subject in the safe area {n} % of the time", "已重构图 · 主体在安全区内的时间占 {n} %"),
+    ("vision.straight", "Edges bend {a} % of the height → {b} %", "线条弯曲 {a} % → {b} %（画面高度）"),
+    ("vision.profile", "Lens profile: {name}", "镜头配置：{name}"),
+    ("vision.profile_kept", "Kept for {name}", "已保存，用于 {name}"),
+    ("vision.no_picture", "No picture under the playhead", "播放头下没有画面"),
     ("vision.judged", "{name}: {n} of 100", "{name}:{n} 分(满分 100)"),
     ("vision.judged_n", "{n} items judged", "已评估 {n} 项"),
     ("vision.best", "{n} best frames found", "找到 {n} 个最佳帧"),
@@ -184,6 +198,25 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         Err(tr("vision.not_steady").text)
     };
     ui.cmds.enable("clip.unstabilize", can(e).as_ref().map(|_| ()).map_err(|e| e.as_str()));
+    let e = if v.is_empty() { Err(why) } else { Ok(()) };
+    for id in ["lens.straighten", "lens.profile"] {
+        ui.cmds.enable(id, can(e).as_ref().map(|_| ()).map_err(|e| e.as_str()));
+    }
+    ui.cmds.enable("lens.save", e);
+    // a picture of the shape of the timeline has nothing to choose from
+    let shape = s.seq().map(|q| q.width.max(1) as f64 / q.height.max(1) as f64);
+    let same = |c: &ClipRef| s.f.p.media.get(&c.media).and_then(|m| m.info.video.get(c.stream as usize)).is_some_and(|v| shape.is_some_and(|a| (v.width.max(1) as f64 * v.par.max(0.01) as f64 / v.height.max(1) as f64 / a - 1.0).abs() <= 0.02));
+    let r = match e {
+        Ok(()) if busy => Err(tr("vision.busy").text),
+        Ok(()) if v.iter().all(same) => Err(tr("vision.same_shape").text),
+        e => e,
+    };
+    ui.cmds.enable("clip.reframe", can(r).as_ref().map(|_| ()).map_err(|e| e.as_str()));
+    let e = if masked(s).is_some() { Ok(()) } else { Err(tr("vision.no_picture").text) };
+    for id in ["mask.ellipse", "mask.rectangle", "mask.pen"] {
+        ui.cmds.enable(id, can(e).as_ref().map(|_| ()).map_err(|e| e.as_str()));
+    }
+    ui.cmds.set_on("mask.pen", s.viewer.pen.is_some());
     let target = s.target_node();
     let e = match target {
         None => Err(tr("vision.no_footage").text),
@@ -195,7 +228,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         },
     };
     let e = can(e);
-    for id in ["window.person", "window.object"] {
+    for id in ["window.person", "window.object", "window.depth"] {
         ui.cmds.enable(id, e.as_ref().map(|_| ()).map_err(|e| e.as_str()));
     }
     // a place belongs to the picture of one clip, and to the moment that is shown
@@ -212,6 +245,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     if let Some(p) = s.pick.take(&[Aim::Subject]).filter(|_| e.is_ok()) {
         outline_of(s, ui, &ui.cmds.label("window.pick"), "matte", json!({"point": [p.at.x, p.at.y]}), "vision.nothing_there");
     }
+    paint(ui, s);
     let again = match lost(s) {
         (false, _) => Err(tr("vision.no_outline").text),
         (true, false) => Err(tr("vision.outline_here").text),
@@ -272,6 +306,41 @@ fn outline_of(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, how:
         }
     });
 }
+/// Outlines of what is called so (the field of the window panel).
+pub fn outline_named(s: &mut Session, ui: &mut Ui, text: &str) {
+    outline_of(s, ui, &tr("vision.by_name").text.to_string(), "matte", json!({"text": text}), "vision.nothing");
+}
+/// Why the mask of the subject window cannot be painted over, and what was painted.
+fn paint(ui: &mut Ui, s: &mut Session) {
+    let w = crate::desk::tracker::window(s);
+    let e: Result<(), &'static str> = match &w {
+        Some((k, _, w)) if w.kind == WindowType::Matte => match s.clip_ref(*k) {
+            None => Err(tr("vision.one_clip").text),
+            Some(c) if !c.contains(s.f.t) => Err(tr("vision.not_shown").text),
+            Some(_) if s.viewer.text.is_some() => Err(tr("vision.typing").text),
+            Some(_) => Ok(()),
+        },
+        _ => Err(tr("vision.no_outline_chosen").text),
+    };
+    if e.is_err() {
+        s.pick.no(Aim::Paint);
+        s.pick.no(Aim::Erase);
+    }
+    ui.cmds.enable("window.paint", e);
+    ui.cmds.enable("window.erase", e);
+    let none = w.as_ref().is_none_or(|w| w.2.paint.is_empty());
+    ui.cmds.enable("window.clearPaint", e.and(if none { Err(tr("vision.no_strokes").text) } else { Ok(()) }));
+    let (Some((aim, pts)), Some((k, _, w)), Ok(())) = (s.pick.painted.take(), w, e) else { return };
+    let (radius, soft, all) = crate::desk::pick::brush_of(ui);
+    let points: Vec<Value> = pts.iter().map(|p| json!([p.x, p.y])).collect();
+    let name = ui.cmds.label(if aim == Aim::Erase { "window.erase" } else { "window.paint" });
+    let mut a = json!({"op": "paint", "target": format!("window:{}", w.id), "points": points, "radius": radius, "soft": soft, "erase": aim == Aim::Erase, "at": "playhead", "label": name});
+    if all {
+        a["from"] = json!(format!("clip:{k}.start"));
+        a["to"] = json!(format!("clip:{k}.end"));
+    }
+    s.run(ui, "mask", a);
+}
 /// Runs a command in the background; `say` makes a message of what it answers.
 #[allow(clippy::too_many_arguments)]
 fn work(
@@ -312,15 +381,36 @@ fn work(
 fn ok(text: String) -> Said {
     Said { toast: Some(Toast::new(ToastKind::Ok, text)), window: None }
 }
+/// What an outline is put on: the effect that is chosen, else the picture of the target.
+fn masked(s: &Session) -> Option<String> {
+    if let Some(Obj::Fx(c, f)) = s.sub.lead.clone().or_else(|| s.sub.iter().last().cloned()) {
+        // (an effect of sound has no outlines)
+        if s.f.seq.as_ref().is_some_and(|q| q.picture_fx().any(|e| e.id == f) || q.video.iter().flat_map(|t| &t.clips).any(|x| (c == 0 || x.id == c) && x.fx.iter().any(|e| e.id == f))) {
+            return Some(format!("fx:{f}"));
+        }
+    }
+    s.target_video().first().map(|c| format!("clip:{}", c.id))
+}
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     if !matches!(
         id,
         "clip.stabilize"
             | "clip.unstabilize"
+            | "clip.reframe"
+            | "lens.straighten"
+            | "lens.profile"
+            | "lens.save"
+            | "mask.ellipse"
+            | "mask.rectangle"
+            | "mask.pen"
             | "window.person"
             | "window.object"
+            | "window.depth"
             | "window.pick"
             | "window.remake"
+            | "window.paint"
+            | "window.erase"
+            | "window.clearPaint"
             | "media.quality"
             | "media.bestFrames"
     ) {
@@ -350,13 +440,79 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let label = format!("{name} · {}", super::grade::subject_name(s));
             s.run(ui, "stabilize", json!({"op": "remove", "clips": addresses(&v), "label": label}));
         }
+        "clip.reframe" => {
+            let v: Vec<Id> = footage(s).iter().map(|c| c.id).collect();
+            let a = json!({"op": "reframe", "clips": addresses(&v), "label": format!("{name} · {}", super::grade::subject_name(s))});
+            work(s, ui, &name, "crop", About::Clips(v), "stabilize", a, |o| {
+                let f = |k: &str| format!("{:.0}", o["clips"][0][k].as_f64().unwrap_or(0.0) * 100.0);
+                ok(trf("vision.reframed", &[("n", &f("subject_in_safe_area"))]))
+            });
+        }
+        "lens.straighten" => {
+            let v: Vec<Id> = footage(s).iter().map(|c| c.id).collect();
+            let a = json!({"op": "analyze", "clips": addresses(&v), "label": format!("{name} · {}", super::grade::subject_name(s))});
+            work(s, ui, &name, "guides", About::Clips(v), "lens", a, |o| {
+                let f = |k: &str| format!("{:.2}", o["clips"][0][k].as_f64().unwrap_or(0.0) * 100.0);
+                ok(trf("vision.straight", &[("a", &f("bend_before")), ("b", &f("bend_after"))]))
+            });
+        }
+        "lens.profile" | "lens.save" => {
+            let v: Vec<Id> = footage(s).iter().map(|c| c.id).collect();
+            let label = format!("{name} · {}", super::grade::subject_name(s));
+            let a = match id {
+                "lens.profile" => json!({"op": "apply", "clips": addresses(&v), "label": label}),
+                _ => json!({"op": "save", "clip": addresses(&v[..v.len().min(1)]).first()}),
+            };
+            if let Some(o) = s.run(ui, "lens", a).map(|o| o.json) {
+                let text = match id {
+                    "lens.profile" => trf("vision.profile", &[("name", o["applied"][0]["name"].as_str().unwrap_or(""))]),
+                    _ => trf("vision.profile_kept", &[("name", o["name"].as_str().unwrap_or(""))]),
+                };
+                s.say(ui, text);
+            }
+        }
+        "mask.pen" => {
+            if s.viewer.pen.take().is_some() {
+                return true;
+            }
+            let Some(target) = masked(s) else { return true };
+            let fx = target.strip_prefix("fx:").and_then(|f| f.parse::<Id>().ok());
+            let clip = match fx {
+                Some(f) => s.seq().and_then(|q| q.video.iter().flat_map(|t| &t.clips).find(|c| c.fx.iter().any(|e| e.id == f)).map(|c| c.id)).unwrap_or(0),
+                None => target[5..].parse().unwrap_or(0),
+            };
+            // it is drawn on the picture that is shown
+            if let Some(c) = s.clip_ref(clip).filter(|c| !c.contains(s.f.t)).cloned() {
+                s.place_playhead(c.start, false);
+            }
+            s.playback().pause();
+            s.viewer.pen = Some(crate::viewer::controls::pen::Drawing { target, clip, name: super::grade::subject_name(s), ..Default::default() });
+        }
+        "mask.ellipse" | "mask.rectangle" => {
+            let Some(target) = masked(s) else { return true };
+            let shape = if id == "mask.ellipse" { "ellipse" } else { "rectangle" };
+            if let Some(o) = s.run(ui, "mask", json!({"op": "add", "target": target, "shape": shape, "label": format!("{name} · {}", super::grade::subject_name(s))})).map(|o| o.json) {
+                if let Some(f) = o["fx"].as_str().and_then(|f| f.strip_prefix("fx:")?.parse::<Id>().ok()) {
+                    let clip = s.seq().and_then(|q| q.video.iter().flat_map(|t| &t.clips).find(|c| c.fx.iter().any(|e| e.id == f)).map(|c| c.id)).unwrap_or(0);
+                    s.set_sub(Obj::Fx(clip, f));
+                }
+            }
+        }
         "window.person" | "window.object" => {
             let person = id == "window.person";
             let (icon, of, none) = if person { ("user", "people", "vision.nobody") } else { ("matte", "objects", "vision.nothing") };
             outline_of(s, ui, &name, icon, json!({"subject": of}), none);
         }
+        "window.depth" => outline_of(s, ui, &name, "matte", json!({"subject": "depth"}), "vision.nothing"),
         "window.pick" => {
             s.pick.toggle(Aim::Subject);
+        }
+        "window.paint" => s.pick.toggle(Aim::Paint),
+        "window.erase" => s.pick.toggle(Aim::Erase),
+        "window.clearPaint" => {
+            if let Some((_, _, w)) = crate::desk::tracker::window(s) {
+                s.run(ui, "mask", json!({"op": "paint_clear", "target": format!("window:{}", w.id), "label": name}));
+            }
         }
         "window.remake" => {
             let Some((owner, node)) = s.target_node() else { return true };

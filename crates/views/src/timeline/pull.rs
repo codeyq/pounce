@@ -151,9 +151,9 @@ impl Drag {
         let rate = g.ax.rate;
         let ripple = ui.quasimode("trim.ripple");
         let w = c.remap.get(seg..seg + 2).filter(|_| c.remap.len() > 1).map(|w| (w[0], w[1]));
-        // the stretch as it is seen: one that goes on behind the end of the clip ends there
+        // the stretch as it is seen: one that begins before the head of the clip begins there, one that goes on behind its end ends there
         let (from, to) = match w {
-            Some((a, b)) => (c.start + (a.t - c.key_origin), (c.start + (b.t - c.key_origin)).min(c.end())),
+            Some((a, b)) => ((c.start + (a.t - c.key_origin)).max(c.start), (c.start + (b.t - c.key_origin)).min(c.end())),
             None => (c.start, c.end()),
         };
         let asked = self.travel(ui, s, g, &[(to, track)], &|i| i == clip);
@@ -176,11 +176,13 @@ impl Drag {
                 (json!({"op": "set", "clips": [format!("clip:{clip}")], "speed": speed, "reverse": c.reverse, "ripple": ripple}), speed)
             }
             Some((a, b)) => {
-                let stretch = b.t - a.t;
-                let d = if c.start + (b.t - c.key_origin) == to { rate.from_frame(df) } else { stretch.mul_f64(df as f64 / len as f64) };
-                let pts: Vec<Value> = c.remap.iter().enumerate().map(|(i, p)| json!({"t": (p.t + if i > seg { d } else { Time::ZERO }).secs(), "src": p.src.secs(), "interp": p.interp})).collect();
+                // what is seen of it becomes longer by the frames that were pulled, and stays what it is
+                let seen = (to - from).max(Time(1));
+                let k = (seen + rate.from_frame(df)).max(Time(1)).0 as f64 / seen.0 as f64;
+                let (points, _) = pn_model::edit::ramps::stretched(&c.remap, seg, k, (c.key_origin, c.key_origin + c.dur));
+                let pts: Vec<Value> = points.iter().map(crate::keyframes::point).collect();
                 let n = rate.to_frame_round(c.dur) + df;
-                (json!({"op": "points", "clips": [format!("clip:{clip}")], "points": pts, "dur": format!("{n}f"), "ripple": ripple}), (b.src - a.src).0 as f64 / (stretch + d).0.max(1) as f64)
+                (json!({"op": "points", "clips": [format!("clip:{clip}")], "points": pts, "dur": format!("{n}f"), "ripple": ripple}), (b.src - a.src).0 as f64 / ((b.t - a.t).0.max(1) as f64 * k))
             }
         };
         if df == 0 { self.rest(s) } else { self.send(s, "speed", args) }

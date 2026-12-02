@@ -20,6 +20,7 @@ use pn_base::*;
 use std::time::{Duration, Instant};
 
 pub mod spell;
+pub mod translate;
 
 #[link(name = "Speech", kind = "framework")]
 unsafe extern "C" {}

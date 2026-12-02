@@ -78,6 +78,8 @@ pub enum Second {
 }
 #[derive(Default)]
 pub struct Win {
+    /// Bins in windows of their own.
+    pub bins: Vec<pn_base::Id>,
     /// Panel that fills the page.
     pub max: Option<PanelId>,
     /// Picture on the whole display (4.10).
@@ -124,6 +126,15 @@ pub struct Win {
     pub health: crate::health::Health,
     /// Presets of the settings.
     pub presets: crate::settings_presets::Presets,
+    /// The review list of scenes.
+    pub scenes: crate::scenes::Scenes,
+    /// Layouts of the panels by name.
+    pub workspaces: crate::workspaces::Workspaces,
+    pub manual: crate::manual::Manual,
+    /// Macros that were recorded.
+    pub macros: crate::macros::Macros,
+    /// Presets of an ingest.
+    pub ingest: crate::ingest_presets::Ingest,
     /// The list of recipes in the application's Inspector.
     pub recipes: crate::recipes::Recipes,
     /// Panels for the render presets.

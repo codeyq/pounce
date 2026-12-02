@@ -49,6 +49,7 @@ pub const STRINGS: &[Entry] = &[
     ("title.missing_glyph", "No font has:", "没有字体包含："),
     ("title.fallback", "Another font stands in for:", "由其他字体代替："),
     ("title.outside", "Reaches out of the frame", "超出画面"),
+    ("title.beyond", "Does not fit into its text frame", "超出文本框"),
     ("title.roll_speed", "Speed", "滚动速度"),
     ("title.roll_unit", "px/frame", "像素/帧"),
     ("title.roll_seen", "a line is on screen for", "每行停留"),
@@ -136,6 +137,9 @@ fn notices(g: &mut Grid, ui: &mut Ui, s: &Session, clip: Id) {
         && (o.x < -1.0 || o.y < -1.0 || o.r() > q.width as f32 + 1.0 || o.b() > q.height as f32 + 1.0)
     {
         v.push(("outside", true, tr("title.outside").text.to_string()));
+    }
+    if b.frame.is_some_and(|f| b.text.w > f.w + 1.0 || b.text.h > f.h + 1.0) {
+        v.push(("beyond", true, tr("title.beyond").text.to_string()));
     }
     let t = ui.theme;
     for (key, bad, text) in v {

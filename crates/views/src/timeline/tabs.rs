@@ -182,7 +182,7 @@ impl Tabs {
                     ui.draw.text_in(r, &name, f, t.text_1, Align::Left);
                 } else {
                     let wid = ui.make_id(i);
-                    let o = ui.interact(r, wid, Sense::CLICK);
+                    let o = ui.press_row("tl.path", r, wid);
                     ui.draw.text_in(r, &name, f, if o.hovered { t.text_1 } else { t.text_2 }, Align::Left);
                     ui.node(wid, i, r, Role::Button, &name, |n| n.min_hit = 14.0);
                     if o.clicked {

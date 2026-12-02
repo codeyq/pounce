@@ -26,6 +26,11 @@ const ERRORS: &[Line] = &[
     ("the preset '{}' is damaged", "The preset {0} is damaged", "预设 {0} 已损坏"),
     ("the macro '{}' is damaged", "The macro {0} is damaged", "宏 {0} 已损坏"),
     ("the timeline of job:{} is not there any more", "The timeline of the job is not there any more", "该任务的时间线已不存在"),
+    ("the clips of track {} are locked in place{}", "Clips on {0} are locked in place", "轨道 {0} 的片段位置已锁定"),
+    ("the clips of this timeline are locked in place{}", "The clips of this timeline are locked in place", "此时间线的片段位置已锁定"),
+    ("{} on {} is linked to a clip on {}, whose clips are locked in place{}", "{0} is linked to a clip on {2}, where clips are locked in place", "{0} 与轨道 {2} 上位置已锁定的片段链接"),
+    ("{} is locked in place, and it is the targeted {} track{}", "Clips on {0} are locked in place; open it or make another track the target", "轨道 {0} 的片段位置已锁定；请解除，或把其他轨道设为目标"),
+    ("{} is locked in place, and one of the sounds goes there{}", "Clips on {0} are locked in place, and one of the sounds goes there", "轨道 {0} 的片段位置已锁定，而其中一路声音要放在那里"),
     ("the track of {} is locked: unlock it to edit it", "The track is locked", "轨道已锁定"),
     ("the file has {} corrections for clips called '{}' {}", "The corrections in the file cannot be told apart by name", "文件中的校正无法按名称区分"),
     ("nobody says anything in '{}'{}", "Nobody says anything here yet: transcribe the sound first", "这里还没有文字：请先转写声音"),
@@ -144,7 +149,11 @@ const ERRORS: &[Line] = &[
     ("nothing to put together: {}", "The recordings do not match: {0}", "素材无法对齐：{0}"),
     ("nothing matches '{}': {}", "Nothing matches {0}", "没有能与 {0} 对齐的内容"),
     ("nothing was attached: {}", "Nothing matches: {0}", "没有能匹配的内容：{0}"),
-    ("switching by voice needs the sound of at least two angles{}", "Cutting by voice needs the sound of at least two angles", "按声音切换需要至少两个机位有声音"),
+    ("switching by voice needs the sound of at least two angles{}", "Cutting by voice needs the sound of at least two angles, or faces that can be seen", "按声音切换需要至少两个机位有声音，或能看见人脸"),
+    ("switching by voice needs sound: no angle of '{}' has any", "Cutting by voice needs sound: no angle of {0} has any", "按声音切换需要声音：{0} 的机位都没有声音"),
+    ("{} is locked and has clips behind the edit, which could not follow{}", "{0} is locked: what lies there could not follow", "{0} 已锁定，上面的内容无法跟随"),
+    ("'{}' plays every track of '{}' as one sound, which one clip of it cannot: choose another sound for it before flattening", "{0} plays every track of {1} as one sound: choose another sound for it before flattening", "{0} 把 {1} 的所有音轨作为一个声音播放：先为它另选声音，再平展"),
+    ("takes one edit with keep_sync{}", "A ripple that keeps sync trims one edit at a time", "波纹保同步一次只能修剪一个剪辑点"),
     ("take {} '{}' is too short for this place{}", "Take {0} is too short for this place", "第 {0} 条太短，放不满此处"),
     ("the source of take {} '{}' is no longer in the project", "The media of take {0} was removed", "第 {0} 条的素材已移除"),
     ("'{}' has no takes", "{0} has no takes", "{0} 没有备选条次"),
@@ -364,6 +373,7 @@ const EVIDENCE: &[Line] = &[
     ),
     ("file name contains '{}' (no better evidence)", "", "文件名含“{0}”（没有更好的依据）"),
     ("DPX transfer characteristic {}", "", "DPX 传递特性 {0}"),
+    ("Cineon files hold film log", "", "Cineon 文件存的是胶片 Log"),
     // stills
     ("OpenEXR header", "", "OpenEXR 文件头"),
     ("written by Pounce", "", "由 Pounce 写出"),
@@ -486,7 +496,7 @@ pub fn error(e: &str) -> Option<String> {
     }
     let mut rest = e.trim();
     loop {
-        let tables = [ERRORS, crate::refusals::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED];
+        let tables = [ERRORS, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED];
         if let Some(t) = tables.iter().find_map(|l| find(l, rest, |p| short(p).to_string())) {
             return Some(match system(e) {
                 Some(w) => format!("{t}{}{w}", pn_ui::i18n::pick(": ", "：")),

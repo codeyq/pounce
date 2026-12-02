@@ -30,6 +30,8 @@ pub const STRINGS: &[Entry] = &[
     ("shell.dock", "Panels of this dock", "此区域的面板"),
     ("shell.hide_panel", "Hide panel", "隐藏面板"),
     ("shell.reset_size", "Reset size", "重置大小"),
+    ("shell.float", "In a window of its own", "在独立窗口中打开"),
+    ("shell.dock_back", "Back into the page", "放回页面"),
     ("shell.drawers", "The panel opens over the page in a tall window", "竖窗中，面板叠在页面上打开"),
 ];
 
@@ -65,6 +67,8 @@ pub struct Shell {
     cinema: Cinema,
     /// Panels of the second window, while it is open.
     second: Option<Box<displays::Panels>>,
+    /// Panels that have a window of their own.
+    floats: std::collections::HashMap<PanelId, Box<Panels>>,
     ready: bool,
     applied: Option<(crate::prefs::Prefs, Page)>,
     was_playing: bool,
@@ -97,6 +101,7 @@ impl Shell {
             keys: Default::default(),
             cinema: Default::default(),
             second: None,
+            floats: Default::default(),
             ready: false,
             applied: None,
             was_playing: false,
@@ -137,7 +142,11 @@ impl Shell {
     fn first(&mut self, ui: &mut Ui) {
         self.ready = true;
         ui.cmds.register(registry::CMDS);
+        ui.demos = Some(crate::demos::of);
         ui.cmds.register(verbs::view::HIDDEN);
+        // what the palette and the libraries look names up by
+        static NAMES: std::sync::Once = std::sync::Once::new();
+        NAMES.call_once(|| drop(pn_base::sys::spawn("pounce.names", pn_base::sys::Qos::Utility, palette::names_ahead)));
         keyboard::apply_keys(ui, &self.s.prefs);
         let e = &self.s.app.engine;
         let w = ui.waker();
@@ -240,6 +249,9 @@ impl Shell {
         if ui.command("view.maximize") {
             self.maximize(ui);
         }
+        if ui.command("menu.subject") && !ui.menu_by_key() {
+            ui.set_hint(tr("reason.nothing_there").text);
+        }
         verbs::dispatch(&mut self.s, ui);
         if let Some(id) = ui.menu_lit().map(str::to_string) {
             self.s.hover_verb(ui, &id);
@@ -267,8 +279,10 @@ impl Shell {
         let top = r.cut_t(if ui.plat.fullscreen() || bar <= 0.0 { dim::TOP } else { bar.clamp(38.0, 52.0) });
         let bottom = r.cut_b(dim::BOTTOM);
         ui.focus_place(top, |ui| ui.focus_group(Id::new("top.bar"), |ui| self.bars.top(&mut self.s, ui, top)));
+        ui.node(Id::new("top.bar"), "top", top, Role::Group, tr("bar.top").text, |_| {});
         leave::banner(&mut self.s, ui, &mut r);
         let page = self.s.page;
+        layout::set_tall(full.w >= full.h && r.w >= 1000.0 && layout::vertical(ui, &self.s));
         // ids do not depend on the page: a panel keeps its scroll, zoom and tabs wherever it appears (G-13); paths name the page
         ui.push_scope_id(Id::new("page"), page.id());
         match self.s.win.max {
@@ -284,6 +298,7 @@ impl Shell {
         }
         ui.pop_scope();
         ui.focus_place(bottom, |ui| ui.focus_group(Id::new("bottom.bar"), |ui| self.bars.bottom(&mut self.s, ui, bottom)));
+        ui.node(Id::new("bottom.bar"), "bottom", bottom, Role::Group, tr("bar.bottom").text, |_| {});
         let v = self.s.win.rect_of(PanelId::Viewer);
         ui.set_toast_anchor(v);
     }
@@ -299,6 +314,10 @@ impl Shell {
     }
     /// An arrow on a choice opens its list (C-09); it does not go to the next clip.
     fn choice_arrow(&mut self, ui: &mut Ui) {
+        // (the arrows of a list that has the keyboard are its own)
+        if ui.list_with_keys().is_some() {
+            return;
+        }
         let step = match ui.peek_command() {
             Some(("selection.next", CmdPhase::Press | CmdPhase::Tap)) => 1,
             Some(("selection.prev", CmdPhase::Press | CmdPhase::Tap)) => -1,
@@ -483,11 +502,16 @@ impl Shell {
                 "fullscreen"
             });
             let m = m.item("hide", tr("shell.hide_panel").text).unavailable(why.as_deref());
+            let m = if layout::FLOATS.contains(&p) { m.item("float", tr("shell.float").text).icon("external") } else { m };
             m.sep().cmd("layout.reset")
         });
         match pick.as_deref() {
             Some("max") => self.s.win.max = if max { None } else { Some(p) },
             Some("hide") => layout::hide(ui, page, p),
+            Some("float") => {
+                self.s.win.max = None;
+                layout::float(ui, p, true)
+            }
             _ => {}
         }
         if pick.is_some() {
@@ -550,7 +574,28 @@ impl Shell {
         ui.pop_scope();
     }
     // ---------------------------------------------------------------- pages
+    /// How wide the viewer is that has the height of the window, for a picture that is higher than wide: with `bar` above and below it.
+    fn tall_viewer(&self, r: Rect, bar: f32) -> f32 {
+        clamp(((r.h - bar - 16.0) * layout::shape(&self.s) as f32).ceil() + 16.0, 320.0, (0.46 * r.w).round())
+    }
+    fn media_vertical(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let viewer = self.tall_viewer(r, 82.0);
+        let c = Split::x("media.v").pane(Pane::flex(560.0)).pane(Pane::fixed(viewer, 300.0, (0.6 * w).round()).rail("viewer_single", tr("panel.viewer").text)).show(ui, r);
+        let rows = Split::y("media.v.rows").pane(Pane::flex(220.0)).pane(Pane::fixed(clamp(0.42 * ch, 260.0, 640.0), 180.0, 0.7 * ch)).show(ui, c[0]);
+        let top = Split::x("media.v.main")
+            .pane(Pane::fixed(clamp(0.11 * w, 140.0, 240.0), 120.0, 400.0).rail("drive", tr("panel.locations").text))
+            .pane(Pane::flex(200.0))
+            .pane(Pane::fixed(clamp(0.18 * w, 256.0, 400.0), 240.0, 560.0).rail("sliders", tr("panel.inspector").text))
+            .show(ui, rows[0]);
+        for (d, r) in [("ME1", top[0]), ("ME2", top[1]), ("ME3", c[1]), ("ME5", top[2]), ("ME4", rows[1])] {
+            self.dock(ui, d, r);
+        }
+    }
     fn media(&mut self, ui: &mut Ui, r: Rect) {
+        if layout::tall() {
+            return self.media_vertical(ui, r);
+        }
         let (w, ch) = (r.w, r.h);
         let rows =
             Split::y("media.rows").pane(Pane::flex(220.0)).pane(Pane::fixed(clamp(0.42 * ch, 260.0, 640.0), 180.0, 0.7 * ch)).show(ui, r);
@@ -564,7 +609,37 @@ impl Shell {
             self.dock(ui, d, r);
         }
     }
+    /// Pictures that are higher than wide have the height of the window; what is beside them is laid out for that (play-vertical-layout).
+    fn edit_vertical(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let viewer = self.tall_viewer(r, 82.0);
+        let c = Split::x("edit.v").pane(Pane::flex(560.0)).pane(Pane::fixed(viewer, 300.0, (0.6 * w).round())).show(ui, r);
+        let (rail_l, rail_r) = (("panel_left", tr("panel.browser").text), ("sliders", tr("panel.inspector").text));
+        let (one, two) = (Pane::fixed(clamp(0.2 * w, 272.0, 400.0), 256.0, 560.0), Pane::fixed(clamp(0.2 * w, 272.0, 400.0), 256.0, 560.0));
+        // what is hidden leaves its rail; its neighbour, or with both hidden the timeline, has the room
+        let (top, low) = match [0, 1].map(|i| Split::is_collapsed(ui, "edit.v.main", i)) {
+            [true, true] => {
+                let v = Split::x("edit.v.main").pane(one.rail(rail_l.0, rail_l.1)).pane(two.rail(rail_r.0, rail_r.1)).pane(Pane::flex(320.0)).show(ui, c[0]);
+                ([v[0], v[1]], v[2])
+            }
+            [no_browser, _] => {
+                let rows = Split::y("edit.v.rows").pane(Pane::fixed((0.5 * ch).round(), 240.0, 0.75 * ch)).pane(Pane::flex(200.0)).show(ui, c[0]);
+                let (a, b) = if no_browser { (one, Pane::flex(256.0)) } else { (Pane::flex(220.0), two) };
+                let v = Split::x("edit.v.main").pane(a.rail(rail_l.0, rail_l.1)).pane(b.rail(rail_r.0, rail_r.1)).show(ui, rows[0]);
+                ([v[0], v[1]], rows[1])
+            }
+        };
+        let mut low = low;
+        self.edit_bar(ui, low.cut_t(dim::TOOL));
+        let m = Split::x("edit.v.time").pane(Pane::flex(320.0)).pane(Pane::locked(64.0).rail("meters", tr("panel.meters").text)).show(ui, low);
+        for (d, r) in [("ED1", top[0]), ("ED2", c[1]), ("ED4", top[1]), ("ED6", m[0]), ("ED7", m[1])] {
+            self.dock(ui, d, r);
+        }
+    }
     fn edit(&mut self, ui: &mut Ui, r: Rect) {
+        if layout::tall() {
+            return self.edit_vertical(ui, r);
+        }
         let (w, ch) = (r.w, r.h);
         let left = clamp(0.205 * w, 264.0, 480.0);
         let right = clamp(0.18 * w, 272.0, 400.0);
@@ -595,8 +670,10 @@ impl Shell {
         let stage = ch - desk - 1.0 - if guest { 133.0 } else { 0.0 };
         let co1 = clamp(0.066 * w, 88.0, 144.0);
         let pic = stage - 82.0 - 16.0;
-        let ideal = (pic * 16.0 / 9.0).ceil() + 16.0;
-        let side = (w - co1 - ideal - 2.0).clamp(380.0, (0.36 * w).round().max(380.0));
+        // a picture that is higher than wide leaves its room to the nodes and scopes
+        let tall = layout::vertical(ui, &self.s);
+        let ideal = (pic * if tall { (layout::shape(&self.s) as f32).max(0.5) } else { 16.0 / 9.0 }).ceil() + 16.0;
+        let side = (w - co1 - ideal - 2.0).clamp(380.0, (if tall { 0.48 } else { 0.36 } * w).round().max(380.0));
         let (no_side, no_keys) = (layout::empty(ui, page, "CO3") && layout::empty(ui, page, "CO4"), layout::empty(ui, page, "CO7"));
         let mut rows = Split::y("color.rows")
             .pane(Pane::flex(260.0))
@@ -677,14 +754,17 @@ impl Shell {
         let side = clamp(0.20 * w, 272.0, 420.0);
         let c = Split::x("audio.main").pane(Pane::flex(640.0)).pane(Pane::fixed(side, 240.0, 640.0)).show(ui, rows[0]);
         let mut s = c[1];
+        // a picture that is higher than wide has as much of the side as it is wide, not as a wide one is high
+        let high = 28.0 + (side * 9.0 / 16.0).round();
+        let high = if layout::vertical(ui, &self.s) { (28.0 + (side / layout::shape(&self.s).max(0.3) as f32).round()).min((0.62 * s.h).round()).max(high) } else { high };
         let (viewer, insp) = if layout::collapsed(ui, page, "AU3") {
             let rail = s.cut_b(28.0);
             s.cut_b(1.0);
             self.rail(ui, "AU3", rail);
             (s, rect(0.0, 0.0, 0.0, 0.0))
         } else {
-            let v = Split::y("audio.side")
-                .pane(Pane::fixed(28.0 + (side * 9.0 / 16.0).round(), 160.0, 600.0))
+            let v = Split::y(if layout::vertical(ui, &self.s) { "audio.v.side" } else { "audio.side" })
+                .pane(Pane::fixed(high, 160.0, 900.0f32.min(0.8 * s.h).max(600.0)))
                 .pane(Pane::flex(180.0))
                 .show(ui, s);
             (v[0], v[1])
@@ -704,7 +784,33 @@ impl Shell {
             self.dock(ui, d, r);
         }
     }
+    fn deliver_vertical(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let viewer = self.tall_viewer(r, 82.0);
+        let c = Split::x("deliver.v").pane(Pane::flex(640.0)).pane(Pane::fixed(viewer, 300.0, (0.6 * w).round())).show(ui, r);
+        let (one, two) = (Pane::fixed(clamp(0.235 * w, 304.0, 440.0), 280.0, 560.0), Pane::fixed(clamp(0.24 * w, 320.0, 440.0), 300.0, 520.0));
+        let (rail_l, rail_r) = (("queue", tr("panel.queue").text), ("sliders", tr("panel.inspector").text));
+        let (top, low) = match [0, 1].map(|i| Split::is_collapsed(ui, "deliver.v.main", i)) {
+            [true, true] => {
+                let v = Split::x("deliver.v.main").pane(one.rail(rail_l.0, rail_l.1)).pane(two.rail(rail_r.0, rail_r.1)).pane(Pane::flex(320.0)).show(ui, c[0]);
+                ([v[0], v[1]], v[2])
+            }
+            [no_queue, _] => {
+                let rows = Split::y("deliver.v.rows").pane(Pane::flex(260.0)).pane(Pane::fixed(clamp(0.24 * ch, 168.0, 300.0), 120.0, 400.0).rail("timeline", tr("panel.timeline").text)).show(ui, c[0]);
+                let (a, b) = if no_queue { (one, Pane::flex(300.0)) } else { (Pane::flex(280.0), two) };
+                let v = Split::x("deliver.v.main").pane(a.rail(rail_l.0, rail_l.1)).pane(b.rail(rail_r.0, rail_r.1)).show(ui, rows[0]);
+                ([v[0], v[1]], rows[1])
+            }
+        };
+        let tl = self.beside_meters(ui, Page::Deliver, low);
+        for (d, r) in [("DE1", top[0]), ("DE2", c[1]), ("DE3", top[1]), ("DE4", tl)] {
+            self.dock(ui, d, r);
+        }
+    }
     fn deliver(&mut self, ui: &mut Ui, r: Rect) {
+        if layout::tall() {
+            return self.deliver_vertical(ui, r);
+        }
         let (w, ch) = (r.w, r.h);
         let rows = Split::y("deliver.rows")
             .pane(Pane::flex(260.0))
@@ -841,6 +947,44 @@ impl Shell {
         } else {
             self.second = None;
         }
+        if self.s.overlays.timecode {
+            let o = WindowOpts { title: tr("viewer.timecode").text.into(), size: vec2(320.0, 110.0), min: vec2(180.0, 64.0), ..Default::default() };
+            let w = ui.window("timecode", &o, |ui| crate::viewer::overlay::timecode(ui, &self.s));
+            if w.closed {
+                self.s.overlays.timecode = false;
+            }
+        }
+        // bins in windows of their own, as long as they are there
+        let p = self.s.f.p.clone();
+        self.s.win.bins.retain(|b| p.bins.iter().any(|x| x.id == *b));
+        let bins = self.s.win.bins.clone();
+        self.panels.browser.bins_of(&bins);
+        for b in bins {
+            let name = p.bins.iter().find(|x| x.id == b).map(|x| x.name.clone()).unwrap_or_default();
+            let o = WindowOpts { title: name, size: vec2(560.0, 420.0), min: vec2(240.0, 160.0), ..Default::default() };
+            let w = ui.window(&format!("bin.{b}"), &o, |ui| self.panels.browser.bin(ui, &mut self.s, b));
+            if w.closed {
+                self.s.win.bins.retain(|x| *x != b);
+            }
+        }
+        let none = !layout::any_floating(ui);
+        if none && !self.floats.is_empty() {
+            self.floats.clear()
+        }
+        for p in layout::FLOATS.into_iter().filter(|_| !none) {
+            if !layout::floating(ui, p) {
+                self.floats.remove(&p);
+                continue;
+            }
+            let o = WindowOpts { title: p.name().text.into(), size: vec2(420.0, 600.0), min: vec2(280.0, 220.0), ..Default::default() };
+            let w = ui.window(&format!("float.{}", p.id()), &o, |ui| {
+                let r = ui.screen();
+                self.float(ui, r, p)
+            });
+            if w.closed || w.inner == Some(true) {
+                layout::float(ui, p, false);
+            }
+        }
         // the cinema viewer covers the main window's display only
         for d in displays::others(&self.s) {
             if displays::feed_on(ui, &d) {
@@ -853,6 +997,37 @@ impl Shell {
                 });
             }
         }
+    }
+    /// A panel in a window of its own: the same session, its own places. True: it is to go back.
+    fn float(&mut self, ui: &mut Ui, full: Rect, p: PanelId) -> bool {
+        let t = ui.theme;
+        ui.draw.rect(full, t.bg_app);
+        let mut r = full;
+        let head = r.cut_t(32.0);
+        ui.draw.rect(head, t.bg_header);
+        ui.title_bar(head);
+        let inset = if ui.plat.fullscreen() { 12.0 } else { ui.plat.titlebar_inset().max(12.0) };
+        ui.draw.text_elided(rect(head.x + inset, head.y, (head.w - inset - 44.0).max(0.0), head.h), p.name().text, T11.weight(600), t.text_1, Align::Left, Elide::End);
+        let b = rect(head.r() - 34.0, head.cy() - 11.0, 22.0, 22.0);
+        let back = IconButton::new("layout", Caption::keyed("dock", tr("shell.dock_back").text)).at(b).show(ui).clicked;
+        let mut own = self.floats.remove(&p).unwrap_or_default();
+        let s = &mut self.s;
+        match p {
+            PanelId::Browser => own.browser.ui(ui, s, r, View::All),
+            PanelId::Inspector => own.inspector.ui(ui, s, r, Width::Narrow),
+            PanelId::Nodes => own.nodes.ui(ui, s, r),
+            PanelId::Scopes => own.scopes.ui(ui, s, r),
+            PanelId::Keyframes => own.keyframes.ui(ui, s, r),
+            PanelId::Mixer => own.mixer.ui(ui, s, r),
+            PanelId::Loudness => own.loudness.ui(ui, s, r),
+            PanelId::Meters => own.meters.ui(ui, s, r),
+            PanelId::Queue => own.queue.ui(ui, s, r),
+            PanelId::History => own.history.ui(ui, s, r),
+            PanelId::Assemble => own.assemble.ui(ui, s, r),
+            PanelId::Viewer | PanelId::Timeline | PanelId::Shots => {}
+        }
+        self.floats.insert(p, own);
+        back
     }
     /// Content of the second window (4.11). Same session, other arrangement.
     fn second(&mut self, ui: &mut Ui, full: Rect, layout: &mut Second) {

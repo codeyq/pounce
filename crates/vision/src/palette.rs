@@ -74,32 +74,67 @@ pub fn dominant(p: &Pixels, n: usize) -> Vec<Swatch> {
         }
     }
     let mut v: Vec<([f64; 3], f64)> = c.into_iter().zip(count).filter(|x| x.1 > 0).map(|(c, n)| (c, n as f64 / pts.len() as f64)).collect();
-    // join what looks alike, then the closest pairs until few enough are left
+    join(&mut v, n);
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v.into_iter().map(swatch).collect()
+}
+fn swatch((c, share): ([f64; 3], f64)) -> Swatch {
+    Swatch { rgb: from_oklab(c).map(|v| Transfer::Srgb.encode(v.clamp(0.0, 1.0)) as f32), share: share as f32 }
+}
+/// Joins what looks alike, then the closest pairs until few enough are left.
+fn join(v: &mut Vec<([f64; 3], f64)>, n: usize) {
     loop {
-        let mut best: Option<(f64, usize, usize)> = None;
-        for i in 0..v.len() {
-            for j in i + 1..v.len() {
-                let d = d2(&v[i].0, &v[j].0);
-                if best.is_none_or(|b| d < b.0) {
-                    best = Some((d, i, j));
-                }
-            }
-        }
-        let Some((d, i, j)) = best.filter(|b| b.0 < 0.0032 || v.len() > n) else { break };
-        let _ = d;
+        let pairs = (0..v.len()).flat_map(|i| (i + 1..v.len()).map(move |j| (i, j)));
+        let best = pairs.map(|(i, j)| (d2(&v[i].0, &v[j].0), i, j)).min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, i, j)) = best.filter(|b| b.0 < 0.0032 || v.len() > n) else { break };
         let (a, b) = (v[i], v.remove(j));
         let w = a.1 + b.1;
         v[i] = (std::array::from_fn(|k| (a.0[k] * a.1 + b.0[k] * b.1) / w), w);
     }
+}
+/// Colours of several pictures (sRGB, 0..1, how much there is of each): each once, with all that there is of it, the largest first.
+pub fn together(list: &[([f32; 3], f32)]) -> Vec<Swatch> {
+    let mut v: Vec<([f64; 3], f64)> = list
+        .iter()
+        .filter(|c| c.1 > 0.0)
+        .map(|(c, n)| (oklab(c.map(|v| Transfer::Srgb.decode(v.clamp(0.0, 1.0) as f64))), *n as f64))
+        .collect();
+    join(&mut v, usize::MAX);
     v.sort_by(|a, b| b.1.total_cmp(&a.1));
-    v.into_iter()
-        .map(|(c, share)| Swatch { rgb: from_oklab(c).map(|v| srgb.encode(v.clamp(0.0, 1.0)) as f32), share: share as f32 })
-        .collect()
+    v.into_iter().map(swatch).collect()
+}
+/// "#1252af" as sRGB, 0..1.
+pub fn of_hex(h: &str) -> Option<[f32; 3]> {
+    let n = u32::from_str_radix(h.strip_prefix('#').filter(|d| d.len() == 6)?, 16).ok()?;
+    Some([16, 8, 0].map(|s| (n >> s & 0xff) as f32 / 255.0))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Of many pictures each colour is told once, however often and however nearly it was seen; two that differ stay two.
+    #[test]
+    fn colors_of_several_pictures_are_told_once() {
+        let of = |h: &str, n: f32| (of_hex(h).unwrap(), n);
+        let v = together(&[
+            of("#1252af", 1.0),
+            of("#c83c28", 2.5),
+            of("#1251ae", 2.0),
+            of("#1353b0", 0.5),
+            of("#28963f", 0.4),
+            of("#c73b28", 0.0),
+        ]);
+        assert_eq!(v.len(), 3, "{v:?}");
+        assert!(
+            (v[0].share - 3.5).abs() < 1e-3
+                && v[0].rgb[2] > 0.6
+                && (v[1].share - 2.5).abs() < 1e-3
+                && v[1].hex() == "#c83c28"
+                && v[2].hex() == "#28963f",
+            "{v:?}"
+        );
+        assert!(together(&[]).is_empty() && of_hex("1252af").is_none() && of_hex("#12").is_none() && of_hex("#zzzzzz").is_none());
+    }
     #[test]
     fn finds_the_colors_and_their_shares() {
         let set = [([0.85, 0.15, 0.12], 0.5), ([0.1, 0.2, 0.6], 0.3), ([0.92, 0.9, 0.86], 0.15), ([0.95, 0.8, 0.1], 0.05)];

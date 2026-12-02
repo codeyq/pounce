@@ -466,7 +466,7 @@ fn run(me: Weak<AngleFeed>) {
             let have = !late || plan.all_needs().iter().all(|n| cached(&f.frames, n, near).is_some());
             if have {
                 let look = |n: &Need| cached(&f.frames, n, near);
-                let tex = q.texture(plan.opts.w, plan.opts.h, fmt::RGBA16F);
+                let tex = plan.target(q, fmt::RGBA16F);
                 match Renderer::global().render(&mut cmd, plan, &look, &tex, q) {
                     Ok(_) => {
                         shown.insert(i, Arc::new(Shot { tex, space: plan.out, rendering: plan.rendering() }));

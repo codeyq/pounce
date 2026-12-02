@@ -58,7 +58,7 @@ pounce mcp --scopes read,edit --folders /Volumes/Film
 
 ## 智能体怎样工作
 
-始终列出 25 个工具。其余命令（共 124 个）用 `schema_get` 查询，用 `command_run` 运行。东西有地址：`clip:12`、`node:12/1`、`track:V1`、`media:3`、`timeline:1`、`fx:5`、`job:2`。时间可以是秒（`"4.5"`）、帧（`"120f"`）、时间码或词（`"playhead"`、`"clip:12.end"`、`"+12f"`）。片段可以按特征指定：`camera:sony`、`track:V1`、`selected`、`ungraded`。
+始终列出 25 个工具，以及它们最常用的参数。其余命令（共 127 个）和所有参数用 `schema_get` 查询；`command_run` 可以运行任何一个。东西有地址：`clip:12`、`node:12/1`、`track:V1`、`media:3`、`timeline:1`、`fx:5`、`job:2`。时间可以是秒（`"4.5"`）、帧（`"120f"`）、时间码或词（`"playhead"`、`"clip:12.end"`、`"+12f"`）。片段可以按特征指定：`camera:sony`、`track:V1`、`selected`、`ungraded`。
 
 资源：`pounce://guide`、`pounce://project`、`pounce://timeline/{id}`、`pounce://events`。提示：rough_cut、grade、deliver，以及每个审核过的工作流各一个。
 
@@ -97,7 +97,7 @@ Pounce 把项目打开后智能体第一次修改之前的状态留作备份（`
 
 ## 工作流
 
-工作流是有名称的一串命令，带参数和检查，存成 JSON 文件。Pounce 自带一些：平衡与匹配、音乐卡点混剪、旁白成片、长素材精华、多画幅版本、整理素材、交付前检查。
+工作流是有名称的一串命令，带参数和检查，存成 JSON 文件。Pounce 自带一些：粗剪、音乐卡点混剪、旁白成片、长素材精华、平衡与匹配、多画幅版本、整理素材、隐私打码、交付前检查。
 
 ```sh
 pounce call recipe '{"op":"list"}'
@@ -129,6 +129,8 @@ pounce call recipe '{"op":"review","id":"name_and_mark","note":"read"}' --allow 
 ```
 
 工作流自己说自己怎样，一概不算数。
+
+**试用客户端。** `recipe` 的 `tasks` 列出任务，每个有项目、文字要求和检查；`setup` 建立任务的项目，`score` 评出智能体做得如何。`eval` 用写好的步骤跑一遍。不会询问任何模型，也不取用任何东西。
 
 ## 智能体做了什么
 

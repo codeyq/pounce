@@ -98,8 +98,32 @@ fn another_picture_has_other_words() {
             let shape = add(p, g, "shape", json!({"type": "ellipse", "size": [900, 700], "softness": 60, "fill_color": "#c08040"}));
             let mask = add(p, g, "mask.ellipse", json!({"softness": 80}));
             for (i, d) in k.ports.iter().enumerate().filter(|x| x.1.id != "mask" || k.ports.len() == 1) {
-                let from = if d.ty == comp_kinds::PortType::Mask { mask } else if i == 0 { l } else { shape };
+                let from = match d.ty {
+                    comp_kinds::PortType::Mask => mask,
+                    comp_kinds::PortType::Shape => add(p, g, "shape.star", json!({"rotation": 10})),
+                    _ if i == 0 => l,
+                    _ => shape,
+                };
                 connect_comp_nodes(p, g, from, id, i).unwrap()
+            }
+            // strokes, points, outlines
+            let pts: Option<Vec<vector::VPoint>> = match kind.as_str() {
+                "paint" | "mask.paint" => Some([[0.2, 0.3], [0.5, 0.7], [0.8, 0.4]].map(|q| vector::VPoint { feather: [q[1], 0.0], ..vector::VPoint::corner(q[0], q[1]) }).to_vec()),
+                "shape.path" => Some(vector::ellipse([0.5, 0.5], [0.3, 0.3])),
+                "warp.grid" => {
+                    let of = |x: &str| p.comp(g).unwrap().find(id).unwrap().params.float(k.schema, x, Time::ZERO) as usize;
+                    let (c, r) = (of("columns"), of("rows"));
+                    Some((0..(c + 1) * (r + 1)).map(|i| vector::VPoint::corner((i % (c + 1)) as f32 / c as f32 + if i == c + 2 { 0.1 } else { 0.0 }, (i / (c + 1)) as f32 / r as f32)).collect())
+                }
+                _ => None,
+            };
+            if let Some(v) = pts {
+                mutate_comp(p, g, |p, c| {
+                    let s = p.new_id();
+                    c.find_mut(id).unwrap().shapes = vec![Arc::new(VShape { open: kind != "shape.path", ..VShape::new(s, v) })];
+                    Ok(())
+                })
+                .unwrap()
             }
             if kind == "mask.path" {
                 mutate_comp(p, g, |p, c| {
@@ -114,6 +138,10 @@ fn another_picture_has_other_words() {
                 last = add(p, g, "alpha.set", json!({}));
                 connect_comp_nodes(p, g, l, last, 0).unwrap();
                 connect_comp_nodes(p, g, id, last, 1).unwrap()
+            }
+            if k.out == comp_kinds::PortType::Shape {
+                last = add(p, g, "shape.render", json!({}));
+                connect_comp_nodes(p, g, id, last, 0).unwrap()
             }
             connect_comp_nodes(p, g, last, 0, 0).unwrap()
         });

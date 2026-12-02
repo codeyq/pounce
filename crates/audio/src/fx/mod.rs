@@ -12,6 +12,8 @@ pub struct FxCtx<'a> {
     pub sample: i64,
     /// The same in the outermost timeline: what moves by itself (modulation) goes by this, and sounds the same inside a compound clip and out of it.
     pub clock: i64,
+    /// The same in the time that keyframes count (of a clip its own content, of a track the timeline).
+    pub local: i64,
 }
 pub trait Fx: Send {
     /// Constant latency in frames, a multiple of the quantum.
@@ -70,16 +72,21 @@ impl Par {
     }
 }
 
+mod bands;
 mod basic;
 mod color;
 mod convolution;
 mod level;
+mod matching;
 mod modulation;
 mod pitch;
 mod repair;
+mod restore;
+pub mod samples;
 mod spectral;
 mod time;
 pub mod voice;
+pub use repair::mend;
 pub use spectral::{NoiseProfile, learn_noise_profile};
 
 type Factory = fn(f64, &'static ParamSchema, &ParamSet) -> Box<dyn Fx>;
@@ -109,6 +116,16 @@ fn factory(kind: &str) -> Option<Factory> {
         "vibrato" => modulation::VibratoFx::create,
         "voice_isolation" => voice::create,
         "convolution" => convolution::ConvolutionFx::create,
+        "de_reverb" => restore::DeReverbFx::create,
+        "de_clip" => repair::DeClipFx::create,
+        "de_plosive" => restore::DePlosiveFx::create,
+        "de_breath" => restore::DeBreathFx::create,
+        "multiband" => bands::MultibandFx::create,
+        "soft_clip" => bands::SoftClipFx::create,
+        "heard_through" => bands::ThroughFx::create,
+        "match_eq" => matching::MatchEqFx::create,
+        "room_tone" => matching::RoomToneFx::create,
+        "sample_repair" => samples::SamplesFx::create,
         k if k.starts_with(pn_model::plugins::AU) => crate::au::fx::PluginFx::create,
         _ => return None,
     })
@@ -118,7 +135,7 @@ pub fn supported(kind: &str) -> bool {
     factory(kind).is_some() && schemas::audio_fx(kind).is_some()
 }
 /// Every effect id implemented by the engine.
-pub const KINDS: [&str; 24] = [
+pub const KINDS: [&str; 34] = [
     "eq",
     "compressor",
     "gate",
@@ -143,6 +160,16 @@ pub const KINDS: [&str; 24] = [
     "vibrato",
     "voice_isolation",
     "convolution",
+    "de_reverb",
+    "de_clip",
+    "de_plosive",
+    "de_breath",
+    "multiband",
+    "soft_clip",
+    "heard_through",
+    "match_eq",
+    "room_tone",
+    "sample_repair",
 ];
 pub fn create(kind: &str, rate: f64, p: &ParamSet) -> Option<(Box<dyn Fx>, &'static ParamSchema)> {
     let s = schemas::audio_fx(kind)?;
@@ -164,6 +191,8 @@ fn made(e: &Effect) -> String {
     match e.kind.as_str() {
         "voice_isolation" => format!("{:?}", voice::method(&e.params)),
         "convolution" => e.params.text("ir").into(),
+        "match_eq" => e.params.text("curve").into(),
+        "sample_repair" => e.params.text("edits").into(),
         k => e.params.text(if k.starts_with(pn_model::plugins::AU) { "state" } else { "profile" }).into(),
     }
 }
@@ -235,16 +264,18 @@ impl FxChain {
         for s in &mut self.slots {
             let at = sample + s.after as i64;
             s.live.reset(Time::from_scale(at + s.fx.ahead() as i64, self.rate as i64) - base);
-            s.fx.reset(&FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin });
+            s.fx.reset(&FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin, local: at - base.to_scale(self.rate as i64) });
         }
     }
     pub fn process(&mut self, b: &mut Block, sample: i64, base: Time) {
+        let zero = base;
+        let base = if zero == Time::ZERO { 0 } else { zero.to_scale(self.rate as i64) };
         for s in &mut self.slots {
             let at = sample + s.after as i64;
             if s.live.moving() {
-                s.live.tick(Time::from_scale(at + (s.fx.ahead() + Q) as i64, self.rate as i64) - base);
+                s.live.tick(Time::from_scale(at + (s.fx.ahead() + Q) as i64, self.rate as i64) - zero);
             }
-            s.fx.process(b, &FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin });
+            s.fx.process(b, &FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin, local: at - base });
         }
     }
     /// The first effect that does not do what it should, and why.

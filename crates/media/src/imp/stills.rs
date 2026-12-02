@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 /// A still is usable for any length; this is what its stream reports.
 pub const STILL: Time = Time(24 * 3600 * FLICKS);
 const IMAGES: &[&str] = &[
-    "png", "jpg", "jpeg", "jpe", "tif", "tiff", "heic", "heif", "hif", "avif", "exr", "dpx", "bmp", "gif", "webp", "jp2", "j2k", "jxl",
+    "png", "jpg", "jpeg", "jpe", "tif", "tiff", "heic", "heif", "hif", "avif", "exr", "dpx", "cin", "bmp", "gif", "webp", "jp2", "j2k", "jxl",
     "tga", "psd", "psb", "svg", "pdf", "ai", "apng", "dng", "arw", "cr2", "cr3", "nef", "nrw", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl", "hdr",
 ];
 /// Formats of film and effects, one picture a file.
-const FILM: &[&str] = &["exr", "dpx"];
+const FILM: &[&str] = &["exr", "dpx", "cin"];
 pub fn is_film(p: &Path) -> bool {
     FILM.contains(&file_ext(&p.to_string_lossy()).as_str())
 }

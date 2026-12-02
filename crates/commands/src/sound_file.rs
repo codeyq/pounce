@@ -42,6 +42,20 @@ fn holds(s: &ExportSettings) -> Result<()> {
     }
     Ok(())
 }
+/// What `matte_of` of a render takes: the picture ("none"), a node, or a window of it, as it is kept: "", "node:12/1".
+pub(crate) fn matte_of(q: &Sequence, v: &Value) -> Result<String> {
+    let t = v.as_str().with_context(|| format!("matte_of: {v} is no address; use none or a node (node:<clip>/<node>)"))?.trim();
+    if t.is_empty() || t == "none" {
+        return Ok(String::new());
+    }
+    let of_window = t.strip_prefix("window:").and_then(parse_id).and_then(|w| {
+        let in_grade = |g: &Option<Arc<Grade>>| g.iter().flat_map(|g| &g.nodes).find(|n| n.windows.iter().any(|x| x.id == w)).map(|n| n.id);
+        q.video.iter().flat_map(|t| &t.clips).find_map(|c| Some((c.id, in_grade(&c.grade)?))).or_else(|| Some((q.id, in_grade(&q.grade)?)))
+    });
+    let t = of_window.map_or(t.to_string(), |(k, n)| format!("node:{k}/{n}"));
+    pn_engine::export::matte_of(q, &t)?;
+    Ok(t)
+}
 /// The same of a job whose parameters were set.
 pub(crate) fn set<'a>(p: &ParamSet, names: impl Iterator<Item = &'a String>) -> Result<()> {
     let names: Vec<&String> = names.collect();
@@ -63,6 +77,10 @@ pub(crate) fn complete(a: &Args, s: &mut ExportSettings, seq: &Sequence, path: O
     let given = |k: &str| a.get("settings").and_then(|x| x.get(k)).is_some();
     if given("audio_of") {
         s.audio_of = source(seq, &a.get("settings").unwrap()["audio_of"])?;
+    }
+    if given("matte_of") {
+        s.matte_of = matte_of(seq, &a.get("settings").unwrap()["matte_of"])?;
+        ensure!(s.matte_of.is_empty() || s.kind != Kind::AudioOnly, "matte_of: sound alone has no picture");
     }
     if given("burn_track") {
         s.burn_track = tools::burn_track(seq, &a.get("settings").unwrap()["burn_track"])?;

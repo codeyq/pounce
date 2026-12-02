@@ -471,8 +471,10 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         say("streams", sounds == asked.len(), json!(sounds), json!(asked.len()), format!("{sounds} sounds: {}", asked.iter().map(|x| if x.0.is_empty() { "the mix" } else { &x.0 }).collect::<Vec<_>>().join(", ")))
     }
     let mut level = None;
+    let one = sound.as_ref().is_some_and(|s| s.channels == 1);
     if sound.is_some() && !hear.is_empty() {
-        let k = pn_engine::loudness::measure(&app.engine.sound.assets, &p0, &q0, s.times(), &|x| _ = told(0.85, 0.9, "measuring loudness")(x), &|| (c.cancelled)())?.measure;
+        // a file of one channel is one loudspeaker
+        let k = pn_engine::loudness::measure_as(&app.engine.sound.assets, &p0, &q0, s.times(), one, &|x| _ = told(0.85, 0.9, "measuring loudness")(x), &|| (c.cancelled)())?.measure;
         level = Some((k.loudness.integrated, k.true_peak));
         let set = want.as_ref().and_then(|w| w.set.as_ref());
         if let Some(t) = set.and_then(|s| s.loudness_lufs).filter(|_| mixed) {
@@ -497,13 +499,33 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     break;
                 }
             };
+            let part = |k: usize| 0.9 + 0.05 * k as f64 / asked.len() as f64;
+            let at = |f: i64| q.rate.from_frame(f).to_scale(x.sample_rate as i64);
+            // a main output of more than two channels: every one by itself
+            let many = w.set.as_ref().map_or(q.main_format, |s| s.sound_format());
+            let many = Some(many).filter(|f| f.pairs() > 1 && q.main_format == *f && x.channels as usize == f.channels());
+            if let Some(f) = many {
+                let a = app.engine.sound.assets.get(&m, k as u32, x.sample_rate).context("its sound cannot be opened")?;
+                let range = (at(w.range.0), at(w.range.1) - at(w.range.0));
+                let begins = x.start.to_scale(x.sample_rate as i64);
+                let found = qc_sound::compare_bed(f, &|| own.open(), range, &a, (begins, (x.start + x.duration).to_scale(x.sample_rate as i64)), x.sample_rate, coded, &told(part(k), part(k + 1), "comparing sound"))?;
+                let windows = found.iter().map(|s| s.windows).max().unwrap_or(0);
+                let silent = found.iter().map(|s| s.silent).min().unwrap_or(0);
+                looked["sounds"].as_array_mut().unwrap().push(json!({"sound": if name.is_empty() { "the mix" } else { name }, "channels": x.channels, "each": pn_audio::bed::names(f), "windows": windows, "window_ms": 50, "silent": silent, "every_sample": !coded}));
+                if coded {
+                    not.push(format!("sound that {} changes by itself: pops below {}, windows that are up to {} dB louder or softer", x.codec, qc_sound::PEAK[1], qc_sound::LEVEL[1]))
+                }
+                same.extend(found.into_iter().map(|s| (name.clone(), false, s)));
+                continue;
+            }
+            if x.channels > 2 {
+                not.push(format!("its channels by themselves: it has {}, what it was to sound like {}; the stereo that is made of them was compared", x.channels, q.main_format.channels()))
+            }
             let (fp, fq) = stream(k);
             let file = app.engine.exporter.sound_as_written(&fp, &fq, s.range, &ExportSettings { sample_rate: x.sample_rate, ..Default::default() }, &|_| {}, &go_on)?;
-            let at = |f: i64| q.rate.from_frame(f).to_scale(x.sample_rate as i64);
             let (own, file) = (|| own.open(), || file.open());
             let own = Tape { make: &own, from: at(w.range.0), n: at(w.range.1) - at(w.range.0) };
             let file = Tape { make: &file, from: 0, n: (x.start + x.duration).to_scale(x.sample_rate as i64) };
-            let part = |k: usize| 0.9 + 0.05 * k as f64 / asked.len() as f64;
             let one = x.channels == 1;
             let found = qc_sound::compare(&own, &file, x.sample_rate, one, coded, &told(part(k), part(k + 1), "comparing sound"))?;
             looked["sounds"].as_array_mut().unwrap().push(json!({"sound": if name.is_empty() { "the mix" } else { name }, "channels": x.channels, "windows": found.windows, "window_ms": 50, "silent": found.silent, "every_sample": !coded}));
@@ -548,7 +570,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         let (p, q) = asked.first().map(|x| (x.1.clone(), x.2.clone())).unwrap_or_else(|| (app.project(), w.seq.clone()));
         let t = (w.seq.rate.from_frame(w.range.0), w.seq.rate.from_frame(w.range.1));
         if (!mixed || w.set.as_ref().is_none_or(|s| s.loudness_lufs.is_none())) && let Some((i, _)) = level {
-            let k = pn_engine::loudness::measure(&app.engine.sound.assets, &p, &q, t, &|_| {}, &|| (c.cancelled)())?.measure.loudness.integrated;
+            let k = pn_engine::loudness::measure_as(&app.engine.sound.assets, &p, &q, t, one, &|_| {}, &|| (c.cancelled)())?.measure.loudness.integrated;
             let ok = (i - k).abs() <= 0.5 || i <= -70.0 && k <= -70.0;
             say("loudness", ok, json!({"lufs": r3(i as f64)}), json!({"lufs": r3(k as f64)}), format!("{i:.1} LUFS, the timeline {k:.1}"))
         }

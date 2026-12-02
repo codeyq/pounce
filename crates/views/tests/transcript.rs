@@ -191,6 +191,41 @@ fn chosen_words_are_taken_out() {
     r.run("key escape\nkey shift+backspace\nkey backspace");
     assert_eq!(r.q().duration(), Time::SECOND * 30, "{}", r.text());
 }
+/// (ui-accessibility) Without a pointer: the words are one stop, the arrows go from word to word and the playhead with them, ⇧ takes more, ⌫ takes them out.
+#[test]
+fn words_are_chosen_by_keys() {
+    let mut r = Rig::new();
+    r.h.ui.opts.full_keyboard = Some(true);
+    r.idle();
+    let stop = r.h.tree().nodes.iter().find(|n| n.role == Role::List && n.path.contains("transcript")).unwrap_or_else(|| panic!("{}", r.h.dump())).clone();
+    let t = |r: &Rig| r.s.f.t;
+    let (mut come, at) = (false, t(&r));
+    for _ in 0..60 {
+        r.run("key tab");
+        come |= r.h.focus() == stop.id;
+        if come {
+            break;
+        }
+    }
+    assert!(come, "Tab comes to the words");
+    r.idle();
+    assert_eq!(t(&r), at, "coming to them chooses nothing");
+    r.run("key cmd+up");
+    assert!((t(&r) - ms(500)).abs() <= ms(40), "the first word: {:?}", t(&r));
+    r.run("key down\nkey down");
+    assert!((t(&r) - ms(1500)).abs() <= ms(40), "{:?}", t(&r));
+    r.run("key up");
+    assert!((t(&r) - ms(1000)).abs() <= ms(40), "{:?}", t(&r));
+    // three of them, and one less
+    r.run("key shift+down\nkey shift+down\nkey shift+up");
+    let before = r.q().duration();
+    r.run("key shift+backspace");
+    // two words of half a second each
+    assert!((before - r.q().duration() - ms(1000)).abs() <= ms(200), "{:?} {:?}", before, r.q().duration());
+    assert!(r.s.app.engine.doc.undo());
+    r.run("key cmd+down");
+    assert!(t(&r) > ms(9000), "the last word: {:?}", t(&r));
+}
 #[test]
 fn spelling_is_corrected_in_place() {
     let _g = ONE.lock();
@@ -379,18 +414,52 @@ fn speakers_are_named_and_merged_by_hand() {
 }
 /// txt-edit: a paragraph is carried by its head and put down between others: what is said there goes there with picture and sound, one step of history; Escape
 /// and a place beside itself leave everything; the paragraphs of a recording are not carried.
-#[test]
-fn paragraphs_are_carried() {
-    let _g = ONE.lock();
-    // three sentences with pauses that make paragraphs of them
-    let mut r = Rig::with(|p, talk| {
+/// Three sentences with pauses that make paragraphs of them.
+fn three() -> Rig {
+    Rig::with(|p, talk| {
         let mut t = transcript();
         for (i, w) in t.words.iter_mut().enumerate() {
             let by = ms(3000) * [(6, 1), (14, 2)].iter().filter(|x| i >= x.0).map(|x| x.1 - (x.1 - 1)).sum::<i64>();
             (w.start, w.end) = (w.start + by, w.end + by);
         }
         p.media_mut(talk).unwrap().transcripts = vec![Arc::new(t)];
-    });
+    })
+}
+/// (ui-accessibility) `[` and `]` carry what is chosen as its head is carried: in front of the paragraph before it, behind the one after it; one step each, it stays
+/// chosen, and at the ends nothing happens.
+#[test]
+fn paragraphs_are_carried_by_keys() {
+    let _g = ONE.lock();
+    let mut r = three();
+    let (a, b, c) = ("Before sunrise, the valley is silent.", "Um, the first light uh touches the summit.", "We forgot what day it was.");
+    let steps = |r: &Rig| r.s.app.engine.doc.history().len();
+    let n = steps(&r);
+    r.h.ui.opts.full_keyboard = Some(true);
+    r.idle();
+    let stop = r.h.tree().nodes.iter().find(|n| n.role == Role::List && n.path.contains("transcript")).unwrap().id;
+    r.h.ui.set_focus(stop, true);
+    r.idle();
+    // nothing is chosen: nothing is carried
+    r.run("key [");
+    r.idle();
+    assert_eq!((r.text(), steps(&r)), (TALK.to_string(), n));
+    r.run("key cmd+down");
+    r.idle();
+    for (key, want, more) in [("[", [a, c, b], 1), ("[", [c, a, b], 2), ("[", [c, a, b], 2), ("]", [a, c, b], 3), ("]", [a, b, c], 4), ("]", [a, b, c], 4)] {
+        r.run(&format!("key {key}"));
+        r.idle();
+        assert_eq!((r.text(), steps(&r)), (want.join(" "), n + more), "{key} {more}");
+    }
+    assert_eq!(r.q().duration(), Time::SECOND * 30);
+    // one undo takes back one of them
+    assert!(r.s.app.engine.doc.undo());
+    r.idle();
+    assert_eq!(r.text(), [a, c, b].join(" "));
+}
+#[test]
+fn paragraphs_are_carried() {
+    let _g = ONE.lock();
+    let mut r = three();
     let (a, b, c) = ("Before sunrise, the valley is silent.", "Um, the first light uh touches the summit.", "We forgot what day it was.");
     let heads = |r: &Rig| -> Vec<(usize, pn_base::Rect)> {
         let mut v: Vec<(usize, pn_base::Rect)> = r.h.tree().nodes.iter().filter_map(|n| Some((n.path.rsplit("paragraph.").next().filter(|_| n.path.contains("paragraph."))?.parse().ok()?, n.rect))).collect();

@@ -1,6 +1,6 @@
 //! Panels, docks and guests (4.4): a page is a fixed tree of docks; a panel that has no dock on a page opens there as a guest on its own side
 //! (G-94) and leaves without a trace. Only view state lives here, in `ui.persist`; nothing changes what is selected or played (G-13).
-use crate::session::{PAGES, Page};
+use crate::session::{PAGES, Page, Session};
 use pn_ui::i18n::{Entry, Tr, tr};
 use pn_ui::prelude::*;
 
@@ -12,6 +12,8 @@ pub const STRINGS: &[Entry] = &[
         "电平显示在时间线旁，此页面没有时间线",
     ),
     ("layout.only_color", "Only on the Color page", "仅在调色页"),
+    ("layout.last_page", "One page stays", "至少保留一个页面"),
+    ("layout.all_pages", "Every page is shown", "所有页面都已显示"),
 ];
 
 /// One of each (4.4).
@@ -142,6 +144,16 @@ pub fn set_beside(on: bool) {
 pub fn beside() -> bool {
     BESIDE.get()
 }
+thread_local! {
+    static TALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// The panels are laid out for a picture that is higher than wide (`vertical`): other splits hold them. A matter of the window now.
+pub fn set_tall(on: bool) {
+    TALL.set(on)
+}
+pub fn tall() -> bool {
+    TALL.get()
+}
 /// What the strips have to leave free.
 pub const BESIDE_W: f32 = 420.0;
 /// Panels at home in a dock, in tab order.
@@ -189,6 +201,15 @@ pub fn guest_dock(page: Page, p: PanelId) -> Option<Dock> {
 /// Split and pane whose collapse hides a dock.
 fn pane(d: Dock) -> Option<(&'static str, usize)> {
     Some(match d {
+        "ME1" if tall() => ("media.v.main", 0),
+        "ME3" if tall() => ("media.v", 1),
+        "ME5" if tall() => ("media.v.main", 2),
+        "ED1" if tall() => ("edit.v.main", 0),
+        "ED4" if tall() => ("edit.v.main", 1),
+        "ED7" if tall() => ("edit.v.time", 1),
+        "DE1" if tall() => ("deliver.v.main", 0),
+        "DE3" if tall() => ("deliver.v.main", 1),
+        "DE4" if tall() => ("deliver.v.rows", 1),
         "ME1" => ("media.main", 0),
         "ME3" => ("media.main", 2),
         "ME5" => ("media.main", 3),
@@ -337,6 +358,10 @@ pub fn show(ui: &mut Ui, page: Page, p: PanelId) {
     if collapsed(ui, page, d) {
         set_collapsed(ui, page, d, false);
     }
+    // one of each: what is shown here has no window of its own
+    if floating(ui, p) {
+        ui.persist.remove(&float_key(p));
+    }
 }
 pub fn hide(ui: &mut Ui, page: Page, p: PanelId) {
     let Some(d) = dock_of(ui, page, p) else { return };
@@ -359,13 +384,82 @@ pub fn hide(ui: &mut Ui, page: Page, p: PanelId) {
 }
 /// The panel command: hidden or behind another tab → shown, shown → hidden.
 pub fn toggle(ui: &mut Ui, page: Page, p: PanelId) {
-    if shown(ui, page, p) { hide(ui, page, p) } else { show(ui, page, p) }
+    if floating(ui, p) {
+        float(ui, p, false)
+    } else if shown(ui, page, p) {
+        hide(ui, page, p)
+    } else {
+        show(ui, page, p)
+    }
 }
-/// ⌥⌘0: sizes, guests and tabs of a page as delivered.
+/// ⌥⌘0: sizes, guests and tabs of a page as delivered; what has a window of its own comes back.
 pub fn reset(ui: &mut Ui, page: Page) {
+    for p in FLOATS.into_iter().filter(|p| floating(ui, *p)).collect::<Vec<_>>() {
+        float(ui, p, false)
+    }
     ui.persist.remove_prefix(&format!("dock/{}/", page.id()));
     ui.persist.remove_prefix(&format!("split/{}.", page.id()));
     ui.relayout();
+}
+// ------------------------------------------------------------------ panels in windows of their own (ui-workspaces)
+pub const FLOATS: [PanelId; 11] = [Browser, Inspector, Nodes, Scopes, Keyframes, Mixer, Loudness, Meters, Queue, History, Assemble];
+const FLOAT: &str = "layout/float/";
+fn float_key(p: PanelId) -> String {
+    format!("{FLOAT}{}", p.id())
+}
+pub fn floating(ui: &Ui, p: PanelId) -> bool {
+    any_floating(ui) && ui.persist.get(&float_key(p)).is_some()
+}
+/// Has any panel a window of its own? Asked on every frame: one look into the map.
+pub fn any_floating(ui: &Ui) -> bool {
+    ui.persist.has_prefix(FLOAT)
+}
+/// A panel gets a window of its own and leaves the pages that showed it, those that need it but these; or it goes back to them.
+pub fn float(ui: &mut Ui, p: PanelId, on: bool) {
+    if on == floating(ui, p) || on && !FLOATS.contains(&p) {
+        return;
+    }
+    if on {
+        let from: Vec<Page> = PAGES.into_iter().filter(|g| reason(*g, p).is_none() && shown(ui, *g, p)).collect();
+        for g in &from {
+            hide(ui, *g, p)
+        }
+        ui.persist.set(&float_key(p), from.iter().map(|g| g.id()).collect::<Vec<_>>().join(","));
+    } else {
+        let from: Vec<Page> = ui.persist.get(&float_key(p)).unwrap_or("").split(',').filter_map(Page::parse).collect();
+        ui.persist.remove(&float_key(p));
+        for g in from {
+            show(ui, g, p)
+        }
+    }
+    ui.relayout();
+}
+// ------------------------------------------------------------------ pages that are not shown (ui-workspaces)
+const HIDDEN_PAGES: &str = "layout/hidden_pages";
+pub fn page_hidden(ui: &Ui, p: Page) -> bool {
+    ui.persist.get(HIDDEN_PAGES).is_some_and(|v| v.split(',').any(|x| x == p.id()))
+}
+/// Pages in the page bar: those that are not hidden, and the one that is open.
+pub fn pages_shown(ui: &Ui, open: Page) -> Vec<Page> {
+    PAGES.into_iter().filter(|p| *p == open || !page_hidden(ui, *p)).collect()
+}
+/// Takes a page out of the page bar, or puts it back. One stays.
+pub fn hide_page(ui: &mut Ui, p: Page, on: bool) -> Result<(), &'static str> {
+    let mut v: Vec<Page> = PAGES.into_iter().filter(|x| page_hidden(ui, *x)).collect();
+    if on == v.contains(&p) {
+        return Ok(());
+    }
+    if on && v.len() + 1 == PAGES.len() {
+        return Err(tr("layout.last_page").text);
+    }
+    if on { v.push(p) } else { v.retain(|x| *x != p) }
+    if v.is_empty() {
+        ui.persist.remove(HIDDEN_PAGES)
+    } else {
+        ui.persist.set(HIDDEN_PAGES, v.iter().map(|x| x.id()).collect::<Vec<_>>().join(","))
+    }
+    ui.relayout();
+    Ok(())
 }
 /// Page whose guests a page shows: for tests.
 pub fn pages() -> [Page; 5] {
@@ -446,4 +540,21 @@ mod tests {
         reset(&mut ui, Page::Audio);
         assert!(shown(&ui, Page::Audio, Inspector));
     }
+}
+
+/// Whether the panels are laid out for a picture that is higher than wide: that of the open timeline, without one that of the source that is shown. It is
+/// switched off for this Mac by `view.verticalLayout`.
+pub fn vertical(ui: &Ui, s: &Session) -> bool {
+    wants_vertical(ui) && shape(s) < 1.0
+}
+pub fn wants_vertical(ui: &Ui) -> bool {
+    ui.persist.bool("layout/vertical").unwrap_or(true)
+}
+/// Width of the picture over its height.
+pub fn shape(s: &Session) -> f64 {
+    if let Some(q) = s.seq() {
+        return q.width as f64 / q.height.max(1) as f64;
+    }
+    let v = s.f.p.media.get(&s.source.media).and_then(|m| m.info.video.first());
+    v.filter(|v| v.width > 0 && v.height > 0).map_or(16.0 / 9.0, |v| v.width as f64 * v.par.max(0.01) as f64 / v.height as f64)
 }

@@ -216,6 +216,50 @@ fn a_grey_ramp_is_exact() {
         assert!(v.iter().max().unwrap() - v.iter().min().unwrap() <= 1, "grey {x} has a colour: {v:?}");
     }
 }
+/// play-hdr-viewer: the values of the layer for patches of about 100, 400 and 1000 nits, of PQ and of HLG at 1000 nits, within 2 % of what they say, where 1 is
+/// graphics white (203 nits); on a display without that much light nothing is above what it shows, and the order stays.
+#[test]
+fn patches_have_their_light_on_the_layer() {
+    let pq = |code: f64| {
+        let e = (code / 255.0).powf(1.0 / 78.84375);
+        10000.0 * ((e - 0.8359375).max(0.0) / (18.8515625 - 18.6875 * e)).powf(1.0 / 0.1593017578125)
+    };
+    // BT.2100: the inverse of the curve, and the system gamma 1.2 of 1000 nits (grey)
+    let hlg = |code: f64| {
+        let e = code / 255.0;
+        let l = if e <= 0.5 { e * e / 3.0 } else { (((e - 0.55991073) / 0.17883277).exp() + 0.28466892) / 12.0 };
+        1000.0 * l.powf(1.2)
+    };
+    let cases: [(&str, [u8; 3], &dyn Fn(f64) -> f64); 2] = [("pq", [130, 166, 192], &pq), ("hlg", [128, 203, 255], &hlg)];
+    for (space, codes, nits) in cases {
+        let p = still(&format!("{space}-patches"), 129, 72, |x, _| [codes[(x / 43).min(2) as usize]; 3], space, space, 1000.0);
+        let mut r = Rig::new(p, 640.0, 480.0, 1.0);
+        r.ready();
+        let b = r.rect("viewer/program");
+        let mut show = |headroom: f32| -> [f32; 3] {
+            let t = gpu().main.texture_desc(&TexDesc { w: 640, h: 480, fmt: fmt::RGBA16F, shared: true, ..Default::default() });
+            let mut cmd = gpu().main.cmd("test");
+            let o = FrameOpts { clear: r.h.ui.theme.bg_app, wide: true, headroom, time: 0.0 };
+            Renderer::new().unwrap().encode(&mut cmd, &t, &mut r.h.ui.draw, &o).unwrap();
+            cmd.commit().wait().unwrap();
+            let px = t.read();
+            let f: &[half::f16] = bytemuck::cast_slice(&px);
+            [1.0 / 6.0, 0.5, 5.0 / 6.0].map(|k| {
+                let (x, y) = ((b.x + b.w * k) as usize, b.cy() as usize);
+                let v = f[(y * 640 + x) * 4].to_f32();
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            })
+        };
+        let full = show(16.0);
+        for (v, code) in full.iter().zip(codes) {
+            let want = (nits(code as f64) / 203.0) as f32;
+            println!("{space} {code}: {:.1} nits, {v:.4} for {want:.4}", nits(code as f64));
+            assert!((v / want - 1.0).abs() < 0.02, "{space} {code}: {v} instead of {want}");
+        }
+        let sdr = show(1.0);
+        assert!(sdr.iter().all(|v| *v <= 1.01) && sdr[0] < sdr[1] && sdr[1] < sdr[2], "{space}: {sdr:?}");
+    }
+}
 #[test]
 fn hdr_light_reaches_the_screen_when_it_can_show_it() {
     // code 192 of 255 in PQ = 1010 nits = 4.97 times SDR white
@@ -441,7 +485,7 @@ fn the_legend_is_the_table() {
         (r.s.overlays.false_color, r.s.viewer.false_color) = (true, of);
         r.ready();
         let q = r.s.app.project();
-        let (zones, _) = of.zones(pn_color::space(&q.color.output), &pn_render::Rendering { drt: pn_color::Drt::parse(&q.color.drt), peak: q.color.peak_nits, white: q.color.paper_white, contrast: q.color.contrast });
+        let (zones, _) = of.zones(pn_color::space(&q.color.output), &pn_render::Rendering { drt: pn_color::Drt::parse(&q.color.drt), peak: q.color.peak_nits, white: q.color.paper_white, contrast: q.color.contrast, ..Default::default() });
         let b = r.rect("viewer/legend");
         let px = r.h.pixels().unwrap();
         let h = b.h / zones.len() as f32;
@@ -548,7 +592,9 @@ fn with_still(p: Project) -> (Project, Id) {
     let e = Engine::with(Document::new(p));
     let q = e.doc.snapshot().active().cloned().unwrap();
     let img = e.render_frame(&q, Time::ZERO, &pn_render::RenderOpts::new(960, 540)).unwrap();
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("still-{}-{}.png", std::process::id(), q.id));
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("still-{}-{n}.png", std::process::id()));
     pn_media::save_image(&path, &img, pn_media::ImageFormat::Png16, 1.0).unwrap();
     let mut p = (*e.doc.snapshot()).clone();
     let id = p.new_id();
@@ -651,6 +697,66 @@ fn a_clip_is_moved_scaled_and_turned_in_the_picture() {
     r.ready();
     r.run("drag transform/body 40 0 5");
     assert_eq!(r.clip(ids[0]).video.keys("position").map(|k| k.len()), Some(2));
+}
+/// With an output sizing what lies in the picture is held where it is seen: handles, clicks, picks; subtitles are not moved.
+#[test]
+fn handles_lie_on_the_sized_picture() {
+    let (p, ids) = project();
+    let mut r = Rig::new(p, 1000.0, 660.0, 1.0);
+    r.ready();
+    r.s.toggles.snap = false;
+    r.s.click(Obj::Clip(ids[0]), None);
+    r.step();
+    r.step();
+    let pic = r.rect("viewer/program");
+    let corner = r.rect("transform/bottomRight").center();
+    assert!((corner - vec2(pic.r(), pic.b())).len() < 3.0, "{corner:?} {pic:?}");
+    r.s.app.call(&Ctx::none(), "param_set", json!({"target": "timeline", "values": {"zoom": 0.5, "position": [192, 0]}})).unwrap();
+    r.ready();
+    r.step();
+    r.step();
+    // half as large, a tenth of the frame to the right
+    let at = r.rect("transform/bottomRight").center();
+    let want = vec2(pic.cx() + pic.w * 0.35, pic.cy() + pic.h * 0.25);
+    assert!((at - want).len() < 3.0, "{at:?} {want:?}");
+    // a pull on the screen is twice as long in the picture
+    let k = 1920.0 / pic.w;
+    r.run("drag transform/body 30 0 5");
+    let v = r.video(ids[0], "position");
+    assert!((v[0] - 60.0 * k).abs() < 3.0 * k, "{v:?}");
+    let doc = r.s.app.engine.doc.clone();
+    assert!(doc.undo());
+    // a click beside the small picture finds nothing, one on it the clip
+    r.s.sel.clear();
+    r.step();
+    let click = |r: &mut Rig, x: f32, y: f32| r.run(&format!("down {x} {y}\nup {x} {y}"));
+    click(&mut r, pic.x + 20.0, pic.cy());
+    assert!(r.s.sel.is_empty(), "{:?}", r.s.sel.to_vec());
+    click(&mut r, pic.cx() + pic.w * 0.1, pic.cy());
+    assert_eq!(r.s.sel.to_vec(), [Obj::Clip(ids[0])]);
+}
+/// A still that is compared with lies where its reference sizing says.
+#[test]
+fn a_reference_is_sized() {
+    let (p, _) = project();
+    let (mut p, still) = with_still(p);
+    let x = p.stills.iter_mut().find(|x| x.id == still).unwrap();
+    x.sizing.set(schemas::reference_sizing(), "zoom", [0.5, 0.5, 0.0, 0.0], None).unwrap();
+    let mut r = Rig::new(p, 800.0, 560.0, 1.0);
+    r.ready();
+    r.s.viewer.reference = Reference::Still(still);
+    r.s.viewer.set_wipe(Wipe::Difference);
+    r.s.toggles.compare = true;
+    r.s.overlays.controls = false;
+    for _ in 0..60 {
+        r.step();
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    let b = r.rect("viewer/program");
+    let px = r.h.pixels().unwrap();
+    let inside = at(&px, 800, b.cx() as u32, (b.cy() + b.h * 0.1) as u32);
+    let outside = at(&px, 800, (b.x + b.w * 0.1) as u32, b.cy() as u32);
+    assert!(inside.iter().all(|c| *c <= 3) && outside.iter().any(|c| *c > 40), "{inside:?} {outside:?}");
 }
 /// The anchor is the point that lies at `position`; dragging its handle changes both, so that the picture stays where it is.
 #[test]
@@ -947,7 +1053,7 @@ fn the_trim_display_shows_every_picture_with_its_caption() {
     let mut r = Rig::new(p, 1000.0, 660.0, 1.0);
     r.ready();
     let pic = |c: Id, f: i64| TrimPicture { clip: c, src: R.from_frame(f), caption: format!("00:00:02:{f:02}") };
-    r.s.trim = Some(TrimView { pictures: vec![pic(ids[0], 59), pic(ids[1], 0)], delta: -3 });
+    r.s.trim = Some(TrimView { pictures: vec![pic(ids[0], 59), pic(ids[1], 0)], delta: -3, edit: None });
     for _ in 0..40 {
         r.step();
         std::thread::sleep(Duration::from_millis(4));
@@ -1911,7 +2017,9 @@ impl Hand {
                 let n = m.points.len();
                 let p: Vec<Vec2> = (0..=n).map(|i| self.at(m.points[i % n])).collect();
                 let does = |i: usize| { let (a, b) = (i.min((i + 1) % n), i.max((i + 1) % n)); format!("points {a} {b}") };
-                ((0..n).map(|i| Drawn { does: does(i), hint: "Edge", pts: p[i..i + 2].to_vec() }).collect(), p)
+                let mut v: Vec<Drawn> = (0..n).map(|i| Drawn { does: does(i), hint: "Edge", pts: p[i..i + 2].to_vec() }).collect();
+                v.extend(self.soft_of(&p[..n], &m));
+                (v, p)
             }
             _ => {
                 let n = m.points.len() / 3;
@@ -1925,15 +2033,27 @@ impl Hand {
                     k.sort();
                     format!("points {}", k.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "))
                 };
-                let all = (0..n).flat_map(seg).collect();
-                ((0..n).map(|i| Drawn { does: does(i), hint: "Edge", pts: seg(i) }).collect(), all)
+                let all: Vec<Vec2> = (0..n).flat_map(seg).collect();
+                let mut v: Vec<Drawn> = (0..n).map(|i| Drawn { does: does(i), hint: "Edge", pts: seg(i) }).collect();
+                v.extend(self.soft_of(&all, &m));
+                (v, all)
             }
         }
+    }
+    /// The dashed lines of a polygon or a curve: as far from its outline as its softness says, in heights of the picture.
+    fn soft_of(&self, outline: &[Vec2], m: &Shape) -> Vec<Drawn> {
+        let mut v = vec![];
+        for (k, d, hint) in [(0, -m.soft[0], "Softness inside"), (1, m.soft[1], "Softness outside")] {
+            for pts in pn_ui::prelude::lines_at(outline, d * self.pic.h, 3.0) {
+                v.push(Drawn { does: format!("soft.{k}"), hint, pts });
+            }
+        }
+        v
     }
     /// Where the handles are: they take what is pressed on them.
     fn handles(&self) -> Vec<Rect> {
         let key = format!("window.{}/", self.win);
-        self.r.h.tree().nodes.iter().filter(|n| n.path.contains(&key) && !n.path.ends_with("/body")).map(|n| n.rect).collect()
+        self.r.h.tree().nodes.iter().filter(|n| n.path.contains(&key) && !n.path.ends_with("/body") && n.role != pn_ui::core::Role::List).map(|n| n.rect).collect()
     }
     /// Pointer there, press, pull in four steps, release: what it changed, and the hint and the cursor before the press.
     fn pull(&mut self, at: Vec2, by: Vec2, alt: bool) -> (Shape, String, pn_ui::core::Cursor) {
@@ -2022,6 +2142,7 @@ impl Hand {
             let by = match (self.shape, line) {
                 (_, None) => vec2(9.0, 6.0),
                 ("circle", _) => { let o = p - mid; o * (9.0 / o.len().max(1.0)) }
+                ("polygon" | "bezier", Some(l)) if l.does.starts_with("soft") => to_line(&l.pts, p).1 * if done % 2 == 0 { 6.0 } else { -6.0 },
                 ("polygon" | "bezier", _) => vec2(7.0, -5.0),
                 (_, Some(l)) => to_line(&l.pts, p).1 * 9.0,
             };
@@ -2038,7 +2159,12 @@ impl Hand {
                 let i = d[0].1;
                 let now = self.lines().0;
                 let end = self.shape == "gradient" && after.soft[0] + after.soft[1] < 1e-3;
-                if now.len() == lines.len() && !end {
+                let soft = matches!(self.shape, "polygon" | "bezier") && l.does.starts_with("soft");
+                if soft {
+                    // what is as near to the hand as the line was to where it was pressed, on the same side of it (inside a corner a line has an end)
+                    let near = now.iter().filter(|x| x.does == l.does).map(|x| to_line(&x.pts, p + by).0).fold(f32::MAX, f32::min);
+                    assert!((near - d[0].0).abs() < 1.2, "the line is {near} away from the hand, it was {}: {}", d[0].0, say());
+                } else if now.len() == lines.len() && !end {
                     let off = to_line(&now[i].pts, p + by).0 - d[0].0;
                     assert!(off.abs() < 1.2, "the line is {off} away from the hand: {}", say());
                 }
@@ -2085,6 +2211,9 @@ fn the_lines_of_a_gradient_are_pulled() {
         Hand::new("gradient", scale, v, None).everywhere(&format!("gradient {large} {scale}"));
     }
 }
+fn soft_values(large: bool) -> serde_json::Value {
+    if large { json!({"softness": [0.06, 0.08, 0.1, 0.1]}) } else { json!({"softness": [0.012, 0.016, 0.1, 0.1]}) }
+}
 fn corners(large: bool) -> serde_json::Value {
     let k = if large { 1.0 } else { 0.22 };
     let p = [[-0.22, -0.2], [0.05, -0.3], [0.25, -0.05], [0.18, 0.25], [-0.2, 0.18]];
@@ -2099,13 +2228,13 @@ fn bent(large: bool) -> serde_json::Value {
 #[test]
 fn the_edges_of_a_polygon_are_pulled() {
     for (scale, large) in [(1.0, true), (2.0, true), (1.0, false), (2.0, false)] {
-        Hand::new("polygon", scale, json!({}), Some(corners(large))).everywhere(&format!("polygon {large} {scale}"));
+        Hand::new("polygon", scale, soft_values(large), Some(corners(large))).everywhere(&format!("polygon {large} {scale}"));
     }
 }
 #[test]
 fn the_edges_of_a_curve_are_pulled() {
     for (scale, large) in [(1.0, true), (2.0, true), (1.0, false), (2.0, false)] {
-        Hand::new("bezier", scale, json!({}), Some(bent(large))).everywhere(&format!("curve {large} {scale}"));
+        Hand::new("bezier", scale, soft_values(large), Some(bent(large))).everywhere(&format!("curve {large} {scale}"));
     }
 }
 /// ⌥ on an edge makes a point where it is pressed, and a pull carries it; inside it makes a copy of the window.
@@ -3329,6 +3458,15 @@ fn the_points_of_effects_are_pulled_by_exact_amounts() {
             r.s.choose(&format!("fx:{fx}"));
             r.ready();
         };
+        // a pin lies on where it is put until it is moved, and what is pulled then is where it is put: apart from each other both are pulled by themselves
+        if sc.id == "pin_warp" {
+            choose(&mut r);
+            r.pull("viewer/to1", vec2(30.0, 0.0), "");
+            let v = |id: &str| r.clip(ids[0]).fx[0].params.value(sc, id, Time::ZERO);
+            assert!(v("to1")[0] > 0.26 && v("from1")[0] == 0.25, "{:?} {:?}", v("to1"), v("from1"));
+            let apart: serde_json::Map<String, serde_json::Value> = sc.defs.iter().filter(|d| d.id.starts_with("to")).map(|d| (d.id.to_string(), json!([d.def[0] + 0.07, d.def[1] + 0.06]))).collect();
+            r.s.app.call(&Ctx::none(), "param_set", json!({"target": format!("fx:{fx}"), "values": apart})).unwrap();
+        }
         choose(&mut r);
         let all = |r: &Rig| -> Vec<(&'static str, [f32; 4])> {
             let c = r.clip(ids[0]);
@@ -4224,11 +4362,29 @@ fn play_again_and_stop_and_return() {
     r.run("command play.return");
     assert_eq!((r.at(), pb.is_playing(), reason(&r, "play.again")), (200, false, String::new()));
 }
-/// Some frames, until pictures that are being made are there.
+/// Some frames, and until the viewers that are seen have the pictures of their places (beside a hundred other tests that takes longer).
+#[track_caller]
 fn settle(r: &mut Rig) {
-    for _ in 0..40 {
+    let t0 = Instant::now();
+    let mut steps = 0;
+    loop {
         r.step();
         std::thread::sleep(Duration::from_millis(5));
+        steps += 1;
+        let e = r.s.app.engine.clone();
+        let behind: Vec<_> = [("viewer/source", &e.source), ("viewer/program", &e.playback)]
+            .into_iter()
+            .filter(|(path, _)| r.has(path))
+            .map(|(path, pb)| (path, pb.sequence().map(|q| q.rate.to_frame(pb.position())), pb.current().map(|c| c.frame)))
+            .filter(|(_, at, shown)| at != shown)
+            .collect();
+        if steps >= 40 && behind.is_empty() {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(60), "pictures that never came: {behind:?}");
+    }
+    for _ in 0..3 {
+        r.step();
     }
 }
 /// play-viewers: side by side the left one shows the source and the right one the program, each with its name and its timecode; each has its own playhead. In single
@@ -4661,7 +4817,8 @@ fn windows_and_their_points_land_on_lines() {
         let m = h.model();
         let mid = m.points.iter().fold(vec2(0.0, 0.0), |a, b| a + *b) * (1.0 / 3.0);
         let left = m.points.iter().map(|p| p.x).fold(f32::MAX, f32::min);
-        let from = h.at(mid);
+        // (beside the cross, which is in the middle)
+        let from = h.at(mid) + vec2(24.0, 7.0);
         let d = vec2(-left * h.pic.w + 5.0, 0.0);
         pulled(&mut h.r, from, d);
         let n = h.model();
@@ -4846,6 +5003,47 @@ fn outlines_of_effects_have_handles() {
     assert!(place(&r, "track_pos").0[0].invert);
     verb(&mut r, "outline.remove");
     assert!(place(&r, "track_pos").0.is_empty() && reason(&mut r, "outline.face").is_none());
+}
+/// A diamond of one axis: where it is pulled to it goes, with both axes, and each axis is what it was everywhere else; pulled along one axis alone the other one
+/// gets no keyframe. One step, and undo takes it back.
+#[test]
+fn the_diamond_of_one_axis_goes_where_it_is_pulled() {
+    let (p, ids) = project();
+    let mut r = Rig::new(p, 1000.0, 660.0, 1.0);
+    r.ready();
+    r.s.toggles.snap = false;
+    let c = format!("clip:{}", ids[0]);
+    let call = |r: &Rig, t: &str, a: serde_json::Value| r.s.app.call(&Ctx::none(), t, a.clone()).unwrap_or_else(|e| panic!("{t} {a}: {e:#}"));
+    call(&r, "param_set", json!({"target": c, "values": {"zoom": [0.3, 0.3]}}));
+    // (x is 10.2153 at 20f: no number that a hand would send)
+    for (f, v) in [(0, [-600.3712f32, -200.0f32]), (40, [620.8018, -150.0])] {
+        call(&r, "keyframe", json!({"op": "add", "target": c, "param": "position", "at": format!("{f}f"), "value": v, "interp": "linear"}));
+    }
+    call(&r, "keyframe", json!({"op": "separate", "target": c, "param": "position"}));
+    call(&r, "keyframe", json!({"op": "add", "target": c, "param": "position_y", "at": "20f", "value": 260}));
+    let doc = r.s.app.engine.doc.clone();
+    let before = serde_json::to_string(&*doc.snapshot()).unwrap();
+    let axes = |r: &Rig| -> Vec<Vec<(i64, f32)>> { r.clip(ids[0]).video.axes("position").unwrap().iter().map(|l| l.iter().map(|k| (R.to_frame(k.t), k.v[0])).collect()).collect() };
+    let was = axes(&r);
+    assert_eq!((was[0].len(), was[1].len()), (2, 3));
+    for d in [vec2(50.0, -33.0), vec2(0.0, -40.0), vec2(-60.0, 0.0)] {
+        r.s.app.engine.playback.seek(R.from_frame(8), false);
+        r.s.click(Obj::Clip(ids[0]), None);
+        r.ready();
+        let k = 1920.0 / r.rect("viewer/program").w;
+        let steps = doc.position().0;
+        let h = r.rect("motion.key.1").center();
+        pulled(&mut r, h, d);
+        let now = axes(&r);
+        let here = r.clip(ids[0]).video.value(schemas::clip_video(), "position", R.from_frame(20));
+        assert!((here[0] - (10.2153 + d.x * k)).abs() < 0.7 && (here[1] - (260.0 + d.y * k)).abs() < 0.7, "{d:?}: {here:?}");
+        assert_eq!(now[0].len(), if d.x == 0.0 { 2 } else { 3 }, "{d:?}: {now:?}");
+        assert!([0, 1].iter().all(|a| was[*a].iter().filter(|x| x.0 != 20).all(|x| now[*a].contains(x))), "{d:?}: {now:?}");
+        assert_eq!(doc.position().0, steps + 1, "one step");
+        assert!(doc.undo());
+        assert_eq!(serde_json::to_string(&*doc.snapshot()).unwrap(), before);
+        r.step();
+    }
 }
 /// play-osc: the way of a clip whose position is keyed is drawn, with its keys as handles: a pull of one changes that key by what the hand does, in one step, and no other
 /// one; the arms at the playhead bend the way. With snapping it lands on the lines of the frame. A press on a key goes to it.
@@ -5050,4 +5248,82 @@ fn a_channel_is_shown_in_every_viewer() {
     r.run("command channel.rgb");
     settle(&mut r);
     assert_eq!(["viewer/source", "viewer/program"].map(|v| colour(&mut r, v)), plain);
+}
+/// clip-mask by hand: the points of an outline of a clip lie on its picture, also where that is smaller, moved and turned; one that is pulled goes where the
+/// hand goes, in one step, as the command does.
+#[test]
+fn outlines_of_clips_have_handles_on_the_picture() {
+    // the last one: outlines that tracking has made smaller and turned about the middle of their points
+    for (zoom, position, rotation, tracked) in
+        [([1.0f32, 1.0], [0.0f32, 0.0], 0.0f32, (1.0f32, 0.0f32)), ([0.5, 0.5], [240.0, -110.0], 30.0, (1.0, 0.0)), ([0.8, 0.8], [-90.0, 40.0], -15.0, (0.4, 35.0))]
+    {
+        let (p, ids) = project();
+        let mut r = Rig::new(p, 1000.0, 660.0, 1.0);
+        r.ready();
+        r.s.toggles.snap = false;
+        let addr = format!("clip:{}", ids[0]);
+        let call = |r: &Rig, t: &str, a: serde_json::Value| r.s.app.call(&Ctx::none(), t, a.clone()).unwrap_or_else(|e| panic!("{t} {a}: {e:#}")).json;
+        call(&r, "param_set", json!({"target": addr, "values": {"zoom": zoom, "position": position, "rotation": rotation}}));
+        call(&r, "mask", json!({"op": "add", "target": addr, "shape": "path", "points": [[0.3, 0.3], [0.7, 0.35], [0.5, 0.7]]}));
+        let fx = r.clip(ids[0]).fx[0].clone();
+        assert_eq!(fx.kind, "mask");
+        r.s.click(Obj::Clip(ids[0]), None);
+        r.s.set_sub(Obj::Fx(ids[0], fx.id));
+        r.ready();
+        let pic = r.rect("viewer/program");
+        call(&r, "mask", json!({"op": "place", "target": format!("fx:{}", fx.id), "values": {"track_scale": tracked.0, "track_rotation": tracked.1}}));
+        r.ready();
+        // where a place of the picture is on the screen: about the middle of the points, smaller and turned; about the middle of the frame, smaller, turned
+        // and moved
+        // (about the middle that was kept when one of them was changed)
+        let middle = |r: &Rig| r.clip(ids[0]).fx[0].outlines_middle(Time::ZERO).unwrap();
+        let among = |q: [f32; 2], mid: &[f32; 2]| {
+            let (x, y) = ((q[0] - mid[0]) * 1920.0 * tracked.0, (q[1] - mid[1]) * 1080.0 * tracked.0);
+            let (s, c) = tracked.1.to_radians().sin_cos();
+            let q = [mid[0] + (x * c - y * s) / 1920.0, mid[1] + (x * s + y * c) / 1080.0];
+            let (x, y) = ((q[0] - 0.5) * 1920.0 * zoom[0], (q[1] - 0.5) * 1080.0 * zoom[1]);
+            let (s, c) = rotation.to_radians().sin_cos();
+            let (x, y) = (x * c - y * s + position[0] + 960.0, x * s + y * c + position[1] + 540.0);
+            vec2(pic.x + x / 1920.0 * pic.w, pic.y + y / 1080.0 * pic.h)
+        };
+        let points = |r: &Rig| r.clip(ids[0]).fx[0].masks[0].at(Time::ZERO).iter().map(|p| p.p).collect::<Vec<_>>();
+        let nodes: Vec<Rect> = r.h.tree().nodes.iter().filter(|n| n.path.contains("outline.") && n.visible.w > 0.0).map(|n| n.rect).collect();
+        for q in points(&r) {
+            let at = among(q, &middle(&r));
+            assert!(nodes.iter().any(|n| (n.center() - at).len() < 1.5), "{zoom:?}: no handle at {at:?} for {q:?}: {nodes:?}");
+        }
+        let doc = r.s.app.engine.doc.clone();
+        let steps = doc.position().0;
+        let (was, mid0) = (points(&r), middle(&r));
+        pulled(&mut r, among(was[1], &mid0), vec2(-26.0, 17.0));
+        let (now, mid1) = (points(&r), middle(&r));
+        assert_eq!(doc.position().0, steps + 1);
+        let want = among(was[1], &mid0) + vec2(-26.0, 17.0);
+        assert!((among(now[1], &mid1) - want).len() < 0.6, "{zoom:?}: {:?}, the hand was at {want:?}", among(now[1], &mid1));
+        for i in [0, 2] {
+            assert!((among(now[i], &mid1) - among(was[i], &mid0)).len() < 0.3, "the others stay: {was:?} {now:?}");
+        }
+        assert!(tracked.0 != 1.0 || now[0] == [0.3, 0.3] && now[2] == [0.5, 0.7], "{now:?}");
+        // as the command does
+        let there = r.clip(ids[0]).fx.clone();
+        assert!(doc.undo());
+        r.ready();
+        call(&r, "mask", json!({"op": "set", "target": addr, "shape": fx.masks[0].id.to_string(), "points": now}));
+        assert_eq!(r.clip(ids[0]).fx, there);
+        assert!(doc.undo());
+        r.ready();
+        // its inside takes all of it along, and turns and enlarges nothing
+        r.s.click(Obj::Clip(ids[0]), None);
+        r.s.set_sub(Obj::Fx(ids[0], fx.id));
+        r.ready();
+        let (steps, mid) = (doc.position().0, was.iter().fold(vec2(0.0, 0.0), |a, p| a + among(*p, &mid0)) * (1.0 / 3.0));
+        pulled(&mut r, mid + vec2(3.0, 2.0), vec2(21.0, -12.0));
+        let e = r.clip(ids[0]).fx[0].clone();
+        assert!(doc.position().0 == steps + 1 && points(&r) == was, "{:?}", points(&r));
+        let by = e.mask_params.value(schemas::window(), "track_pos", Time::ZERO);
+        let (s, c) = rotation.to_radians().sin_cos();
+        let (x, y) = (by[0] * 1920.0 * zoom[0], by[1] * 1080.0 * zoom[1]);
+        let seen = vec2((x * c - y * s) / 1920.0 * pic.w, (x * s + y * c) / 1080.0 * pic.h);
+        assert!((seen - vec2(21.0, -12.0)).len() < 0.6, "{zoom:?}: {seen:?}");
+    }
 }

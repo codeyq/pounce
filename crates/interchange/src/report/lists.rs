@@ -16,6 +16,8 @@ pub const LISTS: &[(&str, &str, &str)] = &[
     ("effects", "Effects, transitions, speed changes and grades, clip by clip", "效果表"),
     ("music", "Music cue sheet: title, composer, publisher, start, duration, use", "音乐清单"),
     ("captions", "Captions with their times", "字幕表"),
+    ("vfx", "Count sheet of VFX pulls: every shot with its plate, handles, slate, the frames of the cut, version, and a still", "VFX 抽片清单"),
+    ("flashes", "Flashes and patterns that may harm viewers with photosensitive epilepsy (ITU-R BT.1702-3), with a still", "光敏风险表"),
 ];
 #[derive(Clone, Debug, Default)]
 pub struct Options {

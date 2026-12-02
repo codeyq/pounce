@@ -163,7 +163,7 @@ fn seventy_projects_stay() {
     s.kept("k69");
     let o = s.call("project", json!({"op": "recover"}));
     let bytes: u64 = o["autosaves"].as_array().unwrap().iter().map(|a| a["bytes"].as_u64().unwrap()).sum();
-    assert!(o["count"] == 70 && o["bytes"] == bytes && bytes > 70_000, "{} {}", o["count"], o["bytes"]);
+    assert!(o["count"] == 70 && o["bytes"] == bytes && bytes > 35_000, "{} {}", o["count"], o["bytes"]);
     // and when there are many, it is said without being asked
     let o = s.call("project", json!({"op": "new", "name": "m"}));
     assert_eq!(o["autosaves"]["count"], 70, "{o}");

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! The constants of SMPTE ST 2019-1: compression ids, weighting matrices, code books. Every code book of the standard is a canonical prefix code, so
 //! only the number of codes of each length and the order of the symbols are stored; `vlc` builds the rest.
 

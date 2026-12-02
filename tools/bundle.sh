@@ -21,7 +21,10 @@ cp tools/Info.plist "$APP/Contents/Info.plist"
 # what is distributed names the licences of what it is made of
 cp LICENSE THIRD-PARTY-LICENSES.md "$APP/Contents/Resources/"
 [ -f assets/icon/Pounce.icns ] && cp assets/icon/Pounce.icns "$APP/Contents/Resources/Pounce.icns"
-codesign --force --sign - --options runtime --entitlements tools/AuHost.entitlements "$APP/Contents/MacOS/pounce-au-host"
-codesign --force --sign - --options runtime --entitlements tools/Pounce.entitlements "$APP" 2>/dev/null || codesign --force --sign - "$APP"
-codesign --verify "$APP"
+# "-" signs ad hoc; POUNCE_SIGN_ID="Developer ID Application: NAME (TEAM)" signs for tools/notarize.sh, with a time stamp of Apple's
+SIGN=(--force --sign "${POUNCE_SIGN_ID:--}" --options runtime)
+[ -n "${POUNCE_SIGN_ID:-}" ] && SIGN+=(--timestamp)
+codesign "${SIGN[@]}" --entitlements tools/AuHost.entitlements "$APP/Contents/MacOS/pounce-au-host"
+codesign "${SIGN[@]}" --entitlements tools/Pounce.entitlements "$APP"
+codesign --verify --deep --strict "$APP"
 echo "$APP"

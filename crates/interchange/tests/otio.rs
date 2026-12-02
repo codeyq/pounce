@@ -236,9 +236,9 @@ fn edits_made_elsewhere_win() {
         start: f(100),
         speed: 1.0,
         remap: vec![
-            RemapPoint { t: f(0), src: f(0), interp: Interp::Linear },
-            RemapPoint { t: f(50), src: f(100), interp: Interp::Linear },
-            RemapPoint { t: f(100), src: f(125), interp: Interp::Linear },
+            RemapPoint { t: f(0), src: f(0), interp: Interp::Linear, ..Default::default() },
+            RemapPoint { t: f(50), src: f(100), interp: Interp::Linear, ..Default::default() },
+            RemapPoint { t: f(100), src: f(125), interp: Interp::Linear, ..Default::default() },
         ],
         src_in: f(0),
         ..base.clone()

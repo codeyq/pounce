@@ -23,6 +23,7 @@ const WORDS: &[(&str, &[Kind])] = &[
     ("compound clip", &[Kind::Clip]),
     ("subtitles", &[Kind::Clip]),
     ("one subtitle", &[Kind::Clip]),
+    ("titles", &[Kind::Clip]),
     ("multicam clips", &[Kind::Clip]),
     ("target multicam clip", &[Kind::Clip]),
     ("target clips under the playhead", &[Kind::Clip]),
@@ -50,6 +51,7 @@ const WORDS: &[(&str, &[Kind])] = &[
     ("plug-in", &[Kind::Fx]),
     ("keyframes", &[Kind::Key]),
     ("keyframes of a position", &[Kind::Key]),
+    ("keyframes of a vector", &[Kind::Key]),
     ("chosen gap", &[Kind::Gap]),
     ("chosen gap, else at the playhead", &[Kind::Gap]),
     ("chosen gaps; gap before each selected clip; nothing selected: gap at the playhead on the target tracks", &[Kind::Gap, Kind::Clip]),
@@ -123,16 +125,18 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
                 "multicam" => multi,
                 "pan" | "crop" | "ramp" | "version" | "grade" | "still" | "fx" if sound => false,
                 "sound" | "audio" => sound,
+                "title" => !sound && c.is_some_and(|c| matches!(c.kind, ClipKind::Title | ClipKind::Comp | ClipKind::Generator)),
+                "template" => !sound && c.is_some_and(|c| matches!(c.kind, ClipKind::Title | ClipKind::Comp)),
                 _ => match *id {
                     "clip.decompose" => group,
-                    "clip.stabilize" | "clip.unstabilize" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
+                    "clip.stabilize" | "clip.unstabilize" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
                     _ => true,
                 },
             });
         }
         Obj::Media(i) => {
             let video = p.media.get(i).is_some_and(|m| m.info.has_video());
-            let picture = ["media.scenes", "media.quality", "media.bestFrames", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
+            let picture = ["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
             let sound = p.media.get(i).is_some_and(|m| m.info.has_audio());
             v.retain(|id| (video || !picture.contains(id)) && (sound || !matches!(*id, "media.renewSound" | "media.listen")));
         }
@@ -252,7 +256,7 @@ mod tests {
             "playhead history", "history", "scopes", "in to out on the target tracks", "compare", "queue", "gesture, else subject", "container of the subject",
             "source frame, else the target's", "media of the target or source", "target clips under the playhead; nothing selected: the target tracks", "all unlocked tracks", "edges",
             "held clips, else the target tracks", "transitions of the timeline", "chosen words", "source into in to out", "subject that takes a colour", "running track", "armed tracks", "output",
-            "page", "file", "location", "volumes that can go", "everything that is soloed", "second window", "value that was refused", "what the last refusal named", "LUT files that are missing", "job settings",
+            "page", "file", "location", "volumes that can go", "everything that is soloed", "second window", "value that was refused", "what the last refusal named", "LUT files that are missing", "job settings", "parameter of a composition",
         ]
         .into();
         for d in CMDS {

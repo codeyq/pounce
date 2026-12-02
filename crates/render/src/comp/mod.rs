@@ -3,11 +3,14 @@
 //! of the renderer.
 mod build;
 mod cache;
+pub mod crypto;
+mod disk;
 mod gen_;
 pub(crate) mod ir;
 mod keyer;
 pub(crate) mod outline;
 pub(crate) mod raster;
+pub(crate) mod shapes;
 
 use crate::compose::Renderer;
 use crate::fx::{Ctx, blur};
@@ -15,6 +18,7 @@ use crate::layer::Prepared;
 use crate::*;
 pub(crate) use build::For;
 pub use cache::{purge, size as kept};
+pub use disk::{clear as clear_disk, finish as finish_disk, size as kept_on_disk};
 use gen_::{Program, Step};
 use ir::*;
 
@@ -38,7 +42,7 @@ impl Light {
     }
     /// Straight light of a colour that looks like a swatch.
     pub(crate) fn swatch(&self, plan: &Plan, c: [f32; 4]) -> [f32; 4] {
-        let enc = |s: ColorSpace| titles::Encoding::new(s, plan.project.color.paper_white, plan.peak).swatch(c);
+        let enc = |s: ColorSpace| titles::Encoding { expands: plan.expands(space("srgb")).filter(|_| is_hdr(s)), ..titles::Encoding::new(s, plan.project.color.paper_white, plan.peak) }.swatch(c);
         if !self.scene {
             let v = enc(self.code);
             let l = [0, 1, 2].map(|i| self.code.tf.decode(v[i] as f64) as f32);
@@ -74,6 +78,9 @@ fn unrender(p: &DrtParams, want: [f64; 3]) -> [f64; 3] {
     let inv = |x: f64| p.ts.inv(x * p.peak).clamp(0.0, 200.0);
     let mut d = want.map(inv);
     let mut best = (f64::MAX, back.apply(d));
+    if let Some(l) = p.unrender(want) {
+        return l;
+    }
     for _ in 0..60 {
         let v = back.apply(d);
         let e = p.render(v);
@@ -105,6 +112,8 @@ pub struct CompPlan {
     pub space: Light,
     pub warnings: Vec<String>,
     pub(crate) fx: Option<Id>,
+    /// Values whose pictures are kept on disk.
+    pub(crate) disk: HashSet<Vid>,
 }
 impl std::fmt::Debug for CompPlan {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -134,7 +143,7 @@ impl CompPlan {
     /// are asked for beside it. Without `moment` only what has to be done for it: graphs that say the same cost about the same.
     /// Taken apart field by field, without `..`: what is added does not compile until somebody has decided here.
     pub fn write(&self, moment: bool, out: &mut Vec<u8>) {
-        let CompPlan { name: _, ir, out: at, space, warnings: _, fx } = self;
+        let CompPlan { name: _, ir, out: at, space, warnings: _, fx, disk: _ /* (where a picture is kept, not what it is) */ } = self;
         let Light { space, code, scene, clip } = space;
         out.extend(format!("{space:?} {code:?} {scene} {:?} {at} {fx:?}", clip.map(f64::to_bits)).as_bytes());
         let Ir { vals, layers, echoes, index: _ } = ir;
@@ -152,8 +161,8 @@ impl CompPlan {
             }
         }
         for l in layers {
-            let Source { layer: _, shown, placed, hash: _ } = l;
-            out.push(*shown as u8 | (placed.is_some() as u8) << 1);
+            let Source { layer: _, shown, data, placed, hash: _ } = l;
+            out.push(*shown as u8 | (placed.is_some() as u8) << 1 | (*data as u8) << 2);
             if moment {
                 placed.iter().flat_map(|m| m.0).for_each(|x| out.extend(x.to_bits().to_le_bytes()))
             }
@@ -166,6 +175,7 @@ impl CompPlan {
             match &x.op {
                 Op::Grade(g, _) => v.extend(g.nodes.iter().map(|n| n.lut.clone())),
                 Op::Fx(f, _) => v.extend(schemas::video_fx(&f.kind).into_iter().flat_map(|s| s.defs).filter(|d| d.ty == ParamType::Str).map(|d| f.params.text(d.id).to_string())),
+                Op::Crypto(p) => v.push(p.path.clone()),
                 _ => {}
             }
         }
@@ -248,6 +258,14 @@ struct Run<'a, 'e> {
 fn frame_rect(env: &Env) -> [i32; 4] {
     [0, 0, env.plan.opts.w as i32, env.plan.opts.h as i32]
 }
+/// The part of the frame that is wanted of compositions (`RenderOpts::roi`), in whole pixels.
+fn part(env: &Env) -> Area {
+    let frame = Area::of_pixels(frame_rect(env));
+    let Some([x, y, w, h]) = env.plan.opts.roi else { return frame };
+    let (fw, fh) = (frame.0[2], frame.0[3]);
+    let a = Area::new((x as f64 * fw).floor(), (y as f64 * fh).floor(), ((x + w) as f64 * fw).ceil(), ((y + h) as f64 * fh).ceil()).cut(&frame);
+    if a.is_empty() { frame } else { a }
+}
 impl Renderer {
     /// The picture of a graph over the whole frame, premultiplied, in the encoding of its `Light`.
     pub(crate) fn comp(
@@ -265,7 +283,7 @@ impl Renderer {
         }
         let (w, h) = (env.plan.opts.w as f64, env.plan.opts.h as f64);
         let frame = Area::new(0.0, 0.0, w, h);
-        let want = plan.ir.regions(plan.out, frame, 1.0);
+        let want = plan.ir.regions(plan.out, frame, part(env), 1.0);
         let before = std::mem::replace(&mut info.complete, true);
         let mut run = Run {
             r: self,
@@ -314,8 +332,10 @@ impl Run<'_, '_> {
     }
     /// Values that are kept as pictures: what other than pixel operations make or read, what several kernels read, and the output.
     fn plan_roots(&mut self) {
+        let kept: Vec<Vid> = self.plan.disk.iter().copied().filter(|v| self.want[*v].is_some()).collect();
         let needed: Vec<Vid> = (0..self.plan.ir.vals.len()).filter(|v| self.want[*v].is_some()).collect();
         let mut roots: HashSet<Vid> = HashSet::from([self.plan.out]);
+        roots.extend(kept);
         for v in &needed {
             let x = self.val(*v);
             if !self.inline(*v) {
@@ -409,7 +429,7 @@ impl Run<'_, '_> {
         if let Some([x, y]) = reach {
             let f = frame_rect(self.env);
             let (w, h) = (f[2] as f64, f[3] as f64);
-            let want = if v == self.plan.out { Area::of_pixels(f) } else { self.want[v].unwrap_or(Area::EMPTY) };
+            let want = if v == self.plan.out { part(self.env) } else { self.want[v].unwrap_or(Area::EMPTY) };
             return want.grown(x, y).cut(&Area::new(-w, -h, w * 2.0, h * 2.0)).pixels();
         }
         if self.val(v).op.whole() {
@@ -417,7 +437,7 @@ impl Run<'_, '_> {
             return self.plan.ir.drawn(v, self.want[v].unwrap_or(frame), frame).pixels();
         }
         if v == self.plan.out {
-            return frame_rect(self.env);
+            return part(self.env).pixels();
         }
         self.want[v].unwrap_or(Area::EMPTY).pixels()
     }
@@ -470,6 +490,13 @@ impl Run<'_, '_> {
         let key = key.filter(|_| from.is_some());
         if let Some((tex, rect)) = key.zip(from.as_deref()).and_then(|(k, f)| cache::get(k, f)) {
             cmd.keep(tex.clone());
+            self.pics.insert(v, Pic { tex, rect });
+            return Ok(());
+        }
+        // a picture that is kept on disk: what it was made of is in its name
+        let file = self.plan.disk.contains(&v).then(|| key.and_then(|k| disk::name(k, from.as_deref().unwrap_or_default(), self.plan, v))).flatten();
+        if let Some(tex) = file.and_then(|n| disk::get(n, rect, self.env.q)) {
+            self.info.from_disk += 1;
             self.pics.insert(v, Pic { tex, rect });
             return Ok(());
         }
@@ -540,13 +567,121 @@ impl Run<'_, '_> {
                 })
             }
             Op::Grade(g, t) => self.grades(cmd, x.ins[0], g, *t, rect)?,
+            Op::Kern(k) => self.kern(cmd, &x, k, rect, f)?,
+            Op::Crypto(p) => match crypto::mask(p, rect, frame_rect(self.env), self.env.q) {
+                Ok(t) => t,
+                Err(e) => {
+                    self.info.warn("comp", format!("{}: {e:#}", p.path));
+                    self.program(cmd, v, rect, f)?
+                }
+            },
         };
         self.info.passes += 1;
+        self.info.nodes_made += self.plan.disk.contains(&v) as u32;
+        if let Some(n) = file {
+            disk::put(cmd, n, &tex, rect, self.env.q)
+        } else if self.plan.disk.contains(&v) && key.is_none() {
+            self.info.warn("comp", "a node is not kept on disk: it shows the picture of the clip it is an effect of, or a file that can change unseen".into())
+        }
         if let Some(k) = key.filter(|_| !matches!(x.op, Op::Input(_)) && cache::worth(key.unwrap_or(0))) {
             self.kept.push((k, Pic { tex: tex.clone(), rect }, cache::made_of(from.as_deref().unwrap_or_default())))
         }
         self.pics.insert(v, Pic { tex, rect });
         Ok(())
+    }
+    /// A kernel with its pictures as they lie, each with its place.
+    fn kern(&mut self, cmd: &mut Cmd, x: &Val, k: &Kern, rect: [i32; 4], f: Fmt) -> Result<Tex> {
+        let row = |r: [i32; 4]| r.map(|v| v as f32);
+        let mut u = vec![row(rect)];
+        let mut ins = vec![];
+        let want = Area::of_pixels(rect);
+        for i in &x.ins {
+            let pic = match self.pics.get(i).cloned() {
+                Some(p) => p,
+                // a constant, or nothing: where it is looked at
+                None => {
+                    let r = k.reach.unwrap_or(0.0);
+                    let at = if k.reach.is_some() { want.grown(r, r).pixels() } else { frame_rect(self.env) };
+                    Pic { tex: self.over(cmd, *i, at, false)?, rect: at }
+                }
+            };
+            let rod = self.val(*i).rod;
+            u.push(row(pic.rect));
+            u.push(if k.frame { row(frame_rect(self.env)) } else { rod.0.map(|v| v.clamp(-1e6, 1e6) as f32) });
+            ins.push(pic)
+        }
+        let out = self.env.q.texture(rect[2] as u32, rect[3] as u32, f);
+        if let Some(code) = &k.code {
+            let Ok(p) = &**code else { bail!("a program that is not sound") };
+            u.extend(&x.u);
+            let t: Vec<Tex> = ins.into_iter().map(|p| p.tex).collect();
+            dispatch(cmd, &gen_::custom(p)?, "comp.custom", &out, &t, &u, &[]);
+            return Ok(out);
+        }
+        let lib = gen_::nodes()?;
+        if k.name == "kn_disc" {
+            // sums along the rows of all that is looked at, then the discs
+            let r = k.reach.unwrap_or(0.0).ceil() as i32 + 1;
+            let at = [rect[0] - r, rect[1] - r, rect[2] + 2 * r, rect[3] + 2 * r];
+            let pso = gpu().compute_pipeline(&lib, "kn_rows", &[])?;
+            let head = [row(at), u[1], u[2]];
+            let (fold, sum) = (gpu().compute_pipeline(&lib, "kn_fold", &[])?, gpu().compute_pipeline(&lib, "kn_sum", &[])?);
+            let mut summed = |rows: i32| {
+                let t = self.env.q.texture(at[2] as u32, (at[3] + rows - 1) as u32 / rows as u32, fmt::RGBA32F);
+                let mut from = ins[0].tex.clone();
+                if rows > 1 {
+                    from = self.env.q.texture(t.width(), t.height(), fmt::RGBA32F);
+                    dispatch(cmd, &fold, "comp.fold", &from, &[ins[0].tex.clone()], &head, &[k.lits[1], rows])
+                }
+                cmd.compute("comp.rows", |e| {
+                    e.pipeline(if rows > 1 { &sum } else { &pso });
+                    e.tex(0, &t);
+                    e.tex(4, &from);
+                    if rows == 1 {
+                        e.data(0, &head);
+                        e.data(2, &[k.lits[1], 0, 0, 0, 0, 0, 0, 0])
+                    }
+                    e.dispatch(1, t.height() as usize)
+                });
+                t
+            };
+            // rows of a large disc together: some thirty chords of it; where the radius is another at every pixel both
+            let rows = (x.u[0][0] / 16.0).ceil().max(1.0) as i32;
+            let many = summed(rows);
+            let sums = if rows > 1 && k.lits[0] != 0 { summed(1) } else { many.clone() };
+            let (m, lies) = match ins.get(1) {
+                Some(p) => (p.tex.clone(), row(p.rect)),
+                None => (fx::dummy2(), [0.0; 4]),
+            };
+            let nums = [row(rect), row(at), x.u[0], lies];
+            dispatch(cmd, &gpu().compute_pipeline(&lib, "kn_disc", &[])?, "comp.disc", &out, &[sums, m, many], &nums, &[k.lits[0], rows]);
+            self.info.passes += 1;
+            return Ok(out);
+        }
+        u.extend(&x.u);
+        let t: Vec<Tex> = ins.into_iter().map(|p| p.tex).collect();
+        if k.name == "kn_rank" {
+            // in tiles of 16 x 16 pixels that lie as far apart as their places
+            const TILE: usize = 16;
+            let pso = gpu().compute_pipeline(&lib, k.name, &[])?;
+            ensure!(pso.max >= TILE * TILE, "a rank does not fit into a tile");
+            let st = (x.u[0][2] as usize).max(1);
+            let groups = |n: u32| (n as usize).div_ceil(TILE * st) * st;
+            let mut l = k.lits.clone();
+            l.resize(8, 0);
+            cmd.compute("comp.rank", |e| {
+                e.pipeline(&pso);
+                e.tex(0, &out);
+                e.tex(4, &t[0]);
+                e.data(0, &u);
+                e.data(2, &l);
+                e.dispatch_groups(groups(out.width()), groups(out.height()), TILE, TILE)
+            });
+            return Ok(out);
+        }
+        let lits = if k.lits.is_empty() { vec![0] } else { k.lits.clone() };
+        dispatch(cmd, &gpu().compute_pipeline(&lib, k.name, &[])?, "comp.kernel", &out, &t, &u, &lits);
+        Ok(out)
     }
     /// A value over exactly this region (what lies outside of where it is kept is zero). `pad`: filters may look one pixel further.
     fn over(&mut self, cmd: &mut Cmd, v: Vid, rect: [i32; 4], _pad: bool) -> Result<Tex> {
@@ -576,6 +711,10 @@ impl Run<'_, '_> {
         let s = self.plan.ir.layers[i].clone();
         let (plan, l) = (self.env.plan, &*s.layer);
         let light = self.plan.space;
+        if s.data {
+            let Some(pic) = self.r.layer_unshown(cmd, self.env, l, self.info)? else { return fx::solid(&mut Ctx::new(cmd, self.env, self.l.local_t, light.space), [0.0; 4]) };
+            return Ok(pic);
+        }
         let nothing = |run: &Self, cmd: &mut Cmd| fx::solid(&mut Ctx::new(cmd, run.env, run.l.local_t, light.space), [0.0; 4]);
         if !s.shown {
             let Some(pic) = self.r.layer_unshown(cmd, self.env, l, self.info)? else { return nothing(self, cmd) };
@@ -879,23 +1018,18 @@ pub(crate) fn effect_mask(c: &mut Ctx, f: &Effect, lies: Option<(f64, Mat3)>) ->
     let size = [lies.as_ref().map_or(w as f64, |l| l.0), h as f64];
     let s = schemas::window();
     let p = fx::P::new(s, &f.mask_params, c.t);
-    let mut mid = [0.0, 0.0];
-    let pts: Vec<_> = f.masks.iter().filter(|m| !m.off).flat_map(|m| m.at(c.t)).collect();
-    for q in &pts {
-        mid = [mid[0] + q.p[0] as f64 * size[0], mid[1] + q.p[1] as f64 * size[1]]
-    }
-    let n = pts.len().max(1) as f64;
+    let mid = f.outlines_middle(c.t).map_or([0.0; 2], |m| [m[0] as f64 * size[0], m[1] as f64 * size[1]]);
     let (d, k, r) = (p.v("track_pos"), p.f("track_scale") as f64, p.rad("track_rotation") as f64);
     let tr = |x: f64, y: f64| Mat3([1., 0., x, 0., 1., y, 0., 0., 1.]);
-    let m = tr(mid[0] / n + d[0] as f64 * size[0], mid[1] / n + d[1] as f64 * size[1])
+    let m = tr(mid[0] + d[0] as f64 * size[0], mid[1] + d[1] as f64 * size[1])
         .mul(&Mat3([r.cos() * k, -r.sin() * k, 0., r.sin() * k, r.cos() * k, 0., 0., 0., 1.]))
-        .mul(&tr(-mid[0] / n, -mid[1] / n));
+        .mul(&tr(-mid[0], -mid[1]));
     let mut px = h as f64 / 1080.0;
     let m = match lies {
         Some((_, to)) => {
             // soft bands are as wide as they are on the picture
             let at = |x: f64, y: f64| {
-                let q = to.apply([mid[0] / n + x, mid[1] / n + y, 1.0]);
+                let q = to.apply([mid[0] + x, mid[1] + y, 1.0]);
                 [q[0] / q[2], q[1] / q[2]]
             };
             let (o, a, b) = (at(0.0, 0.0), at(0.5, 0.0), at(0.0, 0.5));
@@ -933,6 +1067,7 @@ pub(crate) fn effect_mask(c: &mut Ctx, f: &Effect, lies: Option<(f64, Mat3)>) ->
 }
 pub(crate) fn warm() -> Result<()> {
     gen_::single()?;
+    gen_::nodes()?;
     keyer::M.lib()?;
     raster::M.lib().map(|_| ())
 }

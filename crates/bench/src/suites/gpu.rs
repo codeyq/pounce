@@ -69,7 +69,8 @@ pub fn render_case(c: &mut Cx, p: &ProjectRef, q: &SequenceRef, t: Time, o: &Ren
     let mut passes = 0;
     let frame = |_: usize| -> Result<(GpuSample, RenderInfo)> {
         autorelease(|| {
-            let tex = queue.texture(o.w, o.h, target);
+            // (what the product draws this plan into)
+            let tex = Plan::build(p, q, t, o).target(queue, target);
             let mut info = RenderInfo::default();
             let g = GpuSample::run(
                 || {
@@ -108,9 +109,11 @@ pub fn render_case(c: &mut Cx, p: &ProjectRef, q: &SequenceRef, t: Time, o: &Ren
     }
     c.value("work.target_bytes", Kind::Bytes, (w.stored + w.loaded) as f64);
     c.value("work.kernel_bytes", Kind::Bytes, w.written as f64);
+    c.value("work.turns", Kind::Count, w.turns as f64);
+    c.value("work.read_bytes", Kind::Bytes, steps.iter().map(|s| s.read as f64).sum());
     c.value("work.kernel_pixels", Kind::Count, steps.iter().filter(|s| s.kernel).map(|s| (s.size.0 * s.size.1) as f64 * s.draws as f64).sum());
     if std::env::var_os("POUNCE_BENCH_STEPS").is_some() {
-        steps.iter().for_each(|s| eprintln!("    {:24} {}x{} {} B, {} draws", s.label, s.size.0, s.size.1, s.size.2, s.draws));
+        steps.iter().for_each(|s| eprintln!("    {:24} {}x{} {} B, {} draws, given {:.1} MB", s.label, s.size.0, s.size.1, s.size.2, s.draws, s.read as f64 / 1e6));
     }
     Ok(())
 }
@@ -385,7 +388,8 @@ fn features(s: &mut Suite) {
                     k.grade = Some(Arc::new(g));
                 })
             };
-            let o = RenderOpts { quality: Quality::High, ..RenderOpts::new(w, h) };
+            // (the specialised shader of both: what plays, not what stands in while it is compiled)
+            let o = RenderOpts { quality: Quality::High, exact: true, ..RenderOpts::new(w, h) };
             let r = Renderer::new()?;
             let queue = &gpu().main;
             let cost = |(p, q): &(ProjectRef, SequenceRef)| -> Result<f64> {

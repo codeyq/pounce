@@ -119,13 +119,17 @@ fn other(d: &Value) -> Option<Value> {
 /// main output), `what_a_track_without_sound_has_is_not_heard` (picture tracks). A parameter that is lost by mistake is not in this list.
 const NOT_OFFERED: &[(&str, &str)] = &[
     // of sound, on a clip that is a picture: its sound is the clip on the audio track
-    ("picture", "volume pan fade_in_curve fade_out_curve preserve_pitch channel_mode channel_order alpha"),
+    ("picture", "volume pan fade_in_curve fade_out_curve preserve_pitch stretch channel_mode channel_order alpha"),
     // of the frames of a picture, on a clip that is sound
-    ("sound", "retime freeze color_space range alpha"),
+    ("sound", "retime flow_range flow_quality freeze color_space range alpha"),
     // the main output has nothing to duck under or to listen to, and nothing to be late against
     ("master", "gate_key comp_key duck_on duck_source duck_amount duck_threshold duck_attack duck_release delay pan_depth divergence lfe"),
     // where it is in the room: the main output of this timeline is stereo
     ("track:A1", "pan_depth divergence lfe"),
+    // of the mask of an outline: this window is a shape
+    ("window", "matte_clean matte_grow matte_inout matte_clip shape"),
+    // of the keyframes of its curves, which it has none of
+    ("node", "curve_shape"),
     // the strip of a track of pictures: no sound goes through it
     ("track:V1", "pan_depth divergence lfe mute volume pan width phase eq_on eq1_type eq1_freq eq1_gain eq1_q eq2_type eq2_freq eq2_gain eq2_q eq3_type eq3_freq eq3_gain eq3_q eq4_type eq4_freq eq4_gain eq4_q \
         eq5_type eq5_freq eq5_gain eq5_q eq6_type eq6_freq eq6_gain eq6_q gate_on gate_threshold gate_range gate_attack gate_hold gate_release gate_key comp_key comp_on comp_threshold comp_ratio comp_knee \
@@ -140,8 +144,8 @@ const REFUSED: &[(&str, &str)] = &[
 ];
 /// Parameters that are set, and those that have no other value in the list (texts, files, addresses: `texts_files_and_addresses_are_set_and_read`). Exactly:
 /// who adds a parameter, an effect or a target counts it here; who finds fewer has lost one.
-const SET: usize = 1255;
-const NO_OTHER_VALUE: usize = 77;
+const SET: usize = 1609;
+const NO_OTHER_VALUE: usize = 91;
 impl Kit {
     /// What a target is, for the lists.
     fn sort(&self, t: &str) -> String {
@@ -335,8 +339,8 @@ fn texts_files_and_addresses_are_set_and_read() {
             (_, "keywords") => vec!["sea, rain".into()],
             ("job", "color_space") => vec!["rec709".into(), "p3d65".into(), "srgb".into()],
             (_, "color_space") => vec!["nlog".into()],
-            (_, "lut" | "look" | "path") => vec![cube.clone()],
-            (_, "lut_input" | "lut_output" | "in_space" | "out_space") => vec!["rec709".into(), "linear".into(), "srgb".into()],
+            (_, "lut" | "look" | "path" | "viewer_lut" | "feed_lut" | "scopes_lut") => vec![cube.clone()],
+            (_, "lut_input" | "lut_output" | "in_space" | "out_space" | "node_space") => vec!["rec709".into(), "linear".into(), "srgb".into()],
             (_, "proxy") => vec![file("a.png")],
             (_, "start_timecode") => vec!["10:00:00:00".into()],
             (_, "conform_rate" | "rate") => vec!["30".into()],
@@ -351,6 +355,8 @@ fn texts_files_and_addresses_are_set_and_read() {
             ("job", "watermark" | "cover") => vec![file("a.png")],
             ("job", "audio_of") => vec!["A1".into(), "track:A1".into()],
             ("job", "burn_track") => vec!["S1".into(), "1".into()],
+            ("job", "matte_of") => k.targets.iter().filter(|t| t.starts_with("node:")).cloned().collect(),
+            ("node", "matte") => vec!["media:1".into()],
             ("title", "font") => vec!["Menlo".into(), "Helvetica".into()],
             ("title", "features") => vec!["liga 0".into(), "-liga".into(), "smcp".into()],
             ("title", "axes") => vec!["wght 500".into(), "wght=500".into()],

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! Look-up tables for the code books.
 use crate::bits::Bits;
 use crate::tables::{AC, DC, RUN};

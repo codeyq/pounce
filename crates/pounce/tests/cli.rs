@@ -253,7 +253,7 @@ fn a_film_that_is_not_there_is_not_made() {
                 let _ = std::fs::remove_dir_all(film("shots"));
             }
             if !name.is_empty() && !name.contains("dangling") && !(x.err.contains("--new") && x.err.contains("is not there")) {
-                bad.push(format!("{w} -p {name:?}: {}", x.err.trim()))
+                bad.push(format!("{w} -p {name:?}: exit {}: {}", x.code, x.err.trim()))
             }
         }
     }

@@ -67,6 +67,7 @@ pub const PATHS: &[PathArg] = &[
     p("diff", &["compare"], "b", Read),
     p("project_settings", &[], "values.lut_dirs", Refer),
     p("media_import", &[], "paths", Read),
+    p("media_import", &[], "watch", Read),
     p("media_set", &[], "lut", Refer),
     p("media_set", &[], "look", Refer),
     p("media_set", &[], "values.proxy_path", Refer),
@@ -79,7 +80,7 @@ pub const PATHS: &[PathArg] = &[
     p("media_ingest", &[], "report", Write(LISTS)),
     p("media_release", &[], "volume", Read),
     p("media_proxy", &[], "path", Refer),
-    p("media_proxy", &["relink"], "folder", Read),
+    p("media_proxy", &["relink", "watch"], "folder", Read),
     p("media_transcode", &[], "to", Into),
     // pictures go into a folder of their own in it ("Pounce Pictures"): only files named by their content are written, replaced and removed there
     p("cache", &["set"], "folder", Into),
@@ -90,6 +91,9 @@ pub const PATHS: &[PathArg] = &[
     p("color_manage", &["register"], "def.luts.to_linear", Read),
     p("color_manage", &["register"], "def.luts.from_linear", Read),
     p("color_manage", &[], "look", Refer),
+    p("color_manage", &[], "values.monitor_lut.viewer", Refer),
+    p("color_manage", &[], "values.monitor_lut.feed", Refer),
+    p("color_manage", &[], "values.monitor_lut.scopes", Refer),
     p("lut", &[], "lut", Refer),
     p("lut", &["import"], "paths", Read),
     p("lut", &["remove", "restore"], "paths", Own),
@@ -116,7 +120,7 @@ pub const PATHS: &[PathArg] = &[
     p("frame_save", &[], "path", Write(PICTURES)),
     p("still_export", &["markers", "clips", "times"], "folder", Into),
     p("still_export", &["plan"], "folder", Refer),
-    p("qc", &["scan", "verify"], "path", Read),
+    p("qc", &["scan", "flash", "verify"], "path", Read),
     p("frame_compare", &[], "a", Read),
     p("frame_compare", &[], "b", Read),
     p("render", &[], "path", Render),
@@ -137,12 +141,21 @@ pub const PATHS: &[PathArg] = &[
     p("param_set", &[], "values.cover", Refer),
     p("param_set", &[], "values.proxy", Refer),
     p("param_set", &[], "values.lut_dirs", Refer),
+    p("param_set", &[], "values.viewer_lut", Refer),
+    p("param_set", &[], "values.feed_lut", Refer),
+    p("param_set", &[], "values.scopes_lut", Refer),
     p("interchange", &["import"], "path", Read),
     p("interchange", &["import"], "search", Read),
     p("interchange", &["export"], "path", Write(&[])),
     p("conform", &["report"], "path", Write(LISTS)),
+    p("vfx", &["pull"], "folder", Into),
+    p("vfx", &["return"], "paths", Read),
     p("conform", &["edl"], "path", Write(EDL)),
+    p("conform", &["compare"], "path", Read),
+    p("conform", &["reconform"], "folder", Read),
     p("report", &["write"], "path", Write(LISTS)),
+    p("media_table", &["export"], "path", Write(LISTS)),
+    p("media_table", &["import"], "path", Read),
     p("review", &["export"], "path", Write(JSON)),
     p("review", &["publish"], "path", Write(HTML)),
     p("review", &["import", "collect"], "path", Read),
@@ -162,11 +175,11 @@ pub const PATHS: &[PathArg] = &[
     p("project_check", &["report"], "path", Read),
     p("snapshot", &["branch"], "path", Write(PROJECT)),
     p("timeline_backup", &["restore"], "path", Own),
-    p("media_manage", &["copy", "move", "transcode", "extract_audio", "clone"], "to", Into),
-    p("media_manage", &["clone"], "paths", Read),
-    p("media_manage", &["clone"], "also", Into),
+    p("media_manage", &["copy", "move", "transcode", "extract_audio", "clone", "ingest"], "to", Into),
+    p("media_manage", &["clone", "ingest"], "paths", Read),
+    p("media_manage", &["clone", "ingest"], "also", Into),
     p("media_manage", &["verify"], "path", Read),
-    p("media_manage", &["clone"], "report", Write(LISTS)),
+    p("media_manage", &["clone", "ingest"], "report", Write(LISTS)),
     p("media_location", &["set"], "values", Refer),
     p("media_location", &["map", "unmap"], "from", Refer),
     p("media_location", &["map"], "to", Refer),
@@ -187,7 +200,7 @@ pub const PATHS: &[PathArg] = &[
     p("title", &["style"], "values.image", Refer),
     p("comp", &["set"], "values.runs.image", Refer),
     p("title", &["template_save"], "path", Write(TEMPLATE)),
-    p("title", &["template_apply"], "path", Read),
+    p("title", &["template_apply", "template_import"], "path", Read),
     p("library", &["export"], "path", Write(OWN_PRESET)),
     p("library", &["import"], "path", Read),
     p("library", &[], "folder", Own),
@@ -513,7 +526,7 @@ pub(crate) fn own_file(app: &App, f: &Path, uuid: &str) {
     }
 }
 /// There is a file that an agent needs somebody's word to replace.
-fn foreign(app: &App, f: &Path) -> bool {
+pub(crate) fn foreign(app: &App, f: &Path) -> bool {
     pn_model::actor().starts_with("agent:") && f.exists() && !made_by(app, f, false)
 }
 /// Why a file is not moved, renamed or removed, whatever right there is: it is Pounce's own, or a camera recorded it. Only the person in the window
@@ -537,7 +550,8 @@ pub fn replaces(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
 fn replaced(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
     let p = &*app.project();
     let op = args["op"].as_str().unwrap_or("");
-    if args["overwrite"] != true {
+    let agreed = args["overwrite"] == true;
+    if tool != "render" && !agreed {
         return vec![];
     }
     if tool == "still_export" && op != "plan" {
@@ -561,13 +575,25 @@ fn replaced(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
             v.push(f);
             v
         };
+        // a name that is taken may be replaced by what the job says of itself, where the call says nothing (`render::agreed`)
+        use pn_engine::naming::Collision;
+        let silent = args["overwrite"].is_null() && args["keep_both"].is_null();
+        let by_itself = |j: &RenderJob| silent && Collision::of(j) == Collision::Replace;
+        let said = |v: &Value| {
+            let at = schemas::job().def("collision").and_then(|d| d.choices.iter().position(|c| *c == "replace"));
+            silent && (v["collision"] == "replace" || at.is_some_and(|n| v["collision"].as_f64() == Some(n as f64)))
+        };
+        let draft = pn_engine::job::draft(p);
+        let add = agreed || by_itself(&draft) || said(&args["values"]) || said(&args["settings"]);
         let all: Vec<PathBuf> = match (op, args["path"].as_str()) {
-            ("add", Some(f)) => vec![abs_path(f)],
-            ("add", None) => of(&pn_engine::job::draft(p)).into_iter().collect(),
+            ("add", Some(f)) if add => vec![abs_path(f)],
+            ("add", None) if add => of(&draft).into_iter().collect(),
+            // (what its pictures replace is gone, whatever the call is called)
+            ("patch", Some(f)) => vec![abs_path(f)],
             ("start", _) => {
                 let one = |v: &Value| crate::tools::render::job_id(v);
                 let ids: HashSet<Id> = args["jobs"].as_array().into_iter().flatten().chain([&args["job"]]).filter_map(one).collect();
-                p.queue.iter().filter(|j| ids.is_empty() || ids.contains(&j.id)).filter_map(of).collect()
+                p.queue.iter().filter(|j| (ids.is_empty() || ids.contains(&j.id)) && (agreed || by_itself(j))).filter_map(of).collect()
             }
             _ => vec![],
         };
@@ -582,7 +608,7 @@ mod tests {
     /// Arguments that are text but no path. A new name goes here, or into PATHS with what it is for.
     const NO_PATH: &[&str] = &[
         // (what a plug-in remembers)
-        "state",
+        "state", "crossfade", "link", "ref", "of", "layer", "amounts",
         "occluder", "export", "password", "after", "album", "args", "around", "aspect", "at", "audio_track", "before", "bin", "camera", "checksum", "clip", "clips", "color", "delta", "dt", "dur", "edits", "fields", "fill", "format", "from",
         "fx", "fxs", "gesture", "group", "handles", "id", "ids", "in", "items", "job", "jobs", "key", "keys", "kind", "label", "language", "languages", "lut_input", "lut_output", "match", "media",
         "name", "node", "nodes", "note", "object", "objects", "offset", "ops", "out", "panel", "param", "params", "parent", "overlays", "patch", "points", "positions", "preset", "project", "query", "rate", "reference", "rolling_shutter",
@@ -597,7 +623,9 @@ mod tests {
         "report", "also", "sections", "bundle", "keywords", "range", "sound_in", "sound_out",
         "glossary", "known", "provider",
         "filter", "frame", "shared", "def", "thumbnail", "min", "of", "marker",
-        "anyway", "hash",
+        "anyway", "hash", "jump", "section", "chart", "display",
+        "code", "mark", "page", "script",
+        "guides", "changes", "role", "choices", "long", "short", "watch", "pattern", "prefer",
     ];
     /// Names that are paths wherever they stand: every command with one says what it is for.
     const ALWAYS: &[&str] = &["path", "paths", "folder", "folders", "file", "files", "dir", "dirs", "volume", "search", "lut", "look"];
@@ -625,7 +653,7 @@ mod tests {
                 let about = v["description"].as_str().unwrap_or("").to_lowercase();
                 let says = ["file", "folder", "directory", "disk"].iter().any(|w| about.split(|c: char| !c.is_alphanumeric()).any(|x| x == *w));
                 // an interface element's path, ui_control's, is the one that is none
-                let none = matches!((t.name, k.as_str()), ("ui_control", "path") | ("frame_get", "ids") | ("grade", "album") | ("subtitle", "encoding"));
+                let none = matches!((t.name, k.as_str()), ("ui_control", "path") | ("track", "folder" | "tracks") | ("frame_get", "ids") | ("grade", "album") | ("subtitle", "encoding"));
                 if !(none || of(t.name, k) || !(ALWAYS.contains(&k.as_str()) || says && k != "op")) {
                     open.push(format!("{}.{k} is a path ('{about}') without a role in files::PATHS", t.name));
                 }
@@ -666,7 +694,7 @@ mod tests {
             ("tools/color.rs", "save_image(", 2),
             ("tools/color.rs", "write_output(", 2),
             ("tools/comp.rs", "write_atomic(", 1),
-            ("tools/graphics.rs", "write_atomic(", 1),
+            ("tools/comp_more.rs", "write_atomic(", 1),
             ("tools/library.rs", "write_output(", 2),
             ("tools/macros.rs", "remove_file(", 1),
             ("tools/macros.rs", "rename_new(", 1),
@@ -676,6 +704,8 @@ mod tests {
             ("tools/manager.rs", "rename_new(", 3),
             ("tools/manager.rs", "write_atomic(", 3),
             ("tools/manager.rs", "write_output(", 4),
+            ("tools/node_presets.rs", "write_atomic(", 1),
+            ("tools/sizing.rs", "write_atomic(", 1),
             ("tools/packages.rs", "write_atomic(", 1),
             ("tools/prefs.rs", "remove_file(", 1),
             // (what a bounce made that came to nothing)
@@ -685,6 +715,8 @@ mod tests {
             ("tools/settings_files.rs", "write_atomic(", 1),
             ("tools/snapshots.rs", "remove_file(", 1),
             ("tools/snapshots.rs", "write_atomic(", 1),
+            // (Pounce's own: the recordings that tasks of the evaluation are made of, in the cache)
+            ("tools/story/eval.rs", "write_atomic(", 1),
             ("tools/story/recipe.rs", "rename_new(", 1),
             ("tools/story/recipe.rs", "write_atomic(", 1),
             // (Pounce's own: what was reviewed on this Mac, and what was told by a project from elsewhere)
@@ -693,9 +725,14 @@ mod tests {
             ("tools/templates.rs", "rename_new(", 1),
             ("tools/templates.rs", "write_atomic(", 1),
             ("tools/templates.rs", "write_output(", 2),
+            ("tools/title_templates.rs", "rename_new(", 2),
+            ("tools/title_templates.rs", "write_atomic(", 1),
             ("tools/usage.rs", "write_atomic(", 2),
             ("tools/vision.rs", "OpenOptions", 1),
             ("tools/vision/mask.rs", "remove_file(", 1),
+            // (the picture of a wipe: a new name; and gone again when the transition could not take it)
+            ("tools/vision/wipe.rs", "remove_file(", 1),
+            ("tools/vision/wipe.rs", "write_output(", 1),
             ("versions.rs", "sys::copy_file(", 1),
             ("versions.rs", "fs::rename(", 1),
             ("versions.rs", "remove_dir(", 1),
@@ -775,6 +812,7 @@ mod tests {
             ("light_report", _) => json!({"timeline": "plain"}),
             ("media_ingest", _) => json!({"paths": [dir.join("foot/take.mov")], "to": dir.join("copies"), "import": false}),
             ("media_manage", "clone") => json!({"paths": [dir.join("foot/take.mov")], "to": dir.join("copies")}),
+            ("media_manage", "ingest") => json!({"paths": [dir.join("foot/take.mov")], "to": dir.join("copies"), "preset": "guarded"}),
             ("conform", "report") => json!({"which": "all"}),
             ("conform", "edl") => json!({"kind": "preconformed"}),
             ("report", _) => json!({"list": "events"}),
@@ -790,6 +828,7 @@ mod tests {
             ("macro", _) => json!({"name": "guarded"}),
             ("library", "export") => json!({"keys": [pn_engine::library::shelf().own.iter().find(|o| o.name == "guarded").map(|o| o.key())]}),
             ("recipe", _) => json!({"id": "guarded"}),
+            ("media_table", _) => json!({}),
             ("comp", _) => json!({"comp": "guarded", "name": "guarded"}),
             ("title", _) => json!({"timeline": "plain", "clip": "clip:7", "name": "guarded"}),
             x => panic!("{x:?} writes a file: say here what else it needs, so that the rule is tested"),
@@ -860,6 +899,7 @@ mod tests {
             ("snapshot", json!({"op": "add", "name": "guarded"})),
             ("comp", json!({"op": "create", "name": "guarded"})),
             ("media_set", json!({"op": "bin_create", "name": "guarded"})),
+            ("media_manage", json!({"op": "ingest_save", "name": "guarded", "values": {}, "overwrite": true})),
             ("macro", json!({"op": "set", "name": "guarded", "steps": [{"tool": "project_get", "args": {}}]})),
             ("recipe", json!({"op": "save", "recipe": {"recipe": 1, "id": "guarded", "version": "1", "name": {"en": "x", "zh": ""}, "about": {"en": "", "zh": ""}, "params": [], "steps": [{"id": "m", "about": "x", "tool": "project_get", "args": {}}]}})),
         ] {
@@ -978,6 +1018,9 @@ mod tests {
                 // (what it does not take)
                 if x.tool == "media_manage" {
                     a.as_object_mut().unwrap().remove(if *op == "clone" { "ids" } else { "paths" });
+                }
+                if x.tool == "vfx" {
+                    a.as_object_mut().unwrap().remove("paths");
                 }
             }
             let e = format!("{:#}", app.call(&agent, x.tool, a).err().unwrap_or_else(|| panic!("{} wrote into the cache", x.tool)));

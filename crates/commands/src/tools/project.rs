@@ -12,7 +12,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Structured project state: name, path, revision, unsaved flag, settings, color management, timelines, media counts, bins, render queue, active timeline, playhead. fields limits the sections returned (project, color, timelines, media, bins, history, jobs, cameras).",
             schema: || obj(json!({"fields": strs("Sections to return; default all except history."), "format": en(&["full", "compact"], "compact: bins and timelines as lines."), "max_tokens": int("Answer no longer than this; left_out says what is missing.")})), run: project_get }.into(),
         D { name: "project_settings", title: "Project settings", zh: "项目设置", core: true, ro: false, destr: false, idem: true, ops: &["get", "set"],
-            desc: "op=get reads, op=set changes project defaults and the settings of the active timeline. values: {name, notes, rate, size:[w,h], sample_rate: 48000, scaling: fit|fill|stretch|none (of pictures of another shape), pixel_aspect (width of a pixel over its height: 1:1, 4:3, 1.5, pal_wide; size is in such pixels), monitoring: {loudness_lufs, true_peak} what the loudness meters aim at, lut_dirs:[..]} for the project and its new timelines, {timeline_rate, timeline_size:[w,h], timeline_pixel_aspect, timeline_sample_rate, start_timecode, drop_frame} for the timeline. Changing timeline_rate re-snaps clips to the new frame grid.",
+            desc: "op=get reads, op=set changes project defaults and the settings of the active timeline. values: {name, notes, rate, size:[w,h], sample_rate: 48000, scaling: fit|fill|stretch|none (of pictures of another shape), decode: full|half|quarter (how large ProRes and RAW are decoded while this project plays, on this Mac; what is rendered is always whole, no step of the history), pixel_aspect (width of a pixel over its height: 1:1, 4:3, 1.5, pal_wide; size is in such pixels), monitoring: {loudness_lufs, true_peak} what the loudness meters aim at, lut_dirs:[..]} for the project and its new timelines, {timeline_rate, timeline_size:[w,h], timeline_pixel_aspect, timeline_sample_rate, start_timecode, drop_frame} for the timeline. Changing timeline_rate re-snaps clips to the new frame grid.",
             schema: || obj(json!({"values": free("Settings to change."), "timeline": tl_s()})), run: settings }.into(),
         D { name: "history", title: "Undo history", zh: "历史记录", core: true, ro: false, destr: false, idem: false, ops: &["list", "undo", "redo", "jump", "revert", "log", "export_log"],
             desc: "Undo/redo. op=undo(count?=1), redo(count?) of your own steps, list(limit?, actor?, state?), jump(index) over anybody's. state=true adds a hash of each state, which is the same whenever that step is the current one. Of one editor only: undo(actor, count?) takes back the last steps of a person or an agent (\"person\", \"agent:claude\") and keeps what others did since; revert(index) takes back one step; both refuse with the reason when later steps build on it, and can be rehearsed with dry_run. log lists every call of agents with arguments and result (actor?, tool?, changes?, failed?, limit?, before?, format=full) ; export_log(path, the same filters).",
@@ -535,8 +535,19 @@ fn project_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
 }
 fn settings(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     if a.op() == "set" {
-        let v = a.get("values").cloned().context("values is required for op=set")?;
+        let mut v = a.get("values").cloned().context("values is required for op=set")?;
         let sid = app.seq(a).map(|s| s.id).unwrap_or(0);
+        // how it plays here is not of the project itself: no step
+        let decode = v.get("decode").map(|d| super::cache::decode_of(d.as_str().unwrap_or(""))).transpose()?;
+        if let (Some(n), Some(o)) = (decode, v.as_object_mut()) {
+            o.remove("decode");
+            if o.is_empty() {
+                if !app.rehearsing(a) {
+                    super::cache::set_decode(app, n)?
+                }
+                return settings_now(app, a);
+            }
+        }
         let (_, info) = app.mutate(a, "Project settings", |p| {
             for (k, x) in v.as_object().context("values must be an object")? {
                 match k.as_str() {
@@ -592,7 +603,7 @@ fn settings(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         retime(s, r)
                     }
                     _ => bail!(
-                        "unknown setting '{k}'. Valid: name, notes, rate, size, sample_rate, scaling, pixel_aspect, monitoring, lut_dirs, timeline_rate, timeline_size, timeline_pixel_aspect, timeline_sample_rate, start_timecode, drop_frame"
+                        "unknown setting '{k}'. Valid: name, notes, rate, size, sample_rate, scaling, decode, pixel_aspect, monitoring, lut_dirs, timeline_rate, timeline_size, timeline_pixel_aspect, timeline_sample_rate, start_timecode, drop_frame"
                     ),
                 }
             }
@@ -609,12 +620,18 @@ fn settings(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             Ok(())
         })?;
+        if let Some(n) = decode.filter(|_| !app.rehearsing(a)) {
+            super::cache::set_decode(app, n)?
+        }
         return Ok(info.into());
     }
+    settings_now(app, a)
+}
+fn settings_now(app: &App, a: &Args) -> Result<Out> {
     let p = app.project();
     let shown = if a.get("timeline").is_some() { Some(app.seq(a)?) } else { p.active().cloned() };
     let (lufs, peak) = super::audio::project_target(&p);
-    Ok(json!({"name": p.name, "rate": p.default_rate, "size": [p.default_pixels.map_or(p.default_w, |x| x.columns), p.default_h], "sample_rate": p.default_sample_rate, "scaling": schemas::FIT.get(p.default_scaling as usize).unwrap_or(&"fit"), "pixel_aspect": p.default_pixels.map_or("1:1".into(), |x| x.name()), "notes": p.notes, "monitoring": {"loudness_lufs": lufs, "true_peak": peak}, "lut_dirs": p.lut_dirs, "timeline": shown.map(|s| json!({"id": format!("timeline:{}", s.id), "name": s.name, "rate": s.rate, "size": [s.stored().0, s.height], "pixel_aspect": pn_model::pixels::said(s.pixel_aspect()), "seen": [s.width, s.height], "start_timecode": s.rate.timecode(s.rate.to_frame(s.start_tc), s.drop_frame), "drop_frame": s.drop_frame, "sample_rate": s.sample_rate, "notes": s.notes}))}).into())
+    Ok(json!({"name": p.name, "rate": p.default_rate, "size": [p.default_pixels.map_or(p.default_w, |x| x.columns), p.default_h], "sample_rate": p.default_sample_rate, "scaling": schemas::FIT.get(p.default_scaling as usize).unwrap_or(&"fit"), "decode": super::cache::decode_now(app), "pixel_aspect": p.default_pixels.map_or("1:1".into(), |x| x.name()), "notes": p.notes, "monitoring": {"loudness_lufs": lufs, "true_peak": peak}, "lut_dirs": p.lut_dirs, "timeline": shown.map(|s| json!({"id": format!("timeline:{}", s.id), "name": s.name, "rate": s.rate, "size": [s.stored().0, s.height], "pixel_aspect": pn_model::pixels::said(s.pixel_aspect()), "seen": [s.width, s.height], "start_timecode": s.rate.timecode(s.rate.to_frame(s.start_tc), s.drop_frame), "drop_frame": s.drop_frame, "sample_rate": s.sample_rate, "notes": s.notes}))}).into())
 }
 /// Width of a pixel over its height: "4:3", 1.333, "pal_wide".
 pub(super) fn pixel_aspect(v: &Value) -> Result<(u32, u32)> {

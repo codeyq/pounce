@@ -3,7 +3,9 @@ use crate::dsp::math::fader;
 use crate::dsp::{Block, Q, resample};
 use crate::engine::{Ctx, Stream};
 use crate::fx::FxChain;
+use crate::fx::samples::Repairs;
 use crate::plan::{Run, RunSource, TimeMap};
+use crate::recorded;
 use crate::source::{ChannelMap, Window};
 use crate::stretch::Stretcher;
 use crate::strip::pan_gains;
@@ -63,15 +65,19 @@ impl RevChunk {
 pub(crate) struct Reader {
     feed: Feed,
     backwards: bool,
+    /// Samples of it that were made anew.
+    repairs: Option<Box<Repairs>>,
     /// Media that cannot be heard, for what is not played but measured or written.
     why: Option<String>,
+    /// The timeline inside, the project that says what its recordings are, and the timeline as it is heard (`recorded`).
+    inside: Option<(Arc<pn_model::Sequence>, Arc<pn_model::Project>, Arc<pn_model::Sequence>)>,
 }
 /// What keeps the sound of media from being opened, in words.
-fn unavailable(m: &pn_model::MediaItem, stream: u32) -> String {
+pub(crate) fn unavailable(m: &pn_model::MediaItem, stream: u32) -> String {
     if m.offline || m.path.is_empty() {
         return "it is offline; relink it".into();
     }
-    if m.info.audio.get(stream as usize).is_none() && (m.info.has_audio() || m.info.has_video()) {
+    if stream != pn_model::ALL_STREAMS && m.info.audio.get(stream as usize).is_none() && (m.info.has_audio() || m.info.has_video()) {
         return format!("it has no sound stream {}", stream + 1);
     }
     pn_media::reach(std::path::Path::new(&m.path)).err().map_or_else(|| "its sound cannot be opened".into(), |e| e.text)
@@ -79,13 +85,13 @@ fn unavailable(m: &pn_model::MediaItem, stream: u32) -> String {
 impl Reader {
     fn new(run: &Run, ctx: &Ctx) -> Reader {
         let backwards = run.id.map.backwards();
-        let mut r = Reader { feed: Feed::Missing, backwards, why: None };
+        let mut r = Reader { feed: Feed::Missing, backwards, repairs: Repairs::of(&run.afx, &run.id), why: None, inside: None };
         r.connect(run, ctx);
         r
     }
     fn connect(&mut self, run: &Run, ctx: &Ctx) {
         self.feed = match &run.id.source {
-            RunSource::Media { media, stream } => match ctx.assets.get(media, *stream, ctx.rate) {
+            RunSource::Media { media, stream } => match recorded::asset(ctx.assets, media, *stream, ctx.rate) {
                 Some(a) => {
                     let nch = (a.channels() as usize).max(1);
                     let layout = media.info.audio.get(*stream as usize).map_or("", |s| s.layout.as_str());
@@ -116,12 +122,14 @@ impl Reader {
                     Feed::Missing
                 }
             },
-            RunSource::Nested { seq, angle } => match ctx.project.seq(*seq) {
+            RunSource::Nested { seq, angle, tracks } => match ctx.project.seq(*seq) {
                 Some(s) if ctx.depth < crate::engine::MAX_DEPTH => {
+                    let q = recorded::heard(ctx.project, s, *angle, *tracks, run.id.format, run.id.pair);
                     let mut st = Box::new(Stream::new(ctx.rate, ctx.depth + 1, *angle));
                     st.engine.rest = run.id.rest;
                     st.engine.origin = if let TimeMap::Shift(s) = run.id.map { ctx.origin - s } else { 0 };
-                    st.engine.set_snapshot(ctx.project, s, ctx.edge);
+                    st.engine.set_snapshot(ctx.project, &q, ctx.edge);
+                    self.inside = Some((s.clone(), ctx.project.clone(), q));
                     let rev = self.backwards.then(|| Box::new(RevCache { cur: RevChunk::new(), next: RevChunk::new() }));
                     Feed::Nested { s: st, rev }
                 }
@@ -135,11 +143,15 @@ impl Reader {
     }
     /// Propagates a new project snapshot into nested engines.
     fn update(&mut self, run: &Run, project: &Arc<pn_model::Project>, edge: f64) {
-        let RunSource::Nested { seq, .. } = &run.id.source else { return };
+        let RunSource::Nested { seq, angle, tracks } = &run.id.source else { return };
         match (project.seq(*seq), &mut self.feed) {
             (Some(q), Feed::Nested { s, rev }) => {
-                if !s.engine.same_snapshot(project, q) {
-                    s.engine.set_snapshot(project, q, edge);
+                // (the same timeline with the same recordings is heard as it was)
+                let same = self.inside.as_ref().filter(|x| Arc::ptr_eq(&x.0, q) && x.1.media.same(&project.media)).map(|x| x.2.clone());
+                let h = same.unwrap_or_else(|| recorded::heard(project, q, *angle, *tracks, run.id.format, run.id.pair));
+                self.inside = Some((q.clone(), project.clone(), h.clone()));
+                if !s.engine.same_snapshot(project, &h) {
+                    s.engine.set_snapshot(project, &h, edge);
                     if let Some(c) = rev {
                         c.cur.base = i64::MIN;
                         c.next.base = i64::MIN;
@@ -200,6 +212,9 @@ impl Reader {
                 for (k, (l, r)) in l.chunks_mut(CHUNK).zip(r.chunks_mut(CHUNK)).enumerate() {
                     let s = &mut scratch[..l.len() * *nch];
                     a.read(real + (k * CHUNK) as i64, s);
+                    if let Some(x) = &self.repairs {
+                        x.frames(real + (k * CHUNK) as i64, s, *nch, ctx.rate as f64)
+                    }
                     map.apply(s, *nch, l, r);
                 }
             }
@@ -210,9 +225,15 @@ impl Reader {
                     let v = (*amp * (std::f64::consts::TAU * (turns - turns.floor())).sin()) as f32;
                     (*l, *r) = (v, v)
                 }
+                if let Some(x) = &self.repairs {
+                    x.sides(real, l, r, ctx.rate as f64)
+                }
             }
             Feed::Nested { s, rev: None } => {
                 s.render(real, l, r, ctx, &mut |_, _, _| {});
+                if let Some(x) = &self.repairs {
+                    x.sides(real, l, r, ctx.rate as f64)
+                }
                 return;
             }
             Feed::Nested { s, rev: Some(c) } => {
@@ -229,6 +250,9 @@ impl Reader {
                     let k = (f - c.cur.base) as usize;
                     l[i] = c.cur.l[k];
                     r[i] = c.cur.r[k];
+                    if let Some(x) = &self.repairs {
+                        x.sides(f, &mut l[i..=i], &mut r[i..=i], ctx.rate as f64)
+                    }
                 }
                 return;
             }

@@ -45,6 +45,8 @@ pub(crate) const REFUSED: &[Line] = &[
     ("fx:{} is off: switch it on first", "This effect is off: switch it on first", "此效果已关闭，请先打开"),
     ("{} of fx:{} is not open: one on a clip is open while the clip plays; stop what plays in another timeline", "{0} is not open yet: the plug-in of a clip is open while the clip plays", "{0} 尚未打开：片段上的插件在片段播放时打开"),
     ("{} does not open its window", "{0} does not open its window", "{0} 没有打开它的窗口"),
+    ("{} of fx:{} is still being opened; ask again when it is", "{0} is still being opened: open its window when it is", "{0} 仍在打开，请稍后再打开它的窗口"),
+    ("{} of fx:{} could not be opened; op=look says more", "{0} could not be opened", "无法打开 {0}"),
     ("{} has no window of its own; its parameters are set with param_set target=fx:{}", "{0} has no window of its own", "{0} 没有自己的窗口"),
     ("the two clips do not touch", "The two clips do not touch", "两个片段不相接"),
     ("name the clip on at least one side of the edit", "There is no clip at this edit", "此剪辑点没有片段"),
@@ -297,6 +299,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("there is nothing to split at {}: no clip lies there{}", "There is no clip here", "这里没有片段"),
     ("preserve_pitch is of sound, and no sound goes along with clip:{}; nothing was done", "No sound goes along with this clip", "没有与此片段一同变速的声音"),
     ("freeze takes one clip, and {} of these {} show a picture at {}", "One clip is frozen at a time", "一次只能冻结一个片段"),
+    ("{}: the axes of {} have one list of keyframes; {}", "The axes have one list of keyframes: Separate axes gives each its own", "各轴共用一组关键帧：用“分离各轴”让每个轴各有一组"),
     ("{} of {} cannot have keys{}", "This value cannot have keyframes", "此数值不能加关键帧"),
     ("{} of {} has no keys, so there is none to set at a time{}", "This value has no keyframes", "此数值没有关键帧"),
     ("at {} is outside of {} ({} to {}): {}", "The playhead is outside of {1}", "播放头在 {1} 之外"),
@@ -369,6 +372,7 @@ pub(crate) mod tests {
         ("tools/objects", include_str!("../../commands/src/tools/objects.rs")),
         ("tools/pickers", include_str!("../../commands/src/tools/pickers.rs")),
         ("tools/compare", include_str!("../../commands/src/tools/compare.rs")),
+        ("tools/chart", include_str!("../../commands/src/tools/chart.rs")),
         ("tools/texts", include_str!("../../commands/src/tools/texts.rs")),
         ("tools/places", include_str!("../../commands/src/tools/places.rs")),
         ("tools/index", include_str!("../../commands/src/tools/index.rs")),
@@ -394,6 +398,7 @@ pub(crate) mod tests {
     const MORE: &[&str] = &["tools/color", "tools/media", "tools/mixer", "tools/automate", "tools/render", "tools/audio", "tools/luts"];
     /// Arguments that are missing or no arguments: the interface sends none of these, only a call written by hand does. (beginning, end)
     const CALLS: &[(&str, &str)] = &[
+        ("nodes: X is not a node id", ""),
         ("X is not the timeline of this call", ""), ("values: a stack of", ""), ("bad ", ""), ("unknown ", ""), ("give ", ""), ("edits need", ""), ("edits[", ""), ("items need", ""), ("items[", ""), ("is needed", ""), ("none of these is a compound", ""), ("no other clip shows what these", ""), ("points need", ""), ("segments need", ""), ("needs ", ""),
         ("", " is required"), ("", " is required: \"media:7\" or {}"), ("", "must be true/false"), ("timeline is required for", ""), ("source.X is ", ""), ("track: what is placed", ""), ("offsets: one for each", ""), ("several media are called", ""),
         ("points: interp must", ""), ("null takes every key", ""), ("X: keys have times of their own", ""), ("X: expected up to", ""), ("index is required", ""), ("X: a relative value", ""),
@@ -405,12 +410,15 @@ pub(crate) mod tests {
         ("'X': use node:", ""), ("X: a key has 't'", ""), ("no X:X", ""), ("this version does not know nodes", ""), ("fx is required", ""), ("'X' is not an edit; use", ""),
         ("'X' is not a media item; values", ""), ("media:X is not in this project", ""), ("X timelines are named", ""), ("no timeline named", ""), ("there is no preset", ""),
         ("there is a transition preset named", ""), ("there are several subtitle tracks", ""), ("track X holds no subtitles", ""), ("no transition like that", ""), ("X is a preset of a", ""),
+        ("arrange is ", ""), ("guides cannot be read", ""), ("X is for mode=close_up", ""), ("clip and at (or range) both", ""), ("clip says where it goes", ""), ("'X' is a caption: nothing is placed", ""), ("angle is for mode", ""), ("mode is content", ""), ("mode is required: content", ""), ("target is required: a clip (clip:12) or a sel", ""), ("shapes is required: ", ""),
         ("'X' is not a transition of", ""), ("a copy at the same time would put its linked", ""),
     ];
     /// The same for the sources of grades, media, renders and sound.
     const CALLS_MORE: &[(&str, &str)] = &[
+        ("params: 'X' is not a control", ""), ("name is empty", ""), ("strokes: ", ""), ("monitor_lut", ""), ("method=palette", ""), ("version is of science", ""), ("version: 2.0", ""), ("science must be", ""), ("aces_output: ", ""), ("X: true or false", ""),
+        ("patches are those of", ""), ("patches[", ""), ("chart: ", ""), ("chart=custom", ""), ("white: d65", ""), ("display: ", ""), ("quad: ", ""),
         ("no built-in LUT", ""), ("drt must be", ""), ("X: expected", ""), ("no timeline:X", ""), ("targets is", ""), ("windows is empty", ""), ("nodes is empty", ""), ("positions", ""), ("params is empty", ""),
-        ("node X: of which clip?", ""), ("from must be", ""), ("lut is required", ""), ("no media", ""), ("def is required", ""), ("file is a path", ""), ("match is a", ""), ("no corrector", ""), ("windows: not", ""),
+        ("custom must be an object", ""), ("paths are imported now", ""), ("X is for watch", ""), ("stop is for watch", ""), ("X is not watched: media_import", ""), ("paths is required: files", ""), ("'X' is a X, not X", ""), ("there is no field 'X' of one's own; there are", ""), ("node X: of which clip?", ""), ("from must be", ""), ("lut is required", ""), ("no media", ""), ("def is required", ""), ("file is a path", ""), ("match is a", ""), ("no corrector", ""), ("windows: not", ""),
         ("after must be", ""), ("before must be", ""), ("before puts", ""), ("X; nothing was done", ""), ("of takes effects", ""), ("label_color:", ""), ("codec=X is an animation", ""), ("node must be", ""), ("no clip", ""), ("no such media", ""), ("no window:", ""), ("X must be", ""), ("no X", ""), ("enabled: expected", ""), ("label: expected", ""), ("lut: expected", ""), ("'ids' is", ""), ("'ids': X", ""),
         ("'X': X: names nothing", ""), ("fields: no", ""), ("range must be", ""), ("X is a list of channels", ""), ("a bin of a camera", ""), ("keywords must be", ""), ("exposure in stops", ""), ("meta must be", ""), ("no bin X", ""),
         ("sources is required", ""), ("source is required", ""), ("'to' is required", ""), ("which bus?", ""), ("automation is one of", ""), ("format is one of", ""), ("1 to 200000 points", ""), ("targets is required", ""), ("points is required", ""),
@@ -418,7 +426,16 @@ pub(crate) mod tests {
     ];
     /// What is made of media, and what the calls of all tools share.
     const MADE: &[(&str, &str)] = &[
+        ("edit/cleanup", include_str!("../../model/src/edit/cleanup.rs")),
+        ("edit/compare", include_str!("../../model/src/edit/compare.rs")),
+        ("model/roles", include_str!("../../model/src/roles.rs")),
+        ("model/drawn", include_str!("../../model/src/drawn.rs")),
+        ("tools/by_code", include_str!("../../commands/src/tools/by_code.rs")),
+        ("tools/closeup", include_str!("../../commands/src/tools/closeup.rs")),
+        ("tools/story/qc_pace", include_str!("../../commands/src/tools/story/qc_pace.rs")),
         ("edit/comp", include_str!("../../model/src/edit/comp.rs")),
+        ("tools/ingest", include_str!("../../commands/src/tools/ingest.rs")),
+        ("ingest_presets", include_str!("../../engine/src/ingest_presets.rs")),
         ("tools/sheet", include_str!("../../commands/src/tools/sheet.rs")),
         ("tools/frame_own", include_str!("../../commands/src/tools/frame_own.rs")),
         ("tools/view", include_str!("../../commands/src/tools/view.rs")),
@@ -441,6 +458,15 @@ pub(crate) mod tests {
         ("edit/set_source", include_str!("../../model/src/edit/set_source.rs")),
         ("edit/shared", include_str!("../../model/src/edit/shared.rs")),
         ("edit/sound", include_str!("../../model/src/edit/sound.rs")),
+        ("edit/shared_nodes", include_str!("../../model/src/edit/shared_nodes.rs")),
+        ("recorded", include_str!("../../model/src/recorded.rs")),
+        ("tools/sizing", include_str!("../../commands/src/tools/sizing.rs")),
+        ("tools/warp", include_str!("../../commands/src/tools/warp.rs")),
+        ("tools/shape_keys", include_str!("../../commands/src/tools/shape_keys.rs")),
+        ("mattes", include_str!("../../model/src/mattes.rs")),
+        ("tools/shared_nodes", include_str!("../../commands/src/tools/shared_nodes.rs")),
+        ("tools/node_presets", include_str!("../../commands/src/tools/node_presets.rs")),
+        ("tools/auto_key", include_str!("../../commands/src/tools/auto_key.rs")),
         ("edit/swap", include_str!("../../model/src/edit/swap.rs")),
         ("edit/takes", include_str!("../../model/src/edit/takes.rs")),
         ("edit/whole", include_str!("../../model/src/edit/whole.rs")),
@@ -451,8 +477,11 @@ pub(crate) mod tests {
         ("reasons", include_str!("../../commands/src/reasons.rs")),
         ("peaks", include_str!("../../commands/src/peaks.rs")),
         ("tools/comp", include_str!("../../commands/src/tools/comp.rs")),
+        ("tools/comp_more", include_str!("../../commands/src/tools/comp_more.rs")),
+        ("tools/key_tables", include_str!("../../commands/src/tools/key_tables.rs")),
         ("tools/comp_own", include_str!("../../commands/src/tools/comp_own.rs")),
         ("tools/graphics", include_str!("../../commands/src/tools/graphics.rs")),
+        ("tools/title_templates", include_str!("../../commands/src/tools/title_templates.rs")),
         ("tools/subtitles", include_str!("../../commands/src/tools/subtitles.rs")),
         ("tools/templates", include_str!("../../commands/src/tools/templates.rs")),
         ("tools/library", include_str!("../../commands/src/tools/library.rs")),
@@ -487,6 +516,15 @@ pub(crate) mod tests {
         ("tools/pictures", include_str!("../../commands/src/tools/pictures.rs")),
         ("tools/subtitles/edit", include_str!("../../commands/src/tools/subtitles/edit.rs")),
         ("tools/subtitles/make", include_str!("../../commands/src/tools/subtitles/make.rs")),
+        ("tools/subtitles/convert", include_str!("../../commands/src/tools/subtitles/convert.rs")),
+        ("edit/layers", include_str!("../../model/src/edit/layers.rs")),
+        ("edit/warp", include_str!("../../model/src/edit/warp.rs")),
+        ("tools/samples", include_str!("../../commands/src/tools/samples.rs")),
+        ("tools/matching", include_str!("../../commands/src/tools/matching.rs")),
+        ("tools/room", include_str!("../../commands/src/tools/room.rs")),
+        ("tools/folders", include_str!("../../commands/src/tools/folders.rs")),
+        ("tools/warp_marks", include_str!("../../commands/src/tools/warp_marks.rs")),
+        ("tools/checkerboard", include_str!("../../commands/src/tools/checkerboard.rs")),
         ("tools/story/apply", include_str!("../../commands/src/tools/story/apply.rs")),
         ("tools/story/assemble", include_str!("../../commands/src/tools/story/assemble.rs")),
         ("tools/story/bins", include_str!("../../commands/src/tools/story/bins.rs")),
@@ -545,13 +583,23 @@ pub(crate) mod tests {
         ("no track X; tracks", ""), ("'X' is no label colour", ""), ("handles: ", ""), ("runs[X]", ""), ("say where with", ""), ("clips: which titles", ""),
         ("values: ", ""), ("lines: at least", ""), ("width: a share", ""), ("chars: [from", ""), ("size: 'X' is not", ""), ("runs: a list", ""),
         ("with: the text", ""), ("cannot read X as media", ""), ("position: one of", ""), ("path is the file of one preset", ""), ("'ids' is required", ""), ("'to' is required", ""), ("X: cannot use X", ""),
+        ("kind is text, number", ""), ("match: rows are found", ""), ("'timeline:X' is no address", ""), ("from is required: another", ""),
         ("remove_attributes needs", ""), ("'X' is no attribute", ""), ("'X' stands in add", ""),
     ];
     /// The same for what is made of media. (What is said to who reads a state, a plan, a recipe or an address is said to a program only.)
     const CALLS_MADE: &[(&str, &str)] = &[
+        ("tracks is required (", ""), ("passes is of a loop", ""), ("size is a power of two", ""), ("within is from", ""), ("edge is head", ""), ("samples: 1 to", ""),
+        ("to is not needed: the samples", ""), ("channels is both", ""), ("to is required, or samples", ""), ("kinds is empty", ""), ("kinds: 'X' is none", ""), ("amounts: ", ""), ("too short", ""), ("ref is a clip of sound", ""), ("X: [left, right]", ""),
+        ("signal is ", ""), ("name: 1 to 60", ""), ("to is both, left", ""), ("channels: two different", ""), ("folder:X X", ""), ("a warp marker holds what", ""), ("X is required: a time of the timeline inside", ""), ("layer is required (", ""),
+        ("close_up takes the shot", ""), ("synced_angle takes a", ""), ("no media:X", ""), ("source is required: ", ""), ("out must be after in", ""), ("scale is X: how much", ""), ("point is two parts", ""), ("nothing to place", ""),
+        ("sizing has X, X (of a timeline)", ""), ("X is given twice", ""), ("target is required: X", ""), ("target is required: a clip (place edit or input)", ""),
+        ("range: 0.02 to 2", ""), ("points[X]: X", ""), ("xy: [x, y] of the frame", ""), ("plane: hue_sat", ""), ("mode: replace or add", ""), ("param is required: without it only", ""), ("param is required (without it", ""),
+        ("points: the stroke", ""), ("radius: 0.0005 to 1", ""), ("center: where the middle", ""), ("factor: 0.05 to 20", ""), ("angle: degrees, -3600", ""),
+        ("rules[X]", ""), ("X.transform does not", ""), ("X is an object, ", ""), ("also is a list", ""), ("proxy does not", ""), ("a preset of an ingest has no", ""),
         ("values.", ""), ("kind: one of", ""),
         ("a rating is -1", ""), ("a transition into clip:X", ""), ("no bundle 'X'", ""), ("no report 'X'", ""), ("X works outside of", ""), ("X cannot run inside", ""), ("X. expect_rev", ""), ("X (besides", ""), ("timeline must be an id", ""), ("draft lost", ""), ("a draft is already", ""), ("no gesture is open", ""), ("fields=peaks", ""), ("ids is required", ""), ("X: one number is not", ""), ("X: no component", ""), ("an empty name names", ""), ("X: 'X'", ""), ("start_timecode: ", ""), ("X is required: 0 to", ""),
         ("count or every", ""), ("every: a time", ""), ("contact_sheet shows", ""), ("X times for X media", ""), ("clips are for with", ""), ("ids are for with", ""), ("reference is for", ""), ("clips are shown at their middle", ""), ("at is one time", ""), ("ids is an empty list", ""), ("offset X", ""), ("before and after stand", ""), ("frame_sheet ", ""), ("frame_save takes", ""), ("node is the address", ""), ("with is versions", ""), ("ids: X is no still", ""), ("crop is ", ""), ("crop X is outside", ""), ("space: ", ""), ("width must be", ""), ("overlays: ", ""), ("crop, space, node", ""), ("frame: X", ""), ("reference: 'X'", ""), ("no track", ""), ("key is the address", ""), ("it is no JSON", ""), ("it ends inside", ""), ("it has X twice", ""), ("its X is no object", ""), ("it names its servers", ""), ("it has texts of several", ""), ("it is no plain JSON", ""), ("no way ", ""), ("filter: 'X'", ""), ("'X' is no colour of a label", ""), ("no right 'X'", ""), ("X is not thereX", ""), ("X; nothing was done", ""), 
+        ("'number' is required", ""), ("at_xy is", ""), ("place: a place in the list", ""), ("lines is required", ""), ("lines: every line", ""), ("note is required", ""), ("on: true or false", ""), ("range: [from", ""), ("rect is [x", ""), ("give at_xy", ""), ("edits need", ""), ("op=reverse needs", ""), ("op=sheet needs", ""), ("param is required", ""),
         ("a point has p", ""), ("feather is", ""), ("port: ", ""), ("pos is", ""), ("bin: there is", ""), ("a composition has no property", ""),
         ("a node has no property", ""), ("shape must be", ""), ("points are numbers", ""), ("media must be an id", ""), ("'positions' is required", ""),
         ("a position is", ""), ("'points' is required", ""), ("points are [x", ""), ("an id like", ""), ("name: a text", ""), ("light must be", ""),
@@ -654,7 +702,7 @@ pub(crate) mod tests {
     #[test]
     fn no_words_are_hidden() {
         let mut bad = vec![];
-        for (p, en, zh) in [crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED].concat() {
+        for (p, en, zh) in [crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED].concat() {
             let n = p.matches("{}").count();
             let words: Vec<String> = (0..n).map(|i| format!("Q{i}")).collect();
             let s = p.split("{}").enumerate().map(|(i, b)| if i < n { format!("{b}Q{i}") } else { b.to_string() }).collect::<String>();

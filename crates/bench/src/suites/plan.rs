@@ -135,7 +135,7 @@ fn grades(s: &mut Suite) {
         let mut p = Project::default();
         let g = scene::grade(&mut p, 10, Nodes::Rich, "");
         let x = compile(&g, Time::ZERO, space("davinci-intermediate"), 16.0 / 9.0, LutStore::global());
-        c.cpu(|| pn_render::grade::jit_source(&x.ops));
+        c.cpu(|| x.jit_source());
         Ok(())
     });
     s.add(Weight::Cpu, "grade.lut_lookup", "LUT texture by id, cached (per node and frame)", |c| {
@@ -171,7 +171,7 @@ fn shaders(s: &mut Suite) {
             let mut p = Project::default();
             let g = scene::grade(&mut p, n, Nodes::Rich, "");
             let x = compile(&g, Time::ZERO, space("davinci-intermediate"), 16.0 / 9.0, LutStore::global());
-            let jit = pn_render::grade::jit_source(&x.ops);
+            let jit = x.jit_source();
             c.events("", c.scaled(6), |_| gpu().compile("bench", &format!("// {}\n{}", unique(), source(&jit))).map(|_| ()))
         });
     }

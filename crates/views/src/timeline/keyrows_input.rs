@@ -434,6 +434,10 @@ impl Timeline {
             let r = rect(head.x, y - 5.0, part.r() - head.x, 5.0);
             let o = ui.interact(r, id, Sense::DRAG).cursor(ui, Cursor::ResizeV);
             ui.node(id, format!("keyrows.split.{}", l.label()), r, Role::Splitter, tr("keyrows.height").text, |n| n.min_hit = 5.0);
+            let pulled = ui.edge(id, r);
+            if pulled != 0.0 {
+                keys.set_height(ui, l.id, keys.row_height(l.id) + (pulled * 0.2).round().abs().max(1.0) * pulled.signum());
+            }
             if o.dragging && o.delta.y != 0.0 {
                 let n = keys.rows(l.id).map_or(1, |r| r.rows.iter().filter(|x| matches!(x.2, Row::Param { .. }) && x.1 > 0.0).count()).max(1) as f32;
                 let t: &mut f32 = ui.state::<f32>(id);

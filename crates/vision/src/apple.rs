@@ -237,6 +237,27 @@ pub fn people(p: &Picture, upper_body: bool) -> Result<Vec<(Box2, f32)>> {
     })
 }
 
+/// Flat things with four corners (a sheet, a picture frame, a screen), from any side: corners in reading order, and how sure it is.
+pub fn rectangles(p: &Picture, smallest: f32) -> Result<Vec<([[f32; 2]; 4], f32)>> {
+    autorelease(|| {
+        let r = fresh(VNDetectRectanglesRequest::alloc(), VNDetectRectanglesRequest::init);
+        // SAFETY: plain property writes before the request is performed, in the documented ranges.
+        unsafe {
+            r.setMinimumAspectRatio(0.2);
+            r.setMaximumAspectRatio(1.0);
+            r.setQuadratureTolerance(40.0);
+            r.setMinimumSize(smallest.clamp(0.01, 1.0));
+            r.setMinimumConfidence(0.2);
+            r.setMaximumObservations(0);
+        }
+        perform("rectangle detection", &p.buffer()?, &r)?;
+        // SAFETY: results of a performed request; plain property reads of immutable observations.
+        Ok(unsafe { r.results() }
+            .map(|v| v.iter().map(|o| unsafe { ([o.topLeft(), o.topRight(), o.bottomRight(), o.bottomLeft()].map(point), o.confidence()) }).collect())
+            .unwrap_or_default())
+    })
+}
+
 // ------------------------------------------------------------------ masks
 /// All people in a picture as one soft mask. The request is stateful: feeding consecutive frames to the same segmenter steadies the mask.
 pub struct PersonSegmenter {
@@ -350,6 +371,15 @@ pub fn labels(p: &Picture, min: f32) -> Result<Vec<(String, f32)>> {
             .unwrap_or_default();
         v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         Ok(v)
+    })
+}
+/// Every word that `labels` can say.
+pub fn known_labels() -> Result<Vec<String>> {
+    autorelease(|| {
+        let r = fresh(VNClassifyImageRequest::alloc(), VNClassifyImageRequest::init);
+        // SAFETY: a plain query of a request that was made here.
+        let v = unsafe { r.supportedIdentifiersAndReturnError() }.map_err(|e| anyhow!("the words of the classifier: {}", e.localizedDescription()))?;
+        Ok(v.iter().map(|s| s.to_string()).collect())
     })
 }
 /// (overall -1..1, true for screenshots, receipts and other utility pictures)

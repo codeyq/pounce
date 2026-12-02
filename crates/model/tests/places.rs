@@ -45,7 +45,7 @@ fn full(root: &str) -> Project {
     let whole = lut_fx(&mut p, "whole.cube");
     p.add_sequence(Sequence { fx: whole, video: vec![Arc::new(tr)], audio: vec![Arc::new(at)], buses: vec![Arc::new(bus)], master_fx, grade: Some(t), ..Default::default() });
     let id = p.new_id();
-    p.stills.push(Still { id, name: "s".into(), album: String::new(), grade: s, image_path: f("still.tif"), source_clip: 0, time: Time::ZERO, frame: (0, 0) });
+    p.stills.push(Still { id, name: "s".into(), album: String::new(), grade: s, image_path: f("still.tif"), source_clip: 0, sizing: ParamSet::default(), time: Time::ZERO, frame: (0, 0) });
     let id = p.new_id();
     let two = GroupVersion { name: "2".into(), pre: Some(b.clone()), post: Some(b.clone()) };
     let fx = lut_fx(&mut p, "groupfx.cube");

@@ -59,7 +59,7 @@ fn speed_one_shows_every_frame_once_in_both_directions() {
 }
 #[test]
 fn ramps_run_backwards_without_repeating_frames() {
-    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Linear };
+    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Linear, ..Default::default() };
     let mut c = Clip { dur: f(200), remap: vec![p(0, 100), p(100, 0), p(200, 100)], ..Default::default() };
     let shown = |c: &Clip| (0..200).map(|k| R24.to_frame(c.source_time(f(k)))).collect::<Vec<_>>();
     let want: Vec<i64> = (0..100).rev().chain(0..100).collect();
@@ -261,7 +261,7 @@ fn speed_ramps() {
     let (v, _) = g.put(0, 100, 200);
     g.put(100, 500, 600);
     let s = g.s;
-    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Linear };
+    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Linear, ..Default::default() };
     assert!(set_remap(&mut g.p, s, v, vec![p(0, 100)], false).is_err());
     assert!(set_remap(&mut g.p, s, v, vec![p(0, 100), p(0, 120)], false).is_err());
     assert!(set_remap(&mut g.p, s, v, vec![p(0, 100), p(50, 5000)], false).unwrap_err().to_string().contains("outside the media"));
@@ -292,7 +292,7 @@ fn a_ramp_with_a_length_of_its_own() {
     let (v, _) = g.put(0, 100, 200);
     g.put(100, 500, 600);
     let s = g.s;
-    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Linear };
+    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Linear, ..Default::default() };
     let pts = || vec![p(0, 100), p(40, 120), p(80, 160)];
     // without a ripple what follows stays, and there has to be room
     set_remap_len(&mut g.p, s, v, pts(), false, Some(f(90))).unwrap();
@@ -316,7 +316,7 @@ fn a_ramp_that_makes_the_clip_longer_ripples() {
         g.put(100, 500, 550);
         let bed = g.put_a(0, 0, 200, "A2");
         let s = g.s;
-        let p = |t, src| RemapPoint { t: r.from_frame(t), src: r.from_frame(src), interp: Interp::Linear };
+        let p = |t, src| RemapPoint { t: r.from_frame(t), src: r.from_frame(src), interp: Interp::Linear, ..Default::default() };
         let (long, short) = (vec![p(0, 200), p(125, 325)], vec![p(0, 200), p(75, 275)]);
         set_remap(&mut g.p, s, v, long, true).unwrap();
         g.is("V1 0-125@200 125-175@500 | A1 0-100@200 125-175@500 | A2 0-200@0");
@@ -343,7 +343,7 @@ fn sound_that_ends_early_is_no_edit_point() {
         g.put_a(12, 700, 715, "A1");
         add_marker(&mut g.p, s, Marker { t: f(5), ..Default::default() }).unwrap();
         add_marker(&mut g.p, s, Marker { t: f(120), ..Default::default() }).unwrap();
-        let pts = vec![RemapPoint { t: f(0), src: f(200), interp: Interp::Linear }, RemapPoint { t: f(to), src: f(200 + to), interp: Interp::Linear }];
+        let pts = vec![RemapPoint { t: f(0), src: f(200), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(to), src: f(200 + to), interp: Interp::Linear, ..Default::default() }];
         set_remap(&mut g.p, s, v, pts, true).unwrap();
         g.is(want);
         let marks: Vec<i64> = g.seq().markers.iter().map(|m| R24.to_frame(m.t)).collect();
@@ -366,7 +366,7 @@ fn a_ramp_respects_split_edits() {
             for (clip, head) in [first, second] {
                 trim(&mut g.p, s, clip, head, f(by), false, false).unwrap();
             }
-            let pts = vec![RemapPoint { t: f(0), src: f(200), interp: Interp::Linear }, RemapPoint { t: f(to), src: f(200 + to), interp: Interp::Linear }];
+            let pts = vec![RemapPoint { t: f(0), src: f(200), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(to), src: f(200 + to), interp: Interp::Linear, ..Default::default() }];
             set_remap(&mut g.p, s, v, pts, true).unwrap();
             g.is(want);
             assert_eq!(g.c(w).link, g.c(b).link);
@@ -379,7 +379,7 @@ fn trimming_a_ramp_keeps_content() {
     let mut g = Rig::new(R24);
     let (v, _) = g.put(100, 100, 200);
     let s = g.s;
-    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Bezier };
+    let p = |t, s| RemapPoint { t: f(t), src: f(s), interp: Interp::Bezier, ..Default::default() };
     set_remap(&mut g.p, s, v, vec![p(0, 100), p(50, 130), p(100, 400)], false).unwrap();
     let at = |g: &Rig, n: i64| g.c(v).source_time(f(n));
     let before: Vec<Time> = (120..180).map(|n| at(&g, n)).collect();

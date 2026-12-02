@@ -106,6 +106,8 @@ pub struct CameraTracker {
     path: CameraPath,
     records: Vec<Option<Record>>,
     last: Arc<Pyramid>,
+    /// The last picture that has its place in the path.
+    known: Arc<Pyramid>,
     probe: Option<Probe>,
     w: f64,
     h: f64,
@@ -173,7 +175,7 @@ impl CameraTracker {
         let path = CameraPath { first: first_frame, aspect: w / h, model: o.model, readout: 0.0, motion: vec![STILL] };
         let reg = start(&first, &o);
         let probe = o.depth.then(|| Probe::new(&first, 0));
-        CameraTracker { o, reg, pending: vec![], path, records: vec![None], last: first, probe, w, h }
+        CameraTracker { o, reg, pending: vec![], path, records: vec![None], known: first.clone(), last: first, probe, w, h }
     }
     /// The first picture belongs to the frame `n` frames later: those before have none.
     fn begin_late(&mut self, n: usize) {
@@ -215,6 +217,7 @@ impl CameraTracker {
         let s = self.reg.as_mut().map(|r| r.step(cur.clone()));
         match s {
             Some(s) if s.status != Status::Lost && s.confidence > 0.12 => {
+                self.known = cur.clone();
                 let m = self.centered(&s.motion);
                 let sigma = (s.sigma / self.h) as f32;
                 // the gap is crossed by the motion between its ends, spread evenly
@@ -266,7 +269,9 @@ impl CameraTracker {
         // one blank picture after the other (black, fog, a covered lens) is not a cut after the other
         let blank = self.reg.is_none();
         self.reg = start(&first, &self.o);
-        let cut = !(blank && self.reg.is_none());
+        // (nor is a picture in which nothing can be held on to but its noise, and that looks as the one before it did)
+        let cut = !(blank && self.reg.is_none()) && !alike(&self.known, &first);
+        self.known = first;
         self.path.motion.push(Motion { cut, confidence: 0.0, ..STILL });
         self.records.push(None);
         for f in it {
@@ -480,6 +485,20 @@ impl Around {
         [v[0] * x[1], v[1] * x[1]]
     }
 }
+/// Two pictures are the same from afar, where grain is none: brightness by parts of a sixteenth of the working size.
+fn alike(a: &Pyramid, b: &Pyramid) -> bool {
+    let l = 4.min(a.levels.len() - 1).min(b.levels.len() - 1);
+    let (a, b) = (&a.levels[l], &b.levels[l]);
+    if (a.w, a.h) != (b.w, b.h) || a.w * a.h == 0 {
+        return false;
+    }
+    let (mut sum, mut most) = (0.0f32, 0.0f32);
+    for (x, y) in a.px.iter().zip(&b.px) {
+        let d = x.abs_diff(*y) as f32 / 65535.0;
+        (sum, most) = (sum + d, most.max(d));
+    }
+    sum / (a.w * a.h) as f32 <= 0.01 && most <= 0.04
+}
 const STILL: Motion = Motion { m: Mat3::ID, confidence: 1.0, cut: false, sigma: 0.0, depth: None };
 fn start(first: &Arc<Pyramid>, o: &CameraOptions) -> Option<Registrar> {
     Registrar::roaming(
@@ -668,6 +687,58 @@ mod tests {
         let mut t = CameraTracker::new(0, grey.clone(), o);
         (1..20).for_each(|_| t.step(grey.clone()));
         assert_eq!(t.finish().shots(), vec![(0, 20)]);
+    }
+    /// Flat pictures with grain: there is nothing to hold on to, and nothing that changes. Where they change it is a cut, and textured ones behind it are another shot.
+    #[test]
+    fn flat_pictures_with_grain_are_one_shot() {
+        let tex = Texture::with(39, 0.4);
+        let s = Scene::new(480, 270, vec![Layer::new(&tex, |t| about([240.0, 135.0], 1.0, 0.0, [0.5 * t, 0.0]))]);
+        let o = CameraOptions { size: 480, ..Default::default() };
+        let grain = |x: usize, y: usize, i: usize, how: f32| {
+            let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ (i as u32).wrapping_mul(0xC2B2_AE3D);
+            h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+            (((h ^ (h >> 13)) & 0xffff) as f32 / 32767.5 - 1.0) * how
+        };
+        let flat = |i: usize, v: f32, how: f32| {
+            Arc::new(Pyramid::build(
+                Gray::from_fn(480, 270, |x, y| v as f64 + 0.1 * y / 270.0 + grain(x as usize, y as usize, i, how) as f64),
+                5,
+            ))
+        };
+        for how in [0.004f32, 0.015, 0.04, 0.1] {
+            let mut t = CameraTracker::new(0, flat(0, 0.3, how), o);
+            (1..60).for_each(|i| t.step(flat(i, 0.3, how)));
+            assert_eq!(t.finish().shots(), vec![(0, 60)], "grain of {how}");
+            let mut t = CameraTracker::new(0, flat(0, 0.3, how), o);
+            (1..60).for_each(|i| {
+                t.step(if i < 20 {
+                    flat(i, 0.3, how)
+                } else if i < 40 {
+                    flat(i, 0.55, how)
+                } else {
+                    pyr(&s, i as f64)
+                })
+            });
+            // (where nothing at all can be held on to, pictures without anything are one shot, whatever they are)
+            let want = if how < 0.01 { vec![(0, 40), (40, 60)] } else { vec![(0, 20), (20, 40), (40, 60)] };
+            assert_eq!(t.finish().shots(), want, "grain of {how}, and what it changes to");
+            // (what is another picture in a small part of it is another picture)
+            if how == 0.04 {
+                let lit = |i: usize| {
+                    Arc::new(Pyramid::build(
+                        Gray::from_fn(480, 270, |x, y| {
+                            0.3 + 0.1 * y / 270.0
+                                + grain(x as usize, y as usize, i, how) as f64
+                                + if (200.0..260.0).contains(&x) && (100.0..160.0).contains(&y) { 0.2 } else { 0.0 }
+                        }),
+                        5,
+                    ))
+                };
+                let mut t = CameraTracker::new(0, flat(0, 0.3, how), o);
+                (1..40).for_each(|i| t.step(if i < 20 { flat(i, 0.3, how) } else { lit(i) }));
+                assert_eq!(t.finish().shots(), vec![(0, 20), (20, 40)]);
+            }
+        }
     }
     #[test]
     fn readout_time_is_measured_and_taken_out() {

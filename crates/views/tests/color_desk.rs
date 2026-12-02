@@ -422,6 +422,247 @@ fn windows_are_added_changed_and_removed() {
     r.run("key backspace");
     assert_eq!(r.node(0).windows.len(), 2);
 }
+/// The five places of sizing on the desk: what is typed is in the object and in the picture, a preset is looked at before it is chosen, what is there goes back.
+#[test]
+fn sizing_has_five_places() {
+    let mut r = Rig::new();
+    let q = r.p().active_sequence;
+    let size = r.p().active().unwrap().width as f32;
+    // (a solid picture: what is moved aside leaves black)
+    let plain = r.pixel();
+    r.run("click secondary/tabs/sizing");
+    let choose = |r: &mut Rig, place: &str| r.run(&format!("click secondary/sizing/place/{place}"));
+    let out = |r: &Rig, id: &str| r.p().seq(q).unwrap().sizing.value(schemas::output_sizing(), id, Time::ZERO);
+    for (place, path) in [("input", "input_position"), ("edit", "position"), ("node", "position"), ("output", "position")] {
+        choose(&mut r, place);
+        let n0 = r.sh.s.app.engine.doc.position().0;
+        r.typed(&format!("secondary/sizing/sizing/{path}/X"), size);
+        assert_eq!(r.sh.s.app.engine.doc.position().0, n0 + 1, "{place}: one step");
+        let c = r.clip(0);
+        let v = match place {
+            "node" => r.val(0, "position"),
+            "output" => out(&r, "position"),
+            _ => c.video.value(schemas::clip_video(), path, Time::ZERO),
+        };
+        near(v[0], size, 1.0, place);
+        assert!(r.pixel()[0] < 0.01 && plain[0] > 0.2, "{place}: nothing is left in the frame: {:?}", r.pixel());
+        r.run("click secondary/sizing/sizing.reset");
+        near(r.pixel()[0], plain[0], 1e-3, "what went back is as it was");
+        r.run("key cmd+z\nkey cmd+z");
+        assert_eq!(r.sh.s.app.engine.doc.position().0, n0, "{place}");
+        near(r.pixel()[0], plain[0], 1e-3, place);
+    }
+    // blanking is of the output, by its presets; a preset is seen while it is lit and changes nothing (G-81)
+    choose(&mut r, "output");
+    r.run("click secondary/sizing/sizing_preset\nkey down\nwait 0.3");
+    assert!(r.sh.s.preview.is_some(), "{}", r.h.dump());
+    assert_eq!(out(&r, "blanking"), [0.0; 4]);
+    r.run("key escape");
+    r.step(4);
+    assert!(r.sh.s.preview.is_none());
+    r.run("click secondary/sizing/sizing_preset\nkey down\nkey enter");
+    let b = out(&r, "blanking");
+    let height = r.p().active().unwrap().height as f32;
+    assert!((size / (height - b[2] - b[3]) / 2.39 - 1.0).abs() < 2e-3, "{b:?}");
+    // a place without blanking has no presets of it
+    choose(&mut r, "node");
+    let shown = pn_commands::tools::sizing::presets().into_iter().filter(|p| p.fits("node")).count();
+    assert!(shown >= 4 && shown < pn_commands::tools::sizing::presets().len());
+    // what is there is kept under a name, and is in the list of every place
+    r.typed("secondary/sizing/sizing/rotation/value", 30.0);
+    r.run("click secondary/sizing/sizing.keep");
+    let own: Vec<String> = pn_commands::tools::sizing::presets().into_iter().filter(|p| p.delivered.is_none()).map(|p| p.name).collect();
+    assert_eq!(own.len(), 1, "{own:?}");
+    // a reference: a still that is compared with
+    choose(&mut r, "reference");
+    let sh = &mut r.sh;
+    let said: Vec<String> = r.h.texts_drawn(&mut |ui| sh.ui(ui)).into_iter().map(|d| d.text.to_string()).collect();
+    assert!(said.iter().any(|t| t.contains("Choose a still as the reference")), "{said:?}");
+    let id = r.call("still", json!({"op": "grab", "clip": format!("clip:{}", CLIPS[0]), "at": "0.5s"}))["id"].as_u64().unwrap();
+    r.sh.s.viewer.reference = pn_views::viewer::state::Reference::Still(id);
+    r.step(3);
+    r.typed("secondary/sizing/sizing/zoom/X", 50.0);
+    assert!(r.p().stills[0].sizing.value(schemas::reference_sizing(), "zoom", Time::ZERO)[0] < 0.6, "{:?}", r.p().stills[0].sizing);
+}
+/// color-dynamics, color-roto: keys of curves, of an outline and of a whole node by command; a pull on what has keys is a key where the playhead is.
+#[test]
+fn curves_outlines_and_nodes_have_keys() {
+    let mut r = Rig::new();
+    let at = |r: &mut Rig, s: f64| {
+        r.sh.s.playback().seek(Time::from_secs(s), false);
+        r.step(4);
+    };
+    let keys = |r: &Rig, id: &str| r.node(0).params.keys(id).map(|k| k.iter().map(|k| k.t.secs()).collect::<Vec<_>>()).unwrap_or_default();
+    // curves: the command makes the key, the next pull makes the next
+    let canvas = r.rect("secondary/curves/curves");
+    let pull = |r: &mut Rig, to: f32| {
+        let (x, y0, y1) = (canvas.cx(), canvas.cy(), canvas.cy() - canvas.h * to);
+        r.press(x, y0);
+        for k in 1..=6 {
+            r.h.mouse_move(x, y0 + (y1 - y0) * k as f32 / 6.0);
+            r.step(1);
+        }
+        r.h.mouse_up(x, y1);
+        r.step(4);
+    };
+    pull(&mut r, 0.2);
+    let first = r.node(0).curves.y.clone();
+    assert!(first.len() >= 3 && r.node(0).shapes.is_empty(), "{first:?}");
+    at(&mut r, 0.0);
+    let n = r.undo_steps();
+    assert_eq!(r.h.ui.cmds.reason("curve.key"), None);
+    r.h.ui.run("curve.key");
+    r.step(4);
+    assert_eq!((r.undo_steps(), keys(&r, "curve_shape")), (n + 1, vec![0.0]));
+    at(&mut r, 1.0);
+    r.call("grade", json!({"op": "set_curve", "targets": [format!("node:{}/{}", CLIPS[0], r.node(0).id)], "curve": "y", "points": [[0, 0], [1, 0.5]], "at": "1s"}));
+    assert_eq!(keys(&r, "curve_shape"), [0.0, 1.0]);
+    // between them: what is there is shown, and pulled into a key of its own
+    at(&mut r, 0.48);
+    let before = r.node(0).shapes.clone();
+    let n = r.undo_steps();
+    // (the line runs lower here)
+    let now = pn_commands::tools::shape_keys::curves_at(&r.node(0), Time::from_secs(0.48));
+    let y = pn_color::eval_curve(&now.y, 0.5, false, 0.5);
+    let (x, y0) = (canvas.cx(), canvas.b() - canvas.h * y);
+    r.press(x, y0);
+    for k in 1..=6 {
+        r.h.mouse_move(x, y0 - canvas.h * 0.1 * k as f32 / 6.0);
+        r.step(1);
+    }
+    r.h.mouse_up(x, y0 - canvas.h * 0.1);
+    r.step(4);
+    assert_eq!((r.undo_steps(), keys(&r, "curve_shape")), (n + 1, vec![0.0, 0.48, 1.0]), "a key of its own, one step: {:?}", r.node(0).shapes.len());
+    assert!(r.node(0).shapes[0] == before[0] && r.node(0).shapes[2] == before[1], "the others are as they were");
+    let made = pn_color::eval_curve(&r.node(0).shapes[1].y, 0.5, false, 0.5);
+    assert!((made - y - 0.1).abs() < 0.03, "{made} {y}");
+    r.run("key cmd+z");
+    assert_eq!(keys(&r, "curve_shape"), [0.0, 1.0]);
+    // the whole node: everything that is set, in one step
+    r.call("param_set", json!({"target": format!("node:{}/{}", CLIPS[0], r.node(0).id), "values": {"exposure": 0.5, "contrast": 1.2}}));
+    at(&mut r, 0.6);
+    r.sh.s.set_sub(Obj::Node(CLIPS[0], r.node(0).id));
+    r.step(4);
+    let n = r.undo_steps();
+    assert_eq!(r.h.ui.cmds.reason("node.key"), None);
+    r.h.ui.run("node.key");
+    r.step(4);
+    assert_eq!((r.undo_steps(), keys(&r, "exposure"), keys(&r, "contrast"), keys(&r, "curve_shape")), (n + 1, vec![0.6], vec![0.6], vec![0.0, 0.6, 1.0]));
+    // an outline: a polygon has keys of its points, a circle has none to give
+    let node = format!("node:{}/{}", CLIPS[0], r.node(0).id);
+    let c: Id = r.call("grade_node", json!({"op": "window_add", "node": node, "shape": "circle"}))["window"].as_str().unwrap()[7..].parse().unwrap();
+    let w: Id = r.call("grade_node", json!({"op": "window_add", "node": node, "shape": "polygon", "points": [[0.3, 0.3], [0.6, 0.3], [0.45, 0.7]]}))["window"].as_str().unwrap()[7..].parse().unwrap();
+    let id = r.node(0).id;
+    r.sh.s.set_sub(Obj::Window(CLIPS[0], id, c));
+    r.step(4);
+    assert!(r.h.ui.cmds.reason("window.key").is_some_and(|e| e.contains("polygon")), "{:?}", r.h.ui.cmds.reason("window.key"));
+    r.sh.s.set_sub(Obj::Window(CLIPS[0], id, w));
+    at(&mut r, 0.0);
+    r.h.ui.run("window.key");
+    r.step(4);
+    let win = |r: &Rig| r.node(0).windows.iter().find(|x| x.id == w).unwrap().clone();
+    assert_eq!(win(&r).shapes.len(), 1);
+    at(&mut r, 1.0);
+    r.sh.s.set_sub(Obj::Window(CLIPS[0], id, w));
+    r.h.ui.run("window.key");
+    r.step(4);
+    assert_eq!(win(&r).params.keys("shape").map(|k| k.len()), Some(2));
+    // what is not there says why
+    r.call("grade", json!({"op": "reset", "clips": [format!("clip:{}", CLIPS[0])]}));
+    r.step(4);
+    assert!(r.h.ui.cmds.reason("node.key").is_some());
+}
+/// color-mesh-warp by hand: a pull takes a colour elsewhere, a click is a pin, a chosen one is taken away, Esc takes back; what folds is held back and said.
+#[test]
+fn colours_are_warped_on_the_plane() {
+    let mut r = Rig::new();
+    r.call("param_set", json!({"target": format!("generator:{}", CLIPS[0]), "values": {"color": [0.6, 0.2, 0.15, 1.0]}}));
+    r.run("click secondary/tabs/warp");
+    let canvas = r.rect("secondary/warp/canvas");
+    let addr = |r: &Rig| format!("node:{}/{}", CLIPS[0], r.node(0).id);
+    let at = |h: f32, s: f32| {
+        let a = h * std::f32::consts::TAU;
+        (canvas.cx() + s * a.cos() * canvas.w * 0.5, canvas.cy() - s * a.sin() * canvas.h * 0.5)
+    };
+    let before = r.pixel();
+    // where the colour of the picture lies
+    r.call("grade_node", json!({"op": "add", "clip": format!("clip:{}", CLIPS[0])}));
+    r.sh.s.set_sub(Obj::Node(CLIPS[0], r.node(0).id));
+    r.step(4);
+    let o = r.call("grade", json!({"op": "warp", "node": addr(&r), "xy": [0.5, 0.5]}));
+    let (h, s) = (o["hue_sat"][0].as_f64().unwrap() as f32, o["hue_sat"][1].as_f64().unwrap() as f32);
+    let n = r.undo_steps();
+    let pull = |r: &mut Rig, a: (f32, f32), b: (f32, f32), esc: bool| {
+        r.h.mouse_move(a.0, a.1);
+        r.step(1);
+        r.press(a.0, a.1);
+        for k in 1..=6 {
+            r.h.mouse_move(a.0 + (b.0 - a.0) * k as f32 / 6.0, a.1 + (b.1 - a.1) * k as f32 / 6.0);
+            r.step(1);
+        }
+        if esc {
+            r.run("key escape");
+        }
+        r.h.mouse_up(b.0, b.1);
+        r.step(4);
+    };
+    pull(&mut r, at(h, s), at(h, s * 0.3), false);
+    assert!(!r.node(0).warp.is_empty(), "{h} {s} {canvas:?} {:?} {:?}", r.sh.s.notices.iter().map(|n| n.text.clone()).collect::<Vec<_>>(), r.sh.s.app.engine.doc.history().iter().map(|h| h.label.clone()).collect::<Vec<_>>());
+    assert_eq!((r.undo_steps(), r.node(0).warp.len(), r.node(0).warp[0].pin), (n + 1, 1, false), "one pull is one step");
+    let after = r.pixel();
+    let spread = |p: [f32; 3]| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]);
+    assert!(spread(after) < spread(before) * 0.6, "{before:?} {after:?}");
+    // another pull, taken back: nothing is left of it
+    pull(&mut r, at(h + 0.4, 0.5), at(h + 0.4, 0.8), true);
+    assert_eq!((r.undo_steps(), r.node(0).warp.len()), (n + 1, 1), "{:?}", r.node(0).warp);
+    // a click is a pin
+    let p = at(h + 0.5, 0.6);
+    r.h.mouse_move(p.0, p.1);
+    r.step(1);
+    r.press(p.0, p.1);
+    r.h.mouse_up(p.0, p.1);
+    r.step(4);
+    assert!(r.node(0).warp.len() == 2 && r.node(0).warp[1].pin, "{:?}", r.node(0).warp);
+    // and taken away by its button
+    r.run("click secondary/warp/warp.remove");
+    assert_eq!(r.node(0).warp.len(), 1);
+    // the other plane has its own points
+    r.run("click secondary/warp/plane/chroma_luma");
+    pull(&mut r, (canvas.cx(), canvas.cy()), (canvas.cx(), canvas.cy() - canvas.h * 0.1), false);
+    assert_eq!(r.node(0).warp.iter().map(|w| w.plane).collect::<Vec<_>>(), [WarpPlane::HueSat, WarpPlane::ChromaLuma]);
+    r.run("click secondary/warp/warp.reset");
+    assert_eq!(r.node(0).warp.len(), 1);
+    // of three the one that is chosen goes, by the key too
+    r.call("grade", json!({"op": "warp", "node": addr(&r), "points": [[0.1, 0.5, 0.12, 0.5], [0.4, 0.6, 0.42, 0.6], [0.7, 0.5, 0.72, 0.55]]}));
+    r.run("click secondary/warp/plane/hue_sat");
+    let mid = at(0.42, 0.6);
+    r.h.mouse_move(mid.0, mid.1);
+    r.step(1);
+    r.press(mid.0, mid.1);
+    r.h.mouse_up(mid.0, mid.1);
+    r.step(4);
+    assert_eq!(r.node(0).warp.len(), 3, "a click chooses a point that is there");
+    r.run("key backspace");
+    let left: Vec<f32> = r.node(0).warp.iter().map(|w| (w.from[0] * 10.0).round() / 10.0).collect();
+    assert_eq!(left, [0.1, 0.7], "the chosen one is gone");
+    // two that would change places are held back, and it is said
+    r.call("grade", json!({"op": "warp", "node": addr(&r), "points": [[0.0, 0.5, 0.06, 0.5], [0.06, 0.5, 0.0, 0.5]]}));
+    r.run("click secondary/warp/plane/hue_sat");
+    let sh = &mut r.sh;
+    let said: Vec<String> = r.h.texts_drawn(&mut |ui| sh.ui(ui)).into_iter().map(|d| d.text.to_string()).collect();
+    assert!(said.iter().any(|t| t.contains("Held back")), "{said:?}");
+    // a colour that is picked in the viewer is a pin where it lies
+    r.call("grade", json!({"op": "warp", "node": addr(&r), "points": []}));
+    r.wait(1.0);
+    let o = r.call("grade", json!({"op": "warp", "node": addr(&r), "xy": [0.5, 0.5]}));
+    let v = r.rect("viewer/panel");
+    let (x, y) = (v.x + v.w * 0.5, v.y + v.h * 0.45);
+    r.run("click secondary/warp/desk.pick");
+    r.run(&format!("mouse {x} {y}\ndown {x} {y}\nup {x} {y}"));
+    let w = r.node(0).warp.clone();
+    assert!(w.len() == 1 && w[0].pin, "{w:?}");
+    assert!((w[0].from[0] as f64 - o["hue_sat"][0].as_f64().unwrap()).abs() < 0.01 && (w[0].from[1] as f64 - o["hue_sat"][1].as_f64().unwrap()).abs() < 0.01, "{w:?} {o}");
+}
 #[test]
 fn nodes_by_command_key_and_pointer() {
     let mut r = Rig::new();
@@ -1832,5 +2073,184 @@ fn the_shown_graph_of_a_group_is_worked_on() {
         assert!(now.0.nodes.len() == 2 && now.1 == was.1, "after {after}: {} nodes, the other {}", now.0.nodes.len(), now.1.nodes.len());
         let new = now.0.nodes.iter().find(|x| x.id != n).unwrap();
         assert_eq!((new.inputs.clone(), now.0.output), (vec![0], n), "it reads the source, nothing reads it yet");
+    }
+}
+/// color-shared-nodes by hand: a node goes to the other chosen clips, is the same in all of them, locked with the reason said, listed, put into another clip
+/// from the menu, and one clip's own again.
+#[test]
+fn a_node_is_shared_by_hand() {
+    let mut r = Rig::new();
+    let sel = |r: &mut Rig, v: &[usize]| {
+        r.sh.s.sel = pn_ui::prelude::Selection::of(v.iter().map(|i| Obj::Clip(CLIPS[*i])));
+        r.step(3);
+    };
+    let reason = |r: &Rig, id: &str| r.h.ui.cmds.reason(id).unwrap_or_default().to_string();
+    let shared = |r: &Rig, i: usize| r.clip(i).grade.as_ref().and_then(|g| g.nodes.iter().find(|n| !n.shared.is_empty()).cloned());
+    sel(&mut r, &[0]);
+    r.run("key alt+n");
+    for id in ["node.unlink", "node.lock", "node.uses"] {
+        assert_eq!(reason(&r, id), "The node is not shared", "{id}");
+    }
+    sel(&mut r, &[1, 0]);
+    let n = r.undo_steps();
+    assert_eq!(reason(&r, "node.share"), "");
+    r.run("command node.share");
+    assert_eq!(r.undo_steps(), n + 1);
+    let (a, b) = (shared(&r, 0).unwrap(), shared(&r, 1).unwrap());
+    assert!(a.shared == b.shared && a.label == "Shared 1" && b.label == "Shared 1" && a.id != b.id);
+    // a slider in one is one in both
+    sel(&mut r, &[0]);
+    let at = r.clip(0).grade.as_ref().unwrap().nodes.iter().position(|n| n.id == a.id).unwrap() + 1;
+    r.run(&format!("click nodes/graph/node.{at}"));
+    r.typed("inspector/top/exposure/value", 0.5);
+    let of = |r: &Rig, i: usize| shared(r, i).unwrap().params.value(schemas::node(), "exposure", Time::ZERO)[0];
+    assert_eq!((of(&r, 0), of(&r, 1)), (0.5, 0.5));
+    assert_eq!(reason(&r, "node.share"), "The node is shared already: choose more clips to put it into");
+    // locked: the slider does nothing and the reason is said
+    r.run("command node.lock");
+    assert!(shared(&r, 0).unwrap().locked && shared(&r, 1).unwrap().locked);
+    let n = r.undo_steps();
+    r.typed("inspector/top/exposure/value", 0.9);
+    assert_eq!((of(&r, 0), of(&r, 1), r.undo_steps()), (0.5, 0.5, n));
+    let said: Vec<String> = r.sh.s.notices.iter().map(|n| n.text.clone()).chain([r.h.ui.hint().to_string()]).collect();
+    assert!(said.iter().any(|t| t.contains("The shared node Shared 1 is locked: unlock it")), "{said:?}");
+    r.run("key escape\ncommand node.lock");
+    assert!(!shared(&r, 1).unwrap().locked);
+    // into a third clip by the menu of the panel
+    sel(&mut r, &[2]);
+    assert!(shared(&r, 2).is_none());
+    let before = r.undo_steps();
+    let item = |r: &Rig, label: &str| r.h.tree().nodes.iter().find(|n| n.path.contains("popup") && n.label == label).map(|n| n.path.clone()).unwrap_or_else(|| panic!("no {label}\n{}", r.h.dump()));
+    r.run("click nodes/tools/nodes.add\nwait 0.2");
+    let sub = item(&r, "Shared nodes");
+    r.run(&format!("click {sub}\nwait 0.2"));
+    let name = item(&r, "Shared 1");
+    r.run(&format!("click {name}\nwait 0.2"));
+    assert_eq!((of(&r, 2), r.undo_steps()), (0.5, before + 1));
+    // the clips that have it
+    sel(&mut r, &[0]);
+    r.run(&format!("click nodes/graph/node.{at}\ncommand node.uses"));
+    let v: std::collections::BTreeSet<pn_base::Id> = r.sh.s.sel.iter().filter_map(|o| if let Obj::Clip(c) = o { Some(*c) } else { None }).collect();
+    assert_eq!(v, CLIPS[..3].iter().copied().collect());
+    // one clip's own
+    sel(&mut r, &[0]);
+    r.run(&format!("click nodes/graph/node.{at}\ncommand node.unlink"));
+    assert!(shared(&r, 0).is_none() && shared(&r, 1).is_some());
+    assert_eq!(r.clip(0).grade.as_ref().unwrap().node(a.id).unwrap().params.value(schemas::node(), "exposure", Time::ZERO)[0], 0.5);
+}
+/// G-81 in the menus of the node graph: a shared node that stands lit is seen in the viewer, and nothing is done until it is chosen.
+#[test]
+fn what_is_lit_in_a_node_menu_is_seen() {
+    let mut r = Rig::new();
+    r.call("grade_node", json!({"op": "add", "clip": format!("clip:{}", CLIPS[0])}));
+    let id = r.node(0).id;
+    r.call("param_set", json!({"target": format!("node:{}/{id}", CLIPS[0]), "values": {"exposure": 1.0}}));
+    r.call("grade_node", json!({"op": "share", "clip": format!("clip:{}", CLIPS[0]), "node": id, "name": "Warm"}));
+    r.sh.s.sel = pn_ui::prelude::Selection::of([Obj::Clip(CLIPS[2])].into_iter());
+    r.step(4);
+    let item = |r: &Rig, label: &str| r.h.tree().nodes.iter().find(|n| n.path.contains("popup") && n.label == label).map(|n| (n.path.clone(), n.rect)).unwrap_or_else(|| panic!("no {label}\n{}", r.h.dump()));
+    let n = r.undo_steps();
+    r.run("click nodes/tools/nodes.add\nwait 0.2");
+    assert!(r.sh.s.preview.is_none());
+    let (sub, _) = item(&r, "Shared nodes");
+    r.run(&format!("click {sub}\nwait 0.2"));
+    let (_, b) = item(&r, "Warm");
+    r.run(&format!("mouse {} {}\nwait 0.5", b.cx(), b.cy()));
+    assert_eq!(r.sh.s.preview.as_deref().map(|p| p.contains("Warm")), Some(true), "{:?}", r.sh.s.preview);
+    assert_eq!(r.undo_steps(), n, "looking is no step");
+    r.run("key escape\nkey escape\nkey escape");
+    r.step(4);
+    assert!(r.sh.s.preview.is_none() && r.clip(2).grade.as_ref().is_none_or(|g| g.nodes.iter().all(|n| n.shared.is_empty())));
+}
+/// key-auto by hand: in the mode what is typed is a key at the playhead, also the first; a control that is held while it plays is recorded, and what was seen
+/// is played back within the tolerance; the mode is said in the viewer, and off again nothing has keys by itself.
+#[test]
+fn keys_by_themselves_and_recorded_moves() {
+    let mut r = Rig::new();
+    r.run("command toggle.autoKey");
+    assert!(r.h.ui.cmds.is_on("toggle.autoKey") && r.sh.s.app.auto_key());
+    assert!(r.h.tree().nodes.iter().any(|n| n.path.ends_with("autoKey")), "the viewer says it");
+    r.typed("inspector/top/exposure/value", 0.5);
+    r.sh.s.playback().seek(Time::SECOND, false);
+    r.step(6);
+    r.typed("inspector/top/exposure/value", 1.5);
+    let keys = |r: &Rig, id: &str| r.node(0).params.keys(id).map(|k| k.to_vec()).unwrap_or_default();
+    let k = keys(&r, "exposure");
+    assert_eq!(k.iter().map(|k| ((k.t - r.clip(0).key_origin).secs(), k.v[0])).collect::<Vec<_>>(), [(0.0, 0.5), (1.0, 1.5)]);
+    // a hand on the saturation while it plays
+    r.sh.s.playback().seek(Time::ZERO, false);
+    r.step(6);
+    let n = r.undo_steps();
+    let b = r.rect("inspector/top/contrast/value");
+    let (x, y) = (b.cx(), b.cy());
+    r.run("key space");
+    assert!(r.sh.s.f.playing);
+    r.run(&format!("down {x} {y}"));
+    let mut seen: Vec<(Time, f32)> = vec![];
+    for i in 0..24 {
+        r.run(&format!("mouse {} {y}", x + 4.0 * i as f32));
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        r.step(1);
+        let c = r.clip(0);
+        seen.push((r.sh.s.f.t, r.node(0).params.value(schemas::node(), "contrast", c.local_time(r.sh.s.f.t))[0]));
+    }
+    r.run("release\nkey space");
+    assert_eq!(r.undo_steps(), n + 1, "one step");
+    let k = keys(&r, "contrast");
+    assert!(k.len() >= 2 && k.len() <= 50 && k.windows(2).all(|w| w[0].t < w[1].t), "{k:?}");
+    let (first, last) = (k[0], *k.last().unwrap());
+    assert!(last.t - first.t > Time::SECOND / 5 && last.v[0] > first.v[0] + 0.05, "it went on while it played: {k:?}");
+    let d = schemas::node().def("contrast").unwrap();
+    let c = r.clip(0);
+    // what was seen is what plays, within the tolerance and a frame of the time (where the hand moved between two frames)
+    let frame = r.sh.s.rate().frame_dur();
+    let tol = pn_model::recorded::tolerance(d) + 1e-4;
+    let at = |t: Time| r.node(0).params.value(schemas::node(), "contrast", t)[0];
+    let inside: Vec<_> = seen.iter().map(|s| (c.local_time(s.0), s.1)).filter(|s| s.0 >= first.t && s.0 <= last.t).collect();
+    assert!(inside.len() > 8, "{inside:?}");
+    for (t, v) in inside {
+        let near: Vec<f32> = (-8..=8).map(|k| at(t + Time(frame.0 / 8 * k))).collect();
+        let (lo, hi) = (near.iter().copied().fold(f32::MAX, f32::min), near.iter().copied().fold(f32::MIN, f32::max));
+        assert!(v >= lo - tol && v <= hi + tol, "{t:?}: {v} was seen, it plays {lo} to {hi}");
+    }
+    // what is let go of is not recorded
+    let n = r.undo_steps();
+    r.run(&format!("key space\ndown {x} {y}\nmouse {} {y}\nkey escape\nrelease\nkey space", x + 30.0));
+    assert_eq!((r.undo_steps(), keys(&r, "contrast")), (n, k));
+    r.run("command toggle.autoKey");
+    r.typed("inspector/top/pivot/value", 0.3);
+    assert!(!r.node(0).params.animated("pivot") && !r.sh.s.app.auto_key());
+}
+/// Every tab of the secondary shows a tool of its own, the last one too.
+#[test]
+fn every_tab_of_the_secondary_has_its_tool() {
+    let mut r = Rig::new();
+    for (tab, inside) in [("warp", "warp"), ("slice", "slice"), ("curves", "curves")] {
+        r.run(&format!("click secondary/tabs/{tab}"));
+        r.step(4);
+        let t = r.h.dump();
+        assert!(t.contains(&format!("secondary/{inside}/")), "{tab} shows {inside}: {t}");
+    }
+    r.run("click secondary/tabs/slice");
+    r.step(4);
+    // four numbers stand on two lines, the softness under them
+    let (a, b) = (r.rect("secondary/slice/rows/slice_red"), r.rect("secondary/slice/rows/slice_red_soft"));
+    let (n, last) = (r.rect("secondary/slice/rows/slice_red/H"), r.rect("secondary/slice/rows/slice_skin"));
+    assert!(n.y + n.h <= b.y && b.y >= a.y + a.h && last.y >= b.y + b.h, "{a:?} {b:?} {n:?} {last:?}");
+}
+/// The line of hints begins behind the last toggle of the bottom bar.
+#[test]
+fn the_hint_begins_behind_the_toggles() {
+    for w in [1180.0, 1440.0, 1728.0] {
+        let r = Rig::sized(w, 900.0);
+        let t = r.h.dump();
+        let place = |key: &str| -> (f32, f32) {
+            let l = t.lines().find(|l| l.starts_with(key)).unwrap_or_else(|| panic!("{key}: {t}"));
+            let x: f32 = l.rsplit(' ').nth(1).and_then(|p| p.split(',').next()).and_then(|x| x.parse().ok()).unwrap();
+            let wide: f32 = l.rsplit(' ').next().and_then(|p| p.split('x').next()).and_then(|x| x.parse().ok()).unwrap();
+            (x, wide)
+        };
+        let (toggle, hint) = (place("bottom/object.solo"), place("bottom/hint"));
+        assert!(hint.0 >= toggle.0 + toggle.1 + 8.0, "at {w}: toggle {toggle:?}, hint {hint:?}");
     }
 }

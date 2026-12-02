@@ -18,6 +18,8 @@ pub struct Work {
     pub buffers: u64,
     /// Encoders that kernels were put into: those that follow each other share one.
     pub encoders: u64,
+    /// Times that kernels wait for those before them; those that run beside each other (`Cmd::overlap`) wait once.
+    pub turns: u64,
 }
 impl std::ops::Sub for Work {
     type Output = Work;
@@ -33,6 +35,7 @@ impl std::ops::Sub for Work {
             written: d(self.written, o.written),
             buffers: d(self.buffers, o.buffers),
             encoders: d(self.encoders, o.encoders),
+            turns: d(self.turns, o.turns),
         }
     }
 }
@@ -44,9 +47,12 @@ pub struct Step {
     /// Width, height and bytes per pixel of what is drawn into, or of what a kernel writes.
     pub size: (usize, usize, usize),
     pub draws: u64,
+    /// Bytes of the textures that it is given to read, each once (how much of them is read, and how often, only the shader knows).
+    pub read: u64,
+    from: Vec<usize>,
 }
 thread_local! {
-    static WORK: Cell<Work> = const { Cell::new(Work { passes: 0, draws: 0, kernels: 0, copies: 0, loaded: 0, stored: 0, written: 0, buffers: 0, encoders: 0 }) };
+    static WORK: Cell<Work> = const { Cell::new(Work { passes: 0, draws: 0, kernels: 0, copies: 0, loaded: 0, stored: 0, written: 0, buffers: 0, encoders: 0, turns: 0 }) };
     static STEPS: RefCell<Option<Vec<Step>>> = const { RefCell::new(None) };
     static LISTED: Cell<bool> = const { Cell::new(false) };
 }
@@ -87,11 +93,24 @@ pub(crate) fn pass(label: &str, targets: &[Target]) {
     });
     step(|| {
         let first = targets.first().map_or((0, 0, 0), size);
-        Step { label: label.into(), kernel: false, size: (first.0, first.1, targets.iter().map(|t| size(t).2).sum()), draws: 0 }
+        Step { label: label.into(), kernel: false, size: (first.0, first.1, targets.iter().map(|t| size(t).2).sum()), draws: 0, read: 0, from: vec![] }
     })
 }
 pub(crate) fn kernel(label: &str) {
-    step(|| Step { label: label.into(), kernel: true, size: (0, 0, 0), draws: 0 })
+    step(|| Step { label: label.into(), kernel: true, size: (0, 0, 0), draws: 0, read: 0, from: vec![] })
+}
+/// The last pass or kernel is given a texture to read.
+pub(crate) fn read(t: &Tex) {
+    if !LISTED.get() {
+        return;
+    }
+    let (of, bytes) = (Arc::as_ptr(&t.0) as usize, (t.width() as usize * t.height() as usize * bytes_per_pixel(t.format())) as u64);
+    STEPS.with_borrow_mut(|v| {
+        for s in v.iter_mut().filter_map(|v| v.last_mut()).filter(|s| !s.from.contains(&of)) {
+            s.from.push(of);
+            s.read += bytes
+        }
+    })
 }
 pub(crate) fn draw() {
     add(|w| w.draws += 1);
@@ -99,9 +118,10 @@ pub(crate) fn draw() {
         STEPS.with_borrow_mut(|v| v.iter_mut().filter_map(|v| v.last_mut()).for_each(|s| s.draws += 1))
     }
 }
-pub(crate) fn dispatch(w: usize, h: usize, bytes: usize) {
+pub(crate) fn dispatch(w: usize, h: usize, bytes: usize, turns: u64) {
     add(|x| {
         x.kernels += 1;
+        x.turns += turns;
         x.written += (w * h * bytes) as u64
     });
     if LISTED.get() {

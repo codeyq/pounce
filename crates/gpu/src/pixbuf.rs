@@ -4,7 +4,6 @@ use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFStr
 use objc2_core_video::*;
 use parking_lot::Condvar;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Shared, immutable pixel buffer (IOSurface backed): the result of a decoder or of `NewPixelBuffer::freeze`. Cheap to clone.
 #[derive(Clone)]
@@ -270,15 +269,19 @@ pub(crate) struct TexCache(CFRetained<CVMetalTextureCache>);
 // SAFETY: CVMetalTextureCache is documented thread-safe.
 unsafe impl Send for TexCache {}
 unsafe impl Sync for TexCache {}
-/// A mapping was released since the last flush: the cache still holds its surface.
-static STALE: AtomicBool = AtomicBool::new(false);
-struct CvTex(#[allow(dead_code)] CFRetained<CVMetalTexture>, #[allow(dead_code)] PixelBuffer);
+/// When a mapping was released last, as long as the cache may hold its surface. Looking through the cache gives back what was not used for a second and nothing younger
+/// (its age by default; measured: at 0.90 s nothing, at 1.05 s all of it), so it is looked through until the last one is old enough.
+static STALE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+const OLD: std::time::Duration = std::time::Duration::from_millis(1500);
+struct CvTex(Option<(CFRetained<CVMetalTexture>, PixelBuffer)>);
 // SAFETY: only held to keep the mapping alive; never touched again until release.
 unsafe impl Send for CvTex {}
 unsafe impl Sync for CvTex {}
 impl Drop for CvTex {
     fn drop(&mut self) {
-        STALE.store(true, Ordering::Release);
+        // (first it is let go of, then it is told)
+        drop(self.0.take());
+        *STALE.lock() = Some(std::time::Instant::now());
         tidy::poke();
     }
 }
@@ -312,13 +315,23 @@ impl TexCache {
         // SAFETY: create rule.
         let cv = unsafe { CFRetained::from_raw(NonNull::new_unchecked(out)) };
         let t = CVMetalTextureGetTexture(&cv).context("no Metal texture")?;
-        Ok(Tex::external(t, writers.is_some(), writers.cloned(), Some(Box::new(CvTex(cv, pb.clone())))))
+        Ok(Tex::external(t, writers.is_some(), writers.cloned(), Some(Box::new(CvTex(Some((cv, pb.clone())))))))
     }
     /// Let go of the surfaces behind textures that are no longer used. The cache does this by itself only while it is being used, so without it
     /// the last pictures of every decoder would stay allocated.
     pub(crate) fn flush(&self) {
-        if STALE.swap(false, Ordering::AcqRel) {
-            self.0.flush(0)
+        {
+            let mut g = STALE.lock();
+            let Some(t) = *g else { return };
+            // (before it is looked through: what is let go of from here on is not found by this one)
+            if t.elapsed() >= OLD {
+                *g = None
+            }
         }
+        self.0.flush(0)
+    }
+    /// It is to be looked through again.
+    pub(crate) fn stale(&self) -> bool {
+        STALE.lock().is_some()
     }
 }

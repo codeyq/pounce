@@ -41,8 +41,16 @@ pub(crate) struct NumCfg<'a> {
     pub lit: bool,
     /// Automatic: the result, if it is known.
     pub auto: Option<Option<f32>>,
+    /// The number, where its value holds too little of it.
+    pub exact: Option<f64>,
     /// Decimals that are kept although the ends of the range do not fit with them; a value that does not fit yields its leading zero first.
     pub least: u8,
+    /// What is typed may name another parameter (`=@clip:12.opacity`): whoever shows it hands that on.
+    pub names: bool,
+}
+/// A number as it was given.
+pub(crate) fn digits(x: f64) -> String {
+    x.to_string().replace('-', "\u{2212}")
 }
 /// "-0.02" → "-.02".
 pub(crate) fn without_zero(s: &str) -> String {
@@ -94,6 +102,7 @@ impl<'a> NumCfg<'a> {
             off: false,
             underline: None,
             boxed: false,
+            exact: None,
             pad: 6.0,
             bare: false,
             unit_col: 0.0,
@@ -101,11 +110,12 @@ impl<'a> NumCfg<'a> {
             lit: false,
             auto: None,
             least: 0,
+            names: false,
         }
     }
     pub fn of(d: &'a ParamDesc<'a>, v: &ParamVal<'a>) -> Self {
         let auto = d.is_auto(v).then_some(v.result.map(|r| r[0]));
-        NumCfg { mixed: v.mixed, lo: v.lo, hi: v.hi, key: v.key, source: v.source, off: v.off, auto, ..NumCfg::new(d) }
+        NumCfg { mixed: v.mixed, lo: v.lo, hi: v.hi, key: v.key, source: v.source, off: v.off, auto, exact: v.exact, ..NumCfg::new(d) }
     }
     /// What is stored for a value: rounded to one more decimal than shown at least three.
     pub fn store(&self, x: f32) -> f32 {
@@ -150,10 +160,12 @@ pub(crate) struct NumOut {
     pub spread: bool,
     /// Typed expression that should stay alive.
     pub expr: bool,
+    /// Typed number of which 24 bits hold too little.
+    pub exact: Option<f64>,
 }
 impl NumOut {
     pub fn new(v: f32, resp: Response) -> Self {
-        NumOut { v, phase: None, relative: false, resp, spread: false, expr: false }
+        NumOut { v, phase: None, relative: false, resp, spread: false, expr: false, exact: None }
     }
 }
 #[derive(Default)]
@@ -222,11 +234,12 @@ impl Ui {
         let fmt = c.d.fmt();
         let (lo, hi) = (c.d.min, c.d.max);
         let mut out = NumOut::new(v, Response::new(id, r));
+        let shown = c.exact.map_or_else(|| fmt.number(v), digits);
         if !st.t.live {
             st.t.begin(match c.source {
                 _ if c.mixed || c.auto.is_some() => String::new(),
                 Source::Expr(e) => e.to_string(),
-                _ => fmt.number(v),
+                _ => shown.clone(),
             });
             st.start = v;
         }
@@ -266,12 +279,18 @@ impl Ui {
             }
             return out;
         }
-        if !e.commit || text.is_empty() || (text == fmt.number(v) && !c.mixed && c.source == Source::Own) {
+        if !e.commit || text.is_empty() || (text == shown && !c.mixed && c.source == Source::Own) {
             // Nothing typed.
             return out;
         }
         let expr = text.strip_prefix(['=', '＝']);
         let why = match parse_number(expr.unwrap_or(&text), v as f64, fmt.unit) {
+            // it names something (`=@clip:12.opacity`): the application says what it cannot read
+            None if c.names && expr.is_some_and(|e| e.contains('@')) => {
+                out.expr = true;
+                st.t.text = text;
+                None
+            }
             None => Some(tr("ui.not_a_number").text),
             // −∞ dB is the bottom of a fader.
             Some(f64::NEG_INFINITY) if c.d.scale == Scale::Fader => {
@@ -286,9 +305,16 @@ impl Ui {
                 st.t.text = text;
                 None
             }
+            // (a range beyond what 24 bits hold: the digits count)
+            Some(x) if hi.max(-lo) > (1 << 24) as f32 && x as f32 as f64 != x => {
+                out.v = x as f32;
+                out.exact = Some(x);
+                out.phase = Some(EditPhase::Once);
+                None
+            }
             Some(x) => {
                 let n = c.store(x as f32);
-                if n != v || c.mixed || c.auto.is_some() || c.source != Source::Own {
+                if n != v || c.exact.is_some() || c.mixed || c.auto.is_some() || c.source != Source::Own {
                     out.v = n;
                     out.phase = Some(EditPhase::Once);
                 }
@@ -406,6 +432,12 @@ impl Ui {
         let space = r.w - 3.0 - (inner.x - r.x - c.pad) + 0.5;
         if !c.mixed && !silent && known {
             num = self.rest_text(fmt, c.least, c.font, (smin, smax), shown, space);
+            // (all of its digits, where they have room)
+            if let Some(x) = c.exact.filter(|_| out.v == v && auto.is_none()).map(digits) {
+                if self.draw.text.width(&x, c.font) <= space {
+                    num = x
+                }
+            }
         }
         let nw = self.draw.text.width(&num, c.font);
         let uw = if unit.is_empty() { 0.0 } else { self.draw.text.width(unit, T10) + 3.0 };

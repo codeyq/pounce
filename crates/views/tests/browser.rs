@@ -6,6 +6,7 @@ use pn_model::*;
 use pn_ui::prelude::{Headless, Ui};
 use pn_views::browser::{Browser, View, catalog::smart};
 use pn_views::{Kind, Obj, Session};
+use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -711,6 +712,106 @@ fn a_camera_card_is_copied_verified_and_imported() {
     // a list of checksums lies beside them
     let mhl = |d: &std::path::Path| walk(d).iter().any(|p| p.extension().is_some_and(|e| e == "mhl"));
     assert!(mhl(&to));
+}
+/// What lies on the disk is held against its checksum list from the window: the folder that is shown, or what is chosen; a file that changed and one that is
+/// gone are named. (media-clone-verify)
+#[test]
+fn copies_are_held_against_their_list() {
+    let mut r = Rig::with("verify", View::Files, |_, _| {});
+    let card = r._dir.0.join("CARD");
+    std::fs::create_dir_all(&card).unwrap();
+    for n in ["A.WAV", "B.WAV", "C.WAV"] {
+        std::fs::write(card.join(n), wav(2)).unwrap();
+    }
+    let to = r._dir.0.join("Disk");
+    let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+    r.s.app.call(&c, "media_manage", json!({"op": "clone", "paths": [card], "to": to, "name": "DAY"})).unwrap();
+    let day = to.join("DAY");
+    let said = |r: &mut Rig, word: &str| {
+        let word = word.to_string();
+        r.until("what the list says", |r| r.s.notices.iter().any(|n| n.text.contains(&word)));
+        r.s.notices.iter().rev().find(|n| n.text.contains(&word)).map(|n| n.text.to_string()).unwrap()
+    };
+    // the folder that is shown
+    r.s.media.folder = day.clone();
+    r.idle();
+    r.run("command media.verifyCopies");
+    let t = said(&mut r, "checksum list says");
+    assert!(t.starts_with("3 files are as"), "{t}");
+    // a bit that fell over, a file that went away, one that is in no list
+    let f = walk(&day).into_iter().find(|p| p.ends_with("B.WAV")).unwrap();
+    let mut d = std::fs::read(&f).unwrap();
+    d[1000] ^= 1;
+    std::fs::write(&f, d).unwrap();
+    std::fs::remove_file(f.with_file_name("C.WAV")).unwrap();
+    std::fs::write(f.with_file_name("new.txt"), b"x").unwrap();
+    r.s.notices.clear();
+    r.run("command media.verifyCopies");
+    let t = said(&mut r, "are not as");
+    assert!(t.contains("2 of 3 files") && t.contains("B.WAV") && t.contains("C.WAV") && t.contains("1 files are in no checksum list"), "{t}");
+    // a folder without a list says so
+    r.s.notices.clear();
+    r.s.media.folder = card.clone();
+    r.idle();
+    r.run("command media.verifyCopies");
+    r.until("the reason", |r| r.s.notices.iter().any(|n| n.text.contains("list")));
+}
+/// A preset is named in the Inspector of the application from what the bar of the files view says, changed there, chosen in the bar, and a card that is put in
+/// is offered: one press copies it under new names into the bin of the preset. Removed, it comes back with one press. (media-ingest)
+#[test]
+fn a_card_is_copied_by_a_preset() {
+    use pn_engine::files::{Card, Volume, VolumeKind};
+    struct Cards(std::sync::Arc<parking_lot::Mutex<Vec<Volume>>>);
+    impl pn_engine::disks::Disks for Cards {
+        fn volumes(&self) -> Vec<Volume> {
+            self.0.lock().clone()
+        }
+        fn unmount(&self, _: &Volume) -> pn_base::Result<(bool, String)> {
+            unreachable!()
+        }
+    }
+    let mut r = Rig::with("preset", View::Files, |_, _| {});
+    let vols = std::sync::Arc::new(parking_lot::Mutex::new(vec![]));
+    r.s.app.engine.files.set_disks(std::sync::Arc::new(Cards(vols.clone())));
+    let card = r._dir.0.join("SONY");
+    std::fs::create_dir_all(card.join("PRIVATE/M4ROOT/CLIP")).unwrap();
+    for n in ["C0001.WAV", "C0002.WAV"] {
+        std::fs::write(card.join("PRIVATE/M4ROOT/CLIP").join(n), wav(2)).unwrap();
+    }
+    let to = r._dir.0.join("Disk");
+    std::fs::create_dir_all(&to).unwrap();
+    r.s.media.copy_to = to.clone();
+    // kept, with what the bar says, and chosen
+    let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+    let keep = |r: &Rig, v: serde_json::Value, over: bool| r.s.app.call(&c, "media_manage", json!({"op": "ingest_save", "name": "Doc", "values": v, "overwrite": over})).unwrap();
+    keep(&r, json!({"to": to, "rename": "DOC_{counter}", "bin": "Rushes", "values": {"keywords": ["one"]}}), true);
+    pn_engine::ingest_presets::look_again();
+    r.s.media.folder = card.clone();
+    r.until("the bar has presets", |r| r.h.tree().find("ingest/ingest-preset").is_some());
+    r.run("click ingest/ingest-preset\nkey down\nkey enter");
+    assert_eq!(pn_views::ingest_presets::chosen(&r.h.ui).map(|p| p.name), Some("Doc".into()));
+    r.idle();
+    // a card that is put in is said, with what one press does
+    r.until("the disks were looked at", |r| r.s.win.ingest.is_ready());
+    vols.lock().push(Volume { path: card.to_string_lossy().into_owned(), name: "SONY 1".into(), kind: VolumeKind::External, total: 1 << 30, free: 1 << 29, read_only: false, fs: "exfat".into(), card: Some(Card { system: "Sony XAVC", clips: vec![] }) });
+    r.until("the card is said", |r| r.s.notices.iter().any(|n| n.text.contains("SONY 1") && n.text.contains("Sony XAVC")));
+    r.run("command media.ingestCard");
+    r.until("the card in the project", |r| r.p().media.len() == 2);
+    let p = r.p();
+    let names: std::collections::BTreeSet<String> = p.media.values().map(|m| pn_base::file_name(&m.path).to_string()).collect();
+    assert_eq!(names.into_iter().collect::<Vec<_>>(), ["DOC_001.WAV", "DOC_002.WAV"]);
+    let bin = p.bins.iter().find(|b| b.name == "Rushes").unwrap().id;
+    assert!(p.media.values().all(|m| m.bin == bin && m.keywords == ["one"]));
+    // the button of the bar copies by the preset too
+    r.run("click C0001.WAV\nclick ingest/media.ingest");
+    r.until("the copy is over", |r| r.s.media.copying.as_ref().is_none_or(|t| t.state() != pn_views::tasks::TaskState::Running));
+    // (a file that is named alone is copied without the folders of its card)
+    let names: Vec<String> = walk(&to).iter().filter(|f| f.extension().is_some_and(|e| e == "WAV")).map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert!(names.len() == 3 && names.iter().all(|n| n.starts_with("DOC_")), "{names:?}");
+    r.until("it is in the project", |r| r.p().media.len() == 3 && r.p().media.values().all(|m| m.keywords == ["one"]));
+    // without a card: why not
+    vols.lock().clear();
+    r.until("no card", |r| r.h.ui.cmds.reason("media.ingestCard").is_some());
 }
 /// Two folders in the panel are two copies, each proven; what is said when one of them cannot be written names it. (media-clone-verify)
 #[test]

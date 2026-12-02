@@ -214,7 +214,7 @@ fn row(ui: &mut Ui, p: &Params, i: usize, o: &Obj, x: &Origin, n: usize, of: usi
     let more = !x.evidence.is_empty() || x.confidence.is_some();
     let r = ui.alloc_fill(if more { 40.0 } else { 26.0 });
     let id = ui.make_id(n);
-    let resp = ui.interact(r, id, Sense::CLICK);
+    let resp = ui.press_row("why", r, id);
     if resp.hovered {
         ui.draw.rect(r, t.bg_hover);
     }

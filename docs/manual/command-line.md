@@ -26,7 +26,7 @@ What is done here counts as done by you: files are replaced with `overwrite`, an
 ## Finding a command
 
 ```sh
-pounce tools                                    # 124 names with what each can do
+pounce tools                                    # 127 names with what each can do
 pounce tools trim                               # the description and the arguments
 pounce call schema_get '{"kind":"effects"}'     # effects; also effect, transitions, spaces, presets, params
 ```

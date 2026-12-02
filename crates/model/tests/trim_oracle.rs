@@ -86,7 +86,7 @@ fn world(g: &mut Rng) -> World {
                 // a ramp over what is there: slower, then faster
                 let c = rig.p.clip_mut(s, c).unwrap();
                 let (o, d) = (c.key_origin, c.dur);
-                c.remap = vec![RemapPoint { t: o, src: c.src_in, interp: Interp::Linear }, RemapPoint { t: o + Time(d.0 / 2), src: c.src_in + Time(d.0 / 4), interp: Interp::Linear }, RemapPoint { t: o + d, src: c.src_in + d, interp: Interp::Linear }];
+                c.remap = vec![RemapPoint { t: o, src: c.src_in, interp: Interp::Linear, ..Default::default() }, RemapPoint { t: o + Time(d.0 / 2), src: c.src_in + Time(d.0 / 4), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: o + d, src: c.src_in + d, interp: Interp::Linear, ..Default::default() }];
             }
             4 => {
                 let c = rig.p.clip_mut(s, c).unwrap();

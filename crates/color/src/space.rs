@@ -97,9 +97,24 @@ impl Gamut {
         let (r, g, b, w) = self.primaries();
         rgb_to_xyz(r, g, b, w)
     }
-    /// Linear RGB -> linear RGB with Bradford adaptation between whites.
+    /// Linear RGB -> linear RGB with Bradford adaptation between whites; between ACES and the gamuts of cameras whose transforms for ACES are made with
+    /// CAT02 with that.
     pub fn to(self, o: Gamut) -> Mat3 {
-        if self == o { Mat3::ID } else { o.to_xyz().inverse().mul(&bradford(self.white(), o.white())).mul(&self.to_xyz()) }
+        if self == o {
+            return Mat3::ID;
+        }
+        let aces = |g: Gamut| matches!(g, Gamut::Ap0 | Gamut::Ap1);
+        let cat = if (aces(self) && o.cat02()) || (aces(o) && self.cat02()) { cat02 } else { bradford };
+        o.to_xyz().inverse().mul(&cat(self.white(), o.white())).mul(&self.to_xyz())
+    }
+    /// Sony, ARRI, Canon, DJI and Blackmagic  5).
+    fn cat02(self) -> bool {
+        use Gamut::*;
+        match self {
+            // one of one's own that is the same
+            Own(i) => [SGamut3, SGamut3Cine, Awg3, Awg4, CinemaGamut, DGamut, DGamut2, BmdWide5].iter().any(|g| g.primaries() == crate::own::primaries(i)),
+            _ => matches!(self, SGamut3 | SGamut3Cine | Awg3 | Awg4 | CinemaGamut | DGamut | DGamut2 | BmdWide5),
+        }
     }
     /// Relative luminance weights.
     pub fn luma(self) -> [f64; 3] {
@@ -189,6 +204,7 @@ pub const SPACES: &[SpaceDef] = &[
     d("davinci-intermediate", "DaVinci Intermediate / DaVinci Wide Gamut", Gamut::DavinciWide, Transfer::DavinciIntermediate, Working, ""),
     d("acescct", "ACEScct / AP1", Gamut::Ap1, Transfer::ACEScct, Working, "ACES"),
     d("acescc", "ACEScc / AP1", Gamut::Ap1, Transfer::ACEScc, Working, "ACES"),
+    d("cineon", "Cineon Film Log / Rec.709", Gamut::Rec709, Transfer::Cineon, Camera, "Kodak"),
     d("rec709", "Rec.709 Gamma 2.4 (BT.1886)", Gamut::Rec709, Transfer::Gamma24, Display, ""),
     d("rec709-g22", "Rec.709 Gamma 2.2", Gamut::Rec709, Transfer::Gamma22, Display, ""),
     d("srgb", "sRGB", Gamut::Rec709, Transfer::Srgb, Display, ""),
@@ -307,7 +323,9 @@ mod tests {
                     // a colour that every gamut holds
                     let x = Gamut::Rec709.to(own.gamut).apply(light).map(|v| own.tf.encode(v));
                     let y = own.convert(d.space, x);
-                    let back = d.space.gamut.to(Gamut::Rec709).apply(y.map(|v| d.space.tf.decode(v)));
+                    // (a camera whose transform for ACES is made with CAT02 comes back by the way it went: the white of ACES is another one by Bradford)
+                    let way = if own.gamut.cat02() != d.space.gamut.cat02() { Gamut::Rec709.to(own.gamut).inverse().mul(&d.space.gamut.to(own.gamut)) } else { d.space.gamut.to(Gamut::Rec709) };
+                    let back = way.apply(y.map(|v| d.space.tf.decode(v)));
                     assert!((0..3).all(|i| (back[i] - light[i]).abs() < 1e-6), "{id}: {back:?}");
                 }
                 let n = d.space.convert(own, [d.space.tf.encode(0.18); 3]);

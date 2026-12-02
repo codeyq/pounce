@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! The decoded picture equals ffmpeg's, sample by sample.
 mod common;
 use common::*;

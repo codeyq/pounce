@@ -158,7 +158,29 @@ fn active(id: &str) -> Value {
         "matte_tools" => json!({"low": 0.1, "high": 0.4, "gamma": 2.0, "invert": true}),
         "chromatic_correction" => json!({"red": 12, "blue": -12}),
         "flicker_removal" => json!({"mode": "time_lapse", "frames": 4}),
+        "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
+        "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1]}),
+        "focus" => json!({"by": "distance", "distance": 0.1}),
         _ => json!({}),
+    }
+}
+const MOMENTS: [&str; 4] = ["echo", "stop_motion", "smear", "time_displace"];
+/// Effects of several moments of a clip do nothing as a node, and say so.
+#[test]
+fn other_moments_are_for_the_clip() {
+    for kind in MOMENTS {
+        let mut s = Setup::new(W, H);
+        let bare = scene_frame(Scene::Portrait, W as usize, H as usize);
+        let shot = |s: Setup| {
+            let (p, q) = s.build();
+            let f = bare.clone();
+            render_info(&Plan::build(&p, &q, Time::SECOND, &opts(W, H)), &move |_: &Need| Some(f.clone()))
+        };
+        let (plain, _) = shot(Setup::new(W, H));
+        let n = Node { id: FX, kind: NodeType::Fx, inputs: vec![0], fx: kind.into(), ..Default::default() };
+        s.clip.grade = Some(Arc::new(Grade { nodes: vec![n], output: FX, ..Default::default() }));
+        let (p, i) = shot(s);
+        assert!(max_diff(&p, &plain) < 2e-3 && i.warnings.iter().any(|w| w.contains("other moments")), "{kind}: {} {:?}", max_diff(&p, &plain), i.warnings);
     }
 }
 /// Every effect there is, by the mask of a thing that moves and by the key of a brightness: where it is not, the picture is what it was.
@@ -166,6 +188,7 @@ fn active(id: &str) -> Value {
 fn every_effect_is_limited_by_a_mask_and_by_a_key() {
     let (w, h) = (320u32, 180u32);
     let o = disc("every");
+    deep_of(MEDIA);
     let clean = scene(Scene::Portrait, w as usize, h as usize);
     // it flickers a little, so that what evens that out has something to do
     let frames: Vec<pn_media::FrameRef> = (0..34)
@@ -207,7 +230,8 @@ fn every_effect_is_limited_by_a_mask_and_by_a_key() {
     let bare = shot(None, &none);
     let c = center(14);
     let (mut seen, mut still) = (0, vec![]);
-    for s in schemas::VIDEO_FX {
+    // (a node has no other moments: `other_moments_are_for_the_clip`)
+    for s in schemas::VIDEO_FX.iter().filter(|s| !MOMENTS.contains(&s.id)) {
         let full = shot(Some(s.id), &none);
         if max_diff(&full, &bare) < 0.01 {
             still.push(s.id)
@@ -236,7 +260,9 @@ fn every_effect_is_limited_by_a_mask_and_by_a_key() {
         assert!(dark < 1.0 / 1023.0 && lit < 4e-3, "{} by a key: {dark} where the key is nothing, {lit} where it is all", s.id);
     }
     println!("{seen} effects do something; these not: {still:?}");
-    assert!(seen >= schemas::VIDEO_FX.len() - 3, "{still:?}");
+    // nothing moves that could be blurred along its way, and a mask without outlines takes nothing away (b_vector_blur.rs, b_clip_masks.rs)
+    still.retain(|x| !["vector_blur", "motion_deblur", "mask"].contains(x));
+    assert!(still.len() <= 3, "{still:?}");
     let _ = std::fs::remove_file(mask::file(MEDIA, 0, &o));
 }
 /// An effect that decides how much of the picture there is does so in its window and its key alone: in it the key is the key, outside of it all is there.

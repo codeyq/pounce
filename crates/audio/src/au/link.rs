@@ -129,6 +129,9 @@ impl Link {
     pub fn open(&mut self, id: &str, rate: u32, state: Option<&[u8]>) -> Result<Opened> {
         let state = state.unwrap_or_default();
         self.ask(wire::OPEN, &[&rate.to_le_bytes(), &(id.len() as u32).to_le_bytes(), id.as_bytes(), state])?;
+        if let Some(c) = &self.control {
+            c.opened()
+        }
         serde_json::from_slice(&self.buf).context("the helper's answer")
     }
     /// As `open` told, but now.

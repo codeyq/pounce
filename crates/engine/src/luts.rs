@@ -2,7 +2,7 @@
 //! counts what it held when this process first looked.
 use pn_base::*;
 use pn_model::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 static FIRST: parking_lot::Mutex<Option<HashMap<String, u64>>> = parking_lot::Mutex::new(None);
@@ -48,11 +48,12 @@ fn of_effects<'a>(fx: &'a [Effect], out: &mut BTreeSet<&'a str>) {
 }
 /// Those of the clips of a track.
 fn of_track<'a>(t: &'a Track, all: bool, out: &mut BTreeSet<&'a str>) {
-    for c in &t.clips {
-        c.grade.iter().for_each(|g| grade(g, out));
-        of_effects(&c.fx, out);
-        c.versions.iter().filter(|_| all).for_each(|g| grade(g, out));
-    }
+    t.clips.iter().for_each(|c| of_clip(c, all, out))
+}
+fn of_clip<'a>(c: &'a Clip, all: bool, out: &mut BTreeSet<&'a str>) {
+    c.grade.iter().for_each(|g| grade(g, out));
+    of_effects(&c.fx, out);
+    c.versions.iter().filter(|_| all).for_each(|g| grade(g, out));
 }
 /// The LUT files of a project: those that are shown, with `all` also those of stills and of other versions of grades.
 pub fn files(p: &Project, all: bool) -> BTreeSet<&str> {
@@ -64,6 +65,8 @@ pub fn files(p: &Project, all: bool) -> BTreeSet<&str> {
 fn around(p: &Project, all: bool) -> BTreeSet<&str> {
     let mut out = BTreeSet::new();
     pipe(&p.color.defaults, &mut out);
+    // (what a monitor shows is not what is rendered)
+    ColorSettings::MONITORS.iter().filter(|_| all).filter_map(|m| p.color.monitor_lut(m)).for_each(|l| add(l, &mut out));
     p.camera_rules.iter().for_each(|r| pipe(&r.pipeline, &mut out));
     p.media.values().for_each(|m| pipe(&m.pipeline, &mut out));
     p.media.values().flat_map(|m| &m.grades).for_each(|g| grade(g, &mut out));
@@ -86,24 +89,49 @@ fn around(p: &Project, all: bool) -> BTreeSet<&str> {
     p.stills.iter().filter(|_| all).for_each(|s| grade(&s.grade, &mut out));
     out
 }
-/// What the tracks of a project have, kept for as long as they are the same objects: after an edit only those are gone through that it changed.
+/// What the tracks of a project have, kept for as long as they are the same objects: after an edit only those clips are gone through that it changed.
 #[derive(Default)]
-struct Tracks(Vec<(TrackRef, Vec<String>)>);
+struct Tracks(Vec<(TrackRef, Counted)>);
+/// Files, and how many of the clips name each.
+type Counted = BTreeMap<String, usize>;
+fn count(n: &mut Counted, clips: &[ClipRef], sign: isize) {
+    #[cfg(test)]
+    tests::LOOKED.set(tests::LOOKED.get() + clips.len());
+    for c in clips {
+        let mut v = BTreeSet::new();
+        of_clip(c, false, &mut v);
+        for f in v {
+            let x = n.entry(f.to_string()).or_default();
+            *x = x.saturating_add_signed(sign);
+            if *x == 0 {
+                n.remove(f);
+            }
+        }
+    }
+}
 impl Tracks {
     /// `files(p, false)`.
     fn files(&mut self, p: &Project) -> Vec<String> {
         let mut out: BTreeSet<String> = around(p, false).into_iter().map(str::to_string).collect();
-        let mut old: HashMap<*const Track, (TrackRef, Vec<String>)> = std::mem::take(&mut self.0).into_iter().map(|x| (std::sync::Arc::as_ptr(&x.0), x)).collect();
+        let old = std::mem::take(&mut self.0);
+        let by: HashMap<Id, &(TrackRef, Counted)> = old.iter().map(|x| (x.0.id, x)).collect();
         for t in p.sequences.values().flat_map(|s| s.tracks()).filter(|t| !t.clips.is_empty()) {
-            let x = old.remove(&std::sync::Arc::as_ptr(t)).unwrap_or_else(|| {
-                #[cfg(test)]
-                tests::LOOKED.set(tests::LOOKED.get() + t.clips.len());
-                let mut v = BTreeSet::new();
-                of_track(t, false, &mut v);
-                (t.clone(), v.into_iter().map(str::to_string).collect())
-            });
-            out.extend(x.1.iter().cloned());
-            self.0.push(x)
+            let n = match by.get(&t.id) {
+                Some((was, n)) if std::sync::Arc::ptr_eq(was, t) => n.clone(),
+                Some((was, n)) => {
+                    let (mut n, (_, gone, come)) = (n.clone(), clips_apart(&was.clips, &t.clips));
+                    count(&mut n, gone, -1);
+                    count(&mut n, come, 1);
+                    n
+                }
+                None => {
+                    let mut n = Counted::new();
+                    count(&mut n, &t.clips, 1);
+                    n
+                }
+            };
+            out.extend(n.keys().cloned());
+            self.0.push((t.clone(), n))
         }
         out.into_iter().collect()
     }
@@ -214,7 +242,17 @@ mod tests {
         assert_eq!(same(&mut known, &p), (4, 0));
         let s = Arc::make_mut(p.sequences.get_mut(&q).unwrap());
         Arc::make_mut(&mut s.video[2]).clips.remove(7);
-        assert_eq!(same(&mut known, &p), (3, 49));
+        assert_eq!(same(&mut known, &p), (3, 1));
+        // one that has another, one that has it beside others, and the last of them that goes
+        let s = Arc::make_mut(p.sequences.get_mut(&q).unwrap());
+        for (k, lut) in [(3, "/luts/0.cube"), (4, "/luts/0.cube"), (4, "/luts/9.cube"), (3, "")] {
+            let c = Arc::make_mut(&mut Arc::make_mut(&mut s.video[0]).clips[k]);
+            Arc::make_mut(c.grade.as_mut().unwrap()).nodes[0].lut = lut.into();
+        }
+        assert_eq!(same(&mut known, &p), (4, 4));
+        let s = Arc::make_mut(p.sequences.get_mut(&q).unwrap());
+        Arc::make_mut(&mut s.video[0]).clips.remove(7);
+        assert_eq!(same(&mut known, &p), (3, 1));
         Arc::make_mut(p.sequences.get_mut(&q).unwrap()).video.swap(0, 3);
         assert_eq!(same(&mut known, &p), (3, 0));
         Arc::make_mut(p.sequences.get_mut(&q).unwrap()).video.clear();

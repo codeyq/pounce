@@ -44,7 +44,9 @@ pub fn of_digits(v: u32, rate: Option<FrameRate>) -> Option<String> {
 /// Writes it into a picture file that was encoded without. Formats that have no place for it stay as they are.
 pub fn write(d: &mut Vec<u8>, format: ImageFormat, n: i64, rate: FrameRate, drop: bool) {
     match format {
-        ImageFormat::Dpx10 if d.len() >= 2048 => {
+        // (a rate, and no place for a timecode)
+        ImageFormat::Cineon if d.len() >= 2048 => d[super::cineon::RATE..][..4].copy_from_slice(&(rate.fps() as f32).to_be_bytes()),
+        ImageFormat::Dpx10 | ImageFormat::Dpx12 | ImageFormat::Dpx16 if d.len() >= 2048 => {
             let Some(v) = digits_of(n, rate, drop) else { return };
             d[1920..1924].copy_from_slice(&v.to_be_bytes());
             let r = (rate.fps() as f32).to_be_bytes();

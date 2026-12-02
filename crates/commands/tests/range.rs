@@ -321,6 +321,9 @@ fn reaches(i: Ids) -> Vec<Reach> {
         (("transition", json!({"op": "set", "clips": [w], "edge": "head", "dur": "1s", "align": -1e30})), "0 to 1"),
     ]);
     never!("clip.markers", "markers of clips come with clips; a command makes markers of timelines");
+    never!("timeline.guides", "a guide far outside is refused by the edit, see b_edit.rs");
+    never!("project.fields", "a field without a name is refused, one of a name that is there takes its place, see b_edit.rs");
+    never!("marker.shapes", "a shape that cannot be drawn is refused by the edit, see b_edit.rs");
     never!("clip.chapters", "a chapter on a clip is refused by the edit, see chapters.rs");
     never!("color.own", "what a project carries is what it names; no command writes that list");
     reach!("clip.media", in [("media_set", json!({"op": "remove", "ids": [m], "force": true}))], out []);

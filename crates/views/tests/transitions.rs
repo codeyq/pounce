@@ -17,6 +17,8 @@ fn f(n: i64) -> Time {
 struct T {
     sh: Shell,
     hl: Headless,
+    /// (what other tests kept in a library would stand above the rows that are looked for)
+    _home: Home,
 }
 /// V1: 10 [0,48) 12 [48,96) 14 [96,144) with their sound on A1; 14 has 5 frames of media before it, 12 has 6 after it.
 fn project() -> Project {
@@ -40,23 +42,24 @@ fn project() -> Project {
 }
 impl T {
     fn new() -> T {
+        let _home = Home::new();
         pn_ui::i18n::set_lang(Lang::En);
         let mut sh = Shell::new(App::new(Engine::with(Document::new(project()))));
         sh.s.page = Page::Edit;
         let mut hl = Headless::new(1728.0, 1117.0, 2.0);
         hl.platform().inset = 72.0;
-        let mut t = T { sh, hl };
+        let mut t = T { sh, hl, _home };
         t.frames(4);
         t
     }
     fn frames(&mut self, n: usize) {
-        let T { sh, hl } = self;
+        let T { sh, hl, .. } = self;
         for _ in 0..n {
             hl.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui));
         }
     }
     fn go(&mut self, script: &str) {
-        let T { sh, hl } = self;
+        let T { sh, hl, .. } = self;
         hl.run(script, &mut |ui: &mut Ui| sh.ui(ui)).unwrap_or_else(|e| panic!("{script}: {e:#}\n{}", hl.dump()));
         self.frames(2);
     }
@@ -95,7 +98,7 @@ impl T {
         let (src, to) = (vec2(700.0, 8.0), vec2(lane.x + 3.0, lane.y + lane.h * 0.6));
         let o = Obj::Preset(preset.into());
         let mut frame = |script: &str| {
-            let T { sh, hl } = &mut *self;
+            let T { sh, hl, .. } = &mut *self;
             let o = o.clone();
             hl.run(script, &mut |ui: &mut Ui| {
                 sh.ui(ui);

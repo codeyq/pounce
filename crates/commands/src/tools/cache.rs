@@ -243,26 +243,37 @@ fn cache(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     .into())
 }
 const DECODE: [(&str, u8); 3] = [("full", 1), ("half", 2), ("quarter", 4)];
+/// How small it decodes while playing, by its word.
+pub(super) fn decode_of(d: &str) -> Result<u8> {
+    Ok(DECODE.iter().find(|x| x.0 == d).with_context(|| format!("decode is full, half or quarter, not '{d}'"))?.1)
+}
+/// Of the project that is open, on this Mac. What is rendered never asks for it.
+pub(super) fn set_decode(app: &App, n: u8) -> Result<()> {
+    let p = app.project();
+    app.engine.cache.set(|s| {
+        match n {
+            1 => drop(s.decode.remove(&p.uuid)),
+            n => drop(s.decode.insert(p.uuid.clone(), n)),
+        }
+        Ok(())
+    })?;
+    app.engine.playback.set_decode(n);
+    Ok(())
+}
+pub(super) fn decode_now(app: &App) -> &'static str {
+    let now = app.engine.cache.settings().decode.get(&app.project().uuid).copied().unwrap_or(1);
+    DECODE.iter().find(|x| x.1 == now).map_or("full", |x| x.0)
+}
 /// What playback may give up, and how it does (`playback`, op get and set).
 pub(super) fn quality(app: &App, a: &Args) -> Result<Out> {
     let p = app.project();
     if a.op() == "set" {
-        let d = a.need("decode")?;
-        let n = DECODE.iter().find(|x| x.0 == d).with_context(|| format!("decode is full, half or quarter, not '{d}'"))?.1;
-        app.engine.cache.set(|s| {
-            match n {
-                1 => drop(s.decode.remove(&p.uuid)),
-                n => drop(s.decode.insert(p.uuid.clone(), n)),
-            }
-            Ok(())
-        })?;
-        app.engine.playback.set_decode(n);
+        set_decode(app, decode_of(a.need("decode")?)?)?
     }
-    let now = app.engine.cache.settings().decode.get(&p.uuid).copied().unwrap_or(1);
     let s = app.engine.playback.stats();
     let v = app.engine.playback.view();
-    let small = p.media.values().filter(|m| m.info.video.first().is_some_and(|v| v.codec.starts_with("prores") && !v.raw)).count();
-    Ok(json!({"decode": DECODE.iter().find(|x| x.1 == now).map_or("full", |x| x.0), "media_that_can": small, "proxy": v.proxy, "picture": [v.w, v.h], "shown": s.shown, "dropped": s.dropped, "fps": s.fps, "gpu_ms": s.gpu_ms, "kept": app.engine.cache.stats()}).into())
+    let small = p.media.values().filter(|m| m.info.video.first().is_some_and(|v| v.codec.starts_with("prores") && !v.raw) || m.is_raw_movie()).count();
+    Ok(json!({"decode": decode_now(app), "media_that_can": small, "proxy": v.proxy, "picture": [v.w, v.h], "shown": s.shown, "dropped": s.dropped, "fps": s.fps, "gpu_ms": s.gpu_ms, "kept": app.engine.cache.stats()}).into())
 }
 fn tasks(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let b = &app.engine.background;

@@ -13,18 +13,19 @@ const R: FrameRate = FrameRate::new(25, 1);
 struct T {
     sh: Shell,
     hl: Headless,
-    /// What was done, and the milliseconds of every frame meanwhile.
-    took: Vec<(&'static str, f64)>,
+    /// What was done, and the milliseconds of every frame meanwhile: what went by, and what of it the thread had a processor; the shaders it waited for.
+    took: Vec<(&'static str, f64, f64, Vec<String>)>,
     _home: pn_base::Home,
 }
 impl T {
     /// One frame at 120 Hz: its main thread time, and what is left of it is slept.
     fn frame(&mut self, what: &'static str) {
-        let t = Instant::now();
+        let (t, worked, made) = (Instant::now(), pn_base::sys::thread_cpu(), pn_gpu::made_here());
         let T { sh, hl, .. } = self;
         hl.step(1.0 / 120.0, &mut |ui: &mut Ui| sh.ui(ui));
         let (encode, _) = hl.render_timed(pn_gpu::fmt::BGR10A2).unwrap();
-        self.took.push((what, self.hl.cpu_ms + encode));
+        let worked = pn_base::sys::thread_cpu().saturating_sub(worked).as_secs_f64() * 1e3;
+        self.took.push((what, self.hl.cpu_ms + encode, worked, pn_gpu::made_here_since(made)));
         std::thread::sleep(Duration::from_micros(8333).saturating_sub(t.elapsed()));
     }
     fn frames(&mut self, what: &'static str, n: usize) {
@@ -40,9 +41,10 @@ impl T {
         self.hl.tree().find(path).map(|n| n.rect)
     }
 }
-#[test]
-#[ignore = "measures time: a quiet Mac, release"]
-fn a_session_never_waits() {
+/// A window with 2,000 clips on eight tracks: two seconds each, most of them from a film.
+fn window() -> T {
+    // as the main thread of the application
+    pn_base::sys::set_thread_qos(pn_base::sys::Qos::UserInteractive);
     pn_ui::i18n::set_thread_lang(Some(Lang::Zh));
     let _home = pn_base::Home::new();
     let film = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/kit/Patterns/counter-25.mp4");
@@ -80,13 +82,40 @@ fn a_session_never_waits() {
     p.active_sequence = p.add_sequence(Sequence { name: "EP01".into(), rate: R, width: 1920, height: 1080, video, audio, ..Default::default() });
     let e = Engine::with(Document::new(p));
     e.sound.set_silent();
-    let t0 = Instant::now();
     let mut sh = Shell::new(App::new(e));
     sh.s.page = Page::Edit;
     let mut t = T { sh, hl: Headless::new(1728.0, 1117.0, 2.0), took: vec![], _home };
     t.hl.platform().inset = 84.0;
+    t
+}
+/// What is drawn for the first time is drawn with shaders that were made beside the frames before it: no page, no panel and no picture waits for a compiler.
+#[test]
+fn no_page_makes_a_shader() {
+    let mut t = window();
+    t.frames("first", 3);
+    pn_views::app::prepare_here();
+    t.took.clear();
+    for page in ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.edit"] {
+        t.run("pages", page);
+        t.frames("pages", 30);
+        if page == "page.color" {
+            let clip = t.sh.s.seq().unwrap().video[0].clips[3].id;
+            t.sh.s.sel.set(vec![Obj::Clip(clip)]);
+            t.frames("pages", 30);
+        }
+    }
+    let made: Vec<&String> = t.took.iter().flat_map(|x| &x.3).collect();
+    assert!(made.is_empty(), "made while somebody waits for a frame: {made:?}");
+}
+#[test]
+#[ignore = "measures time: a quiet Mac, release"]
+fn a_session_never_waits() {
+    let mut t = window();
+    let t0 = Instant::now();
     t.frame("first");
     println!("the window's first frame: {:.0} ms after the project was there", t0.elapsed().as_secs_f64() * 1e3);
+    // as the application does when its first frame is on the screen
+    pn_views::app::prepare();
     t.took.clear();
     t.frames("at rest", 120);
     let pb = t.sh.s.app.engine.playback.clone();
@@ -153,6 +182,8 @@ fn a_session_never_waits() {
     }
     let dropped = pb.stats().dropped;
     pb.pause();
+    let locks = parking_lot::waited();
+    println!("the thread waited for locks {} times, {:.1} ms in all, {:.1} ms at most", locks.times, locks.all.as_secs_f64() * 1e3, locks.longest.as_secs_f64() * 1e3);
     let mut all: Vec<f64> = t.took.iter().map(|x| x.1).collect();
     all.sort_by(f64::total_cmp);
     let of = |v: &[f64], q: f64| v[((v.len() - 1) as f64 * q) as usize];
@@ -165,6 +196,16 @@ fn a_session_never_waits() {
         let mut v: Vec<f64> = t.took.iter().filter(|x| x.0 == n).map(|x| x.1).collect();
         v.sort_by(f64::total_cmp);
         println!("  {n:<20} {:>5} frames, median {:>6.2}, p99 {:>6.2}, worst {:>6.2}", v.len(), of(&v, 0.5), of(&v, 0.99), v.last().unwrap());
+    }
+    // (a frame that waited for a processor is the machine's: what it worked is the program's)
+    let mut worked: Vec<f64> = t.took.iter().map(|x| x.2).collect();
+    worked.sort_by(f64::total_cmp);
+    println!("of it on a processor: median {:.2} ms, p99 {:.2}, worst {:.2}", of(&worked, 0.5), of(&worked, 0.99), worked.last().unwrap());
+    let mut worst: Vec<usize> = (0..t.took.len()).collect();
+    worst.sort_by(|a, b| t.took[*b].1.total_cmp(&t.took[*a].1));
+    for k in &worst[..12] {
+        let (what, ms, cpu, made) = &t.took[*k];
+        println!("  frame {k:>5} {what:<20} {ms:>7.2} ms, {cpu:>7.2} on a processor, shaders made: {made:?}");
     }
     assert!(of(&all, 0.99) <= 16.0, "p99 {:.2} ms", of(&all, 0.99));
     assert!(*all.last().unwrap() <= 50.0, "the main thread stood still for {:.1} ms", all.last().unwrap());

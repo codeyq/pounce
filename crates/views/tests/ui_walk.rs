@@ -539,6 +539,10 @@ fn every_control_is_reached_by_keys() {
                 Page::Audio => &["top", "editbar", "viewer", "timeline", "inspector", "mixer", "loudness", "bottom"],
                 Page::Deliver => &["top", "queue", "viewer", "inspector", "timeline", "bottom"],
             };
+            // the edges between the panels come last, one stop
+            let edge = r.h.tree().find(&way.last().unwrap()[0]).is_some_and(|n| n.role == Role::Splitter);
+            assert!(edge, "{what} on {}: {:?} comes last", page.id(), way.last());
+            places.pop();
             // (a place that has no control now is not in it)
             let mut left = want.iter();
             assert!(places.iter().all(|p| left.any(|w| w == p)), "{what} on {}: {places:?}, not {want:?}", page.id());

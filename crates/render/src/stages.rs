@@ -118,7 +118,8 @@ impl Renderer {
         }
         let sig = if s.ops.is_empty() { 0 } else { s.sig() ^ 0x0c57_0000_0000_0000 };
         let constants = set.constants(0);
-        let code = Code { sig, ops: &s.ops, stores: &stores, ext: true };
+        let shapes = ev.comp.shapes(&s.ops);
+        let code = Code { sig, ops: &s.ops, shapes: &shapes, stores: &stores, ext: true };
         let make = move |lib: &Lib| gpu().compute_pipeline(lib, "stage_cs", &constants);
         let pso = self.pipeline_of(code, variant("stage_cs", &constants, 0), o.exact, info, make)?;
         let (loads, unused) = (ev.loads(s)?, fx::dummy_write());
@@ -156,10 +157,12 @@ impl Renderer {
             let weights = weights.as_ref();
             let mut c = fx::Ctx::new(cmd, ev.env, ev.l.local_t, ev.env.plan.stages(ev.l).node);
             let out = match w {
-                Work::Denoise(sp) => fx::spatial::denoise(&mut c, sp, &input, &near)?,
+                Work::Denoise(sp) => c.overlap(|c| fx::spatial::denoise(c, sp, &input, &near))?,
                 Work::Detail(sp) => fx::spatial::detail(&mut c, sp, &input, weights)?,
                 Work::Matte(m) => fx::spatial::matte(&mut c, &input, m)?,
                 Work::KeyBlur(r) => fx::spatial::key_blur(&mut c, &input, *r)?,
+                Work::Size(x, key) => fx::spatial::sized(&mut c, x, &input, weights, *key)?,
+                Work::External(n, channel) => self.external(cmd, ev.env, ev.l, *n, *channel, info)?,
                 Work::Fx(f) => {
                     // effects see premultiplied pictures; a node's key channel is not alpha
                     let pre = fx::premultiply(&mut c, &input, weights)?;
@@ -178,6 +181,18 @@ impl Renderer {
             ev.imgs.insert(*v, out);
         }
         Ok(())
+    }
+    /// The key that another medium is. Where it is not there, nothing is in the key.
+    fn external(&self, cmd: &mut Cmd, env: &Env, l: &Layer, node: Id, channel: i32, info: &mut RenderInfo) -> Result<Tex> {
+        let pic = match l.mattes.iter().find(|m| m.0 == node) {
+            Some((_, m)) => self.layer_alone(cmd, env, m, info)?,
+            None => {
+                info.warn("grade", "an external matte is not there: its node keys nothing".into());
+                None
+            }
+        };
+        let mut c = fx::Ctx::new(cmd, env, l.local_t, env.plan.stages(l).node);
+        fx::channel(&mut c, &pic.unwrap_or_else(|| fx::plain([0.0; 4])), channel)
     }
     /// What the effect of a node compares its input with: neighbouring frames, or small pictures of them and of this one.
     fn compared(&self, cmd: &mut Cmd, ev: &Eval, v: Vid, f: &Effect, info: &mut RenderInfo) -> Result<Vec<(i32, Tex)>> {

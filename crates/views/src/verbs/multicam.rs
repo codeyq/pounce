@@ -25,6 +25,7 @@ pub const STRINGS: &[Entry] = &[
     ("mc.attached", "Sound kept with {n} items", "已为 {n} 个素材保存外录声音"),
     ("mc.aligned", "{n} clips in sync, {m} left in place", "{n} 个片段已对齐，{m} 个保持原位"),
     ("mc.live", "Live switching", "实时切换"),
+    ("mc.no_page", "No more angles", "没有更多机位"),
     ("mc.dynamic", "Dynamic trim", "动态修剪"),
     ("mc.dynamic_hint", "{n} frames · K or release T: trim here · Esc: leave as it was", "{n} 帧 · K 或松开 T：修剪到此 · Esc：保持原样"),
     ("mc.dynamic_start", "Hold T and press J or L: the edit moves while it plays", "按住 T 并按 J 或 L：边播放边移动剪辑点"),
@@ -135,6 +136,8 @@ fn pictures(s: &Session) -> Vec<ClipRef> {
     }
     out
 }
+/// Commands that say how many angles the grid has.
+const GRID: [(&str, u8); 6] = [("multicam.gridAll", 0), ("multicam.grid2", 2), ("multicam.grid4", 4), ("multicam.grid9", 9), ("multicam.grid16", 16), ("multicam.grid25", 25)];
 pub fn update(s: &mut Session, ui: &mut Ui) {
     let m = media(s);
     let (pictured, sounds) = (m.iter().filter(|m| m.info.has_video()).count(), m.iter().filter(|m| !m.info.has_video() && m.info.has_audio()).count());
@@ -142,6 +145,19 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let clip = s.target_clip();
     let takes = clip.as_ref().map_or(0, |c| c.takes.len());
     ui.cmds.enable("multicam.group", when(s.f.p.media.len() > 1, "cut.need_media"));
+    if !s.win.cinema {
+        s.viewer.grid_full = false;
+    }
+    ui.cmds.enable("multicam.fullScreen", when(mc.is_some() || s.viewer.grid_full, "cut.not_multicam"));
+    ui.cmds.set_on("multicam.fullScreen", s.viewer.grid_full);
+    let pages = mc.as_ref().and_then(|c| s.f.p.seq(c.sequence)).map_or(0, |q| crate::viewer::angles::Grid::of(s.viewer.grid, q.video.len().max(q.audio.len()), 0).pages);
+    let page = s.viewer.grid_page as usize;
+    for (id, there) in [("multicam.previousPage", page > 0), ("multicam.nextPage", page + 1 < pages)] {
+        ui.cmds.enable(id, if pages == 0 { when(false, "cut.not_multicam") } else { when(there, "mc.no_page") });
+    }
+    for (id, n) in GRID {
+        ui.cmds.set_on(id, s.viewer.grid == n);
+    }
     for id in ["multicam.voice", "multicam.flatten", "multicam.resync"] {
         ui.cmds.enable(id, when(mc.is_some(), "cut.not_multicam"));
     }
@@ -206,7 +222,22 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         press(s, ui, n);
         return true;
     }
+    if let Some((_, n)) = GRID.iter().find(|x| x.0 == id) {
+        crate::viewer::angles::set_grid(s, *n);
+        let name = ui.cmds.label(id);
+        ui.set_hint(&name);
+        ui.relayout();
+        return true;
+    }
     match id {
+        "multicam.previousPage" => s.viewer.grid_page = s.viewer.grid_page.saturating_sub(1),
+        // (the grid keeps to the pages that there are)
+        "multicam.nextPage" => s.viewer.grid_page += 1,
+        "multicam.fullScreen" => {
+            let on = !(s.viewer.grid_full && s.win.cinema);
+            super::view::set_cinema(s, ui, on);
+            s.viewer.grid_full = on;
+        }
         "clip.multicam" => {
             let m = media(s);
             if m.len() < 2 {
@@ -354,6 +385,10 @@ struct Dynamic {
     /// It has moved.
     ran: bool,
 }
+/// An edge moves while it plays.
+pub fn trims(ui: &mut Ui) -> bool {
+    state(ui).dynamic.is_some()
+}
 /// J or L while T is held: true when that begins (or turns) a trim.
 pub fn shuttle(s: &mut Session, ui: &mut Ui, dir: f64) -> bool {
     if !ui.quasimode("trim.ripple") {
@@ -477,6 +512,7 @@ fn stop_trim(s: &mut Session, ui: &mut Ui, apply: bool) {
         } else {
             (a["clip"], a["edge"]) = (json!(addr(d.clip)), json!(edge));
         }
+        let a = crate::timeline::in_sync(s, a, true);
         s.run(ui, "trim", a);
         if let Some(c) = s.clip_ref(d.clip) {
             let t = if d.edge == Edge::Head { c.start } else { c.end() };

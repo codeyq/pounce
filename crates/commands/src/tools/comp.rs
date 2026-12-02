@@ -10,23 +10,23 @@ use std::sync::Arc;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "comp", title: "Compositions", zh: "合成", core: false, ro: false, destr: true, idem: false,
-            ops: &["kinds", "list", "get", "create", "effect", "unique", "reset", "delete", "add", "remove", "connect", "disconnect", "insert", "set", "move", "group", "ungroup", "publish", "unpublish", "copy", "paste", "duplicate", "shape_add", "shape_set", "shape_remove", "curve", "macro_save", "macro_list", "macro_add"],
-            desc: "Node compositions: graphs of loaders, merges, keys, masks, colour, text and shapes that make one picture, used as clips (create) or as effects of clips (effect). Parameters of a node: param_set/param_get/keyframe target comp:<comp>/<node>; links between parameters: param_set values {\"opacity\": {\"link\": \"@comp/7.amount * 2\"}} (link op=help). op=kinds(category?, kind?) what nodes there are with ports and parameters ; list ; get(comp) the graph ; create(clips? name? bin? force?) a composition of clips that looks as they do (one clip of footage keeps everything that is set on it; what cannot be the same picture is refused with the reason, force=true makes it all the same), or an empty one, which place(source={comp}) puts on a timeline as a generator ; effect(clip, comp? | name?) adds a composition as effect of a clip: its node 'input' is the picture ; unique(clip, fx?) gives a user a copy of its own ; reset(comp) the graph as it was made of its clips, or empty ; delete(comp) when nobody uses it ; add(comp, kind, after? node whose place in the wires it takes | to + port a wire it is put into, group?, media?, timeline?, values?, label?, pos?) ; remove(comp, nodes) ; connect(comp, from, to, port) port by name or number, to 0 = the output; from a control node to a parameter (port = its name) a data wire, out = which value of the control ; disconnect(comp, to, port) ; insert(comp, node, to, port) puts a node into a wire ; set(comp, node?, values: {label, enabled, lut, lut_mix, media, timeline, stream, runs, drop_zone} of a node or {name, light: auto|scene|display} of the composition) ; move(comp, positions: {node: [x, y]}) ; group(comp, nodes, name?) ; ungroup(comp, node) ; publish(comp, node, param, name?) offers a parameter to users ; unpublish(comp, id, group?) ; copy(comp, nodes) then paste(comp, group?, pos?) ; duplicate(comp, nodes) ; shape_add(comp, node, shape=ellipse|rectangle|path, points? [[x,y],...] or [{p, in, out, feather}], smooth?, open?, op?) outlines of mask.path and shape nodes, strokes of mask.paint (op_with=subtract erases), 0..1 of the frame ; shape_set(comp, node, shape id, points?, at? with key=true a keyed state, op?, invert?, opacity?, feather? [inside, outside] px@1080 of all points, name?, enabled?) ; shape_remove(comp, node, shape id) ; curve(comp, node, curve, points) of a grade node ; macro_save(comp, node? a group, name) ; macro_list ; macro_add(comp, name | path, group?).",
-            schema: || obj(json!({
+            ops: &["kinds", "list", "get", "create", "effect", "unique", "reset", "delete", "add", "remove", "connect", "disconnect", "insert", "set", "move", "group", "ungroup", "publish", "unpublish", "copy", "paste", "duplicate", "shape_add", "shape_set", "shape_remove", "curve", "macro_save", "macro_list", "macro_add", "publish_set", "annotate", "instance", "independent", "version_add", "version_choose", "version_remove", "cache", "check", "script_save", "script_list", "passes", "crypto", "pick", "calibrate"],
+            desc: "Node compositions: graphs of loaders, merges, keys, masks, colour, text and shapes that make one picture, used as clips (create) or as effects of clips (effect). Parameters of a node: param_set/param_get/keyframe target comp:<comp>/<node>; links between parameters: param_set values {\"opacity\": {\"link\": \"@comp/7.amount * 2\"}} (link op=help). op=kinds(category?, kind?) what nodes there are with ports and parameters ; list ; get(comp) the graph ; create(clips? name? bin? force?) a composition of clips that looks as they do (one clip of footage keeps everything that is set on it; what cannot be the same picture is refused with the reason, force=true makes it all the same), or an empty one, which place(source={comp}) puts on a timeline as a generator ; effect(clip, comp? | name?) adds a composition as effect of a clip: its node 'input' is the picture ; unique(clip, fx?) gives a user a copy of its own ; reset(comp) the graph as it was made of its clips, or empty ; delete(comp) when nobody uses it ; add(comp, kind, after? node whose place in the wires it takes | to + port a wire it is put into, group?, media?, timeline?, values?, label?, pos?) ; remove(comp, nodes) ; connect(comp, from, to, port) port by name or number, to 0 = the output; from a control node to a parameter (port = its name) a data wire, out = which value of the control ; disconnect(comp, to, port) ; insert(comp, node, to, port) puts a node into a wire ; set(comp, node?, values: {label, enabled, lut, lut_mix, media, timeline, stream, runs, drop_zone} of a node or {name, light: auto|scene|display} of the composition) ; move(comp, positions: {node: [x, y]}) ; group(comp, nodes, name?) ; ungroup(comp, node) ; publish(comp, node, param, name?) offers a parameter to users ; unpublish(comp, id, group?) ; copy(comp, nodes) then paste(comp, group?, pos?) ; duplicate(comp, nodes) ; shape_add(comp, node, shape=ellipse|rectangle|path, points? [[x,y],...] or [{p, in, out, feather}], smooth?, open?, op?) outlines of mask.path and shape nodes, strokes of paint and mask.paint (op_with=subtract erases; open, pressure), 0..1 of the frame ; shape_set(comp, node, shape id, points?, at? with key=true a keyed state, op?, invert?, opacity?, feather? [inside, outside] px@1080 of all points, name?, enabled?) ; shape_remove(comp, node, shape id) ; curve(comp, node, curve, points) of a grade node ; macro_save(comp, node? a group, name) ; macro_list ; macro_add(comp, name | path, group?) ; publish_set(comp, id, group?, name?, page?, range? [from, to] of its slider, [0, 0] as the parameter, place? in the list from 0) ; annotate(comp, group?, note=note|underlay|bookmark with text, rect [x, y, w, h] of the graph, color? | mark of one that is there: what is given changes, remove=true) ; instance(comp, node, pos?) the same node once more: what is set at one is set at all ; independent(comp, nodes) instances that go on alone ; version_add(comp, node, name?), version_choose(comp, node, number from 1), version_remove(comp, node, number) what else a node is set to ; cache(comp, node | nodes, on=true|false) keeps their pictures on disk, without on: what is kept ; check(code) a program of a custom node: what is wrong (kind syntax|name|type|arguments|limit, line, column), its values, its work; without code the language ; script_save(comp, node, name?) a custom node for the library, script_list ; add kind=custom script=<name> | values {code} ; passes(comp, media, group?) a loader for every layer of an OpenEXR file ; crypto(comp, node) what a Cryptomatte node can pick, pick(comp, node, at_xy [x, y] 0..1 of the frame | names, add=true|false) ; calibrate(comp, node, lines: [[[x, y], ...], ...] places of lines that are straight in the world, 0..1 of the frame) sets k1 and k2 of a lens node.",
+            schema: || obj(with(super::comp_more::schema(), json!({
                 "comp": st("Composition: id, comp:5, its name, or a clip that uses it."), "clips": clips_s(), "clip": st("Clip."), "fx": st("Effect id fx:88 (a composition that is an effect)."), "name": st("Name."),
                 "kind": st("Kind of node, e.g. merge, transform, key.screen, fx.gaussian_blur (op=kinds lists them)."), "category": st("Filter for kinds."),
                 "node": st("Node id, or address comp:5/7."), "nodes": strs("Node ids."), "from": st("Node whose output is read."), "out": st("Value of a control that goes over a data wire: value (default), a, b, c, point, color, color_b, switch."), "bin": st("Bin of a new composition."), "force": boolean("op=create: also when it will look different."), "to": st("Node that reads (0 = output)."), "port": json!({"type": ["string", "integer"], "description": "Port by name (fg, mask, ...) or number."}),
                 "after": st("Put behind this node: it reads that one, and what read that one reads the new one."), "group": st("Group node the new one is put into."), "media": st("Media of a loader."), "source": st("Timeline of a loader."),
                 "values": free("Parameters of the new node, or properties (op=set)."), "label": st("Label of a node."), "pos": nums("Place in the graph: x, y."), "positions": free("Node id -> [x, y]."), "param": st("Parameter id."), "id": st("Published parameter."),
-                "shape": st("ellipse, rectangle, path; or the id of an outline."), "points": json!({"type": "array", "items": {"type": ["array", "object"]}, "description": "Points: [x, y], or {p, in, out, feather}; of a curve: [x, y] 0..1."}), "smooth": boolean("Smooth handles through the points."), "open": boolean("The outline is not closed."), "op_with": en(&["add", "subtract", "intersect", "exclude"], "How an outline joins those before it."), "invert": boolean("Invert the outline."), "opacity": num("0..1"), "feather": nums("Soft band inside, outside (px@1080)."), "enabled": boolean("Outline has an effect."), "key": boolean("Keep the points as a keyed state at 'at'."), "interp": en(&["linear", "hold", "bezier"], "Between keyed states."),
+                "shape": st("ellipse, rectangle, path; or the id of an outline."), "points": points_s("Points: [x, y], or {p, in, out, feather}; of a curve: [x, y] 0..1."), "smooth": boolean("Smooth handles through the points."), "open": boolean("The outline is not closed."), "op_with": en(&["add", "subtract", "intersect", "exclude"], "How an outline joins those before it."), "invert": boolean("Invert the outline."), "opacity": num("0..1"), "feather": nums("Soft band inside, outside (px@1080)."), "enabled": boolean("Outline has an effect."), "key": boolean("Keep the points as a keyed state at 'at'."), "interp": en(&["linear", "hold", "bezier"], "Between keyed states."),
                 "at": time_s(), "curve": en(&["y", "r", "g", "b", "hue_hue", "hue_sat", "hue_lum", "lum_sat", "sat_sat", "sat_lum"], "Curve of a grade node."), "path": st("Macro file."), "overwrite": boolean("Replace an existing macro."), "timeline": tl_s()
-            })), run: comp }.into(),
+            }))), run: comp }.into(),
         D { name: "link", title: "Parameter links", zh: "参数链接", core: false, ro: false, destr: true, idem: true, ops: &["help", "list", "check", "set", "remove"],
             desc: "Values that are made by an expression over other parameters. op=help the language ; list(target?) every link with its expression, the value it makes now and what is wrong with it; who depends on target ; check(target, expression, at?) what an expression would make there, without setting it ; set(target with parameter, expression) as param_set {param: {\"link\": ...}} ; remove(target with parameter) keeps the own value (bake=true: the value it makes now).",
             schema: || obj(json!({"target": st("Address of a parameter: clip:12.opacity, comp:5/7.center, fx:88.radius, title:9.size, node:12/3.exposure."), "expression": st("Expression, e.g. @clip:12.opacity * 0.5 + 10."), "at": time_s(), "bake": boolean("Keep the value the link makes at 'at' as the own value."), "timeline": tl_s()})), run: link }.into(),
     ]
 }
-fn number(v: &str) -> Option<Id> {
+pub(super) fn number(v: &str) -> Option<Id> {
     v.rsplit(['/', ':']).next().and_then(|x| x.parse().ok())
 }
 /// The composition a call means.
@@ -79,7 +79,7 @@ fn of_this(a: &Args, id: Id) -> Result<()> {
     }
     Ok(())
 }
-fn node_id(a: &Args, key: &str) -> Result<Option<Id>> {
+pub(super) fn node_id(a: &Args, key: &str) -> Result<Option<Id>> {
     match a.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) => n.as_u64().map(Some).with_context(|| format!("{key}: not a node id")),
@@ -89,10 +89,10 @@ fn node_id(a: &Args, key: &str) -> Result<Option<Id>> {
         Some(v) => bail!("{key}: {v} is not a node id"),
     }
 }
-fn need_node(a: &Args, key: &str) -> Result<Id> {
+pub(super) fn need_node(a: &Args, key: &str) -> Result<Id> {
     node_id(a, key)?.with_context(|| format!("'{key}' is required"))
 }
-fn nodes(a: &Args) -> Result<Vec<Id>> {
+pub(super) fn nodes(a: &Args) -> Result<Vec<Id>> {
     let mut v: Vec<Id> = a.strings("nodes").iter().map(|s| number(s).with_context(|| format!("'{s}' is not a node id"))).collect::<Result<_>>()?;
     v.extend(node_id(a, "node")?);
     ensure!(!v.is_empty(), "'nodes' is required");
@@ -174,7 +174,7 @@ fn graph_json(c: &Comp, id: Id, whole: &Comp) -> Value {
                 o["inputs"] = Value::Object(wires)
             }
             if let Some(s) = n.schema() {
-                let v = n.params.to_view(s, None);
+                let v = pn_model::exact::view(&n.params, s, n.params.to_view(s, None));
                 if v.as_object().is_some_and(|m| !m.is_empty()) {
                     o["values"] = v
                 }
@@ -189,6 +189,16 @@ fn graph_json(c: &Comp, id: Id, whole: &Comp) -> Value {
             if n.sequence != 0 {
                 o["timeline"] = json!(format!("timeline:{}", n.sequence))
             }
+            if n.instance != 0 {
+                o["instance_of"] = json!(format!("comp:{id}/{}", n.instance))
+            }
+            if !n.versions.is_empty() {
+                o["versions"] = json!(n.versions.iter().enumerate().map(|(i, v)| json!({"number": i + 1, "name": v.name})).collect::<Vec<_>>());
+                o["version"] = json!(n.version + 1)
+            }
+            if n.keep {
+                o["cache"] = json!(true)
+            }
             if !n.shapes.is_empty() {
                 o["shapes"] = json!(n.shapes.iter().map(|s| json!({"shape": s.id, "name": s.name, "points": s.states.first().map_or(0, |x| x.points.len()), "states": s.states.len(), "op": s.op, "enabled": !s.off})).collect::<Vec<_>>())
             }
@@ -200,7 +210,19 @@ fn graph_json(c: &Comp, id: Id, whole: &Comp) -> Value {
         .collect();
     let mut o = json!({"nodes": nodes, "output": c.output});
     if !c.published.is_empty() {
-        o["published"] = json!(c.published.iter().map(|x| json!({"id": x.id, "name": x.name, "node": x.node, "param": x.param})).collect::<Vec<_>>())
+        o["published"] = json!(c.published.iter().map(|x| {
+            let mut p = json!({"id": x.id, "name": x.name, "node": x.node, "param": x.param});
+            if !x.page.is_empty() {
+                p["page"] = json!(x.page)
+            }
+            if let Some(r) = x.range {
+                p["range"] = json!(r)
+            }
+            p
+        }).collect::<Vec<_>>())
+    }
+    if !c.marks.is_empty() {
+        o["marks"] = json!(c.marks.iter().map(|m| json!({"mark": m.id, "note": m.kind, "text": m.text, "rect": m.rect, "color": m.color})).collect::<Vec<_>>())
     }
     o
 }
@@ -231,6 +253,10 @@ fn point(v: &Value) -> Result<VPoint> {
     let or = |k: &str, d: [f32; 2]| if v[k].is_null() { Ok(d) } else { pair(&v[k]) };
     Ok(VPoint { p, h_in: or("in", p)?, h_out: or("out", p)?, feather: or("feather", [0.0; 2])? })
 }
+/// The schema of the points of an outline.
+pub(super) fn points_s(what: &str) -> Value {
+    json!({"type": "array", "items": {"type": ["array", "object"]}, "description": what})
+}
 pub(crate) fn points(a: &Args, open: bool) -> Result<Option<Vec<VPoint>>> {
     let Some(list) = a.get("points").and_then(Value::as_array) else { return Ok(None) };
     let v: Vec<VPoint> = list.iter().map(point).collect::<Result<_>>()?;
@@ -246,7 +272,7 @@ fn given_at(app: &App, a: &Args, s: &Sequence) -> Result<Option<Time>> {
     if pn_model::actor() == "person" { Ok(t) } else { t.map(|t| crate::there::inside(s, t)).transpose() }
 }
 /// Comp time of a call: at the playhead of the clip that uses the composition.
-fn comp_at(app: &App, a: &Args, id: Id) -> Result<Time> {
+pub(super) fn comp_at(app: &App, a: &Args, id: Id) -> Result<Time> {
     let Ok(s) = app.seq(a) else { return Ok(Time::ZERO) };
     let at = given_at(app, a, &s)?.unwrap_or(app.playhead(&s));
     let p = app.project();
@@ -312,6 +338,8 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             return Ok(json!({"copied": n}).into());
         }
         "macro_save" => return macro_save(app, a),
+        "check" | "script_list" | "script_save" | "crypto" => return super::comp_more::read(app, a),
+        "cache" if a.get("on").is_none() => return super::comp_more::read(app, a),
         _ => {}
     }
     match a.op() {
@@ -402,7 +430,14 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "ungroup" => "Ungroup nodes",
         "paste" | "duplicate" => "Paste nodes",
         "move" => "Move nodes",
-        "publish" | "unpublish" => "Publish parameter",
+        "publish" | "unpublish" | "publish_set" => "Publish parameter",
+        "annotate" => "Note in the graph",
+        "instance" | "independent" => "Instance of a node",
+        "version_add" | "version_choose" | "version_remove" => "Version of a node",
+        "cache" => "Keep node on disk",
+        "passes" => "Add node",
+        "pick" => "Pick in the Cryptomatte",
+        "calibrate" => "Calibrate lens",
         "shape_add" | "shape_set" | "shape_remove" => "Outline",
         "delete" => "Delete composition",
         "reset" => "Reset composition",
@@ -418,7 +453,11 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         None
     };
     let clipboard = if op == "paste" { app.clipboard() } else { Value::Null };
+    let more = super::comp_more::ready(app, a, &c, op)?;
     let (r, info) = app.mutate(a, label, |p| {
+        if let Some(m) = &more {
+            return super::comp_more::write(p, id, group, a, m, at, pos()?);
+        }
         Ok(match op {
             "delete" => {
                 ed::delete_comp(p, id)?;
@@ -448,16 +487,40 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     None => 0,
                 };
                 let k = comp_kinds::kind(kind).with_context(|| format!("there is no kind of node '{kind}'. Similar: {}", nearest(kind, comp_kinds::all().iter().map(String::as_str)).join(", ")))?;
-                ensure!(media == 0 || kind == "media", "{} shows no media of its own: media is for a node of kind media", k.en);
+                ensure!(media == 0 || matches!(kind, "media" | "channel.crypto"), "{} shows no media of its own: media is for a node of kind media", k.en);
                 ensure!(sequence == 0 || kind == "timeline", "{} shows no timeline: source is for a node of kind timeline", k.en);
                 let mut n = ed::NewNode { kind: kind.into(), group, after: node_id(a, "after")?, wire, pos: pos()?, label: a.str("label").unwrap_or("").into(), media, sequence, ..Default::default() };
+                // (a custom node has the values that its program declares)
+                let code = match a.str("script") {
+                    Some(s) => {
+                        ensure!(kind == "custom", "script is for a node of kind custom");
+                        Some(super::comp_more::script(s)?)
+                    }
+                    None => a.get("values").and_then(|v| v["code"].as_str()).filter(|_| kind == "custom").map(str::to_string),
+                };
+                let mut schema = k.schema;
+                if let Some(code) = &code {
+                    n.params.set_text(pn_model::pixel_code::CODE, code);
+                    schema = pn_model::pixel_code::schema(code);
+                    if let (Ok(p), true) = (&*pn_model::pixel_code::program(code), n.label.is_empty()) {
+                        n.label = p.name.clone()
+                    }
+                }
                 if let Some(v) = a.get("values").and_then(Value::as_object) {
-                    for (x, v) in v {
-                        ensure!(k.schema.def(x).is_some(), "{} has no parameter '{x}'. Did you mean {}?", k.en, nearest(x, k.schema.defs.iter().map(|d| d.id)).join(", "));
-                        value::set(&mut n.params, k.schema, x, v, None, seq.as_deref())?
+                    for (x, v) in v.iter().filter(|x| !(x.0 == "code" && code.is_some())) {
+                        ensure!(schema.def(x).is_some(), "{} has no parameter '{x}'. Did you mean {}?", k.en, nearest(x, schema.defs.iter().map(|d| d.id)).join(", "));
+                        value::set(&mut n.params, schema, x, v, None, seq.as_deref())?
                     }
                 }
                 let node = ed::add_comp_node(p, id, &n)?;
+                // (the matte of a sequence begins where the loader of its pictures does)
+                if kind == "channel.crypto" && media != 0 {
+                    super::comp_more::beside_loader(p, id, node)?
+                }
+                // a grid to warp begins where the picture is
+                if kind == "warp.grid" {
+                    super::comp_more::fresh_grid(p, id, node)?
+                }
                 if let (Some(to), None, None) = (node_id(a, "to")?, wire, n.after) {
                     let port = if to == 0 { 0 } else { port_of(&c, to, a)? };
                     ed::connect_comp_nodes(p, id, node, to, port)?
@@ -583,7 +646,7 @@ pub(super) fn set(p: &mut Project, id: Id, a: &Args) -> Result<()> {
             return Ok(());
         };
         let n = c.find_mut(node).with_context(|| format!("there is no node {node}"))?;
-        for (k, of) in [("media", &["media"][..]), ("stream", &["media"]), ("timeline", &["timeline"])] {
+        for (k, of) in [("media", &["media", "channel.crypto"][..]), ("stream", &["media"]), ("timeline", &["timeline"])] {
             ensure!(!v.contains_key(k) || of.contains(&n.kind.as_str()), "{} has no {k}: that is for a node of kind {}", n.title(), of.join(", "))
         }
         for (k, x) in &v {
@@ -609,13 +672,13 @@ fn shape(p: &mut Project, id: Id, a: &Args, at: Time) -> Result<Value> {
     let op: Option<ShapeOp> = a.str("op_with").map(|s| serde_json::from_value(json!(s))).transpose()?;
     ed::mutate_comp(p, id, |p, c| {
         let n = c.find_mut(node).with_context(|| format!("there is no node {node}"))?;
-        ensure!(n.info().is_some_and(|k| k.is(flags::SHAPES)), "{} has no outlines: they belong to mask.path, mask.paint and shape nodes", n.title());
+        ensure!(n.info().is_some_and(|k| k.is(flags::SHAPES)), "{} has no outlines: they belong to mask.path, mask.paint, paint, warp.grid and shape nodes", n.title());
         let open = a.bool("open").unwrap_or(false);
         if a.op() == "shape_add" {
             let pts = match a.str("shape").unwrap_or("path") {
                 "ellipse" => vector::ellipse([0.5, 0.5], [0.2, 0.2]),
                 "rectangle" => vector::rectangle([0.5, 0.5], [0.2, 0.2]),
-                "path" => outline(points(a, open)?.context("'points' is required")?, open)?,
+                "path" => pressed(outline(points(a, open)?.context("'points' is required")?, open)?, a)?,
                 s => bail!("shape must be ellipse, rectangle or path, not '{s}'"),
             };
             let mut s = VShape { open, op: op.unwrap_or_default(), ..VShape::new(p.new_id(), pts) };
@@ -645,6 +708,21 @@ fn shape(p: &mut Project, id: Id, a: &Args, at: Time) -> Result<Value> {
         apply_shape(s, a)?;
         Ok(json!({"shape": sid}))
     })
+}
+/// How hard every point of a stroke was pressed, 0..1: one number for each, or as many as there are, spread evenly.
+fn pressed(mut v: Vec<VPoint>, a: &Args) -> Result<Vec<VPoint>> {
+    let l: Vec<f64> = a.list("pressure").iter().filter_map(Value::as_f64).collect();
+    if l.is_empty() {
+        return Ok(v);
+    }
+    ensure!(l.len() == a.list("pressure").len() && l.iter().all(|p| (0.0..=1.0).contains(p)), "pressure is numbers 0..1");
+    let n = v.len();
+    for (i, p) in v.iter_mut().enumerate() {
+        let x = if n < 2 { 0.0 } else { i as f64 / (n - 1) as f64 * (l.len() - 1) as f64 };
+        let (a, b) = (l[x.floor() as usize], l[(x.ceil() as usize).min(l.len() - 1)]);
+        p.feather = [(1.0 - (a + (b - a) * x.fract())) as f32, 0.0]
+    }
+    Ok(v)
 }
 /// A line has two points, what has an inside has three.
 pub(super) fn outline(v: Vec<VPoint>, open: bool) -> Result<Vec<VPoint>> {

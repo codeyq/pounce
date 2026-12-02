@@ -29,6 +29,7 @@ pub mod events;
 pub mod examples;
 mod foreign_facts;
 pub mod files;
+pub mod flashes;
 mod follows;
 pub mod help;
 mod help_zh;
@@ -108,6 +109,8 @@ pub struct App {
     pub together: together::Together,
     /// What happened, for those who follow it.
     pub events: Arc<events::Events>,
+    /// `keyframe op=auto`.
+    pub(crate) auto_key: std::sync::atomic::AtomicBool,
     clipboard: Mutex<Value>,
     last_notes: Mutex<Vec<String>>,
     /// The commit that the application is built from; empty when it does not say.
@@ -132,6 +135,9 @@ pub struct App {
     pub(crate) met: Mutex<std::collections::HashSet<std::path::PathBuf>>,
     /// A person's edit that is seen and whose light is being measured.
     pub(crate) following: Mutex<Option<tools::found::Following>>,
+    /// Which tracks have light that was measured, and which may show a timeline: asked by every edit.
+    pub(crate) lit: Mutex<pn_model::by_track::ByTrack<bool>>,
+    pub(crate) nests: Mutex<pn_model::by_track::ByTrack<bool>>,
 }
 thread_local! {
     static BATCH: RefCell<Option<Project>> = const { RefCell::new(None) };
@@ -191,7 +197,7 @@ pub struct ToolDef {
 impl ToolDef {
     /// May run longer than a client waits for an answer (analysis of whole clips); callers run it as a job.
     pub fn slow(&self) -> bool {
-        matches!(self.name, "media_analyze" | "media_ingest" | "audio_measure" | "audio_process" | "audio_units" | "light_report" | "sound_library" | "media_sync" | "motion_track" | "multicam" | "stabilize" | "mask" | "transcribe" | "assemble" | "recipe" | "qc" | "variant" | "media_search" | "privacy") || tools::slow(self.name)
+        matches!(self.name, "media_analyze" | "media_ingest" | "audio_measure" | "audio_process" | "audio_units" | "light_report" | "sound_library" | "media_sync" | "motion_track" | "multicam" | "stabilize" | "lens" | "mask" | "transcribe" | "assemble" | "recipe" | "qc" | "variant" | "media_search" | "privacy") || tools::slow(self.name)
     }
     /// It has an argument of that name.
     pub(crate) fn has(&self, arg: &str) -> bool {
@@ -245,6 +251,7 @@ impl App {
             recent: Default::default(),
             started: std::time::Instant::now(),
             activity: Default::default(),
+            auto_key: Default::default(),
             clipboard: Mutex::new(Value::Null),
             last_notes: Mutex::default(),
             commit: Default::default(),
@@ -258,6 +265,8 @@ impl App {
             made: Mutex::default(),
             met: Mutex::default(),
             following: Mutex::default(),
+            lit: Mutex::default(),
+            nests: Mutex::default(),
         })
     }
     /// Snapshot as seen by the current call (inside a batch: the draft so far; never another project than the one it began with).
@@ -283,6 +292,10 @@ impl App {
             }
         }
     }
+    /// The call is only rehearsed: what is no edit of the document does not happen either.
+    pub(crate) fn rehearsing(&self, a: &Args) -> bool {
+        DRY.get() || a.bool("dry_run") == Some(true)
+    }
     /// One undoable edit honoring dry_run / expect_rev / label and batches. Returns (result, info json with rev + diff).
     pub fn mutate<R>(&self, a: &Args, label: &str, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<(R, Value)> {
         self.mutate_key(a, label, "", f)
@@ -300,6 +313,8 @@ impl App {
             let mut draft = before.clone();
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, &mut draft, f));
             let (r, rip) = r?;
+            pn_model::edit::spread_nodes(&before, &mut draft, true)?;
+            tools::mixer::linked(&before, &mut draft);
             tools::color::settle(&mut draft);
             pn_model::queue::settle(&mut draft);
             check(&before, &draft)?;
@@ -327,6 +342,8 @@ impl App {
             let mut draft = (*before).clone();
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, &mut draft, f));
             let (r, rip) = r?;
+            pn_model::edit::spread_nodes(&before, &mut draft, true)?;
+            tools::mixer::linked(&before, &mut draft);
             tools::color::settle(&mut draft);
             pn_model::queue::settle(&mut draft);
             check(&before, &draft)?;
@@ -340,7 +357,7 @@ impl App {
             nested::tell(a, force, &mut info, &before, &draft)?;
             keyed::tell(a, force, &before, &draft)?;
             shared::tell(a, &mut info, &before, &draft);
-            shared::tell_nested(&mut info, &before, &draft);
+            self.tell_nested(&mut info, &before, &draft);
             follows::of(&before, &draft).told(self);
             windows::left_behind(&before, &draft).into_iter().chain(windows::held(&before, &draft)).chain(windows::fades(&before, &draft)).chain(windows::shortened(&before, &draft)).chain(tools::color::another_space(&before, &draft)).chain(unheard::told(&before, &draft)).chain(ducking::lost(&before, &draft)).for_each(value::warn);
             return Ok((r, info));
@@ -353,6 +370,8 @@ impl App {
             let before = p.clone();
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, p, f));
             let (r, rip) = r?;
+            pn_model::edit::spread_nodes(&before, p, true)?;
+            tools::mixer::linked(&before, p);
             tools::color::settle(p);
             pn_model::queue::settle(p);
             check(&before, p)?;
@@ -363,13 +382,13 @@ impl App {
             nested::tell(a, force, &mut info, &before, p)?;
             keyed::tell(a, force, &before, p)?;
             shared::tell(a, &mut info, &before, p);
-            shared::tell_nested(&mut info, &before, p);
+            self.tell_nested(&mut info, &before, p);
             follow = Some(follows::of(&before, p));
             windows::left_behind(&before, p).into_iter().chain(windows::held(&before, p)).chain(windows::fades(&before, p)).chain(windows::shortened(&before, p)).chain(tools::color::another_space(&before, p)).chain(unheard::told(&before, p)).chain(ducking::lost(&before, p)).for_each(value::warn);
             Ok(r)
         };
         // light that is stored with clips (fx op=measure) is measured of what the edit makes of them, outside of the lock of the history: one step, one revision
-        let edited = match tools::found::stored(doc) {
+        let edited = match tools::found::stored(self) {
             false => doc.edit_in(bound::opened(), expect, &label, key, change),
             true => {
                 bound::still_here(doc)?;
@@ -439,14 +458,14 @@ impl App {
         let mut draft = BATCH.with(|b| b.borrow_mut().take()).unwrap();
         let r = r.map_err(|_| anyhow!("internal error in batch"))??;
         let person = pn_model::actor() == "person";
-        if !dry && !person && tools::found::stored(&self.engine.doc) {
+        if !dry && !person && tools::found::stored(self) {
             tools::found::of_draft(&self.engine, &mut draft, None)
         }
         let mut info = if dry { json!({"dry_run": true}) } else { json!({}) };
         // what it leaves of what others show counts at its end
         nested::tell(a, force, &mut info, &base, &draft)?;
         shared::tell(a, &mut info, &base, &draft);
-        shared::tell_nested(&mut info, &base, &draft);
+        self.tell_nested(&mut info, &base, &draft);
         ducking::lost(&base, &draft).into_iter().for_each(value::warn);
         info["diff"] = diff::project(&base, &draft);
         let follow = follows::of(&base, &draft);
@@ -787,6 +806,9 @@ fn short_numbers(v: &mut Value) {
 fn timelines(p: &Project) -> String {
     p.sequences.values().map(|q| format!("{} (timeline:{})", q.name, q.id)).collect::<Vec<_>>().join(", ")
 }
+fn place_call(t: &str) -> String {
+    format!("track(op=set, track={t}, values={{\"position_lock\":false}})")
+}
 /// The model says that a track is locked; a command says which call unlocks it, and which does without.
 fn say_unlock(e: AnyError, t: &ToolDef, op: &str) -> AnyError {
     let s = format!("{e:#}");
@@ -794,6 +816,19 @@ fn say_unlock(e: AnyError, t: &ToolDef, op: &str) -> AnyError {
     if let Some((head, rest)) = s.split_once("is locked: unlock it to edit it") {
         let track = head.rsplit_once("track ").map(|x| x.1.trim()).filter(|t| args::is_track_label(t)).unwrap_or("V1");
         return anyhow!("{head}is locked: unlock it with {}{rest}", call(track));
+    }
+    // clips that stay where they are
+    if let Some((head, rest)) = s.split_once("are locked in place: unlock their places to edit them") {
+        let track = head.rsplit_once("track ").map(|x| x.1.trim()).filter(|t| args::is_track_label(t));
+        return match track {
+            Some(t) => anyhow!("{head}are locked in place: {} opens them{rest}; nothing was changed", place_call(t)),
+            None => anyhow!("{head}are locked in place: param_set(target=\"timeline:<id>\", values={{\"position_lock\":false}}) opens them{rest}; nothing was changed"),
+        };
+    }
+    if let Some((head, rest)) = s.split_once("are locked in place: unlock their places, or unlink the clips") {
+        let track = head.trim_end().strip_suffix(", whose clips").and_then(|h| h.rsplit_once(' ')).map(|x| x.1).filter(|t| args::is_track_label(t)).unwrap_or("V1");
+        let alone = if uses::takes(t.name, op, "linked") && t.has("linked") { "; linked=false leaves what lies there as it is" } else { "" };
+        return anyhow!("{head}are locked in place: open them with {}, or unlink the clips{alone}{rest}; nothing was changed", place_call(track));
     }
     // a partner of the clip lies on a locked track
     if let Some((head, (track, rest))) = s.split_once("is locked: unlock ").and_then(|x| Some((x.0, x.1.split_once(", or unlink the clips")?))).filter(|x| args::is_track_label(x.1.0)) {
@@ -804,7 +839,8 @@ fn say_unlock(e: AnyError, t: &ToolDef, op: &str) -> AnyError {
     match s.split_once(" track: unlock ").and_then(|x| Some((x.0, x.1.split_once(", target another one, or name the track")?))) {
         Some((head, (track, _))) if args::is_track_label(track) => {
             let name = if t.has("audio_track") && head.ends_with("audio") { "name another one (audio_track)" } else if t.has("track") { "name another one (track)" } else { "name another one" };
-            anyhow!("{head} track: {name}, or unlock it with {}; nothing was changed", call(track))
+            let call = if head.contains("locked in place") { place_call(track) } else { call(track) };
+            anyhow!("{head} track: {name}, or unlock it with {call}; nothing was changed")
         }
         _ => e,
     }
@@ -827,6 +863,7 @@ fn locked_untouched(before: &Project, after: &Project) -> Result<()> {
             let kept = Arc::ptr_eq(n, t) || n.clips.len() == t.clips.len() && n.clips.iter().zip(&t.clips).all(|(x, y)| Arc::ptr_eq(x, y) || same(x, y));
             ensure!(kept, "track {} is locked: unlock it to edit it", s.track_label(t.id));
         }
+        pn_model::edit::kept_places(s, now).map_err(|e| anyhow!("{e}"))?;
     }
     Ok(())
 }
@@ -863,14 +900,15 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         return r;
     }
     match (tool, a.op()) {
-        ("project", "validate" | "versions" | "restore" | "recent") | ("history" | "library", "list") | ("prefs", "get" | "presets" | "keymap_get") | ("ui_control", "state" | "menu") => (true, true),
+        ("project", "validate" | "versions" | "restore" | "recent") | ("history" | "library", "list") | ("library", "apply") | ("prefs", "get" | "presets" | "keymap_get") | ("ui_control", "state" | "menu") => (true, true),
         ("project", "recover") if a.get("path").is_none() => (true, true),
         ("history", "undo" | "revert") if a.get("actor").is_some() || a.op() == "revert" => (true, false),
         ("history", "log") | ("collab", "list" | "changes" | "follow") => (true, true),
         ("collab", _) | ("recipe", "setup" | "start" | "next" | "stop" | "export" | "eval") => (false, false),
         ("media_import", _) | ("assistants", "connect" | "disconnect") => (true, false),
+        ("media_table", "export") => (false, false),
         ("project" | "history" | "media_transcode" | "media_release", _)
-        | ("media_proxy", "generate" | "optimize" | "clear" | "mode" | "auto")
+        | ("media_proxy", "generate" | "optimize" | "clear" | "mode" | "auto" | "watch")
         // pictures that are kept on this Mac, and work that goes on
         | ("cache" | "tasks", _)
         | ("render_in_place", "start")
@@ -890,8 +928,11 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         | ("bin_file", "export")
         | ("diagnostics", "save")
         | ("comp", "macro_save")
-        | ("title", "template_save")
+        | ("title", "template_save" | "template_import")
         | ("render", "start" | "cancel" | "pause" | "resume") => (false, false),
+        // a profile of a lens is kept for every project; what it would be is told
+        ("lens", "save") => (true, false),
+        ("sizing", "save" | "preset_remove") => (false, false),
         // the queue is the project's; what renders is stopped when it is meant
         ("render", "clear" | "remove") => (true, false),
         // what would be copied is counted
@@ -902,8 +943,8 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         // a command of the interface
         ("command_run", _) if a.str("id").is_some_and(|i| i.contains('.')) => (false, false),
         // they leave out the part outside of the project themselves
-        ("interchange", "export") | ("mask", "remove") => (true, false),
-        ("render", "add") | ("variant", "render") => (true, a.bool("start") == Some(false)),
+        ("interchange", "export") | ("mask", "remove" | "wipe") => (true, false),
+        ("render", "add" | "patch") | ("variant", "render") => (true, a.bool("start") == Some(false)),
         _ => (true, true),
     }
 }

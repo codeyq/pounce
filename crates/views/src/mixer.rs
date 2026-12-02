@@ -367,7 +367,7 @@ impl Mixer {
                     s.run(ui, "param_set", json!({"targets": clips, "values": {"channel_mode": m}, "label": format!("{} · {label}", tr("audio.channels"))}));
                 }
                 Act::Mode(id, m) => set_mode(s, ui, id, m),
-                Act::Arm(id) => audio::voice::arm(s, id),
+                Act::Arm(id) => audio::voice::arm(s, ui, id),
                 Act::Clear => {
                     s.audio.clear_main();
                     s.audio.tracks.values_mut().for_each(|l| l.clear());
@@ -525,6 +525,7 @@ impl Mixer {
             if !track && !bus {
                 let modes = pn_audio::listen::LISTEN_MODES.map(|m| Choice::new(m.id(), audio::listen_name(m)));
                 extra = extra.sub(tr("audio.listen").text, Menu::choices(&modes, Some(audio::listening(s) as usize)));
+                extra = audio::room_menu(s, extra);
             }
             if track || bus {
                 let on = s.seq().is_some_and(|q| q.track(id).map_or_else(|| q.bus(id).is_some_and(|b| b.solo), |t| t.solo));
@@ -546,7 +547,7 @@ impl Mixer {
             extra = extra.sep().item("clear", tr("mixer.clear").text);
             extra = if track {
                 // the same commands as on the timeline
-                extra.cmds(&["gap.closeAll", "track.add", "track.lock", "track.sync", "track.autoSelect", "audio.arm", "track.display", "track.lanes"])
+                extra.cmds(&["gap.closeAll", "track.add", "track.lock", "track.positionLock", "track.sync", "track.autoSelect", "audio.arm", "track.display", "track.lanes"])
             } else {
                 let has = crate::kinds::offered(s, &o);
                 ["audio.normalize", "bus.add"].iter().filter(|x| has.contains(x)).fold(extra, |m, x| m.cmd(x))
@@ -558,6 +559,7 @@ impl Mixer {
                 set_mode(s, ui, id, m);
             } else if !track && !bus && pn_audio::listen::ListenMode::parse(&x).is_some() {
                 s.run(ui, "audio_monitor", json!({"op": "set", "mode": x}));
+            } else if !track && !bus && audio::room_run(s, ui, &x) {
             } else if let Some(k) = x.strip_prefix("fx:") {
                 strip::add_effect(s, ui, json!({"op": "add", "target": addr, "type": k}));
             } else if x == "lane" {

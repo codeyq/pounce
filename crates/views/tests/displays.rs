@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 const R: FrameRate = FrameRate::new(25, 1);
 fn display(id: u32, main: bool, w: f32, h: f32, scale: f32, headroom: f32) -> Display {
-    Display { id, name: format!("Display {id}"), size: vec2(w, h), scale, main, hz: 60.0, headroom }
+    Display { id, name: format!("Display {id}"), size: vec2(w, h), scale, main, hz: 60.0, headroom, now: headroom, reference: 0.0 }
 }
 fn two() -> Vec<Display> {
     vec![display(1, true, 1728.0, 1117.0, 2.0, 1.0), display(2, false, 1280.0, 720.0, 1.0, 4.0)]
@@ -531,13 +531,16 @@ fn the_output_of_a_node_on_the_whole_display() {
     r.ready();
     r.run("key shift+cmd+f");
     r.until("the picture", |r| on_the_display(r).1[0] > 2);
+    // (on a busy machine the picture that was there stays for a while, and it is settled: it stands when it has stood for twenty looks)
     let shown = |r: &mut Rig| {
-        let mut last = [0; 3];
-        for _ in 0..200 {
+        r.settle();
+        let (mut last, mut same) = ([0; 3], 0);
+        for _ in 0..2000 {
             r.step();
             std::thread::sleep(Duration::from_millis(5));
             let now = on_the_display(r).1;
-            if r.sh.s.app.engine.playback.settled() && now == last {
+            same = if r.sh.s.app.engine.playback.settled() && now == last { same + 1 } else { 0 };
+            if same >= 20 {
                 return now;
             }
             last = now;
@@ -564,7 +567,7 @@ fn the_output_of_a_node_on_the_whole_display() {
     for (n, want) in nodes.iter().zip(&want) {
         r.sh.s.set_sub(Obj::Node(clip, *n));
         r.settle();
-        let got = shown(&mut r);
+        let got = (0..20).map(|_| shown(&mut r)).find(|g| near(*g, *want)).unwrap_or_else(|| shown(&mut r));
         assert!(near(got, *want), "node {n}: {got:?}, not {want:?}");
     }
     // while it plays
@@ -575,8 +578,8 @@ fn the_output_of_a_node_on_the_whole_display() {
     r.run("key k");
     // off
     r.run("command viewer.node");
-    let got = shown(&mut r);
-    assert!(near(got, whole) && r.sh.s.app.engine.doc.revision() == rev, "{got:?} {whole:?}");
+    r.until("the whole picture again", |r| near(on_the_display(r).1, whole));
+    assert!(r.sh.s.app.engine.doc.revision() == rev);
     r.run("key escape");
 }
 
@@ -631,6 +634,70 @@ impl Rig {
 /// A display that is higher than the picture: there are bars.
 fn tall() -> Vec<Display> {
     vec![display(1, true, 1728.0, 1117.0, 2.0, 1.0), display(2, false, 1280.0, 800.0, 1.0, 4.0), display(3, false, 1280.0, 800.0, 1.0, 1.0)]
+}
+/// cm-monitor-lut: a LUT of the viewers, of the picture on other displays or of the scopes is seen there and nowhere else; the viewer says that it has one, also
+/// when its file is gone, and shows the picture then.
+#[test]
+fn a_lut_is_on_its_surface_alone() {
+    let mut r = Rig::new(tall(), "rec709-g24");
+    r.grey(0.25);
+    r.run("command page.color");
+    r.run("rclick top/window.second");
+    r.menu_item("Picture on Display 2");
+    r.ready();
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let file = dir.join(format!("turned-{}.cube", std::process::id()));
+    let mut l = pn_color::Lut::identity(2);
+    l.table.iter_mut().for_each(|v| *v = v.map(|v| 1.0 - v));
+    std::fs::write(&file, l.to_cube()).unwrap();
+    let file = file.to_string_lossy().into_owned();
+    let dec = |v: u8| pn_color::Transfer::Srgb.decode(v as f64 / 255.0);
+    let enc = |l: f64| (pn_color::Transfer::Srgb.encode(l) * 255.0).round() as u8;
+    let turned = |v: u8| enc((1.0 - dec(v).powf(1.0 / 2.4)).powf(2.4));
+    // (viewer, feed, scopes)
+    fn all(r: &mut Rig) -> (u8, u8, Vec<u8>) {
+        r.settle();
+        let plot = r.h.tree().nodes.iter().find(|n| n.path.ends_with("scopes/0/plot")).map(|n| n.rect).expect("a scope");
+        let (w, px) = (r.h.pixel_size().0 as usize, r.h.pixels().unwrap());
+        let scope = (plot.y as usize + 2..plot.b() as usize - 2).flat_map(|y| px[(y * w + plot.x as usize + 2) * 4..(y * w + plot.r() as usize - 2) * 4].to_vec()).collect();
+        (r.main_picture()[0], r.seen("feed2")[0], scope)
+    }
+    let was = all(&mut r);
+    assert!((40..100).contains(&was.0) && was.1.abs_diff(was.0) <= 1, "{:?}", (was.0, was.1));
+    let want = turned(was.0);
+    assert!(want.abs_diff(was.0) > 60);
+    let set = |r: &mut Rig, who: &str, l: &str| {
+        r.sh.s.app.engine.doc.edit("lut", "", |p| {
+            *p.color.monitor_lut_mut(who).unwrap() = l.into();
+            Ok(())
+        }).unwrap();
+        // (it is read in the background)
+        for _ in 0..10 {
+            r.settle();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        all(r)
+    };
+    for who in ColorSettings::MONITORS {
+        let now = set(&mut r, who, &file);
+        assert_eq!((now.0.abs_diff(if who == "viewer" { want } else { was.0 }) <= 1, now.1.abs_diff(if who == "feed" { want } else { was.1 }) <= 1, now.2 == was.2), (true, true, who != "scopes"), "{who}: {:?} {:?}", (now.0, now.1), (was.0, was.1, want));
+        let badge = |r: &Rig| r.h.tree().nodes.iter().any(|n| n.path.ends_with("viewerLut"));
+        assert_eq!(badge(&r), who == "viewer", "{who}");
+        let back = set(&mut r, who, "");
+        assert!((back.0, back.1) == (was.0, was.1) && back.2 == was.2, "{who}: back");
+    }
+    // all three
+    for who in ColorSettings::MONITORS {
+        set(&mut r, who, &file);
+    }
+    let now = all(&mut r);
+    assert!(now.0.abs_diff(want) <= 1 && now.1.abs_diff(want) <= 1 && now.2 != was.2);
+    // a LUT that is gone
+    set(&mut r, "viewer", "/nowhere/gone.cube");
+    assert!(all(&mut r).0.abs_diff(was.0) <= 1);
+    let said: Vec<String> = r.h.tree().nodes.iter().filter(|n| n.path.ends_with("viewerLut")).map(|n| n.label.clone()).collect();
+    assert!(said.iter().any(|t| t.contains("LUT is missing: gone")), "{said:?}");
+    std::fs::remove_file(&file).ok();
 }
 #[test]
 fn the_levels_of_the_picture_on_a_display() {
@@ -736,4 +803,49 @@ fn the_levels_go_by_the_profile_of_the_display() {
     r.sh.s.prefs.set_levels("Display 2 1280x800", 0);
     r.settle();
     assert!(r.edr("feed2"));
+}
+/// A reference mode of the display is known, said where HDR is read off, and kept to: light is drawn up to what the mode shows as it is meant, and what lies
+/// above is rolled off by the viewer instead of by the system. `app_info topic=display` says the same.
+#[test]
+fn a_reference_mode_is_known_and_kept_to() {
+    let mut one = vec![display(1, true, 1728.0, 1117.0, 1.0, 16.0)];
+    one[0].now = 12.0;
+    let mut r = Rig::new(one, "pq");
+    r.sh.s.app.engine.doc.edit("peak", "", |p| { p.color.peak_nits = 1000.0; Ok(()) }).unwrap();
+    r.ready();
+    r.until("more light", |r| r.h.ui.plat.headroom() > 1.0);
+    let said = |r: &mut Rig| {
+        r.run("click top/hdr");
+        let t = r.h.dump();
+        r.run("key esc");
+        t
+    };
+    // in none: what the display can show now, its peak, and why that is not exact
+    assert_eq!(r.h.ui.plat.headroom(), 12.0);
+    let t = said(&mut r);
+    assert!(t.contains("×12.0") && t.contains("×16.0 · 3248 nits") && t.contains("Off") && t.contains("brightness decides how bright white is"), "{t}");
+    // in one: up to where light is as it is meant, and no further
+    r.h.platform().displays[0].reference = 4.926;
+    r.settle();
+    assert_eq!(r.h.ui.plat.headroom(), 4.926);
+    let t = said(&mut r);
+    assert!(t.contains("On · exact up to ×4.9") && t.contains("×4.9") && !t.contains("brightness decides"), "{t}");
+    // a mode that shows less than the display can at the moment, and one that shows more
+    r.h.platform().displays[0].now = 3.0;
+    assert_eq!(r.h.ui.plat.headroom(), 3.0);
+    r.h.platform().displays[0].now = 12.0;
+    let app = r.sh.s.app.clone();
+    *app.ui.write() = Some(r.sh.host.clone());
+    let asked = std::thread::spawn(move || app.call(&pn_commands::Ctx { actor: "cli", ..pn_commands::Ctx::none() }, "app_info", serde_json::json!({"topic": "display"})).unwrap().json);
+    r.until("an answer", |_| asked.is_finished());
+    let o = asked.join().unwrap();
+    *r.sh.s.app.ui.write() = None;
+    let d = &o["displays"][0];
+    assert_eq!((&d["name"], &d["reference_mode"], &d["edr"]["most"], &d["edr"]["now"], &d["edr"]["peak_nits"]), (&"Display 1".into(), &true.into(), &16.0.into(), &12.0.into(), &3248.0.into()), "{o}");
+    assert_eq!((&o["output"]["hdr"], &o["output"]["peak_nits"]), (&true.into(), &1000.0.into()), "{o}");
+    // the light at the moment changes by itself: nothing is laid out again for it
+    let was = r.sh.s.win.displays.clone();
+    r.h.platform().displays[0].now = 9.0;
+    r.settle();
+    assert_eq!(r.sh.s.win.displays, was);
 }

@@ -2,7 +2,7 @@
 use super::SourceSpec;
 use super::primitives::{refresh_src_in, trim_head, trim_tail};
 use super::source::{Plan, SLOP, Want, plan};
-use super::transaction::{Ed, Sel, Tr, tx};
+use super::transaction::{Ed, Sel, Tr, in_place};
 use crate::model::*;
 use pn_base::*;
 
@@ -90,7 +90,7 @@ fn settle_takes(c: &mut Clip) {
 /// Another take for the place of a clip and its linked sound. It is not shown yet. `sound` false: the sound keeps what it has.
 /// Returns its index.
 pub fn add_take(p: &mut Project, seq: Id, clip: Id, src: &SourceSpec, sound: bool) -> Result<usize> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let all = slot(e, clip)?;
         let pl: Plan = plan(e, src, Want::Natural)?;
         ensure!(pl.clip.has_source(), "'{}' has no source: a take is media, a compound or a multicam clip", pl.clip.name);
@@ -125,7 +125,7 @@ pub fn add_take(p: &mut Project, seq: Id, clip: Id, src: &SourceSpec, sound: boo
 /// Shows take `to` in the place of the clip and its linked sound. Everything set on the clips stays; the take comes as it was when it was last
 /// in use, with what was trimmed since trimmed from it too (`Keep`), or in its own length (`Ripple`).
 pub fn select_take(p: &mut Project, seq: Id, clip: Id, to: usize, length: TakeLength) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let all = slot(e, clip)?;
         let main = e.c(all[0].tr, all[0].i).clone();
         ensure!(!main.takes.is_empty(), "'{}' has no takes", main.name);
@@ -177,13 +177,14 @@ pub fn select_take(p: &mut Project, seq: Id, clip: Id, to: usize, length: TakeLe
         let old: Vec<Sel> = news.iter().map(|x| x.0).collect();
         let own: Vec<(Tr, Time)> = old.iter().map(|s| (s.tr, e.c(s.tr, s.i).end())).collect();
         let edited: Vec<Tr> = own.iter().map(|x| x.0).collect();
+        let links: Vec<Id> = old.iter().map(|s| e.c(s.tr, s.i).link).filter(|l| *l != 0).collect();
         e.take(&old);
         let end = main.end();
         if d.0 > 0 {
             e.open_time(end, d, &own)?;
         } else if d.0 < 0 {
             let ranges: Vec<_> = e.free_ranges(end + d, end, &edited).into_iter().map(|(x, y)| (x, y, edited.clone())).collect();
-            e.close_ranges(&ranges)?;
+            e.close_ranges_of(&ranges, &links)?;
         }
         for (s, n) in news {
             ensure!(e.is_free(s.tr, n.start, n.end()), "there is no room for take {} on {}", to + 1, e.label(s.tr));
@@ -229,7 +230,7 @@ pub fn finalise_takes(p: &mut Project, seq: Id, clip: Id) -> Result<()> {
     })
 }
 fn each(p: &mut Project, seq: Id, clip: Id, f: impl Fn(&mut Clip) -> Result<()>) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let all = slot(e, clip)?;
         ensure!(!e.c(all[0].tr, all[0].i).takes.is_empty(), "'{}' has no takes", e.c(all[0].tr, all[0].i).name);
         for s in all {

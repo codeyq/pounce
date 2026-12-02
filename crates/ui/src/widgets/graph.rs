@@ -5,7 +5,7 @@ use crate::core::grammar;
 use crate::core::{
     Axes, CmdPhase, Cursor, EditPhase, ItemEvent, ItemOut, Items, ItemsOpts, Key, Mods, Nav, NavOpts, RectExt, Selection, Sense, View,
 };
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::render::{Align, BoxStyle, ImageOpts, Radii};
 use crate::text::{Elide, Font};
 use crate::theme::*;
@@ -210,23 +210,34 @@ pub struct GraphOut<K> {
 }
 /// Dry run of a connection: Err = why not.
 pub type CanConnect<'a> = &'a dyn Fn((usize, u8), (usize, u8)) -> Result<(), String>;
+/// What lies behind the cards: drawn and pressed before them, in front of the canvas.
+pub type Behind<'a> = &'a dyn Fn(&mut Ui, Rect, &View);
 pub struct NodeGraph<'a> {
     key: &'a str,
     wires: &'a [Wire<'a>],
     can: Option<CanConnect<'a>>,
     map: bool,
+    behind: Option<Behind<'a>>,
 }
 #[derive(Default, Clone)]
 struct State {
     /// End of the wire being dragged that stays.
     wire: Option<(Port, Option<usize>)>,
+    /// End of a wire that was pressed by a key: the next one is its other end.
+    armed: Option<Port>,
+    on_wire: bool,
     base: Vec<(usize, Vec2)>,
     last: Vec<(usize, Vec2)>,
     copying: bool,
 }
 impl<'a> NodeGraph<'a> {
     pub fn new(key: &'a str, wires: &'a [Wire<'a>]) -> Self {
-        NodeGraph { key, wires, can: None, map: false }
+        NodeGraph { key, wires, can: None, map: false, behind: None }
+    }
+    /// Notes and fields behind the cards.
+    pub fn behind(mut self, f: Behind<'a>) -> Self {
+        self.behind = Some(f);
+        self
     }
     /// Small map in the corner while the graph does not fit the view; pressing or dragging it pans.
     pub fn minimap(mut self) -> Self {
@@ -287,6 +298,9 @@ impl<'a> NodeGraph<'a> {
         };
         let opts = ItemsOpts { movable: true, verbs: true, create: true, clears: true, ..Default::default() };
         let mut it = Items::begin(ui, "nodes", area, sel, &range, opts);
+        if let Some(f) = self.behind {
+            f(ui, area, &v)
+        }
         let at = {
             let w = v.to_world(area, ui.input.mouse);
             vec2(w.0 as f32, w.1 as f32)
@@ -319,18 +333,23 @@ impl<'a> NodeGraph<'a> {
         for (n, out) in nodes.iter().zip(&outs) {
             self.card(ui, area, &v, n, out);
         }
-        self.ports(ui, area, id, &nodes, &wires, &outs, &scr, k, &mut st);
+        self.ports(ui, area, id, &nodes, &wires, &outs, &scr, k, &mut st, &mut acts);
         self.wire_drag(ui, area, id, &nodes, &wires, &scr, k, at, &mut st, &mut acts);
-        let order = || nodes.iter().map(|n| n.key.clone()).collect::<Vec<K>>();
+        // (source and output are no objects)
+        let order = || nodes.iter().filter(|n| !matches!(n.kind, CardKind::Source | CardKind::Output)).map(|n| n.key.clone()).collect::<Vec<K>>();
         let nav_fn = |lead: Option<&K>, _: i32, dy: i32| -> Option<K> {
-            let i = nodes.iter().position(|n| Some(&n.key) == lead)? as i32;
-            let n = nodes.len() as i32;
+            if dy == 0 {
+                return nodes.iter().find(|n| Some(&n.key) == lead).map(|n| n.key.clone());
+            }
+            let v = order();
+            let i = v.iter().position(|k| Some(k) == lead)? as i32;
+            let n = v.len() as i32;
             let j = match dy {
                 i32::MIN => 0,
                 i32::MAX => n - 1,
                 d => (i + d).clamp(0, n - 1),
             };
-            Some(nodes[j as usize].key.clone())
+            Some(v[j as usize].clone())
         };
         let (events, _) = it.end(ui, &order, &nav_fn);
         if let Some(m) = mv {
@@ -384,7 +403,7 @@ impl<'a> NodeGraph<'a> {
         ui.pop_scope();
         let n_nodes = nodes.len();
         ui.node(id, self.key, area, Role::Canvas, tr("ui.node_graph").text, |n| {
-            n.value(format!("{n_nodes} nodes"));
+            n.value(trf("ui.n_nodes", &[("n", &n_nodes.to_string())]));
         });
         let hovered = outs.iter().position(|o| o.resp.hovered);
         GraphOut { events, acts, nav, at, hovered }
@@ -505,14 +524,21 @@ impl<'a> NodeGraph<'a> {
                     st.wire = Some((keep, Some(*i)));
                 }
             }
-            if !w.addr.is_empty()
-                && ui.subject() == w.addr
+            let at = !w.addr.is_empty() && ui.subject() == w.addr || ui.has_focus(wid) && ui.focus_ring(wid);
+            if at
                 && matches!(ui.peek_command(), Some(("object.remove" | "object.removeClose", CmdPhase::Press)))
             {
                 ui.any_command();
                 acts.push(GraphAct::Disconnect(*i));
             }
             let mid = crate::render::bezier_at(p, 0.5);
+            let pressed = ui.key_stop(id.child("wires"), rect(mid.x - 6.0, mid.y - 6.0, 12.0, 12.0), wid);
+            ui.claim_verbs(wid);
+            // it is taken off where it ends: what is pressed next is its other end
+            if pressed {
+                st.armed = Some(Port { node: w.from.0, out: true, port: w.from.1 });
+            }
+            st.on_wire |= ui.has_focus(wid);
             let label = format!("{} → {}", name_of(&nodes[w.from.0]), name_of(&nodes[w.to.0]));
             let seg = format!("wire.{i}");
             ui.node(wid, seg.as_str(), rect(mid.x - 6.0, mid.y - 6.0, 12.0, 12.0), Role::Link, &label, |n| {
@@ -564,8 +590,15 @@ impl<'a> NodeGraph<'a> {
         scr: &dyn Fn(Vec2) -> Vec2,
         k: f32,
         st: &mut State,
+        acts: &mut Vec<GraphAct>,
     ) {
         let t = ui.theme;
+        let mut armed = std::mem::take(&mut st.on_wire);
+        // Esc gives up what was begun (G-26)
+        if st.armed.is_some() && ui.input.take(Mods::NONE, Key::Escape) {
+            st.armed = None;
+            ui.relayout();
+        }
         for (i, n) in nodes.iter().enumerate() {
             let over = outs[i].resp.hovered;
             for (out, port, p) in n.ports() {
@@ -584,7 +617,28 @@ impl<'a> NodeGraph<'a> {
                     });
                 }
                 let key = port == KEY_PORT;
-                let hot = o.hovered || over;
+                // by keys: one end, then the other
+                let here = Port { node: i, out, port };
+                let pressed = ui.key_stop(id.child("ports"), rect(c.x - 8.0, c.y - 8.0, 16.0, 16.0), pid);
+                if pressed && !n.locked {
+                    match st.armed.take() {
+                        Some(a) if a.out != out && a.node != i && (a.port == KEY_PORT) == key => {
+                            let (from, to) = if out { ((i, port), (a.node, a.port)) } else { ((a.node, a.port), (i, port)) };
+                            match self.can.map_or(Ok(()), |f| f(from, to)) {
+                                Ok(()) => acts.push(GraphAct::Connect { from, to, replaces: None }),
+                                Err(why) => ui.set_hint(&why),
+                            }
+                        }
+                        Some(a) if a == here => {}
+                        _ => st.armed = Some(here),
+                    }
+                }
+                let chosen = st.armed == Some(here);
+                armed |= ui.has_focus(pid);
+                if chosen && ui.has_focus(pid) {
+                    ui.set_hint(tr("ui.wire_from").text);
+                }
+                let hot = o.hovered || over || chosen;
                 let d = (if hot { 11.0 } else { 9.0 }) * k.clamp(0.6, 1.0);
                 let tint = match (n.kind, out, port) {
                     (CardKind::Splitter, true, _) | (CardKind::Combiner, false, _) => [t.ch_r, t.ch_g, t.ch_b][(port as usize).min(2)],
@@ -592,8 +646,8 @@ impl<'a> NodeGraph<'a> {
                     _ => t.text_2,
                 };
                 let tint = if n.off || n.silenced { t.text_4 } else { tint };
-                let target =
-                    st.wire.is_some_and(|(p, _)| p.out != out && (p.port == KEY_PORT) == key) && (ui.input.mouse - c).len() <= REACH;
+                let target = chosen
+                    || st.wire.is_some_and(|(p, _)| p.out != out && (p.port == KEY_PORT) == key) && (ui.input.mouse - c).len() <= REACH;
                 let fill = if target {
                     t.accent
                 } else if linked {
@@ -623,10 +677,14 @@ impl<'a> NodeGraph<'a> {
                 ui.tooltip(&o, name.text, None, None);
                 let seg = format!("{}.{}{}", seg_of(n, i), if out { "out" } else { "in" }, if key { "k".into() } else { port.to_string() });
                 ui.node(pid, seg.as_str(), rect(c.x - 8.0, c.y - 8.0, 16.0, 16.0), Role::Link, name.text, |x| {
-                    x.flag(Flags::CHECKED, linked);
+                    x.flag(Flags::CHECKED, linked).flag(Flags::SELECTED, chosen);
                     x.min_hit = 14.0;
                 });
             }
+        }
+        // the keyboard has gone elsewhere: nothing is begun
+        if !armed {
+            st.armed = None;
         }
     }
     #[allow(clippy::too_many_arguments)]

@@ -28,10 +28,12 @@ pub fn graph_curve(g: &Grade, node: Id) -> Grade {
     if let Some(n) = g.node_mut(node) {
         n.enabled = true;
         n.curves = Curves::default();
+        n.shapes.clear();
+        n.warp.clear();
         n.windows.clear();
         n.lut.clear();
         n.key_in = 0;
-        for id in ["saturation", "color_boost", "hue", "soft_low", "soft_high", "qual_on", "key_gain", "key_offset", "key_invert", "key_blur", "mix"] {
+        for id in ["saturation", "color_boost", "hue", "soft_low", "soft_high", "qual_on", "key_gain", "key_offset", "key_invert", "key_blur", "mix", "matte", "curve_shape"] {
             n.params.reset(id)
         }
     }

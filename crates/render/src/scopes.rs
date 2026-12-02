@@ -119,6 +119,9 @@ pub struct ScopeStyle {
     pub sqrt_histogram: bool,
     /// Tinted diagram behind the CIE trace.
     pub cie_fill: bool,
+    /// What lies outside of this gamut is red on the CIE diagrams.
+    #[serde(skip)]
+    pub gamut: Option<Gamut>,
 }
 impl Default for ScopeStyle {
     fn default() -> Self {
@@ -133,6 +136,7 @@ impl Default for ScopeStyle {
             scale: Scale::Auto,
             sqrt_histogram: true,
             cie_fill: false,
+            gamut: None,
         }
     }
 }
@@ -235,6 +239,11 @@ fn cie_bins(uv: bool) -> f32 {
 pub fn analyze(cmd: &mut Cmd, q: &Queue, src: &Source, want: &[Scope], o: &AnalyzeOpts) -> Result<Analysis> {
     record(cmd, q, src, want, o, false)
 }
+/// The kernel that looks at every pixel: waves, their chroma, vectors, CIE, light of HDR, tints, vectors of HLS, numbers of colour, without the noise.
+fn accumulate(what: [bool; 9]) -> Result<ComputePso> {
+    let c: Vec<(u32, Const)> = what.iter().enumerate().map(|(k, b)| (k as u32, Const::Bool(*b))).collect();
+    kernel("sc_accumulate", &c)
+}
 fn record(cmd: &mut Cmd, q: &Queue, src: &Source, want: &[Scope], o: &AnalyzeOpts, color: bool) -> Result<Analysis> {
     let (w, h) = (src.tex.width(), src.tex.height());
     let r = o.roi.unwrap_or([0.0, 0.0, 1.0, 1.0]);
@@ -331,20 +340,7 @@ fn record(cmd: &mut Cmd, q: &Queue, src: &Source, want: &[Scope], o: &AnalyzeOpt
         or(a.tint.as_ref()),
     ];
     let clear = kernel("sc_clear", &[])?;
-    let acc = kernel(
-        "sc_accumulate",
-        &[
-            (0, Const::Bool(wave_on)),
-            (1, Const::Bool(chroma)),
-            (2, Const::Bool(vec_on.is_some())),
-            (3, Const::Bool(cie_on.is_some())),
-            (4, Const::Bool(hdr)),
-            (5, Const::Bool(tint_on)),
-            (6, Const::Bool(vec_on == Some(Scope::VectorscopeHls))),
-            (7, Const::Bool(color)),
-            (8, Const::Bool(o.low_pass)),
-        ],
-    )?;
+    let acc = accumulate([wave_on, chroma, vec_on.is_some(), cie_on.is_some(), hdr, tint_on, vec_on == Some(Scope::VectorscopeHls), color, o.low_pass])?;
     let (red, norm) = (kernel("sc_reduce", &[])?, kernel("sc_norm", &[])?);
     cmd.compute("scopes.clear", |e| {
         e.pipeline(&clear);
@@ -405,6 +401,17 @@ impl Analysis {
             view = [v.x0, v.y0, v.per_px, uv as u32 as f32];
             dims[2] = locus(uv).len() as u32;
         }
+        let mut col = TRACE;
+        let cie = uv || kind == Scope::Cie1931;
+        if cie {
+            col[4] = [0.0; 4]
+        }
+        if let (true, Some(g)) = (cie, st.gamut) {
+            let (r, gr, b, _) = g.primaries();
+            let at = |p: Xy| if uv { xy_to_uv([p.0 as f32, p.1 as f32]) } else { [p.0 as f32, p.1 as f32] };
+            let [r, gr, b] = [r, gr, b].map(at);
+            (col[3], col[4]) = ([r[0], r[1], gr[0], gr[1]], [b[0], b[1], 1.0, 0.0])
+        }
         let pt = st.scale_factor.clamp(0.25, 8.0);
         ScD {
             target: [1.0 / target[0] as f32, 1.0 / target[1] as f32, pt.max(1.5), (PANE_GAP * pt).round().max(1.0)],
@@ -414,7 +421,7 @@ impl Analysis {
             dims,
             view,
             luma: [k[0] as f32, k[1] as f32, k[2] as f32, 0.0],
-            col: TRACE,
+            col,
         }
     }
     /// Draw a scope into `rect` (target pixels) of an open pass. Premultiplied over whatever is there; the pipeline blends.
@@ -715,7 +722,11 @@ pub fn render_png(q: &Queue, src: &Source, kind: Scope, st: &ScopeStyle, o: &Ana
     pn_media::encode_image(&render_to_image(q, src, kind, st, o, w, h)?, pn_media::ImageFormat::Png8, 1.0)
 }
 /// Compile every pipeline ahead of first use.
+/// With what the panel shows before anybody has chosen: a waveform or a parade, and a vectorscope when there is room for two; of SDR and of HDR.
 pub fn warm(f: Fmt) -> Result<()> {
+    for (vectors, hdr) in [(true, false), (false, false), (true, true), (false, true)] {
+        accumulate([true, false, vectors, false, hdr, false, false, false, false])?;
+    }
     for fs in ["sc_wave_fs", "sc_vector_fs", "sc_hist_fs", "sc_cie_fs"] {
         draw_pso(fs, f)?;
     }

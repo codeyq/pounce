@@ -58,6 +58,8 @@ pub struct Person {
     pub hair_len: f32,
     /// 1 open, 0 closed.
     pub lids: f32,
+    /// The mouth: 0 closed, 1 wide open.
+    pub open: f32,
     /// Radians.
     pub yaw: f32,
     pub pitch: f32,
@@ -77,6 +79,7 @@ impl Default for Person {
             brow: 1.0,
             hair_len: 1.0,
             lids: 1.0,
+            open: 0.0,
             yaw: 0.0,
             pitch: 0.0,
         }
@@ -88,6 +91,8 @@ enum Part {
     Hair,
     Eye,
     Lip,
+    /// The inside of the mouth.
+    Mouth,
     Brow,
     Shirt,
     Trousers,
@@ -176,7 +181,11 @@ impl Person {
         take(lid, Part::Skin);
         let w = 0.21 * self.mouth;
         take(ellipsoid(p, [0.0, -0.435, 0.715], [w, 0.045, 0.10]), Part::Lip);
-        take(ellipsoid(p, [0.0, -0.505, 0.705], [w * 0.85, 0.055, 0.10]), Part::Lip);
+        let down = 0.17 * self.open;
+        if self.open > 0.0 {
+            take(ellipsoid(p, [0.0, -0.470 - down * 0.5, 0.728], [w * 0.78, 0.5 * down + 0.012, 0.085]), Part::Mouth);
+        }
+        take(ellipsoid(p, [0.0, -0.505 - down, 0.705 - 0.06 * self.open], [w * (0.85 - 0.15 * self.open), 0.055, 0.10]), Part::Lip);
         take(capsule(m, [0.14, 0.345, 0.80], [0.46, 0.335, 0.62], 0.030 * self.brow), Part::Brow);
         if self.hair_len > 0.0 {
             let cap = ellipsoid(p, [0.0, 0.24, -0.12], [0.84, 0.92, 0.92]);
@@ -215,6 +224,7 @@ impl Person {
             Part::Skin => self.skin,
             Part::Hair => self.hair,
             Part::Lip => [self.skin[0] * 0.86, self.skin[1] * 0.50, self.skin[2] * 0.52],
+            Part::Mouth => [0.07, 0.02, 0.02],
             Part::Brow => mul(self.hair, 0.8),
             Part::Shirt => self.shirt,
             Part::Trousers => [0.16, 0.16, 0.19],

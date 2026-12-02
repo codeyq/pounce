@@ -25,10 +25,11 @@ pub(crate) fn scoped<R>(a: &Args, p: &mut Project, f: impl FnOnce(&mut Project) 
 fn ripples(a: &Args) -> bool {
     matches!(a.op(), "ripple_delete" | "extract" | "close_gap" | "close_all_gaps" | "ripple") || a.bool("ripple") == Some(true) || a.op() == "extend" && a.str("mode") == Some("ripple")
 }
-/// `ripple: {moved: [{track, by, clips}], stayed: [tracks], black: [...], out_of_sync: [...]}` in the result; `by` can be written into an
+/// `ripple: {moved: [{track, by, clips}], stayed: [tracks], captions: {shortened, removed}, black: [...], out_of_sync: [...]}` in the result; `by` can be written into an
 /// argument as it stands. Black and lost sync that were not there before are warned about, with the place, the length and what closes them.
 pub(crate) fn tell(a: &Args, info: &mut Value, r: &RippleReport, before: &Project, after: &Project) {
-    let none = r.moved.is_empty() && r.stayed.is_empty();
+    let captions = !r.shortened.is_empty() || !r.gone.is_empty();
+    let none = r.moved.is_empty() && r.stayed.is_empty() && !captions && r.layers.is_empty();
     if none && !ripples(a) {
         return left_apart(a, info, before, after);
     }
@@ -40,7 +41,15 @@ pub(crate) fn tell(a: &Args, info: &mut Value, r: &RippleReport, before: &Projec
     if !stayed.is_empty() {
         crate::warn(info, Some(format!("{} did not follow the ripple (no room, locked, or linked to what stays)", stayed.join(", "))))
     }
+    if !r.layers.is_empty() {
+        let cut: Vec<String> = r.layers.iter().map(|id| label(*id)).collect();
+        crate::warn(info, Some(format!("{}: layers of what was edited lost the same time, so that they stay with their track", cut.join(", "))))
+    }
     let mut o = json!({"moved": moved, "stayed": stayed});
+    if captions {
+        // (what they said in time that closed, G-97 h)
+        o["captions"] = json!({"shortened": r.shortened.len(), "removed": r.gone.len()});
+    }
     let (mut black, mut sync) = (vec![], vec![]);
     for (id, s) in &after.sequences {
         let Some(was) = before.sequences.get(id).filter(|w| !std::sync::Arc::ptr_eq(w, s)) else { continue };

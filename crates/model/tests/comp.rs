@@ -525,10 +525,30 @@ fn ports_match_the_kinds() {
         let k = comp_kinds::kind(&id).unwrap();
         let mut p = Project::default();
         let c = new_comp(&mut p, "");
-        let (i, m, n) = (add(&mut p, c, "color"), add(&mut p, c, "mask.rect"), add(&mut p, c, &id));
+        let (i, m, o, n) = (add(&mut p, c, "color"), add(&mut p, c, "mask.rect"), add(&mut p, c, "shape.rect"), add(&mut p, c, &id));
         for (at, d) in k.ports.iter().enumerate() {
-            connect_comp_nodes(&mut p, c, if d.ty == PortType::Mask { m } else { i }, n, at)
-                .unwrap_or_else(|e| panic!("{id}.{}: {e}", d.id));
+            let from = match d.ty {
+                PortType::Mask => m,
+                PortType::Shape => o,
+                _ => i,
+            };
+            connect_comp_nodes(&mut p, c, from, n, at).unwrap_or_else(|e| panic!("{id}.{}: {e}", d.id));
+            // and what does not fit is refused with the way out
+            match d.ty {
+                PortType::Image => {
+                    for (bad, word) in [(m, "Set Alpha"), (o, "Draw Shape")] {
+                        let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
+                        assert!(e.contains(word), "{id}.{}: {e}", d.id)
+                    }
+                }
+                PortType::Shape => {
+                    for bad in [i, m] {
+                        let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
+                        assert!(e.contains("only shape nodes"), "{id}.{}: {e}", d.id)
+                    }
+                }
+                _ => connect_comp_nodes(&mut p, c, o, n, at).unwrap(),
+            }
         }
         sound(&p);
     }
@@ -951,4 +971,82 @@ fn damage_in_what_it_was_made_of_is_said() {
     let before = q.clone();
     assert!(reset_comp(&mut q, comp).is_err());
     assert_eq!(q, before);
+}
+
+/// Instances are set alike whichever of them is set; one that goes takes nothing along; versions hold what was set; notes stand in their graph.
+#[test]
+fn instances_versions_and_notes() {
+    let mut p = Project::default();
+    let c = new_comp(&mut p, "");
+    let a = add(&mut p, c, "gain");
+    let b = instance_comp_node(&mut p, c, a, None).unwrap();
+    let d = instance_comp_node(&mut p, c, b, None).unwrap();
+    let other = add(&mut p, c, "gain");
+    let k = comp_kinds::kind("gain").unwrap().schema;
+    let set = |p: &mut Project, n: Id, v: f32| mutate_comp(p, c, |_, g| g.find_mut(n).unwrap().params.set_f(k, "exposure", v)).unwrap();
+    let get = |p: &Project, n: Id| p.comp(c).unwrap().find(n).unwrap().params.float(k, "exposure", Time::ZERO);
+    for (n, v) in [(a, 1.0), (b, 2.0), (d, 3.0)] {
+        set(&mut p, n, v);
+        assert_eq!([a, b, d].map(|n| get(&p, n)), [v; 3], "set at {n}");
+        assert_eq!(get(&p, other), 0.0);
+    }
+    // wires, places, names are of each
+    mutate_comp(&mut p, c, |_, g| {
+        g.find_mut(b).unwrap().label = "mine".into();
+        g.find_mut(b).unwrap().connect(0, other);
+        Ok(())
+    })
+    .unwrap();
+    let n = |p: &Project, id| p.comp(c).unwrap().find(id).cloned();
+    assert_eq!((n(&p, a).unwrap().label, n(&p, a).unwrap().inputs), (String::new(), vec![]));
+    // the node itself goes: the others are instances of each other
+    remove_comp_nodes(&mut p, c, &[a]).unwrap();
+    sound(&p);
+    set(&mut p, d, 4.0);
+    assert_eq!((get(&p, b), get(&p, d)), (4.0, 4.0));
+    let load = copy_comp_nodes(&p, c, &[d]).unwrap();
+    let e = paste_comp_nodes(&mut p, c, 0, &load, None).unwrap()[0];
+    set(&mut p, b, 5.0);
+    assert_eq!((get(&p, d), get(&p, e)), (5.0, 5.0), "a copy of an instance is one");
+    let c2 = new_comp(&mut p, "");
+    let away = paste_comp_nodes(&mut p, c2, 0, &load, None).unwrap()[0];
+    assert_eq!(p.comp(c2).unwrap().find(away).unwrap().instance, 0);
+    free_instances(&mut p, c, &[e]).unwrap();
+    set(&mut p, e, 6.0);
+    assert_eq!((get(&p, b), get(&p, d), get(&p, e)), (5.0, 5.0, 6.0));
+    assert!(free_instances(&mut p, c, &[e]).is_err() && instance_comp_node(&mut p, c, 9999, None).is_err());
+    // versions
+    assert_eq!(add_node_version(&mut p, c, e, "warm").unwrap(), 2);
+    set(&mut p, e, 7.0);
+    assert_eq!(add_node_version(&mut p, c, e, "").unwrap(), 3);
+    set(&mut p, e, 8.0);
+    for (v, want) in [(1, 6.0), (3, 8.0), (2, 7.0)] {
+        choose_node_version(&mut p, c, e, v).unwrap();
+        assert_eq!((get(&p, e), n(&p, e).unwrap().version), (want, v - 1));
+    }
+    assert!(choose_node_version(&mut p, c, e, 4).is_err() && choose_node_version(&mut p, c, e, 0).is_err());
+    // the one that counts goes: the one before it counts; the last one is the node
+    remove_node_version(&mut p, c, e, 2).unwrap();
+    assert_eq!((get(&p, e), n(&p, e).unwrap().versions.len()), (6.0, 2));
+    remove_node_version(&mut p, c, e, 2).unwrap();
+    assert_eq!((get(&p, e), n(&p, e).unwrap().versions.len(), n(&p, e).unwrap().version), (6.0, 0, 0));
+    assert!(remove_node_version(&mut p, c, e, 1).is_err());
+    // instances and versions: another version of one is that of all
+    add_node_version(&mut p, c, b, "").unwrap();
+    set(&mut p, b, 1.5);
+    choose_node_version(&mut p, c, b, 1).unwrap();
+    assert_eq!((get(&p, b), get(&p, d)), (5.0, 5.0));
+    // notes
+    let m = GraphNote { kind: GraphNoteKind::Note, text: "look here".into(), rect: [10.0, 20.0, 200.0, 80.0], ..Default::default() };
+    let id = set_mark(&mut p, c, 0, &m).unwrap();
+    set_mark(&mut p, c, 0, &GraphNote { id, text: "done".into(), ..m.clone() }).unwrap();
+    assert_eq!(p.comp(c).unwrap().marks, vec![GraphNote { id, text: "done".into(), ..m.clone() }]);
+    assert!(set_mark(&mut p, c, 0, &GraphNote { rect: [0.0, 0.0, 0.0, 10.0], ..m.clone() }).is_err());
+    assert!(set_mark(&mut p, c, 0, &GraphNote { id: 4711, ..m.clone() }).is_err() && remove_marks(&mut p, c, 0, &[4711]).is_err());
+    let text = project_bytes(&p, None).unwrap();
+    let back = project_from_str(&text, None).unwrap();
+    assert_eq!(back.comp(c), p.comp(c));
+    remove_marks(&mut p, c, 0, &[id]).unwrap();
+    assert!(p.comp(c).unwrap().marks.is_empty());
+    sound(&p);
 }

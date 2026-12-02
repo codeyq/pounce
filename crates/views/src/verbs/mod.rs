@@ -4,6 +4,7 @@ pub mod answer;
 pub mod audio;
 pub mod bus;
 pub mod cut;
+pub mod cutting;
 pub mod document;
 pub mod everyday;
 pub mod gap;
@@ -25,6 +26,7 @@ pub mod taken;
 pub mod time;
 pub mod title;
 pub mod trans;
+pub mod trimming;
 pub mod view;
 pub mod vision;
 
@@ -32,7 +34,7 @@ use crate::session::Session;
 use pn_ui::prelude::{CmdPhase, Ui, tr};
 
 pub type Handler = fn(&mut Session, &mut Ui, &str, CmdPhase) -> bool;
-const AREAS: [Handler; 17] = [outline::run, range::run, everyday::run, time::run, multicam::run, trans::run, cut::run, keyframe::run, object::run, grade::run, vision::run, speech::run, story::run, audio::run, media::run, document::run, view::run];
+const AREAS: [Handler; 20] = [cutting::run, outline::run, trimming::run, title::run, range::run, everyday::run, time::run, multicam::run, trans::run, cut::run, keyframe::run, object::run, grade::run, vision::run, speech::run, story::run, audio::run, media::run, document::run, view::run];
 
 /// States that buttons, menus and the palette show: availability with a reason, on/off, labels with a direction. Once per frame, before the panels.
 pub fn update(s: &mut Session, ui: &mut Ui) {
@@ -40,9 +42,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     time::update(s, ui);
     everyday::update(s, ui);
     cut::update(s, ui);
+    cutting::update(s, ui);
     multicam::update(s, ui);
     sync::update(s, ui);
     trans::update(s, ui);
+    trimming::update(s, ui);
     object::update(s, ui);
     keyframe::update(s, ui);
     grade::update(s, ui);

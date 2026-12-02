@@ -9,15 +9,15 @@ use std::collections::BTreeMap;
 const FACTS: &[&str] = &["name", "reel", "timecode", "rate", "size", "length"];
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "conform", title: "Conform", zh: "套底", core: false, ro: false, destr: false, idem: true, ops: &["report", "run", "link", "edl"],
-            desc: "Matches the events of a timeline with recordings of the project by name, reel, timecode, rate, size and length. op=report: for every event the recordings that fit and which rule chose (reel+timecode+name, then reel+timecode, name+timecode, reel+name, name); two that fit equally well are told apart by rate and size, else the event is ambiguous and nothing is chosen ; run links the events that have one answer, keeping the frames that are shown by timecode (one undoable step) ; link(clip, media, by=timecode|start) by hand ; path writes the report as .csv .html .pdf ; edl(kind=missing|preconformed, path): the events without media, or the cut against a finished master whose timecode is the timeline's. which=offline (default) | all; require=[facts that have to agree]; bin limits the recordings.",
-            schema: || obj(json!({"which": en(&["offline", "all"], "Events."), "require": {"type": "array", "items": {"type": "string", "enum": FACTS}, "description": "Facts that have to agree."}, "bin": st("Only recordings of this bin."), "clip": st("clip id"), "media": st("media id"), "by": en(&["timecode", "start"], "What stays: the timecode that is shown, or the place in the file."), "kind": en(&["missing", "preconformed"], "Which list."), "path": st("File."), "overwrite": boolean("Replace an existing file."), "limit": int("Most rows (default 300)."), "timeline": tl_s()})), run }.into(),
+        D { name: "conform", title: "Conform", zh: "套底", core: false, ro: false, destr: false, idem: true, ops: &["report", "run", "link", "edl", "lock", "conflicts", "resolve", "reconform", "compare"],
+            desc: "Matches the events of a timeline with recordings of the project by name, reel, timecode, rate, size and length. op=report: for every event the recordings that fit and which rule chose (reel+timecode+name, then reel+timecode, name+timecode, reel+name, name); two that fit equally well are told apart by rate and size, else the event is ambiguous and nothing is chosen ; run links the events that have one answer, keeping the frames that are shown by timecode (one undoable step) ; link(clip, media, by=timecode|start) by hand ; path writes the report as .csv .html .pdf ; edl(kind=missing|preconformed, path): the events without media, or the cut against a finished master whose timecode is the timeline's ; lock(clips, on=true) settles the recordings of clips: run, link, resolve and reconform leave them ; conflicts(clips?) events that more than one recording fits by the strongest rule, with who fits and which would be taken ; resolve(clips?, prefer?, media?) takes it: by prefer (timecode, rate, size, linked: the one it has, larger, longer, newer, name, in this order when nothing is said; the same whatever order the recordings came in), or media for one event ; reconform(clips?, bin or folder, by) links every event anew with a recording of a bin, or of a folder of a disk (what fits comes into the project) ; compare(path or media, from?, to?, offset?, limit_unlike=0.03) the cut beside a movie of it (an offline reference), frame by frame: where they differ, by which clips, and how many frames a shot was slipped. which=offline (default) | all; require=[facts that have to agree]; bin limits the recordings.",
+            schema: || obj(json!({"which": en(&["offline", "all"], "Events."), "require": {"type": "array", "items": {"type": "string", "enum": FACTS}, "description": "Facts that have to agree."}, "bin": st("Only recordings of this bin."), "clip": st("clip id"), "media": st("media id"), "by": en(&["timecode", "start"], "What stays: the timecode that is shown, or the place in the file."), "kind": en(&["missing", "preconformed"], "Which list."), "path": st("File."), "overwrite": boolean("Replace an existing file."), "limit": int("Most rows (default 300)."), "clips": clips_s(), "on": boolean("lock: false unlocks."), "prefer": {"type": "array", "items": {"type": "string", "enum": super::conform_more::PREFER}, "description": "What decides, in this order."}, "folder": st("Folder of a disk."), "from": time_s(), "to": time_s(), "offset": dur_s("Where the movie begins on the timeline, may be negative."), "limit_unlike": super::num("How unlike two pictures are that differ, 0.001 to 1."), "space": st("Output space the timeline is seen in (default: its own)."), "timeline": tl_s()})), run }.into(),
     ]
 }
 /// What an event says about the recording it wants.
-struct Want<'a> {
-    clip: &'a Clip,
-    media: &'a MediaItem,
+pub(super) struct Want<'a> {
+    pub clip: &'a Clip,
+    pub media: &'a MediaItem,
     /// Seconds of timecode it shows, when there is one.
     tc: Option<(f64, f64)>,
 }
@@ -29,13 +29,13 @@ fn day(m: &MediaItem, t: Time) -> Option<f64> {
 fn stem(s: &str) -> String {
     file_stem(s).to_lowercase()
 }
-fn want<'a>(p: &'a Project, c: &'a Clip) -> Option<Want<'a>> {
+pub(super) fn want<'a>(p: &'a Project, c: &'a Clip) -> Option<Want<'a>> {
     let m = p.media.get(&c.media)?;
     let (a, b) = c.source_range();
     Some(Want { clip: c, media: m, tc: day(m, a).zip(day(m, b)) })
 }
 /// Which facts agree. Unknown ones agree with nothing.
-fn facts(w: &Want, m: &MediaItem) -> Vec<&'static str> {
+pub(super) fn facts(w: &Want, m: &MediaItem) -> Vec<&'static str> {
     let mut v = vec![];
     let names = [stem(&w.media.path), stem(&w.media.name), stem(&w.clip.name)];
     let mine = [stem(&m.path), stem(&m.name)];
@@ -66,14 +66,14 @@ fn facts(w: &Want, m: &MediaItem) -> Vec<&'static str> {
     }
     v
 }
-const RULES: &[&[&str]] = &[&["reel", "timecode", "name"], &["reel", "timecode"], &["name", "timecode"], &["reel", "name", "length"], &["name", "length"]];
-enum Answer {
+pub(super) const RULES: &[&[&str]] = &[&["reel", "timecode", "name"], &["reel", "timecode"], &["name", "timecode"], &["reel", "name", "length"], &["name", "length"]];
+pub(super) enum Answer {
     Found(Id, &'static [&'static str]),
     /// The rule that left a choice, and what it left.
     Several(&'static [&'static str], Vec<Id>),
     Nothing,
 }
-fn answer(w: &Want, pool: &[&MediaItem], require: &[String]) -> Answer {
+pub(super) fn answer(w: &Want, pool: &[&MediaItem], require: &[String]) -> Answer {
     let all: Vec<(Id, Vec<&str>)> = pool.iter().map(|m| (m.id, facts(w, m))).filter(|(_, f)| require.iter().all(|r| f.contains(&r.as_str()))).collect();
     for rule in RULES {
         let hit: Vec<&(Id, Vec<&str>)> = all.iter().filter(|(_, f)| rule.iter().all(|r| f.contains(r))).collect();
@@ -91,7 +91,7 @@ fn answer(w: &Want, pool: &[&MediaItem], require: &[String]) -> Answer {
     }
     Answer::Nothing
 }
-fn pool<'a>(p: &'a Project, a: &Args, w: &Want) -> Result<Vec<&'a MediaItem>> {
+pub(super) fn pool<'a>(p: &'a Project, a: &Args, w: &Want) -> Result<Vec<&'a MediaItem>> {
     let bin = a.get("bin").map(|v| media::bin_of(p, v)).transpose()?;
     let gone = p.trashed_bins();
     let inside = |mut b: Id| {
@@ -116,7 +116,7 @@ pub(super) fn read_on(c: &mut Clip, from: &MediaItem, to: &MediaItem) {
     }
 }
 /// Links a clip with another recording; what is shown stays by timecode where both have one.
-fn relink(c: &mut Clip, from: &MediaItem, to: &MediaItem, by_tc: bool) -> Result<()> {
+pub(super) fn relink(c: &mut Clip, from: &MediaItem, to: &MediaItem, by_tc: bool) -> Result<()> {
     let shift = match (by_tc, day(from, Time::ZERO), day(to, Time::ZERO)) {
         (true, Some(x), Some(y)) => {
             let r = to.info.tc_rate.or(to.info.video.first().map(|v| v.rate)).unwrap_or_default();
@@ -142,7 +142,7 @@ fn rows(p: &Project, s: &Sequence, a: &Args) -> Result<Vec<(Id, Id, Answer, Vec<
     for t in s.video.iter().chain(&s.audio) {
         for c in t.clips.iter().filter(|c| c.kind == ClipKind::Media) {
             let Some(w) = want(p, c) else { continue };
-            if !all && !w.media.offline {
+            if c.conform_lock || !all && !w.media.offline {
                 continue;
             }
             let pool = pool(p, a, &w)?;
@@ -188,7 +188,6 @@ fn table(p: &Project, s: &Sequence, rows: &[(Id, Id, Answer, Vec<&'static str>)]
     t
 }
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
-    let _ = c;
     let p = app.project();
     let s = app.seq(a)?;
     // also where no event asks for it
@@ -228,6 +227,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                             Err(e) => failed.push(json!({"clip": cid(*clip), "error": format!("{e:#}")})),
                         }
                     }
+                    pn_model::edit::settle_sequence(q, s.id);
                     Ok(())
                 })?;
                 o = with(info, o);
@@ -240,6 +240,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let (clip, m) = (a.id("clip")?, a.id("media")?);
             let x = s.clip(clip).cloned().with_context(|| format!("no clip:{clip}"))?;
             ensure!(x.kind == ClipKind::Media, "{} is no recording", x.name);
+            ensure!(!x.conform_lock, "{} is locked: conform op=lock with on=false lets it go", cid(clip));
             let to = p.media.get(&m).cloned().with_context(|| format!("no media:{m}"))?;
             let from = p.media.get(&x.media).cloned().with_context(|| format!("no media:{}", x.media))?;
             let by_tc = a.str("by") != Some("start");
@@ -247,11 +248,13 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 let mut n = Clip::clone(&x);
                 relink(&mut n, &from, &to, by_tc)?;
                 *q.clip_mut(s.id, clip)? = n;
+                pn_model::edit::settle_sequence(q, s.id);
                 Ok(())
             })?;
             info
         }
-        _ => edl(app, a, &p, &s)?,
+        "edl" => edl(app, a, &p, &s)?,
+        _ => return super::conform_more::run(app, c, a),
     }
     .into())
 }

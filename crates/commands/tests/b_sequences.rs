@@ -48,6 +48,10 @@ fn every_format_comes_back() {
         ("exr", json!({"image_format": "exr", "color_space": "linear-rec709"}), 0.004),
         ("exr", json!({"image_format": "exr"}), 0.0006),
         ("dpx", json!({"image_format": "dpx10"}), 0.0011),
+        ("dpx", json!({"image_format": "dpx12"}), 0.0006),
+        ("dpx", json!({"image_format": "dpx16"}), 0.0006),
+        // (a log of ten bits: what is nearly black is nearly that)
+        ("cin", json!({"image_format": "cineon", "color_space": "cineon"}), 0.03),
         ("tif", json!({"image_format": "tiff8"}), 0.0041),
         ("tif", json!({"image_format": "tiff16"}), 0.0006),
         ("png", json!({"image_format": "png8"}), 0.0041),
@@ -75,6 +79,10 @@ fn every_format_comes_back() {
         let m = o["imported"][0]["id"].as_str().unwrap().to_string();
         let i = k.app.project().media[&m[6..].parse::<Id>().unwrap()].info.clone();
         assert_eq!((i.video[0].frames, i.container.as_str(), i.video[0].width, i.video[0].height), (6, "image_sequence", 320, 180), "{what}");
+        // as deep as it was asked for, and in the space that the header says
+        if let Some(bits) = match set["image_format"].as_str().unwrap() { "dpx10" | "cineon" => Some(10), "dpx12" => Some(12), "dpx16" => Some(16), _ => None } {
+            assert_eq!((i.video[0].bit_depth, i.color_space.as_str()), (bits, if ext == "cin" { "cineon" } else { SPACE }), "{what}");
+        }
         let has_tc = matches!(ext, "exr" | "dpx");
         assert_eq!(i.start_tc, Some(if has_tc { 3600 * 25 + 3 } else { 3 }), "{what}: {:?}", i.meta);
         let id = {
@@ -99,9 +107,9 @@ fn every_format_comes_back() {
 #[test]
 fn pictures_say_their_timecode() {
     let Some(mov) = movie() else { return };
-    for (n, d, start, drop) in [(24, 1, "10:11:12:13", false), (24_000, 1001, "00:00:10:00", false), (25, 1, "23:59:58:20", false), (30_000, 1001, "01:00:59;28", true), (30_000, 1001, "01:00:59:28", false), (60, 1, "02:03:04:50", false), (50, 1, "00:00:00:00", false)] {
+    for (at, (n, d, start, drop)) in [(24, 1, "10:11:12:13", false), (24_000, 1001, "00:00:10:00", false), (25, 1, "23:59:58:20", false), (30_000, 1001, "01:00:59;28", true), (30_000, 1001, "01:00:59:28", false), (60, 1, "02:03:04:50", false), (50, 1, "00:00:00:00", false)].into_iter().enumerate() {
         let rate = FrameRate::new(n, d);
-        for (ext, fmt) in [("exr", "exr"), ("dpx", "dpx10")] {
+        for (ext, fmt) in [("exr", "exr"), ("dpx", ["dpx10", "dpx12", "dpx16"][at % 3])] {
             let k = empty("b-sequences-tc");
             film(&k, &mov, rate, start, drop);
             let out = k.dir.join("out");
@@ -147,4 +155,26 @@ fn pictures_say_their_timecode() {
         let m = o["imported"][0]["id"].as_str().unwrap().to_string();
         assert_eq!(k.app.project().media[&m[6..].parse::<Id>().unwrap()].info.start_tc, Some(3));
     }
+}
+/// Cineon has no place for a space: anything but film log is refused before it is written, with what to do; stills too.
+#[test]
+fn cineon_holds_film_log_alone() {
+    let Some(mov) = movie() else { return };
+    let k = empty("b-sequences-cineon");
+    film(&k, &mov, FrameRate::new(25, 1), "01:00:00:00", false);
+    for kind in ["image_sequence", "still"] {
+        for space in ["", "rec709", "acescct"] {
+            let mut s = json!({"kind": kind, "image_format": "cineon"});
+            if !space.is_empty() {
+                s["color_space"] = json!(space);
+            }
+            let e = k.no("render", json!({"op": "add", "path": k.dir.join("no.cin"), "from": "3f", "to": "4f", "settings": s}));
+            assert!(e.contains("Cineon files hold film log"), "{kind} {space}: {e}");
+        }
+    }
+    assert!(!k.dir.join("no.cin").exists());
+    let j = k.ok("render", json!({"op": "add", "path": k.dir.join("yes.cin"), "from": "3f", "to": "4f", "settings": {"kind": "still", "image_format": "cineon", "color_space": "cineon"}}));
+    assert_eq!(k.ok("job", json!({"op": "wait", "job": j["job"], "timeout": 25}))["state"], "done");
+    let i = pn_media::load_image(&k.dir.join("yes.cin")).unwrap();
+    assert_eq!((i.w, i.h, i.color_space.as_str()), (320, 180, "cineon"));
 }

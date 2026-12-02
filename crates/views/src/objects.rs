@@ -277,7 +277,10 @@ impl Obj {
                 .map(|(i, l)| if l.is_empty() { format!("{:02}", i + 1) } else { format!("{:02} {l}", i + 1) })
                 .unwrap_or_else(|| "01".into()),
             Obj::CompNode(c, n) => p.comp(*c).and_then(|c| c.find(*n)).map(crate::comp::node_name).unwrap_or_default(),
-            Obj::Fx(_, f) => seq.and_then(|s| effect_schema(s, *f)).map(schema_name).unwrap_or_default().into(),
+            Obj::Fx(_, f) => match seq.and_then(|s| find_fx(s, *f)) {
+                Some(e) if e.kind == "comp" => effect_name(p, e),
+                _ => seq.and_then(|s| effect_schema(s, *f)).map(schema_name).unwrap_or_default().into(),
+            },
             Obj::Window(c, n, w) => seq
                 .and_then(|s| s.clip(*c))
                 .and_then(|c| c.grade.as_ref())
@@ -353,6 +356,17 @@ pub fn effect_schema(s: &Sequence, id: Id) -> Option<&'static ParamSchema> {
     let video = s.picture_fx().chain(s.tracks().flat_map(|t| t.clips.iter()).flat_map(|c| &c.fx)).any(|x| x.id == id);
     if video { schemas::video_fx(&e.kind) } else { schemas::audio_fx(&e.kind) }.or_else(|| fx_schema(&e.kind))
 }
+/// What an effect is called: a composition has a name of its own (one of those that come with Pounce in the language that is spoken).
+pub fn effect_name(p: &Project, e: &Effect) -> String {
+    if e.kind != "comp" {
+        return fx_schema(&e.kind).map_or_else(|| e.kind.clone(), |s| schema_name(s).to_string());
+    }
+    let name = p.comp(e.comp).map_or("", |g| g.name.as_str());
+    match pn_model::graphics::GRAPHICS.iter().find(|g| g.en == name) {
+        Some(g) => pn_ui::i18n::pick(g.en, g.zh).to_string(),
+        None => name.to_string(),
+    }
+}
 pub fn preset_name(x: &str) -> String {
     // a name that was given, or the name of a preset of one's own
     if let Some(n) = pn_engine::library::shelf().name(x) {
@@ -363,6 +377,8 @@ pub fn preset_name(x: &str) -> String {
         return pn_ui::i18n::pick(p.en, p.zh).to_string();
     }
     let s = match k {
+        "generator" if id.starts_with(TEMPLATE) => return id[TEMPLATE.len()..].to_string(),
+        "fx" | "generator" if pn_model::graphics::graphic(id).is_some() => return pn_model::graphics::graphic(id).map_or(id.into(), |g| pn_ui::i18n::pick(g.en, g.zh).to_string()),
         "fx" => fx_schema(id),
         "afx" => schemas::audio_fx(id),
         "title" => return schemas::TITLE_PRESETS.iter().find(|t| t.id == id).map_or(id.into(), |t| pn_ui::i18n::pick(t.en, t.zh).to_string()),
@@ -373,6 +389,12 @@ pub fn preset_name(x: &str) -> String {
         _ => None,
     };
     s.map(|s| schema_name(s).to_string()).unwrap_or_else(|| id.to_string())
+}
+/// A template of the library, as a generator ("generator:template:Name").
+pub const TEMPLATE: &str = "template:";
+/// An effect of pictures: one of the table, or a graphic that is an effect of a clip.
+pub fn picture_fx(id: &str) -> bool {
+    schemas::video_fx(id).is_some() || id == pn_model::graphics::MAGNIFIER
 }
 pub fn find_fx(s: &Sequence, id: Id) -> Option<&Effect> {
     s.mix_fx()

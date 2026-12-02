@@ -2083,3 +2083,280 @@ fn chosen_values_equal_commands() {
     let n = |k: &str| done.get(k).map_or(0, Vec::len);
     assert!(n("Bool") > 20 && n("Choice") > 20 && n("Color") > 5 && n("Text") > 3, "{:?}", done.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>());
 }
+/// clip-speed-curve by hand: a ramp of even speeds has a second lane in percent; a key pulled up or down changes the speed there, a corner is smoothed by the
+/// free curve, the curve of a stretch has handles of its own.
+#[test]
+fn the_speed_of_a_ramp_is_a_curve_by_hand() {
+    let mut r = Rig::new(800.0, 900.0);
+    r.select(&[A]);
+    r.lanes = true;
+    let c = r.clip(11);
+    let (t0, t1) = (c.key_origin.secs(), (c.key_origin + c.dur).secs());
+    let mid = (t0 + t1) / 2.0;
+    r.s.app.call(&Ctx::none(), "speed", json!({"op": "curve", "clip": "clip:11", "ripple": false, "keys": [{"t": t0, "percent": 50}, {"t": mid, "percent": 50}, {"t": mid, "percent": 25}, {"t": t1, "percent": 25}]})).unwrap();
+    r.step();
+    pn_views::keyframes::open_ramp(&mut r.h.ui, &mut r.s, 11);
+    r.step();
+    r.step();
+    let lane = |r: &Rig, of: &str| r.h.tree().nodes.iter().filter(|n| n.role == Role::Key && n.path.contains(&format!("{of}@"))).cloned().collect::<Vec<_>>();
+    assert_eq!((lane(&r, "remap").len(), lane(&r, "pace").len()), (3, 3), "{}", r.h.dump());
+    // pulled up in its graph: that stretch is faster, the other keeps its speed, what follows stays
+    r.run("click rows/graph.clip:11.pace\nwait 0.1");
+    r.step();
+    let before = r.clip(11);
+    let key = lane(&r, "pace")[0].clone();
+    let (x, y) = (key.rect.cx(), key.rect.b() + 24.0);
+    let mut hit = None;
+    for dy in (0..120).step_by(3) {
+        let y = y + dy as f32 - 14.0;
+        r.run(&format!("mouse {x} {y}\ndown {x} {y}\nup {x} {y}"));
+        if matches!(r.s.sub.lead, Some(Obj::Key(ref a, t)) if &**a == "clip:11.pace" && t == before.remap[0].t) {
+            hit = Some(y);
+            break;
+        }
+    }
+    let y = hit.expect("the key in the graph of speeds");
+    let mut s = format!("mouse {x} {y}\ndown {x} {y}\n");
+    for i in 1..=6 {
+        s += &format!("mouse {x} {}\n", y - 3.0 * i as f32);
+    }
+    r.run(&format!("{s}up {x} {}", y - 18.0));
+    let v = pn_model::edit::ramps::speeds(&r.clip(11).remap).unwrap();
+    assert!(v[0].behind > 0.52 && (v[0].behind - v[1].before).abs() < 1e-6 && (v[1].behind - 0.25).abs() < 1e-6, "{v:?}");
+    assert_eq!(r.clip(11).dur, before.dur, "what follows stays");
+    assert!(r.s.app.engine.doc.undo());
+    r.step();
+    assert_eq!(r.clip(11).remap, before.remap, "one step");
+    // the curve of a stretch: eases by the menu are four points, and a free curve has no corner
+    let frames = lane(&r, "remap");
+    r.run(&format!("click {}\ncommand keyframe.easeIn", frames[0].path));
+    let p = r.clip(11).remap[0];
+    assert_eq!((p.interp, p.ease), (Interp::Bezier, [0.42, 0.0, 1.0, 1.0]));
+    assert_eq!(lane(&r, "pace").len(), 0, "it is no curve of even speeds any more");
+    assert!(r.s.app.engine.doc.undo());
+    r.step();
+    r.run(&format!("click {}\ncommand keyframe.spline", frames[1].path));
+    let c = r.clip(11);
+    let (f, b) = pn_model::edit::ramps::speeds_at(&c.remap, 1);
+    assert!((f.unwrap() - b.unwrap()).abs() < 1e-3, "{f:?} {b:?}");
+    assert!(c.remap.iter().zip(&before.remap).all(|(a, b)| (a.t, a.src) == (b.t, b.src)), "the points stay");
+}
+/// The lane of speeds of a clip whose head was trimmed into its ramp: a key that is pulled, one that is added and one that goes leave its first frame where it is.
+#[test]
+fn the_speeds_of_a_trimmed_ramp_by_hand() {
+    let mut r = Rig::new(800.0, 900.0);
+    r.select(&[A]);
+    r.lanes = true;
+    let c = r.clip(11);
+    let (t0, t1) = (c.key_origin.secs(), (c.key_origin + c.dur).secs());
+    let mid = (t0 + t1) / 2.0;
+    r.s.app.call(&Ctx::none(), "speed", json!({"op": "curve", "clip": "clip:11", "ripple": false, "keys": [{"t": t0, "percent": 150}, {"t": mid, "percent": 60}, {"t": t1, "percent": 25}]})).unwrap();
+    let frame = r.s.seq().unwrap().rate.frame_dur();
+    let part = (c.dur.0 / frame.0) / 4;
+    r.s.app.call(&Ctx::none(), "trim", json!({"op": "resize", "clip": "clip:11", "edge": "head", "delta": format!("{part}f"), "linked": false})).unwrap();
+    r.step();
+    let before = r.clip(11);
+    assert!(before.remap[0].t < before.key_origin, "the first key lies before the head");
+    pn_views::keyframes::open_ramp(&mut r.h.ui, &mut r.s, 11);
+    r.step();
+    r.step();
+    let lane = |r: &Rig| r.h.tree().nodes.iter().filter(|n| n.role == Role::Key && n.path.contains("pace@")).cloned().collect::<Vec<_>>();
+    r.run("click rows/graph.clip:11.pace\nwait 0.1");
+    r.step();
+    let key = lane(&r).iter().find(|n| n.path.contains("pace@")).expect("a key in the lane of speeds").clone();
+    let first = before.source_time(before.start);
+    let stays = |r: &Rig, what: &str| {
+        let c = r.clip(11);
+        assert!(c.remap != before.remap, "{what}: something else is shown");
+        assert!((c.source_time(c.start) - first).abs() <= Time(2000), "{what}: {} for {}", c.source_time(c.start).secs(), first.secs());
+        assert_eq!((c.start, c.dur), (before.start, before.dur), "{what}");
+    };
+    // pulled in its graph
+    let (x, y) = (key.rect.cx(), key.rect.b() + 24.0);
+    let mut hit = None;
+    for dy in (0..160).step_by(3) {
+        let y = y + dy as f32 - 30.0;
+        r.run(&format!("mouse {x} {y}\ndown {x} {y}\nup {x} {y}"));
+        if matches!(r.s.sub.lead, Some(Obj::Key(ref a, _)) if &**a == "clip:11.pace") {
+            hit = Some(y);
+            break;
+        }
+    }
+    let y = hit.expect("a key in the graph of speeds");
+    let mut s = format!("mouse {x} {y}\ndown {x} {y}\n");
+    for i in 1..=6 {
+        s += &format!("mouse {x} {}\n", y + 3.0 * i as f32);
+    }
+    r.run(&format!("{s}up {x} {}", y + 18.0));
+    stays(&r, "pulled");
+    assert!(r.s.app.engine.doc.undo());
+    r.step();
+    // removed
+    let keys = lane(&r);
+    r.run(&format!("click {}\nkey backspace", keys[1.min(keys.len() - 1)].path));
+    let c = r.clip(11);
+    if c.remap != before.remap {
+        stays(&r, "removed");
+        assert!(r.s.app.engine.doc.undo());
+    }
+}
+/// How motion is estimated is asked for where the frames between frames are made by optical flow, nowhere else.
+#[test]
+fn choices_of_optical_flow_are_shown_with_it() {
+    let mut r = Rig::new(360.0, 3000.0);
+    r.select(&[A]);
+    let shown = |r: &Rig, p: &str| r.h.tree().nodes.iter().any(|n| n.addr == format!("clip:11.{p}"));
+    assert!(shown(&r, "retime") && !shown(&r, "flow_range") && !shown(&r, "flow_quality"), "{}", r.h.dump());
+    r.s.app.call(&Ctx::none(), "speed", json!({"op": "quality", "clips": ["clip:11"], "mode": "optical_flow", "flow_range": "large"})).unwrap();
+    r.step();
+    r.step();
+    assert!(shown(&r, "flow_range") && shown(&r, "flow_quality"), "{}", r.h.dump());
+    assert_eq!((r.clip(11).flow.range, r.clip(11).flow.quality), (FlowRange::Large, FlowQuality::Better));
+}
+/// clip-inspector-presets by hand: the menu of a section keeps it, and puts it into another clip.
+#[test]
+fn a_section_is_kept_and_applied_from_its_menu() {
+    let _home = pn_base::Home::new();
+    let mut r = Rig::new(360.0, 3000.0);
+    r.select(&[A]);
+    r.s.app.call(&Ctx::none(), "param_set", json!({"target": "clip:11", "values": {"zoom": [1.4, 1.4], "opacity": 60}})).unwrap();
+    r.step();
+    r.step();
+    let head = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path.ends_with("clip/transform") || n.addr.ends_with("clip:11/transform") || n.addr == "clip:11.transform").unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+    let h = head(&r);
+    r.run(&format!("rclick {h}\nwait 0.1\nclick section.save"));
+    let own = || pn_engine::library::shelf().own.iter().filter(|o| o.kind == "section").map(|o| (o.base.clone(), o.key())).collect::<Vec<_>>();
+    let kept = own();
+    assert_eq!(kept.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), ["picture.transform"], "{}", r.h.dump());
+    r.select(&[Obj::Clip(12)]);
+    let h = r.h.tree().nodes.iter().find(|n| n.path == h).map(|n| n.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    let name = pn_engine::library::shelf().own.iter().find(|o| o.key() == kept[0].1).unwrap().name.clone();
+    // what is lit is seen before it is chosen, and not written
+    r.run(&format!("rclick {h}\nwait 0.1\nclick sub.presets\nwait 0.1\nhover section.{}\nwait 0.3", kept[0].1));
+    let shown = r.s.playback().program().unwrap();
+    let z = |p: &Project| p.active().unwrap().clip(12).unwrap().video.get(schemas::clip_video(), schemas::cv::ZOOM, Time::ZERO)[0];
+    assert!(z(&shown.project) == 1.4 && r.v(12, "zoom")[0] == 1.0, "{}", z(&shown.project));
+    r.run(&format!("click section.{}", kept[0].1));
+    let z = r.v(12, "zoom");
+    assert_eq!((z[0], r.v(12, "opacity")[0]), (1.4, 100.0), "{name}: what is of the section and nothing else");
+}
+
+/// key-curves: in the Keyframes panel every axis of a separated vector is a lane with a graph of its own; its handles are pulled, and for a thousand times the value is
+/// the curve that is shown, on that axis alone.
+#[test]
+fn every_axis_has_its_graph_and_its_handles() {
+    let mut r = Rig::new(800.0, 700.0);
+    r.select(&[A]);
+    for (n, v) in [(30, [0, 100]), (60, [200, -80]), (100, [40, 10])] {
+        r.s.app.call(&Ctx::none(), "keyframe", json!({"op": "add", "target": "clip:11", "param": "position", "at": R25.from_frame(n).secs(), "value": v})).unwrap();
+    }
+    r.s.app.call(&Ctx::none(), "keyframe", json!({"op": "separate", "target": "clip:11", "param": "position"})).unwrap();
+    r.lanes = true;
+    r.step();
+    r.step();
+    let marks = |r: &Rig, a: &str| r.h.tree().nodes.iter().filter(|n| n.role == Role::Key && n.path.contains(&format!("clip:11.{a}@"))).map(|n| n.path.clone()).collect::<Vec<_>>();
+    assert_eq!((marks(&r, "position").len(), marks(&r, "position_x").len(), marks(&r, "position_y").len()), (3, 3, 3), "{}", r.h.dump());
+    let y0 = marks(&r, "position_y")[0].clone();
+    r.run(&format!("click {y0}\ncommand keyframe.easeBoth\nclick rows/graph.clip:11.position_y\nwait 0.1"));
+    r.step();
+    let axes = |r: &Rig| r.clip(11).video.axes("position").unwrap().to_vec();
+    assert_eq!((axes(&r)[0][0].interp, axes(&r)[1][0].interp, axes(&r)[1][0].ease), (Interp::Linear, Interp::Bezier, [0.42, 0.0, 0.58, 1.0]));
+    let x = axes(&r)[0].clone();
+    let handle = |r: &Rig, n: usize| r.h.tree().nodes.iter().find(|x| x.path.contains(&format!("ease{n}"))).unwrap_or_else(|| panic!("no handle {n}\n{}", r.h.dump())).clone();
+    // it is drawn as it goes: y falls from 100 to -80 (x rises there)
+    let (out, into) = (handle(&r, 0).rect, handle(&r, 1).rect);
+    assert!(into.cy() - out.cy() > 30.0, "{out:?} {into:?}");
+    let n = r.s.app.engine.doc.history().len();
+    r.run(&format!("drag {} 30 0 4", handle(&r, 0).path));
+    r.run(&format!("drag {} -20 16 4", handle(&r, 1).path));
+    let e = axes(&r)[1][0].ease;
+    assert!(e[0] > 0.45 && e[2] < 0.56 && r.s.app.engine.doc.history().len() == n + 2 && axes(&r)[0] == x, "{e:?}");
+    let cubic = |a: f64, b: f64, t: f64| 3.0 * (1.0 - t) * (1.0 - t) * t * a + 3.0 * (1.0 - t) * t * t * b + t * t * t;
+    let (c, k, e) = (r.clip(11), axes(&r)[1].clone(), e.map(f64::from));
+    for i in 0..1000 {
+        let t = i as f64 / 1000.0;
+        let at = Time(k[0].t.0 + ((k[1].t - k[0].t).0 as f64 * cubic(e[0], e[2], t)).round() as i64);
+        let v = c.video.value(schemas::clip_video(), "position", at);
+        let want = 100.0 - 180.0 * cubic(e[1], e[3], t);
+        assert!((v[1] as f64 - want).abs() < 2e-2, "{t}: {}, not {want}", v[1]);
+        let share = (at - k[0].t).0 as f64 / (k[1].t - k[0].t).0 as f64;
+        assert!((v[0] as f64 - 200.0 * share).abs() < 2e-2, "{t}: x goes its own way: {}", v[0]);
+    }
+    // keyframes that one axis alone has: what is pressed on the other one is its own third, not the third of both
+    r.run("click rows/graph.clip:11.position_y");
+    r.s.app.call(&Ctx::none(), "keyframe", json!({"op": "add", "target": "clip:11", "param": "position_y", "at": R25.from_frame(80).secs(), "value": 0})).unwrap();
+    r.step();
+    r.step();
+    assert_eq!((marks(&r, "position_x").len(), marks(&r, "position_y").len()), (3, 4), "{:?}", marks(&r, "position_y"));
+    let (y, x2) = (axes(&r)[1].clone(), marks(&r, "position_x")[2].clone());
+    r.run(&format!("click {x2}\ncommand keyframe.hold"));
+    assert_eq!((axes(&r)[0][2].interp, axes(&r)[0].len(), axes(&r)[1] == y), (Interp::Hold, 3, true));
+}
+
+/// Keyframes of axes are copied as they are: those of a parameter with the way of every axis and its free handles onto another clip, one of an axis to another time, one of
+/// the whole with what every axis has there. Onto a clip whose axes are not separate a keyframe of the whole is one of the whole, and one of an axis says why not.
+#[test]
+fn keyframes_of_axes_are_copied_as_they_are() {
+    let mut r = Rig::new(360.0, 3000.0);
+    let call = |r: &mut Rig, a: serde_json::Value| drop(r.s.app.call(&Ctx::none(), "keyframe", a).unwrap());
+    for (n, v) in [(30, [0, 100]), (60, [200, -80]), (100, [40, 10])] {
+        call(&mut r, json!({"op": "add", "target": "clip:11", "param": "position", "at": R25.from_frame(n).secs(), "value": v}));
+    }
+    call(&mut r, json!({"op": "separate", "target": "clip:11", "param": "position"}));
+    call(&mut r, json!({"op": "smooth", "target": "clip:11", "param": "position_y"}));
+    call(&mut r, json!({"op": "ease", "target": "clip:11", "param": "position_x", "at": R25.from_frame(30).secs(), "preset": "elastic_in"}));
+    call(&mut r, json!({"op": "move", "target": "clip:11", "param": "position_x", "at": R25.from_frame(60).secs(), "to": R25.from_frame(70).secs()}));
+    let place = |r: &Rig, id: u64| {
+        let c = r.clip(id);
+        (0..200).map(|i| c.video.value(schemas::clip_video(), "position", c.key_origin + R25.from_frame(i) / 2)).collect::<Vec<_>>()
+    };
+    // the whole parameter, onto another clip and back onto itself after it was emptied
+    r.select(&[A]);
+    r.s.set_sub(Obj::Param("clip:11.position".into()));
+    r.step();
+    r.run("command object.copy");
+    let want = place(&r, 11);
+    r.select(&[Obj::Clip(12)]);
+    r.s.set_sub(Obj::Param("clip:12.position".into()));
+    r.step();
+    r.run("command object.paste");
+    assert!(r.clip(12).video.split("position"), "{:?}", r.clip(12).video.keys("position"));
+    for (n, (a, b)) in want.iter().zip(place(&r, 12)).enumerate() {
+        assert!((0..2).all(|c| (a[c] - b[c]).abs() < 0.02), "{n}: {a:?} {b:?}");
+    }
+    let of = |r: &Rig, c: usize| r.clip(11).video.axes("position").unwrap()[c].iter().map(|k| (rate_frame(r, k.t), k.interp)).collect::<Vec<_>>();
+    fn rate_frame(r: &Rig, t: Time) -> i64 {
+        let c = r.clip(11);
+        R25.to_frame_round(c.start - c.key_origin + t)
+    }
+    // one of an axis, to another time
+    r.select(&[A]);
+    let key = |r: &Rig, a: &str, n: i64| { let c = r.clip(11); Obj::Key(format!("clip:11.{a}").as_str().into(), R25.from_frame(n) - (c.start - c.key_origin)) };
+    let (x, y) = (of(&r, 0), of(&r, 1));
+    let k = key(&r, "position_x", 30);
+    r.s.set_sub(k);
+    r.step();
+    r.run("command object.copy");
+    r.s.place_playhead(R25.from_frame(85), false);
+    r.step();
+    r.run("command object.paste");
+    assert_eq!((of(&r, 0).len(), of(&r, 1)), (x.len() + 1, y.clone()), "{:?}", of(&r, 0));
+    assert!(of(&r, 0).iter().any(|k| k.0 == 85));
+    r.s.app.engine.doc.undo();
+    r.step();
+    // one of the whole: what every axis has there (the second is of y alone at 60)
+    for (n, has) in [(30, [true, true]), (60, [false, true]), (70, [true, false])] {
+        let k = key(&r, "position", n);
+        r.s.set_sub(k);
+        r.step();
+        r.run("command object.copy");
+        r.s.place_playhead(R25.from_frame(85), false);
+        r.step();
+        r.run("command object.paste");
+        for c in 0..2 {
+            assert_eq!(of(&r, c).iter().any(|k| k.0 == 85), has[c], "of {n}, axis {c}: {:?}", of(&r, c));
+        }
+        r.s.app.engine.doc.undo();
+        r.step();
+    }
+}

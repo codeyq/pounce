@@ -769,8 +769,57 @@ fn a_track_begins_to_keep_its_channels_while_it_plays() {
 /// ITU-R BS.1770-4, annex 3: loudspeakers from 60 to 120 degrees beside the listener weigh 1.41 (+1.5 dB), those behind 120 degrees 1.00. Of 7.1 these are the pair at the
 /// sides (Lss Rss, 90 degrees) and the one behind (Lrs Rrs, 135 degrees).
 #[test]
-#[ignore = "red on f013177d: the pair behind of 7.1 weighs 1.41, a main output of 7.1 is told up to 1.5 LU too loud (aud-loudness)"]
 fn the_pair_behind_weighs_as_bs_1770_says() {
     assert_eq!(pn_audio::loudness::weights(8), [1.0, 1.0, 1.0, 0.0, 1.41, 1.41, 1.0, 1.0]);
     assert_eq!(pn_audio::loudness::weights(6), [1.0, 1.0, 1.0, 0.0, 1.41, 1.41]);
+}
+/// Every channel of every main output by itself, in the live meters and in the measuring of the whole: a tone of -20 dBFS counts -23.01 LUFS in front and
+/// behind, 1.49 dB more at the sides, and nothing in the LFE (BS.1770-4, annex 1 and table 5 of annex 3: M+030, M+000, M+110 of 5.1, M+090 and M+135 of 7.1).
+#[test]
+fn every_channel_of_a_main_output_counts_what_its_loudspeaker_does() {
+    let n = SR as usize * 4;
+    let tone = sine(997.0, 0.1, n);
+    for (f, want) in [(Surround51, &[1.0f64, 1.0, 1.0, 0.0, 1.41, 1.41][..]), (Surround71, &[1.0, 1.0, 1.0, 0.0, 1.41, 1.41, 1.0, 1.0])] {
+        for (k, w) in want.iter().enumerate() {
+            let mut r = Rig::new(1);
+            r.seq_mut().main_format = f;
+            // a file of so many channels with the tone in one of them, on a track that keeps its channels
+            let mut x = vec![0.0f32; n * f.channels()];
+            tone.iter().enumerate().for_each(|(i, v)| x[i * f.channels() + k] = *v);
+            let m = r.media(f.channels() as u32, x);
+            r.clip(0, m, 0.0, 4.0, 0.0);
+            r.track_mut(0).feed.format = f;
+            let (p, s) = r.snap();
+            let d = pn_audio::analysis::measure::measure_bed(&p, &s, SR, (0, n as i64), &r.assets, &mut |_| true).unwrap();
+            let mut mix = Mixer::new(SR);
+            let mut y = vec![0.0; n * 2];
+            let live = mix.render(&p, &s, 0, &mut y, &r.assets, &Rig::opts()).clone();
+            let name = pn_audio::bed::names(f)[k];
+            for (how, got) in [("measured", d.all.loudness.integrated as f64), ("live", live.loudness.integrated as f64)] {
+                if *w == 0.0 {
+                    assert!(got < -100.0, "{f:?} {name}, {how}: {got}");
+                } else {
+                    let want = -23.01 + 10.0 * w.log10();
+                    assert!((got - want).abs() < 0.05, "{f:?} {name}, {how}: {got}, {want:.2} by the table");
+                }
+            }
+        }
+    }
+}
+/// The same of the main outputs of one and two channels: each of two counts 1, and a mono one is the one channel that a file of it has.
+#[test]
+fn a_main_output_of_two_channels_counts_both_of_them() {
+    let n = SR as usize * 4;
+    let tone = sine(997.0, 0.1, n);
+    for (f, side, want) in [(Stereo, 0, -23.01), (Stereo, 1, -23.01), (Stereo, 2, -20.0), (Mono, 2, -23.01)] {
+        let mut r = Rig::new(1);
+        r.seq_mut().main_format = f;
+        let x = tone.iter().flat_map(|v| [if side == 1 { 0.0 } else { *v }, if side == 0 { 0.0 } else { *v }]).collect();
+        let m = r.media(2, x);
+        r.clip(0, m, 0.0, 4.0, 0.0);
+        let (p, s) = r.snap();
+        let mut y = vec![0.0; n * 2];
+        let live = Mixer::new(SR).render(&p, &s, 0, &mut y, &r.assets, &Rig::opts()).loudness.integrated;
+        assert!((live as f64 - want).abs() < 0.05, "{f:?}, side {side}: {live} and {want}");
+    }
 }

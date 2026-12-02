@@ -194,7 +194,7 @@ impl Gallery {
             for (i, (a, name, n)) in rows.iter().enumerate() {
                 let c = ui.alloc_fill(dim::ROW);
                 let id = ui.make_id(("album", i));
-                let o = ui.interact(c, id, Sense::CLICK);
+                let o = ui.press_row("albums", c, id);
                 let on = *a == self.album;
                 ui.row_fill(c, on, o.hovered, false);
                 let mut b = c.inset2(8.0, 0.0);

@@ -8,28 +8,31 @@ pub(crate) fn transform(c: &mut Ctx, p: &P, t: &Tex, info: &mut RenderInfo) -> R
     let b = grade::named_space(p.text("out_space"), c.space, &mut info.warnings);
     match grade::xform(a, b, p.i("tone_map"), p.on("gamut_map"), c.env.plan.rendering()) {
         None => Ok(t.clone()),
-        Some(u) => c.pass(&M, "cl_xform").ins(&[t]).params(&[u]).out(t),
+        Some((u, a)) => c.pass(&M, "cl_xform").ins(&[t]).params(&[u]).data(rows(&a)).out(t),
     }
+}
+/// What a conversion reads where it renders by ACES 2.0.
+fn rows(a: &Option<Arc<pn_color::aces2::Aces2>>) -> &[[f32; 4]] {
+    a.as_ref().map_or(&[[0.0; 4]], |a| a.rows())
 }
 /// A finished picture (output space) as the light in the space of the effect that the output stage of `l` would show as such.
 pub(crate) fn unrendered(c: &mut Ctx, l: &Layer, t: &Tex) -> Result<Tex> {
     let (plan, node) = (c.env.plan, c.space);
-    let mut pass = |t: &Tex, u: Option<XformU>| match u {
+    let mut pass = |t: &Tex, u: Option<grade::Xform>| match u {
         None => Ok(t.clone()),
-        Some(u) => c.pass(&M, "cl_xform").ins(&[t]).params(&[u]).within().like(t),
+        Some((u, a)) => c.pass(&M, "cl_xform").ins(&[t]).params(&[u]).data(rows(&a)).within().like(t),
     };
     let r = plan.rendering();
-    let shows = |p: &DrtParams, mode: f32| XformU {
-        from_display: p.to_display.inverse().msl(),
-        drt: DrtU::new(p),
-        mode: [mode, 0.0, 0.0, 0.0],
-        ..grade::xform_to(plan.out, node, r)
+    let shows = |p: &DrtParams, mode: f32| {
+        let u = XformU { from_display: p.to_display.inverse().msl(), drt: DrtU::new(p), mode: [mode, 0.0, 0.0, 0.0], ..grade::xform_to(plan.out, node, r) };
+        (u, p.aces.clone())
     };
     let out = plan.stages(l).out;
     if let Some((p, _)) = plan.inverse(l.src_space).filter(|_| out != OutStage::None) {
         // scene light is below: it is rendered for the display the picture was made for
         let display = p.out;
-        let shown = pass(t, Some(XformU { out_tf: display.tf.into(), ..shows(&p, 1.0) }))?;
+        let (u, a) = shows(&p, 1.0);
+        let shown = pass(t, Some((XformU { out_tf: display.tf.into(), ..u }, a)))?;
         return pass(&shown, grade::xform(display, node, 0, false, r));
     }
     if plan.rendered(l.src_space) && plan.drt != Drt::None && out != OutStage::None {
@@ -37,13 +40,20 @@ pub(crate) fn unrendered(c: &mut Ctx, l: &Layer, t: &Tex) -> Result<Tex> {
     }
     // the reverse of `Plan::converted`
     let d = plan.converted(l.src_space, node.gamut);
+    if d.light == uniforms::light::TO_SDR {
+        return pass(t, Some((XformU { m: plan.out.gamut.to(node.gamut).msl(), drt: d, mode: [3.0, 0.0, 3.0, 0.0], ..grade::xform_to(plan.out, node, r) }, None)));
+    }
     if !is_hdr(plan.out) || d.light == uniforms::light::CODED {
         return pass(t, grade::xform(plan.out, node, 0, false, r));
     }
     let k = 1.0 / plan.white_gain(l.src_space);
     let m = plan.out.gamut.to(node.gamut).mul(&Mat3::diag(k, k, k)).msl();
-    let hlg = (d.light == uniforms::light::HLG) as u8 as f32;
-    pass(t, Some(XformU { m, drt: d, mode: [3.0, 0.0, hlg, 0.0], ..grade::xform_to(plan.out, node, r) }))
+    let hlg = match d.light {
+        uniforms::light::HLG => 1.0,
+        uniforms::light::EXPANDED => 2.0,
+        _ => 0.0,
+    };
+    pass(t, Some((XformU { m, drt: d, mode: [3.0, 0.0, hlg, 0.0], ..grade::xform_to(plan.out, node, r) }, None)))
 }
 pub(crate) fn lut(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let path = p.text("path");
@@ -77,8 +87,12 @@ mod tests {
         let outs = [("rec709", 100.0), ("display-p3", 100.0), ("pq", 1000.0), ("hlg", 1000.0), ("hlg", 600.0), ("acescg", 100.0)];
         for (out, peak) in outs {
             for src in ["rec709", "srgb", "slog3-sgamut3cine", "nlog", "hlg", "pq"] {
-                for (graded, paper) in [(false, 203.0), (true, 203.0), (false, 100.0)] {
+                for (graded, paper, mapped, drt) in [(false, 203.0, false, "pounce"), (true, 203.0, false, "pounce"), (false, 100.0, false, "pounce"), (false, 203.0, true, "pounce"), (true, 400.0, true, "pounce"), (true, 203.0, false, "aces2")] {
                     let mut p = p.clone();
+                    p.color.drt = drt.into();
+                    if mapped {
+                        (p.color.sdr_to_hdr, p.color.hdr_to_sdr) = ("expand".into(), "bt2408".into())
+                    }
                     (p.color.output, p.color.peak_nits, p.color.paper_white) = (out.into(), peak, paper);
                     p.media_mut(m).unwrap().info.color_space = src.into();
                     let mut c = Clip { id: 900, media: m, dur: Time::SECOND * 5, ..Default::default() };

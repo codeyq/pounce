@@ -1,7 +1,8 @@
 //! Proof that the render path neither allocates nor frees after warm-up (counting global allocator).
 mod common;
 use common::*;
-use pn_audio::{DeviceChoice, Mixer, Player, PlayerConfig, RenderOpts};
+use pn_audio::listen::{Generator, ListenMode, Signal};
+use pn_audio::{DeviceChoice, Mixer, Player, PlayerConfig, RenderOpts, fx};
 use pn_base::Time;
 use pn_model::*;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -72,7 +73,7 @@ fn render_is_allocation_free() {
         let c = r.clip(6, a, t, 0.7, 0.0);
         r.edit(c, |c| (c.speed, c.preserve_pitch) = ([2.0, 8.0, 16.0, 40.0, 16.0, 4.0][i], i != 4));
         let c = r.clip(6, a, t + 0.75, 0.25, t);
-        r.edit(c, |c| c.remap = [(0.0, t), (0.1, t + 0.1), (0.2, t + 3.0), (0.25, t + 3.1)].map(|p| RemapPoint { t: Time::from_secs(p.0), src: Time::from_secs(p.1), interp: Interp::Linear }).to_vec());
+        r.edit(c, |c| c.remap = [(0.0, t), (0.1, t + 0.1), (0.2, t + 3.0), (0.25, t + 3.1)].map(|p| RemapPoint { t: Time::from_secs(p.0), src: Time::from_secs(p.1), interp: Interp::Linear, ..Default::default() }).to_vec());
     }
     let mut inner =
         Sequence { id: 2, audio: vec![Arc::new(Track { id: 50, kind: TrackKind::Audio, ..Default::default() })], ..Default::default() };
@@ -129,6 +130,27 @@ fn every_effect_and_nested_playback_is_allocation_free() {
         r.track_mut(i).afx.push(Effect::new(900 + i as u64, s.id));
         if s.id == pn_audio::ir::KIND {
             r.track_mut(i).afx[0].params.set_text("ir", &room.to_string_lossy());
+        }
+        // what others have in a text
+        let own = match s.id {
+            "match_eq" => Some(("curve", pn_audio::analysis::tone::curve_text(&std::array::from_fn(|i| if i % 2 == 0 { 5.0 } else { -5.0 })))),
+            "room_tone" => Some(("profile", fx::NoiseProfile { db: std::array::from_fn(|_| -50.0) }.to_text())),
+            "sample_repair" => {
+                // of the recording that the clip plays too, and it plays it stretched
+                let c = Arc::make_mut(&mut r.track_mut(i).clips[0]);
+                let of = pn_model::samples::Recording::Media { media: c.media, stream: 0, holds: 0 };
+                let v: Vec<_> = (0..2000).map(|i| pn_model::samples::SampleEdit { start: i * 61, channel: (i % 3) as u8, values: vec![0.1; 9] }).collect();
+                let mut e = Effect::new(990, s.id);
+                e.params.set_text("edits", &pn_model::samples::to_text(Some(&of), &v));
+                c.afx.push(e);
+                c.speed = 1.25;
+                let v: Vec<_> = (0..2000).map(|i| pn_model::samples::SampleEdit { start: i * 97, channel: (i % 3) as u8, values: vec![0.2; 12] }).collect();
+                Some(("edits", pn_model::samples::to_text(None, &v)))
+            }
+            _ => None,
+        };
+        if let Some((k, t)) = own {
+            r.track_mut(i).afx[0].params.set_text(k, &t);
         }
         // one animated parameter per effect
         if let Some(d) = s.defs.iter().find(|d| d.ty == ParamType::Float) {
@@ -227,6 +249,16 @@ fn the_callback_of_the_device_is_allocation_free() {
         assert_eq!(p.stats().underruns, 0);
         p.pause();
         pull(0.1, "the pause");
+    }
+    // the control room: the generator, what is heard of it, trims and delays, while they change
+    let l = p.listen().clone();
+    for (k, signal) in [Signal::Tone, Signal::Pink, Signal::White, Signal::Beep, Signal::Off].into_iter().enumerate() {
+        l.set_generator(Generator { signal, level: -12.0, every: 0.2, to: [k % 2 == 0, true], ..Default::default() });
+        l.set_speakers([-1.0 - k as f32, 2.0], [k as f32 * 7.0, 3.0]);
+        l.set_level(-3.0 * k as f32);
+        l.set_mode(if k % 2 == 0 { ListenMode::Mono } else { ListenMode::Side });
+        l.set_mute(k == 3);
+        pull(0.3, &format!("the control room, {signal:?}"));
     }
     assert!(calls > 3000, "{calls}");
 }

@@ -19,6 +19,8 @@ pub enum Wave {
     Full,
     Small,
     Off,
+    /// Its spectrogram instead.
+    Spectrum,
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Display {
@@ -28,18 +30,21 @@ pub struct Display {
     pub mirrored: bool,
     /// Automation and keyframe lanes are shown.
     pub lanes: bool,
+    /// Layers of the track are as high as other tracks; else they are thin lanes.
+    pub layers: bool,
 }
 impl Display {
     fn pack(self) -> f32 {
-        (self.pictures as u8 as f32) + (self.wave as u8 as f32) * 4.0 + self.mirrored as u8 as f32 * 16.0 + self.lanes as u8 as f32 * 32.0
+        (self.pictures as u8 as f32) + (self.wave as u8 as f32) * 4.0 + self.mirrored as u8 as f32 * 16.0 + self.lanes as u8 as f32 * 32.0 + self.layers as u8 as f32 * 64.0
     }
     fn unpack(v: f32) -> Display {
         let v = v as u8;
         Display {
             pictures: [Pictures::Strip, Pictures::HeadTail, Pictures::Head, Pictures::Off][(v & 3) as usize],
-            wave: [Wave::Full, Wave::Small, Wave::Off, Wave::Full][(v >> 2 & 3) as usize],
+            wave: [Wave::Full, Wave::Small, Wave::Off, Wave::Spectrum][(v >> 2 & 3) as usize],
             mirrored: v & 16 != 0,
             lanes: v & 32 != 0,
+            layers: v & 64 != 0,
         }
     }
 }
@@ -64,6 +69,8 @@ pub struct TrackViews {
     pub row_scroll: HashMap<Id, f32>,
     /// Tracks whose clips have keyframes.
     pub keyed: HashSet<Id>,
+    /// Thin lanes: tracks in closed folders, and layers that are not shown.
+    thin: HashSet<Id>,
 }
 pub fn default_height(k: TrackKind) -> f32 {
     if k == TrackKind::Subtitle { 36.0 } else { 56.0 }
@@ -86,11 +93,26 @@ impl TrackViews {
         }
         self.project = key;
     }
+    /// Which tracks are thin lanes now.
+    pub fn fold(&mut self, s: &Sequence) {
+        self.thin.clear();
+        if !s.folders.is_empty() {
+            self.thin.extend(s.tracks().filter(|t| t.folder != 0 && s.folder(t.folder).is_some_and(|f| f.closed)).map(|t| t.id));
+        }
+        for t in s.audio.iter().filter(|t| t.feed.layer_of != 0) {
+            if s.track(t.feed.layer_of).is_none_or(|of| !self.display(of).layers) {
+                self.thin.insert(t.id);
+            }
+        }
+    }
     fn view(&self, t: &Track) -> View {
         let v = self.map.get(&t.id).copied().unwrap_or(View { height: None, model: t.height, display: Display::default() });
         if v.model != t.height { View { height: None, model: t.height, ..v } } else { v }
     }
     pub fn height(&self, t: &Track) -> f32 {
+        if self.thin.contains(&t.id) {
+            return H_MIN;
+        }
         let own = if t.height > 0.0 { t.height } else { default_height(t.kind) };
         let h = self.view(t).height.unwrap_or(own).clamp(H_MIN, H_MAX);
         if self.cap > 0.0 { h.min(self.cap) } else { h }
@@ -101,13 +123,13 @@ impl TrackViews {
     }
     /// Height of the drawer under a track.
     pub fn drawer(&self, t: &Track) -> f32 {
-        if self.cap > 0.0 { 0.0 } else { self.rows.get(&t.id).copied().unwrap_or(0.0) }
+        if self.cap > 0.0 || self.thin.contains(&t.id) { 0.0 } else { self.rows.get(&t.id).copied().unwrap_or(0.0) }
     }
     pub fn display(&self, t: &Track) -> Display {
         self.view(t).display
     }
     fn auto_count(&self, t: &Track) -> usize {
-        if t.kind == TrackKind::Audio && (self.display(t).lanes || self.extra.contains_key(&t.id)) { self.auto(t).len() } else { 0 }
+        if t.kind == TrackKind::Audio && !self.thin.contains(&t.id) && (self.display(t).lanes || self.extra.contains_key(&t.id)) { self.auto(t).len() } else { 0 }
     }
     /// Lanes that were asked for elsewhere.
     pub fn asked(&mut self, shown: &HashMap<Id, Vec<&'static str>>) {
@@ -163,9 +185,9 @@ mod tests {
     #[test]
     fn display_round_trip() {
         for p in [Pictures::Strip, Pictures::HeadTail, Pictures::Head, Pictures::Off] {
-            for w in [Wave::Full, Wave::Small, Wave::Off] {
+            for w in [Wave::Full, Wave::Small, Wave::Off, Wave::Spectrum] {
                 for (mirrored, lanes) in [(false, false), (true, false), (false, true), (true, true)] {
-                    let d = Display { pictures: p, wave: w, mirrored, lanes };
+                    let d = Display { pictures: p, wave: w, mirrored, lanes, layers: lanes != mirrored };
                     assert_eq!(Display::unpack(d.pack()), d);
                 }
             }

@@ -2,20 +2,19 @@
 use super::*;
 use pn_audio::analysis::activity;
 use pn_audio::analysis::measure::{self, Measure};
-use pn_audio::analysis::spectrum::Analyzer;
 use pn_audio::Assets;
 use pn_media::AudioAsset;
 use pn_engine::loudness;
 const PROCESS: &str = concat!(
     "op=normalize(clips | target=master, mode=lufs|true_peak|peak, level, max_true_peak=-1, relative?) sets the volume of clips (or the main fader) so that the measured level meets the target: lufs (integrated loudness, default level -23 for clips, the delivery target of the next render job for master), true_peak (dBTP, default -1), peak (dBFS, default -1). Clips are measured one by one; relative=true gives all the same gain. For master the main limiter is switched on at max_true_peak when the peaks would pass it. Clips with volume keyframes or without sound are skipped and reported.",
     " ; remove_silence(clips, threshold?, min_silence=0.5, pad=0.1, action=preview|delete|lift|mark) finds where the recordings of clips are silent and takes it out with picture and sound (delete ripples, lift leaves gaps), but for pad seconds at both ends of each (pad_s in the answer); preview (default) lists only. Without a threshold the gate lies between the noise of the recording and what is said, however loud the noise is (gate_dbfs).",
-    " ; bounce(clips | target=track:A1|bus:B1|master, from?, to?) renders with everything on it (clips: their effects and volume, in place; tracks and buses: with their strips, to a new track that goes where they went, the original muted; master: to a new track) ; type_preset(clips, type=dialogue|music|sfx|ambience, level?, clean=0..100) puts a tuned chain on clips, instead of the effects they have (replaced; clean: how much noise dialogue loses), and brings each to the loudness of its kind ; auto_mix(level?, music=-6, duck=true) listens to every track, balances dialogue, music and effects, ducks music under speech and brings the main output to the delivery target; everything it sets is an ordinary parameter ; fit_music(clips: one, dur, way=0) re-cuts a song to a length with seams on beats, keeping its beginning and end; way=1, 2, ... other cuts ; beats(clips, every=beat|bar, mark=true) finds the beats and puts them on the clip as markers, which edits snap to ; learn_noise(fx, from, to) learns the noise of a place without signal for a noise_reduction effect ; renew(ids) throws away what is kept of the sound of media items (conformed sound, waveform) and makes it again in the background, see tasks"
+    " ; bounce(clips | target=track:A1|bus:B1|master, from?, to?) renders with everything on it (clips: their effects and volume, in place; tracks and buses: with their strips, to a new track that goes where they went, the original muted; master: to a new track) ; type_preset(clips, type=dialogue|music|sfx|ambience, level?, clean=0..100) puts a tuned chain on clips, instead of the effects they have (replaced; clean: how much noise dialogue loses), and brings each to the loudness of its kind ; auto_mix(level?, music=-6, duck=true) listens to every track, balances dialogue, music and effects, ducks music under speech and brings the main output to the delivery target; everything it sets is an ordinary parameter ; fit_music(clips: one, dur, way=0) re-cuts a song to a length with seams on beats, keeping its beginning and end; way=1, 2, ... other cuts ; beats(clips, every=beat|bar, mark=true) finds the beats and puts them on the clip as markers, which edits snap to ; learn_noise(fx, from, to) learns the noise of a place without signal for a noise_reduction effect ; checkerboard(clips, by=speaker|shot, crossfade?) parts mixed dialogue: what each speaker says (as the transcript tells them apart) goes to a track of its own, or shot by shot to two tracks in turn, at the time at which it is, with crossfades that add up to what was there; new tracks have the strip of the one they come from ; match(clips, ref: clip:12 | media:7, kinds=[eq, level, room], amount=100, amounts? {eq, level, room}) makes clips sound like another recording: its spectrum in thirds of an octave (effect match_eq), its loudness (volume of the clip), and what is heard in its pauses (effect room_tone under it, or the noise of the clip taken out); told: how far apart they were and are ; zero_crossing(clips, edge=both, within=0.01) moves the edges of clips of sound, by less than a frame, to the nearest place where the wave goes through zero: a cut there does not click ; repair_samples(clips: one, from, to | samples, channels?) makes single samples of the recording anew, to the sample: filled in from what is around them (at most 20 ms), or the values that are given; they are an effect of the clip (sample_repair) and stay on its content ; renew(ids) throws away what is kept of the sound of media items (conformed sound, waveform) and makes it again in the background, see tasks"
 );
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "audio_measure", title: "Measure sound", zh: "测量音频", core: false, ro: true, destr: false, idem: true, ops: &["loudness", "clips", "spectrum", "silence", "picture", "excerpt", "state"],
-            desc: "Levels and loudness (BS.1770-4 / EBU R128). op=loudness(target?, from?, to?, history?) measures the mix of the timeline, one track by itself (track:A1) or a media item (media:7): integrated LUFS, loudness range, maximum momentary and short-term, true peak, sample peak, RMS, phase correlation, clipped runs; history=true adds momentary, short-term and true peak every 0.1 s ; clips(clips) measures the used part of each clip's media before its volume ; spectrum(target?, from?, to?) average level in dB of 60 bands, 20 Hz to 20 kHz ; silence(target?, from?, to?, threshold?, min_silence=0.35) lists silent spans in seconds, to the sample and without a pad, and the gate (dBFS RMS in 10 ms): given as threshold, else found, never above -50; sounds under 60 ms do not end a silence ; picture(target?, from?, to?, width?, height?) the waveform as a picture: extent and RMS of every column, full scale red ; excerpt(target?, from, to, channels?, rate?) up to 10 seconds of it to listen to, a WAV of 16 bit ; state = what the meters show now (playback). Times of a media item are seconds from its start. Long programmes take about a second per minute.",
-            schema: || obj(json!({"target": st("master (default), track:A1 or media:7."), "from": time_s(), "to": time_s(), "history": boolean("Include the curves."), "clips": clips_s(), "threshold": num("dBFS below which it is silent; chosen from the material when left out."), "min_silence": num("Seconds; shorter pauses do not count."), "width": int("picture: pixels (1200)."), "height": int("picture: pixels (300)."), "channels": en(&["mono", "stereo"], "excerpt: mono by default."), "rate": int("excerpt: 16000 (default), 24000 or 48000."), "timeline": tl_s()})), run: measure_run }.into(),
+        D { name: "audio_measure", title: "Measure sound", zh: "测量音频", core: false, ro: true, destr: false, idem: true, ops: &["loudness", "clips", "spectrum", "spectrogram", "phase", "silence", "picture", "excerpt", "state"],
+            desc: "Levels and loudness (BS.1770-4 / EBU R128). op=loudness(target?, from?, to?, history?) measures the mix of the timeline, one track by itself (track:A1) or a media item (media:7): integrated LUFS, loudness range, maximum momentary and short-term, true peak, sample peak, RMS, phase correlation, clipped runs; history=true adds momentary, short-term and true peak every 0.1 s ; clips(clips) measures the used part of each clip's media before its volume ; spectrum(target?, from?, to?, size?) average level in dB of 60 bands, 20 Hz to 20 kHz, and the strongest tones; with size (1024 to 65536) every line of a spectrum of that many samples, a full-scale sine is 0 dB ; spectrogram(target?, from?, to?, width?, height?) as a picture, time to the right, 20 Hz to 20 kHz upwards (equal steps per octave) ; phase(target?, from?, to?, width?) correlation of left and right, as a whole and every 0.1 s, levels of left, right, middle and side, and a goniometer as a picture (the same on both sides: straight up) ; silence(target?, from?, to?, threshold?, min_silence=0.35) lists silent spans in seconds, to the sample and without a pad, and the gate (dBFS RMS in 10 ms): given as threshold, else found, never above -50; sounds under 60 ms do not end a silence ; picture(target?, from?, to?, width?, height?) the waveform as a picture: extent and RMS of every column, full scale red ; excerpt(target?, from, to, channels?, rate?) up to 10 seconds of it to listen to, a WAV of 16 bit ; state = what the meters show now (playback). Times of a media item are seconds from its start. Long programmes take about a second per minute.",
+            schema: || obj(json!({"target": st("master (default), track:A1 or media:7."), "from": time_s(), "to": time_s(), "history": boolean("Include the curves."), "clips": clips_s(), "threshold": num("dBFS below which it is silent; chosen from the material when left out."), "min_silence": num("Seconds; shorter pauses do not count."), "width": int("picture, spectrogram: pixels (1200); phase: 300."), "height": int("picture, spectrogram: pixels (300)."), "size": int("spectrum: samples, a power of two."), "channels": en(&["mono", "stereo"], "excerpt: mono by default."), "rate": int("excerpt: 16000 (default), 24000 or 48000."), "timeline": tl_s()})), run: measure_run }.into(),
         D { name: "audio_process", title: "Process sound", zh: "处理音频", core: false, ro: false, destr: false, idem: true, ops: super::produce::OPS,
             desc: PROCESS,
             schema: || super::produce::props(obj(json!({"clips": clips_s(), "target": en(&["master"], "Normalise the main fader instead of clips."), "mode": en(&["lufs", "true_peak", "peak"], "What is brought to the level."), "level": num("LUFS, dBTP or dBFS."), "max_true_peak": num("dBTP that lufs mode does not pass (default -1)."), "relative": boolean("One gain for all clips."), "threshold": num("remove_silence: dBFS below which it is silent; chosen from the material when left out."), "min_silence": num("Seconds; shorter pauses stay."), "pad": num("Seconds kept on both sides of every sound."), "action": en(&["preview", "delete", "lift", "mark"], "Default preview."), "ripple_tracks": crate::ripple::arg(), "from": time_s(), "to": time_s(), "timeline": tl_s()}))), run: process }.into(),
@@ -156,29 +155,28 @@ fn measure_run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         let gate = json!({"dbfs_rms": round(gate.threshold), "is": if gate.found { "found" } else { "chosen" }, "rule": rule, "quietest_tenth_dbfs": round(gate.floor), "loudest_tenth_dbfs": round(gate.loud)});
         return Ok(damaged(with(what.part(&seq), json!({"silence_s": spans, "of_s": x.len() as f64 / rate as f64, "gate": gate, "min_silence_s": min, "pad_s": 0})), what.holes(app)).into());
     }
-    if a.op() == "spectrum" {
-        let (x, _) = what.mono(app, c)?;
-        const N: usize = 8192;
-        ensure!(x.len() >= N, "the range is too short for a spectrum (170 ms at least)");
-        let mut an = Analyzer::new(N, 48000);
-        let mut acc = vec![0f64; 60];
-        let windows = x.as_chunks::<N>().0;
-        // at most 400 windows, spread over the range
-        let step = windows.len().div_ceil(400);
-        let used: Vec<&[f32; N]> = windows.iter().step_by(step).collect();
-        for w in &used {
-            for (s, v) in acc.iter_mut().zip(an.log_bands(&w[..], 60, 20.0, 20000.0)) {
-                *s += 10f64.powf(v as f64 / 10.0)
-            }
-        }
-        let hz: Vec<f64> = (0..60).map(|i| (20.0 * 1000f64.powf((i as f64 + 0.5) / 60.0)).round()).collect();
-        let db: Vec<f64> = acc.iter().map(|s| ((10.0 * (s / used.len() as f64).max(1e-15).log10()) * 10.0).round() / 10.0).collect();
-        return Ok(damaged(with(what.part(&seq), json!({"hz": hz, "db": db, "windows": used.len()})), what.holes(app)).into());
+    match a.op() {
+        "spectrum" => return super::soundings::spectrum(app, c, a, &what, what.part(&seq)),
+        "spectrogram" => return super::soundings::spectrogram(app, c, a, &what, what.part(&seq)),
+        "phase" => return super::soundings::phase(app, c, a, &what, what.part(&seq)),
+        _ => {}
+    }
+    if let Sound::Media(asset, layout, range, item) = &what
+        && let Some((f, b)) = measure::measure_asset_bed(&**asset, layout, range.0, range.1 - range.0).map_err(|e| unread(item, &e))?
+    {
+        ensure!(a.bool("history") != Some(true), "history is of stereo; a sound of {} is measured as a whole, channel by channel", f.id());
+        return Ok(damaged(with(what.part(&seq), bed_numbers(f, &b)), what.holes(app)).into());
     }
     if let Sound::Media(asset, layout, range, item) = &what {
         let m = measure::measure_asset(&**asset, layout, range.0, range.1 - range.0).map_err(|e| unread(item, &e))?;
         let s = |n: i64| n as f64 / 48000.0;
         let mut o = with(json!({"from": {"s": s(range.0)}, "to": {"s": s(range.1)}, "from_s": s(range.0), "to_s": s(range.1)}), numbers(&m));
+        // one channel is one loudspeaker as a file, and two on a timeline of stereo: both are told
+        if asset.channels() == 1
+            && let Some(l) = o["integrated_lufs"].as_f64()
+        {
+            o["as_mono_file_lufs"] = json!(((l - 20.0 * 2f64.sqrt().log10()) * 100.0).round() / 100.0);
+        }
         if a.bool("history") == Some(true) {
             // as it sounds on a timeline
             let (mp, ms) = alone(&p, a.str("target").and_then(|t| parse_id(t.strip_prefix("media:")?)).context("media")?)?;
@@ -188,7 +186,7 @@ fn measure_run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 mixer.render(&mp, &ms, at, buf, &*app.engine.sound.assets, &opts);
                 mixer.take_fault().map_or(Ok(()), |e| bail!("cannot read the sound of {e}"))
             };
-            let r = loudness::measure_with(48000, *range, &mut render, &|x| (c.progress)(x, "measuring loudness"), &|| (c.cancelled)())?;
+            let r = loudness::measure_with(48000, *range, false, &mut render, &|x| (c.progress)(x, "measuring loudness"), &|| (c.cancelled)())?;
             o["history"] = curves(&r.history);
         }
         return Ok(damaged(o, what.holes(app)).into());
@@ -206,27 +204,31 @@ fn measure_run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     // known now that it was read
     Ok(damaged(o, holes_in(app, &mp, &ms, (f, t))).into())
 }
-/// A main output of more than two channels: as a whole, channel by channel, and what of it is left in stereo and in mono.
-fn bed_loudness(app: &App, c: &Ctx, seq: &Sequence, p: &ProjectRef, s: &SequenceRef, (f, t): (Time, Time)) -> Result<Out> {
-    let m = loudness::measure_bed(&app.engine.sound.assets, p, s, (f, t), &|x| (c.progress)(x, "measuring loudness"), &|| (c.cancelled)())?.context("the main output has two channels")?;
-    let names = pn_audio::bed::names(s.main_format);
+/// More than two channels: as a whole, channel by channel, and what of it is left in stereo and in mono.
+fn bed_numbers(f: ChannelFormat, m: &measure::BedMeasure) -> Value {
     let channels: Vec<Value> = m
         .channels
         .iter()
-        .zip(names)
+        .zip(pn_audio::bed::names(f))
         .map(|(c, n)| json!({"channel": n, "peak_dbfs": round(c.peak), "true_peak_dbtp": round(c.true_peak), "rms_dbfs": round(c.rms), "kept_in_stereo": round(c.kept_stereo), "kept_in_mono": round(c.kept_mono)}))
         .collect();
-    let mut o = with(json!({"timeline": format!("timeline:{}", seq.id), "from": time_json(seq, f), "to": time_json(seq, t), "format": s.main_format.id()}), numbers(&m.all));
+    let mut o = with(json!({"format": f.id()}), numbers(&m.all));
     if let Some(x) = o.as_object_mut() {
         x.remove("correlation");
     }
     o["channels"] = json!(channels);
-    o["stereo"] = with(numbers(&m.stereo), json!({"lost": m.lost(s.main_format, false)}));
-    o["mono"] = with(numbers(&m.mono), json!({"lost": m.lost(s.main_format, true)}));
+    o["stereo"] = with(numbers(&m.stereo), json!({"lost": m.lost(f, false)}));
+    o["mono"] = with(numbers(&m.mono), json!({"lost": m.lost(f, true)}));
+    o
+}
+/// A main output of more than two channels: as a whole, channel by channel, and what of it is left in stereo and in mono.
+fn bed_loudness(app: &App, c: &Ctx, seq: &Sequence, p: &ProjectRef, s: &SequenceRef, (f, t): (Time, Time)) -> Result<Out> {
+    let m = loudness::measure_bed(&app.engine.sound.assets, p, s, (f, t), &|x| (c.progress)(x, "measuring loudness"), &|| (c.cancelled)())?.context("the main output has two channels")?;
+    let o = with(json!({"timeline": format!("timeline:{}", seq.id), "from": time_json(seq, f), "to": time_json(seq, t)}), bed_numbers(s.main_format, &m));
     Ok(damaged(o, holes_in(app, p, s, (f, t))).into())
 }
 /// A timeline with the sound of one media item and nothing else.
-fn alone(p: &ProjectRef, media: Id) -> Result<(ProjectRef, SequenceRef)> {
+pub(super) fn alone(p: &ProjectRef, media: Id) -> Result<(ProjectRef, SequenceRef)> {
     let mut q = (**p).clone();
     let m = q.media.get(&media).cloned().with_context(|| format!("no media:{media}"))?;
     let c = Clip { id: q.new_id(), media, name: m.name.clone(), dur: m.info.audio.first().map_or(m.info.duration, |a| a.duration.max(m.info.duration)), ..Default::default() };
@@ -316,7 +318,7 @@ impl Sound {
         Ok((x, 48000, start))
     }
     /// Mono at 48 kHz and the second it starts at.
-    fn mono(&self, app: &App, c: &Ctx) -> Result<(Vec<f32>, f64)> {
+    pub(super) fn mono(&self, app: &App, c: &Ctx) -> Result<(Vec<f32>, f64)> {
         const LONGEST: i64 = 48000 * 3600;
         match self {
             Sound::Media(x, _, (f, t), item) => {

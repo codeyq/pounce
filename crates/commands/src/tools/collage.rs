@@ -158,7 +158,7 @@ fn animate(p: &mut Project, sid: Id, id: Id, t: Tile, frame: (f64, f64), l: &Loo
     let mut keys = |x: &str, v: [[f32; 2]; 4]| {
         let k = |t: Time, v: [f32; 2], ease: [f32; 4]| Keyframe { ease, ..Keyframe::vec(t, [v[0], v[1], 0.0, 0.0]).with(Interp::Bezier) };
         let hold = [0.0, 0.0, 1.0, 1.0];
-        c.video.set_keys(sc, x, vec![k(a, v[0], [0.16, 1.0, 0.3, 1.0]), k(a + d, v[1], hold), k(b - d, v[2], [0.7, 0.0, 0.84, 0.0]), k(b, v[3], hold)])
+        c.video.replace_keys(sc, x, vec![k(a, v[0], [0.16, 1.0, 0.3, 1.0]), k(a + d, v[1], hold), k(b - d, v[2], [0.7, 0.0, 0.84, 0.0]), k(b, v[3], hold)])
     };
     match l.anim.as_str() {
         "fade" => keys("opacity", [[0.0; 2], [100.0, 0.0], [100.0, 0.0], [0.0; 2]]),

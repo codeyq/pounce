@@ -661,7 +661,7 @@ impl<'a> Table<'a> {
                     ui.draw.vline(h.r() - ui.draw.hair(), h.y, h.h, t.line_firm);
                 }
             }
-            let o = ui.interact(h, id, Sense::CLICK | Sense::DRAG);
+            let o = ui.focus_group(hid.child("heads"), |ui| ui.interact(h, id, Sense::PART | Sense::DRAG));
             let at = sort.iter().position(|s| s.0 == c.key);
             if o.clicked && c.sortable {
                 // ⇧ extends the sort.
@@ -695,7 +695,7 @@ impl<'a> Table<'a> {
                 tr.cut_r(2.0);
             }
             ui.draw.text_in(tr, c.title, T11.weight(500), ink, if c.numeric { Align::Right } else { Align::Left });
-            let sorted = at.map(|p| if sort[p].1 { "descending" } else { "ascending" });
+            let sorted = at.map(|p| crate::i18n::tr(if sort[p].1 { "ui.descending" } else { "ui.ascending" }).text);
             ui.node(id, c.key, h, Role::Header, c.title, |nd| {
                 nd.value(sorted.unwrap_or(""));
             });

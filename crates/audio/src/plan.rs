@@ -3,6 +3,7 @@
 //! not by clip ids, which is what lets voices survive edits.
 use crate::fx;
 use crate::live::Keyed;
+use crate::recorded::{self, Recorded};
 use pn_base::{FLICKS, Id, Time, small_ratio};
 use pn_model::{ChannelFormat, Clip, ClipKind, Effect, Interp, MediaItem, Project, Track, Transition, schemas, schemas::ca};
 use std::sync::Arc;
@@ -74,6 +75,13 @@ impl TimeMap {
             return None;
         }
         if c.remap.len() > 1 {
+            // points that were put there and moved nothing: the sound itself
+            let off = c.remap[0].src - c.remap[0].t;
+            if c.remap.iter().all(|r| r.interp == Interp::Linear && r.src - r.t == off) {
+                let z = (off + c.key_origin - c.start).0 as f64 * rate as f64 / FLICKS as f64 + rest;
+                let r = round_half_up(z);
+                return Some((TimeMap::Shift(r), z - r as f64));
+            }
             return Some((TimeMap::Remap(c.clone()), 0.0));
         }
         let v = c.speed.abs();
@@ -142,8 +150,13 @@ impl TimeMap {
                 .windows(2)
                 .map(|w| {
                     let d = (w[1].t - w[0].t).0.max(1) as f64;
-                    // the default ease peaks at about twice the mean slope
-                    (w[1].src - w[0].src).0.abs() as f64 / d * if w[0].interp == Interp::Bezier { 2.2 } else { 1.0 }
+                    // what stands still has no speed, also where it ends with a jump
+                    let peak = match w[0].interp {
+                        Interp::Hold => return 0.0,
+                        Interp::Linear => 1.0,
+                        _ => pn_model::curves::steepest(w[0].ease) * 1.05,
+                    };
+                    (w[1].src - w[0].src).0.abs() as f64 / d * peak
                 })
                 .fold(1.0, f64::max),
             _ => 1.0,
@@ -158,6 +171,54 @@ impl TimeMap {
         }
     }
 }
+/// Where a clip plays its recording.
+pub struct Plays(TimeMap, u32);
+impl Plays {
+    /// None: nothing of it is heard (it stands still).
+    pub fn of(c: &Arc<Clip>, rate: u32) -> Option<Plays> {
+        TimeMap::of(c, rate, 0.0).map(|m| Plays(m.0, rate))
+    }
+    /// The frame of it at sample `n` of the timeline.
+    pub fn at(&self, n: i64) -> f64 {
+        self.0.pos(n, self.1)
+    }
+    /// Every sample is one of the recording, forwards or backwards.
+    pub fn unity(&self) -> bool {
+        self.0.unity()
+    }
+    /// The frames that samples [a, b) of the timeline are made of: from the first on, as many, and whether they are played backwards. None: they stand still,
+    /// or go one way and the other.
+    pub fn frames(&self, a: i64, b: i64) -> Option<(i64, i64, bool)> {
+        if b <= a {
+            return None;
+        }
+        // (an instant before a whole one, where it is played backwards, is that one)
+        const NEAR: f64 = 1e-3;
+        let (x, y) = (self.at(a), self.at(b));
+        if self.unity() {
+            let (x, y) = (x as i64, y as i64);
+            return Some(if y > x { (x, y - x, false) } else { (y + 1, x - y, true) });
+        }
+        if x == y {
+            return None;
+        }
+        let back = y < x;
+        if matches!(self.0, TimeMap::Remap(_)) {
+            let mut last = x;
+            for n in a + 1..=b {
+                let p = self.at(n);
+                if if back { p > last } else { p < last } {
+                    return None;
+                }
+                last = p;
+            }
+        }
+        let (lo, hi) = (x.min(y), x.max(y));
+        let first = (lo + NEAR).floor() as i64;
+        let end = ((hi - NEAR).ceil() as i64).max(first + 1);
+        Some((first, end - first, back))
+    }
+}
 /// (Half a sample that is a sum of fractions is one.)
 fn round_half_up(z: f64) -> i64 {
     (z + 0.5 + 1e-6).floor() as i64
@@ -169,10 +230,11 @@ pub(crate) enum RunSource {
         media: Arc<MediaItem>,
         stream: u32,
     },
-    /// Nested sequence; `angle` = only that audio track (multicam).
+    /// Nested sequence; `angle` = only that audio track (multicam), and which of what it recorded.
     Nested {
         seq: Id,
         angle: Option<u32>,
+        tracks: Recorded,
     },
     /// A sine of a generator: frequency, amplitude.
     Tone {
@@ -186,7 +248,7 @@ impl RunSource {
             (RunSource::Media { media: a, stream: s }, RunSource::Media { media: b, stream: t }) => {
                 s == t && (Arc::ptr_eq(a, b) || (a.id == b.id && a.path == b.path && a.offline == b.offline && a.info.stamp() == b.info.stamp()))
             }
-            (RunSource::Nested { seq: a, angle: x }, RunSource::Nested { seq: b, angle: y }) => a == b && x == y,
+            (RunSource::Nested { seq: a, angle: x, tracks: t }, RunSource::Nested { seq: b, angle: y, tracks: u }) => a == b && x == y && t == u,
             (RunSource::Tone { hz: a, amp: x }, RunSource::Tone { hz: b, amp: y }) => a == b && x == y,
             _ => false,
         }
@@ -205,6 +267,8 @@ pub(crate) struct Identity {
     pub map: TimeMap,
     pub pitch: Keyed,
     pub preserve: bool,
+    /// How it is stretched: index of `schemas::STRETCH`.
+    pub stretch: u8,
     /// Local time zero in timeline time: anchors stretch grids and key times.
     pub base: Time,
     /// A nested timeline is read at whole samples, which lie this much (in samples) before where they are heard: what it plays in turn is put there,
@@ -219,6 +283,7 @@ impl Identity {
             && self.format == o.format
             && self.pair == o.pair
             && self.preserve == o.preserve
+            && self.stretch == o.stretch
             && self.pitch == o.pitch
             && self.source.same(&o.source)
             && self.map.same(&o.map)
@@ -303,8 +368,8 @@ fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32,
     }
     let source = match c.kind {
         ClipKind::Media => RunSource::Media { media: p.media_item(c.media)?.clone(), stream: c.stream },
-        ClipKind::Compound => RunSource::Nested { seq: p.seq(c.sequence)?.id, angle: None },
-        ClipKind::Multicam => RunSource::Nested { seq: p.seq(c.sequence)?.id, angle: Some(c.angle) },
+        ClipKind::Compound => RunSource::Nested { seq: p.seq(c.sequence)?.id, angle: None, tracks: Recorded::Own },
+        ClipKind::Multicam => RunSource::Nested { seq: p.seq(c.sequence)?.id, angle: Some(c.angle), tracks: Recorded::of(c) },
         ClipKind::Generator => {
             let (hz, db) = schemas::tone_of(&c.generator, &c.gen_params)?;
             RunSource::Tone { hz, amp: 10f64.powf(db / 20.0) }
@@ -321,6 +386,7 @@ fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32,
     if pair > 1 {
         let channels = match &source {
             RunSource::Media { media, stream } => media.info.audio.get(*stream as usize).map_or(0, |a| a.channels as usize),
+            RunSource::Nested { angle: Some(a), tracks: Recorded::All, .. } => p.seq(c.sequence).map_or(0, |q| recorded::channels(p, q, *a)),
             _ => 0,
         };
         if !crate::formats::on_pair(channels, mode, format, pair as usize - 1) {
@@ -341,6 +407,7 @@ fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32,
         map,
         pitch: Keyed::new(&schemas::clip_audio().defs[ca::PITCH], &c.audio),
         preserve: c.preserve_pitch,
+        stretch: c.audio.i(schemas::clip_audio(), ca::STRETCH, Time::ZERO) as u8,
         base: c.start - c.key_origin,
         rest,
     })

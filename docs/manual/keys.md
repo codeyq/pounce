@@ -20,7 +20,9 @@ A tap is the command of the table; held, the key does what stands here until it 
 | `Y` | Slip | Dragging a clip anywhere slips it |
 | `U` | Slide | Dragging a clip anywhere slides it |
 | `⇧X` | Choose range | Dragging over the tracks chooses a range of time |
+| `0` | Focus | Sound: the upper half of a track chooses a range, the lower half moves clips |
 | `⇧N` | Linked selection | Links are ignored, also in the middle of a drag |
+| `⇧S` | Skimming | Skims as long as it is held |
 | `Z` | Zoom to fit | Dragging a rectangle zooms to it |
 | `Space` | Play / stop | Dragging moves the view |
 | `'` | Pick colour | A press in the viewer picks a colour for the subject |
@@ -71,13 +73,14 @@ A tap is the command of the table; held, the key does what stands here until it 
 | `⇧]` | Nudge forward, careful | `object.nudgeForwardFine` |
 | `⌘[` | Nudge back, stepped | `object.nudgeBackStepped` |
 | `⌘]` | Nudge forward, stepped | `object.nudgeForwardStepped` |
+| `⌃↩` | Menu of the subject | `menu.subject` |
 | `⇧⌘/` | Why | `object.why` |
 | `⌥⌘C` | Copy address | `object.address` |
 | `M` | Add marker | `marker.add` |
 | `A` | Set keyframe | `keyframe.set` |
 | `⌥K` | Keyframe rows | `keyframe.rows` |
 
-Without a default key: Switch on or unlock what is in the way, Type again, End solo, Remove attributes, Label colour, Flag orange, Flag apricot, Flag yellow, Flag lime, Flag olive, Flag green, Flag teal, Flag navy, Flag blue, Flag purple, Flag violet, Flag pink, Flag tan, Flag beige, Flag brown, Flag chocolate, Clear flags, Note, Add clip marker, Chapter, Picture at the playhead, Copy chapters, Show only this parameter, Linear, Hold, Ease in, Ease out, Ease both, Bézier, Free curve, Motion path, Back, Bounce, Elastic, Spring, Loop keyframes, Ping-pong, Repeat onwards.
+Without a default key: Switch on or unlock what is in the way, Type again, End solo, Remove attributes, Label colour, Dialogue role, Music role, Effects role, Ambience role, B-roll role, Titles role, No role, Select clips of this role, Solo role, Flag orange, Flag apricot, Flag yellow, Flag lime, Flag olive, Flag green, Flag teal, Flag navy, Flag blue, Flag purple, Flag violet, Flag pink, Flag tan, Flag beige, Flag brown, Flag chocolate, Clear flags, Note, Add clip marker, Draw arrow, Draw line, Draw ellipse, Draw rectangle, Draw freehand, Clear drawing, Stop drawing, Chapter, Picture at the playhead, Copy chapters, Separate axes, Show only this parameter, Linear, Hold, Ease in, Ease out, Ease both, Bézier, Free curve, Motion path, Back, Bounce, Elastic, Spring, Reverse keyframes, Keyframes as a table, Loop keyframes, Ping-pong, Repeat onwards.
 
 ## Time and playback
 
@@ -106,7 +109,7 @@ Without a default key: Switch on or unlock what is in the way, Type again, End s
 | `⇧/` | Play in to out | `play.inOut` |
 | `⌘L` | Loop | `play.loop` |
 
-Without a default key: Play slower, Play faster, Mark sound in, Mark sound out, Audio scrubbing.
+Without a default key: Play slower, Play faster, Mark sound in, Mark sound out, Loop around the edit, Audio scrubbing.
 
 ## Going to places
 
@@ -152,6 +155,7 @@ Without a default key: Find in timeline, Next use.
 | `Y` | Slip | `trim.slip` |
 | `U` | Slide | `trim.slide` |
 | `⇧X` | Choose range | `range.pick` |
+| `0` | Focus | `range.focus` |
 | `⌥⌫` | Remove range | `range.remove` |
 | `⌥⇧⌫` | Remove range and close | `range.removeClose` |
 | `⌘T` | Add transition | `transition.add` |
@@ -188,7 +192,7 @@ Without a default key: Find in timeline, Next use.
 | `⌃⌥8` | Target track A8 | `target.a8` |
 | `⌃T` | Add title | `title.add` |
 
-Without a default key: Close gap, Close all gaps, Insert gap, Mark gap, Fill gap, Fill gap with speed, Cut out range, Swap with next, Swap with previous, Split at scenes, Split at scenes, handles stand still, Add transition to all edits, Start transition at the cut, Centre transition on the cut, End transition at the cut, Select transitions with too little media, Fit transition to spare media, Trim clips for spare media, Replace all transitions by this one, Make default transition, Reverse, Fill the gap, Slow start, Slow end, Speed up, Flash in, Flash out, Bullet time, Hero, Montage, Push in, Pull out, Pan left, Pan right, Pan up, Pan down, Push in to the left, Push in to the right, Pan and zoom: even, Pan and zoom: ease in, Pan and zoom: ease out, Pan and zoom: ease both, Pan and zoom rectangles, Swap start and end, Remove pan and zoom, Crop to 2.39:1, Crop to 1.85:1, Crop to 4:3, Crop to 1:1, Crop to 9:16, Crop stays in frame, Remove crop, Small at the top left, Small at the top right, Small at the bottom left, Small at the bottom right, Collage, Side by side, One above the other, Make compound clip that looks or sounds different, Make multicam clip, Group into multicam clips, Synchronise angles again, Cut by voice, Sound follows angle, Grade replaces the angle's, Flatten multicam, Sync external sound, Detach external sound, Align clips, Next take, Previous take, Add as take, Finalise takes, Stabilise, Remove stabilisation, Flip horizontally, Flip vertically, Fade in, Fade out, Sound a tenth of a frame later, Sound a tenth of a frame earlier, Slip sound later, Slip sound earlier, Sound begins later, Sound begins earlier, Sound ends later, Sound ends earlier, Sound onto frames, Add track, Lock / unlock, Sync lock, Auto-select, Add subtitle, Subtitles from speech, Fix subtitles, Split subtitle, Merge subtitles, Snap subtitles to cuts, Snap subtitles to speech, Move subtitles from here earlier, Move subtitles from here later, Remove fillers, Shorten pauses, Mark found words, Build rough cut.
+Without a default key: Five frames earlier, Five frames later, Close gap, Close all gaps, Insert gap, Mark gap, Fill gap, Fill gap with speed, Cut out range, Swap with next, Swap with previous, Split at scenes, Split at scenes, handles stand still, Add transition to all edits, Start transition at the cut, Centre transition on the cut, End transition at the cut, Select transitions with too little media, Fit transition to spare media, Trim clips for spare media, Replace all transitions by this one, Wipe by what passes, Make default transition, Reverse, Fill the gap, Slow start, Slow end, Speed up, Flash in, Flash out, Bullet time, Hero, Montage, Jump cut, Rewind, Push in, Pull out, Pan left, Pan right, Pan up, Pan down, Push in to the left, Push in to the right, Pan and zoom: even, Pan and zoom: ease in, Pan and zoom: ease out, Pan and zoom: ease both, Pan and zoom rectangles, Swap start and end, Remove pan and zoom, Crop to 2.39:1, Crop to 1.85:1, Crop to 4:3, Crop to 1:1, Crop to 9:16, Crop stays in frame, Remove crop, Small at the top left, Small at the top right, Small at the bottom left, Small at the bottom right, Collage, Side by side, One above the other, Make compound clip that looks or sounds different, Make multicam clip, Group into multicam clips, Synchronise angles again, Cut by voice, Sound follows angle, Grade replaces the angle's, Flatten multicam, All angles at a time, 2 angles at a time, 4 angles at a time, 9 angles at a time, 16 angles at a time, 25 angles at a time, Previous angles, Next angles, Angles on the whole display, Sync external sound, Detach external sound, Align clips, Next take, Previous take, Add as take, Finalise takes, Stabilise, Remove stabilisation, Flip horizontally, Flip vertically, Fade in, Fade out, Sound a tenth of a frame later, Sound a tenth of a frame earlier, Slip sound later, Slip sound earlier, Sound begins later, Sound begins earlier, Sound ends later, Sound ends earlier, Sound onto frames, Close-up, Add track, Clips onto the lowest tracks, Bring tracks together, Tracks by kind, Remove empty tracks, Lock / unlock, Position lock, Position lock of the timeline, Ripple markers, Sync lock, Auto-select, Add subtitle, Subtitles from speech, Fix subtitles, Split subtitle, Merge subtitles, Snap subtitles to cuts, Snap subtitles to speech, Move subtitles from here earlier, Move subtitles from here later, Link subtitles to clips, Unlink subtitles, Subtitles to titles, Titles to subtitles, Remove fillers, Shorten pauses, Mark found words, Build rough cut.
 
 ## Placing
 
@@ -203,7 +207,7 @@ Without a default key: Close gap, Close all gaps, Insert gap, Mark gap, Fill gap
 | `⇧\` | Fit to fill | `place.fit` |
 | `⌥.` | Ripple overwrite | `place.rippleOverwrite` |
 
-Without a default key: Replace at playheads.
+Without a default key: Place at timecode, Paint over the timeline, Replace at playheads.
 
 ## Colour
 
@@ -242,7 +246,7 @@ Without a default key: Replace at playheads.
 | `⌥⇧8` | Store grade as favourite 8 | `memory.8` |
 | `⌥⇧9` | Store grade as favourite 9 | `memory.9` |
 
-Without a default key: Share version, Make version the clip's own, Version for new clips, Arrange nodes, Extract node, Swap nodes, Compare without this node, Track both ways, Stop tracking, Clear track, Circle, Rectangle, Polygon, Curve, Gradient, Convert to curve, Person outline, Object outline, Pick subject, Ellipse outline, Rectangle outline, Face outline, Outline follows the picture, Invert outlines, Remove outlines, Make outlines again, Printer light red +, Printer light red −, Printer light green +, Printer light green −, Printer light blue +, Printer light blue −, Printer light all light +, Printer light all light −, Swap red and green, Swap green and blue, Swap red and blue, Pick white, Pick grey, Pick black, Auto grade, Apply suggested exposure, Match reference, Ripple change, Ripple change as an offset, Ripple change as a percentage, Append node to other clips, Save as look, Save as LUT, Save as LUT for log monitoring, Save CDL, Import CDL, Add to group, Remove from group, Collapse group, Add effect, Add window.
+Without a default key: Share version, Make version the clip's own, Version for new clips, Arrange nodes, Extract node, Swap nodes, Share node, Unlink shared node, Lock shared node, Select clips with this node, Keyframe the node, Keyframe the curves, Keyframe the outline, Compare without this node, Track both ways, Stop tracking, Track features, Clear track, Circle, Rectangle, Polygon, Curve, Gradient, Convert to curve, Person outline, Object outline, Depth window (a guess), Pick subject, Ellipse outline, Rectangle outline, Face outline, Outline follows the picture, Invert outlines, Remove outlines, Paint over mask, Erase from mask, Clear mask strokes, Make outlines again, Printer light red +, Printer light red −, Printer light green +, Printer light green −, Printer light blue +, Printer light blue −, Printer light all light +, Printer light all light −, Swap red and green, Swap green and blue, Swap red and blue, Pick white, Pick grey, Pick black, Auto grade, Apply suggested exposure, Match reference, Match color chart, Ripple change, Ripple change as an offset, Ripple change as a percentage, Append node to other clips, Save as look, Save as LUT, Save as LUT for log monitoring, Save CDL, Import CDL, Add to group, Remove from group, Collapse group, Add effect, Add window.
 
 ## Audio
 
@@ -314,7 +318,7 @@ Without a default key: Normalise, Analyse loudness, Reset loudness, Add bus, Arm
 | `⌘,` | Settings | `app.settings` |
 | `⌘/` | Keyboard overview | `app.shortcuts` |
 
-Without a default key: Show stills, Display, Show lanes, Bypass grades, Bypass effects, Bypass compositions, Show RGB, Show red channel, Show green channel, Show blue channel, Show luma, Show alpha, Show saturation, Show the node's output, Limits warning, Waveform, Parade, Vectorscope, Histogram, CIE, Scopes window, Write automation, Playback resolution, Follow, Clear cache, Cache range, Do not cache range, Render in place, Revert to original, Loudness panel, Meters panel, Assemble panel, Judge the cut, Make a vertical version, Make a square version, Update versions, Automatic smart bins, Cover faces, Pipeline, Open timeline, Picture on another display, Save settings as preset, Import settings, Export settings, Reset settings, Language, Help, Diagnostics, Log file, Notices, About Pounce.
+Without a default key: Show stills, Display, Show lanes, Quick strip, Layout for vertical pictures, Node viewers, Bypass grades, Bypass effects, Bypass compositions, Show RGB, Show red channel, Show green channel, Show blue channel, Show luma, Show alpha, Show saturation, Show the node's output, Annotations, Rulers, Own guides, Rulers in percent, Clear guides, Limits warning, Waveform, Parade, Vectorscope, Histogram, CIE, Scopes window, Ripple keeps sync, Gang playheads, Timecode window, Synced angles, Write automation, Auto keyframe, Playback resolution, Follow, Clear cache, Cache range, Do not cache range, Render in place, Revert to original, Loudness panel, Meters panel, Assemble panel, Judge the cut, Make a vertical version, Make a square version, Update versions, Automatic smart bins, Reframe, Straighten lines, Apply lens profile, Save lens profile, Elliptical mask, Rectangular mask, Draw a mask, Save workspace, Layout for fast cutting, Hide this page, Show all pages, Cover faces, plates and screens, Pipeline, Open timeline, Picture on another display, Record macro, Run macro 1, Run macro 2, Run macro 3, Run macro 4, Run macro 5, Run macro 6, Run macro 7, Run macro 8, Run macro 9, Save settings as preset, Import settings, Export settings, Reset settings, Language, Manual, First steps, Help, Diagnostics, Log file, Notices, About Pounce.
 
 ## Project, media, render
 
@@ -337,4 +341,4 @@ Without a default key: Show stills, Display, Show lanes, Bypass grades, Bypass e
 | `⇧⌘↩` | Render all | `job.renderAll` |
 | `⇧⌘E` | Save frame | `frame.save` |
 
-Without a default key: Project versions, Archive project, Import as sequence, Stills as one clip, Relink, Listen, Transcode, Create proxies, Attach proxies, Remove proxies, Copy and import, Rebuild waveforms, Detect scenes, Judge quality, Find best frames, Transcribe, Tell speakers apart, Save transcript, Import corrected transcript, Allow speech recognition…, Make subclip, Play frame by frame, Lift subclip limits, Rating, New timeline from selection, New timeline by name, New timeline by timecode, New timeline with handles, Timeline settings, Import timeline, Save timeline as, Import bin, Save bin as, View as one clip, by name, View as one clip, by timecode, View as one clip, by camera, View as one clip, by duration, Import subtitles, Save subtitles, Import LUT, Relink LUT, Convert LUT, Import colour space, Use the library's colour spaces, Keep the project's colour spaces, Eject, Refresh, Show in Finder, Render, Cancel render, Pause, Resume, Check, Copy log, Remove finished, Save as render preset…, Update render preset, Name and icon of render preset…, Remove render preset, Bring render preset back, Import render presets…, Export render preset…, Save contact sheet, Save stills of markers…, Go to this step.
+Without a default key: Project versions, Archive project, Import as sequence, Stills as one clip, Relink, Insert picture in title, Attach to picture, Attach without turning, Attach, hidden when covered, Detach from picture, Add watermark, Remove watermark, Palette of the picture, Publish parameter, Save as template, Update to newest template, Export template, Import template, Listen, Transcode, Create proxies, Attach proxies, Remove proxies, Copy and import, Copy card with preset, Ingest presets, Verify copies, Rebuild waveforms, Detect scenes, Subclips of scenes, Timeline of scenes, Judge quality, Find best frames, Transcribe, Tell speakers apart, Save transcript, Import corrected transcript, Allow speech recognition…, Make subclip, Play frame by frame, Lift subclip limits, Rating, New timeline from selection, New timeline by name, New timeline by timecode, New timeline with handles, Timeline settings, Import timeline, Save timeline as, Import bin, Export metadata, Import metadata, Watch folder, Save bin as, Open bin in window, View as one clip, by name, View as one clip, by timecode, View as one clip, by camera, View as one clip, by duration, Import subtitles, Save subtitles, Import LUT, Relink LUT, Convert LUT, Import colour space, Use the library's colour spaces, Keep the project's colour spaces, Eject, Refresh, Show in Finder, Render, Cancel render, Pause, Resume, Check, Copy log, Remove finished, Save as render preset…, Update render preset, Name and icon of render preset…, Remove render preset, Bring render preset back, Import render presets…, Export render preset…, Save contact sheet, Save stills of markers…, Go to this step.

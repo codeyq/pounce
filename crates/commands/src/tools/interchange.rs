@@ -66,7 +66,7 @@ fn made(app: &App, a: &Args, seq: &Sequence, f: &ix::FormatInfo, want: &str, pat
     let names = a.str("paths").map_or(list, |p| p == "names");
     let mut p = Project::clone(&app.project());
     let home = home_dir().to_string_lossy().into_owned();
-    let mut told = !names && pn_model::places::list(&p).keys().any(|(k, s)| k.read() && home.len() > 1 && s.starts_with(&home));
+    let mut told = !names && pn_model::places::list(&p).keys().any(|(k, s)| k.read() && home.len() > 1 && with_tilde(s).starts_with('~') && s.starts_with('/'));
     if names {
         pn_model::places::rename(&mut p, |_, s| s.starts_with('/').then(|| format!("{}{}", if list { "" } else { "/" }, file_name(s))));
     }

@@ -36,7 +36,7 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("take", "take"),
     ("field", "name=value of a field of one's own"),
     ("meta", "name=value of what the file says: meta:iso=800, meta:lens=sigma"),
-    ("person", "who speaks, by the names of its transcripts; yes, no: anybody who is named"),
+    ("person", "who speaks, by the names of its transcripts, or is seen and was named; yes, no: anybody who is named"),
     ("sound", "what is heard: speech, music, crowd, effects, silence (a quarter of it or most); yes, no: listened to"),
 ];
 /// Kinds of sound that a search asks for.
@@ -619,10 +619,12 @@ impl Term {
                 None => false,
             },
             "person" => {
-                let mut named = m.transcripts.iter().flat_map(|t| &t.speakers).filter(|s| !s.name.trim().is_empty());
+                let heard = m.transcripts.iter().flat_map(|t| &t.speakers).map(|s| s.name.as_str());
+                let seen = m.info.meta.get("faces.people").into_iter().flat_map(|s| s.split(", "));
+                let mut named = heard.chain(seen).filter(|s| !s.trim().is_empty());
                 match v {
                     "yes" | "no" => named.next().is_some() == yes(v),
-                    v => named.any(|s| has(&s.name, v)),
+                    v => named.any(|s| has(s, v)),
                 }
             }
             "sure" => {

@@ -16,7 +16,7 @@ struct VwU {
     float4 rect2;      // of the second picture
     float4 clip;       // drawn area x0 y0 x1 y1
     float4 out;        // headroom, dither amplitude, roll-off on, clamp to 0..1
-    float4 split;      // point on the split line, -, half width of the drawn line
+    float4 split;      // point on the split line, how far to both sides of it the pictures become each other, half width of the drawn line
     float4 cmp;        // difference gain, checker cell px, mix amount, pixels per point
     float4 zebra;      // high threshold (0 off), mid centre, mid half width (0 off), -
     float4 peak;       // rgb linear layer color, threshold (0 off)
@@ -68,6 +68,8 @@ inline float3 vw_display(constant VwSrc& s, constant VwU& u, float3 c) {
     float3 l = s.toLayer * vw_linear(s, c);
     return u.out.z > 0 ? vw_rolloff(l, s.hdr.z, u.out.x) : l;
 }
+// a LUT between the picture and what is seen
+inline float3 vw_seen(constant VwU& u, texture3d<float> lut, float3 c) { return u.sel.z ? lut3(lut, c) : c; }
 inline float vw_noise(uint2 p) { uint h = p.x * 1664525u + p.y * 22695477u + 1013904223u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; uint g = h * 3266489917u; g ^= g >> 16; return (float(h & 0xffff) + float(g & 0xffff)) / 65535.0f - 1.0f; }
 inline float vw_lum(constant VwSrc& s, texture2d<float> t, int2 p) { return dot(t.read(uint2(clamp(p, int2(0), int2(s.size.xy) - 1))).rgb, s.luma.xyz); }
 // largest Sobel magnitude (code values per source pixel) under this target pixel
@@ -96,35 +98,45 @@ inline float3 vw_video(device const float4* d, float3 lin) {
     l = tf_decode_srgb(vw_table(d + 135, code));
     return float3(dot(d[4].xyz, l), dot(d[5].xyz, l), dot(d[6].xyz, l));
 }
-fragment float4 vw_fs(VwV in [[stage_in]], constant VwU& u [[buffer(0)]], device const float4* levels [[buffer(1)]], texture2d<float> ta [[texture(0)]], texture2d<float> tb [[texture(1)]], texture2d<float> raw [[texture(2)]], texture2d<float> rawB [[texture(3)]]) {
-    float2 px = in.pos.xy; uint mode = u.sel.y; bool second = false; float edge = 0;
+// the split is soft (a shader of its own: the one of every frame knows nothing of it)
+constant bool VW_SOFT [[function_constant(0)]];
+// the channel that is shown: v are the code values of the picture, q what is seen of them
+inline float3 vw_channel(constant VwSrc& s, constant VwU& u, float3 v, float3 q, float alpha) {
+    switch (u.sel.x) {
+        case 1: return vw_display(s, u, float3(q.r));
+        case 2: return vw_display(s, u, float3(q.g));
+        case 3: return vw_display(s, u, float3(q.b));
+        case 4: return vw_display(s, u, float3(u.sel.z ? dot(q, s.luma.xyz) : dot(v, s.luma.xyz)));
+        case 5: return vw_display(s, u, float3(alpha));
+        case 6: { float mx = max3(q.r, q.g, q.b), mn = min3(q.r, q.g, q.b); return vw_display(s, u, float3(mx > 1e-4f ? saturate((mx - mn) / mx) : 0.0f)); }
+        default: return vw_display(s, u, q);
+    }
+}
+fragment float4 vw_fs(VwV in [[stage_in]], constant VwU& u [[buffer(0)]], device const float4* levels [[buffer(1)]], texture2d<float> ta [[texture(0)]], texture2d<float> tb [[texture(1)]], texture2d<float> raw [[texture(2)]], texture2d<float> rawB [[texture(3)]], texture3d<float> monitor [[texture(4)]]) {
+    float2 px = in.pos.xy; uint mode = u.sel.y; bool second = false; float edge = 0, far = 1; // how far past a soft split
     float4 r = mode == VW_CMP_SIDE && px.x >= u.split.x ? u.rect2 : u.rect;
     float2 in0 = px - r.xy, e0 = in0 + 0.5f, e1 = r.zw - in0 + 0.5f; float cov = saturate(e0.x) * saturate(e0.y) * saturate(e1.x) * saturate(e1.y);
     if (cov <= 0.0f) discard_fragment();
     if (mode == VW_CMP_SIDE) second = px.x >= u.split.x;
-    else if (mode == VW_CMP_WIPE) { float d = dot(px - u.split.xy, u.target.zw); second = d > 0; edge = u.split.w > 0 ? saturate(u.split.w + 0.5f - abs(d)) : 0.0f; }
+    else if (mode == VW_CMP_WIPE) { float d = dot(px - u.split.xy, u.target.zw); second = d > 0; edge = u.split.w > 0 ? saturate(u.split.w + 0.5f - abs(d)) : 0.0f; if (VW_SOFT) far = abs(d) / u.split.z; }
     else if (mode == VW_CMP_CHECKER) { uint2 q = uint2(in0 / u.cmp.y); second = ((q.x + q.y) & 1) != 0; }
     float4 c = second ? vw_fetch(u.b, tb, px) : vw_fetch(u.a, ta, px);
     float alpha = c.a;
     constant VwSrc& s = second ? u.b : u.a;
     float3 v = c.rgb;                                              // code values of the picture being shown (premultiplied over black)
     float y = dot(v, s.luma.xyz);
-    float3 lin;
-    switch (u.sel.x) {
-        case 1: lin = vw_display(s, u, float3(v.r)); break;
-        case 2: lin = vw_display(s, u, float3(v.g)); break;
-        case 3: lin = vw_display(s, u, float3(v.b)); break;
-        case 4: lin = vw_display(s, u, float3(y)); break;
-        case 5: lin = vw_display(s, u, float3(alpha)); break;
-        case 6: { float mx = max3(v.r, v.g, v.b), mn = min3(v.r, v.g, v.b); lin = vw_display(s, u, float3(mx > 1e-4f ? saturate((mx - mn) / mx) : 0.0f)); break; }
-        default: lin = vw_display(s, u, v); break;
-    }
+    float3 q = vw_seen(u, monitor, v);                             // what is seen of them; zones, zebras, warnings and focus are of v
+    float3 lin = vw_channel(s, u, v, q, alpha);
     if (u.misc.y > 0 && u.sel.x == 0 && alpha < 1.0f) { uint2 q = uint2(in0 / (8.0f * u.cmp.w)); lin += (1 - alpha) * (((q.x + q.y) & 1) != 0 ? 0.16f : 0.07f); }
+    if (VW_SOFT && far < 1.0f) { // the other picture, as much of it as there is this near to the line
+        constant VwSrc& t = second ? u.a : u.b; float4 w = second ? vw_fetch(u.a, ta, px) : vw_fetch(u.b, tb, px);
+        lin = tf_decode_srgb(mix(vw_encode(max(vw_channel(t, u, w.rgb, vw_seen(u, monitor, w.rgb), w.a), 0.0f)), vw_encode(max(lin, 0.0f)), smoothstep(-1.0f, 1.0f, far)));
+    }
     if (mode == VW_CMP_DIFF) {
-        float3 d = abs(vw_encode(max(vw_display(u.a, u, vw_fetch(u.a, ta, px).rgb), 0.0f)) - vw_encode(max(vw_display(u.b, u, vw_fetch(u.b, tb, px).rgb), 0.0f))) * u.cmp.x;
+        float3 d = abs(vw_encode(max(vw_display(u.a, u, vw_seen(u, monitor, vw_fetch(u.a, ta, px).rgb)), 0.0f)) - vw_encode(max(vw_display(u.b, u, vw_seen(u, monitor, vw_fetch(u.b, tb, px).rgb)), 0.0f))) * u.cmp.x;
         lin = tf_decode_srgb(d);
-    } else if (mode == VW_CMP_MIX) lin = tf_decode_srgb(mix(vw_encode(max(lin, 0.0f)), vw_encode(max(vw_display(u.b, u, vw_fetch(u.b, tb, px).rgb), 0.0f)), u.cmp.z));
-    else if (mode == VW_CMP_MATTE) lin = mix(tf_decode_srgb(vw_encode(max(vw_display(s, u, float3(y)), 0.0f)) * u.cmp.z), lin, saturate(vw_fetch(u.b, tb, px).r));
+    } else if (mode == VW_CMP_MIX) lin = tf_decode_srgb(mix(vw_encode(max(lin, 0.0f)), vw_encode(max(vw_display(u.b, u, vw_seen(u, monitor, vw_fetch(u.b, tb, px).rgb)), 0.0f)), u.cmp.z));
+    else if (mode == VW_CMP_MATTE) lin = mix(tf_decode_srgb(vw_encode(max(vw_display(s, u, float3(u.sel.z ? dot(q, s.luma.xyz) : y)), 0.0f)) * u.cmp.z), lin, saturate(vw_fetch(u.b, tb, px).r));
     int zones = int(u.misc.z);
     if (zones > 0) {
         float k = u.misc.w > 0 ? dot(vw_linear(s, v), s.lumaLin.xyz) : y; float3 g = vw_display(s, u, float3(y));
@@ -182,4 +194,9 @@ kernel void vw_probe(texture2d<float, access::read> src [[texture(0)]], constant
     if (i > 0) return; int2 n = int2(src.get_width(), src.get_height()), c = clamp(u.xy, int2(0), n - 1);
     float4 s = float4(0); float w = 0; for (int y = -u.z; y <= u.z; y++) for (int x = -u.z; x <= u.z; x++) { int2 p = c + int2(x, y); if (all(p >= 0) && all(p < n)) { s += src.read(uint2(p)); w += 1; } }
     o[0] = src.read(uint2(c)); o[1] = s / w;
+}
+// ----------------------------------------------------------------------- a picture through a LUT (scopes)
+kernel void vw_lut(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], texture3d<float> lut [[texture(2)]], uint2 p [[thread_position_in_grid]]) {
+    if (p.x >= dst.get_width() || p.y >= dst.get_height()) return;
+    float4 c = src.read(p); dst.write(float4(lut3(lut, c.rgb), c.a), p);
 }

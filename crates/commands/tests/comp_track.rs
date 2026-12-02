@@ -226,6 +226,142 @@ fn what_is_attached_is_hidden_with_its_thing() {
         assert!(d <= 1.5, "frame {i}: {d:.2} px");
     }
 }
+/// title-track, in the picture: where the ink of a title and of graphics is in every frame, against the place of the thing where it was at first; it is as large as the
+/// thing has made it; what is hidden shows nothing at all. (The rest of the picture is switched off for it.)
+#[test]
+fn what_is_attached_is_seen_where_its_thing_is() {
+    let Some(r) = rig_behind("seen", similar, 30..36) else { return };
+    let outline = json!([[0.42, 0.36], [0.6, 0.36], [0.6, 0.62], [0.42, 0.62]]);
+    let add = |tool: &str, a: Value| -> Id {
+        let o = r.ok(tool, a);
+        pn_commands::id_of(if o["clip"].is_string() { &o["clip"] } else { &o["video"][0] }).unwrap()
+    };
+    let list = [
+        ("title", add("title", json!({"op": "add", "text": "X", "at": "00:00:00:00", "dur": "00:00:01:22", "values": {"size": 90, "position": [0.55, 0.45], "shadow": false}})), false),
+        ("circle", add("place", json!({"source": {"kind": "generator", "generator": "shape/ellipse", "duration": "00:00:01:22", "params": {"size": [90, 90], "center": [0.44, 0.58]}}, "mode": "on_top", "at": "0"})), false),
+        ("arrow", add("generator", json!({"op": "add", "type": "callout.box", "at": "00:00:00:00", "dur": "00:00:01:22", "values": {"anim": "none", "size": [120, 80], "center": [0.6, 0.6], "fill_opacity": 100}})), true),
+    ];
+    // the ink of one of them alone
+    let ink = |id: Id, i: usize| -> Option<([f64; 2], f64)> {
+        let mut p = Project::clone(&r.0.engine.doc.snapshot());
+        let q = p.active_sequence;
+        for (_, other, _) in &list {
+            p.clip_mut(q, *other).unwrap().enabled = *other == id
+        }
+        p.clip_mut(q, r.1).unwrap().enabled = false;
+        let p = Arc::new(p);
+        let o = pn_render::RenderOpts { exact: true, transparent: true, ..pn_render::RenderOpts::new(W as u32, H as u32) };
+        let px = Engine::with(Document::new(Project::clone(&p))).render_frame(p.seq(q).unwrap(), at(i), &o).unwrap().px;
+        let (mut m, mut n) = ([0.0; 2], 0.0);
+        for (k, c) in px.iter().enumerate() {
+            let a = c[3] as f64;
+            m = [m[0] + a * ((k % W) as f64 + 0.5), m[1] + a * ((k / W) as f64 + 0.5)];
+            n += a
+        }
+        (n > 1.0).then(|| ([m[0] / n, m[1] / n], n))
+    };
+    let before: Vec<([f64; 2], f64)> = list.iter().map(|x| ink(x.1, 0).unwrap()).collect();
+    for (_, id, hides) in &list {
+        r.ok("motion_track", json!({"op": "attach", "clip": format!("clip:{}", r.1), "follower": format!("clip:{id}"), "at": "00:00:00:00", "points": outline, "occlude": hides}));
+    }
+    for ((name, id, hides), (first, area)) in list.iter().zip(before) {
+        let ink = |i: usize| ink(*id, i);
+        let (mut worst, mut grown, mut gone) = (0f64, 0f64, vec![]);
+        for i in (0..N).step_by(3).chain([31, 32, 33]) {
+            let Some((p, n)) = ink(i) else {
+                gone.push(i);
+                continue;
+            };
+            // (while the wall is there nothing can be followed: it goes on in a straight line)
+            if (29..37).contains(&i) {
+                continue;
+            }
+            let want = moved(similar, 0, i, first);
+            worst = worst.max((p[0] - want[0]).hypot(p[1] - want[1]));
+            grown = grown.max((n / area / (1.0 + 0.004 * i as f64).powi(2) - 1.0).abs());
+        }
+        eprintln!("{name}: {worst:.2} px at the worst, size off by {:.2} %, gone in {gone:?}", grown * 100.0);
+        assert!(worst <= 1.5 && grown < 0.03, "{name}: {worst:.2} px, {grown:.3}");
+        assert!(if *hides { [31, 32, 33].iter().all(|i| gone.contains(i)) && gone.iter().all(|i| (29..38).contains(i)) } else { gone.is_empty() }, "{name}: gone in {gone:?}");
+    }
+}
+/// title-track: what is tracked already, a window of the grade or the outline of an effect, takes a title and a graphic along without being followed again: at most 1.5
+/// px from where the thing is, also when the clip is zoomed and turned; where the outline is away (nothing was found) what is attached is hidden.
+#[test]
+fn what_is_tracked_takes_others_along() {
+    let Some(r) = rig("taken", similar) else { return };
+    let clip = format!("clip:{}", r.1);
+    let w = r.window("circle");
+    let title = r.ok("title", json!({"op": "add", "text": "Here", "at": "00:00:00:00", "dur": "00:00:01:22"}));
+    let title = title["clip"].as_str().unwrap().to_string();
+    assert!(r.no("motion_track", json!({"op": "attach", "target": w, "follower": title})).contains("follows nothing yet"));
+    r.ok("motion_track", json!({"op": "run", "target": w, "at": "00:00:00:00"}));
+    // how far the middle of a clip is from its place on the thing, over the frames
+    let worst = |c: &str, from: usize, m: &dyn Fn(usize, [f64; 2]) -> [f64; 2]| -> (f64, f64) {
+        let s = r.seq();
+        let c = s.clip(c[5..].parse().unwrap()).unwrap().clone();
+        let v = schemas::clip_video();
+        let place = |i: usize| c.video.value(v, "position", c.local_time(at(i)));
+        let p0 = place(from);
+        let start = [p0[0] as f64 + W as f64 * 0.5, p0[1] as f64 + H as f64 * 0.5];
+        (0..N).fold((0.0, 0.0), |(d, g), i| {
+            let (p, want) = (place(i), m(i, start));
+            let size = c.video.value(v, "zoom", c.local_time(at(i)))[0] as f64;
+            (f64::max(d, (p[0] as f64 + W as f64 * 0.5 - want[0]).hypot(p[1] as f64 + H as f64 * 0.5 - want[1])), f64::max(g, (size / (1.0 + 0.004 * i as f64) - 1.0).abs()))
+        })
+    };
+    r.ok("motion_track", json!({"op": "attach", "target": w, "follower": title, "at": "00:00:00:00", "offset": [60, -40]}));
+    // (from where it was, and the offset)
+    let begun = [W as f64 * 0.5 + 60.0, H as f64 * 0.5 - 40.0];
+    let (d, g) = worst(&title, 0, &|i, _| moved(similar, 0, i, begun));
+    eprintln!("with a window: {d:.2} px, {:.2} % of size", g * 100.0);
+    assert!(d <= 1.5 && g < 0.01, "{d} {g}");
+    r.ok("history", json!({"op": "undo"}));
+    // only along with it
+    r.ok("motion_track", json!({"op": "attach", "target": w, "clip": clip, "follower": title, "at": "00:00:00:00", "scale": false, "rotate": false}));
+    let c = r.seq().clip(title[5..].parse().unwrap()).unwrap().clone();
+    assert!(c.video.animated("position") && !c.video.animated("zoom") && !c.video.animated("rotation"));
+    r.ok("history", json!({"op": "undo"}));
+    assert!(r.no("motion_track", json!({"op": "attach", "target": w, "clip": title, "follower": title})).contains("not of the clip"));
+    assert!(r.no("motion_track", json!({"op": "attach", "target": "track:V1", "follower": title})).contains("no track"));
+    // the outline of an effect on a clip that is zoomed and turned
+    r.ok("param_set", json!({"target": clip, "values": {"zoom": 1.2, "rotation": 8, "position": [25, -15]}}));
+    let fx = r.ok("fx", json!({"op": "add", "target": clip, "type": "gaussian_blur"}))["fx"][0].as_str().unwrap().to_string();
+    r.ok("mask", json!({"op": "add", "target": fx, "shape": "ellipse"}));
+    r.ok("motion_track", json!({"op": "node", "target": fx, "at": "00:00:00:00"}));
+    r.ok("motion_track", json!({"op": "attach", "target": fx, "follower": title, "at": "00:00:00:00"}));
+    // a place on the screen is a place of the thing through the transform of the clip
+    let (z, a) = (1.2f64, 8f64.to_radians());
+    let out = |p: [f64; 2]| {
+        let (x, y) = ((p[0] - W as f64 * 0.5) * z, (p[1] - H as f64 * 0.5) * z);
+        [W as f64 * 0.5 + 25.0 + x * a.cos() - y * a.sin(), H as f64 * 0.5 - 15.0 + x * a.sin() + y * a.cos()]
+    };
+    let into = |p: [f64; 2]| {
+        let (x, y) = (p[0] - W as f64 * 0.5 - 25.0, p[1] - H as f64 * 0.5 + 15.0);
+        [W as f64 * 0.5 + (x * a.cos() + y * a.sin()) / z, H as f64 * 0.5 + (-x * a.sin() + y * a.cos()) / z]
+    };
+    let (d, g) = worst(&title, 0, &|i, _| out(moved(similar, 0, i, into([W as f64 * 0.5, H as f64 * 0.5]))));
+    eprintln!("with an outline: {d:.2} px, {:.2} % of size", g * 100.0);
+    assert!(d <= 1.5 && g < 0.01, "{d} {g}");
+    r.ok("history", json!({"op": "undo"}));
+    // away in the frames 20 to 24: hidden there
+    let f: Id = fx[3..].parse().unwrap();
+    let p = r.0.engine.doc.snapshot();
+    let c = p.active().unwrap().clip(r.1).unwrap().clone();
+    let keys = c.fx.iter().find(|e| e.id == f).unwrap().mask_params.keys("track_pos").unwrap().to_vec();
+    drop(p);
+    let mut keys: Vec<Keyframe> = keys.into_iter().filter(|k| !(c.local_time(at(20))..c.local_time(at(25))).contains(&k.t)).collect();
+    let hold = |i: usize, v: [f32; 4]| Keyframe { interp: Interp::Hold, ..Keyframe::vec(c.local_time(at(i)), v) };
+    let back = keys.iter().rfind(|k| k.t < c.local_time(at(20))).unwrap().v;
+    keys.extend([hold(19, back), hold(20, [4.0, 4.0, 0.0, 0.0]), hold(25, back)]);
+    keys.sort_by_key(|k| k.t);
+    let v: Vec<Value> = keys.iter().map(|k| json!({"t": k.t.secs(), "v": [k.v[0], k.v[1]], "interp": if k.interp == Interp::Hold { "hold" } else { "linear" }})).collect();
+    r.ok("mask", json!({"op": "place", "target": fx, "values": {"track_pos": {"keys": v}}}));
+    r.ok("motion_track", json!({"op": "attach", "target": fx, "follower": title, "at": "00:00:00:00", "occlude": true}));
+    let t = r.seq().clip(title[5..].parse().unwrap()).unwrap().clone();
+    let hidden: Vec<usize> = (0..N).filter(|i| t.video.float(schemas::clip_video(), "opacity", t.local_time(at(*i))) == 0.0).collect();
+    assert_eq!(hidden, (20..25).collect::<Vec<_>>());
+}
 #[test]
 fn nodes_of_a_composition_follow_its_footage() {
     let Some(r) = rig("node", similar) else { return };
@@ -248,6 +384,42 @@ fn nodes_of_a_composition_follow_its_footage() {
         assert!((a - 0.35 * (i as f64 - 10.0)).abs() < 0.4 && (z - (1.0 + 0.004 * i as f64) / 1.04).abs() < 0.01, "{i}: {a} {z}");
     }
     eprintln!("tracked ellipse: worst {worst:.2} px ({})", o["keys"]);
+    assert!(worst <= 1.5, "{worst}");
+}
+/// Strokes of a paint node stay on what they were painted on (comp-paint): as they are drawn.
+#[test]
+fn strokes_stay_on_what_they_were_painted_on() {
+    let Some(r) = rig("strokes", similar) else { return };
+    let c = r.ok("comp", json!({"op": "create", "clips": [format!("clip:{}", r.1)]}))["comp"].as_str().unwrap().to_string();
+    let l = r.0.engine.doc.snapshot().comp(c[5..].parse().unwrap()).unwrap().nodes[0].id;
+    let m = r.ok("comp", json!({"op": "add", "comp": c, "kind": "paint", "after": l, "values": {"color": "#ff0000", "width": 60, "softness": 0, "pressure_width": false}}))["node"].as_str().unwrap().to_string();
+    let pts = [[0.42, 0.42], [0.55, 0.5]];
+    r.ok("comp", json!({"op": "shape_add", "comp": c, "node": m, "shape": "path", "points": pts, "open": true}));
+    let o = r.ok("motion_track", json!({"op": "node", "target": m, "at": "00:00:00:10"}));
+    let s = r.seq();
+    let mut worst = 0f64;
+    for i in [0, 10, 24, 40, N - 1] {
+        let img = r.0.engine.render_frame(&s, at(i), &pn_render::RenderOpts { exact: true, ..pn_render::RenderOpts::new(W as u32, H as u32) }).unwrap();
+        // the footage is grey: what is red is the stroke
+        let (mut n, mut x, mut y) = (0.0, 0.0, 0.0);
+        for (k, c) in img.px.iter().enumerate() {
+            let w = ((c[0] - c[1]).max(0.0) / 0.9).min(1.0) as f64;
+            if w > 0.2 {
+                n += w;
+                x += w * ((k % W) as f64 + 0.5);
+                y += w * ((k / W) as f64 + 0.5)
+            }
+        }
+        let want: Vec<[f64; 2]> = pts.iter().map(|q| moved(similar, 10, i, [q[0] * W as f64, q[1] * H as f64])).collect();
+        let mid = [(want[0][0] + want[1][0]) / 2.0, (want[0][1] + want[1][1]) / 2.0];
+        worst = worst.max((x / n - mid[0]).hypot(y / n - mid[1]));
+        // as wide as it has become: a line with round ends
+        let (len, z) = ((want[0][0] - want[1][0]).hypot(want[0][1] - want[1][1]), (1.0 + 0.004 * i as f64) / 1.04);
+        let d = 60.0 * H as f64 / 1080.0 * z;
+        let area = len * d + std::f64::consts::PI * d * d / 4.0;
+        assert!((n / area - 1.0).abs() < 0.05, "{i}: {n} px, not {area}");
+    }
+    eprintln!("tracked strokes: worst {worst:.2} px ({})", o["keys"]);
     assert!(worst <= 1.5, "{worst}");
 }
 #[test]
@@ -1051,11 +1223,12 @@ fn two_points_drive_a_window() {
         let sc = schemas::window();
         // what is followed: the window's own middle, as the things around it go (one point: where that point goes)
         let c = [centre[0] * W as f64, centre[1] * H as f64];
-        for i in [8usize, 20, 33, 46] {
+        for i in (1..N).step_by(3) {
             let to = moved(similar, 0, i, c);
             let (pos, scale, turn) = (x.params.value(sc, "track_pos", at(i)), x.params.float(sc, "track_scale", at(i)) as f64, x.params.float(sc, "track_rotation", at(i)) as f64);
             let off = [(pos[0] as f64 * W as f64 - (to[0] - c[0])).abs(), (pos[1] as f64 * H as f64 - (to[1] - c[1])).abs()];
-            assert!(off[0] < 1.2 && off[1] < 1.2, "frame {i}, two {two}: {off:.2?} px off");
+            println!("frame {i}, two {two}: {:.2} px off", off[0].hypot(off[1]));
+            assert!(off[0].hypot(off[1]) <= 1.0, "frame {i}, two {two}: {off:.2?} px off");
             if two {
                 assert!((scale - (1.0 + 0.004 * i as f64)).abs() < 0.006 && (turn - 0.35 * i as f64).abs() < 0.5, "frame {i}: scale {scale:.4}, {turn:.2} degrees");
             } else {
@@ -1122,5 +1295,121 @@ fn a_flare_stays_on_its_lamp() {
             eprintln!("{name}, frame {i}: the lamp is {off:.2} px beside its place ({n:.1})");
             assert!(n > 0.5 && off <= 1.0, "{name}, frame {i}: {off:.2} px ({n:.2})");
         }
+    }
+}
+
+/// A wall with a pattern of its own stands before most of the window and does not move (color-roto: features are left out and added by hand).
+#[test]
+fn features_are_left_out_and_added() {
+    let wall = |_: usize, p: [f64; 2]| ((520.0..760.0).contains(&p[0]) && (250.0..470.0).contains(&p[1])).then(|| texture(p[0] * 1.7 + 4000.0, p[1] * 1.7) + 0.1);
+    let Some(r) = covered("leave-out", similar, wall) else { return };
+    let clip = r.1;
+    let w = r.ok("grade_node", json!({"op": "window_add", "clip": format!("clip:{clip}"), "shape": "circle", "values": {"center": [0.5, 0.5], "size": [0.14, 0.24]}}));
+    let w = w["window"].as_str().unwrap().to_string();
+    let win = || r.0.engine.doc.snapshot().active().unwrap().clip(clip).unwrap().grade.as_ref().unwrap().nodes.iter().flat_map(|n| &n.windows).next().unwrap().clone();
+    let list = |a: Value| -> Vec<[f64; 2]> {
+        let mut x = json!({"op": "features", "target": w, "at": "0f"});
+        x.as_object_mut().unwrap().extend(a.as_object().unwrap().clone());
+        r.ok("motion_track", x)["features"].as_array().unwrap().iter().map(|v| [v["at"][0].as_f64().unwrap(), v["at"][1].as_f64().unwrap()]).collect()
+    };
+    let before = r.0.engine.doc.revision();
+    let all = list(json!({}));
+    let inside = |p: &[f64; 2]| (520.0..760.0).contains(&(p[0] * W as f64)) && (250.0..470.0).contains(&(p[1] * H as f64));
+    assert!(all.len() > 60 && all.iter().filter(|p| inside(p)).count() > 20, "{}", all.len());
+    assert_eq!(r.0.engine.doc.revision(), before, "looking changes nothing");
+    // where the window should be: the thing behind the wall moves by `similar`
+    let want = |i: usize| {
+        let p = apply(&similar(i), [W as f64 / 2.0, H as f64 / 2.0]);
+        [p[0] / W as f64 - 0.5, p[1] / H as f64 - 0.5]
+    };
+    let off = || {
+        let w = win();
+        (4..N).step_by(4).map(|i| {
+            let v = w.params.value(schemas::window(), "track_pos", Time::from_secs(i as f64 / 25.0));
+            ((v[0] as f64 - want(i)[0]) * W as f64).hypot((v[1] as f64 - want(i)[1]) * H as f64)
+        }).fold(0.0, f64::max)
+    };
+    r.ok("motion_track", json!({"op": "run", "target": w, "at": "0f", "direction": "forward"}));
+    let with_the_wall = off();
+    r.ok("motion_track", json!({"op": "clear", "target": w}));
+    // a click on each feature of the wall
+    let out: Vec<Value> = all.iter().filter(|p| inside(p)).map(|p| json!([p[0], p[1], 0.03])).collect();
+    let left = list(json!({"leave_out": out}));
+    assert!(left.len() > 5 && left.iter().all(|p| !inside(p) || all.iter().filter(|q| inside(q)).all(|q| ((p[0] - q[0]) * W as f64 / H as f64).hypot(p[1] - q[1]) > 0.029)), "{left:?}");
+    r.ok("motion_track", json!({"op": "run", "target": w, "at": "0f", "direction": "forward", "leave_out": out}));
+    let without = off();
+    println!("off by {with_the_wall:.2} px with the wall, {without:.2} px without it");
+    assert!(without < 1.0 && with_the_wall > 4.0 * without, "{with_the_wall} {without}");
+    // one more by hand, said to be so; not where there is nothing
+    let o = r.ok("motion_track", json!({"op": "features", "target": w, "at": "0f", "leave_out": out, "add": [[0.2, 0.3]]}));
+    let by: Vec<&Value> = o["features"].as_array().unwrap().iter().filter(|v| v["by_hand"] == true).collect();
+    assert!(by.len() == 1 && (by[0]["at"][0].as_f64().unwrap() - 0.2).abs() < 1e-3, "{o}");
+    for (a, why) in [
+        (json!({"op": "features", "target": w, "at": "0f", "leave_out": [[0.5, 0.5, 1.0]]}), "too little texture"),
+        (json!({"op": "features", "target": w, "at": "0f", "leave_out": [[0.5]]}), "[x, y, radius]"),
+        (json!({"op": "run", "target": w, "at": "0f", "leave_out": [[0.5, 0.5, 9]]}), "radius"),
+    ] {
+        let e = r.no("motion_track", a.clone());
+        assert!(e.contains(why), "{a}: {e}");
+    }
+}
+/// What is left out goes where the window goes: a wheel on the thing that turns by itself is left out where it is in the first frame, and never counts.
+#[test]
+fn what_is_left_out_goes_along() {
+    let wheel = |i: usize, at: [f64; 2]| {
+        let p = apply(&inverse(&similar(i)), at);
+        ((560.0..740.0).contains(&p[0]) && (270.0..450.0).contains(&p[1])).then(|| texture(p[0] * 1.7 + 4000.0 + 13.0 * i as f64, p[1] * 1.7 + 5.0 * i as f64) + 0.1)
+    };
+    let Some(r) = covered("leave-out-wheel", similar, wheel) else { return };
+    let clip = r.1;
+    let w = r.ok("grade_node", json!({"op": "window_add", "clip": format!("clip:{clip}"), "shape": "circle", "values": {"center": [0.5, 0.5], "size": [0.13, 0.22]}}))["window"].as_str().unwrap().to_string();
+    let out: Vec<Value> = (0..4).flat_map(|i| (0..4).map(move |j| json!([(577.0 + 48.0 * i as f64) / W as f64, (288.0 + 48.0 * j as f64) / H as f64, 0.055]))).collect();
+    r.ok("motion_track", json!({"op": "run", "target": w, "at": "0f", "direction": "forward", "leave_out": out}));
+    let win = r.0.engine.doc.snapshot().active().unwrap().clip(clip).unwrap().grade.as_ref().unwrap().nodes.iter().flat_map(|n| &n.windows).next().unwrap().clone();
+    let off = (4..N)
+        .step_by(4)
+        .map(|i| {
+            let p = apply(&similar(i), [W as f64 / 2.0, H as f64 / 2.0]);
+            let v = win.params.value(schemas::window(), "track_pos", Time::from_secs(i as f64 / 25.0));
+            ((v[0] as f64 - p[0] / W as f64 + 0.5) * W as f64).hypot((v[1] as f64 - p[1] / H as f64 + 0.5) * H as f64)
+        })
+        .fold(0.0, f64::max);
+    println!("off by {off:.2} px");
+    assert!(off < 1.0, "{off}");
+}
+/// color-roto: one frame of a track is corrected, the others stay.
+#[test]
+fn one_frame_of_a_track_is_corrected() {
+    let Some(r) = rig("frame-mode", similar) else { return };
+    let clip = r.1;
+    let w = r.ok("grade_node", json!({"op": "window_add", "clip": format!("clip:{clip}"), "shape": "circle", "values": {"center": [0.5, 0.5], "size": [0.1, 0.15]}}))["window"].as_str().unwrap().to_string();
+    let win = || r.0.engine.doc.snapshot().active().unwrap().clip(clip).unwrap().grade.as_ref().unwrap().nodes.iter().flat_map(|n| &n.windows).next().unwrap().clone();
+    let v = |id: &str, i: usize| win().params.value(schemas::window(), id, Time::from_secs(i as f64 / 25.0));
+    r.ok("motion_track", json!({"op": "run", "target": w, "at": "0f", "direction": "forward"}));
+    let (was, keys) = (win(), win().params.keys("track_pos").unwrap().len());
+    let rev = r.0.engine.doc.revision();
+    r.ok("motion_track", json!({"op": "frame_mode", "target": w, "at": "20f", "center": [0.7, 0.4], "factor": 1.5, "angle": 12}));
+    assert_eq!(r.0.engine.doc.revision(), rev + 1, "one step");
+    assert!((v("track_pos", 20)[0] - 0.2).abs() < 1e-3 && (v("track_pos", 20)[1] + 0.1).abs() < 1e-3, "{:?}", v("track_pos", 20));
+    assert!((v("track_scale", 20)[0] - 1.5).abs() < 1e-4 && (v("track_rotation", 20)[0] - 12.0).abs() < 1e-4);
+    // the measured keys are there as they were
+    let now = win();
+    assert!(now.params.keys("track_pos").unwrap().len() <= keys + 1);
+    for k in was.params.keys("track_pos").unwrap().iter().filter(|k| k.t != Time::from_secs(0.8)) {
+        assert!(now.params.keys("track_pos").unwrap().iter().any(|q| q.t == k.t && q.v == k.v), "{:?}", k.t);
+    }
+    r.0.engine.doc.undo();
+    assert_eq!(win(), was);
+    // without a track it comes from where it stood
+    r.ok("motion_track", json!({"op": "clear", "target": w}));
+    r.ok("motion_track", json!({"op": "frame_mode", "target": w, "at": "40f", "center": [0.9, 0.5]}));
+    assert!((v("track_pos", 20)[0] - 0.2).abs() < 1e-3 && v("track_pos", 0)[0].abs() < 1e-6 && (v("track_pos", 40)[0] - 0.4).abs() < 1e-5, "{:?}", v("track_pos", 20));
+    for (a, why) in [
+        (json!({"op": "frame_mode", "target": w, "at": "40f"}), "needs center"),
+        (json!({"op": "frame_mode", "target": w, "at": "40f", "factor": 0}), "factor"),
+        (json!({"op": "frame_mode", "target": w, "at": "40f", "center": [0.5]}), "center"),
+    ] {
+        let e = r.no("motion_track", a.clone());
+        assert!(e.contains(why), "{a}: {e}");
     }
 }

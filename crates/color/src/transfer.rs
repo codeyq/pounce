@@ -45,6 +45,8 @@ pub enum Transfer {
     ILog,
     ACEScct,
     ACEScc,
+    /// Printing density of film (Kodak): code 685 of 1023 is white, 95 black, 0.002 of density a code over a gamma of 0.6.
+    Cineon,
     /// Of a space of one's own (`own`): its place.
     Own(u16),
 }
@@ -128,6 +130,10 @@ fn loglin(t: Transfer) -> Option<[f64; 8]> {
         // the logarithm holds down to code 0, where it meets its tangent
         OLog => tangent(16.0 / 7.37235, 0.019, 0.139 * LN_2, 0.614, ((-0.614f64 / 0.139).exp() - 0.019) * 7.37235 / 16.0),
         OLog2 => tangent(1.0, 0.0096, 0.0855, 0.693, 2f64.powf(-0.693 / 0.0855) - 0.0096),
+        Cineon => {
+            let black = 10f64.powf((95.0 - 685.0) / 300.0);
+            tangent(1.0 - black, black, 300.0 / 1023.0 / LOG2_10, 685.0 / 1023.0, 0.0)
+        }
         _ => return None,
     })
 }
@@ -308,6 +314,8 @@ impl Transfer {
             DLogM => 3.8,
             AppleLog => 11.0,
             Hlg => 3.75,
+            // (film has no sensor)
+            Cineon => return None,
             // these end at the sensor's white
             _ if self.is_log() => Some(self.decode(1.0) * 0.95).filter(|x| *x <= 16.0)?,
             _ => return None,
@@ -332,9 +340,9 @@ impl Transfer {
     /// A number that means it in every process: its place in the list, as it always was.
     pub fn number(self) -> u64 {
         use Transfer::*;
-        const ORDER: [Transfer; 38] = [
+        const ORDER: [Transfer; 39] = [
             Linear, Srgb, Gamma22, Gamma24, Gamma26, Rec709Oetf, Pq, Hlg, SLog2, SLog3, NLog, DLog, DLog2, DLogM, VLog, CLog, CLog2, CLog3, LogC3, LogC4, FLog, FLog2, BmdFilm5, DavinciIntermediate, Log3G10,
-            AppleLog, MiLog, SamsungLog, OLog, OLog2, KineLog3, Protune, GpLog, GpLog2, LLog, ILog, ACEScct, ACEScc,
+            AppleLog, MiLog, SamsungLog, OLog, OLog2, KineLog3, Protune, GpLog, GpLog2, LLog, ILog, ACEScct, ACEScc, Cineon,
         ];
         match self {
             Own(i) => crate::own::stamp_at(i) | 1 << 63,
@@ -428,7 +436,7 @@ fn parabolic_encode(p: &[f64; 6], x: f64) -> f64 {
 mod tests {
     use super::*;
     use Transfer::*;
-    const ALL: [Transfer; 37] = [
+    const ALL: [Transfer; 38] = [
         Linear,
         Srgb,
         Gamma22,
@@ -466,6 +474,7 @@ mod tests {
         LLog,
         ILog,
         ACEScct,
+        Cineon,
     ];
     #[test]
     fn round_trips() {
@@ -515,6 +524,10 @@ mod tests {
             (OLog, 0.18, 0.4901589 * 1023.0, 0.6),
             (KineLog3, 0.18, 0.392 * 1023.0, 0.6),
             // GoPro prints points of GP-Log2 for light where 1.0 is sensor clip (gopro.github.io/labs/log): 0, 0.0517, two and one stops under
+            // Kodak's conversion: 95 is black, 685 is white, 0.002 of density a code over a gamma of 0.6 (a tenth of white is 300 codes below)
+            (Cineon, 0.0, 95.0, 1e-6),
+            (Cineon, 1.0, 685.0, 1e-6),
+            (Cineon, (0.1 - 0.010_797_751_623_277_098) / (1.0 - 0.010_797_751_623_277_098), 385.0, 1e-6),
             (GpLog2, 0.18, 554.0, 0.6),
             (GpLog2, 0.0, 0.0, 1e-6),
             (GpLog2, 0.0517 * GOPRO_GAIN, 0.541626213442 * 1023.0, 1e-6),

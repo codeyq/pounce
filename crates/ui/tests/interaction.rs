@@ -522,3 +522,73 @@ fn proportions_survive_the_keyboard_and_mixed_values_have_room() {
     assert!(z[0] > 100.0 && (z[1] / z[0] - 0.5).abs() < 1e-3, "{z:?}");
     assert!(deltas.iter().any(|d| *d > 1.0), "one at its limit does not hold the others: {deltas:?}");
 }
+/// What has the keyboard goes away: Tab goes on from where it was, forwards and backwards, past others that went with it, round from the last one; out of a group to
+/// the next stop, as Tab leaves it. A press somewhere else, or the keyboard taken away or given, begins anew.
+#[test]
+fn tab_goes_on_from_what_went_away() {
+    let mut h = Headless::new(500.0, 400.0, 1.0);
+    h.platform().full_keyboard = true;
+    let all = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
+    let gone = std::cell::RefCell::new(Vec::<&str>::new());
+    let mut f = |ui: &mut Ui| {
+        for n in all {
+            if !gone.borrow().contains(&n) {
+                Button::new(n).show(ui);
+            }
+        }
+        for (i, n) in ["Row 1", "Row 2", "Row 3"].into_iter().enumerate() {
+            if !gone.borrow().contains(&n) {
+                let r = rect(20.0, 260.0 + 24.0 * i as f32, 200.0, 24.0);
+                let id = ui.make_id(("row", i));
+                ui.press_row("rows", r, id);
+                ui.node(id, "row", r, Role::Row, n, |_| {});
+            }
+        }
+    };
+    let mut step = |h: &mut Headless, what: &str| h.run(what, &mut f).unwrap();
+    step(&mut h, "wait 0.1");
+    let at = |h: &Headless| h.tree().by_id(h.focus()).map(|n| n.label.clone()).unwrap_or_default();
+    // the keyboard on one, then these go: what a key comes to
+    for (on, go, key, want) in [
+        ("Beta", &["Beta"][..], "tab", "Gamma"),
+        ("Beta", &["Beta"], "shift+tab", "Alpha"),
+        ("Beta", &["Beta", "Gamma", "Delta"], "tab", "Epsilon"),
+        ("Delta", &["Gamma", "Delta"], "shift+tab", "Beta"),
+        ("Alpha", &["Alpha"], "tab", "Beta"),
+        ("Alpha", &["Alpha"], "shift+tab", "Row 1"),
+        ("Row 2", &["Row 2"], "tab", "Alpha"),
+        ("Row 2", &["Row 2"], "shift+tab", "Epsilon"),
+        ("Row 2", &["Row 2", "Alpha", "Beta", "Gamma", "Delta", "Epsilon"], "tab", "Row 1"),
+        ("Epsilon", &["Epsilon"], "tab", "Row 1"),
+        ("Row 2", &["Row 1", "Row 2", "Row 3"], "tab", "Alpha"),
+        ("Row 2", &["Row 1", "Row 2", "Row 3"], "shift+tab", "Epsilon"),
+    ] {
+        gone.borrow_mut().clear();
+        step(&mut h, "wait 0.1");
+        let id = h.tree().nodes.iter().find(|n| n.label == on).unwrap().id;
+        h.ui.set_focus(id, true);
+        step(&mut h, "wait 0.1");
+        assert_eq!(at(&h), on);
+        gone.borrow_mut().extend(go);
+        step(&mut h, "wait 0.2");
+        assert!(h.focus().is_none(), "it went away");
+        step(&mut h, &format!("key {key}"));
+        assert_eq!(at(&h), want, "{on} and {go:?} went, {key}");
+    }
+    for pressed in [true, false] {
+        gone.borrow_mut().clear();
+        step(&mut h, "wait 0.1");
+        let id = h.tree().nodes.iter().find(|n| n.label == "Delta").unwrap().id;
+        h.ui.set_focus(id, true);
+        step(&mut h, "wait 0.1");
+        gone.borrow_mut().push("Delta");
+        step(&mut h, "wait 0.2");
+        if pressed {
+            step(&mut h, "down 480 390\nup 480 390");
+        } else {
+            h.ui.set_focus(pn_ui::core::Id::NONE, false);
+        }
+        step(&mut h, "key tab");
+        assert_eq!(at(&h), "Alpha", "pressed {pressed}");
+    }
+}

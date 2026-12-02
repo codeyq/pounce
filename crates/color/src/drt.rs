@@ -1,16 +1,21 @@
 //! Display rendering transform: scene linear -> display linear.
 //! Michaelis–Menten tonescale (the ACES 2.0 family), smooth distance-based gamut compression in display primaries, and a blend of per-channel and
 //! hue-preserving tone mapping. In gamut by construction, no creases, path to white for every hue, exact for any display peak.
+use crate::aces2::Aces2;
 use crate::matrix::*;
 use crate::space::*;
 use crate::transfer::*;
+use std::sync::Arc;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Drt {
     None,
     Pounce,
     Filmic,
+    /// The tone scale of ACES 2.0 with the colours of a rendering of Pounce.
     Aces,
+    /// The output transform of ACES 2.0 as published (`aces2`).
+    Aces2,
     /// The brightness and the colourfulness of `Pounce`, with the hue of the light.
     Hue,
 }
@@ -19,7 +24,8 @@ impl Drt {
         match s {
             "none" => Drt::None,
             "filmic" => Drt::Filmic,
-            "aces" | "aces2" => Drt::Aces,
+            "aces" => Drt::Aces,
+            "aces2" => Drt::Aces2,
             "hue" => Drt::Hue,
             _ => Drt::Pounce,
         }
@@ -225,7 +231,7 @@ impl Drt {
             Drt::Filmic => {
                 Character { per_channel: 0.85, white_power: 2.6, contrast: 1.32, mid_nits: 10.4, threshold: 0.82, saturation: 1.0, ..base }
             }
-            Drt::Aces => {
+            Drt::Aces | Drt::Aces2 => {
                 Character { per_channel: 0.25, white_power: 2.2, threshold: 0.88, saturation: 1.0, mid_nits: 10.013, adapts: false, ..base }
             }
             _ => base,
@@ -254,6 +260,8 @@ pub struct DrtParams {
     pub hue: Option<HueOf>,
     /// Against that of the look.
     pub contrast: f64,
+    /// ACES 2.0: `to_display` goes to AP1.
+    pub aces: Option<Arc<Aces2>>,
 }
 /// Where hue is told from: OKLab (B. Ottosson, 2020), of linear light through three cones.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -316,7 +324,7 @@ fn compress(d: f64, thr: f64, scale: f64) -> f64 {
     thr + scale * x / (1.0 + x.powf(RGC_POWER)).powf(1.0 / RGC_POWER)
 }
 /// Scale that maps distance `limit` exactly onto the gamut boundary (1.0).
-fn compress_scale(thr: f64, limit: f64) -> f64 {
+pub fn compress_scale(thr: f64, limit: f64) -> f64 {
     (limit - thr) / (((1.0 - thr) / (limit - thr)).powf(-RGC_POWER) - 1.0).powf(1.0 / RGC_POWER)
 }
 /// Saturation around the luminance of `g`.
@@ -352,8 +360,24 @@ impl DrtParams {
         let green = ch.blue.0 * (d - compress(d, ch.threshold, rgc_scale[0]));
         let ts = Tonescale::with(peak, ch.contrast, ch.mid_nits);
         let hue = (drt == Drt::Hue).then(|| HueOf::new(from, out.gamut));
-        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale: if hdr { HDR_WHITE_NITS } else { 100.0 }, out, hue, contrast: 1.0 };
+        let aces = (drt == Drt::Aces2).then(|| Aces2::of(peak, out.gamut));
+        let to_display = if aces.is_some() { from.to(Gamut::Ap1) } else { to_display };
+        let scale = if hdr { HDR_WHITE_NITS } else { 100.0 };
+        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale, out, hue, contrast: 1.0, aces };
         p.white(HDR_WHITE_NITS)
+    }
+    /// Colours stay in `limit`, which the gamut of the output holds (ACES 2.0 alone: its output transforms are made for one).
+    pub fn limited(mut self, limit: Option<Gamut>) -> DrtParams {
+        if let (Some(_), Some(g)) = (&self.aces, limit) {
+            self.aces = Some(Aces2::of(self.peak, g))
+        }
+        self
+    }
+    /// The light of the scene (node RGB) that becomes `light` (display linear, 1 = peak). Exact for what the rendering can show.
+    pub fn unrender(&self, light: [f64; 3]) -> Option<[f64; 3]> {
+        let a = self.aces.as_ref()?;
+        let rgb = self.out.gamut.to(a.limit).apply(light.map(|x| x * self.peak / 100.0));
+        Some(self.to_display.inverse().apply(a.inverse(rgb, self.contrast)))
     }
     /// More or less contrast than the look has (1): light goes through a power about 18 % grey before the tone, with a reference white (HDR) about that white, so that
     /// what it turns about keeps its light and the slope there is as many times as steep. Before `white` and `clip`.
@@ -382,6 +406,10 @@ impl DrtParams {
     /// linear node RGB -> display linear 0..1 (1 = peak).
     pub fn render(&self, v: [f64; 3]) -> [f64; 3] {
         let d = self.to_display.apply(v);
+        if let Some(a) = &self.aces {
+            let top = self.peak / 100.0;
+            return a.limit.to(self.out.gamut).apply(a.forward(d, self.contrast).map(|x| x.clamp(0.0, top) / top)).map(|x| x.clamp(0.0, 1.0));
+        }
         let a = d[0].max(d[1]).max(d[2]);
         if a <= 0.0 {
             return [0.0; 3];
@@ -460,6 +488,37 @@ pub fn eetf(nits: [f64; 3], from: f64, to: f64) -> [f64; 3] {
     let o = (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.0 - ks) + (3.0 * t2 - 2.0 * t3) * max;
     let k = pq_to_nits(o * top) / m;
     nits.map(|n| n * k)
+}
+/// SDR in HDR with its highlights stretched: method A of BT.2446-1, from SDR of 100 nits to `white` nits. 100 % is at `white` exactly, black at black;
+/// in between a picture is as bright as on a display of SDR and rises to it. Source: ITU-R BT.2446-1, method A (its steps 1 to 3, solved for the other way).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Expansion {
+    pub white: f64,
+    /// The two perceptual scales.
+    pub sdr: f64,
+    pub hdr: f64,
+}
+impl Expansion {
+    pub fn new(white: f64) -> Expansion {
+        let rho = |l: f64| 1.0 + 32.0 * (l / 10_000.0).powf(1.0 / 2.4);
+        Expansion { white, sdr: rho(100.0), hdr: rho(white) }
+    }
+    /// Display light 0..1 of SDR -> share of `white`.
+    pub fn at(&self, l: f64) -> f64 {
+        if l <= 0.0 || l >= 1.0 {
+            return l;
+        }
+        let y = (1.0 + (self.sdr - 1.0) * l.powf(1.0 / 2.4)).ln() / self.sdr.ln();
+        // the knee of the method the other way round: 1.077 p up to 0.7399, a parabola up to 0.9909, then (1 + p) / 2
+        let p = if y < 1.077 * 0.7399 {
+            y / 1.077
+        } else if y < 0.5 * (1.0 + 0.9909) {
+            (2.7811 - (2.7811f64.powi(2) - 4.0 * 1.151 * (0.6302 + y)).max(0.0).sqrt()) / (2.0 * 1.151)
+        } else {
+            2.0 * y - 1.0
+        };
+        (((self.hdr.ln() * p).exp() - 1.0) / (self.hdr - 1.0)).powf(2.4)
+    }
 }
 /// Display nits -> HLG scene light (0..1) through the luminance-based inverse OOTF of BT.2100.
 pub fn hlg_scene(nits: [f64; 3], peak: f64, luma: [f64; 3]) -> [f64; 3] {

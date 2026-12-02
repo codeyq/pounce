@@ -199,3 +199,37 @@ fn what_is_chosen_says_where() {
         assert!(marked(&r).is_empty(), "{sel:?} {sub:?}");
     }
 }
+/// While it plays, the viewer says that less is decoded, where the picture is seen, and one press opens what chooses it; at rest, and of media that is decoded whole
+/// anyway, it says nothing (play-decode-quality, I-5).
+#[test]
+fn the_viewer_says_that_less_is_decoded() {
+    let mut r = Rig::new("decode", Lang::En);
+    let f = r.dir.join("a.mov");
+    let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25,trim=end_frame=200", "-c:v", "prores_ks", "-profile:v", "1", "-threads", "4"]).arg(&f).status().is_ok_and(|s| s.success());
+    if !ok {
+        return pn_base::skips::missing("ffmpeg");
+    }
+    let app = r.sh.s.app.clone();
+    let badge = |r: &Rig| r.node("/decode").map(|n| n.label.clone());
+    let play = |r: &mut Rig, on: bool| {
+        if on { app.engine.playback.play(1.0) } else { app.engine.playback.pause() }
+        r.until("it plays or rests", |r| r.sh.s.app.engine.playback.is_playing() == on);
+        r.settle();
+    };
+    // nothing here can be decoded smaller
+    call(&app, "playback", json!({"op": "set", "decode": "quarter"}));
+    play(&mut r, true);
+    assert_eq!(badge(&r), None);
+    play(&mut r, false);
+    call(&app, "media_import", json!({"paths": [f]}));
+    play(&mut r, true);
+    assert_eq!(badge(&r).as_deref(), Some("Decoded at 1/4"), "{}", r.h.dump());
+    r.click("/decode");
+    assert_eq!((app.engine.playback.view().decode, call(&app, "project_settings", json!({"op": "get"}))["decode"].as_str()), (1, Some("full")));
+    play(&mut r, true);
+    assert_eq!(badge(&r), None);
+    call(&app, "playback", json!({"op": "set", "decode": "half"}));
+    play(&mut r, false);
+    assert_eq!(badge(&r), None, "at rest the picture is whole");
+    call(&app, "playback", json!({"op": "set", "decode": "full"}));
+}

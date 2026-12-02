@@ -416,6 +416,10 @@ pub enum ImageFormat {
     Tiff16,
     Exr,
     Dpx10,
+    Dpx12,
+    Dpx16,
+    /// 10 bits of film log, and nothing else.
+    Cineon,
 }
 // ------------------------------------------------------------------ writing
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -544,7 +548,7 @@ pub trait SoundWriter: Send {
     /// Bytes of the file and the name it got.
     fn finish(self: Box<Self>) -> Result<(u64, PathBuf)>;
 }
-/// This Mac can write it (MP3 and FLAC need an encoder of the system).
+/// This Mac can write it (FLAC needs an encoder of the system).
 pub fn can_write_sound(f: SoundFormat) -> bool {
     imp::write_sound::can_write(f)
 }
@@ -568,6 +572,10 @@ pub use imp::{Split, engines};
 pub use imp::{AHEAD, Held, held};
 /// Whether the encoder of this Mac takes two passes of a movie (asked once with a session that encodes nothing, and kept).
 pub use imp::{TwoPasses, simulate_two_passes, two_passes};
+/// Pictures in the place of others inside a movie whose pictures stand alone.
+pub use imp::patch;
+/// Pictures of a recording as they are coded.
+pub use imp::{Copyable, Packet};
 pub use imp::same_language;
 /// Subtitles of one language: times from the beginning of the movie.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -605,6 +613,8 @@ pub struct WriterSettings {
     pub multi_pass: bool,
     /// Every frame is encoded twice: the first time the encoder finds out where the bits are needed.
     pub two_passes: bool,
+    /// Nothing is encoded: pictures come as they are coded (`MovieWriter::append_packet`).
+    pub copies: bool,
     /// The bit rate is the cap of every moment, not its average (`Held`).
     pub constant: bool,
     pub profile: Profile,
@@ -672,6 +682,7 @@ impl Default for WriterSettings {
             b_frames: true,
             multi_pass: false,
             two_passes: false,
+            copies: false,
             constant: false,
             profile: Profile::Auto,
             level: 0,
@@ -747,6 +758,10 @@ pub trait MovieWriter: Send {
     }
     /// Presentation order; frame number n is presented at rate.from_frame(n).
     fn append_video(&mut self, n: i64, pb: PixelBuffer) -> Result<()>;
+    /// A picture as it is coded, of a writer that copies (`WriterSettings::copies`): in the order in which they are decoded.
+    fn append_packet(&mut self, p: Packet) -> Result<()> {
+        bail!("this movie is encoded: frame {} cannot be copied into it", p.frame)
+    }
     /// All frames of this pass were appended. Of two passes: the frames (from, until) that have to be appended once more. None: that was all.
     fn next_pass(&mut self) -> Result<Option<Vec<(i64, i64)>>> {
         Ok(None)
@@ -874,6 +889,7 @@ pub fn others(path: &Path) -> Vec<std::path::PathBuf> {
 }
 /// Numbered pictures: the runs among files, and the first picture of the run that one belongs to.
 pub use imp::{run_of, runs};
+pub use imp::{CryptoLayer, Cryptomatte, cryptomatte};
 /// Layers of a Photoshop document that have pixels, from the lowest up; empty for other files. The k-th is part k + 1 (`Decode::part`).
 pub fn layers(path: &Path) -> Result<Vec<LayerInfo>> {
     imp::layers(path)
@@ -914,6 +930,10 @@ pub fn develops(model: &str) -> bool {
 /// The files behind a path: all pictures of a sequence (gaps left out), else the file itself.
 pub fn files_of(path: &Path, d: &Decode) -> Result<Vec<std::path::PathBuf>> {
     imp::files_of(path, d)
+}
+/// The file of every picture of a sequence, by its index: where one is missing it is the one before it (as the decoder shows it), else the file itself.
+pub fn pictures_of(path: &Path, d: &Decode) -> Result<Vec<std::path::PathBuf>> {
+    imp::pictures_of(path, d)
 }
 /// A still, or a picture of a sequence, by its name.
 pub fn is_image(path: &Path) -> bool {

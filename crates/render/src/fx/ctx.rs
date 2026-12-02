@@ -97,6 +97,10 @@ impl<'a, 'e> Ctx<'a, 'e> {
         (self.space, self.enc) = (s, EncU::new(s));
         self.headroom = 1.0
     }
+    /// How small playback may decode: 1, 2, 4.
+    pub fn decode(&self) -> u8 {
+        self.env.plan.opts.decode
+    }
     pub fn quality(&self) -> Quality {
         self.env.plan.opts.quality
     }
@@ -108,6 +112,13 @@ impl<'a, 'e> Ctx<'a, 'e> {
     }
     pub fn pass<'c>(&'c mut self, m: &'static Module, kernel: &'static str) -> Pass<'c, 'a, 'e> {
         Pass { c: self, m, kernel, fc: vec![], ins: vec![], u: vec![0; 16], data: vec![], bufs: vec![], grid: Grid::Pixels }
+    }
+    /// Kernels that do not need each other's results run beside each other (`Cmd::overlap`): encode what is independent side by side.
+    pub fn overlap<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let was = self.cmd.overlap(true);
+        let r = f(self);
+        self.cmd.overlap(was);
+        r
     }
     /// With POUNCE_FX_PROFILE set every pass is submitted alone and its GPU time printed.
     fn profile(&mut self, name: &str, w: usize, h: usize) {
@@ -282,6 +293,13 @@ impl<'a> P<'a> {
     /// It has keyframes.
     pub fn moves(&self, id: &str) -> bool {
         self.set.animated(id)
+    }
+    /// The values of the keyframes around the moment, when there are two that it lies between.
+    pub fn around(&self, id: &str) -> Option<[[f32; 4]; 2]> {
+        let keys = self.set.keys(id)?;
+        let on: Vec<_> = keys.iter().filter(|k| !k.off).collect();
+        let k = on.iter().rposition(|k| k.t <= self.t)?;
+        Some([on[k].v, on.get(k + 1)?.v])
     }
     pub fn has(&self, id: &str) -> bool {
         self.s.find(id).is_some()

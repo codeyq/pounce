@@ -34,14 +34,20 @@ struct Target {
     owner: ObjId,
     node: ObjId,
     addrs: Vec<String>,
+    /// As they are at the playhead.
     curves: Curves,
+    /// They have keys: a change is one at the playhead.
+    keyed: bool,
     name: String,
 }
 fn target(s: &Session, nodes: &[Obj]) -> Option<Target> {
     let Obj::Node(owner, node) = nodes.first()? else { return None };
     let addrs = nodes.iter().filter(|o| matches!(o, Obj::Node(..))).map(|o| s.addr(o)).collect();
-    let curves = s.node(*owner, *node).map(|n| n.curves.clone()).unwrap_or_default();
-    Some(Target { owner: *owner, node: *node, addrs, curves, name: s.name(&nodes[0]) })
+    let n = s.node(*owner, *node);
+    let t = s.clip_ref(*owner).map_or(s.f.t, |c| c.local_time(s.f.t));
+    let curves = n.map(|n| pn_commands::tools::shape_keys::curves_at(n, t)).unwrap_or_default();
+    let keyed = n.is_some_and(|n| n.params.animated(pn_model::shapes::CURVES));
+    Some(Target { owner: *owner, node: *node, addrs, curves, keyed, name: s.name(&nodes[0]) })
 }
 fn points(c: &Curve) -> Vec<CurvePoint> {
     c.iter().map(|p| CurvePoint::from(*p)).collect()
@@ -53,7 +59,11 @@ fn stored(v: &[CurvePoint], tone: bool) -> Vec<[f32; 2]> {
 }
 fn set(ui: &mut Ui, s: &mut Session, t: &Target, curve: &str, label: &str, pts: Vec<[f32; 2]>, phase: EditPhase) {
     let label = format!("{label} · {}", t.name);
-    s.set(ui, phase, &label, "grade", json!({"op": "set_curve", "targets": t.addrs, "curve": curve, "points": pts}));
+    let mut a = json!({"op": "set_curve", "targets": t.addrs, "curve": curve, "points": pts});
+    if t.keyed {
+        a["at"] = json!("playhead")
+    }
+    s.set(ui, phase, &label, "grade", a);
 }
 /// After an editor cleared the parts (press on empty canvas) the node stays the subject: the tools must not jump to another node. Parts that
 /// were not there before are not brought back (Esc leaves the node, G-26).
@@ -124,7 +134,10 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, p: &mut Params, input: 
             }
         }
         side.cut_t(6.0);
-        Checkbox::new(tr("desk.together")).at(side.cut_t(22.0)).tip(tr("desk.together_tip").text).show(ui, &mut d.together);
+        // beside it the curves of this moment as a keyframe
+        let mut line = side.cut_t(22.0);
+        IconButton::cmd("curve.key").small().on(t.keyed).at(line.cut_r(22.0)).show(ui);
+        Checkbox::new(tr("desk.together")).at(line).tip(tr("desk.together_tip").text).show(ui, &mut d.together);
         side.cut_t(6.0);
         let modified = !t.curves.get(TONE[ch].0).is_empty();
         let reset = Button::new(tr("desk.reset_curve")).icon("reset").small();

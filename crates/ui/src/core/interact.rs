@@ -316,13 +316,18 @@ impl Ui {
                 self.m.active = None;
             }
         }
+        // (whoever presses somewhere begins there)
+        if self.input.pressed.is_some() {
+            self.m.went = None;
+        }
         // Press outside of every focusable widget drops keyboard focus.
         if self.input.pressed.is_some() && !self.m.focus_claimed && !self.m.focus.is_none() {
             self.m.focus = Id::NONE;
             self.relayout = true;
         }
         if !self.m.focus.is_none() && !self.m.focus_seen && self.m.focus_pending.is_none() {
-            // The focused widget disappeared.
+            // The focused widget disappeared: the next one is found from where it was.
+            self.m.went = self.went(self.m.focus);
             self.m.focus = Id::NONE;
         }
         // Focus traversal.
@@ -377,6 +382,7 @@ impl Ui {
             self.m.focus_visible = visible;
             self.relayout = true;
         }
+        self.m.went = None;
         if !id.is_none() {
             self.m.focus_claimed = true;
             self.m.focus_seen = true;
@@ -411,11 +417,9 @@ impl Ui {
         }
         if sense.has(Sense::FIELD) || sense.has(Sense::CONTROL) || sense.has(Sense::VALUE) {
             self.focusable(id, r, sense.has(Sense::FIELD), !sense.has(Sense::CLICK));
-            if self.m.moved_to == id && !id.is_none() {
-                self.m.moved_to = Id::NONE;
-                if self.scrolls() {
-                    self.reveal(r);
-                }
+            self.come_to(id, r);
+            if sense.has(Sense::VALUE) && self.has_focus(id) {
+                self.m.value_keys = id;
             }
             if (sense.has(Sense::VALUE) || sense.has(Sense::PART)) && self.focus_ring(id) && self.has_focus(id) {
                 self.ring(r, crate::theme::R3);
@@ -603,7 +607,7 @@ impl Ui {
         if !clip.overlaps(&r) {
             return;
         }
-        let w = if self.opts.theme.contrast { 2.5 } else { 1.5 };
+        let w = if self.increased_contrast() { 2.5 } else { 1.5 };
         let z = self.layer_z() + super::OVERLAY;
         let old = self.draw.push_layer(z);
         self.draw.push_clip(clip.inset(-5.0));

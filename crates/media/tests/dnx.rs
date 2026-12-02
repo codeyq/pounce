@@ -1,4 +1,7 @@
 //! DNxHD and DNxHR through the media layer: bit by bit what ffmpeg decodes, exact frames and seeks, damage that is said, speed.
+#[allow(dead_code)]
+#[path = "../../demux/tests/common/bmff.rs"]
+mod bmff;
 mod common;
 use common::*;
 use pn_base::*;
@@ -191,6 +194,213 @@ fn rgb_is_exact() {
         // in range as the file says it: the picture is not the one of the other range
         let (_, _, px) = thumbnail(&p, 0, Time::ZERO, 160, 160, true).unwrap();
         assert!(px.iter().any(|v| *v > 64));
+    }
+}
+/// The raw pictures of the encoder, changed, in a movie.
+fn changed(name: &str, pix: &str, profile: &[&str], size: (u32, u32), change: impl Fn(&mut [u8])) -> Option<(PathBuf, PathBuf)> {
+    if !have_ffmpeg() {
+        return None;
+    }
+    let out = dir().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let (raw, mov) = (out.join(format!("{}-{name}.dnxhd", std::process::id())), out.join(format!("{}-{name}.{}", std::process::id(), if name.ends_with("mxf") { "mxf" } else { "mov" })));
+    let v = format!("{},noise=alls=12:allf=t", source(size.0, size.1, "25", 4));
+    let mut a = vec!["-v", "error", "-y", "-f", "lavfi", "-i", &v, "-pix_fmt", pix, "-c:v", "dnxhd"];
+    a.extend(profile);
+    a.extend(["-f", "dnxhd", raw.to_str().unwrap()]);
+    run("ffmpeg", &a);
+    let mut d = std::fs::read(&raw).unwrap();
+    let n = d.len() / 4;
+    d.chunks_mut(n).for_each(change);
+    std::fs::write(&raw, d).unwrap();
+    run("ffmpeg", &["-v", "error", "-y", "-r", "25", "-f", "dnxhd", "-i", raw.to_str().unwrap(), "-c", "copy", mov.to_str().unwrap()]);
+    Some((raw, mov))
+}
+/// Twelve bits in files: no encoder here writes them, so the header of pictures of ten says that they have twelve, which both decoders read alike; in MOV and
+/// MXF, 4:2:2, 4:4:4 and RGB.
+#[test]
+fn twelve_bits_in_files() {
+    if installed() {
+        return;
+    }
+    for (name, pix, full, rgb) in [("12-422", "yuv422p12le", false, false), ("12-422mxf", "yuv422p12le", false, false), ("12-444", "yuv444p12le", true, false), ("12-rgb", "gbrp12le", true, true)] {
+        let ten = pix.replace("12", "10");
+        let Some((raw, mov)) = changed(name, &ten, &["-profile:v", if full { "dnxhr_444" } else { "dnxhr_hqx" }], (1280, 720), |f| f[0x21] = 0x78) else { return };
+        let m = probe(&mov).unwrap();
+        let v = &m.video[0];
+        assert_eq!((v.codec.as_str(), v.bit_depth, v.chroma, v.frames), ("dnxhd", 12, if full { 444 } else { 422 }, 4), "{name}");
+        let v_full = v.tags.full_range;
+        let s = open_video(&mov, 0, OpenOptions::default()).unwrap();
+        let o = Command::new("ffmpeg").args(["-v", "error", "-idct", "simple", "-bitexact", "-f", "dnxhd", "-i"]).arg(&raw).args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]).output().unwrap();
+        let want: Vec<u16> = o.stdout.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        let (n, cw) = (1280 * 720usize, if full { 1280 } else { 640 });
+        let size = n + 2 * cw * 720;
+        assert_eq!(want.len(), size * 4, "{name}");
+        for i in [0usize, 3, 1, 2] {
+            let f = s.get(i as i64).unwrap();
+            assert!(!f.concealed);
+            let d = &want[i * size..][..size];
+            if rgb {
+                // (the codes as fractions, full range)
+                let worst = f
+                    .pb
+                    .map_read(0, |px, row| {
+                        (0..n)
+                            .flat_map(|k| [2 * n + k, k, n + k].into_iter().enumerate().map(move |(c, at)| (k, c, at)))
+                            .map(|(k, c, at)| {
+                                let o = k / 1280 * row + k % 1280 * 8 + c * 2;
+                                let v = u16::from_le_bytes([px[o], px[o + 1]]);
+                                // (codes of a file that leaves room beyond black and white are kept as halves)
+                                let got = if v_full { v as f32 / 65535.0 * 4095.0 } else { (half::f16::from_bits(v).to_f32() * 219.0 + 16.0) * 16.0 };
+                                // (above white halves lie further apart than codes)
+                                let off = (got - d[at] as f32).abs();
+                                if !v_full && d[at] > 3760 { off / 2.0 } else { off }
+                            })
+                            .fold(0f32, f32::max)
+                    })
+                    .unwrap();
+                assert!(worst < if v_full { 0.1 } else { 1.0 }, "{name} frame {i}: {worst} codes away");
+                continue;
+            }
+            for plane in 0..2 {
+                let same = f
+                    .pb
+                    .map_read(plane, |px, row| {
+                        let at = |x: usize, y: usize| u16::from_le_bytes([px[y * row + x * 2], px[y * row + x * 2 + 1]]) >> 4;
+                        (0..720).all(|y| {
+                            if plane == 0 {
+                                (0..1280).all(|x| at(x, y) == d[y * 1280 + x])
+                            } else {
+                                (0..cw).all(|x| at(x * 2, y) == d[n + y * cw + x] && at(x * 2 + 1, y) == d[n + cw * 720 + y * cw + x])
+                            }
+                        })
+                    })
+                    .unwrap();
+                assert!(same, "{name} frame {i}, plane {plane}");
+            }
+        }
+        for f in [raw, mov] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+/// Alpha as Avid's older QuickTime codec writes it (a picture behind each picture, whose luma is alpha; AALP in the description): Y'CbCr of 8 and 10 bits and RGB, in
+/// frames that have an alpha plane. (Alpha inside of the rows: crates/dnx, tests of alpha.rs.)
+#[test]
+fn alpha_behind_the_picture() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let (w, h) = (1280usize, 720usize);
+    for (name, pix, args, rgb) in [("a8", "yuv422p", &["-b:v", "120M"][..], false), ("a10", "yuv422p10le", &["-b:v", "180M"], false), ("a444", "yuv444p10le", &["-profile:v", "dnxhr_444"], false), ("argb", "gbrp10le", &["-profile:v", "dnxhr_444"], true)] {
+        let coded = |src: &str| -> Vec<Vec<u8>> {
+            let mut a = vec!["-v", "error", "-y", "-f", "lavfi", "-i", src, "-pix_fmt", pix, "-c:v", "dnxhd"];
+            a.extend(args);
+            a.extend(["-f", "dnxhd", "-"]);
+            let d = run("ffmpeg", &a);
+            d.chunks(d.len() / 3).map(<[u8]>::to_vec).collect()
+        };
+        let (video, matte) = (coded(&source(w as u32, h as u32, "25", 3)), coded("testsrc=s=1280x720:r=25:d=0.12,negate"));
+        assert_eq!((video.len(), video[0].len()), (3, matte[0].len()));
+        let samples: Vec<Vec<u8>> = video.iter().zip(&matte).map(|(a, b)| [&a[..], b, &(a.len() as u32).to_be_bytes()].concat()).collect();
+        use bmff::*;
+        let aalp = bx(b"AALP", &[b"AALP0001", &1u32.to_be_bytes(), b"AVdn", &[0; 8]]);
+        let aclr = bx(b"ACLR", &[b"ACLR0001", &1u32.to_be_bytes(), &[0; 4]]);
+        let head = ftyp(b"qt  ");
+        let t = T { uniform: 0, sizes: samples.iter().map(|s| s.len() as u32).collect(), ..bmff::video(visual(b"AVdn", w as u16, h as u16, &[&aclr, &aalp]), 25, 1, 3, 64, w as u32, h as u32) };
+        let data = [vec![0; 64 - 8 - head.len()], samples.concat()].concat();
+        let out = dir().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let p = out.join(format!("{}-{name}.mov", std::process::id()));
+        std::fs::write(&p, [head, bx(b"mdat", &[&data]), moov(25, 3, &[t], &[])].concat()).unwrap();
+        let m = probe(&p).unwrap();
+        assert!(m.video[0].alpha, "{name}");
+        let s = open_video(&p, 0, OpenOptions::default()).unwrap();
+        assert!(s.info().alpha);
+        // the same without alpha, as ffmpeg has it
+        let planes = |d: &[Vec<u8>], k: usize| -> Vec<u16> {
+            let raw = out.join(format!("{}-{name}-{k}.dnxhd", std::process::id()));
+            std::fs::write(&raw, &d[k]).unwrap();
+            let want = match pix { "yuv422p" => "yuv422p", x => x };
+            let o = Command::new("ffmpeg").args(["-v", "error", "-idct", "simple", "-bitexact", "-f", "dnxhd", "-i"]).arg(&raw).args(["-f", "rawvideo", "-pix_fmt", want, "-"]).output().unwrap().stdout;
+            std::fs::remove_file(&raw).unwrap();
+            if pix == "yuv422p" { o.iter().map(|v| *v as u16).collect() } else { o.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect() }
+        };
+        let max = if pix == "yuv422p" { 255u32 } else { 1023 };
+        let shift = if pix == "yuv422p" { 8 } else { 6 };
+        for k in [0usize, 2, 1] {
+            let f = s.get(k as i64).unwrap();
+            assert!(!f.concealed && !f.color.premultiplied, "{name}");
+            let (v, a) = (planes(&video, k), planes(&matte, k));
+            let n = w * h;
+            let of16 = |plane: usize, i: usize, each: usize, part: usize| f.pb.map_read(plane, |d, row| { let o = i / w * row + (i % w * each + part) * 2; u16::from_le_bytes([d[o], d[o + 1]]) }).unwrap();
+            if rgb {
+                assert_eq!(f.pb.format(), pn_gpu::fourcc(if s.info().tags.full_range { b"l64r" } else { b"RGhA" }));
+            } else {
+                assert_eq!((f.pb.format(), f.planes.len()), (pn_gpu::fourcc(b"s4as"), 3), "{name}");
+            }
+            for i in (0..n).step_by(409) {
+                let alpha = ((a[i] as u32 * 65535 + max / 2) / max) as u16;
+                if rgb {
+                    let x = of16(0, i, 4, 3);
+                    let x = if f.pb.format() == pn_gpu::fourcc(b"RGhA") { (half::f16::from_bits(x).to_f32() * 65535.0).round() as i32 } else { x as i32 };
+                    assert!((x - alpha as i32).abs() <= 20, "{name}, picture {k}, {i}: {x}, {alpha}");
+                    continue;
+                }
+                assert_eq!(of16(2, i, 1, 0), alpha, "{name}, picture {k}, alpha of {i}");
+                assert_eq!(of16(0, i, 1, 0), v[i] << shift, "{name}, picture {k}, luma of {i}");
+                let cw = if pix.contains("422") { w / 2 } else { w };
+                let (x, y) = (i % w, i / w);
+                let c = |part: usize, x: usize| v[n + part * cw * h + y * cw + x.min(cw - 1)] as u32;
+                for part in 0..2 {
+                    let want = match (cw == w, x % 2) {
+                        (true, _) => c(part, x) << shift,
+                        (false, 0) => c(part, x / 2) << shift,
+                        _ => ((c(part, x / 2) << shift) + (c(part, x / 2 + 1) << shift) + 1) / 2,
+                    };
+                    assert_eq!(of16(1, i, 2, part) as u32, want, "{name}, picture {k}, colour {part} of {i}");
+                }
+            }
+        }
+        std::fs::remove_file(p).unwrap();
+    }
+}
+/// Which field comes first is what the pictures say. Alpha that the header announces and that is not there is damage, and nothing is seen through.
+#[test]
+fn fields_and_alpha_are_said() {
+    if installed() {
+        return;
+    }
+    for (top, order) in [(true, "tff"), (false, "bff")] {
+        let Some(p) = make(&format!("dnx-{order}.mov"), |p| {
+            let v = format!("{},tinterlace=mode={},setfield={order}", source(1920, 1080, "50", 8), if top { "interleave_top" } else { "interleave_bottom" });
+            run("ffmpeg", &["-v", "error", "-y", "-f", "lavfi", "-i", &v, "-pix_fmt", "yuv422p", "-c:v", "dnxhd", "-b:v", "120M", "-flags", "+ildct", "-field_order", if top { "tt" } else { "bb" }, p]);
+        }) else {
+            return;
+        };
+        let v = &probe(&p).unwrap().video[0];
+        assert_eq!((v.interlaced, v.top_field_first), (true, top), "{order}");
+        let s = open_video(&p, 0, OpenOptions::default()).unwrap();
+        let f = s.get(2).unwrap();
+        // a number in each field, read from its lines alone
+        let num = |parity: usize| f.pb.map_read(0, |d, row| decode_number(1920.0, 1080.0, |x, y| d[((y as usize / 2 * 2 + parity).min(1079)) * row + x as usize] as f64 / 255.0)).unwrap();
+        assert_eq!((num(0), num(1)), if top { (Some(4), Some(5)) } else { (Some(5), Some(4)) }, "{order}");
+    }
+    let Some((raw, mov)) = changed("alpha", "yuv444p10le", &["-profile:v", "dnxhr_444"], (640, 360), |f| f[7] |= 1) else { return };
+    let m = probe(&mov).unwrap();
+    assert_eq!((m.video[0].profile.as_str(), m.video[0].alpha), ("DNxHR 444", true));
+    let f = open_video(&mov, 0, OpenOptions::default()).unwrap().get(1).unwrap();
+    assert!(f.concealed && f.pb.format() == pn_gpu::fourcc(b"s4as"));
+    assert!(f.pb.map_read(2, |d, row| (0..360).all(|y| d[y * row..][..1280].iter().all(|b| *b == 0xff))).unwrap());
+    for f in [raw, mov] {
+        let _ = std::fs::remove_file(f);
+    }
+    // 4:2:0 is not read: it is said as that, not as damage
+    let Some((raw, mov)) = changed("420", "yuv422p", &["-profile:v", "dnxhr_sq"], (640, 360), |f| f[0x2c] |= 0x20) else { return };
+    let e = open_video(&mov, 0, OpenOptions::default()).unwrap().get(1).err().expect("4:2:0 is not read");
+    assert!(MediaError::of(&e) == Some(Fault::Decoder) && format!("{e:#}").contains("4:2:0"), "{e:#}");
+    for f in [raw, mov] {
+        let _ = std::fs::remove_file(f);
     }
 }
 /// A frame whose rows are damaged is shown, and said to be; one that is nothing is an error; the others are what they were.

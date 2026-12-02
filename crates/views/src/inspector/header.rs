@@ -128,7 +128,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, r: Rect, kind: Kind, objs: &[Obj]) {
     ui.draw.icon(i, icon, 12.0, t.text_3);
     one.cut_l(4.0);
     let id = ui.make_id("target");
-    let o = ui.interact(one, id, Sense::CLICK);
+    // (where something in it is the subject it is the way up)
+    let o = ui.interact(one, id, if s.sub.is_empty() { Sense::CLICK } else { Sense::PART });
     let drawn = ui.draw.text_elided(one, &name, T11.weight(600), t.text_1, Align::Left, Elide::Middle);
     // bins the application makes by itself have no address of their own
     let own = matches!(objs[0], Obj::Bin(i) if crate::browser::catalog::smart::is(i));
@@ -202,7 +203,7 @@ fn breadcrumb(ui: &mut Ui, s: &Session, r: Rect, path: &[Obj], kind: Kind, objs:
         over -= widths[i] - w;
         let c = rect(x, r.y, w, r.h);
         let id = ui.make_id(i);
-        let resp = ui.interact(c.centered(w, 20.0), id, Sense::CLICK);
+        let resp = ui.press_row("inspector.path", c.centered(w, 20.0), id);
         ui.draw.text_elided(c, &names[i], T11, if last || resp.hovered { t.text_1 } else { t.text_2 }, Align::Left, if last { Elide::End } else { Elide::Middle });
         let addr = s.addr(o);
         ui.tooltip(&resp, &names[i], None, Some(&format!("{} · {addr}", o.kind().name())));

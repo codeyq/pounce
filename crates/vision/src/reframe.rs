@@ -50,9 +50,34 @@ pub fn look(p: &Picture) -> Result<Vec<Interest>> {
         apple::faces(p, false, false)?.iter().map(|f| Interest { kind: Kind::Face, bounds: f.bounds, weight: f.confidence }).collect();
     v.extend(apple::people(p, true)?.into_iter().map(|(b, c)| Interest { kind: Kind::Person, bounds: b, weight: c }));
     if v.is_empty() {
-        v.extend(apple::saliency(p)?.1.into_iter().map(|(b, c)| Interest { kind: Kind::Salient, bounds: b, weight: c }));
+        let (heat, boxes) = apple::saliency(p)?;
+        v.extend(boxes.into_iter().map(|(b, c)| Interest { kind: Kind::Salient, bounds: hot(&heat, b), weight: c }));
     }
     Ok(v)
+}
+/// What catches the eye inside of a box: the part of it around the hottest place that is at least half as hot. The boxes of the system reach from there
+/// far into what nobody looks at (a disc at the left edge has one over three quarters of the picture), and their middle is not what they are about.
+fn hot(m: &apple::RawMask, b: Box2) -> Box2 {
+    let (w, h) = (m.w as usize, m.h as usize);
+    let span = |a: f32, l: f32, n: usize| ((a * n as f32).floor().max(0.0) as usize).min(n)..(((a + l) * n as f32).ceil().max(0.0) as usize).min(n);
+    let inside: Vec<usize> = span(b.y, b.h, h).flat_map(|y| span(b.x, b.w, w).map(move |x| y * w + x)).filter(|i| *i < m.v.len()).collect();
+    let Some(top) = inside.iter().copied().max_by(|a, b| m.v[*a].total_cmp(&m.v[*b])).filter(|t| m.v[*t] > 0.0) else { return b };
+    let least = m.v[top] * 0.5;
+    let (mut seen, mut todo) = (vec![false; w * h], vec![top]);
+    seen[top] = true;
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    while let Some(i) = todo.pop() {
+        let (x, y) = (i % w, i / w);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        let near = [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)];
+        for j in near.into_iter().flatten().filter(|j| m.v[*j] >= least) {
+            if !std::mem::replace(&mut seen[j], true) {
+                todo.push(j)
+            }
+        }
+    }
+    let (fw, fh) = (w as f32, h as f32);
+    Box2 { x: x0 as f32 / fw, y: y0 as f32 / fh, w: (x1 - x0) as f32 / fw, h: (y1 - y0) as f32 / fh }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -384,7 +409,7 @@ impl ReframeKeys {
                 c.video.reset(id);
                 c.video.set(s, id, keys[0].v, None)?;
             } else {
-                c.video.set_keys(s, id, keys.clone())?;
+                c.video.replace_keys(s, id, keys.clone())?;
             }
         }
         Ok(())
@@ -420,6 +445,27 @@ mod tests {
             .filter(|w| !p.cuts.contains(&w[1].frame) && !p.cuts.contains(&w[2].frame))
             .map(|w| (w[2].center[0] - 2.0 * w[1].center[0] + w[0].center[0]).abs())
             .fold(0.0, f64::max)
+    }
+    /// What catches the eye is where it is, not the middle of a box that reaches over half of the picture.
+    #[test]
+    fn what_catches_the_eye_is_where_it_is() {
+        let (w, h) = (1280u32, 720u32);
+        for (cx, cy) in [(220.0f32, 360.0f32), (640.0, 300.0), (1000.0, 420.0)] {
+            let mut rgb = vec![];
+            for y in 0..h {
+                for x in 0..w {
+                    let d = (x as f32 - cx).hypot(y as f32 - cy);
+                    let g = 0.32 + 0.05 * (x as f32 * 0.0105).sin() * (y as f32 * 0.0165).cos();
+                    let c = if d < 70.0 { [0.95, 0.5, 0.05] } else { [g, g * 1.05, g * 1.1] };
+                    rgb.extend(c.map(|v| (v * 255.0) as u8))
+                }
+            }
+            let v = look(&Picture::from_rgb(w, h, &rgb)).unwrap();
+            let b = v.iter().find(|i| i.kind == Kind::Salient).map(|i| i.bounds).unwrap_or_else(|| panic!("nothing at {cx}: {v:?}"));
+            let (x, y) = (cx / w as f32, cy / h as f32);
+            assert!(b.contains([x, y]) && b.w < 0.3 && b.h < 0.35, "{cx} {cy}: {b:?}");
+            assert!((b.x + b.w / 2.0 - x).abs() < 0.08 && (b.y + b.h / 2.0 - y).abs() < 0.08, "{cx} {cy}: {b:?}");
+        }
     }
     #[test]
     fn a_walking_person_stays_in_the_frame_and_the_move_is_smooth() {

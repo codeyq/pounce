@@ -141,8 +141,9 @@ fn carry(p: &mut ParamSet, parts: &[Part]) {
         let Some(k) = p.keys(&id).cloned() else { continue };
         let discrete = k.iter().all(|x| x.interp == Interp::Hold);
         let n = played(&k, parts, discrete);
-        if *n != **k {
-            p.replace_keys(&id, n)
+        // (numbers have one list: what it does around them stays)
+        if *n != **k && let Some(v) = p.held(&id) {
+            v.keys = Some(Arc::new(n))
         }
     }
 }

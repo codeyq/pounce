@@ -71,7 +71,8 @@ fn defaults_are_finite_deterministic_and_compensated() {
         let b = r.0.render_blocks(0, 96000, &[512, 77, 2048, 64]);
         assert_eq!(max_diff(&a, &b), 0.0, "{} depends on block size", s.id);
         // the envelope stays on time: cross-correlation of the energy contour with the input peaks at zero lag
-        if !matches!(s.id, "reverb" | "delay" | "chorus") {
+        // (what is heard through something is another part of the sound: `sounds_come_through_something` of restore.rs looks at its time)
+        if !matches!(s.id, "reverb" | "delay" | "chorus" | "heard_through") {
             let env = |v: &[f32]| v.chunks(128).map(rms).collect::<Vec<_>>();
             let (p, q) = (env(&x[..96000 * 2]), env(&a));
             let score = |lag: i64| (200..1200i64).map(|i| p[i as usize] * q[(i + lag) as usize]).sum::<f64>();
@@ -106,6 +107,15 @@ fn neutral_settings_null() {
         ("voice_enhance", &[("mix", 0.0)], 0.0),
         ("stereo_tool", &[], 1e-6),
         ("vocal_channel", &[("hpf_on", 0.0), ("eq_on", 0.0), ("comp_on", 0.0), ("deess_on", 0.0)], 1e-6),
+        ("de_click", &[("amount", 0.0)], 0.0),
+        ("de_reverb", &[("amount", 0.0)], 3e-6),
+        ("de_clip", &[("amount", 0.0), ("threshold", -20.0)], 0.0),
+        ("de_plosive", &[("amount", 0.0)], 3e-6),
+        ("de_breath", &[("amount", 0.0)], 0.0),
+        ("soft_clip", &[("mix", 0.0)], 0.0),
+        ("heard_through", &[("mix", 0.0)], 0.0),
+        ("match_eq", &[], 0.0),
+        ("room_tone", &[], 0.0),
     ] {
         let y = FxRig::new(x.clone(), kind, set).run(96000);
         let d = max_diff(&x[..192000], &y);

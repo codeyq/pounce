@@ -221,6 +221,7 @@ pub const CMDS: &[CmdDef] = &[
     cmd("object.nudgeForwardFine", "Nudge forward, careful", "精细前移").key("shift+]").repeat(),
     cmd("object.nudgeBackStepped", "Nudge back, stepped", "步进后移").key("cmd+[").repeat(),
     cmd("object.nudgeForwardStepped", "Nudge forward, stepped", "步进前移").key("cmd+]").repeat(),
+    cmd("menu.subject", "Menu of the subject", "主体的菜单").key("ctrl+enter").icon("list_view"),
     cmd("object.why", "Why", "为什么").key("cmd+shift+/").icon("info"),
     cmd("object.address", "Copy address", "拷贝地址").key("cmd+alt+c").icon("mcp"),
     cmd("keyframe.set", "Set keyframe", "设定关键帧").key("a").icon("keyframe_add"),

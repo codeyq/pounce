@@ -30,13 +30,24 @@ pub fn align_clips(p: &mut Project, seq: Id, heads: &[(Id, Time)], slip: bool) -
             c.start += whole;
             ensure!(c.start.0 >= 0, "'{}' belongs {} before the start of the timeline: move the reference first", c.name, (-c.start).clock());
             // later by `rest` of a frame (slip: by all of it): what is shown was `rest` earlier
-            if c.has_source() && !src.still && rest.0 != 0 {
+            if c.has_source() && !src.still && !c.freeze && rest.0 != 0 && c.remap.len() > 1 {
+                // the ramp is part of the content (where a part of a frame more was not recorded it stays)
+                let mut n = Clip { key_origin: c.key_origin - rest, ..c.clone() };
+                super::primitives::refresh_src_in(&mut n);
+                let (lo, hi) = n.source_range();
+                let there = lo >= -SLOP && hi <= src.end.unwrap_or(Time::MAX) + SLOP;
+                ensure!(there || !slip, "'{}' has not enough media to slip by {}: move it instead", c.name, rest.abs().clock());
+                if there {
+                    c = n
+                }
+            } else if c.has_source() && !src.still && !c.freeze && rest.0 != 0 {
+                let back = c.reverse;
                 let d = scale_up(rest.abs(), c.speed);
-                c.src_in -= if rest.0 > 0 { d } else { -d };
+                c.src_in -= if (rest.0 > 0) != back { d } else { -d };
                 if slip {
                     let end = src.end.unwrap_or(Time::MAX);
                     ensure!(
-                        c.src_in >= -SLOP && c.source_range().1 <= end + e.fd(),
+                        c.src_in >= -SLOP && c.source_range().1 <= end + SLOP,
                         "'{}' has not enough media to slip by {}: move it instead",
                         c.name,
                         rest.abs().clock()
@@ -45,13 +56,13 @@ pub fn align_clips(p: &mut Project, seq: Id, heads: &[(Id, Time)], slip: bool) -
                 } else if c.src_in.0 < 0 {
                     // the first frame was not recorded whole
                     let cut = if s.tr.0 == TrackKind::Audio { unscale(-c.src_in, c.speed) } else { e.fd() };
-                    trim_head(&mut c, cut, &src);
+                    if back { trim_tail(&mut c, -cut, &src) } else { trim_head(&mut c, cut, &src) }
                 }
-                let (_, tail) = src.room(&c, SLOP);
+                let (head, tail) = src.room(&c, SLOP);
                 let over = c.source_range().1 - src.end.unwrap_or(Time::MAX);
-                if !slip && tail.0 == 0 && over > SLOP {
-                    let cut = if s.tr.0 == TrackKind::Audio { over } else { e.fd() };
-                    trim_tail(&mut c, -cut, &src);
+                if !slip && (if back { head } else { tail }).0 == 0 && over > SLOP {
+                    let cut = if s.tr.0 == TrackKind::Audio { unscale(over, c.speed) + Time(1) } else { e.fd() };
+                    if back { trim_head(&mut c, cut, &src) } else { trim_tail(&mut c, -cut, &src) }
                 }
             }
             ensure!(c.dur.0 > 0, "'{}' is shorter than a frame", c.name);

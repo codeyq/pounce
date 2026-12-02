@@ -93,7 +93,7 @@ pub(crate) fn takes_away(tool: &str, op: &str) -> bool {
 const LOOKS: &[&str] = &[
     "get", "list", "info", "status", "state", "presets", "preset", "spaces", "cameras", "rows", "columns", "events", "markers", "find", "contents", "verify", "plan", "report", "check", "compare", "log", "lists", "formats", "validate",
     "versions", "recent", "suggest", "search", "show", "unused", "duplicates", "fonts", "animations", "topics", "library_list", "library_check", "preset_list", "template_list", "saved", "volumes", "luts", "cdl", "styles", "unmatched",
-    "help", "facts", "missing", "measure", "loudness", "expand", "source", "uses", "elsewhere", "takes", "prompt", "devices", "missing_fonts", "spectrum", "silence", "state_of", "tasks", "score", "review", "changes", "judge", "scan", "visual",
+    "help", "facts", "missing", "measure", "loudness", "expand", "source", "uses", "elsewhere", "takes", "prompt", "devices", "missing_fonts", "ingest_presets", "spectrum", "spectrogram", "phase", "layers", "silence", "state_of", "tasks", "score", "review", "changes", "judge", "scan", "visual",
 ];
 fn reads(tool: &str, op: &str) -> bool {
     match (tool, op) {
@@ -105,10 +105,10 @@ fn reads(tool: &str, op: &str) -> bool {
 }
 pub(crate) fn renders(tool: &str, op: &str, a: &Value) -> bool {
     match (tool, op) {
-        ("render", "add") => a["start"] != false,
+        ("render", "add" | "patch") => a["start"] != false,
         ("render", "start" | "resume")
         | ("render_in_place", "start")
-        | ("media_proxy", "generate" | "optimize")
+        | ("media_proxy", "generate" | "optimize" | "watch" | "auto")
         | ("media_transcode", "start")
         | ("media_manage", "transcode" | "extract_audio")
         | ("variant", "render")

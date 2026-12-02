@@ -101,6 +101,22 @@ fn fast_rolls_are_told_with_their_numbers() {
     assert!(!slow.contains("roll_too_fast"), "{slow}");
     r.ok("param_set", json!({"target": format!("title:{}", id(&c)), "values": {"roll_snap": true}}));
     assert!(!r.ok("title", json!({"op": "check", "clips": [c]})).to_string().contains("roll_uneven"));
+    // a crawl is told the same way, with its own numbers
+    let r = Rig::empty();
+    let o = r.ok("title", json!({"op": "add", "text": "A long line of text that goes from the right to the left", "at": 0.0, "dur": 2.0, "values": {"roll": "crawl_left", "size": 60}}));
+    let text = r.ok("title", json!({"op": "check", "clips": [o["clip"]]})).to_string();
+    assert!(text.contains("roll_too_fast"), "{text}");
+    let left = |t: f64| ink(&r.picture(t), |c| c[3] > 0.5).0[0];
+    let per_frame = (left(0.2) - left(0.4)) / 5.0;
+    let said: f64 = text.split("pixels per frame").next().unwrap().rsplit(['(', ' ']).find(|x| x.parse::<f64>().is_ok()).unwrap().parse().unwrap();
+    assert!((per_frame - said).abs() < 0.5, "{per_frame} in the pictures, {said} is told");
+    let dur: f64 = text.split("a length of ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+    let frames = ((dur + 0.1) * 25.0).ceil() as i64;
+    r.ok("trim", json!({"op": "resize", "clip": o["clip"], "edge": "tail", "to": format!("00:00:{:02}:{:02}", frames / 25, frames % 25)}));
+    assert!(!r.ok("title", json!({"op": "check", "clips": [o["clip"]]})).to_string().contains("roll_too_fast"));
+    // one that stands is not told anything about its speed
+    let o = r.ok("title", json!({"op": "add", "text": "Short", "at": 0.0, "dur": 2.0}));
+    assert!(!r.ok("title", json!({"op": "check", "clips": [o["clip"]]})).to_string().contains("roll"));
     // two columns: what is before the tab ends where what is behind it begins, on every line
     let r = Rig::empty();
     let o = r.ok("title", json!({"op": "add", "text": "Director\tA. Long Name\nCamera\tB. N.\nSound and music\tC.", "at": 0.0, "dur": 4.0, "values": {"size": 60, "line_spacing": 2.5}}));
@@ -140,6 +156,76 @@ fn a_watermark_without_a_range_is_on_all_of_it() {
         let n = r.picture(t).iter().zip(&plain.picture(t)).filter(|(a, b)| a != b).count();
         assert!(n > 100, "at {t}: {n} pixels");
     }
+}
+
+/// A picture and a text as watermark in all nine places, wide and tall: every pixel is the half of the picture over what is there, inside of its box and nowhere
+/// else; a text is as far from the edges as it says, also by the distance that is the usual one; in the range alone; as large as it says.
+#[test]
+fn a_watermark_is_to_the_pixel_at_every_anchor() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/b_titles");
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join(format!("{}-mark.png", std::process::id())).to_string_lossy().to_string();
+    let img = pn_media::Image { w: 40, h: 20, px: vec![[1.0, 0.0, 0.0, 1.0]; 800], color_space: "srgb".into() };
+    pn_media::save_image(std::path::Path::new(&f), &img, pn_media::ImageFormat::Png16, 1.0).unwrap();
+    for (w, h) in [(640usize, 360usize), (360, 640)] {
+        let mut p = Project { uuid: new_uuid(), next_id: 1000, ..Default::default() };
+        let c = Clip { id: 51, name: "Ground".into(), kind: ClipKind::Generator, generator: "solid".into(), dur: Time::SECOND * 12, ..Default::default() };
+        p.active_sequence = p.add_sequence(Sequence { name: "T".into(), width: w as u32, height: h as u32, rate: FrameRate::new(25, 1), video: vec![Arc::new(Track { id: 5, clips: vec![Arc::new(c)], ..Default::default() })], ..Default::default() });
+        let r = Rig(App::new(Engine::with(Document::new(p))));
+        let shot = |t: f64| {
+            let o = pn_render::RenderOpts { exact: true, ..pn_render::RenderOpts::new(w as u32, h as u32) };
+            r.0.engine.render_frame(&r.seq(), Time::from_secs(t), &o).unwrap().px
+        };
+        let bare = shot(5.0);
+        let m = r.ok("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
+        for (n, place) in pn_engine::burnin::PLACES.iter().enumerate() {
+            // a quarter of the width, 5 % of the shorter side from the edges
+            r.ok("title", json!({"op": "watermark", "media": m, "position": place, "size": 25, "margin": 5, "opacity": 40, "from": 2.0, "to": 8.0}));
+            let (mw, mh, e) = (w as f64 * 0.25, w as f64 * 0.125, w.min(h) as f64 * 0.05);
+            let at = |i: usize, size: f64, mine: f64| [e, (size - mine) * 0.5, size - e - mine][i];
+            let (x0, y0) = (at(n % 3, w as f64, mw), at(n / 3, h as f64, mh));
+            let px = shot(5.0);
+            for y in 0..h {
+                for x in 0..w {
+                    let (a, b) = (px[y * w + x], bare[y * w + x]);
+                    let (u, v) = (x as f64 + 0.5, y as f64 + 0.5);
+                    if u > x0 + 1.0 && u < x0 + mw - 1.0 && v > y0 + 1.0 && v < y0 + mh - 1.0 {
+                        let red = [1.0, 0.0, 0.0];
+                        assert!((0..3).all(|k| (a[k] - (0.4 * red[k] + 0.6 * b[k])).abs() < 0.004), "{place} {w}x{h} {x},{y}: {a:?} over {b:?}");
+                    } else if u < x0 - 1.0 || u > x0 + mw + 1.0 || v < y0 - 1.0 || v > y0 + mh + 1.0 {
+                        assert_eq!(a, b, "{place} {w}x{h} {x},{y}");
+                    }
+                }
+            }
+            for t in [1.9, 8.1] {
+                assert_eq!(shot(t), bare, "{place} at {t}");
+            }
+            // a text
+            for margin in [Some(10.0), Some(4.0), None] {
+                let mut a = json!({"op": "watermark", "text": "DRAFT", "position": place, "size": 10, "opacity": 100});
+                if let Some(m) = margin {
+                    a["margin"] = json!(m)
+                }
+                let o = r.ok("title", a);
+                let c = r.seq().clip(id(&o["clip"])).unwrap().clone();
+                let b = pn_render::titles::measure(&r.seq(), &c, c.start, w as u32, h as u32).text;
+                let e = (w.min(h) as f64 * margin.unwrap_or(4.0) / 100.0) as f32;
+                let (l, t) = ([e, (w as f32 - b.w) * 0.5, w as f32 - e - b.w][n % 3], [e, (h as f32 - b.h) * 0.5, h as f32 - e - b.h][n / 3]);
+                assert!((b.x - l).abs() < 0.6 && (b.y - t).abs() < 0.6, "{place} {w}x{h}, {margin:?}: {b:?}, not at {l},{t}");
+                let px = shot(5.0);
+                let ink: Vec<(f32, f32)> = (0..w * h).filter(|i| px[*i][0] > bare[*i][0] + 0.1).map(|i| ((i % w) as f32, (i / w) as f32)).collect();
+                assert!(ink.len() > 30 && ink.iter().all(|(x, y)| *x >= b.x - 2.0 && *x <= b.r() + 1.0 && *y >= b.y - 2.0 && *y <= b.b() + 1.0), "{place}: {} pixels of {b:?}", ink.len());
+            }
+        }
+        // twice the size is twice as wide
+        let wide = |s: f64| {
+            let o = r.ok("title", json!({"op": "watermark", "text": "DRAFT", "size": s}));
+            let c = r.seq().clip(id(&o["clip"])).unwrap().clone();
+            pn_render::titles::measure(&r.seq(), &c, c.start, w as u32, h as u32).ink.w
+        };
+        assert!((wide(16.0) / wide(8.0) - 2.0).abs() < 0.08, "{} {}", wide(16.0), wide(8.0));
+    }
+    let _ = std::fs::remove_file(f);
 }
 
 // ------------------------------------------------------------------ title-callouts
@@ -273,6 +359,93 @@ fn callouts_are_where_they_are_put() {
     }
 }
 
+/// The ways in which a magnifier comes and leaves: with a fade, growing, or with its ring drawn round it is not there at the first frame and gone at the last one;
+/// without it stands from the first one to the last. In between it is the same lens.
+#[test]
+fn a_magnifier_comes_and_leaves_as_it_is_told() {
+    let shot = |anim: Option<&str>| {
+        let r = Rig::new();
+        r.ok("edit", json!({"op": "delete", "clips": ["clip:51"]}));
+        r.ok("place", json!({"source": {"kind": "generator", "generator": "checkerboard", "duration": "6", "params": {"size": 90, "a": "#000000", "b": "#ffffff"}}, "mode": "overwrite", "at": "0"}));
+        let clip = r.seq().video[0].clips[0].id;
+        let bare = r.picture(1.0);
+        let mut v = json!({"looks_at": [0.3, 0.4], "center": [0.7, 0.5], "size": [0.2, 0.2], "enlargement": [2, 2]});
+        if let Some(a) = anim {
+            v["anim"] = json!(a)
+        }
+        r.ok("generator", json!({"op": "add", "type": "callout.magnifier", "clip": format!("clip:{clip}"), "values": v}));
+        let off = |t: f64| r.picture(t).iter().zip(&bare).filter(|(a, b)| (a[0] - b[0]).abs() > 0.05).count();
+        [0.0, 0.12, 0.36, 3.0, 5.6, 5.96].map(off)
+    };
+    let (none, fade, pop, draw) = (shot(Some("none")), shot(Some("fade")), shot(Some("pop")), shot(Some("draw")));
+    println!("none {none:?}\nfade {fade:?}\npop {pop:?}\ndraw {draw:?}");
+    assert_eq!(draw, shot(None), "drawn, when nothing is said");
+    let whole = none[3];
+    assert!(whole > 3000 && none.iter().all(|n| n.abs_diff(whole) < whole / 50), "none: it stands all the time: {none:?}");
+    for (name, v) in [("fade", fade), ("pop", pop), ("draw", draw)] {
+        assert!(v[0] < whole / 50 && v[5] < whole / 50 && v[3].abs_diff(whole) < whole / 50, "{name}: {v:?} of {whole}");
+        assert!(v[1] > v[0] && v[4] > whole / 2, "{name}: on its way: {v:?}");
+    }
+    // drawn round it is another way than faded in
+    assert!(draw[1] != fade[1] && draw[2] != fade[2], "{draw:?} {fade:?}");
+    // grown to a part of its size it changes less of the picture than a faint one, which is all of it already; a little over its size it changes more
+    assert!(pop[1] < fade[2] / 2 && pop[2] > whole, "{pop:?} {fade:?}");
+}
+/// It comes when it is told and stays as long, at any place of its clip; however the clip is trimmed it comes with its beginning and leaves at its end; a cut
+/// through it is not seen; of a clip with a source it is the clip that counts, not the source.
+#[test]
+fn a_magnifier_stays_with_its_clip() {
+    let rig = || {
+        let r = Rig::new();
+        r.ok("edit", json!({"op": "delete", "clips": ["clip:51"]}));
+        r.ok("place", json!({"source": {"kind": "generator", "generator": "checkerboard", "duration": "6", "params": {"size": 90, "a": "#000000", "b": "#ffffff"}}, "mode": "overwrite", "at": "1"}));
+        r
+    };
+    let bare = rig().picture(2.0);
+    let first = |r: &Rig| r.seq().video[0].clips[0].id;
+    let off = |r: &Rig, t: f64| r.picture(t).iter().zip(&bare).filter(|(a, b)| (a[0] - b[0]).abs() > 0.05).count();
+    let add = |r: &Rig, more: Value| {
+        let mut a = json!({"op": "add", "type": "callout.magnifier", "clip": format!("clip:{}", first(r)), "values": {"anim": "fade", "looks_at": [0.3, 0.4], "center": [0.7, 0.5], "size": [0.2, 0.2]}});
+        more.as_object().unwrap().iter().for_each(|(k, v)| a[k] = v.clone());
+        r.ok("generator", a)
+    };
+    // from 3 s to 5 s of the timeline
+    let r = rig();
+    add(&r, json!({"at": "00:00:03:00", "dur": "00:00:02:00"}));
+    let seen: Vec<usize> = [1.5, 2.96, 3.0, 3.2, 4.0, 4.8, 4.96, 5.04, 6.5].iter().map(|t| off(&r, *t)).collect();
+    println!("{seen:?}");
+    let whole = seen[4];
+    assert!(whole > 3000 && [0, 1, 2, 6, 7, 8].iter().all(|i| seen[*i] < whole / 50) && seen[3] > whole / 4 && seen[5] > whole / 4, "{seen:?}");
+    // its values say so, and can be set
+    let fx = r.seq().video[0].clips[0].fx[0].id;
+    let told = r.ok("param_get", json!({"target": format!("fx:{fx}"), "all": true})).to_string();
+    assert!(told.contains("comes_after") && told.contains("stays_for"), "{told}");
+    r.ok("param_set", json!({"target": format!("fx:{fx}"), "values": {"comes_after": 0, "stays_for": 0}}));
+    assert!(off(&r, 2.0) == whole && off(&r, 6.2) == whole);
+    assert!(r.no("generator", json!({"op": "add", "type": "callout.magnifier", "clip": format!("clip:{}", first(&r)), "at": "00:00:08:00"})).contains("is not in"));
+    assert!(r.no("generator", json!({"op": "add", "type": "callout.magnifier", "clip": format!("clip:{}", first(&r)), "at": "00:00:02:00", "dur": "0"})).contains("dur"));
+    // trimmed at both ends: not there at the first and the last frame that are left, all of it after the 0.6 s that it takes
+    let r = rig();
+    add(&r, json!({}));
+    let c = format!("clip:{}", first(&r));
+    r.ok("trim", json!({"op": "resize", "clip": c, "edge": "head", "to": "00:00:02:10"}));
+    r.ok("trim", json!({"op": "resize", "clip": c, "edge": "tail", "to": "00:00:05:10"}));
+    let seen: Vec<usize> = [2.4, 3.04, 4.0, 4.76, 5.36].iter().map(|t| off(&r, *t)).collect();
+    assert!(seen[0] < whole / 50 && seen[4] < whole / 50 && [1, 2, 3].iter().all(|i| seen[*i] == whole), "{seen:?}");
+    // cut in two it goes on
+    r.ok("edit", json!({"op": "split", "at": "00:00:04:00"}));
+    assert_eq!(r.seq().video[0].clips.len(), 2);
+    assert!([3.96, 4.0, 4.04].iter().all(|t| off(&r, *t) == whole), "{:?}", [3.96, 4.0, 4.04].map(|t| off(&r, t)));
+    // a clip that shows two seconds from the third second of its source on
+    let r = rig();
+    let inner = r.p().active_sequence;
+    let outer = r.ok("timeline", json!({"op": "create", "name": "Outer", "rate": "25", "size": [W, H]}));
+    r.ok("place", json!({"source": {"kind": "compound", "timeline": inner, "in": "3", "duration": "2"}, "mode": "overwrite", "at": "0"}));
+    add(&r, json!({}));
+    let seen: Vec<usize> = [0.0, 0.2, 1.0, 1.96].iter().map(|t| off(&r, *t)).collect();
+    assert!(seen[0] < whole / 50 && seen[1] > whole / 4 && seen[1] <= whole && seen[2].abs_diff(whole) < whole / 50 && seen[3] < whole / 50, "{seen:?} {outer}");
+}
+
 // ------------------------------------------------------------------ title-templates
 /// A template's clip is its source, pixel by pixel; its drop zones are asked for and filled; beginning and end keep their time; a later version is refused, and so
 /// is a loader that is not there.
@@ -337,13 +510,178 @@ fn templates_give_the_picture_back() {
     // refused with a reason
     assert!(o.no("title", json!({"op": "template_apply", "path": file, "at": "00:00:10:00", "media": {"Nobody": own}})).contains("no loader 'Nobody'"));
     let mut later = v.clone();
-    later["version"] = json!(2);
+    later["version"] = json!(3);
     let l = path("later.pouncetemplate");
     std::fs::write(&l, serde_json::to_vec(&later).unwrap()).unwrap();
     assert!(o.no("title", json!({"op": "template_apply", "path": l, "at": "00:00:10:00"})).contains("later version"));
     for f in [&file, &l, &red, &blue] {
         let _ = std::fs::remove_file(f);
     }
+}
+
+/// A template has versions: saving over it makes the next one, the older ones stay; what was made of one knows which, is told that there is a newer one, and
+/// becomes it with its own values and media, as if it had been made of that; one that was sent joins the library. All of it is taken back in one step.
+#[test]
+fn templates_have_versions() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/b_titles");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |n: &str| dir.join(format!("{}-v-{n}", std::process::id())).to_string_lossy().to_string();
+    let f = path("still.png");
+    let img = pn_media::Image { w: 64, h: 36, px: vec![[0.1, 0.5, 0.2, 1.0]; 64 * 36], color_space: "srgb".into() };
+    pn_media::save_image(std::path::Path::new(&f), &img, pn_media::ImageFormat::Png16, 1.0).unwrap();
+    let name = format!("Versions {}", std::process::id());
+    let comp = |r: &Rig, c: &str| r.p().comp(c[5..].parse().unwrap()).unwrap().clone();
+    // a card: a picture in a zone, a title over it whose size and colour are offered
+    let r = Rig::empty();
+    let m = r.ok("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
+    r.ok("place", json!({"source": {"kind": "title", "text": "Name", "duration": "3"}, "mode": "overwrite", "at": "0"}));
+    let t = r.seq().video[0].clips[0].id;
+    let c = r.ok("comp", json!({"op": "create", "clips": [format!("clip:{t}")], "name": "Card"}))["comp"].as_str().unwrap().to_string();
+    let was = comp(&r, &c).output;
+    let load = r.ok("comp", json!({"op": "add", "comp": c, "kind": "media", "media": m, "label": "Portrait"}))["node"].as_str().unwrap().to_string();
+    let merge = r.ok("comp", json!({"op": "add", "comp": c, "kind": "merge", "to": 0}))["node"].as_str().unwrap().to_string();
+    r.ok("comp", json!({"op": "connect", "comp": c, "from": load, "to": merge, "port": "bg"}));
+    r.ok("comp", json!({"op": "connect", "comp": c, "from": was, "to": merge, "port": "fg"}));
+    r.ok("comp", json!({"op": "set", "comp": c, "node": load, "values": {"drop_zone": true}}));
+    let text = comp(&r, &c).nodes.iter().find(|n| n.kind == "text").unwrap().id;
+    let node = format!("{c}/{text}");
+    r.ok("comp", json!({"op": "publish", "comp": c, "node": node, "param": "size", "name": "Text Size"}));
+    r.ok("comp", json!({"op": "publish", "comp": c, "node": node, "param": "tracking", "name": "Spacing"}));
+    let card = r.p().comp_users(c[5..].parse().unwrap())[0].1;
+    let save = |over: bool| r.ok("title", json!({"op": "template_save", "clip": format!("clip:{card}"), "name": name, "overwrite": over}));
+    assert_eq!(save(false)["version"], json!(1));
+    assert!(r.no("title", json!({"op": "template_save", "clip": format!("clip:{card}"), "name": name})).contains("overwrite"));
+    let apply = |r: &Rig, at: &str, more: Value| {
+        let mut a = json!({"op": "template_apply", "name": name, "at": at, "media": {"Portrait": m}});
+        more.as_object().unwrap().iter().for_each(|(k, v)| a[k] = v.clone());
+        id(&r.ok("title", a)["clip"])
+    };
+    let first = apply(&r, "00:00:04:00", json!({"values": {"text_size": 150, "spacing": 200}}));
+    let of = |r: &Rig, clip: Id| r.p().comp(r.seq().clip(clip).unwrap().comp).unwrap().clone();
+    let was = of(&r, first).template.clone().unwrap();
+    assert_eq!((was.name.as_str(), was.version), (name.as_str(), 1));
+    let one = r.picture(5.0);
+    // the next version: another colour, offered; the spacing is not offered any more
+    r.ok("param_set", json!({"target": node, "values": {"color": "#ff2020"}}));
+    r.ok("comp", json!({"op": "publish", "comp": c, "node": node, "param": "color", "name": "Ink"}));
+    r.ok("comp", json!({"op": "unpublish", "comp": c, "id": "spacing"}));
+    assert_eq!(save(true)["version"], json!(2));
+    let told = r.ok("title", json!({"op": "template_list"}));
+    let mine = told["templates"].as_array().unwrap().iter().find(|t| t["name"] == json!(name)).unwrap().clone();
+    assert!(mine["version"] == json!(2) && mine["versions"] == json!([1, 2]), "{mine}");
+    assert_eq!(mine["used"], json!([{"clip": format!("clip:{first}"), "version": 1, "newer": true}]));
+    // what is made now is of the second, of the first when that is asked for
+    let second = apply(&r, "00:00:07:00", json!({"values": {"text_size": 150}}));
+    let old = apply(&r, "00:00:10:00", json!({"version": 1, "values": {"text_size": 150, "spacing": 200}, "dur": "00:00:03:00"}));
+    let two = r.picture(8.0);
+    let far = |a: &[[f32; 4]], b: &[[f32; 4]]| a.iter().zip(b).flat_map(|(x, y)| (0..4).map(move |k| (x[k] - y[k]).abs())).fold(0.0f32, f32::max);
+    assert!(far(&one, &two) > 0.3 && far(&one, &r.picture(11.0)) < 1e-3, "{} {}", far(&one, &two), far(&one, &r.picture(11.0)));
+    assert!(r.no("title", json!({"op": "template_apply", "name": name, "version": 7, "at": "0"})).contains("1, 2"));
+    assert!(r.no("title", json!({"op": "template_apply", "name": name, "version": 0, "at": "0"})).contains("version"));
+    // the first one becomes what the second one is: its size and its picture stay, what is not offered any more is said
+    let before = serde_json::to_value(&*r.p()).unwrap();
+    let o = r.ok("title", json!({"op": "template_update", "clips": [format!("clip:{first}")]}));
+    assert!(o["updated"][0]["lost"] == json!(["spacing"]) && o["warnings"].to_string().contains("spacing"), "{o}");
+    assert!(far(&r.picture(5.0), &two) < 1e-3, "{}", far(&r.picture(5.0), &two));
+    assert_eq!(of(&r, first).template.as_ref().unwrap().version, 2);
+    assert!(validate::validate(&r.p()).is_empty(), "{:?}", validate::validate(&r.p()));
+    r.ok("history", json!({"op": "undo"}));
+    assert_eq!(serde_json::to_value(&*r.p()).unwrap()["comps"], before["comps"]);
+    assert!(far(&r.picture(5.0), &one) < 1e-6);
+    // all of the timeline, and back to the first; nothing to do says so
+    assert_eq!(r.ok("title", json!({"op": "template_update"}))["updated"].as_array().unwrap().len(), 2);
+    assert!(r.ok("title", json!({"op": "template_update"}))["updated"].as_array().unwrap().is_empty());
+    r.ok("title", json!({"op": "template_update", "clips": [format!("clip:{second}")], "version": 1}));
+    assert_eq!(of(&r, second).template.as_ref().unwrap().version, 1);
+    assert!(r.no("title", json!({"op": "template_update", "clips": ["clip:51"]})).len() > 5);
+    assert!(r.no("title", json!({"op": "template_update", "clips": [format!("clip:{card}")]})).contains("not made of a template"));
+    let _ = old;
+    // sent: a file that another Mac puts into its library. (Here it is the same one: what is there already is said, a newer version becomes the newest.)
+    let sent = path("sent.pouncetemplate");
+    let shelf: std::path::PathBuf = mine["path"].as_str().unwrap().into();
+    std::fs::copy(&shelf, &sent).unwrap();
+    assert!(r.no("title", json!({"op": "template_import", "path": sent})).contains("version 2"));
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&sent).unwrap()).unwrap();
+    v["revision"] = json!(5);
+    std::fs::write(&sent, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert_eq!(r.ok("title", json!({"op": "template_import", "path": sent}))["version"], json!(5));
+    let told = r.ok("title", json!({"op": "template_list"}));
+    assert!(told["templates"].as_array().unwrap().iter().any(|t| t["name"] == json!(name) && t["versions"] == json!([1, 2, 5])), "{told}");
+    v["id"] = json!("another-0");
+    std::fs::write(&sent, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert!(r.no("title", json!({"op": "template_import", "path": sent})).contains("another name"));
+    let other = format!("{name} b");
+    let o = r.ok("title", json!({"op": "template_import", "path": sent, "name": other}));
+    let x = r.ok("title", json!({"op": "template_apply", "name": other, "at": "00:00:00:00", "track": "V1", "media": {"Portrait": m}, "values": {"text_size": 150}}));
+    assert!(x["version"] == json!(5) && far(&r.picture(1.0), &two) < 1e-3, "{x}");
+    v["graph"] = json!("nothing");
+    std::fs::write(&sent, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert!(r.no("title", json!({"op": "template_import", "path": sent, "name": "Broken"})).contains("no readable"));
+    // one whose template is not here says so, and keeps its picture
+    let gone = r.seq().clip(id(&x["clip"])).unwrap().comp;
+    let b: std::path::PathBuf = o["path"].as_str().unwrap().into();
+    std::fs::remove_file(&b).unwrap();
+    assert!(r.no("title", json!({"op": "template_update", "clips": [x["clip"]]})).contains("not in the library"));
+    assert!(r.p().comp(gone).is_some() && far(&r.picture(1.0), &two) < 1e-3);
+    // the project keeps where it is from
+    let p = r.p();
+    let back = pn_model::serialize::project_from_str(&serde_json::to_string(&*p).unwrap(), None).unwrap();
+    assert_eq!(back.comps.get(&gone).unwrap().template, p.comps.get(&gone).unwrap().template);
+    let versions = shelf.parent().unwrap().join("Versions").join(&was.id);
+    for x in [shelf, sent.into(), f.into()] {
+        let _ = std::fs::remove_file(x);
+    }
+    for n in [1, 2] {
+        let _ = std::fs::remove_file(versions.join(format!("{n}.pouncetemplate")));
+    }
+}
+
+/// A template leaves the library and comes back, as presets do; what was made of it stays, its place and its versions are not somebody else's.
+#[test]
+fn a_template_leaves_the_library_and_comes_back() {
+    let r = Rig::empty();
+    let name = format!("Leaving {}", std::process::id());
+    let key = format!("generator:template:{name}");
+    let names = |r: &Rig| r.ok("title", json!({"op": "template_list"}))["templates"].as_array().unwrap().iter().filter(|t| t["name"] == json!(name)).map(|t| t["versions"].clone()).collect::<Vec<_>>();
+    let c = r.ok("generator", json!({"op": "add", "type": "callout.arrow", "at": "0", "dur": "2"}))["clip"].clone();
+    r.ok("title", json!({"op": "template_save", "clip": c, "name": name}));
+    r.ok("title", json!({"op": "template_save", "clip": c, "name": name, "overwrite": true}));
+    let made = r.ok("place", json!({"source": {"kind": "generator", "generator": format!("template:{name}"), "duration": "2"}, "mode": "overwrite", "at": "10"}));
+    assert_eq!(names(&r), [json!([1, 2])]);
+    let listed = || pn_commands::tools::templates().iter().any(|t| t.name == name);
+    assert!(listed());
+    let was = r.p();
+    // what is not there is not taken out, nor is anything that was named with it
+    let e = r.no("library", json!({"op": "remove", "keys": [key, format!("{key} no")]}));
+    assert!(e.contains("no template") && names(&r).len() == 1, "{e}");
+    let out = r.ok("library", json!({"op": "remove", "keys": [key, key]}));
+    assert_eq!(out["templates"], json!([key]));
+    assert!(names(&r).is_empty() && !listed(), "it is out of the library");
+    assert!(Arc::ptr_eq(&was, &r.p()), "the project is not touched");
+    let e = r.no("place", json!({"source": {"kind": "generator", "generator": format!("template:{name}"), "duration": "2"}, "mode": "overwrite", "at": "20"}));
+    assert!(!e.is_empty() && r.seq().video.iter().flat_map(|t| &t.clips).any(|c| c.start == Time::SECOND * 10), "{e} {made}");
+    let e = r.no("title", json!({"op": "template_update"}));
+    assert!(e.contains("not in the library"), "{e}");
+    assert!(r.no("library", json!({"op": "remove", "keys": [key]})).contains("no template"));
+    // back, with its versions
+    assert_eq!(r.ok("library", json!({"op": "restore", "keys": [key]}))["templates"], json!([key]));
+    assert!(names(&r) == [json!([1, 2])] && listed());
+    assert_eq!(r.ok("title", json!({"op": "template_update", "version": 1}))["updated"][0]["to"], 1);
+    // another one has the name: both stay, and it is said
+    r.ok("library", json!({"op": "remove", "keys": [key]}));
+    r.ok("title", json!({"op": "template_save", "clip": c, "name": name}));
+    let e = r.no("library", json!({"op": "restore", "keys": [key]}));
+    assert!(e.contains("another template") && names(&r) == [json!([1])], "{e} {:?}", names(&r));
+    // the one that was taken out last is the one that comes back
+    r.ok("library", json!({"op": "remove", "keys": [key]}));
+    r.ok("library", json!({"op": "restore", "keys": [key]}));
+    assert_eq!(names(&r), [json!([1])]);
+    // without a name everything comes back whose name is free
+    r.ok("library", json!({"op": "remove", "keys": [key]}));
+    let back = r.ok("library", json!({"op": "restore"}));
+    assert!(back["templates"].as_array().is_some_and(|v| v.contains(&json!(key))) && names(&r) == [json!([1])], "{back}");
+    r.ok("library", json!({"op": "remove", "keys": [key]}));
+    assert!(r.no("library", json!({"op": "restore", "keys": [format!("{key} no")]})).contains("no template"));
 }
 
 // ------------------------------------------------------------------ title-advanced

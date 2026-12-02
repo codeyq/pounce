@@ -7,6 +7,7 @@ pub fn stage(app: &App, n: &mut BTreeMap<&'static str, String>) {
     let ok = |t: &str, a: Value| run(app, t, a.clone()).unwrap_or_else(|e| panic!("stage: {t} {a}: {e:#}"));
     let text = |v: &Value| v.as_str().unwrap_or_else(|| panic!("{v}")).to_string();
     n.insert("bus", text(&ok("audio_bus", json!({"op": "add", "name": "Music", "sources": ["A2"]}))["bus"]));
+    n.insert("beds", text(&ok("audio_bus", json!({"op": "link", "name": "Beds", "sources": ["A1", "A2"]}))["link"]));
     n.insert("faders", text(&ok("audio_bus", json!({"op": "group", "name": "Voices", "sources": ["A1"]}))["group"]));
     let comp = text(&ok("comp", json!({"op": "create", "name": "Graph"}))["comp"]);
     for (k, kind) in [("solid_node", "gen.solid"), ("grade_comp", "grade"), ("outline_node", "mask.path"), ("boxed", "gen.solid")] {
@@ -58,11 +59,15 @@ pub fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"op": "send", "source": "A1", "to": g("bus")}),
             json!({"op": "group", "source": "A2", "group": g("faders")}),
             json!({"op": "group_remove", "group": g("faders")}),
+            json!({"op": "coalesce", "group": g("faders")}),
+            json!({"op": "link", "sources": ["A1", "A2"]}),
+            json!({"op": "link", "link": g("beds"), "on": false}),
+            json!({"op": "unlink", "link": g("beds"), "source": "A1"}),
             json!({"op": "remove", "bus": g("bus")}),
         ],
     );
     add("audio_process", vec![json!({"op": "learn_noise", "fx": g("noise"), "from": "0.5s", "to": "1.5s"})]);
-    add("audio_record", vec![json!({"op": "prompt", "at": "1s"}), json!({"op": "takes", "track": "A1"}), json!({"op": "takes", "clip": g("sound_clip")})]);
+    add("audio_record", vec![json!({"op": "prompt", "at": "1s"}), json!({"op": "takes", "track": "A1"}), json!({"op": "takes", "clip": g("sound_clip")}), json!({"op": "layers", "track": "A1"}), json!({"op": "arm", "tracks": ["A1"]})]);
     add("audio_units", vec![json!({"op": "state", "fx": g("noise")})]);
     let (c, solid, graded, outline) = (g("comp"), g("solid_node"), g("grade_comp"), g("outline_node"));
     add(
@@ -216,7 +221,9 @@ pub fn absent(tool: &str, a: &Value, key: &str) -> Option<Vec<(Value, &'static s
         ("audio_bus", "to") => vec![(json!("B99"), "B99"), (json!("bus:99999"), "99999"), (json!("nix"), "nix")],
         ("audio_bus", "bus") => vec![(json!("B99"), "B99"), (json!("bus:99999"), "99999"), (json!("nix"), "nix")],
         ("audio_bus", "group") => vec![(json!("group:99999"), "99999"), (json!("nix"), "nix")],
+        ("audio_bus", "link") => vec![(json!("link:99999"), "99999"), (json!("nix"), "nix")],
         ("audio_record" | "sound_library", "track") => vec![(json!("A99"), "A99"), (json!("track:99999"), "99999")],
+        ("audio_record", "tracks") => vec![(json!(["A99"]), "A99"), (json!([v[0], "A99"]), "A99"), (json!([]), "tracks")],
         ("audio_record", "media") => vec![(json!("media:99999"), "99999")],
         ("audio_units", "id") => vec![(json!("aufx:99999:none"), "99999")],
         ("transcript", "from" | "to") if a.get("id").is_some() => vec![(json!("99"), "99"), (json!("-5"), "-5"), (json!("soon"), "soon")],

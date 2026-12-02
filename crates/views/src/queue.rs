@@ -74,8 +74,12 @@ pub const STRINGS: &[Entry] = &[
     ("queue.only_individual", "Only for individual clips", "仅用于逐片段"),
     ("queue.only_hdr", "Only for HDR10", "仅用于 HDR10"),
     ("queue.no_mark", "There is no watermark", "没有水印"),
+    ("queue.no_patch", "Nothing is patched", "没有开启局部替换"),
+    ("queue.is_patch", "Patching takes its pictures from the timeline", "局部替换的画面来自时间线"),
     ("queue.no_embed", "There are no subtitle tracks in the file", "文件内没有字幕轨道"),
     ("queue.no_burn", "Subtitles are not burnt in", "没有烧录字幕"),
+    ("queue.the_picture", "The picture", "画面"),
+    ("queue.node_gone", "The node is gone", "节点已不存在"),
     ("queue.burn_shown", "All that show", "全部显示的字幕"),
     ("queue.no_picture", "Audio only has no picture", "仅音频没有画面"),
     ("queue.no_sound", "Images have no sound", "图像没有声音"),
@@ -500,8 +504,11 @@ impl<'a> Source<'a> {
         let images = matches!(k, Output::ImageSequence | Output::Still);
         let key = match id {
             // (pictures that have a place for one)
-            "timecode_track" if images && matches!(self.set.image_format, pn_media::ImageFormat::Exr | pn_media::ImageFormat::Dpx10) => return None,
+            "timecode_track" if images && matches!(self.set.image_format, pn_media::ImageFormat::Exr | pn_media::ImageFormat::Dpx10 | pn_media::ImageFormat::Dpx12 | pn_media::ImageFormat::Dpx16) => return None,
             "codec" | "rate_control" | "profile" | "level" | "pixel_aspect" | "best_quality" | "parallel" | "two_passes" | "container" | "bitrate_mbps" | "all_intra" | "gop_secs" | "b_frames" | "faststart" | "timecode_track" | "quality" | "embed_subtitles" | "embed_as" if k != Output::Movie => "queue.only_movie",
+            "patch" | "patch_at" | "passthrough" if k != Output::Movie => "queue.only_movie",
+            "patch_at" if !self.set.patch => "queue.no_patch",
+            "passthrough" if self.set.patch => "queue.is_patch",
             "embed_as" if !self.set.embed_subtitles => "queue.no_embed",
             "container" if self.set.codec.is_prores() => "queue.mov_only",
             "bitrate_mbps" | "quality" | "all_intra" | "gop_secs" | "b_frames" | "rate_control" | "best_quality" | "two_passes" | "profile" | "level" if self.set.codec.is_prores() => "queue.not_prores",
@@ -509,7 +516,7 @@ impl<'a> Source<'a> {
             "quality" if self.set.bitrate_mbps > 0.0 => "queue.by_rate",
             "image_format" if !images => "queue.only_images",
             "exr_compression" | "exr_float" if !images || self.set.image_format != pn_media::ImageFormat::Exr => "queue.only_images",
-            "size" | "fit" | "rate" | "color_space" | "full_range" | "excursions" | "peak_nits" | "tag_primaries" | "tag_transfer" | "tag_matrix" | "bypass_grades" | "burn_subtitles" | "burn_timecode" | "sidecar" | "alpha" | "watermark" if k == Output::AudioOnly => "queue.no_picture",
+            "size" | "fit" | "rate" | "color_space" | "full_range" | "excursions" | "peak_nits" | "tag_primaries" | "tag_transfer" | "tag_matrix" | "bypass_grades" | "burn_subtitles" | "burn_timecode" | "sidecar" | "alpha" | "watermark" | "matte_of" if k == Output::AudioOnly => "queue.no_picture",
             x if (x.starts_with("burn_") || x.starts_with("watermark")) && k == Output::AudioOnly => "queue.no_picture",
             "burn_track" if !self.set.burn_subtitles => "queue.no_burn",
             "watermark_position" | "watermark_size" | "watermark_opacity" if self.set.watermark.trim().is_empty() => "queue.no_mark",
@@ -612,12 +619,7 @@ fn source<'a>(s: &Session, id: Id, p: &'a mut Params, ids: Vec<&'static str>) ->
 }
 /// "~/Movies/Pounce"
 fn tidy(p: &std::path::Path) -> String {
-    let s = p.to_string_lossy().into_owned();
-    let home = pn_base::home_dir().to_string_lossy().into_owned();
-    match s.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => s,
-    }
+    pn_base::with_tilde(&p.to_string_lossy())
 }
 /// Sections of the Inspector for a job: preset, file, video, colour, audio, burn in, advanced, what it will weigh, what to look at.
 pub fn sections(ui: &mut Ui, s: &mut Session, id: Id) {
@@ -762,7 +764,7 @@ fn damage(ui: &mut Ui, s: &mut Session, id: Id) {
             continue;
         }
         let id = ui.make_id(("place", i));
-        let o = ui.interact(r, id, Sense::CLICK);
+        let o = ui.press_row("damage", r, id);
         if o.hovered {
             ui.draw.rrect(r, R3, t.bg_hover);
         }
@@ -842,7 +844,7 @@ fn checks(ui: &mut Ui, s: &mut Session, id: Id) {
         let lines = ((ui.draw.text.width(&text, T11) / w.max(40.0)).ceil() as usize).clamp(1, 4);
         let r = ui.alloc_fill(6.0 + 16.0 * lines as f32).inset2(10.0, 0.0);
         let id = ui.make_id(("finding", i));
-        let o = ui.interact(r, id, Sense::CLICK);
+        let o = ui.press_row("findings", r, id);
         if o.hovered {
             ui.draw.rrect(r, R3, t.bg_hover);
         }
@@ -945,6 +947,7 @@ pub fn finding_text(f: &Finding) -> String {
         "ducking" => "check.ducking",
         "chapters" if f.level == Grade::Info => "check.chapters_off",
         "chapters" => if f.message.contains("have no title") { "check.chapters_untitled" } else { "check.chapters_close" },
+        "mask" if !names.is_empty() => if f.message.contains("has not been guessed") { "check.no_depth" } else { "check.no_mask" },
         "impulse_response" => "check.response",
         "sidechain" => if f.message.contains(" gates ") { "check.gate_key" } else { "check.comp_key" },
         "short" if f.names.len() > 1 => "check.short",
@@ -990,6 +993,8 @@ pub const CHECKS: &[Entry] = &[
     ("check.offline", "{n} media items are offline: {names}. Relink them.", "{n} 个媒体离线：{names}。请重新链接。"),
     ("check.not_mounted", "{n} media items are not available, their volume is not mounted: {names}", "{n} 个媒体不可用，所在磁盘未挂载：{names}"),
     ("check.forbidden", "{n} media items must not be read, there is no permission: {names}", "{n} 个媒体没有读取权限：{names}"),
+    ("check.no_depth", "The depth of {n} clips has not been guessed, what goes by it does nothing: {names}", "{n} 个片段尚未估算深度，依深度的特效不起作用：{names}"),
+    ("check.no_mask", "The masks of {n} windows are not on this Mac, the windows cover nothing: {names}", "{n} 个窗口的遮罩不在这台 Mac 上，窗口不起作用：{names}"),
     ("check.short", "{n} clips reach behind the end of their media: {names}", "{n} 个片段超出素材结尾：{names}"),
     ("check.missing", "{n} pictures of a sequence are missing or cannot be read: {names}", "序列中有 {n} 帧画面缺失或无法读取：{names}"),
     ("check.grown", "{n} new pictures lie beside a sequence: {names}", "序列旁边有 {n} 帧新画面：{names}"),
@@ -1766,6 +1771,16 @@ mod tests {
         let t = finding_text(&f);
         assert!(t.contains("H.265 10 bit") && t.contains("two passes") && !t.contains("for agents"), "{t}");
         use pn_ui::i18n::{Lang, set_thread_lang};
+        // what a mask and a guess of depth lack
+        for (m, en, zh) in [("how near things are has not been guessed in {n} clips", "The depth of 1 clips", "估算深度"), ("the masks of {n} windows are not on this Mac", "The masks of 1 windows", "遮罩不在")] {
+            let f = Finding { names: vec!["A001".into()], count: 1, ..Finding::new("mask", Grade::Error, m.into()) };
+            for (lang, w) in [(Lang::En, en), (Lang::Zh, zh)] {
+                set_thread_lang(Some(lang));
+                let t = finding_text(&f);
+                assert!(t.contains(w) && t.contains("A001"), "{t}");
+            }
+        }
+        set_thread_lang(Some(Lang::En));
         // a constant rate: what it is before, what came of it, and one that was not kept
         let mut f = Finding::new("constant_rate", Grade::Info, "for agents".into());
         f.names = vec!["12 Mb/s".into()];

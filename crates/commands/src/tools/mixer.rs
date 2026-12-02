@@ -1,18 +1,14 @@
-//! Buses, sends, fader groups, channel formats of tracks, and what only the listener hears.
+//! Buses, sends, fader groups, linked strips and channel formats of tracks.
 use super::params::{Target, with_sets};
 use super::*;
-use pn_audio::listen::{LISTEN_MODES, ListenMode};
 use pn_model::schemas::{ch, on, txt};
 use std::sync::Arc;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "audio_bus", title: "Buses and sends", zh: "总线与发送", core: false, ro: false, destr: true, idem: false, ops: &["list", "add", "remove", "set", "move", "route", "send", "send_remove", "group", "group_remove"],
-            desc: "Submixes, effect returns, sends and fader groups of a timeline. op=list ; add(name?, sources?, how=route|send, level?) makes a bus (\"B1\", bus:12) and routes the sources (track:A1, bus:B2) to it, or gives each a send ; remove(bus): what went there goes where the bus went ; set(bus | group, values:{name, muted, solo, label, format = stereo|mono|5.1|7.1 of a bus}; the format of the main output: track op=set track=master) ; move(bus, index) ; route(sources, to=main|bus:B1|none, channels?) the output behind the fader (none: only its sends); in a main output or bus of 5.1 or 7.1 channels says where it goes: panned (by pan, pan_depth, divergence, lfe of its strip; default), front, center, lfe, surround, rear ; send(source, to, level=0, pan?, pre=false, on?) adds or changes a send ; send_remove(source, to) ; group(sources, name? or group?) puts faders under one group fader (VCA), group=none takes them out ; group_remove(group). Faders, EQ, effects: param_set / fx with target bus:B1; sends param_set target send:34 (level, pan, pre, on); group faders param_set target group:7 {volume}. Latency of effects on buses is compensated. Circles are refused.",
-            schema: || obj(json!({"bus": st("bus:12, B1 or a name."), "group": st("group:7, a name, or none."), "name": st("Name of the new bus or group."), "sources": strs("Tracks and buses: track:A1, bus:B2."), "source": st("One track or bus."), "to": st("main, none, bus:B1."), "channels": en(&["panned", "front", "center", "lfe", "surround", "rear"], "route: where in 5.1 or 7.1."), "how": en(&["route", "send"], "How the sources reach a new bus (default route)."), "level": num("dB of the send."), "pan": num("-100..100."), "pre": boolean("Before the fader."), "on": boolean("The send is on."), "values": free("name, muted, solo, label, format."), "index": int("New place."), "timeline": tl_s()})), run: bus }.into(),
-        D { name: "audio_monitor", title: "Listen", zh: "监听", core: false, ro: false, destr: false, idem: true, ops: &["state", "set"],
-            desc: "What only the listener hears (renders and meters are not changed): op=set(mode=stereo|mono|left|right|side|swap, dim? dB, e.g. -20, 0 = off) ; state. mono tells what is lost on one loudspeaker; side plays only what mono loses. Solo tracks and buses with track(op=set) and audio_bus(op=set).",
-            schema: || obj(json!({"mode": en(&["stereo", "mono", "left", "right", "side", "swap"], "What is heard."), "dim": num("dB, 0 = not dimmed.")})), run: monitor }.into(),
+        D { name: "audio_bus", title: "Buses and sends", zh: "总线与发送", core: false, ro: false, destr: true, idem: false, ops: &["list", "add", "remove", "set", "move", "route", "send", "send_remove", "group", "group_remove", "coalesce", "link", "unlink"],
+            desc: "Submixes, effect returns, sends and fader groups of a timeline. op=list ; add(name?, sources?, how=route|send, level?) makes a bus (\"B1\", bus:12) and routes the sources (track:A1, bus:B2) to it, or gives each a send ; remove(bus): what went there goes where the bus went ; set(bus | group, values:{name, muted, solo, label, format = stereo|mono|5.1|7.1 of a bus}; the format of the main output: track op=set track=master) ; move(bus, index) ; route(sources, to=main|bus:B1|none, channels?) the output behind the fader (none: only its sends); in a main output or bus of 5.1 or 7.1 channels says where it goes: panned (by pan, pan_depth, divergence, lfe of its strip; default), front, center, lfe, surround, rear ; send(source, to, level=0, pan?, pre=false, on?) adds or changes a send ; send_remove(source, to) ; group(sources, name? or group?) puts faders under one group fader (VCA), group=none takes them out; a group can be a source (group:7) and lies in another one then: gains add up in dB, mute and solo of each count for all in it ; group_remove(group): its members stand under the one it was in ; coalesce(group) puts what the group fader does, with its automation, into the faders of its members and stands at 0 after that; nothing sounds different ; link(sources, params?, name? | link, on?) links controls: what is changed at one strip is changed at the others by as much (frequencies by their ratio, switches and choices become the same); params: ids of strip parameters, eq, gate, compressor, limiter, duck, surround, muted, solo, automation (default volume, mute, muted, solo); with link it adds sources, replaces params, on=false lets each move alone ; unlink(link, sources?) takes strips out, without sources all. Faders, EQ, effects: param_set / fx with target bus:B1; sends param_set target send:34 (level, pan, pre, on); group faders param_set target group:7 {volume}. Latency of effects on buses is compensated. Circles are refused.",
+            schema: || obj(json!({"bus": st("bus:12, B1 or a name."), "group": st("group:7, a name, or none."), "link": st("link:9 or a name."), "params": strs("link: what is linked."), "name": st("Name of the new bus, group or link."), "sources": strs("Tracks and buses: track:A1, bus:B2; group: groups too."), "source": st("One track or bus."), "to": st("main, none, bus:B1."), "channels": en(&["panned", "front", "center", "lfe", "surround", "rear"], "route: where in 5.1 or 7.1."), "how": en(&["route", "send"], "How the sources reach a new bus (default route)."), "level": num("dB of the send."), "pan": num("-100..100."), "pre": boolean("Before the fader."), "on": boolean("The send, or the link, is on."), "values": free("name, muted, solo, label, format; group of a group."), "index": int("New place."), "timeline": tl_s()})), run: bus }.into(),
     ]
 }
 // ---- addresses
@@ -46,6 +42,35 @@ pub(crate) fn group_of(s: &str, seq: &Sequence) -> Result<Id> {
     }
     bail!("no group '{s}'. Groups: {}", if seq.vcas.is_empty() { "none".into() } else { seq.vcas.iter().map(|v| format!("'{}' (group:{})", v.name, v.id)).collect::<Vec<_>>().join(", ") })
 }
+/// Strips whose controls move together.
+fn link_of(s: &str, seq: &Sequence) -> Result<Id> {
+    let k = s.strip_prefix("link:").unwrap_or(s);
+    if let Some(l) = seq.linked.iter().find(|l| parse_id(k) == Some(l.id)) {
+        return Ok(l.id);
+    }
+    let all = seq.linked.iter().map(|l| (l.id, l.name.to_string(), String::new()));
+    if let Some(id) = crate::reasons::called("link", k, all)? {
+        return Ok(id);
+    }
+    bail!("no link '{s}'. Links: {}", if seq.linked.is_empty() { "none".into() } else { seq.linked.iter().map(|l| format!("'{}' (link:{})", l.name, l.id)).collect::<Vec<_>>().join(", ") })
+}
+/// What an edit changed at linked strips follows at the others; what could not is told.
+pub(crate) fn linked(before: &Project, p: &mut Project) {
+    for l in pn_model::linked::spread(before, p) {
+        let who = p.seq(l.seq).map(|s| strip_name(s, l.strip)).unwrap_or_default();
+        crate::value::warn(match l.limit {
+            true => format!("{who} is linked: its {} is at its limit and did not go all the way", l.param),
+            false => format!("{who} is linked: its {} did not follow, its keyframes or those of the other strip repeat", l.param),
+        })
+    }
+}
+/// A control of these strips is moved so that everything sounds as it did: what they are linked with does not follow, and that is told.
+pub(super) fn alone(s: &mut Sequence, strips: &[Id], param: &str) {
+    for (one, stay) in pn_model::linked::alone(s, strips, param) {
+        let names = |v: &[Id]| v.iter().map(|i| strip_name(s, *i)).collect::<Vec<_>>().join(", ");
+        crate::value::warn(format!("{} is linked with {}, which did not follow: nothing sounds different", strip_name(s, one), names(&stay)))
+    }
+}
 /// The owner of a send.
 pub(crate) fn send_owner(seq: &Sequence, send: Id) -> Option<Id> {
     seq.feeds().find(|(_, f)| f.sends.iter().any(|s| s.id == send)).map(|x| x.0)
@@ -67,6 +92,7 @@ pub(crate) fn strip_name(seq: &Sequence, id: Id) -> String {
     match id {
         0 => "master".into(),
         i if seq.bus(i).is_some() => format!("bus:{}", seq.bus_label(i)),
+        i if seq.vca(i).is_some() => format!("group:{i}"),
         i => format!("track:{}", seq.track_label(i)),
     }
 }
@@ -114,9 +140,76 @@ fn list(seq: &Sequence) -> Value {
     let groups: Vec<Value> = seq
         .vcas
         .iter()
-        .map(|v| json!({"group": format!("group:{}", v.id), "name": v.name, "muted": v.muted, "solo": v.solo, "volume": pn_model::num(v.params.float(schemas::vca(), "volume", Time::ZERO)), "members": seq.feeds().filter(|(_, f)| f.vca == v.id).map(|(i, _)| strip_name(seq, i)).collect::<Vec<_>>()}))
+        .map(|v| {
+            let mut o = json!({"group": format!("group:{}", v.id), "name": v.name, "muted": v.muted, "solo": v.solo, "volume": pn_model::num(v.params.float(schemas::vca(), "volume", Time::ZERO)), "automated": v.params.animated("volume"), "members": seq.members(v.id).map(|i| strip_name(seq, i)).collect::<Vec<_>>()});
+            if v.vca != 0 {
+                o["in"] = json!(format!("group:{}", v.vca))
+            }
+            o
+        })
         .collect();
-    json!({"main": {"format": seq.main_format.id(), "muted": seq.master_muted}, "buses": buses, "tracks": tracks, "groups": groups})
+    let links: Vec<Value> = seq.linked.iter().map(|l| json!({"link": format!("link:{}", l.id), "name": l.name, "on": !l.off, "members": l.members.iter().map(|i| strip_name(seq, *i)).collect::<Vec<_>>(), "params": l.params})).collect();
+    json!({"main": {"format": seq.main_format.id(), "muted": seq.master_muted}, "buses": buses, "tracks": tracks, "groups": groups, "links": links})
+}
+/// Puts a track, a bus or a group under a fader group (0: under none).
+fn put_under(p: &mut Project, sid: Id, strip: Id, group: Id) -> Result<()> {
+    let s = p.seq_mut(sid)?;
+    if s.vca(strip).is_some() {
+        ensure!(group == 0 || s.groups(group).all(|v| v.id != strip), "group:{strip} is above group:{group}, or the same: that would be a circle");
+        s.vca_mut(strip).context("no such group")?.vca = group;
+        return Ok(());
+    }
+    s.feed_mut(strip).context("no such track or bus")?.vca = group;
+    Ok(())
+}
+/// What a group fader does, with its automation, goes into the faders of its members; it stands at 0 after that.
+fn coalesce(p: &mut Project, sid: Id, group: Id) -> Result<Value> {
+    use pn_model::automation::{Curve, combine};
+    let s = p.seq(sid).context("timeline")?.clone();
+    let v = s.vca(group).with_context(|| format!("no group:{group}"))?;
+    let members: Vec<Id> = s.members(group).collect();
+    ensure!(!members.is_empty(), "group:{group} has no members: there is nowhere to put what it does");
+    alone(p.seq_mut(sid)?, &members, "volume");
+    let repeats = |who: String| format!("the keyframes of the volume of {who} repeat: they cannot be added up (keyframe op=loop takes that away)");
+    let of = Curve::of(&v.params, schemas::vca(), "volume").with_context(|| repeats(format!("group:{group}")))?;
+    let mut out = vec![];
+    for m in members {
+        let who = strip_name(&s, m);
+        let d = schemas::vca().def("volume").context("volume")?;
+        let put = |ps: &mut ParamSet, sc: &'static ParamSchema| -> Result<()> {
+            let own = Curve::of(ps, sc, "volume").with_context(|| repeats(who.clone()))?;
+            // the bottom of a fader is silence, whatever stands beside it
+            let sum = combine(&[&own, &of], true, |x| if x.iter().any(|x| *x <= d.min) { d.min } else { x[0] + x[1] });
+            let top = sum.range()[1];
+            ensure!(top <= d.max + 1e-3, "{who} would stand at {top:.1} dB, and a fader goes to {:.0} dB: turn group:{group} down first, or the gain of the clips up", d.max);
+            sum.put(ps, sc, d)
+        };
+        match s.vca(m).is_some() {
+            true => put(&mut p.seq_mut(sid)?.vca_mut(m).context("group")?.params, schemas::vca())?,
+            false => put(p.seq_mut(sid)?.strip_mut(m).context("strip")?.0, schemas::track_audio())?,
+        }
+        out.push(json!(who));
+    }
+    p.seq_mut(sid)?.vca_mut(group).context("group")?.params.reset("volume");
+    Ok(json!({"members": out}))
+}
+/// Tracks, buses and, for a fader group, groups.
+fn grouped(a: &Args, seq: &Sequence) -> Result<Vec<Id>> {
+    let mut v = a.strings("sources");
+    v.extend(a.str("source").map(String::from));
+    v.iter().map(|s| if s.starts_with("group:") { group_of(s, seq) } else { strip_of(s, seq) }).collect()
+}
+fn words(a: &Args) -> Result<Option<Vec<String>>> {
+    use pn_model::linked::{GROUPS, STATES, known};
+    if a.get("params").is_none() {
+        return Ok(None);
+    }
+    let v = a.strings("params");
+    ensure!(!v.is_empty(), "params is empty: name what is linked, or leave it out");
+    for w in &v {
+        ensure!(known(w), "params: '{w}' is not a control of a strip; parameters of a strip (schema_get kind=params id=track_audio), {} or {}", GROUPS.join(", "), STATES.join(", "));
+    }
+    Ok(Some(v))
 }
 fn connect(p: &mut Project, sid: Id, from: Id, to: Option<Id>) -> Result<()> {
     let s = p.seq_mut(sid)?;
@@ -156,6 +249,8 @@ fn bus(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "route" => "Route",
         "send" | "send_remove" => "Send",
         "group" | "group_remove" => "Fader group",
+        "coalesce" => "Group fader into its members",
+        "link" | "unlink" => "Link strips",
         "move" => "Move bus",
         _ => "Bus",
     };
@@ -266,12 +361,13 @@ fn bus(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 Value::Null
             }
             "group" => {
-                let src = sources(a, &seq)?;
-                ensure!(!src.is_empty(), "sources is required (track:A1, bus:B2)");
+                let src = grouped(a, &seq)?;
+                ensure!(!src.is_empty(), "sources is required (track:A1, bus:B2, group:7)");
                 let g = match a.str("group") {
                     Some("none") => 0,
                     Some(g) => group_of(g, &seq)?,
                     None => {
+                        ensure!(seq.vcas.len() < MAX_VCAS, "no more than {MAX_VCAS} groups");
                         let id = p.new_id();
                         let name = a.str("name").map_or_else(|| format!("Group {}", seq.vcas.len() + 1), String::from);
                         p.seq_mut(sid)?.vcas.push(Vca { id, name, ..Default::default() });
@@ -279,9 +375,55 @@ fn bus(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     }
                 };
                 for s in src {
-                    p.seq_mut(sid)?.feed_mut(s).context("no such track or bus")?.vca = g
+                    put_under(p, sid, s, g)?
                 }
                 if g == 0 { Value::Null } else { json!({"group": format!("group:{g}")}) }
+            }
+            "coalesce" => coalesce(p, sid, group_of(a.need("group")?, &seq)?)?,
+            "link" => {
+                let (src, params) = (sources(a, &seq)?, words(a)?);
+                let id = match a.str("link") {
+                    Some(l) => link_of(l, &seq)?,
+                    None => {
+                        ensure!(src.len() > 1, "sources: two strips or more are linked (track:A1, bus:B2)");
+                        let id = p.new_id();
+                        let name = a.str("name").map_or_else(|| format!("Link {}", seq.linked.len() + 1), String::from);
+                        let params = pn_model::linked::USUAL.map(String::from).to_vec();
+                        p.seq_mut(sid)?.linked.push(Linked { id, name, params, ..Default::default() });
+                        id
+                    }
+                };
+                let l = p.seq_mut(sid)?.linked.iter_mut().find(|l| l.id == id).context("link")?;
+                for s in src {
+                    if !l.members.contains(&s) {
+                        l.members.push(s)
+                    }
+                }
+                if let Some(v) = params {
+                    l.params = v
+                }
+                if let Some(n) = a.str("name") {
+                    ensure!(!n.trim().is_empty(), "name is empty");
+                    l.name = n.into()
+                }
+                if let Some(on) = a.bool("on") {
+                    l.off = !on
+                }
+                json!({"link": format!("link:{id}")})
+            }
+            "unlink" => {
+                let (id, src) = (link_of(a.need("link")?, &seq)?, sources(a, &seq)?);
+                let s = p.seq_mut(sid)?;
+                let l = s.linked.iter_mut().find(|l| l.id == id).context("link")?;
+                for x in &src {
+                    ensure!(l.members.contains(x), "{} is not in link:{id}", strip_name(&seq, *x));
+                }
+                l.members.retain(|m| !src.contains(m));
+                // one strip alone is linked with nothing
+                if src.is_empty() || l.members.len() < 2 {
+                    s.linked.retain(|l| l.id != id)
+                }
+                Value::Null
             }
             _ => {
                 p.seq_mut(sid)?.remove_vca(group_of(a.need("group")?, &seq)?);
@@ -301,23 +443,6 @@ fn set_send(p: &mut Project, sid: Id, id: Id, k: &str, v: &Value) -> Result<()> 
     with_sets(p, sid, &Target::Send(id), |ps, s| crate::value::set(ps, s, k, v, None, None))?;
     Ok(())
 }
-fn monitor(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
-    let Some(pl) = app.engine.sound.player() else { bail!("there is no audio output") };
-    let l = pl.listen();
-    if a.op() == "set" {
-        ensure!(a.get("mode").is_some() || a.get("dim").is_some(), "give mode or dim");
-        if let Some(m) = a.str("mode") {
-            l.set_mode(ListenMode::parse(m).with_context(|| format!("mode is one of {}", LISTEN_MODES.map(|m| m.id()).join(", ")))?)
-        }
-        if let Some(d) = a.f64("dim") {
-            ensure!((-100.0..=0.0).contains(&d), "dim is 0 (off) to -100 dB");
-            l.set_dim(pn_audio::dsp::math::lin(d as f32))
-        }
-    }
-    let dim = pn_audio::dsp::math::db(l.dim());
-    Ok(json!({"mode": l.mode().id(), "dim": (dim as f64 * 10.0).round() / 10.0, "input": l.input() > 0.0, "input_cut": l.howled()}).into())
-}
-
 // ---- own properties (objects.rs)
 const FORMATS: &[&str] = &["stereo", "mono", "5.1", "7.1", "adaptive"];
 /// What a bus can be.
@@ -333,11 +458,12 @@ static BUS: [ParamDef; 8] = [
     txt("group", "Fader group", "推子编组", "routing"),
     ch("automation", "Automation", "自动化", MODES, 0, "routing"),
 ];
-static VCA: [ParamDef; 4] = [
+static VCA: [ParamDef; 5] = [
     txt("name", "Name", "名称", "general"),
     on("enabled", "Enabled", "启用", true, "general"),
     ch("label", "Label colour", "标签颜色", objects::LABELS, 0, "general"),
     on("solo", "Solo", "独奏", false, "general"),
+    txt("group", "Fader group", "推子编组", "routing"),
 ];
 pub(crate) const TRACK_FORMAT: ParamDef = ch("format", "Channel format", "声道格式", FORMATS, 0, "routing");
 pub(crate) const TRACK_AUTO: ParamDef = ch("automation", "Automation", "自动化", MODES, 0, "routing");
@@ -378,7 +504,7 @@ pub(crate) fn set_feed(p: &mut Project, sid: Id, id: Id, key: &str, v: &str) -> 
         }
         "group" => {
             let g = if v.is_empty() || v == "none" { 0 } else { group_of(v, &seq)? };
-            p.seq_mut(sid)?.feed_mut(id).context("no such track or bus")?.vca = g
+            put_under(p, sid, id, g)?
         }
         "automation" => p.seq_mut(sid)?.feed_mut(id).context("no such track or bus")?.auto = AutoMode::parse(v).with_context(|| format!("automation is one of {}", MODES.join(", ")))?,
         _ => {
@@ -410,6 +536,7 @@ pub(crate) fn get(seq: &Sequence, t: &Target, id: &str) -> Option<Value> {
                 "enabled" => json!(!v.muted),
                 "label" => label(v.label),
                 "solo" => json!(v.solo),
+                "group" => json!(if v.vca == 0 { String::new() } else { format!("group:{}", v.vca) }),
                 _ => return None,
             }
         }
@@ -435,6 +562,11 @@ pub(crate) fn set(p: &mut Project, sid: Id, t: &Target, key: &str, text: &str, o
             }
         }
         Target::Vca(id) => {
+            if key == "group" {
+                let seq = p.seq(sid).context("timeline")?.clone();
+                let g = if text.is_empty() || text == "none" { 0 } else { group_of(text, &seq)? };
+                return put_under(p, sid, *id, g);
+            }
             let v = p.seq_mut(sid)?.vca_mut(*id).with_context(|| format!("no group:{id}"))?;
             match key {
                 "name" => v.name = text.into(),

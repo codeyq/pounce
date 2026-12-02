@@ -41,7 +41,7 @@ enum Side {
     Grade(String, Box<Grade>),
 }
 /// A state of the project.
-fn project(app: &App, s: &str) -> Result<Project> {
+pub(super) fn project(app: &App, s: &str) -> Result<Project> {
     let doc = &app.engine.doc;
     let number = |x: &str| x.trim().parse::<u64>().with_context(|| format!("'{s}': a number follows, e.g. rev:12"));
     Ok(match s.split_once(':') {

@@ -12,6 +12,7 @@ pub const STRINGS: &[Entry] = &[
     ("way.open", "Switch on", "打开"),
     ("way.unlock", "Unlock", "解锁"),
     ("way.unlocked", "Unlock · {n}", "解锁 · {n}"),
+    ("way.opened", "Position lock off · {n}", "解除位置锁定 · {n}"),
     ("way.none", "Nothing is in the way", "没有挡住的"),
 ];
 /// The command of the notice.
@@ -58,13 +59,23 @@ fn stands(s: &Session, x: &Switch) -> bool {
     match x.args["target"].as_str().or(x.args["track"].as_str()).and_then(|a| s.object_at(a)).map(|o| s.settle(o)) {
         Some(Obj::Clip(i)) => s.clip_ref(i).is_some_and(|c| !c.enabled),
         Some(Obj::Node(k, n)) => s.node(k, n).is_some_and(|n| !n.enabled),
-        Some(Obj::Track(i)) => s.seq().and_then(|q| q.track(i)).is_some_and(|t| t.locked),
+        Some(Obj::Track(i)) => s.seq().is_some_and(|q| q.track(i).is_some_and(|t| q.fixed(t))),
+        Some(Obj::Timeline(i)) => s.f.p.seq(i).is_some_and(|q| q.position_lock),
         _ => false,
     }
 }
 /// The track an error calls locked.
 fn locked(s: &Session, e: &str) -> Option<Switch> {
     let q = s.seq()?;
+    // clips that stay where they are: of the track, or of all of them
+    if e.contains("locked in place") {
+        let here = |label: &str| [format!("track {label} are locked in place"), format!("on {label}, whose clips are locked in place"), format!("{label} is locked in place")].iter().any(|x| e.contains(x));
+        if let Some(t) = q.tracks().find(|t| t.position_lock && here(&q.track_label(t.id))) {
+            let name = q.track_label(t.id);
+            return Some(Switch { tool: "track", args: json!({"op": "set", "track": format!("track:{name}"), "values": {"position_lock": false}, "label": trf("way.opened", &[("n", &name)])}), name });
+        }
+        return q.position_lock.then(|| Switch { tool: "param_set", args: json!({"target": format!("timeline:{}", q.id), "values": {"position_lock": false}, "label": trf("way.opened", &[("n", &q.name)])}), name: q.name.clone() });
+    }
     let named = |label: &str| {
         let said = [format!("track {label} is locked"), format!("{label}, which is locked"), format!("{label} is locked, and ")];
         said.iter().any(|x| e.contains(x))

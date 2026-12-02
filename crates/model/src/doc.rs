@@ -197,6 +197,10 @@ impl Session {
         if unnamed(&p.name) {
             p.name = self.name(&p.name)
         }
+        // (asked first: the table is copied where one of them is changed)
+        if p.media.values().all(|m| self.knows(m)) {
+            return;
+        }
         for m in p.media.values_mut().filter(|m| !self.knows(m)) {
             let (offline, gone, found) = (self.offline(m), self.proxy_gone(m), self.found(m).cloned());
             let m = Arc::make_mut(m);
@@ -219,6 +223,9 @@ impl Session {
         // "Untitled" can be chosen
         if unnamed(&p.name) && (p.name == base.name || p.name.is_empty()) {
             p.name = self.name(&p.name)
+        }
+        if p.media.same(&base.media) {
+            return;
         }
         for (id, m) in p.media.iter_mut() {
             let gone = self.proxy_gone(m);
@@ -597,10 +604,14 @@ pub struct Document {
     looker: std::sync::OnceLock<Arc<dyn Looker>>,
     /// One look at the disk at a time.
     looking: Mutex<()>,
+    /// Of this opening: the items of which the last look found, and the session knows, that their files are what was imported.
+    known: Mutex<(u64, KnownItems)>,
     last_look: Mutex<Turns>,
     /// The thread that looks for agents, for as long as there is one.
     asks: Mutex<Option<std::sync::mpsc::Sender<Ask>>>,
 }
+/// (by their addresses, which no other item has for as long as they are held)
+type KnownItems = HashMap<usize, Arc<MediaItem>>;
 /// A look that somebody waits for: how, how long at most, and who is told.
 type Ask = (Looked, Duration, std::sync::mpsc::Sender<()>);
 /// The thread that looks waits this long for the next one who asks: a thread is not made for every call of an agent.
@@ -680,7 +691,7 @@ fn unshared(a: &Project, b: &Project) -> usize {
         size_of::<Clip>() + 256 + c.name.len() + 64 * (c.fx.len() + c.afx.len()) + 16 * c.remap.len() + grades
     };
     // lists every snapshot holds a copy of
-    let mut n = size_of::<Project>() + 40 * a.media.len() + 160 * (a.bins.len() + a.stills.len() + a.groups.len() + a.queue.len() + a.comps.len());
+    let mut n = size_of::<Project>() + if a.media.same(&b.media) { 0 } else { 40 * a.media.len() } + 160 * (a.bins.len() + a.stills.len() + a.groups.len() + a.queue.len() + a.comps.len());
     for (id, g) in &a.comps {
         if !b.comps.get(id).is_some_and(|o| Arc::ptr_eq(o, g)) {
             n += g.all_nodes().len() * 512
@@ -718,7 +729,7 @@ fn unshared(a: &Project, b: &Project) -> usize {
             }
         }
     }
-    for (id, m) in &a.media {
+    for (id, m) in a.media.iter().filter(|_| !a.media.same(&b.media)) {
         if !b.media.get(id).is_some_and(|o| Arc::ptr_eq(o, m)) {
             n += size_of::<MediaItem>() + 512;
             let old = |t: &Arc<crate::Transcript>| b.media.get(id).is_some_and(|o| o.transcripts.iter().any(|x| Arc::ptr_eq(x, t)));
@@ -911,6 +922,7 @@ impl Document {
             apart: Mutex::new(None),
             looker: Default::default(),
             looking: Default::default(),
+            known: Default::default(),
             last_look: Default::default(),
             asks: Default::default(),
         }
@@ -1007,6 +1019,8 @@ impl Document {
             let mut draft = (*base).clone();
             let r = f(&mut draft)?;
             something_open(&mut draft);
+            crate::edit::spread_nodes(&base, &mut draft, false)?;
+            crate::linked::spread(&base, &mut draft);
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
             h.file.stamp_edit(&base, &mut draft);
@@ -1045,6 +1059,36 @@ impl Document {
         self.notify(&p, rev);
         Ok((r, rev))
     }
+    /// Puts what was found out about a step into the step itself, when it is still the last thing that happened: `rev` is its revision, nothing was undone and
+    /// no gesture is open. One undo entry as before, with its name and whose it is; another revision. `false`: something else happened, nothing is done.
+    pub fn amend(&self, rev: u64, f: impl FnOnce(&mut Project) -> Result<()>) -> Result<bool> {
+        let (p, rev) = {
+            let mut h = self.hist.lock();
+            if self.revision() != rev || h.drag.is_some() || h.pos + 1 != h.v.len() || h.pos == 0 {
+                return Ok(false);
+            }
+            let base = h.cur().clone();
+            let mut draft = (*base).clone();
+            f(&mut draft)?;
+            h.file.stamp_edit(&base, &mut draft);
+            if !differs(&draft, &base) {
+                return Ok(true);
+            }
+            let errs = crate::validate::validate_edit(&base, &draft);
+            ensure!(errs.is_empty(), "{}", errs.join("; "));
+            in_range(&base, &draft)?;
+            crate::fence::check(&base, &draft)?;
+            h.file.learn(&base, &draft);
+            let p = Arc::new(draft);
+            let top = &h.v[h.pos];
+            let e = Entry { key: String::new(), when: top.when, at: top.at, actor: top.actor.clone(), ..Entry::new(p.clone(), &top.label.clone(), "") };
+            h.replace(e);
+            self.cur.store(p.clone());
+            (p, self.bump())
+        };
+        self.notify(&p, rev);
+        Ok(true)
+    }
     /// Start a direct-manipulation gesture. Until commit/cancel, use `gesture`.
     pub fn gesture_begin(&self, label: &str) {
         let mut h = self.hist.lock();
@@ -1064,6 +1108,8 @@ impl Document {
             let mut draft = (*base).clone();
             let r = f(&mut draft)?;
             something_open(&mut draft);
+            crate::edit::spread_nodes(&base, &mut draft, false)?;
+            crate::linked::spread(&base, &mut draft);
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
             h.file.stamp_edit(&base, &mut draft);
@@ -1608,14 +1654,23 @@ impl Document {
             h.cur().clone()
         };
         let looker = self.looker.get().cloned();
+        let opened = self.opened();
+        let known = std::mem::take(&mut *self.known.lock());
+        let known = if known.0 == opened { known.1 } else { Default::default() };
         let one = |m: &Arc<MediaItem>| {
             let there = !m.path.is_empty() && (!marks || m.lies_there());
             let what = match &looker {
                 Some(l) if there => l.look(m, how),
                 _ => Lies::Unknown,
             };
+            // (an agent asks thousands of times, and of hardly any item there is something to learn)
+            let same = matches!(what, Lies::Imported).then(|| m.clone());
+            let told = same.is_some() && known.contains_key(&(Arc::as_ptr(m) as usize));
+            if !marks && (told || matches!(what, Lies::Unknown)) {
+                return (same, None);
+            }
             let proxy = (marks && !m.proxy_path.is_empty()).then(|| std::path::Path::new(&m.proxy_path).exists());
-            Found { key: Session::key(m), there: marks.then_some(there), proxy, what, item: m.clone() }
+            (same, Some(Box::new(Found { key: Session::key(m), there: marks.then_some(there), proxy, what, item: m.clone() })))
         };
         // an agent waits for this: thousands of files are looked at side by side
         let items: Vec<&Arc<MediaItem>> = snap.media.values().collect();
@@ -1624,13 +1679,18 @@ impl Document {
             let parts: Vec<_> = items.chunks(items.len().div_ceil(side).max(1)).collect();
             let (first, rest) = parts.split_first().map_or((&[][..], &[][..]), |(f, r)| (*f, r));
             let others: Vec<_> = rest.iter().map(|p| s.spawn(|| p.iter().map(|m| one(m)).collect::<Vec<_>>())).collect();
-            let mut v: Vec<Found> = first.iter().map(|m| one(m)).collect();
+            let mut v: Vec<(Option<Arc<MediaItem>>, Option<Box<Found>>)> = first.iter().map(|m| one(m)).collect();
             for o in others {
                 v.extend(o.join().unwrap_or_default())
             }
             v
         });
-        let r = self.learn_found(found);
+        // what was found to be what was imported, item by item as it is now (one that is edited is another one, and is learned again)
+        let (same, found): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        let same = same.into_iter().flatten().map(|m| (Arc::as_ptr(&m) as usize, m)).collect();
+        let found: Vec<Found> = found.into_iter().flatten().map(|f| *f).collect();
+        let r = !found.is_empty() && self.learn_found(found);
+        *self.known.lock() = (opened, same);
         let mut g = self.last_look.lock();
         *g = Turns { began: None, over: Some(Instant::now()), took: [g.took[1], g.took[2], began.elapsed()] };
         r
@@ -2094,11 +2154,7 @@ impl Document {
         let first = own.is_none();
         let path = own.unwrap_or_else(named);
         let out = Output::create(&path, if first { Taken::Number } else { Taken::Replace })?;
-        let mut v = serde_json::Map::from_iter([("journal".to_string(), about)]);
-        if let serde_json::Value::Object(m) = serialize::project_value(&s)? {
-            v.extend(m)
-        }
-        out.write_all_at(serde_json::to_string_pretty(&v)?.as_bytes(), 0).with_context(|| format!("cannot write {}", path.display()))?;
+        out.write_all_at(&serialize::journal_bytes(&about, &s)?, 0).with_context(|| format!("cannot write {}", path.display()))?;
         out.settle()?;
         Ok(Kept { out, first, not: not.map(Path::to_path_buf), opening, rev })
     }

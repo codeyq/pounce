@@ -316,6 +316,14 @@ impl MediaItem {
         }
         self.decode.turn = turn;
     }
+    /// What is measured in its pictures is kept under this: the recording, and how a person turned it and gave its pixels another shape. (0: it is not known which
+    /// recording it is.) A measurement of the picture as it lay before is none of the one that is shown.
+    pub fn pictured(&self) -> u64 {
+        match (self.info.fingerprint, self.decode.turn, self.decode.par) {
+            (f, 0, 0) | (f @ 0, ..) => f,
+            (f, turn, par) => hash64(&[f.to_le_bytes(), (turn as u64).to_le_bytes(), (par as u64).to_le_bytes()].concat(), 0x7475).max(1),
+        }
+    }
     /// Frames that a second of its timecode counts.
     pub fn tc_rate(&self) -> Option<FrameRate> {
         self.info.tc_rate.or(self.info.video.first().map(|v| v.rate)).filter(|r| r.num > 0 && r.den > 0)
@@ -369,6 +377,28 @@ mod tests {
         m.decode.par = 0;
         m.set_aspect(1.0);
         assert_eq!((m.info.video[0].width, m.info.video[0].par, m.info.video[1].height), (1920, 1.0, 1920));
+    }
+    /// What is measured in pictures is of the way in which they lie: turned, it is another one, and turned back it is the first one again.
+    #[test]
+    fn what_is_measured_is_of_the_picture_as_it_lies() {
+        let mut m = MediaItem::default();
+        m.info.fingerprint = 77;
+        let mut seen = vec![m.pictured()];
+        assert_eq!(seen, [77], "what was kept before is found");
+        for (turn, par) in [(90, 0), (180, 0), (270, 0), (0, 13_333), (90, 13_333)] {
+            (m.decode.turn, m.decode.par) = (turn, par);
+            seen.push(m.pictured());
+        }
+        let n = seen.len();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), n);
+        (m.decode.turn, m.decode.par) = (0, 0);
+        assert_eq!(m.pictured(), 77);
+        // nobody knows which recording it is: nothing is kept, turned or not
+        m.info.fingerprint = 0;
+        m.decode.turn = 90;
+        assert_eq!(m.pictured(), 0);
     }
     #[test]
     fn turned_and_turned_back() {

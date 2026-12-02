@@ -11,7 +11,7 @@ pub(crate) fn gaussian(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let s = p.f("radius") * c.px * 0.5;
     let (sx, sy) = [(s, s), (s, 0.0), (0.0, s)][p.i("axis").clamp(0, 2) as usize];
     let [kx, ky] = axes(p);
-    blur::gaussian_edge(c, t, sx * kx, sy * ky, edge(p))
+    blur::gaussian_exact(c, t, sx * kx, sy * ky, edge(p))
 }
 /// Share of the strength along x and y.
 fn axes(p: &P) -> [f32; 2] {
@@ -147,7 +147,8 @@ pub(crate) struct Aperture {
 }
 /// Taps (x, y, weight) of an aperture of `r` texels on a grid of `step` (1 or 2) texels. A bilinear tap between four texels averages them, so a
 /// grid of 2 still sees every texel once; weights are the share of each cell inside the aperture.
-fn aperture(a: &Aperture, r: f32, step: i32) -> Vec<[f32; 4]> {
+/// `rims`: the fourth number says how far out in the aperture a tap lies, 1 at its rim (what is spread less has a smaller aperture of the same shape).
+pub(crate) fn aperture(a: &Aperture, r: f32, step: i32, rims: bool) -> Vec<[f32; 4]> {
     let (sx, sy) = (r / a.anamorphic.max(0.05).sqrt(), r * a.anamorphic.max(0.05).sqrt());
     let bound = |th: f32| {
         if a.blades < 3 {
@@ -172,7 +173,8 @@ fn aperture(a: &Aperture, r: f32, step: i32) -> Vec<[f32; 4]> {
             let at = |k: i32| ((k as f32 + 0.5) / SUB as f32 - 0.5) * s;
             let hits = (0..SUB * SUB).filter(|k| inside(x + at(k % SUB), y + at(k / SUB))).count();
             if hits > 0 {
-                pts.push([x, y, hits as f32, 0.0])
+                let rim = if rims { (x / sx).hypot(y / sy) / bound((y / sy).atan2(x / sx)).max(1e-3) } else { 0.0 };
+                pts.push([x, y, hits as f32, rim])
             }
         }
     }
@@ -222,7 +224,7 @@ pub(crate) fn lens(c: &mut Ctx, t: &Tex, radius: f32, a: &Aperture, boost: f32, 
         base = blur::down2(c, &base)?
     }
     let r = scaled(k);
-    let pts = aperture(a, r, step(r));
+    let pts = aperture(a, r, step(r), false);
     let small = [pts.len() as f32, a.cat_eye * 1.1, a.anamorphic.max(0.05).sqrt() / r.max(0.3), 1.0 / (a.anamorphic.max(0.05).sqrt() * r.max(0.3))];
     let Some(f) = focus else {
         let out = c.pass(&M, "bl_lens").modes(&modes).ins(&[&base]).u(&[small]).data(&pts).like(&base)?;
@@ -234,8 +236,12 @@ pub(crate) fn lens(c: &mut Ctx, t: &Tex, radius: f32, a: &Aperture, boost: f32, 
     let [x, y] = f.at(1.0);
     c.pass(&M, "bl_encode_focus").modes(&modes).ins(&[&out, t]).u(&[[1.0 / (1u32 << k) as f32, radius, (1u32 << k) as f32, 0.0], x, y]).at(w, h, t.format())
 }
+pub(crate) fn aperture_of(p: &P) -> Aperture {
+    let cat_eye = if p.has("cat_eye") { p.pct("cat_eye") } else { 0.0 };
+    Aperture { blades: p.i("blades"), rotation: p.rad("rotation"), curvature: p.pct("curvature"), anamorphic: p.f("anamorphic"), cat_eye }
+}
 pub(crate) fn lens_blur(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
-    let a = Aperture { blades: p.i("blades"), rotation: p.rad("rotation"), curvature: p.pct("curvature"), anamorphic: p.f("anamorphic"), cat_eye: p.pct("cat_eye") };
+    let a = aperture_of(p);
     let radius = p.f("radius") * c.px;
     let level = light::Level::of(c, p, "threshold");
     let h = t.height() as f32;

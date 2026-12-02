@@ -2,6 +2,7 @@
 use super::cf::FormatDesc;
 use super::format::{self, Bits, Proto};
 use super::ident::{self, Stamp};
+use super::{intra, plain};
 use super::nal::Codec;
 use super::vt::{Data, SampleBuf};
 use crate::{Fault, MediaError};
@@ -166,6 +167,12 @@ pub struct VTrack {
     first_decodable: AtomicI64,
     /// Sync samples may be followed by pictures that need the GOP before them.
     open_gop: AtomicBool,
+    /// Pounce decodes it, because the system does not.
+    pub own: bool,
+    /// Motion JPEG whose samples are two fields.
+    pub paired: bool,
+    /// Uncompressed pictures, and how they lie.
+    pub plain_kind: Option<plain::Kind>,
 }
 /// A track read through the demuxer, with a container that holds nothing but the file handle.
 struct Gather {
@@ -202,7 +209,11 @@ impl Gather {
 }
 /// None of the first key pictures is one that the system's decoder takes.
 fn refused(c: &pn_demux::Container, t: &Track, file: &File, index: &FrameIndex, run: &Run, sure: bool) -> bool {
-    let mut asked = 0;
+    asked(c, t, file, index, run, sure) == Some(false)
+}
+/// Whether the system's decoder takes one of the first key pictures. None: it has no decoder, or does not say.
+fn asked(c: &pn_demux::Container, t: &Track, file: &File, index: &FrameIndex, run: &Run, sure: bool) -> Option<bool> {
+    let mut said = None;
     for s in index.syncs.iter().filter_map(|i| t.samples.get(*i as usize)).take(3) {
         let data = if t.ts.is_some() { c.read_sample(t, s).ok().map(Data::from_vec) } else { file.read(s.offset, s.size as usize).ok() };
         let Some(data) = data else { continue };
@@ -216,11 +227,11 @@ fn refused(c: &pn_demux::Container, t: &Track, file: &File, index: &FrameIndex, 
         };
         let Ok(b) = SampleBuf::new(data, &run.fd, Time::ZERO, Time::ZERO, true) else { continue };
         match run.formats.first().and_then(|f| super::vt::takes(&run.fd, *f, &b, sure)) {
-            Some(true) | None => return false,
-            Some(false) => asked += 1,
+            Some(false) => said = Some(false),
+            yes => return yes,
         }
     }
-    asked > 0
+    said
 }
 impl VTrack {
     /// `stream`: n-th video track in file order.
@@ -260,7 +271,7 @@ impl VTrack {
             first,
             fd,
             bits,
-            proto: Proto::new(&desc),
+            proto: Proto { halved: t.codec.starts_with("mpeg") && desc.chroma == 420, ..Proto::new(&desc) },
             codec: t.codec.clone(),
             formats: format::output_formats(&t.codec, &desc),
             chosen: AtomicU32::new(0),
@@ -273,7 +284,7 @@ impl VTrack {
             let (w, h) = format::dimensions(&fd);
             let mut run = main(r.first, fd, bits);
             if (w, h) != (desc.coded_w, desc.coded_h) && w > 0 && h > 0 {
-                run.proto = Proto::new(&VideoDesc { coded_w: w, coded_h: h, clap: None, ..desc.clone() })
+                run.proto = Proto { halved: run.proto.halved, ..Proto::new(&VideoDesc { coded_w: w, coded_h: h, clap: None, ..desc.clone() }) }
             }
             (run.formats, run.codec) = (format::output_formats(&r.codec, &desc), r.codec.clone());
             runs.push(run)
@@ -281,11 +292,30 @@ impl VTrack {
         if runs.is_empty() {
             runs.push(main(0, fd, bits))
         }
-        if let Some(kind) = pn_demux::rare_fields(&t.codec, &t.atoms)
-            && refused(&c, &t, &file, &index, &runs[0], false)
-        {
-            let why = format!("interlaced H.264 of {kind} is not decoded by this Mac; Apple's Pro Video Formats or a media extension may add a decoder, and ProRes or DNxHR that another program makes of it is read");
-            bail!(MediaError::new(Fault::Decoder, format!("{}: {why}", path.display())))
+        let mut own = false;
+        if let Some(kind) = pn_demux::rare_fields(&t.codec, &t.atoms) {
+            let a = asked(&c, &t, &file, &index, &runs[0], false);
+            if a != Some(true) {
+                let picture = |s: &Sample| if t.ts.is_some() { c.read_sample(&t, s).ok() } else { file.read(s.offset, s.size as usize).ok().map(|d| d.bytes().to_vec()) };
+                own = index.syncs.iter().take(3).any(|i| t.samples.get(*i as usize).and_then(picture).is_some_and(|d| intra::takes(&runs[0].bits, &d)));
+            }
+            if !own && a == Some(false) {
+                let why = format!("interlaced H.264 of {kind} is not decoded by this Mac; Apple's Pro Video Formats or a media extension may add a decoder, and ProRes or DNxHR that another program makes of it is read");
+                bail!(MediaError::new(Fault::Decoder, format!("{}: {why}", path.display())))
+            }
+        }
+        // two fields in a sample, each a picture of its own
+        let pair = (t.codec == "mjpeg")
+            .then(|| t.samples.get(sync as usize).and_then(|s| file.read(s.offset, (s.size as usize).min(1 << 24)).ok()))
+            .flatten()
+            .and_then(|d| super::jpegs::fields(d.bytes()))
+            .filter(|f| f.size.0 == desc.coded_w && f.size.1 < desc.coded_h && (desc.coded_h..desc.coded_h + 32).contains(&(f.size.1 * 2)));
+        let paired = pair.is_some();
+        if let Some(f) = pair {
+            desc.interlaced = true;
+            if let Some(lower) = f.lower {
+                desc.top_field_first = !lower;
+            }
         }
         // a decoder that has none of these fails in ways that look like a passing trouble
         if matches!(t.codec.as_str(), "vp9" | "av1")
@@ -300,7 +330,7 @@ impl VTrack {
         let gather = (t.ts.is_some() || t.atom("icpf").is_some()).then(|| Gather { t: t.clone(), c: Mutex::default() });
         // an opened clip that nobody looks at holds no handle
         file.release();
-        Ok(Self::assemble(path, file, gather, runs, index, desc, &t))
+        Ok(VTrack { own, paired, ..Self::assemble(path, file, gather, runs, index, desc, &t) })
     }
     fn assemble(path: &Path, file: File, gather: Option<Gather>, runs: Vec<Run>, index: FrameIndex, desc: VideoDesc, t: &Track) -> VTrack {
         let samples = t.samples.clone();
@@ -331,6 +361,9 @@ impl VTrack {
             desc,
             info,
             open_gop: AtomicBool::new(t.open_gop.is_some()),
+            own: false,
+            paired: false,
+            plain_kind: plain::kind(&t.codec, &t.atoms),
         };
         // leading pictures of the first sync sample have nothing to refer to, unless it is an IDR picture (Sony XAVC): those are decodable
         if t.open_gop == Some(first) {

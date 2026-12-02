@@ -202,8 +202,14 @@ fn each(kind: u32, mut f: impl FnMut(AudioComponent)) {
         f(at);
     }
 }
+thread_local! { static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// How often this thread asked the system for its units (some milliseconds each time).
+pub fn listed() -> usize {
+    LISTED.get()
+}
 /// Effects that are installed, by name. Nothing is opened.
 pub fn components() -> Vec<Component> {
+    LISTED.set(LISTED.get() + 1);
     let mut out: Vec<Component> = vec![];
     for kind in [kAudioUnitType_Effect, kAudioUnitType_MusicEffect] {
         each(kind, |c| out.extend(describe(c).map(|x| x.0)));

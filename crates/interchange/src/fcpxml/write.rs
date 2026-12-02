@@ -506,6 +506,9 @@ impl Writer<'_> {
             );
         }
         let heard = if audio { Some(c) } else { sound.first().map(|x| x.1) };
+        if multicam && heard.is_some_and(|a| a.stream != 0) {
+            self.notes.approximated("recorded tracks of multicam clips: the first one is written", at);
+        }
         let levels = heard.map_or(vec![], |a| adjust::audio(a, self.local(s, a, time.start), at, self.notes));
         if multicam {
             e.extend(levels);

@@ -12,7 +12,7 @@ const READS: &[&str] = &[
 ];
 /// Methods of `Document` that change the project, its history, its file or who has it.
 const CHANGES: &[&str] = &[
-    "adopt", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
+    "adopt", "amend", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
     "look_soon", "redo", "refresh_media", "refresh_offline", "refresh_soon", "reset", "save", "save_by_itself", "save_over", "set_looker", "set_undo_limits", "end_undo", "step_if", "superseded", "switch", "switch_from", "take_over", "undo", "unlock",
     "watch_media",
 ];
@@ -48,6 +48,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("views/src/start.rs", "reset", 1, "the demo is made with commands; its history begins when it is there"),
     ("views/src/timeline/drag.rs", "gesture", 2, "the state before the drag, while its place is none: the closure changes nothing"),
     ("views/src/timeline/keyrows_input.rs", "gesture", 1, "the state before the drag, while its place is none: the closure changes nothing"),
+    ("views/src/viewer/trim.rs", "gesture", 1, "the state before the drag, while nothing is asked: the closure changes nothing"),
     ("views/src/verbs/object.rs", "undo", 1, "its own last step, which the next command makes again with other boxes"),
 ];
 

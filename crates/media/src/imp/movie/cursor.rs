@@ -22,6 +22,8 @@ pub(super) struct Cursor {
     pub(super) reset: bool,
     pub(super) owner: Option<u64>,
     pub(super) background: bool,
+    /// Of a group that somebody looks about in: no look takes it along, or it would begin again.
+    pub(super) about: bool,
     pub(super) used: Instant,
     pub(super) advised: u64,
     /// The sample at which it could not go on because decoders have to end first.
@@ -249,10 +251,12 @@ impl Inner {
     }
     fn submit(self: &Arc<Self>, c: &mut Cursor, p: u32, tag: u64, want: bool, target: bool) -> Submitted {
         let s = self.t.samples[p as usize];
+        let since = Instant::now();
         let data = match self.t.read(&s) {
             Ok(d) => d,
             Err(e) => return Submitted::Unreadable(format!("{e:#}")),
         };
+        self.reads.took(since.elapsed());
         if self.software.load(Relaxed) {
             let image = image::jpeg(data.bytes());
             let status = if image.is_ok() { 0 } else { NO_PICTURE };

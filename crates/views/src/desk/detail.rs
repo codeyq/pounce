@@ -9,8 +9,22 @@ use pn_ui::prelude::*;
 
 const DETAIL: [&str; 8] = ["blur", "blur_rgb", "sharpen", "sharpen_radius", "sharpen_coring", "sharpen_rgb", "mist", "mist_rgb"];
 const NR: [&str; 9] = ["nr_luma", "nr_chroma", "nr_radius", "nr_mode", "nr_blend", "nr_frames", "nr_t_luma", "nr_t_chroma", "nr_motion"];
-const KEY: [&str; 6] = ["key_gain", "key_offset", "key_blur", "key_invert", "key_combine", "mix"];
+const KEY: [&str; 14] = ["key_gain", "key_offset", "key_blur", "key_invert", "key_combine", "mix", "alpha_out", "node_space", "channel_1", "channel_2", "channel_3", "matte", "matte_channel", "matte_offset"];
 
+const SLICES: [&str; 7] = ["red", "skin", "yellow", "green", "cyan", "blue", "magenta"];
+
+/// Seven vectors of hue, each with its four numbers (density, saturation, hue, centre) and how far it reaches.
+pub fn slice(ui: &mut Ui, p: &mut Params, area: Rect) {
+    ScrollArea::vertical("rows").show(ui, area.inset2(0.0, 4.0), |ui| {
+        ui.gap(0.0);
+        for s in SLICES {
+            for id in [format!("slice_{s}"), format!("slice_{s}_soft")] {
+                // four numbers are two lines
+                super::show_acts(ui, p, &id, None, |ui, d, v| ui.param_row(d, v));
+            }
+        }
+    });
+}
 fn title(ui: &mut Ui, text: &str) {
     let r = ui.alloc_fill(20.0);
     let c = ui.theme.text_3;
@@ -63,7 +77,7 @@ pub fn key(ui: &mut Ui, s: &Session, d: &mut KeyView, p: &mut Params, nodes: &[O
     });
     // the key as a picture
     let Some(Obj::Node(owner, node)) = nodes.first().cloned() else { return };
-    let tex = s.node(owner, node).filter(|n| !n.windows.is_empty() || n.key_in != 0 || n.params.find("qual_on").is_some()).and_then(|_| {
+    let tex = s.node(owner, node).filter(|n| !n.windows.is_empty() || n.key_in != 0 || pn_model::mattes::matte(n).is_some() || n.params.find("qual_on").is_some()).and_then(|_| {
         let t = crate::stamp::time(ui, s, owner);
         let stamp = crate::stamp::node(s, owner, node, t, true);
         if let Some((at, t)) = &d.last {

@@ -6,7 +6,7 @@ use crate::schemas::{ch, f, int, on, txt, v2};
 pub const KINDS: &[&str] = &["movie", "image_sequence", "audio_only", "still", "animation"];
 pub const CONTAINERS: &[&str] = &["mp4", "mov"];
 pub const CODECS: &[&str] = &["h264", "hevc", "hevc10", "hevc42210", "prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "prores4444_xq"];
-pub const IMAGE_FORMATS: &[&str] = &["png8", "png16", "jpeg", "heic", "tiff8", "tiff16", "exr", "dpx10"];
+pub const IMAGE_FORMATS: &[&str] = &["png8", "png16", "jpeg", "heic", "tiff8", "tiff16", "exr", "dpx10", "dpx12", "dpx16", "cineon"];
 pub const RATES: &[&str] = &["timeline", "12", "15", "18", "23.976", "24", "25", "29.97", "30", "47.952", "48", "50", "59.94", "60", "100", "119.88", "120", "12.5", "5", "8", "10"];
 pub const AUDIO_CODECS: &[&str] = &["none", "aac", "alac", "pcm16", "pcm24", "pcm32f"];
 pub const SAMPLE_RATES: &[&str] = &["44100", "48000", "88200", "96000", "22050", "32000", "176400", "192000"];
@@ -45,7 +45,7 @@ pub const SIDECARS: &[&str] = &["none", "srt", "vtt", "ttml", "ass"];
 /// Files with sound alone.
 pub const SOUND_FILES: &[&str] = &["wav", "aiff", "m4a", "flac", "mp3"];
 
-pub(crate) static JOB: [ParamDef; 86] = [
+pub(crate) static JOB: [ParamDef; 92] = [
     txt("file_name", "File name", "文件名", "file"),
     txt("location", "Location", "存储位置", "file"),
     ch("range", "Render range", "渲染范围", RANGES, 0, "file"),
@@ -75,6 +75,7 @@ pub(crate) static JOB: [ParamDef; 86] = [
     f("true_peak", "Ceiling", "上限", -1., [-24., 0.], [-12., 0.], "dBTP", "audio"),
     on("burn_subtitles", "Burn in subtitles", "烧录字幕", true, "burn"),
     on("burn_timecode", "Burn in timecode", "烧录时间码", false, "burn"),
+    on("burn_annotations", "Burn in annotations", "烧录画面批注", false, "burn"),
     on("all_intra", "All intra", "全帧内编码", false, "advanced"),
     // 0 = as the codec likes it
     f("gop_secs", "Keyframe interval", "关键帧间隔", 1., [0., 60.], [0., 5.], "s", "advanced"),
@@ -129,6 +130,8 @@ pub(crate) static JOB: [ParamDef; 86] = [
     ch("embed_as", "Subtitle tracks as", "字幕轨道格式", EMBEDS, 0, "burn"),
     // clips and groups that have a version of this name are rendered with it
     txt("grade_version", "Grade version", "调色版本", "color"),
+    // "dialogue, music": clips of these roles alone; "" = all
+    txt("roles", "Only roles", "仅角色", "advanced"),
     // "zh, Narration=en": of the main output, and of streams by their names
     txt("audio_languages", "Languages of audio streams", "音频流语言", "audio"),
     // what the project and its clips say (`burns`), where the job has nothing of its own
@@ -145,4 +148,11 @@ pub(crate) static JOB: [ParamDef; 86] = [
     ch("parallel", "Encoders at once", "并行编码器", PARALLEL, 0, "advanced"),
     // an average bit rate is shared out among the pictures by what a first pass finds
     on("two_passes", "Two passes", "两遍编码", false, "advanced"),
+    // "" = the picture, "node:12/1": the key of that node as a black and white picture
+    txt("matte_of", "Matte of a node", "输出节点的遮罩", "color"),
+    // the file that is there keeps everything but the pictures of the range, which come in from this one of its own on
+    on("patch", "Patch the file that is there", "局部替换现有文件", false, "advanced"),
+    int("patch_at", "First picture that is replaced", "从第几帧起替换", 0., [0., 100_000_000.], "advanced"),
+    // pictures that nothing has changed are taken from their recording as they are
+    on("passthrough", "Copy what is untouched", "直通未改动的画面", false, "advanced"),
 ];

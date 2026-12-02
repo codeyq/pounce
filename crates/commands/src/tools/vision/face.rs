@@ -85,7 +85,7 @@ fn of_a_movie(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clip: Id) -> Resu
     let here = s.index(app, a, "at")?;
     let (first, last) = s.used();
     let part = Part { c, what: format!("looking for faces in {}", s.f.media.name), from: 0.0, to: 0.9 };
-    let mut t = FaceTracker::new(s.f.media.info.fingerprint);
+    let mut t = FaceTracker::new(s.f.media.pictured());
     let mut looked = 0usize;
     part.run(|ctl| {
         let step = if s.f.fps() > 40.0 { 2 } else { 1 };

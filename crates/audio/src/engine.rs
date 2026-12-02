@@ -165,7 +165,7 @@ impl TrackEngine {
             post,
             goes: ChannelFormat::Stereo,
             outs: Outs::new(&t.feed, t.id, &|_, _| true, rate),
-            group: Group::new(s.vca(t.feed.vca), rate),
+            group: Group::new(s, t.feed.vca, rate),
             delay: vec![Block::ZERO; look],
             dpos: 0,
             out: vec![Block::ZERO; pass],
@@ -221,7 +221,7 @@ impl TrackEngine {
         self.post.in_bed(s.beds());
         self.post.route = t.feed.channels;
         self.outs.set(&t.feed, t.id, &|i, e| heard.open(i, e), heard.sounds(t.id), now);
-        self.group.set(s.vca(t.feed.vca), now);
+        self.group.set(s, t.feed.vca, now);
     }
     /// It goes somewhere else now, and that has not as many channels: what it was fades out there, as what it is now comes here.
     fn turns(&self, t: &Track, s: &Sequence) -> bool {
@@ -657,9 +657,10 @@ pub(crate) fn reads(p: &Project, s: &Sequence, only: Option<u32>, range: (i64, i
             let src = (lo.floor() as i64, hi.ceil() as i64 + 1);
             let heard = outer.unwrap_or((a, b));
             match &r.id.source {
-                RunSource::Media { media, stream } => f(media, *stream, src, heard),
-                RunSource::Nested { seq, angle } if depth < MAX_DEPTH => {
+                RunSource::Media { media, stream } => media.info.streams(*stream).into_iter().for_each(|s| f(media, s, src, heard)),
+                RunSource::Nested { seq, angle, tracks } if depth < MAX_DEPTH => {
                     if let Some(q) = p.seq(*seq) {
+                        let q = &crate::recorded::heard(p, q, *angle, *tracks, r.id.format, r.id.pair);
                         reads(p, q, *angle, src, Some(heard), rate, depth + 1, f);
                     }
                 }
@@ -726,12 +727,82 @@ pub(crate) struct Engine {
     pub bed: Vec<Block>,
     sum: Box<Bed>,
     other: Box<Bed>,
+    room: Room,
+    /// What is heard, quantum by quantum, when that is not `mix`.
+    heard: Vec<Block>,
     /// Strips of the main output that were made, and ways of tracks into a bed, so far.
     pub lanes_made: u64,
     pub placed: u64,
     keys: Vec<f32>,
 }
 const RESYNC_Q: u32 = 6;
+/// Listening to a bus instead of the main output: what it put out waits until the main output has come as far.
+#[derive(Default)]
+struct Room {
+    /// What is wanted, and what is kept (0: the main output).
+    want: Id,
+    bus: Id,
+    back: Vec<Block>,
+    at: usize,
+    /// Quanta that are kept already, and how much of the bus is heard.
+    filled: usize,
+    on: u32,
+}
+const ROOM_XF: u32 = 8;
+const ROOM_MAX: usize = 1024;
+impl Room {
+    /// Nothing that is not the main output is heard, or will be.
+    fn rests(&self) -> bool {
+        self.want == 0 && self.bus == 0
+    }
+    /// The place where a bus is kept has the length of what it waits; `lm`: latency of the program bus.
+    fn settle(&mut self, graph: &Graph, lm: usize) {
+        let Some(out) = graph.ahead_of(self.bus) else { return };
+        // (there is room for a second and more; no chain of effects is as late as that)
+        let n = ((lm + out) / Q + 1).min(ROOM_MAX);
+        if self.back.len() != n {
+            self.back.resize(n, Block::ZERO);
+            (self.at, self.filled) = (0, 0);
+        }
+    }
+    /// What is heard of a quantum whose main output is `main`.
+    fn step(&mut self, main: &Block, graph: &mut Graph, lm: usize, seeking: bool) -> Block {
+        // another place: what is heard goes back to the main output first
+        let leaves = self.want != self.bus;
+        if leaves && self.on == 0 {
+            self.bus = self.want;
+            (self.at, self.filled) = (0, 0);
+            graph.tapped = Block::ZERO;
+            self.settle(graph, lm);
+            return *main;
+        }
+        let there = graph.ahead_of(self.bus).is_some() && !self.back.is_empty();
+        let mut b = if there { graph.tapped } else { Block::ZERO };
+        if there {
+            let n = self.back.len();
+            self.back[self.at] = b;
+            self.at = (self.at + 1) % n;
+            b = self.back[self.at];
+            self.filled = (self.filled + 1).min(n);
+        }
+        let ready = there && self.filled == self.back.len();
+        // (nothing is heard yet while it seeks: no fade)
+        let to = match (ready && !leaves, seeking) {
+            (true, true) => ROOM_XF,
+            (true, false) => (self.on + 1).min(ROOM_XF),
+            _ => self.on.saturating_sub(1),
+        };
+        let k = 1.0 / ROOM_XF as f32;
+        let mut h = *main;
+        match (self.on, to) {
+            (0, 0) => {}
+            (_, ROOM_XF) if self.on == ROOM_XF || seeking => h = b,
+            (x, y) => h.crossfade(&b, x as f32 * k, y as f32 * k),
+        }
+        self.on = to;
+        h
+    }
+}
 
 /// The timeline with nothing muted or soloed but one track.
 fn only_track(s: &Sequence, i: usize) -> Sequence {
@@ -817,6 +888,8 @@ impl Engine {
             bed: vec![],
             sum: Box::new(bed::SILENT),
             other: Box::new(bed::SILENT),
+            room: Room::default(),
+            heard: vec![],
             lanes_made: 0,
             placed: 0,
             keys: vec![],
@@ -837,6 +910,20 @@ impl Engine {
             Some(a) if (a as usize) < s.audio.len() => i == a as usize,
             _ => heard.sounds(t.id),
         }
+    }
+    /// What only the listener hears instead of the main output (meters stay with that): a bus, behind its fader; 0: the main output. Not in the render path.
+    pub fn listen_at(&mut self, bus: Id) {
+        self.room.want = bus;
+        if bus != 0 && self.heard.is_empty() {
+            self.heard = vec![Block::ZERO; self.pass];
+            self.room.back.reserve(ROOM_MAX);
+        }
+        let lm = self.master.as_ref().map_or(0, |m| m.latency());
+        self.room.settle(&self.graph, lm);
+    }
+    /// Is what is heard another thing than the main output? The quantum `q` of it.
+    pub fn heard(&self, q: usize) -> &Block {
+        if self.room.rests() { &self.mix[q] } else { &self.heard[q] }
     }
     /// Frames the tracks run ahead of the output.
     fn ahead(&self) -> i64 {
@@ -906,7 +993,7 @@ impl Engine {
             let key = self.tracks[i].post.key_of;
             self.tracks[i].more.iter_mut().for_each(|m| m.post.key_of = key);
             self.tracks[i].strip.listen(s, t.id, &t.audio);
-            self.tracks[i].muted = t.muted || s.vca(t.feed.vca).is_some_and(|v| v.muted);
+            self.tracks[i].muted = t.muted || s.groups(t.feed.vca).any(|v| v.muted);
         }
         self.keys.resize(self.tracks.len(), 0.0);
         if !seq_same {
@@ -1041,6 +1128,8 @@ impl Engine {
             m.reset(self.pos);
         }
         self.graph.reset(self.pos + lm);
+        (self.room.at, self.room.filled, self.room.on) = (0, 0, 0);
+        self.room.settle(&self.graph, lm as usize);
         let ahead = self.ahead();
         for t in &mut self.tracks {
             let a = t.audible;
@@ -1204,6 +1293,7 @@ impl Engine {
             }
             let n = base + (q * Q) as i64;
             let (sum, other) = (&mut self.sum[..pairs], &mut *self.other);
+            self.graph.heard_at = self.room.bus;
             self.graph.run(n + lm, sum);
             if let Some(w) = &mut self.graph_swap {
                 w.old.run(n + lm, &mut other[..pairs]);
@@ -1262,6 +1352,12 @@ impl Engine {
                     bed::lo_ro(all)
                 }
             };
+            if !self.room.rests() {
+                let h = self.room.step(&self.mix[at + q], &mut self.graph, lm as usize, self.seeking);
+                if let Some(x) = self.heard.get_mut(at + q) {
+                    *x = h;
+                }
+            }
         }
         if ctx.offline && let Some((id, why)) = master.fault().or_else(|| self.graph.fault()) {
             ctx.fault.set(base, || format!("{id}: {why}"));
@@ -1311,7 +1407,7 @@ impl Stream {
     }
     /// The quantum `q` of the last pass waits to be read.
     fn keep(&mut self, q: usize, off: usize) {
-        self.fifo = self.engine.mix[q];
+        self.fifo = *self.engine.heard(q);
         if self.engine.graph.pairs() > 1 {
             self.fifo_bed.copy_from_slice(&self.engine.bed[q * PAIRS..(q + 1) * PAIRS]);
         }
@@ -1405,7 +1501,7 @@ impl Stream {
                 let bed = if pairs > 1 { &self.engine.bed[q * PAIRS..q * PAIRS + pairs] } else { &[] };
                 tap(from + (q * Q) as i64, b, bed);
                 let k = Q.min(n - done);
-                put(done, 0..k, b, bed);
+                put(done, 0..k, self.engine.heard(q), bed);
                 done += k;
                 if k < Q {
                     self.keep(q, k);

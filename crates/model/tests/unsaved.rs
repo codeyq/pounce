@@ -925,3 +925,32 @@ fn many_and_large_ones_hold_nobody_up() {
     assert!(first.max(again).max(all) < 20.0, "{first} {again} {all}");
     assert!((n, m, k) == (60, 60, 360), "{n} {m} {k}");
 }
+
+/// What is kept is streamed, and to the byte what a tree of values would be: short floats, texts of every kind, a project with everything in it.
+#[test]
+fn unsaved_work_is_written_as_its_tree_of_values() {
+    let mut p = Project { name: "Wörter \u{1f3ac} \"quoted\" \\ \u{2028}".into(), uuid: new_uuid(), ..Default::default() };
+    let media = p.add_media(MediaItem { name: "a/b\n.mov".into(), path: "/nowhere/a.mov".into(), ..Default::default() });
+    let rate = FrameRate::new(24000, 1001);
+    let mut n = Node { id: p.new_id(), inputs: vec![0], ..Default::default() };
+    n.params.set_f(schemas::node(), "exposure", 0.1).unwrap();
+    n.params.set(schemas::node(), "gain", [1.1, 0.3, 1.0 / 3.0, 1e-7], None).unwrap();
+    n.curves.y = vec![[0.0, 0.0], [0.3, 0.27], [1.0, 1.0]];
+    let grade = Grade { output: n.id, nodes: vec![n], ..Default::default() };
+    let mut clip = Clip { id: p.new_id(), media, name: "片段".into(), dur: rate.from_frame(101), grade: Some(Arc::new(grade)), ..Default::default() };
+    clip.video.set(schemas::clip_video(), "zoom", [1.1, 0.7, 0.0, 0.0], None).unwrap();
+    clip.video.add_key(schemas::clip_video(), "opacity", Keyframe::new(rate.from_frame(3), 33.3)).unwrap();
+    let t = Track { id: p.new_id(), clips: vec![Arc::new(clip)], height: 61.7, ..Default::default() };
+    p.active_sequence = p.add_sequence(Sequence { name: "T".into(), rate, width: 1920, height: 1080, video: vec![Arc::new(t)], ..Default::default() });
+    let about = serde_json::json!({"session": "x", "edits": 3, "who": ["a", 0.1]});
+    let b = serialize::journal_bytes(&about, &p).unwrap();
+    assert!(b == serialize::journal_tree(&about, &p).unwrap(), "{}", String::from_utf8_lossy(&b));
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!((v.as_object().unwrap().keys().next().unwrap().as_str(), &v["journal"]), ("journal", &about));
+    // what is taken up again is what a file of it would be, to the last bit of a float
+    let back = serialize::project_from_str(std::str::from_utf8(&b).unwrap(), None).unwrap();
+    let saved = serialize::project_from_str(&serialize::project_bytes(&p, None).unwrap(), None).unwrap();
+    assert_eq!((&back.name, &back.media, &back.sequences), (&saved.name, &saved.media, &saved.sequences));
+    let zoom = |p: &Project| p.sequences.values().next().unwrap().video[0].clips[0].video.v2(schemas::clip_video(), schemas::clip_video().find("zoom").unwrap(), Time::ZERO);
+    assert_eq!((zoom(&back).x, zoom(&back).y), (1.1, 0.7));
+}

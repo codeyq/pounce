@@ -80,7 +80,7 @@ kernel void nr_spatial(texture2d<float, access::write> o [[texture(0)]], texture
     float3 d = float3(float(acc.x / wy), float2(acc.yz / wc)) / NR_UNIT;
     if (FC_CORR) d += rgb2opp(corr.sample(sLin, (float2(g) + 0.5f) * cs, level(0)).rgb);
     float3 change = opp2rgb(d); float4 v = t.read(g); if (FC_DIFF) { o.write(float4(change, 1), g); return; }
-    o.write(float4(v.rgb + change * ((FC_ALPHA ? v.a : 1.0f) * u.s.z), v.a), g);
+    o.write(shown(float4(v.rgb + change * ((FC_ALPHA ? v.a : 1.0f) * u.s.z), v.a)), g);
 }
 
 // ---- motion-compensated temporal: the current picture averaged with warped neighbours where a small patch agrees with them
@@ -110,5 +110,5 @@ kernel void nr_temporal(texture2d<float, access::write> o [[texture(0)]], textur
         acc += float3(a, b, b) * r; wy += a; wc += b;
     }
     float3 d = float3(acc.x / wy * u.s.z, acc.yz / wc * u.s.w);
-    o.write(float4(c0.rgb + opp2rgb(d), c0.a), g);
+    o.write(shown(float4(c0.rgb + opp2rgb(d), c0.a)), g);
 }

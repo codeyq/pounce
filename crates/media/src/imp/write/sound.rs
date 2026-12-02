@@ -1,5 +1,5 @@
-//! Sound files: AIFF, M4A (AAC, Apple Lossless), FLAC and, where the system has an encoder, MP3, with their tags. Encoders are AudioToolbox's,
-//! in software. (WAV is written by the mixer itself; its tags come from here.)
+//! Sound files: AIFF, M4A (AAC, Apple Lossless), FLAC and MP3, with their tags. Encoders are AudioToolbox's, in software; of MP3, which the system has
+//! none of, it is `pn-mp3`. (WAV is written by the mixer itself; its tags come from here.)
 use super::audio_enc::{self, Block, Converter};
 use super::mux::{Brand, Media, Muxer, Track};
 use crate::{AudioCodec, SoundFormat, SoundSettings, SoundWriter, WriterSettings};
@@ -20,10 +20,8 @@ fn has_encoder(id: u32) -> bool {
     r == 0 && n > 0
 }
 pub fn can_write(f: SoundFormat) -> bool {
-    static MP3: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static FLAC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     match f {
-        SoundFormat::Mp3 => *MP3.get_or_init(|| has_encoder(kAudioFormatMPEGLayer3)),
         SoundFormat::Flac => *FLAC.get_or_init(|| has_encoder(kAudioFormatFLAC)),
         _ => true,
     }
@@ -56,7 +54,7 @@ pub fn problem(s: &SoundSettings) -> Option<String> {
     let e = match (f, s.codec) {
         (SoundFormat::Wav | SoundFormat::Aiff, _) => return None,
         (SoundFormat::Flac, c) => Converter::raw(kAudioFormatFLAC, if c == AudioCodec::Pcm16 { kAppleLosslessFormatFlag_16BitSourceData } else { kAppleLosslessFormatFlag_24BitSourceData }, 4096, rate, ch, 0).err(),
-        (SoundFormat::Mp3, _) => Converter::raw(kAudioFormatMPEGLayer3, 0, 1152, rate, ch, s.bitrate).err(),
+        (SoundFormat::Mp3, _) => return pn_mp3::Encoder::new(rate, ch, s.bitrate / 1000).err(),
         (SoundFormat::M4a, c) => {
             let w = WriterSettings { audio: c, audio_rate: rate, audio_channels: ch, audio_bitrate: s.bitrate, ..Default::default() };
             audio_enc::Encoder::new(&w).err()
@@ -423,27 +421,34 @@ impl SoundWriter for Flac {
 // ------------------------------------------------------------------ MP3
 struct Mp3 {
     f: std::io::BufWriter<Output>,
-    c: Converter,
+    e: pn_mp3::Encoder,
+    /// Where the first frame lies, which says how long everything is.
+    head: u64,
+    out: Vec<u8>,
 }
 impl Mp3 {
     fn new(path: &Path, s: &SoundSettings) -> Result<Mp3> {
-        let c = Converter::raw(kAudioFormatMPEGLayer3, 0, 1152, s.rate, s.channels, s.bitrate)?;
+        let e = pn_mp3::Encoder::new(s.rate, s.channels, s.bitrate / 1000).map_err(|e| anyhow!(e))?;
         let mut f = output(path, s)?;
-        f.write_all(&id3(&s.tags, &s.cover))?;
-        Ok(Mp3 { f, c })
+        let tags = id3(&s.tags, &s.cover);
+        f.write_all(&tags)?;
+        f.write_all(&vec![0; e.head_len()])?;
+        Ok(Mp3 { f, e, head: tags.len() as u64, out: vec![] })
     }
 }
 impl SoundWriter for Mp3 {
     fn write(&mut self, x: &[f32]) -> Result<()> {
-        for d in self.c.push(x)? {
-            self.f.write_all(&d)?;
-        }
-        Ok(())
+        self.out.clear();
+        self.e.push(x, &mut self.out);
+        Ok(self.f.write_all(&self.out)?)
     }
-    fn finish(mut self: Box<Self>) -> Result<(u64, PathBuf)> {
-        for d in self.c.end()? {
-            self.f.write_all(&d)?;
-        }
-        commit(self.f)
+    fn finish(self: Box<Self>) -> Result<(u64, PathBuf)> {
+        let Mp3 { mut f, e, head, mut out } = *self;
+        out.clear();
+        let first = e.finish(&mut out);
+        f.write_all(&out)?;
+        f.seek(SeekFrom::Start(head))?;
+        f.write_all(&first)?;
+        commit(f)
     }
 }

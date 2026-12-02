@@ -8,9 +8,17 @@ use pn_model::*;
 use pn_ui::core::Id as Wid;
 use pn_ui::i18n::Entry;
 use pn_ui::prelude::*;
+use crate::objects::{Obj, ObjDrag};
+use crate::timeline::drop;
+use crate::verbs::cut::{Part, import_then_place, placed};
+use pn_ui::i18n::trf;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub const STRINGS: &[Entry] = &[];
+pub const STRINGS: &[Entry] = &[
+    ("overview.insert", "Insert at {t}", "在 {t} 插入"),
+    ("overview.nearest", "Insert at the nearest cut, {t}", "在最近的剪辑点 {t} 插入"),
+];
 pub const HEIGHT: f32 = 18.0;
 /// Rows that fit.
 const ROWS: usize = 6;
@@ -22,6 +30,54 @@ pub struct Overview {
     rows: Vec<OverviewRow>,
     markers: Vec<(i64, Color)>,
     len: i64,
+}
+/// What is dragged onto the overview lands at the cut that is nearest to the pointer, and what follows makes room (⇧: at that very frame): `place` with
+/// nearest_insert. Files come into the project first.
+pub fn drops(ui: &mut Ui, s: &mut Session, q: &SequenceRef, r: Rect, len: i64) {
+    let mut objs: Vec<Obj> = vec![];
+    let mut dropped = false;
+    let becomes = |s: &Session, o: &Obj| matches!(o, Obj::File(_)) || drop::arg_of(s, o).is_some();
+    if let Some(x) = ui.drop_target::<ObjDrag>(r, |o| o.0.iter().any(|o| matches!(o, Obj::Media(_) | Obj::File(_) | Obj::Timeline(_) | Obj::Preset(_)))) {
+        if x.over {
+            (objs, dropped) = (x.payload.0.clone(), x.dropped)
+        }
+    } else if let Some(f) = ui.files_over(r) {
+        crate::browser::take_files(ui);
+        dropped = f.dropped;
+        objs = f.paths.iter().map(|p| Obj::File(p.to_string_lossy().as_ref().into())).collect();
+    }
+    objs.retain(|o| becomes(s, o));
+    if objs.is_empty() || len <= 0 || r.w < 1.0 {
+        return;
+    }
+    let x = ui.input.mouse.x.clamp(r.x, r.r());
+    let frame = (((x - r.x) / r.w) as f64 * len as f64).round().clamp(0.0, len as f64) as i64;
+    let exact = pn_ui::prelude::grammar::careful(ui.input.mods);
+    let at = if exact { frame } else { nearest(q, frame) };
+    let tc = q.rate.timecode(at + q.rate.to_frame(q.start_tc), q.drop_frame);
+    let t = ui.theme;
+    ui.draw.rect(rect(r.x + (at as f64 / len as f64 * r.w as f64) as f32 - 1.0, r.y, 2.0, r.h), t.text_1);
+    ui.drag_plate(&trf(if exact { "overview.insert" } else { "overview.nearest" }, &[("t", &tc)]), false);
+    if !dropped {
+        return;
+    }
+    let (mode, label) = (if exact { "insert" } else { "nearest_insert" }, format!("{} · {}", tr("tl.insert"), objs.iter().map(|o| s.name(o)).next().unwrap_or_default()));
+    let args: Vec<Value> = objs.iter().map(|o| drop::arg_of(s, o).unwrap_or(Value::Null)).collect();
+    let mut a = json!({"sources": args, "mode": mode, "at": format!("{frame}f"), "label": label});
+    if args.iter().any(Value::is_null) {
+        let parts = objs.iter().zip(args).map(|(o, v)| if let Obj::File(f) = o { Part::File(std::path::PathBuf::from(&**f)) } else { Part::Arg(v) }).collect();
+        a["sources"] = json!([{}]);
+        let name = objs.iter().map(|o| s.name(o)).next().unwrap_or_default();
+        import_then_place(s, ui, name, parts, a, None);
+    } else if let Some(o) = s.run(ui, "place", a) {
+        drop::take_clips(s, &placed(&o.json))
+    }
+}
+/// The beginning or end of a clip on an open target track that is nearest to a frame, as `place` finds it.
+fn nearest(q: &Sequence, frame: i64) -> i64 {
+    let open = |l: &[TrackRef]| l.iter().find(|t| t.target && !t.locked).map(|t| t.id);
+    let own: Vec<pn_base::Id> = [open(&q.video), open(&q.audio)].into_iter().flatten().collect();
+    q.rate.to_frame_round(pn_commands::nearest::cut(q, q.rate.from_frame(frame), &own))
 }
 /// Colour of a kind of clip.
 fn head(c: &Clip, audio: bool) -> Color {
@@ -74,6 +130,7 @@ impl Overview {
         let head = f(s.playback().position());
         let w = pn_ui::prelude::Overview { base: base(&q), len: self.len, rows: &self.rows, markers: &self.markers, marks: m, head, view, width };
         let out = w.show(ui, "overview", r);
+        drops(ui, s, &q, r, self.len);
         if let Some(k) = out.seek {
             if k.phase.starts() {
                 s.push_back();

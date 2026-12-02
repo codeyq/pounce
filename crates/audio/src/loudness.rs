@@ -39,24 +39,31 @@ pub fn k_weighting(rate: f64) -> [Coefs; 2] {
     let hp = Coefs { b0: 1.0, b1: -2.0, b2: 1.0, a1: 2.0 * (k * k - 1.0) / a0, a2: (1.0 - k / q + k * k) / a0 };
     [shelf, hp]
 }
-/// BS.1770 channel weights for common layouts (SMPTE order L R C LFE Ls Rs ...).
+/// What a loudspeaker counts for, by where it stands: degrees beside the front and above the ears (ITU-R BS.1770-4, annex 3, table 4).
+pub fn weight(azimuth: f64, elevation: f64) -> f64 {
+    if elevation.abs() < 30.0 && (60.0..=120.0).contains(&azimuth.abs()) { 1.41 } else { 1.0 }
+}
+/// The weights of the channels of common layouts (SMPTE order L R C LFE Ls Rs ...): by where their loudspeakers stand (ITU-R BS.2051); the LFE does not count.
 pub fn weights(channels: usize) -> Vec<f64> {
-    match channels {
-        1..=3 => vec![1.0; channels],
-        4 => vec![1.0, 1.0, 1.41, 1.41],
-        5 => vec![1.0, 1.0, 1.0, 1.41, 1.41],
-        _ => (0..channels)
-            .map(|c| {
-                if c == 3 {
-                    0.0
-                } else if (4..8).contains(&c) {
-                    1.41
-                } else {
-                    1.0
-                }
-            })
-            .collect(),
-    }
+    const L: Option<f64> = Some(30.0);
+    const C: Option<f64> = Some(0.0);
+    /// Of 2/2, 3/2 and 5.1.
+    const LS: Option<f64> = Some(110.0);
+    /// Of 7.1: the pair at the sides, the one behind.
+    const LSS: Option<f64> = Some(90.0);
+    const LRS: Option<f64> = Some(135.0);
+    const LFE: Option<f64> = None;
+    let stand: &[Option<f64>] = match channels {
+        1 => &[C],
+        2 => &[L, L],
+        3 => &[L, L, C],
+        4 => &[L, L, LS, LS],
+        5 => &[L, L, C, LS, LS],
+        6 => &[L, L, C, LFE, LS, LS],
+        // (what a file has behind the eighth stands above, if it is anything that is known)
+        _ => &[L, L, C, LFE, LSS, LSS, LRS, LRS],
+    };
+    (0..channels).map(|c| stand.get(c).map_or(1.0, |a| a.map_or(0.0, |a| weight(a, 0.0)))).collect()
 }
 
 /// Counts and exact energy sums in 0.01 LU bins above the absolute gate.
@@ -177,6 +184,10 @@ impl Loudness {
     }
     pub fn stereo(rate: f64) -> Self {
         Loudness::new(rate, &[1.0, 1.0])
+    }
+    /// One channel, given on both sides.
+    pub fn mono(rate: f64) -> Self {
+        Loudness::new(rate, &[1.0, 0.0])
     }
     /// Everything back to the start (also the integrated measurement).
     pub fn reset(&mut self) {
@@ -366,6 +377,23 @@ mod tests {
         l.push(&refs);
         near(l.stats().integrated, -23.0, 0.1, "case 6");
         println!("EBU 3341 worst integrated error {worst:.4} LU");
+    }
+    /// ITU-R BS.1770-4, annex 3, table 5: every loudspeaker of BS.2051 by its label (M on the plane of the ears, U above, T over the head, B below).
+    #[test]
+    fn loudspeakers_weigh_by_where_they_stand() {
+        let middle = [(0.0, 1.0), (30.0, 1.0), (60.0, 1.41), (90.0, 1.41), (110.0, 1.41), (135.0, 1.0), (180.0, 1.0)];
+        for (a, w) in middle {
+            assert!(weight(a, 0.0) == w && weight(-a, 0.0) == w, "M{a:+}");
+        }
+        for (a, e) in [(0.0, 35.0), (30.0, 35.0), (45.0, 35.0), (90.0, 35.0), (110.0, 35.0), (135.0, 35.0), (180.0, 35.0), (0.0, 90.0), (0.0, -30.0), (45.0, -30.0), (90.0, -30.0)] {
+            assert_eq!(weight(a, e), 1.0, "{a} {e}");
+        }
+        // table 4: from 60 to 120 degrees, below 30 of elevation
+        assert_eq!([59.9, 60.0, 120.0, 120.1].map(|a| weight(a, 29.9)), [1.0, 1.41, 1.41, 1.0]);
+        // table 3: L R C Ls Rs of 3/2
+        assert_eq!(weights(5), [1.0, 1.0, 1.0, 1.41, 1.41]);
+        assert_eq!((weights(1), weights(2)), (vec![1.0], vec![1.0; 2]));
+        assert_eq!(weights(12)[8..], [1.0; 4], "what stands above");
     }
     #[test]
     fn ebu_tech_3341_short_term_and_momentary() {

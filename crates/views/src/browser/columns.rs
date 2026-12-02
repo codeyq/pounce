@@ -67,9 +67,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, typing: &mut Option<Typing>, m: &Media
     let id = it.resp.id.child(*key);
     let mut c = r;
     // also while it is pressed itself
-    if ui.over_free(r) || ui.active() == id {
+    // (in the row that is chosen also for the keyboard)
+    if ui.over_free(r) || ui.active() == id || it.lit && ui.walks() {
         let b = c.cut_r(16.0);
-        let o = ui.interact(b, id, Sense::CLICK);
+        let o = ui.interact(b, id, if it.lit { Sense::PART } else { Sense::CLICK });
         ui.draw.icon(b, "rename", 12.0, if o.hovered { t.text_1 } else { t.text_3 });
         ui.tooltip(&o, tr("browser.edit_cell").text, None, Some(tr("browser.cell_tip").text));
         ui.node(id, *key, b, Role::Button, tr("browser.edit_cell").text, |n| n.min_hit = 14.0);
@@ -84,7 +85,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, typing: &mut Option<Typing>, m: &Media
 /// Five stars under the pointer: pressing one rates, pressing the last one that is lit takes the rating away.
 fn stars(ui: &mut Ui, s: &mut Session, m: &MediaItem, r: Rect, it: &ItemOut) -> bool {
     let own = (0..5i32).any(|i| ui.active() == it.resp.id.child(("star", i)));
-    if m.rating < 0 || !own && !ui.over_free(r) {
+    if m.rating < 0 || !own && !ui.over_free(r) && !(it.lit && ui.walks()) {
         return false;
     }
     let t = ui.theme;
@@ -93,7 +94,7 @@ fn stars(ui: &mut Ui, s: &mut Session, m: &MediaItem, r: Rect, it: &ItemOut) -> 
     for i in 0..5i8 {
         let c = rect(r.x + i as f32 * 12.0, r.y, 12.0, r.h);
         let id = it.resp.id.child(("star", i as i32));
-        let o = ui.interact(c, id, Sense::CLICK);
+        let o = ui.interact(c, id, if it.lit { Sense::PART } else { Sense::CLICK });
         let on = i < m.rating;
         ui.draw.icon(c, if on { "star_filled" } else { "star" }, 10.0, if o.hovered { t.text_1 } else if on { one } else { t.text_4 });
         ui.node(id, format!("star.{}", i + 1), c, Role::Button, &(i + 1).to_string(), |n| n.min_hit = 12.0);

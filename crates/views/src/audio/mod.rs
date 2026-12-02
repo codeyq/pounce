@@ -2,6 +2,7 @@
 //! equaliser and dynamics.
 pub mod dynamics;
 pub mod eq;
+pub mod field;
 pub mod eq_line;
 pub mod lanes;
 pub mod loud;
@@ -21,7 +22,7 @@ use pn_audio::{BusMeter, MeterFrame, loudness::LoudnessStats};
 use pn_base::*;
 use pn_model::*;
 use pn_ui::i18n::Entry;
-use pn_ui::prelude::{Ballistics, Choice, Level, Ui, tr};
+use pn_ui::prelude::{Ballistics, Choice, Level, Menu, Ui, tr};
 use std::collections::{HashMap, VecDeque};
 
 pub const STRINGS: &[Entry] = &[
@@ -36,6 +37,17 @@ pub const STRINGS: &[Entry] = &[
     ("audio.trim", "Trim", "微调"),
     ("audio.repeats", "Its keyframes repeat: a move cannot be written over what they repeat", "关键帧设了循环，不能在循环的部分上写入"),
     ("audio.listen", "Listen", "监听方式"),
+    ("audio.source", "Listen to", "监听来源"),
+    ("audio.speakers", "Speakers", "音箱"),
+    ("audio.speakers_settings", "As in the settings", "按设置"),
+    ("audio.reference", "Reference level", "参考电平"),
+    ("audio.signal", "Test signal", "测试信号"),
+    ("audio.signal_off", "Off", "关"),
+    ("audio.signal_tone", "Tone", "正弦音"),
+    ("audio.signal_pink", "Pink noise", "粉噪"),
+    ("audio.signal_white", "White noise", "白噪"),
+    ("audio.signal_beep", "Beeps", "嘀声"),
+    ("audio.linked", "Linked controls", "联动控件"),
     ("audio.side", "Side", "侧"),
     ("audio.swap", "Sides exchanged", "左右交换"),
     ("audio.units", "Audio Units", "音频单元"),
@@ -186,10 +198,11 @@ pub struct State {
     pub units: units::State,
     /// Extra automation lanes shown under tracks, by parameter id.
     pub shown: HashMap<Id, Vec<&'static str>>,
-    /// Monitoring (never part of the mix): volume before dimming or muting.
+    /// Monitoring (never part of the mix), as the player has it.
     pub monitor: Monitor,
     pub voice: voice::Voice,
     pub spectrum: eq::Spectrum,
+    pub field: field::Field,
     /// Band that is auditioned: (strip address, band).
     pub audition: Option<(String, usize)>,
 }
@@ -199,10 +212,8 @@ pub struct Monitor {
     pub dim: bool,
 }
 impl Monitor {
-    pub fn volume(self) -> f32 {
-        // dimming is −20 dB
-        if self.mute { 0.0 } else if self.dim { 0.1 } else { 1.0 }
-    }
+    /// dimming is by so much, dB
+    pub const DIM: f32 = -20.0;
 }
 impl State {
     /// Automation mode of a track or bus (a part of the project), 0 = main (of this session).
@@ -226,6 +237,10 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     }
     let mut st = std::mem::take(&mut s.audio);
     st.frame = ui.frame_no();
+    if let Some(p) = s.app.engine.sound.opened() {
+        let l = p.listen();
+        st.monitor = Monitor { mute: l.mute(), dim: l.dim() < 1.0 };
+    }
     let playing = s.f.playing || s.app.engine.source.is_playing();
     let live = playing || s.app.engine.sound.opened().is_some_and(|p| p.is_playing());
     let m = match &st.inject {
@@ -271,11 +286,63 @@ pub fn listening(s: &Session) -> pn_audio::listen::ListenMode {
 pub fn listen_name(m: pn_audio::listen::ListenMode) -> &'static str {
     tr(["audio.stereo", "audio.mono", "audio.left", "audio.right", "audio.side", "audio.swap"][m as usize]).text
 }
-/// Puts the monitoring volume into effect.
-pub fn monitor(s: &Session) {
-    if let Some(p) = s.app.engine.sound.opened() {
-        p.set_volume(s.audio.monitor.volume());
+/// What is not as usual in what only the listener hears, in words: nobody forgets that it is so.
+pub fn listening_words(s: &Session) -> Option<String> {
+    let p = s.app.engine.sound.opened()?;
+    let l = p.listen();
+    let g = l.generator();
+    if g.signal != pn_audio::listen::Signal::Off {
+        return Some(signal_name(g.signal).into());
     }
+    if let Some(b) = s.seq().and_then(|q| q.bus(p.listens_at())) {
+        return Some(if b.name.is_empty() { s.seq().map(|q| q.bus_label(b.id)).unwrap_or_default() } else { b.name.clone() });
+    }
+    if l.mode() != Default::default() {
+        return Some(listen_name(l.mode()).into());
+    }
+    (l.at_reference() || l.level() != 0.0).then(|| format!("{} dB", db_text(if l.at_reference() { l.reference() } else { l.level() }, 1)))
+}
+pub fn signal_name(m: pn_audio::listen::Signal) -> &'static str {
+    tr(["audio.signal_off", "audio.signal_tone", "audio.signal_pink", "audio.signal_white", "audio.signal_beep"][m as usize]).text
+}
+/// The control room as a menu: what is heard, on which loudspeakers, the reference level, test signals.
+pub fn room_menu(s: &Session, m: Menu) -> Menu {
+    let p = s.app.engine.sound.opened();
+    let l = p.map(|p| p.listen());
+    let q = s.seq();
+    let mut items = vec![("source:main".to_string(), tr("audio.main").text.to_string())];
+    items.extend(q.into_iter().flat_map(|q| q.buses.iter().map(|b| (format!("source:bus:{}", b.id), routing::bus_name(q, b.id)))));
+    let at = p.map_or(0, |p| p.listens_at());
+    let cur = q.and_then(|q| q.buses.iter().position(|b| b.id == at)).map_or(0, |i| i + 1);
+    let choices = |v: &[(String, String)], cur: usize| Menu::choices(&v.iter().map(|x| Choice::new(&x.0, &x.1)).collect::<Vec<_>>(), Some(cur));
+    let mut m = m.sub(format!("{}##room.source", tr("audio.source").text), choices(&items, cur));
+    let room = pn_engine::speakers::room();
+    if !room.sets.is_empty() {
+        let mut v = vec![("speakers:".to_string(), tr("audio.speakers_settings").text.to_string())];
+        v.extend(room.sets.iter().map(|x| (format!("speakers:{}", x.name), x.name.clone())));
+        m = m.sub(format!("{}##room.speakers", tr("audio.speakers").text), choices(&v, room.sets.iter().position(|x| x.name == room.used).map_or(0, |i| i + 1)));
+    }
+    m = m.item("reference", tr("audio.reference").text).checked(l.is_some_and(|l| l.at_reference()));
+    let signals: Vec<(String, String)> = pn_audio::listen::SIGNALS.map(|x| (format!("signal:{}", x.id()), signal_name(x).to_string())).into();
+    m.sub(format!("{}##room.signal", tr("audio.signal").text), choices(&signals, l.map_or(0, |l| l.generator().signal as usize)))
+}
+/// One of these was chosen. False: it is none of them.
+pub fn room_run(s: &mut Session, ui: &mut Ui, x: &str) -> bool {
+    use serde_json::json;
+    let args = if let Some(v) = x.strip_prefix("source:") {
+        json!({"op": "set", "source": v})
+    } else if let Some(v) = x.strip_prefix("speakers:") {
+        json!({"op": "speakers_use", "name": v})
+    } else if x == "reference" {
+        let on = s.app.engine.sound.opened().is_some_and(|p| p.listen().at_reference());
+        json!({"op": "set", "at_reference": !on})
+    } else if let Some(v) = x.strip_prefix("signal:") {
+        json!({"op": "signal", "signal": v})
+    } else {
+        return false;
+    };
+    s.run(ui, "audio_monitor", args);
+    true
 }
 /// The audio tracks or the main output that the selection means, in order; strips of the mixer are these objects.
 pub fn strips(s: &Session) -> Vec<Obj> {

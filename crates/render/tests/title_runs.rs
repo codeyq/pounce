@@ -87,6 +87,56 @@ fn sizes_and_weights_stand_on_one_line() {
     let sc = spans(&c, ink);
     assert!(sc[1].1 - sc[1].0 > sc[0].1 - sc[0].0 + 3, "a heavy letter is wider: {sc:?}");
 }
+/// A run has the letters of its font, those before and behind it the letters of the title's; an emoji in a run of another colour has its own colours, and the
+/// size of the run.
+#[test]
+fn fonts_change_at_the_character_and_emoji_keep_their_colours() {
+    // apart, so that every letter is a span of its own
+    let apart = PLAIN.replace("{\"size\"", "{\"tracking\": 150, \"size\"");
+    let of = |font: &str| apart.replace("Helvetica Neue", font);
+    // the letter in a span, as it stands in its own box
+    let letter = |p: &Pic, s: (usize, usize)| {
+        let on = |x: usize, y: usize| p.at(x, y)[3];
+        let rows: Vec<usize> = (0..H as usize).filter(|y| (s.0..=s.1).any(|x| on(x, *y) > 0.2)).collect();
+        (s.1 - s.0 + 1, rows[rows.len() - 1] - rows[0] + 1, (s.0..=s.1).map(|x| rows.iter().map(|y| on(x, *y)).sum::<f32>()).collect::<Vec<_>>())
+    };
+    let far = |a: &(usize, usize, Vec<f32>), b: &(usize, usize, Vec<f32>)| -> f32 {
+        if a.0.abs_diff(b.0) > 1 || a.1.abs_diff(b.1) > 1 {
+            return f32::MAX;
+        }
+        // the share of the ink that lies in other columns, a shift of one column is none
+        let (x, y) = (&a.2, &b.2);
+        let total: f32 = x.iter().sum();
+        (-1i64..=1)
+            .map(|d| (0..x.len() as i64).map(|i| (x[i as usize] - y.get((i + d) as usize).copied().unwrap_or(0.0)).abs()).sum::<f32>() / total)
+            .fold(f32::MAX, f32::min)
+    };
+    for font in ["Menlo", "Georgia", "Courier New"] {
+        let plain = shown("QgRQgR", &apart, vec![]);
+        let whole = shown("QgRQgR", &of(font), vec![]);
+        let mixed = shown("QgRQgR", &apart, vec![TextRun { font: font.into(), ..run(3, 6) }]);
+        let (a, b, m) = (spans(&plain, ink), spans(&whole, ink), spans(&mixed, ink));
+        assert_eq!((a.len(), b.len(), m.len()), (6, 6, 6), "{font}: {a:?} {b:?} {m:?}");
+        for i in 0..6 {
+            let (own, other) = if i < 3 { (letter(&plain, a[i]), letter(&whole, b[i])) } else { (letter(&whole, b[i]), letter(&plain, a[i])) };
+            let got = letter(&mixed, m[i]);
+            assert!(far(&got, &own) < 0.12, "{font}, letter {i}: {} of its own", far(&got, &own));
+            assert!(far(&got, &other) > 0.2, "{font}, letter {i} is the other font's: {}", far(&got, &other));
+        }
+    }
+    let emoji = |r: Vec<TextRun>| shown("I😀I", PLAIN, r);
+    let (plain, red) = (emoji(vec![]), emoji(vec![TextRun { color: Some([0.0, 0.0, 1.0, 1.0]), ..run(1, 2) }]));
+    let e = spans(&plain, ink);
+    assert_eq!(e.len(), 3, "{e:?}");
+    let mid = |p: &Pic| p.at((e[1].0 + e[1].1) / 2 + 20, H as usize / 2 + 8);
+    assert!((0..3).all(|c| same(&plain, &red, c) < 2.0 / 255.0), "the colours of an emoji are its own");
+    let c = mid(&plain);
+    assert!(c[0] > 1.5 * c[2], "a yellow face: {c:?}");
+    let large = emoji(vec![TextRun { size: Some(1.5), ..run(1, 2) }]);
+    let l = spans(&large, ink);
+    let wide = |s: &[(usize, usize)]| (s[1].1 - s[1].0 + 1) as f64;
+    assert!((wide(&l) / wide(&e) - 1.5).abs() < 0.03 && (l[0].1 - l[0].0).abs_diff(e[0].1 - e[0].0) <= 1, "{l:?} {e:?}");
+}
 #[test]
 fn chinese_and_marks_belong_to_their_characters() {
     // characters, not bytes: the second of three

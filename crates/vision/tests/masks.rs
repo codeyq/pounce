@@ -91,3 +91,81 @@ fn nothing_there_is_an_empty_answer() {
     assert!(segment(&src, 1, 0, 0, 3, View::Code, &o, &Ctl::NONE).unwrap().is_empty());
     assert!(segment(&src, 1, 0, 3, 0, View::Code, &o, &Ctl::NONE).is_err());
 }
+/// What of a picture is not the backdrop, at the size of a mask (the truth of a drawn scene).
+fn truth(p: &Picture, empty: &Picture) -> Mask {
+    let mut m = Mask::empty(p.w, p.h);
+    for (i, v) in m.v.iter_mut().enumerate() {
+        let d = (0..3).map(|k| (p.bgra[i * 4 + k] as i32 - empty.bgra[i * 4 + k] as i32).abs()).max().unwrap_or(0);
+        *v = if d > 2 { 255 } else { 0 }
+    }
+    // (a pixel of somebody that has the colour of the backdrop lies among others of them)
+    let (w, h) = (p.w as usize, p.h as usize);
+    let was = m.v.clone();
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let n = (0..9).filter(|k| was[(y + k / 3 - 1) * w + x + k % 3 - 1] > 0).count();
+            if n >= 6 {
+                m.v[y * w + x] = 255
+            }
+        }
+    }
+    m
+}
+/// color-object-mask: what `segment` finds is what is there (intersection over union 0.90 and more in every frame), and it does not flicker: the share of the
+/// truth that it covers changes by no more than 2 % from frame to frame, of everybody, of each person and of things.
+#[test]
+fn what_is_found_is_what_is_there_and_stays_so() {
+    const N: usize = 12;
+    let at = |i: usize| {
+        let h = heads(i);
+        [Place { who: Person::cast(0), head: h[0], size: 0.14 }, Place { who: Person::cast(1), head: h[1], size: 0.14 }]
+    };
+    let empty = portrait(640, 360, &[], 1.0);
+    let all: Vec<Mask> = (0..N).map(|i| truth(&two(i), &empty)).collect();
+    let alone: Vec<[Mask; 2]> = (0..N).map(|i| [0, 1].map(|k| truth(&portrait(640, 360, &[at(i)[k]], 1.0), &empty))).collect();
+    assert!((0.05..0.9).contains(&all[0].area()), "{}", all[0].area());
+    let src = reel((0..N).map(two).collect());
+    let mut worst = vec![];
+    for subject in [Subject::People, Subject::EachPerson, Subject::Objects] {
+        let o = SegmentOptions { subject, size: 640, ..Default::default() };
+        let t = segment(&src, 78, 0, 0, N as i64 - 1, View::Display(space("srgb")), &o, &Ctl::NONE).unwrap();
+        assert!(!t.is_empty(), "{subject:?}: nothing");
+        // whom each track is of, by the first frame
+        let of: Vec<Vec<usize>> = t
+            .iter()
+            .map(|t| {
+                let m = t.get(0).unwrap();
+                println!("{subject:?} {}: area {} of {}, at heads {} {}, iou {} bounds {:?}", t.instance, m.area(), all[0].area(), m.at(heads(0)[0]), m.at(heads(0)[1]), m.iou(&all[0]), m.bounds());
+                if let Ok(d) = std::env::var("PN_VISION_OUT") {
+                    let rgb: Vec<u8> = m.v.iter().zip(&all[0].v).flat_map(|(a, b)| [*a, *b, 0]).collect();
+                    std::fs::write(format!("{d}/iou-{subject:?}-{}.png", t.instance), pn_vision::synth::png(640, 360, &rgb)).unwrap();
+                }
+                let v: Vec<usize> = (0..2).filter(|k| m.at(heads(0)[*k]) > 0.5).collect();
+                assert!(!v.is_empty(), "{subject:?}: a track of nobody");
+                v
+            })
+            .collect();
+        for (t, who) in t.iter().zip(&of) {
+            let mut before: Option<f32> = None;
+            let (mut low, mut step) = (1.0f32, 0.0f32);
+            for i in 0..N {
+                let want = if who.len() == 2 { &all[i] } else { &alone[i][who[0]] };
+                let m = t.get(i as i64).unwrap_or_else(|| Mask::empty(640, 360));
+                low = low.min(m.iou(want));
+                let share = m.area() / want.area();
+                if let Some(b) = before {
+                    step = step.max((share - b).abs())
+                }
+                before = Some(share);
+            }
+            println!("{subject:?} of {who:?}: intersection over union {low:.4} and more, share {:.4} to change by {step:.4} at most", before.unwrap());
+            worst.push((subject, low, step));
+        }
+        let people: usize = of.iter().map(|w| w.len()).sum();
+        assert_eq!(people, 2, "{subject:?}: {of:?}");
+    }
+    for (s, low, step) in worst {
+        assert!(low >= 0.90, "{s:?}: {low}");
+        assert!(step <= 0.02, "{s:?}: it flickers by {step}");
+    }
+}

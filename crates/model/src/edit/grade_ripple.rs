@@ -216,12 +216,21 @@ impl GradeChange {
             let new = node_later(&c.new, later);
             values(&mut n.params, s, &c.params, &c.old.params, &new.params, by, &mut beyond)?;
             c.curves.iter().for_each(|k| *n.curves.get_mut(*k) = new.curves.get(*k).clone());
+            if c.old.shapes != new.shapes {
+                n.shapes = new.shapes.clone()
+            }
             for w in &c.windows {
                 let (a, b, x) = (&c.old.windows[*w], &new.windows[*w], &mut n.windows[*w]);
                 values(&mut x.params, schemas::window(), &differing(&a.params, &c.new.windows[*w].params), &a.params, &b.params, by, &mut beyond)?;
                 (x.kind, x.disabled, x.invert, x.op) = (b.kind, if a.disabled != b.disabled { b.disabled } else { x.disabled }, if a.invert != b.invert { b.invert } else { x.invert }, if a.op != b.op { b.op } else { x.op });
                 if a.points != b.points {
                     x.points = b.points.clone()
+                }
+                if a.shapes != b.shapes {
+                    x.shapes = b.shapes.clone()
+                }
+                if a.paint != b.paint {
+                    x.paint = b.paint.clone()
                 }
                 if a.outline != b.outline {
                     x.outline = b.outline.clone()

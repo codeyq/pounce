@@ -42,7 +42,7 @@ impl Rig {
         sh.s.app.engine.sound.set_silent();
         sh.s.page = Page::Color;
         let mut hl = Headless::new(w, h, 1.0);
-        let d = |id, main| Display { id, name: format!("Display {id}"), size: vec2(1920.0, 1080.0), scale: 1.0, main, hz: 60.0, headroom: 1.0 };
+        let d = |id, main| Display { id, name: format!("Display {id}"), size: vec2(1920.0, 1080.0), scale: 1.0, main, hz: 60.0, headroom: 1.0, now: 1.0, reference: 0.0 };
         hl.platform().displays = vec![d(1, true), d(2, false)];
         hl.ui.persist = kept;
         let mut r = Rig { sh, h: hl, _home };

@@ -26,10 +26,14 @@ pub(crate) enum Work {
     /// Gaussian blur of a finished key (timeline px). Single channel.
     KeyBlur(f32),
     Fx(Effect),
+    /// The picture of a node, or (true) its key, where its sizing takes it. The picture has what it covers of the frame in its alpha.
+    Size(crate::sizing::Sizing, bool),
+    /// The external matte of a node, and which channel of it. Single channel; it is of the layer, not of its input.
+    External(Id, i32),
 }
 impl Work {
     pub fn mono(&self) -> bool {
-        matches!(self, Work::Matte(_) | Work::KeyBlur(_))
+        matches!(self, Work::Matte(_) | Work::KeyBlur(_) | Work::Size(_, true) | Work::External(..))
     }
 }
 #[derive(Clone, Debug)]

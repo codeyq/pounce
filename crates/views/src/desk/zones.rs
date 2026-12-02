@@ -58,6 +58,8 @@ pub fn map(ui: &mut Ui, p: &mut Params, area: Rect, input: Option<&NodeInput>) {
     let (r1, r2) = (p.v("hdr_ranges"), p.v("hdr_ranges2"));
     let limit = |z: usize| if z < 3 { r1[z] } else { r2[z - 3] };
     let fall = r1[3];
+    // zones that share every tone between them
+    let shared = (p.v("hdr_space")[0] > 0.5).then(|| pn_render::zones::Shared::new(r1, r2));
     // the zone whose limit is held or under the pointer
     let live = (0..6).find(|z| {
         let px = x(limit(*z));
@@ -71,7 +73,7 @@ pub fn map(ui: &mut Ui, p: &mut Params, area: Rect, input: Option<&NodeInput>) {
             .map(|i| {
                 let k = i as f32 / n as f32;
                 let s = SPAN[0] + k * (SPAN[1] - SPAN[0]);
-                vec2(plot.x + k * plot.w, plot.b() - 2.0 - weight(z, limit(z), fall, s) * (plot.h - 6.0) * (1.0 - 0.08 * (z % 3) as f32))
+                vec2(plot.x + k * plot.w, plot.b() - 2.0 - shared.as_ref().map_or_else(|| weight(z, limit(z), fall, s), |x| x.weights(s)[z]) * (plot.h - 6.0) * (1.0 - 0.08 * (z % 3) as f32))
             })
             .collect();
         ui.draw.polyline(&pts, 1.0, ink, false);
@@ -90,8 +92,9 @@ pub fn map(ui: &mut Ui, p: &mut Params, area: Rect, input: Option<&NodeInput>) {
             show_acts(ui, p, lim, Some(&name), |ui, d, v| {
                 ui.param_frame(hit, d, v, |ui, c| {
                     let id = ui.id_of("handle");
-                    let o = ui.interact(hit, id, Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::ResizeH);
+                    let o = ui.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::VALUE).cursor(ui, Cursor::ResizeH);
                     c.take(ui, &o);
+                    c.part_keys(ui, &o, *comp);
                     let span = SPAN[1] - SPAN[0];
                     let land = move |u: f32| ((u * span) * 2.0).round() / 2.0 / span;
                     let spec = DragSpec { per_pt: 1.0 / plot.w.max(1.0), vertical: false, lo: 0.0, hi: 1.0, capture: false, land: &land, step_speed: 1.0 };
@@ -122,6 +125,9 @@ pub fn map(ui: &mut Ui, p: &mut Params, area: Rect, input: Option<&NodeInput>) {
         let nx = if z < 3 { px - w - 3.0 } else { px + 3.0 };
         ui.draw.text_in(rect(nx.clamp(area.x, area.r() - w), names.y, w + 1.0, names.h), &name, T10, if z < 3 { t.text_3 } else { t.text_2 }, Align::Left);
     }
+    let mut foot = foot;
+    let space = foot.cut_r((foot.w * 0.5).floor());
+    super::show(ui, p, space, "hdr_space", ParamLook::Row, None);
     component(ui, p, foot, "hdr_ranges", &[3], tr("desk.falloff").text, Some((0.05, 3.0)), ParamLook::Row);
 }
 

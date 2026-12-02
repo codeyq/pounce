@@ -22,3 +22,5 @@ bytemuck.workspace = true
 half.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+[dev-dependencies]
+pn-vision.workspace = true

@@ -495,9 +495,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["gap.insert", "track.add", "title.add", "subtitle.add"] {
         ui.cmds.enable(id, tl);
     }
+    super::title::update(s, ui);
     let ks = tracks(s);
     let on_tracks: Why = tl.and(if ks.is_empty() { why("cut.no_target_track") } else { Ok(()) });
-    for id in ["gap.closeAll", "transition.addAll", "track.lock", "track.sync", "track.autoSelect"] {
+    for id in ["gap.closeAll", "transition.addAll", "track.lock", "track.positionLock", "track.sync", "track.autoSelect"] {
         ui.cmds.enable(id, on_tracks);
     }
     // (it shows the lanes of tracks that are selected, not of the targets)
@@ -506,6 +507,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let locked = ks.first().is_some_and(|k| k.locked);
     ui.cmds.set_label("track.lock", Some(tr(if locked { "tl.unlock" } else { "tl.lock" }).text));
     ui.cmds.set_on("track.lock", locked);
+    ui.cmds.set_on("track.positionLock", ks.first().is_some_and(|k| k.position_lock));
+    ui.cmds.enable("timeline.positionLock", tl);
+    ui.cmds.set_on("timeline.positionLock", q.as_ref().is_some_and(|q| q.position_lock));
+    ui.cmds.enable("timeline.rippleMarkers", tl);
+    ui.cmds.set_on("timeline.rippleMarkers", q.as_ref().is_some_and(|q| !q.markers_stay));
     ui.cmds.set_on("track.sync", ks.first().is_some_and(|k| k.sync_lock));
     ui.cmds.set_on("track.autoSelect", ks.first().is_some_and(|k| k.auto_select));
     let range = q.as_ref().is_some_and(|q| q.mark_in.is_some() && q.mark_out.is_some());
@@ -673,6 +679,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 let own: Vec<Id> = v.iter().map(|c| c.id).collect();
                 let name = ui.cmds.label(id);
                 let args = json!({"op": "to_playhead", "clips": addrs(&v), "edge": edge, "at": now, "ripple": ripple, "linked": linked, "label": l});
+                let args = crate::timeline::in_sync(s, args, ripple);
                 let done = if ripple { rippling(s, ui, &name, &own, |s, ui| s.run(ui, "trim", args).map(|o| o.json)) } else { s.run(ui, "trim", args).map(|o| o.json) };
                 if done.is_some() && ripple && edge == "head" {
                     // the time before the playhead is gone: it stays on the same picture
@@ -697,6 +704,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             };
             let edits: Vec<Value> = v.iter().map(|(c, e)| json!({"clip": addr(*c), "edge": e.id()})).collect();
             let args = json!({"op": "extend", "edits": edits, "to": now, "mode": mode, "linked": linked, "label": l});
+            let args = crate::timeline::in_sync(s, args, mode == "ripple");
             let own: Vec<Id> = v.iter().map(|x| x.0).collect();
             let name = ui.cmds.label(id);
             let run = |s: &mut Session, ui: &mut Ui| s.run(ui, "trim", args).map(|o| o.json);
@@ -883,15 +891,25 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 s.sub.clear();
             }
         }
-        "track.lock" | "track.sync" | "track.autoSelect" => {
+        "timeline.positionLock" => {
+            let l = named(ui, id, &q.name);
+            s.run(ui, "param_set", json!({"target": format!("timeline:{}", q.id), "values": {"position_lock": !q.position_lock}, "label": l}));
+        }
+        "timeline.rippleMarkers" => {
+            let l = named(ui, id, &q.name);
+            s.run(ui, "param_set", json!({"target": format!("timeline:{}", q.id), "values": {"ripple_markers": q.markers_stay}, "label": l}));
+        }
+        "track.lock" | "track.positionLock" | "track.sync" | "track.autoSelect" => {
             let v = tracks(s);
             let key = match id {
                 "track.lock" => "locked",
+                "track.positionLock" => "position_lock",
                 "track.sync" => "sync_lock",
                 _ => "auto_select",
             };
             let on = v.first().is_some_and(|k| match id {
                 "track.lock" => k.locked,
+                "track.positionLock" => k.position_lock,
                 "track.sync" => k.sync_lock,
                 _ => k.auto_select,
             });
@@ -906,6 +924,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 ui.set_hint(&why);
             }
         }
+        "title.picture" => super::title::picture(s, ui),
         "subtitle.add" => {
             let l = named(ui, id, &q.name);
             let d = q.rate.from_frame(q.rate.nominal() * 3);

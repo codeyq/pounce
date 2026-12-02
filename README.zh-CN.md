@@ -18,17 +18,18 @@ Pounce 是 macOS 上的专业视频剪辑、调色和音频软件，用 Rust 和
 
 ![剪辑页：素材池、查看器、检查器和时间线](docs/images/edit-zh.jpg)
 
-**状态：开发中，还没到 1.0。** 计划里有 707 项功能，按剪辑师的使用频率排序，分 12 个里程碑。377 项完成（按使用频率加权 72.7%），123 项做了一部分。“完成”是说定义里的每一句都有一条测试，它不成立时测试会失败；做了一部分的功能可能可用，但不作保证。发布的都是预览版，没有整体过项目的发布检查。按版本的更新见 [CHANGELOG.md](CHANGELOG.md)。
+**状态：开发中，还没到 1.0。** 计划里有 707 项功能，按剪辑师的使用频率排序，分 12 个里程碑。488 项完成（按使用频率加权 81.4%），84 项做了一部分。“完成”是说定义里的每一句都有一条测试，它不成立时测试会失败；做了一部分的功能可能可用，但不作保证。发布的都是预览版，没有整体过项目的发布检查。按版本的更新见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 能做什么
 
-| 页面 | 内容 |
+| 方面 | 内容 |
 |---|---|
-| 媒体 | 存储卡拷贝与校验（xxHash、MHL）、识别相机与 Log、规则智能素材箱、查找、按声音和时间码同步、多机位 |
-| 剪辑 | 插入、覆盖、波纹、滚动、滑移、滑动、J/L 切、按数字修剪、变速曲线、转场、标题（中文和日文排版）、字幕、转写文本、关键帧、复合片段、稳定 |
-| 调色 | 相机 Log 的色彩管理，或自选 LUT，或都不用；节点图；一级、对数色轮、HDR 分区、曲线、限定器、窗口、跟踪、镜头匹配、静帧、调色记忆、示波 |
-| 音频 | 混音台和总线，单声道、立体声、5.1、7.1 主输出，自动化，均衡、动态、混响、降噪、自动闪避，响度测量与规整，Audio Unit，静音切除 |
-| 交付 | 队列；H.264、HEVC、ProRes、图像序列（PNG、TIFF、EXR、DPX）、动图和声音文件；SDR、PQ、HLG；EDL、FCPXML、OTIO、XML；写完后核对文件 |
+| 媒体 | 存储卡拷贝与校验（xxHash、MHL）及拷贝预设、识别相机与 Log、规则智能素材箱、共享素材箱、自定义字段、检测镜头、按文字、画面和人物查找、按声音和时间码同步、多机位 |
+| 剪辑 | 插入、覆盖、波纹、卷动、滑移、滑动、J/L 切、修剪编辑器、按数值修剪、变速曲线、比较时间线、角色、画面批注、转场、标题（中文和日文排版）与模板、字幕、转写文本、各轴独立曲线的关键帧、复合片段、稳定、自动重构图 |
+| 特效与合成 | 约八十种特效、手绘遮罩、按估算深度的合成焦点与雾气、艺术风格、人脸车牌屏幕打码；由约 180 种节点组成的合成：抠像、绘制、形状、变形、渲染通道、Cryptomatte，以及自己编写的节点 |
+| 调色 | 相机 Log 的色彩管理、ACES 2.0，或自选 LUT，或都不用；节点图、共享节点；一级、对数色轮、HDR 分区、曲线、色彩切片与扭曲、限定器、窗口、人物与物体轮廓、跟踪、镜头匹配、色卡、静帧、调色收藏、尺寸、CDL、示波 |
+| 音频 | 混音台和总线，编组与联动，轨道文件夹与叠层，单声道、立体声、5.1、7.1 主输出，监听控制，自动化，均衡、动态、混响、修复、录音匹配、变形标记、自动闪避，响度测量与规整，Audio Unit，静音切除 |
+| 交付 | 队列；H.264、HEVC、ProRes、图像序列（PNG、TIFF、EXR、DPX、Cineon）、动图和声音文件（WAV、AIFF、M4A、FLAC、MP3）；SDR、PQ、HLG；直通未改动的画面、局部替换成片；EDL、FCPXML、OTIO、XML、套底、视觉特效抽片；写完后核对文件，并检查闪烁 |
 
 | 调色 | 音频 |
 |---|---|
@@ -73,9 +74,19 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  base --> model & color
-  model & color --> gpu --> demux & media
-  demux & media --> audio --> render --> engine --> commands --> mcp & ui & views --> pounce
+  base --> model & color & gpu
+  model --> demux & interchange
+  demux & avc & dnx & mp3 & image --> media
+  model & color & gpu --> media
+  media --> audio & vision
+  vision --> render
+  audio & render & interchange --> engine
+  audio --> speech
+  audio & vision --> story
+  engine & speech & story --> commands
+  gpu --> ui
+  commands & ui --> views
+  commands & mcp & views --> pounce
 ```
 
 `unsafe` 只出现在系统的边界（Metal、VideoToolbox、CoreAudio、AppKit、文字排版）。读取外部文件的代码全部禁用 `unsafe`。
@@ -88,11 +99,11 @@ flowchart LR
 
 ## 使用手册
 
-[docs/manual/zh-CN](docs/manual/zh-CN/index.md)（简体中文）和 [docs/manual](docs/manual/index.md)（English）：系统要求和安装、十分钟一部片子、五个页面、剪辑、调色、声音、交付、AI、命令行、[全部按键](docs/manual/zh-CN/keys.md)、格式和相机、排障和已知限制。没法试的部分（影片编码、录音、插件窗口）依据程序的规格写。
+[docs/manual/zh-CN](docs/manual/zh-CN/index.md)（简体中文）和 [docs/manual](docs/manual/index.md)（English）：系统要求和安装、十分钟一部片子、五个页面、媒体、剪辑、特效、合成、调色、声音、交付、AI、命令行、[全部按键](docs/manual/zh-CN/keys.md)、格式和相机、排障和已知限制。没法试的部分（影片编码、录音、插件窗口）依据程序的规格写。
 
 ## 给 AI 用
 
-Pounce 自带 [MCP](https://modelcontextprotocol.io) 服务，列出 59 个工具，全部约 120 个。
+Pounce 自带 [MCP](https://modelcontextprotocol.io) 服务，列出 25 个工具，全部共 127 个。
 
 ```sh
 claude mcp add pounce -- /Applications/Pounce.app/Contents/MacOS/pounce mcp
@@ -133,6 +144,6 @@ cargo test -p pn-model                   # 按 crate 测试
 
 ## 许可
 
-源码可见，MIT 加 Commons Clause：可以使用（包括商业使用）、修改和传播，但不允许出售这个软件本身。以 [LICENSE](LICENSE) 的正文为准。程序用到的第三方库及其许可证列在 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)，应用包里也有。因为限制出售，这不是 OSI 认可的“开源”许可证。
+源码可见，MIT 加 Commons Clause：可以使用（包括商业使用）、修改和传播，但不允许出售这个软件本身。以 [LICENSE](LICENSE) 的正文为准。程序用到的第三方库及其许可证列在 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)，应用包里也有。其中 DNxHD、DNxHR 解码器（[crates/dnx](crates/dnx/NOTICE.md)）采用 LGPL 2.1 或更新版本。因为限制出售，这不是 OSI 认可的“开源”许可证。
 
 Nikon、Sony、DJI、Apple、ProRes、RED 等名称是各自所有者的商标，这里只用来说明 Pounce 支持什么。Pounce 与它们没有关系。

@@ -113,6 +113,7 @@ pub fn fault_of(s: &Sequence, own: Id, p: &ParamSet) -> Option<Why> {
 }
 /// Tracks of a copied timeline have other ids: what they listened to is the copy of it.
 pub fn follow(s: &mut Sequence, now: &HashMap<Id, Id>) {
+    crate::linked::follow(s, now);
     let to = |p: &ParamSet| -> Vec<(&'static str, Id)> { LISTENS.iter().filter_map(|(k, _)| Some((*k, *now.get(&named(p, k)?)?))).collect() };
     for t in &mut s.audio {
         for (k, n) in to(&t.audio) {

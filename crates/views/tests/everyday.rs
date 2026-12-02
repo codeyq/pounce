@@ -502,3 +502,77 @@ fn sound_and_its_keys_go_between_frames() {
     r.cmd("object.nudgeForwardFine");
     assert_eq!(r.clip(v).video.keys("opacity").unwrap()[0].t, f(11), "pictures are on frames");
 }
+/// Jump cuts and rewinds from the menu: one step, the sound goes along.
+#[test]
+fn a_jump_cut_and_a_rewind() {
+    let mut r = Rig::new();
+    r.select(&[r.v[1]]);
+    r.once("ramp.jump_cut");
+    assert_eq!((r.span(r.v[1]), r.span(r.a[1])), ((50, 95), (50, 95)));
+    r.undo();
+    r.once("ramp.rewind");
+    let (a, b) = r.span(r.v[1]);
+    assert!((b - a - 112).abs() <= 1 && r.span(r.a[1]) == (a, b) && r.clip(r.v[1]).remap.len() == 8, "{:?} {:?}", (a, b), r.clip(r.v[1]).remap);
+    r.undo();
+    // with markers it jumps there
+    r.sh.s.app.call(&pn_commands::Ctx::none(), "marker", json!({"op": "add", "clip": format!("clip:{}", r.v[1]), "at": "70f", "name": "here"})).unwrap();
+    r.settle();
+    r.once("ramp.jump_cut");
+    assert_eq!(r.span(r.v[1]), (50, 90), "ten frames at the marker");
+}
+/// An outline from the menu of a clip: it is in the picture as an effect of the clip (its handles: viewer.rs), and an effect that is chosen gets one of its
+/// own.
+#[test]
+fn an_outline_of_a_clip_and_of_an_effect() {
+    let mut r = Rig::new();
+    r.select(&[r.v[1]]);
+    r.at(60);
+    r.once("mask.ellipse");
+    let fx = r.clip(r.v[1]).fx;
+    assert_eq!((fx.len(), fx[0].kind.as_str(), fx[0].masks.len()), (1, "mask", 1));
+    // an effect that is chosen: an outline of that one
+    r.sh.s.app.call(&pn_commands::Ctx::none(), "fx", json!({"op": "add", "target": format!("clip:{}", r.v[1]), "type": "gaussian_blur"})).unwrap();
+    r.settle();
+    let blur = r.clip(r.v[1]).fx.iter().find(|e| e.kind == "gaussian_blur").unwrap().id;
+    let o = Obj::Fx(r.v[1], blur);
+    r.sh.s.set_sub(o);
+    r.settle();
+    r.once("mask.rectangle");
+    let c = r.clip(r.v[1]);
+    assert_eq!(c.fx.iter().map(|e| (e.kind.as_str(), e.masks.len())).collect::<Vec<_>>(), [("mask", 1), ("gaussian_blur", 1)]);
+    // sound has none, and what cannot be says why
+    r.sh.s.sel.clear();
+    r.at(110);
+    for id in ["mask.ellipse", "mask.rectangle", "lens.straighten", "lens.profile", "lens.save", "clip.reframe"] {
+        assert!(!r.why(id).is_empty(), "{id} has no reason");
+    }
+}
+/// A picture between letters by hand: the one that is chosen in the pool stands behind the last letter of the title under the playhead; without a picture or a
+/// title the command says why.
+#[test]
+fn a_chosen_picture_is_a_letter_of_the_title() {
+    let mut r = Rig::new();
+    let dir = std::env::temp_dir().join(format!("pn-title-picture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("logo.png");
+    pn_media::save_image(&file, &pn_media::Image { w: 40, h: 20, px: vec![[0.8, 0.2, 0.1, 1.0]; 800], color_space: "srgb".into() }, pn_media::ImageFormat::Png8, 1.0).unwrap();
+    let ctx = pn_commands::Ctx::none();
+    let m = r.sh.s.app.call(&ctx, "media_import", json!({"paths": [file]})).unwrap().json["imported"][0]["id"].as_str().unwrap().to_string();
+    let m: Id = m.trim_start_matches("media:").parse().unwrap();
+    r.sh.s.sel.clear();
+    r.sh.s.sel.add(Obj::Media(m));
+    r.at(110);
+    assert!(r.why("title.picture").contains("No title"), "{}", r.why("title.picture"));
+    let t = r.sh.s.app.call(&ctx, "title", json!({"op": "add", "text": "By ", "at": "4", "dur": "1"})).unwrap().json["clip"].as_str().unwrap().to_string();
+    let t: Id = t[5..].parse().unwrap();
+    r.sh.s.sel.clear();
+    r.settle();
+    assert!(r.why("title.picture").contains("picture"), "{}", r.why("title.picture"));
+    r.sh.s.sel.add(Obj::Media(m));
+    r.settle();
+    r.once("title.picture");
+    let c = r.clip(t);
+    assert_eq!((c.gen_params.text("text"), c.runs.len(), c.runs[0].from, c.runs[0].to), ("By \u{25a0}", 1, 3, 4));
+    assert!(c.runs[0].image.ends_with("logo.png"), "{:?}", c.runs);
+    let _ = std::fs::remove_dir_all(dir);
+}

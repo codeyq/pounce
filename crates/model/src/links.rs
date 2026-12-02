@@ -65,6 +65,10 @@ impl ParamSet {
     /// Takes over the value of another set, under another name.
     pub(crate) fn adopt(&mut self, id: &str, from: &ParamSet, as_id: &str) {
         self.adopt_value(id, from.find(as_id));
+        let digits = [id, as_id].map(crate::exact::digits);
+        if self.find(&digits[0]).is_some() || from.find(&digits[1]).is_some() {
+            self.adopt_value(&digits[0], from.find(&digits[1]))
+        }
         self.unlink(id);
         if let Some(e) = from.link(as_id) {
             Arc::make_mut(self.links.get_or_insert_with(Default::default)).insert(id.into(), e.clone());
@@ -340,7 +344,10 @@ impl<'a> Eval<'a> {
         let own = || -> Val {
             match d.ty {
                 ParamType::Str => Val::Text(s.set.text(d.id).to_string()),
-                t => Val::Num(s.set.get(s.schema, i, self.time(o, at)).map(f64::from), t.comps()),
+                t => match crate::exact::number(s.set, d) {
+                    Some(x) => Val::num(x),
+                    None => Val::Num(s.set.get(s.schema, i, self.time(o, at)).map(f64::from), t.comps()),
+                },
             }
         };
         let Some(e) = s.set.link(id).filter(|_| !s.set.is_off(id)) else { return Ok(own()) };
@@ -404,7 +411,7 @@ impl<'a> Eval<'a> {
                 out.clear_keys(s, id, times[1]);
                 out.set(s, d.id, v[1], None)
             } else {
-                out.set_keys(s, d.id, times.iter().zip(&v).map(|(t, v)| Keyframe::vec(*t, *v)).collect())
+                out.replace_keys(s, d.id, times.iter().zip(&v).map(|(t, v)| Keyframe::vec(*t, *v)).collect())
             };
             if r.is_err() && !off {
                 out.reset(id)
@@ -511,6 +518,8 @@ impl Env for Scope<'_, '_> {
             Var::Width => Val::num(self.e.seq.width as f64),
             Var::Height => Val::num(self.e.seq.height as f64),
             Var::Duration => Val::num(self.e.home(self.o).map_or(0.0, |c| c.life_run().1.secs())),
+            // how far it is into that, whatever its footage does
+            Var::Elapsed => Val::num(self.e.home(self.o).map_or(self.at.tl, |c| self.at.tl - c.life_run().0).secs()),
         })
     }
     fn get(&self, r: &Ref) -> Rv {
@@ -708,6 +717,27 @@ pub(crate) fn break_circles(p: &mut Project) -> Vec<(Owner, Arc<str>, String)> {
             return out;
         }
     }
+}
+/// Clips that values of this one follow.
+pub(crate) fn followed(c: &Clip) -> Vec<Id> {
+    if !linked(c) {
+        return vec![];
+    }
+    let v = std::cell::RefCell::new(vec![]);
+    let f = |e: &Expr| {
+        e.mapped(&|w: Who| {
+            if let Who::Clip(x) | Who::Title(x) | Who::Generator(x) | Who::Node(x, _) = w {
+                v.borrow_mut().push(x)
+            }
+            w
+        })
+    };
+    let each = |p: &ParamSet| p.links().for_each(|(_, e)| drop(f(e)));
+    each(&c.video);
+    each(&c.gen_params);
+    c.fx.iter().for_each(|x| each(&x.params));
+    c.grade.iter().flat_map(|g| &g.nodes).for_each(|n| each(&n.params));
+    v.into_inner()
 }
 /// A clip was copied as `c`: what its links say about the original and its parts now means the copy.
 pub(crate) fn follow_copy(old: &Clip, c: &mut Clip) {

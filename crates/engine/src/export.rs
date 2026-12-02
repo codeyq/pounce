@@ -4,9 +4,11 @@ use crate::framing::Framing;
 use crate::job_log::{Line, Logs, What};
 
 pub(crate) mod animation;
+mod ahead;
 pub mod alone;
 pub mod individual;
 pub mod streams;
+mod through;
 pub use streams::problems as stream_problems;
 use crate::frames::FrameServer;
 use parking_lot::{Condvar, Mutex};
@@ -121,7 +123,20 @@ pub enum Fit {
     /// The frame keeps the shape of the timeline inside the given size (turned for upright timelines): no bars, nothing cut.
     Inside,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// The node that `matte_of` names, as a renderer takes it (clip, or 0 for the timeline's own grade, and node); None = the picture is rendered.
+pub fn matte_of(s: &Sequence, text: &str) -> Result<Option<(Id, Id)>> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let of = text.strip_prefix("node:").and_then(|t| t.split_once('/')).and_then(|(a, b)| Some((a.parse::<Id>().ok()?, b.parse::<Id>().ok()?)));
+    let there = of.filter(|(k, n)| {
+        let g = if *k == s.id { s.grade.as_ref() } else { s.clip(*k).and_then(|c| c.grade.as_ref()) };
+        g.is_some_and(|g| g.node(*n).is_some())
+    });
+    let (k, n) = there.with_context(|| format!("matte_of: {text} is not a node of '{}'", s.name))?;
+    Ok(Some((if k == s.id { 0 } else { k }, n)))
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportSettings {
     pub kind: Kind,
@@ -169,6 +184,8 @@ pub struct ExportSettings {
     pub sample_rate: u32,
     pub image_format: ImageFormat,
     pub burn_timecode: bool,
+    /// What is drawn on markers is written over the pictures of their times.
+    pub burn_annotations: bool,
     pub burn_subtitles: bool,
     /// Watermarks that lie on the timeline are left out.
     pub without_watermark: bool,
@@ -179,6 +196,10 @@ pub struct ExportSettings {
     pub burn_track: String,
     /// The version of grades that is rendered, where there is one of that name.
     pub grade_version: String,
+    /// Only clips of these roles are seen and heard, between commas (`pn_model::roles`); "" = all.
+    pub roles: String,
+    /// The node whose key is rendered instead of the picture: "" = none, "node:12/1".
+    pub matte_of: String,
     /// Format of subtitle files beside the result, "" = none.
     pub sidecar: String,
     pub bypass_grades: bool,
@@ -243,6 +264,11 @@ pub struct ExportSettings {
     pub master_max: f32,
     pub master_min: f32,
     pub master_display: pn_media::MasterDisplay,
+    /// The pictures of the range go into the movie that is there, from its picture `patch_at` on; everything else of it stays.
+    pub patch: bool,
+    pub patch_at: i64,
+    /// Pictures that nothing has changed are copied from their recording; the others are encoded.
+    pub passthrough: bool,
 }
 impl Default for ExportSettings {
     fn default() -> Self {
@@ -277,12 +303,15 @@ impl Default for ExportSettings {
             sample_rate: 48000,
             image_format: ImageFormat::Png16,
             burn_timecode: false,
+            burn_annotations: false,
             burn_subtitles: true,
             without_watermark: false,
             embed_subtitles: false,
             embed_as: EmbedAs::TimedText,
             burn_track: String::new(),
             grade_version: String::new(),
+            roles: String::new(),
+            matte_of: String::new(),
             sidecar: String::new(),
             bypass_grades: false,
             loudness_lufs: None,
@@ -327,6 +356,9 @@ impl Default for ExportSettings {
             master_max: 0.0,
             master_min: 0.0,
             master_display: Default::default(),
+            patch: false,
+            patch_at: 0,
+            passthrough: false,
         }
     }
 }
@@ -785,6 +817,8 @@ impl AsWritten {
             let rp = crate::loudness::measure_with(
                 rate,
                 r,
+                // (as whoever receives it measures it)
+                s.audio_channels == 1,
                 &mut |at, out| {
                     m.render(at, out)?;
                     if pass > 0 {
@@ -1020,6 +1054,9 @@ pub struct JobStatus {
     /// Frames that were taken from the render cache.
     #[serde(skip_serializing_if = "is_zero")]
     pub kept_frames: i64,
+    /// Frames that were taken over from their recordings as they are coded.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub copied_frames: i64,
     /// Nobody waits for it (proxies): it lets others go first, and waits while somebody plays.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
@@ -1329,6 +1366,7 @@ impl Exporter {
     ) -> Result<Id> {
         ensure!(range.1 > range.0, "empty render range");
         let (project, seq) = crate::versions::named(&project, &seq, &set.grade_version);
+        let (project, seq) = crate::versions::of_roles(&project, &seq, &set.roles)?;
         // what Pounce keeps for itself (proxies, previews) is its own to write; everywhere else the rule of every file holds, whoever renders
         let own = path.parent().is_some_and(|d| guard::reserved(d).is_some());
         if let Some(why) = guard::never(&project, path).filter(|_| !own || path.is_dir()) {
@@ -1594,7 +1632,9 @@ impl Exporter {
         agreed: &Agreed,
     ) -> Result<(u64, PathBuf)> {
         match s.kind {
-            Kind::Movie => self.movie(p, seq, range, s, path, ctl, rep, agreed.whole()),
+            Kind::Movie if s.patch => self.patched(p, seq, range, s, path, ctl, rep, agreed.whole()),
+            Kind::Movie if s.passthrough => self.through(p, seq, range, s, path, ctl, rep, agreed.whole()),
+            Kind::Movie => self.movie(p, seq, range, s, path, ctl, rep, agreed.whole(), None),
             Kind::ImageSequence | Kind::Still => self.images(p, seq, range, s, path, ctl, rep, agreed),
             Kind::AudioOnly => self.audio(p, seq, range, s, path, ctl, rep, agreed),
             Kind::Animation => self.animation(p, seq, range, s, path, ctl, rep, agreed.whole()),
@@ -1797,15 +1837,18 @@ impl Exporter {
     /// How the pictures of a render are made; the viewer shows them with the same, and a finished file is compared with them.
     pub fn opts(p: &Project, seq: &Sequence, s: &ExportSettings) -> RenderOpts {
         let (w, h) = s.frame_size(seq);
+        let key = matte_of(seq, &s.matte_of).ok().flatten();
         RenderOpts {
+            key,
+            only: key.map(|k| k.0).filter(|c| *c != 0),
             quality: Quality::High,
             exact: true,
             bypass_grades: s.bypass_grades,
             raw: s.raw,
             proxy: s.use_proxies,
-            hide_subtitles: !s.burn_subtitles,
+            hide_subtitles: !s.burn_subtitles || key.is_some(),
             subtitles_of: crate::subtitles::burnt(seq, &s.burn_track).unwrap_or(Some(0)),
-            hide_watermark: s.without_watermark,
+            hide_watermark: s.without_watermark || key.is_some(),
             transparent: s.alpha != Alpha::None,
             output: (!s.color_space.is_empty() || !seq.output.is_empty()).then(|| s.space(p, seq)),
             peak_nits: Some(s.peak(p, seq)),
@@ -1844,6 +1887,7 @@ impl Exporter {
     pub fn sound_as_written(&self, p: &ProjectRef, seq: &SequenceRef, range: (i64, i64), s: &ExportSettings, told: &dyn Fn(f32), go_on: &dyn Fn() -> Result<()>) -> Result<AsWritten> {
         AsWritten::new(self.mixer(p, seq)?, p, seq, range, s, None, told, go_on)
     }
+    #[allow(clippy::too_many_arguments)]
     fn movie(
         &self,
         p: &ProjectRef,
@@ -1854,6 +1898,33 @@ impl Exporter {
         ctl: &Ctl,
         rep: &Report,
         taken: Taken,
+        // pictures that are there already, as they are coded: nothing is rendered
+        coded: Option<&through::Whole>,
+    ) -> Result<(u64, PathBuf)> {
+        let place = ahead::Place::default();
+        std::thread::scope(|scope| {
+            // (it ends with the pictures, however they end)
+            let place = ahead::Until(&place);
+            // (where nothing is rendered there is nothing to get ready for)
+            if coded.is_none() {
+                scope.spawn(move || ahead::run(&self.frames, p, seq, range, s, place.0));
+            }
+            self.pictures(p, seq, range, s, path, ctl, rep, taken, coded, place.0)
+        })
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn pictures(
+        &self,
+        p: &ProjectRef,
+        seq: &SequenceRef,
+        range: (i64, i64),
+        s: &ExportSettings,
+        path: &std::path::Path,
+        ctl: &Ctl,
+        rep: &Report,
+        taken: Taken,
+        coded: Option<&through::Whole>,
+        place: &ahead::Place,
     ) -> Result<(u64, PathBuf)> {
         let o = Self::opts(p, seq, s);
         let out_id = o.output.clone().unwrap_or_else(|| p.color.output.clone());
@@ -1908,6 +1979,7 @@ impl Exporter {
         // several encoders at once: each has its part of the movie, and whoever reads for it stays there
         let split = pn_media::Split::of(&ws, s.encoders(), total);
         let ws = WriterSettings { split, ..ws };
+        let (ws, split) = if coded.is_some() { (through::settings(ws), None) } else { (ws, split) };
         let frame = Framing::new(p, seq, s, o.w, o.h).whole(range)?;
         let mut w = writer(path, &ws)?;
         let meter = if hdr { Some(crate::light::Meter::new()?) } else { None };
@@ -1952,8 +2024,14 @@ impl Exporter {
             };
             // (pictures of this pass: all of them, and of a second one those that the encoder wants again)
             let (mut these, mut made) = (total, 0i64);
+            if let Some(from) = coded {
+                through::copy(&mut w, from, &|| ctl.check(), &mut |w, made| {
+                    rep.frames(made);
+                    sound(w, made)
+                })?;
+            }
             loop {
-                let Some(n) = order.next() else {
+                let Some(n) = order.next().filter(|_| coded.is_none()) else {
                     let Some(again) = w.next_pass()? else { break };
                     let again: Vec<i64> = again.into_iter().flat_map(|(a, b)| a.max(0)..b.min(total)).collect();
                     (these, made) = (again.len() as i64, 0);
@@ -1962,6 +2040,7 @@ impl Exporter {
                     continue;
                 };
                 made += 1;
+                place.at(n);
                 ctl.check()?;
                 let frames = &readers[split.map_or(0, |x| x.lane(n)) % readers.len()];
                 autorelease(|| -> Result<()> {
@@ -1987,7 +2066,7 @@ impl Exporter {
                                 had(frames, &plan, seq.rate.to_frame(t), p, rep)?
                             };
                             let lookup = frames.lookup(&set);
-                            let tex = q.texture(o.w, o.h, fmt::RGBA16F);
+                            let tex = plan.target(q, fmt::RGBA16F);
                             let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
                             rep.warn(&info.warnings);
                             whole(p, &set, info.complete, seq.rate.to_frame(t), step, s.damaged, rep)?;
@@ -2039,7 +2118,7 @@ impl Exporter {
                     rep.warn(&[format!("pictures of the render cache were not used any more: {why}")])
                 }
             }
-            if hdr {
+            if hdr && coded.is_none() {
                 w.set_light(chosen(s.max_cll, light.max_cll), chosen(s.max_fall, light.max_fall))?;
                 rep.update(|st| st.light = Some(light));
             }

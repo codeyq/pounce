@@ -33,6 +33,32 @@ pub fn project_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
     }
     tree_bytes(p, base)
 }
+/// Work that is in no file: `about` under its own key, before everything that a file has. It is written all the time, so it is as short as it can be, and
+/// no tree of values is made of it.
+pub fn journal_bytes(about: &serde_json::Value, p: &Project) -> Result<Vec<u8>> {
+    if !p.foreign.plain() {
+        return journal_tree(about, p);
+    }
+    let mut out = Vec::with_capacity(p.sequences.values().map(|s| s.tracks().map(|t| t.clips.len()).sum::<usize>()).sum::<usize>() * 512 + (64 << 10));
+    out.extend_from_slice(b"{\"journal\":");
+    serde_json::to_writer(&mut out, about)?;
+    let at = out.len();
+    serde::Serialize::serialize(p, &mut serde_json::Serializer::with_formatter(&mut out, Short(serde_json::ser::CompactFormatter)))?;
+    // (what is written of a project begins and ends as an object, and is never empty)
+    ensure!(out.get(at) == Some(&b'{') && out.len() > at + 2, "a project is not written as an object");
+    out[at] = b',';
+    debug_assert!(out == journal_tree(about, p)?, "unsaved work is not written as its tree of values");
+    Ok(out)
+}
+/// The same, all of it as a tree of values first: what it has to be.
+#[doc(hidden)]
+pub fn journal_tree(about: &serde_json::Value, p: &Project) -> Result<Vec<u8>> {
+    let mut v = serde_json::Map::from_iter([("journal".to_string(), about.clone())]);
+    if let serde_json::Value::Object(m) = project_value(p)? {
+        v.extend(m)
+    }
+    Ok(serde_json::to_vec(&v)?)
+}
 /// The same, all of it as a tree of values first: what the file has to be.
 #[doc(hidden)]
 pub fn tree_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
@@ -50,6 +76,13 @@ impl Within {
 macro_rules! as_in_it { ($($f:ident($($a:ident: $t:ty)?);)*) => { $( fn $f<W: ?Sized + std::io::Write>(&mut self, w: &mut W $(, $a: $t)?) -> std::io::Result<()> { self.0.$f(w $(, $a)?) } )* } }
 impl serde_json::ser::Formatter for Within {
     as_in_it! { begin_array(); end_array(); begin_array_value(first: bool); end_array_value(); begin_object(); end_object(); begin_object_key(first: bool); begin_object_value(); end_object_value(); }
+    fn write_f32<W: ?Sized + std::io::Write>(&mut self, w: &mut W, x: f32) -> std::io::Result<()> {
+        self.0.write_f64(w, x.into())
+    }
+}
+/// The shortest form, with the numbers that a tree of values would have.
+struct Short(serde_json::ser::CompactFormatter);
+impl serde_json::ser::Formatter for Short {
     fn write_f32<W: ?Sized + std::io::Write>(&mut self, w: &mut W, x: f32) -> std::io::Result<()> {
         self.0.write_f64(w, x.into())
     }
@@ -224,11 +257,13 @@ pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
         f.notes.extend(colour);
         f.notes.extend(beside);
     }
+    crate::tight::tight(&mut p);
     Ok(p)
 }
 /// What a file says, with its damage: only for telling what is wrong with it.
 pub fn project_unrepaired(s: &str, base: Option<&Path>) -> Result<Project> {
     crate::load::check_size(s)?;
+    crate::watch::forget_noted();
     let mut p = match crate::foreign::open_known(s) {
         Some(p) => p,
         None => look_closer(s)?,

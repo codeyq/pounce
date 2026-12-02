@@ -1,9 +1,10 @@
 //! Copy and paste. The payload is self-contained JSON: clips with relative times and track offsets, the media they use and the
 //! timelines they contain, so it can be pasted into another project.
-use super::primitives::{fresh_fx, fresh_grade, fresh_ids, fresh_links};
+use super::grade::node_later;
+use super::primitives::{fresh_fx, fresh_grade, fresh_ids, fresh_links, trim_head, trim_tail};
 use super::refit::Met;
 use super::source::{SLOP, Src, check_nesting, nested_below, nests};
-use super::transaction::{Ed, Tr, all_or_nothing, tx};
+use super::transaction::{Ed, Tr, all_or_nothing, in_place, tx};
 use super::{PasteAttrs, PlaceMode};
 use crate::comp::{Comp, fresh_comp};
 use crate::model::*;
@@ -19,7 +20,7 @@ use std::sync::Arc;
 pub(super) struct Payload {
     pounce: String,
     /// Project uuid and file: pasting back into it reuses timelines by id.
-    project: String,
+    pub project: String,
     #[serde(default)]
     file: String,
     /// Of the timeline that they were copied from.
@@ -35,6 +36,9 @@ pub(super) struct Payload {
     /// Of a range: empty time before the first clip, and how long it is (time that an insert opens).
     #[serde(default, skip_serializing_if = "dflt")]
     pub(super) lead: Time,
+    /// When the earliest of them began.
+    #[serde(default, skip_serializing_if = "dflt")]
+    at: Time,
     #[serde(default, skip_serializing_if = "dflt")]
     pub(super) span: Time,
     /// Of the clips, here and inside: another project gets them with their grades.
@@ -75,8 +79,16 @@ impl Payload {
     }
 }
 
-/// Copies exactly the given clips (expand links first when partners should come along).
+/// Copies exactly the given clips (expand links first when partners should come along); captions that come with a clip are as long as the clips.
 pub fn copy_clips(p: &Project, seq: Id, clips: &[Id]) -> Result<Value> {
+    copied(p, seq, clips, false)
+}
+/// When on the timeline the earliest of what was copied began.
+pub fn copied_at(payload: &Value) -> Time {
+    payload.get("at").and_then(|t| serde_json::from_value(t.clone()).ok()).unwrap_or_default()
+}
+/// `range`: everything in a stretch of time, which is as long as it is.
+pub(super) fn copied(p: &Project, seq: Id, clips: &[Id], range: bool) -> Result<Value> {
     let s = p.seq(seq).with_context(|| format!("no timeline with id {seq}"))?;
     ensure!(!clips.is_empty(), "no clips given");
     let mut want: HashSet<Id> = clips.iter().copied().collect();
@@ -88,6 +100,21 @@ pub fn copy_clips(p: &Project, seq: Id, clips: &[Id]) -> Result<Value> {
     }
     if let Some(missing) = want.iter().min() {
         bail!("no clip with id {missing}");
+    }
+    // captions that go with clips are as long as these: what reaches past them moves nothing (G-97 h)
+    let shapes: Vec<(Time, Time)> = out.iter().filter(|i| i.track != TrackKind::Subtitle && !range).map(|i| (i.clip.start, i.clip.end())).collect();
+    let (a, b) = (shapes.iter().map(|x| x.0).min().unwrap_or_default(), shapes.iter().map(|x| x.1).max().unwrap_or_default());
+    // (one that comes with its clip and lies beside all of them says nothing that is copied)
+    let with: HashSet<Id> = out.iter().filter(|i| i.track != TrackKind::Subtitle && i.clip.link != 0 && !range).map(|i| i.clip.link).collect();
+    out.retain(|i| i.track != TrackKind::Subtitle || !with.contains(&i.clip.link) || i.clip.start < b && a < i.clip.end());
+    for i in out.iter_mut().filter(|i| i.track == TrackKind::Subtitle && i.clip.start < b && a < i.clip.end()) {
+        let (src, c) = (Src::of(p, &i.clip, Some(i.track)), &mut i.clip);
+        if c.end() > b {
+            trim_tail(c, b - c.end(), &src)
+        }
+        if c.start < a {
+            trim_head(c, a - c.start, &src)
+        }
     }
     let t0 = out.iter().map(|i| i.clip.start).min().unwrap_or_default();
     let (mut media, mut sequences, mut comps) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
@@ -122,6 +149,7 @@ pub fn copy_clips(p: &Project, seq: Id, clips: &[Id]) -> Result<Value> {
         sequences: sequences.into_values().collect(),
         comps: comps.into_values().collect(),
         lead: Time::ZERO,
+        at: t0,
         span: Time::ZERO,
         groups: p.groups.iter().filter(|g| groups.contains(&g.id)).cloned().collect(),
         spaces: p.spaces.clone(),
@@ -241,6 +269,9 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
         crate::transition::map_pictures(c, &mut |i| media.get(&i).copied());
         if c.sequence != 0 {
             c.sequence = *seqs.get(&c.sequence).with_context(|| format!("the clipboard lacks the timeline of '{}'", c.name))?;
+        }
+        if crate::samples::has(&c.afx) {
+            crate::samples::renamed(&mut c.afx, &mut |i| media.get(&i).copied(), &mut |i| seqs.get(&i).copied());
         }
         for t in &mut c.takes {
             // a take whose source was removed stays one
@@ -421,10 +452,31 @@ fn paste(p: &mut Project, seq: Id, mut load: Payload, t: Time, mode: PlaceMode, 
             e.unlocked(*tr)?;
         }
         let at = if mode == PlaceMode::Append {
-            e.s.rate.from_frame(e.s.rate.to_frame(tracks.iter().map(|tr| e.t(*tr).end()).max().unwrap_or_default() + fd - Time(1)))
+            // (captions limit nothing: the pictures and sounds that they come with are appended to pictures and sounds)
+            let text = tracks.iter().all(|tr| tr.0 == TrackKind::Subtitle);
+            e.s.rate.from_frame(e.s.rate.to_frame(tracks.iter().filter(|tr| text || tr.0 != TrackKind::Subtitle).map(|tr| e.t(*tr).end()).max().unwrap_or_default() + fd - Time(1)))
         } else {
             e.snap(t)
         };
+        if mode == PlaceMode::Append {
+            // a caption that has no room behind the pictures goes to a track beside it
+            let taken = |e: &Ed, tr: Tr, i: &Item| !e.is_free(tr, at + i.clip.start, at + i.clip.end());
+            for tr in tracks.iter().filter(|t| t.0 == TrackKind::Subtitle && tracks.iter().any(|x| x.0 != t.0)) {
+                let over: Vec<usize> = (0..to.len()).filter(|n| to[*n] == *tr && taken(e, *tr, &load.clips[*n])).collect();
+                if over.is_empty() {
+                    continue;
+                }
+                let free = |e: &Ed, n: usize| !to.contains(&Tr(tr.0, n)) && !e.s.list(tr.0)[n].locked && over.iter().all(|x| !taken(e, Tr(tr.0, n), &load.clips[*x]));
+                let n = match (0..e.s.list(tr.0).len()).find(|n| free(e, *n)) {
+                    Some(n) => n,
+                    None => {
+                        e.new_track(tr.0, None, "")?;
+                        e.s.list(tr.0).len() - 1
+                    }
+                };
+                over.iter().for_each(|x| to[*x] = Tr(tr.0, n))
+            }
+        }
         let mut clips: Vec<(Tr, Clip)> = to.into_iter().zip(load.clips.drain(..).map(|i| i.clip)).collect();
         fresh_links(e.p, clips.iter_mut().map(|x| &mut x.1));
         let here = (e.s.width, e.s.height);
@@ -458,7 +510,11 @@ fn paste(p: &mut Project, seq: Id, mut load: Payload, t: Time, mode: PlaceMode, 
 /// clip's head; speed keeps durations.
 pub fn paste_attributes(p: &mut Project, seq: Id, payload: &Value, clips: &[Id], what: &PasteAttrs) -> Result<()> {
     let load = Payload::parse(payload)?;
-    let (video, audio) = (load.picture(p, seq, clips), load.first(true));
+    let (video, mut audio) = (load.picture(p, seq, clips), load.first(true));
+    // (the numbers of another project say nothing here: what a file holds does)
+    if load.project != p.uuid && let Some(c) = &mut audio {
+        crate::samples::renamed(&mut c.afx, &mut |_| None, &mut |_| None);
+    }
     all_or_nothing(p, |p| {
         let retime = apply(p, seq, &video, &audio, clips, what)?;
         for (id, speed, reverse) in retime {
@@ -477,7 +533,7 @@ pub(super) fn apply(
     what: &PasteAttrs,
 ) -> Result<Vec<(Id, f64, bool)>> {
     let mut retime = vec![];
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let mut hit = false;
         for s in e.select(clips, false)? {
             let sound = s.tr.0 == TrackKind::Audio;
@@ -494,7 +550,7 @@ pub(super) fn apply(
             let mut fx = |l: &[Effect]| -> Vec<Effect> {
                 l.iter()
                     .map(|x| {
-                        let mut x = Effect { params: keyed(&x.params), ..x.clone() };
+                        let mut x = super::kept::later(x, shift);
                         fresh_fx(e.p, &mut x);
                         x
                     })
@@ -519,12 +575,9 @@ pub(super) fn apply(
                     let pipeline = pipe(if what.pipeline { from } else { &to });
                     let nodes = if what.grade { &from.grade } else { &to.grade };
                     let mut g = nodes.as_ref().map(|g| fresh_grade(e.p, g)).unwrap_or_default();
-                    g.nodes.iter_mut().for_each(|x| {
-                        if what.grade {
-                            x.params.map_key_times(|t| t + shift);
-                            x.windows.iter_mut().for_each(|w| w.params.map_key_times(|t| t + shift));
-                        }
-                    });
+                    if what.grade {
+                        g.nodes.iter_mut().for_each(|x| *x = node_later(x, shift))
+                    }
                     g.pipeline = pipeline;
                     n.grade = (g != Grade::default()).then(|| Arc::new(g));
                 }

@@ -1,5 +1,9 @@
-//! Movies whose pictures stand alone and that Pounce decodes itself: DNxHD and DNxHR, where the system has no decoder for them. Pictures are decoded
-//! several at a time, and each by several threads, as `stills` does with photographs.
+//! Movies that Pounce decodes itself: DNxHD and DNxHR, where the system has no decoder for them, interlaced H.264 of 10 bits or 4:2:2 (AVC-Intra, XAVC,
+//! AVC-LongG), which it refuses, and uncompressed ones. Pictures that stand alone are decoded several at a time, and each by several threads, as `stills`
+//! does with photographs; those that need others one after the other.
+use super::{dnx_alpha, format::Bits, image, jpegs, plain};
+use super::lines::{Counted, Line};
+use super::nal::{AnnexB, Prefixed};
 use super::stills::Pictures;
 use super::track::VTrack;
 use super::decoders;
@@ -9,24 +13,45 @@ use std::sync::OnceLock;
 /// Is a track for this decoder? An installed decoder goes first: it may use the hardware.
 pub fn handles(t: &VTrack) -> bool {
     static SYSTEM: OnceLock<bool> = OnceLock::new();
-    t.runs.iter().all(|r| r.codec == "dnxhd") && !*SYSTEM.get_or_init(decoders::system_has_dnx)
+    t.own || t.paired || t.plain_kind.is_some() || t.runs.iter().all(|r| r.codec == "dnxhd") && (t.desc.alpha || !*SYSTEM.get_or_init(decoders::system_has_dnx))
+}
+/// The units of a picture as they lie in a file.
+fn units<'a>(b: &Bits, d: &'a [u8]) -> Vec<&'a [u8]> {
+    match b.framing {
+        pn_demux::Framing::LengthPrefixed => Prefixed::new(d, b.nal_len).collect(),
+        _ => AnnexB::new(d).collect(),
+    }
+}
+fn sets(b: &Bits, nals: &[&[u8]]) -> std::result::Result<pn_avc::Sets, pn_avc::Error> {
+    let mut s = pn_avc::Sets::default();
+    let known: Vec<&[u8]> = b.sets.iter().map(|x| &x[..]).collect();
+    s.take(&known)?;
+    s.take(nals)?;
+    Ok(s)
+}
+/// Is an H.264 picture one that Pounce decodes?
+pub fn takes(b: &Bits, d: &[u8]) -> bool {
+    let nals = units(b, d);
+    sets(b, &nals).and_then(|s| s.info(&nals)).is_ok()
 }
 pub struct Intra {
     t: VTrack,
     threads: usize,
+    lines: Counted,
 }
 impl Intra {
     pub fn new(t: VTrack) -> Intra {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get());
         // four pictures at a time
-        Intra { t, threads: (n / 3).clamp(1, 8) }
+        Intra { t, threads: (n / 3).clamp(1, 8), lines: Counted::new() }
     }
     /// A picture in RGB (green where luma would be, blue and red where the colours would): what the file calls black and white is 0 and 1. Codes are exact;
     /// those of a file that leaves room beyond black and white keep it, as half floats.
-    fn rgb<T>(&self, x: &pn_dnx::Info, decode: impl FnOnce(&mut pn_dnx::Planes) -> Result<T>) -> Result<(NewPixelBuffer, T)> {
+    fn rgb<T>(&self, x: &pn_dnx::Info, alpha: bool, decode: impl FnOnce(&mut pn_dnx::Planes, Option<&mut pn_dnx::Alpha>) -> Result<T>) -> Result<(NewPixelBuffer, T)> {
         let (w, h) = (x.width as usize, x.height as usize);
-        let (mut g, mut br) = (vec![0u8; w * h * 2], vec![0u8; w * h * 4]);
-        let r = decode(&mut pn_dnx::Planes { luma_stride: w * 2, chroma_stride: w * 4, luma: &mut g, chroma: &mut br })?;
+        let (mut g, mut br, mut a) = (vec![0u8; w * h * 2], vec![0u8; w * h * 4], vec![0u8; if alpha { w * h * 2 } else { 0 }]);
+        let mut to = pn_dnx::Alpha { data: &mut a, stride: w * 2 };
+        let r = decode(&mut pn_dnx::Planes { luma_stride: w * 2, chroma_stride: w * 4, luma: &mut g, chroma: &mut br }, alpha.then_some(&mut to))?;
         let (full, max, shift) = (self.t.desc.tags.full_range, (1u32 << x.bits) - 1, 16 - x.bits as u32);
         let step = (1u32 << (x.bits - 8)) as f32;
         let table: Vec<u16> = (0..=max)
@@ -35,7 +60,7 @@ impl Intra {
         let one = if full { u16::MAX } else { half::f16::ONE.to_bits() };
         let mut pb = PixelBuffer::new(x.width, x.height, pn_gpu::fourcc(if full { b"l64r" } else { b"RGhA" }))?;
         let rows = h.div_ceil(self.threads.max(1));
-        let (g, br, table) = (&g, &br, &table);
+        let (g, br, a, table) = (&g, &br, &a, &table);
         pb.map_write(0, |p, row| {
             std::thread::scope(|s| {
                 for (k, part) in p[..].chunks_mut(rows * row).enumerate() {
@@ -48,7 +73,8 @@ impl Intra {
                                 px[..2].copy_from_slice(&at(br, n * 4 + 2));
                                 px[2..4].copy_from_slice(&at(g, n * 2));
                                 px[4..6].copy_from_slice(&at(br, n * 4));
-                                px[6..].copy_from_slice(&one.to_le_bytes());
+                                let of = a.get((y * w + n) * 2..(y * w + n) * 2 + 2).map_or(one, |v| dnx_alpha::kept(u16::from_le_bytes([v[0], v[1]]), full));
+                                px[6..].copy_from_slice(&of.to_le_bytes());
                             }
                         }
                     });
@@ -56,6 +82,152 @@ impl Intra {
             })
         })?;
         Ok((pb, r))
+    }
+}
+impl Intra {
+    /// A picture of H.264, as the system would give it.
+    fn avc(&self, i: i64, sample: u32, d: &[u8]) -> Result<(VideoFrame, Option<Fault>)> {
+        let wrong = |e: pn_avc::Error| {
+            let fault = if matches!(e, pn_avc::Error::NotIntra | pn_avc::Error::Unsupported(_)) { Fault::Decoder } else { Fault::Damaged };
+            anyhow!(MediaError::new(fault, format!("frame {i} of {}: {e}", self.t.path.display())))
+        };
+        let run = &self.t.runs[self.t.run_of(sample)];
+        let nals = units(&run.bits, d);
+        let sets = sets(&run.bits, &nals).map_err(wrong)?;
+        let x = sets.info(&nals).map_err(wrong)?;
+        let mut report = pn_avc::Report::default();
+        self.shown(i, sample, &x, |out| {
+            report = sets.decode(&nals, out, self.threads).map_err(wrong)?;
+            let bad = !report.exact();
+            if bad {
+                logw!("media", "frame {i} of {}: {report:?}", self.t.path.display());
+            }
+            Ok(bad)
+        })
+    }
+    /// A picture as the renderer takes it. `write` says whether it is damaged.
+    fn shown(&self, i: i64, sample: u32, x: &pn_avc::Info, write: impl FnOnce(&mut pn_avc::Planes) -> Result<bool>) -> Result<(VideoFrame, Option<Fault>)> {
+        let run = &self.t.runs[self.t.run_of(sample)];
+        let code: &[u8; 4] = match (x.bits, x.chroma) {
+            (8, 420) => b"420v",
+            (8, _) => b"422v",
+            (_, 420) => b"x420",
+            _ => b"x422",
+        };
+        // (as large as the container says: it is what was shown to be there when the file was opened)
+        let (w, h) = run.proto.coded;
+        let mut pb = PixelBuffer::new(w, h, pn_gpu::fourcc(code))?;
+        let bad = pb.map_write_all(|planes| {
+            let [luma, chroma] = planes else { bail!("the buffer has other planes") };
+            write(&mut pn_avc::Planes { width: w, height: h, luma_stride: luma.1, chroma_stride: chroma.1, luma: &mut *luma.0, chroma: &mut *chroma.0 })
+        })??;
+        let mut f = run.proto.frame(pb.freeze(), i, self.t.pts(i), self.t.dur(i))?;
+        f.color.full_range = self.t.desc.tags.full_range;
+        f.concealed = bad;
+        Ok((f, bad.then_some(Fault::Damaged)))
+    }
+    /// A picture of H.264 that may need others: what lies between is decoded, from the nearest one that stands alone or from where a line is.
+    fn moving(&self, i: i64) -> Result<(VideoFrame, Option<Fault>)> {
+        // (pictures that nothing can be decoded for repeat the first one that can)
+        let from = i.max(self.t.first_decodable()).min(self.t.frames() - 1);
+        let sample = self.t.sample_of(from);
+        // in an open group some are shown before the one that it begins with, and need the group before (`start_for` begins there)
+        let leads = |n: u32, sync: u32| n > sync && self.t.samples[n as usize].pts < self.t.samples[sync as usize].pts;
+        let start = self.t.start_for(sample);
+        let mut g = self.lines.lock();
+        let mut line = g.take(start, sample, || {
+            let run = &self.t.runs[self.t.run_of(start)];
+            let sets = sets(&run.bits, &[]).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("{}: {e}", self.t.path.display()))))?;
+            Ok(Line::new(sets, start))
+        })?;
+        let mut failed = None;
+        while line.next <= sample {
+            let n = line.next;
+            line.next += 1;
+            let run = &self.t.runs[self.t.run_of(n)];
+            let s = &self.t.samples[n as usize];
+            if s.sync {
+                (line.sync, line.before, line.bad) = (n, line.bad, false);
+            }
+            // (what needs a group that this line did not see is not kept: whoever asks for it begins earlier)
+            let lead = leads(n, line.sync);
+            let unseen = lead && line.sync == line.from && line.from > 0;
+            let done = self.t.read(s).and_then(|d| {
+                let nals = units(&run.bits, d.bytes());
+                line.stream.decode(&nals, run.proto.coded, self.threads).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display()))))
+            });
+            match done {
+                Ok(_) if unseen => {}
+                Err(_) if unseen => {}
+                Ok(p) => {
+                    if !p.report.exact() {
+                        logw!("media", "sample {n} of {}: {:?}", self.t.path.display(), p.report);
+                        line.bad = true;
+                    }
+                    let bad = line.bad || lead && line.before;
+                    line.keep(n, p, bad);
+                }
+                Err(e) => {
+                    line.bad = true;
+                    if n == sample {
+                        failed = Some(e);
+                    }
+                }
+            }
+        }
+        let shown = match line.kept.iter().find(|k| k.0 == sample) {
+            Some((_, p, bad)) => self.shown(i, sample, &p.info(), |out| p.write(out).map(|()| *bad).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display()))))),
+            None => Err(failed.unwrap_or_else(|| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {} is not there", self.t.path.display()))))),
+        };
+        g.put(line);
+        self.lines.count(&mut g);
+        shown
+    }
+    /// Motion JPEG: both fields, line by line.
+    fn paired(&self, i: i64, sample: u32, d: &[u8]) -> Result<(VideoFrame, Option<Fault>)> {
+        let wrong = |e: &str| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display())));
+        let x = jpegs::fields(d).ok_or_else(|| wrong("there are no two fields"))?;
+        let run = &self.t.runs[self.t.run_of(sample)];
+        let (w, h) = run.proto.coded;
+        if x.size.0 != w || x.size.1 as u64 * 2 < h as u64 {
+            return Err(wrong("its fields have another size"));
+        }
+        let [a, b] = x.parts.map(|r| &d[r]);
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| image::jpeg(a));
+            let b = image::jpeg(b);
+            (a.join().unwrap_or_else(|_| Err(anyhow!("there are no two fields"))), b)
+        });
+        let (a, b) = (a.map_err(|e| wrong(&format!("{e:#}")))?, b.map_err(|e| wrong(&format!("{e:#}")))?);
+        // (what is stored first comes first)
+        let lower = x.lower.unwrap_or(!self.t.desc.top_field_first);
+        let (upper, under) = if lower { (b, a) } else { (a, b) };
+        if [&upper, &under].iter().any(|p| (p.width(), p.height()) != x.size || p.format() != pn_gpu::fourcc(b"BGRA")) {
+            return Err(wrong("its fields have another size"));
+        }
+        let mut pb = PixelBuffer::new(w, h, pn_gpu::fourcc(b"BGRA"))?;
+        pb.map_write(0, |p, row| -> Result<()> {
+            for (from, first) in [(&upper, 0), (&under, 1)] {
+                from.map_read(0, |s, r| {
+                    for (to, line) in p.chunks_mut(row).take(h as usize).skip(first).step_by(2).zip(s.chunks(r)) {
+                        to[..w as usize * 4].copy_from_slice(&line[..w as usize * 4]);
+                    }
+                })?;
+            }
+            Ok(())
+        })??;
+        Ok((run.proto.frame(pb.freeze(), i, self.t.pts(i), self.t.dur(i))?, None))
+    }
+    /// An uncompressed picture.
+    fn plain(&self, kind: &plain::Kind, i: i64, sample: u32, d: &[u8]) -> Result<(VideoFrame, Option<Fault>)> {
+        let run = &self.t.runs[self.t.run_of(sample)];
+        let (w, h) = run.proto.coded;
+        let pb = kind.picture(d, w, h).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e:#}", self.t.path.display()))))?;
+        let mut f = run.proto.frame(pb.freeze(), i, self.t.pts(i), self.t.dur(i))?;
+        if kind.format() != b"BGRA" {
+            f.color.full_range = self.t.desc.tags.full_range;
+        }
+        Ok((f, None))
     }
 }
 impl Pictures for Intra {
@@ -76,8 +248,22 @@ impl Pictures for Intra {
     }
     fn decode(&self, i: i64) -> Result<(VideoFrame, Option<Fault>)> {
         let sample = self.t.sample_of(i);
+        if self.t.own && !self.t.intra() {
+            return self.moving(i);
+        }
         let d = self.t.read(&self.t.samples[sample as usize])?;
-        let wrong = |e: pn_dnx::Error| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display())));
+        if self.t.own {
+            return self.avc(i, sample, d.bytes());
+        }
+        if let Some(kind) = &self.t.plain_kind {
+            return self.plain(kind, i, sample, d.bytes());
+        }
+        if self.t.paired {
+            return self.paired(i, sample, d.bytes());
+        }
+        // (what is not read is whole all the same)
+        let fault = |e: &pn_dnx::Error| if matches!(e, pn_dnx::Error::Unsupported(_) | pn_dnx::Error::UnknownCid(_)) { Fault::Decoder } else { Fault::Damaged };
+        let wrong = |e: pn_dnx::Error| anyhow!(MediaError::new(fault(&e), format!("frame {i} of {}: {e}", self.t.path.display())));
         let x = pn_dnx::info(d.bytes()).map_err(wrong)?;
         let code: &[u8; 4] = match (x.chroma, x.bits) {
             (pn_dnx::Chroma::C422, 8) => b"422v",
@@ -85,9 +271,14 @@ impl Pictures for Intra {
             (_, 8) => b"444v",
             _ => b"sv44",
         };
-        let rgb = x.chroma == pn_dnx::Chroma::Rgb444;
+        let (rgb, alpha) = (x.chroma == pn_dnx::Chroma::Rgb444, self.t.desc.alpha);
         let (pb, report) = if rgb {
-            self.rgb(&x, |out| pn_dnx::decode(d.bytes(), out, self.threads).map_err(wrong))?
+            self.rgb(&x, alpha, |out, alpha| match alpha {
+                Some(a) => pn_dnx::decode_with_alpha(d.bytes(), out, a, self.threads).map_err(wrong),
+                None => pn_dnx::decode(d.bytes(), out, self.threads).map_err(wrong),
+            })?
+        } else if alpha {
+            dnx_alpha::picture(d.bytes(), &x, self.t.desc.tags.full_range, self.threads, wrong)?
         } else {
             let mut pb = PixelBuffer::new(x.width, x.height, pn_gpu::fourcc(code))?;
             let report = pb.map_write_all(|planes| {
@@ -106,6 +297,9 @@ impl Pictures for Intra {
         f.color.full_range = rgb || self.t.desc.tags.full_range;
         if rgb {
             f.color.matrix = 0
+        }
+        if alpha {
+            f.color.premultiplied = x.premultiplied || self.t.desc.premultiplied;
         }
         f.concealed = bad;
         Ok((f, bad.then_some(Fault::Damaged)))

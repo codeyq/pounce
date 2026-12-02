@@ -294,6 +294,7 @@ fn timeline(p: &mut Project, rng: &mut Rng, can: Can, rate: FrameRate, medias: &
     if can.markers {
         for i in 0..rng.range(0, 4) {
             s.markers.push(Marker {
+                shapes: vec![],
                 id: p.new_id(),
                 t: rate.from_frame(i * 37),
                 dur: rate.from_frame(if rng.chance(40) { 25 } else { 0 }),
@@ -360,9 +361,9 @@ fn clip(p: &mut Project, rng: &mut Rng, can: Can, rate: FrameRate, medias: &[Id]
         } else if can.ramps && rng.chance(8) {
             let d = c.dur;
             c.remap = vec![
-                RemapPoint { t: Time::ZERO, src: c.src_in, interp: Interp::Linear },
-                RemapPoint { t: d / 2, src: c.src_in + d, interp: Interp::Hold },
-                RemapPoint { t: d, src: c.src_in + d * 2, interp: Interp::Linear },
+                RemapPoint { t: Time::ZERO, src: c.src_in, interp: Interp::Linear, ..Default::default() },
+                RemapPoint { t: d / 2, src: c.src_in + d, interp: Interp::Hold, ..Default::default() },
+                RemapPoint { t: d, src: c.src_in + d * 2, interp: Interp::Linear, ..Default::default() },
             ];
         } else {
             if can.speed && rng.chance(25) {
@@ -380,6 +381,7 @@ fn clip(p: &mut Project, rng: &mut Rng, can: Can, rate: FrameRate, medias: &[Id]
     }
     if can.clip_markers && rng.chance(30) {
         c.markers.push(Marker {
+            shapes: vec![],
             id: p.new_id(),
             t: rate.from_frame(rng.range(0, 10)),
             dur: rate.from_frame(rng.pick(&[0, 3])),

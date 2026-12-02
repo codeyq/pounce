@@ -51,14 +51,6 @@ impl Kept {
         }
     }
 }
-/// The whole state. The file says at its beginning where the project belongs, who made what is not in its file, and which session has it.
-fn bytes(s: &pn_model::Unkept) -> Result<Vec<u8>> {
-    let mut v = serde_json::Map::from_iter([("journal".to_string(), s.header())]);
-    if let Value::Object(m) = serde_json::from_str(&serialize::project_bytes(&s.p, None)?)? {
-        v.extend(m)
-    }
-    Ok(Value::Object(v).to_string().into_bytes())
-}
 fn session(p: &Project, clean: bool, journal: Option<&Path>) {
     let mut v = json!({"path": p.path, "home": versions::home(p), "clean": clean, "at": unix_now()});
     if !clean {
@@ -116,7 +108,8 @@ impl Journal {
         if let Err(e) = pn_model::unsaved::point(&home) {
             logw!("files", "{e:#}")
         }
-        let file = write_output(&at, &bytes(&now)?, if first { Taken::Number } else { Taken::Replace })?;
+        // (the whole state. The file says at its beginning where the project belongs, who made what is not in its file, and which session has it)
+        let file = write_output(&at, &serialize::journal_bytes(&now.header(), &now.p)?, if first { Taken::Number } else { Taken::Replace })?;
         fault::step("journal");
         doc.kept_to(&now.opening, now.rev);
         // the project was opened by somebody else (an agent): the next start has to find it

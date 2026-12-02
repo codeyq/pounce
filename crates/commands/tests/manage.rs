@@ -42,7 +42,7 @@ fn copies_show_the_same_pictures() {
     let r = k.ok("media_manage", json!({"op": "copy", "to": to}));
     assert_eq!(r["failed"], json!([]));
     assert_eq!(std::fs::read(to.join("a001.MOV")).unwrap(), b"mine");
-    assert!(to.join("A001 2.mov").is_file() && to.join("A001.xml").is_file(), "{r}");
+    assert!(to.join("A001 2.mov").is_file() && to.join("A001 2.xml").is_file() && !to.join("A001.xml").exists(), "beside its own recording: {r}");
     assert!(k.pictures(&FRAMES) == before);
 }
 /// The handles are the ones that were asked for: a file whose pictures stand alone is cut to what is used and exactly so many frames on both sides, as far
@@ -244,4 +244,41 @@ fn transcodes_are_linked_when_they_are_done() {
     let mean = f(&x[0]).iter().zip(f(&y[0])).map(|(a, b)| (a - b).abs()).sum::<f64>() / x[0].len() as f64 * 4.0;
     assert!(mean < 0.03, "{mean}");
     assert_eq!(*k.p(), *was);
+}
+
+/// A transcode of what cannot be read is listed and the rest goes on; a job that does not get to its end links nothing and leaves everything as it was.
+#[test]
+fn a_transcode_lists_what_fails_and_goes_on() {
+    let Some(k) = film("manage-transcode-fails") else { return };
+    let ids: Vec<Id> = k.p().media.keys().copied().collect();
+    let gone = ids[0];
+    let away = k.dir.join("away.mov");
+    let path = PathBuf::from(&k.p().media[&gone].path);
+    std::fs::rename(&path, &away).unwrap();
+    let was = k.p();
+    let all: Vec<String> = ids.iter().map(|i| format!("media:{i}")).collect();
+    let r = k.ok("media_manage", json!({"op": "transcode", "to": k.dir.join("T"), "ids": all, "codec": "prores422_proxy"}));
+    std::fs::rename(&away, &path).unwrap();
+    let failed = r["failed"].as_array().unwrap();
+    assert!(failed.len() == 1 && failed[0].to_string().contains(&*was.media[&gone].name.clone()), "{r}");
+    assert_eq!(r["jobs"].as_array().unwrap().len(), ids.len() - 1, "{r}");
+    for j in r["jobs"].as_array().unwrap() {
+        let _ = k.run("job", json!({"op": "cancel", "job": j["job"]}));
+    }
+    for j in r["jobs"].as_array().unwrap() {
+        for _ in 0..40 {
+            let s = k.ok("job", json!({"op": "wait", "job": j["job"], "timeout": 5}))["state"].clone();
+            if s != "running" && s != "rendering" && s != "queued" {
+                break;
+            }
+        }
+    }
+    let s = k.ok("media_manage", json!({"op": "status"}));
+    let done = s["linked"].as_array().map_or(0, Vec::len);
+    // (one that was done before it was cancelled is linked: then its media is elsewhere, and only then)
+    for i in &ids {
+        let moved = k.p().media[i].path != was.media[i].path;
+        assert!(!moved || done > 0, "{s}");
+    }
+    assert!(Path::new(&k.p().media[&gone].path).exists(), "{s}");
 }

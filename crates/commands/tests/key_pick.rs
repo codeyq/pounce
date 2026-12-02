@@ -370,3 +370,79 @@ fn what_cannot_be_picked_is_refused() {
     std::fs::rename(format!("{path}.away"), &path).unwrap();
     assert!(e.contains("clear.png") || e.contains("missing") || e.contains("offline"), "{e}");
 }
+
+/// color-qualifier-3d: a volume that is made of strokes, some that add and some that take out, in each of its spaces and in log: every patch of the chart is the
+/// key (intersection over union 0.97 at least), and no other patch is in it.
+#[test]
+fn a_volume_of_strokes_is_the_patch_and_no_other() {
+    let (mut bad, mut first, mut n) = (vec![], 0, 0);
+    for (space, axes) in [("srgb", "rgb"), ("srgb", "yuv"), ("srgb", "lab"), ("srgb", "hsl"), ("slog3-sgamut3cine", "lab")] {
+        let r = Kit::new(&format!("volume-{space}-{axes}"), space, W);
+        r.pick(json!({"xy": [0.5, 0.5]}));
+        let node = r.addr(0);
+        // (in log the darkest greys lie within the grain of each other as they are seen)
+        let patches = if space == "srgb" { 0..24usize } else { 0..18 };
+        let rows = if space == "srgb" { 0..4usize } else { 0..3 };
+        for k in patches {
+            r.call("param_set", json!({"target": node, "values": {"qual_on": false, "qual_mode": "volume", "qual_space": axes, "qual_size": 0.02, "qual_soft": 0.02}}));
+            let sweep = |how: &str, k: usize| r.pick(json!({"node": node, "patch": corners(k), "mode": how}));
+            let mut last = sweep("replace", k);
+            assert!(last["mode"] == "replace" && last["qualifier"] == "volume" && last["strokes"]["in"] == 1 && last["strokes"]["out"] == 0, "{last}");
+            let (mut c, mut iou, mut whole) = r.covered(k, rows.clone());
+            let mut sweeps = vec![iou];
+            let other = |c: &[f64]| (0..24).filter(|i| *i != k).map(|i| (i, c[i])).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            while (iou < 0.97 || other(&c).1 > 0.02) && sweeps.len() < 6 {
+                last = if other(&c).1 > 0.02 { sweep("subtract", other(&c).0) } else { sweep("add", k) };
+                (c, iou, whole) = r.covered(k, rows.clone());
+                sweeps.push(iou)
+            }
+            println!("{space} {axes} {k:>2}: {}", sweeps.iter().map(|o| format!("{o:.3}")).collect::<Vec<_>>().join(" "));
+            first += (sweeps.len() == 1) as usize;
+            n += 1;
+            let said = last["picture_in_key"]["after"].as_f64().unwrap();
+            assert!((said - whole).abs() < 0.03, "{space} {axes} {k}: {said} of the picture in the key, it is {whole}");
+            if iou < 0.97 || other(&c).1 > 0.02 {
+                bad.push(format!("{space} {axes} {k}: {sweeps:.4?}, covers {:?}", c.iter().enumerate().filter(|x| *x.1 > 0.02).collect::<Vec<_>>()))
+            }
+        }
+    }
+    println!("{first} of {n} with one stroke");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+/// Strokes are kept: added, taken out, replaced, undone, gone with a reset; what cannot be is refused.
+#[test]
+fn strokes_are_kept_in_the_node() {
+    let r = Kit::new("strokes", "srgb", W);
+    r.pick(json!({"xy": [0.5, 0.5]}));
+    let node = r.addr(0);
+    r.call("param_set", json!({"target": node, "values": {"qual_on": false, "qual_mode": "volume"}}));
+    let strokes = || r.node(0).nodes[0].strokes.clone();
+    r.pick(json!({"node": node, "xy": place(13)}));
+    r.pick(json!({"node": node, "points": [place(14), place(15)], "mode": "add"}));
+    let o = r.pick(json!({"node": node, "xy": place(6), "mode": "subtract"}));
+    assert_eq!((strokes().len(), strokes().iter().filter(|s| s.sub).count(), o["strokes"]["in"].clone(), o["strokes"]["out"].clone()), (3, 1, json!(2), json!(1)));
+    assert_eq!(strokes()[1].colors.len(), 2, "two places of two colours");
+    // a place of a patch is in the key, one that was taken out is not
+    assert!(o["picked_in_key"]["before"].as_f64().unwrap() < 0.5 && o["picked_in_key"]["after"] == 0.0, "{o}");
+    r.call("history", json!({"op": "undo"}));
+    assert_eq!(strokes().len(), 2);
+    // read with the grade, set and taken away by it
+    let g = r.call("grade", json!({"op": "get", "clips": [format!("clip:{}", r.clip)]}));
+    assert_eq!(g["grades"][0]["nodes"][0]["strokes"], json!([{"sub": false, "colors": 1}, {"sub": false, "colors": 2}]));
+    r.call("grade_node", json!({"op": "set", "node": node, "values": {"strokes": [{"colors": [[0.2, 0.4, 0.6]]}]}}));
+    assert_eq!(strokes(), [KeyStroke { sub: false, colors: vec![[0.2, 0.4, 0.6]] }]);
+    r.call("grade_node", json!({"op": "set", "node": node, "values": {"strokes": []}}));
+    assert!(strokes().is_empty());
+    let e = r.no(json!({"op": "pick", "node": node, "xy": place(6), "mode": "subtract"}));
+    assert!(e.contains("nothing in the key"), "{e}");
+    r.pick(json!({"node": node, "xy": place(13)}));
+    r.call("grade", json!({"op": "reset", "node": node}));
+    assert!(strokes().is_empty());
+    // the file keeps it, and a node without has nothing of it
+    r.call("param_set", json!({"target": node, "values": {"qual_mode": "volume"}}));
+    r.pick(json!({"node": node, "xy": place(13)}));
+    let p = r.app.project();
+    let q: Project = serde_json::from_str(&serde_json::to_string(&*p).unwrap()).unwrap();
+    assert_eq!(q.sequences, p.sequences);
+    assert!(serde_json::to_value(Node::default()).unwrap().get("strokes").is_none());
+}

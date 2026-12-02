@@ -131,6 +131,7 @@ fn cases() -> Vec<Of> {
         ]),
         of("color_manage", "values", json!({"op": "set", "dry_run": true}), json!({}), vec![
             ("working", Word("acescg")), ("output", Word("rec709")), ("peak_nits", Num(48.0, 10000.0)), ("paper_white", Num(48.0, 1000.0)), ("drt", Word("pounce")), ("default", Word("managed")),
+            ("science", Word("aces")), ("aces_output", Word("rec709")), ("gamut_limit", Word("p3")), ("white", Word("d60")), ("sdr_to_hdr", Word("expand")), ("hdr_to_sdr", Word("bt2408")), ("gamut_compress", Switch),
         ]),
         of("grade_node", "values", json!({"op": "set", "clip": "clip:10", "node": "30", "dry_run": true}), json!({}), vec![
             ("label", Text("x")), ("enabled", Switch), ("lut", Other(json!(""), vec![json!("no such look"), json!(5), json!(true), json!(["a"])])), ("lut_mix", Num(0.0, 1.0)), ("pos", Other(json!([1, 2]), vec![json!(true), json!(1), json!([1]), json!([1, 2, 3]), json!(["a", 1]), json!({})])),
@@ -216,12 +217,17 @@ const EXEMPT: &[(&str, &str)] = &[
     ("prefs", "values"),
     // the settings of render, which has a case: variant gives them on with its size
     ("variant", "settings"),
+    ("vfx", "settings"),
     // any word is the name of a field (the_fields_of_media_are_texts)
     ("variables", "values"),
     // it comes from compare and is held by its hashes: one that was changed is refused (a_difference_that_is_applied_gives_the_other_state)
     ("diff", "patch"),
     // any word is a term (captions_are_translated_by_the_caller)
     ("subtitle", "glossary"),
+    // a preset of an ingest checks its own words and kinds (b_ingest)
+    ("media_manage", "values"),
+    // any word is the name of a person
+    ("media_analyze", "names"),
 ];
 fn free(p: &Value) -> bool {
     let open = |v: &Value| v["type"] == "object" && v["properties"].is_null();
@@ -312,7 +318,7 @@ fn members_are_looked_at_before_the_command() {
                 _ => continue,
             };
             // never one of them, and nothing that could be read as one of them
-            let mut wrong = vec![json!(true)];
+            let mut wrong = if kinds.contains(&"boolean") { vec![json!(3)] } else { vec![json!(true)] };
             if !kinds.contains(&"object") { wrong.push(json!({"no": 1})) }
             if !kinds.contains(&"string") && !kinds.contains(&"array") { wrong.extend([json!("abc"), json!([1, 2])]) }
             if p["minimum"] == 0 { wrong.push(json!(-1)) }
@@ -454,7 +460,8 @@ fn several(shape: Value, merge: Value) -> Vec<(&'static str, &'static str, Value
     put("transition", &["align"], json!({"op": "set", "clips": ["clip:11"], "dry_run": true}), of(vec![json!("start"), json!("center"), json!("end"), json!(0.25)], vec![json!("middle"), json!(1.5), json!(-1), json!("")]));
     let point = vec![json!([[0, 0]]), json!([5]), json!([[0]]), json!([["a", 1]]), json!([{"p": [0, 0], "no": 1}]), json!("x"), json!(5)];
     put("comp", &["points"], json!({"op": "shape_add", "comp": "C", "node": shape, "shape": "path", "dry_run": true}), of(vec![json!([[0.1, 0.1], [0.9, 0.1], [0.5, 0.9]]), json!([{"p": [0.1, 0.1]}, {"p": [0.9, 0.1]}, {"p": [0.5, 0.9]}])], point.clone()));
-    put("mask", &["points"], json!({"op": "add", "target": "fx:32", "shape": "path", "dry_run": true}), of(vec![json!([[0.1, 0.1], [0.9, 0.1], [0.5, 0.9]]), json!([{"p": [0.1, 0.1], "in": [0, 0]}, {"p": [0.9, 0.1]}, {"p": [0.5, 0.9]}])], point));
+    put("mask", &["points"], json!({"op": "add", "target": "fx:32", "shape": "path", "dry_run": true}), of(vec![json!([[0.1, 0.1], [0.9, 0.1], [0.5, 0.9]]), json!([{"p": [0.1, 0.1], "in": [0, 0]}, {"p": [0.9, 0.1]}, {"p": [0.5, 0.9]}])], point.clone()));
+    put("generator", &["points"], json!({"op": "add", "type": "shape", "at": "8s", "values": {"type": "path"}, "dry_run": true}), of(vec![json!([[0.1, 0.1], [0.9, 0.1], [0.5, 0.9]]), json!([{"p": [0.1, 0.1]}, {"p": [0.9, 0.1]}, {"p": [0.5, 0.9]}])], point));
     put("comp", &["port"], json!({"op": "connect", "comp": "C", "from": shape, "to": merge, "dry_run": true}), of(vec![json!("fg"), json!(1), json!("1")], vec![json!("no such port"), json!(99), json!(-1), json!("")]));
     put("multicam", &["angle"], json!({"op": "set", "multicam": "M", "enabled": true, "dry_run": true}), of(vec![json!(0), json!(1), json!("1"), json!("one"), json!("Two")], vec![json!(2), json!(-1), json!("three"), json!(0.5)]));
     put("multicam", &["to"], json!({"op": "set", "multicam": "M", "angle": 0, "dry_run": true}), of(vec![json!(1), json!("two")], vec![json!(2), json!(-1), json!("three")]));

@@ -1332,7 +1332,7 @@ fn speed_points_behind_the_end() {
         .edit("ramp", "", |p| {
             let s = p.seq_mut(id.id)?;
             let c = s.video.iter_mut().flat_map(|t| Arc::make_mut(t).clips.iter_mut()).find(|x| x.id == c).map(Arc::make_mut).unwrap();
-            c.remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear }, RemapPoint { t: f(12), src: f(24), interp: Interp::Linear }];
+            c.remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(12), src: f(24), interp: Interp::Linear, ..Default::default() }];
             Ok(())
         })
         .unwrap();

@@ -4,14 +4,14 @@
 
 Pounce is a video editor, colour grader and audio mixer for macOS. It is written in Rust and draws with Metal. Every function is a command: the window, the command line and programs that connect over MCP call the same commands, and what one of them changes the others see, with the same undo history.
 
-This manual describes the version of 30 November 2026 (0.1.0, under development). 377 of the 707 functions of the plan are done; weighted by how often they are used that is 72.7 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
+This manual describes the version of 2 December 2026 (0.2.0, under development). 488 of the 707 functions of the plan are done; weighted by how often they are used that is 81.4 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
 
 ## What it runs on
 
 - macOS 15 or later.
 - A Mac with Apple silicon (M1 or later). The program is built for arm64 only; there is no version for Intel.
 - The main window needs at least 1180 × 720 points.
-- 91 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
+- 108 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
 
 Pounce connects to nothing by itself (Settings, Privacy). Speech recognition, the detection of people and text and all other analysis run on the Mac. Audio Units of other makers are programs of their own and may use the network.
 
@@ -40,17 +40,20 @@ Do not open the same project in two versions of Pounce at once. A newer version 
 1. This page: requirements, installation, where files lie, resetting, uninstalling
 2. [Quick start](quick-start.md): a film in ten minutes
 3. [The pages](pages.md): Media, Edit, Color, Audio, Deliver
-4. [Editing in depth](editing.md)
-5. [Colour](color.md)
-6. [Audio](audio.md)
-7. [Deliver](deliver.md)
-8. [Agents](agents.md): the MCP server
-9. [Command line](command-line.md)
-10. [Keyboard](keys.md): all keys
-11. [Formats and cameras](formats.md)
-12. [Troubleshooting and known limits](troubleshooting.md)
+4. [Media](media.md): importing, cards, finding
+5. [Editing in depth](editing.md)
+6. [Effects](effects.md)
+7. [Compositions](compositions.md): graphs of nodes
+8. [Colour](color.md)
+9. [Audio](audio.md)
+10. [Deliver](deliver.md)
+11. [Agents](agents.md): the MCP server
+12. [Command line](command-line.md)
+13. [Keyboard](keys.md): all keys
+14. [Formats and cameras](formats.md)
+15. [Troubleshooting and known limits](troubleshooting.md)
 
-The program has a reference of its own: Help (in the menu Help or through `⌘K`) has a page for every command, effect, transition and generator, and `pounce call help '{"op":"write","path":"reference.html","language":"en"}'` writes all of it as one HTML file.
+The program has a reference of its own: Help (in the menu Help or through `⌘K`) has a page for every command, effect, transition and generator, Manual searches them in the Inspector, First steps is a short list of things to try (the demo project opens with it), and `pounce call help '{"op":"write","path":"reference.html","language":"en"}'` writes all of it as one HTML file.
 
 ## The first start
 

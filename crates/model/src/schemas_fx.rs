@@ -25,6 +25,8 @@ const fn hz(id: &'static str, en: &'static str, zh: &'static str, def: f32, grou
 const SCENE_LIGHT_LIGHT: ParamDef = on("scene_light", "Scene Light Levels", "按场景光计算", true, "light");
 const SCENE_LIGHT_BOKEH: ParamDef = on("scene_light", "Scene Light Levels", "按场景光计算", true, "bokeh");
 const SCENE_LIGHT_TEXTURE: ParamDef = on("scene_light", "Scene Light Levels", "按场景光计算", true, "texture");
+/// Where in the depth of a picture: 0 what is nearest, 1 what is farthest (`pn_vision::depth`).
+const DISTANCE: ParamDef = unit("distance", "Focus Distance", "对焦距离", 0.25, "focus");
 const MIX: ParamDef = pct("mix", "Mix", "混合", 100., "output");
 const CENTER: ParamDef = pt("center", "Center", "中心", [0.5, 0.5], "shape");
 const EDGES: ParamDef = ch("edge", "Edges", "边缘处理", EDGE, 0, "output");
@@ -45,7 +47,17 @@ const XFADE: &[&str] = &["linear", "equal_power", "s_curve", "exponential", "log
 pub(crate) const EASES: &[&str] = &["auto", "linear", "smooth", "s_curve", "ease_in", "ease_out", "custom"];
 pub(crate) const MISSING: &[&str] = &["freeze", "bounce", "repeat"];
 const TILT: &[&str] = &["linear", "ellipse"];
-const FOCUS: &[&str] = &["off", "linear", "ellipse"];
+const FOCUS: &[&str] = &["off", "linear", "ellipse", "depth"];
+const DEPTH_VIEW: &[&str] = &["map", "matte"];
+const FOCUS_BY: &[&str] = &["point", "distance"];
+const RAYS_FROM: &[&str] = &["point", "direction"];
+const RAYS_OF: &[&str] = &["highlights", "coverage", "outlines"];
+const RELIEF: &[&str] = &["grey", "color"];
+const HALFTONE: &[&str] = &["ink", "cmyk", "rgb"];
+const DITHER: &[&str] = &["ordered", "noise"];
+const ECHO: &[&str] = &["average", "lighten", "darken", "behind"];
+const TIME_MAP: &[&str] = &["rows", "columns", "radial", "brightness", "noise"];
+const RECOVER: &[&str] = &["soft_focus", "upscaled", "texture"];
 const MOSAIC: &[&str] = &["square", "hexagon", "triangle", "dot"];
 const REGION: &[&str] = &["full", "rectangle", "ellipse"];
 const GLOW_BLEND: &[&str] = &["add", "screen", "soft_light"];
@@ -61,7 +73,7 @@ const FILM: &[&str] = &["neutral_print", "warm_print", "cool_print", "negative",
 const INTERP: &[&str] = &["tetrahedral", "trilinear"];
 const FLICKER: &[&str] = &["auto", "lights_50hz", "lights_60hz", "time_lapse"];
 const FLARE: &[&str] = &["spherical", "anamorphic", "starburst", "warm"];
-const WARP: &[&str] = &["ripple", "wave", "pinch", "twirl", "fisheye"];
+const WARP: &[&str] = &["ripple", "wave", "pinch", "twirl", "fisheye", "dent", "vortex", "spherize"];
 
 // ------------------------------------------------------------------ transitions
 // Every picture transition ends with `ease ease_from ease_to missing` (see `transition.rs`): how its progress runs and what stands in for media
@@ -180,12 +192,13 @@ pub static GENERATORS: &[ParamSchema] = table! {
 // ------------------------------------------------------------------ video effects: blur & sharpen
 const ACROSS: ParamDef = pct("horizontal", "Horizontal", "水平强度", 100., "blur");
 const DOWN: ParamDef = pct("vertical", "Vertical", "垂直强度", 100., "blur");
+static VECTOR_BLUR: [ParamDef; 3] = [f("shutter", "Shutter", "快门", 50., [0., 400.], [0., 100.], "%", "blur"), f("longest", "Longest Blur", "最长模糊", 160., [4., 480.], [4., 480.], "px@1080", "blur"), MIX];
 static GAUSSIAN_BLUR: [ParamDef; 6] = [px("radius", "Radius", "半径", 12., 500., 100., "blur"), ch("axis", "Direction", "方向", AXIS, 0, "blur"), ACROSS, DOWN, EDGES, MIX];
 static BOX_BLUR: [ParamDef; 6] = [px("radius", "Radius", "半径", 12., 500., 100., "blur"), ACROSS, DOWN, int("passes", "Passes", "次数", 1., [1., 5.], "blur"), EDGES, MIX];
 static DIRECTIONAL_BLUR: [ParamDef; 4] = [ang("angle", "Angle", "角度", 0., "blur"), px("length", "Length", "长度", 40., 2000., 300., "blur"), EDGES, MIX];
 static RADIAL_BLUR: [ParamDef; 6] = [f("amount", "Arc", "弧度", 10., [0., 360.], [0., 60.], "°", "blur"), ACROSS, DOWN, CENTER, EDGES, MIX];
 static ZOOM_BLUR: [ParamDef; 6] = [pct("amount", "Amount", "强度", 20., "blur"), ACROSS, DOWN, CENTER, EDGES, MIX];
-static LENS_BLUR: [ParamDef; 16] = [
+static LENS_BLUR: [ParamDef; 17] = [
     px("radius", "Radius", "半径", 20., 300., 80., "blur"),
     int("blades", "Blades (0 = round)", "光圈叶片 (0 = 圆形)", 0., [0., 12.], "bokeh"),
     ang("rotation", "Rotation", "旋转", 0., "bokeh"),
@@ -195,7 +208,8 @@ static LENS_BLUR: [ParamDef; 16] = [
     f("threshold", "Highlight Threshold", "高光阈值", 0.8, [0., 64.], [0., 8.], "", "bokeh").auto(),
     pct("cat_eye", "Cat's Eye", "猫眼", 0., "bokeh"), EDGES, SCENE_LIGHT_BOKEH,
     ch("focus", "Focus Gradient", "焦点渐变", FOCUS, 0, "focus"), pt("center", "Center", "中心", [0.5, 0.5], "focus"), ang("angle", "Angle", "角度", 0., "focus"),
-    f("width", "Focus Width", "清晰范围", 0.15, [0., 2.], [0., 1.], "", "focus"), f("feather", "Feather", "羽化", 0.25, [0., 2.], [0., 1.], "", "focus"), MIX,
+    f("width", "Focus Width", "清晰范围", 0.15, [0., 2.], [0., 1.], "", "focus"), f("feather", "Feather", "羽化", 0.25, [0., 2.], [0., 1.], "", "focus"),
+    DISTANCE, MIX,
 ];
 static TILT_SHIFT: [ParamDef; 8] = [
     ch("shape", "Shape", "形状", TILT, 0, "shape"), CENTER, ang("angle", "Angle", "角度", 0., "shape"),
@@ -220,9 +234,11 @@ static HALATION: [ParamDef; 8] = [
     col("color", "Color", "颜色", [1., 0.32, 0.12, 1.], "light"), pct("spread", "Color Spread", "色彩扩散", 50., "light"),
     f("background", "Background Gain", "背景增益", 100., [0., 200.], [0., 200.], "%", "light"), SCENE_LIGHT_LIGHT, MIX,
 ];
-static LIGHT_RAYS: [ParamDef; 8] = [
+static LIGHT_RAYS: [ParamDef; 15] = [
     pt("center", "Light Position", "光源位置", [0.5, 0.2], "shape"), pct("length", "Length", "长度", 50., "light"), f("intensity", "Intensity", "强度", 100., [0., 1000.], [0., 300.], "%", "light"),
-    f("threshold", "Threshold", "阈值", 0.6, [0., 64.], [0., 8.], "", "light").auto(), pct("decay", "Decay", "衰减", 40., "light"), col("color", "Tint Color", "着色", WHITE, "light"), SCENE_LIGHT_LIGHT, MIX,
+    f("threshold", "Threshold", "阈值", 0.6, [0., 64.], [0., 8.], "", "light").auto(), pct("decay", "Decay", "衰减", 40., "light"), col("color", "Tint Color", "着色", WHITE, "light"), SCENE_LIGHT_LIGHT,
+    ch("from", "Come From", "来自", RAYS_FROM, 0, "shape"), ang("angle", "Direction", "方向", 60., "shape"), ch("source", "Light Source", "光源", RAYS_OF, 0, "light"), ch("blend", "Blend", "混合模式", GLOW_BLEND, 0, "light"),
+    pct("shimmer", "Shimmer", "闪动", 0., "shimmer"), hz("shimmer_speed", "Shimmer Speed", "闪动速度", 1., "shimmer"), ParamDef { group: "shimmer", ..SEED }, MIX,
 ];
 static SKY_GRADIENT: [ParamDef; 8] = [
     col("color", "Color", "颜色", [0.25, 0.5, 0.95, 1.], "gradient"), pt("position", "Position", "位置", [0.5, 0.35], "gradient"), ang("angle", "Angle", "角度", 0., "gradient"),
@@ -280,6 +296,8 @@ static LUMA_KEY: [ParamDef; 8] = [
     unit("low", "Low", "低", 0.1, "key"), unit("high", "High", "高", 1., "key"), unit("low_soft", "Low Softness", "低端柔化", 0.1, "key"), unit("high_soft", "High Softness", "高端柔化", 0., "key"),
     on("invert", "Invert", "反转", false, "key"), px("blur", "Matte Blur", "蒙版模糊", 0., 100., 20., "matte"), ch("view", "View", "查看", VIEW, 0, "output"), MIX,
 ];
+// what lies outside of its outlines is not there
+static OUTLINES: [ParamDef; 1] = [MIX];
 static SHAPE_MASK: [ParamDef; 9] = [
     ch("shape", "Shape", "形状", SHAPE, 0, "shape"), CENTER, v2("size", "Half Size", "半径", [0.35, 0.35], [0., 8.], U, "", "shape"), ang("rotation", "Rotation", "旋转", 0., "shape"), pct("roundness", "Corner Roundness", "圆角", 0., "shape"),
     int("sides", "Sides / Points", "边数 / 角数", 5., [3., 32.], "shape"), px("feather", "Feather", "羽化", 10., 1000., 200., "shape"), on("invert", "Invert", "反转", false, "shape"), MIX,
@@ -369,6 +387,54 @@ static CHROMATIC_CORRECTION: [ParamDef; 7] = [
     pct("purple", "Remove Purple Fringes", "去紫边", 0., "defringe"), pct("green", "Remove Green Fringes", "去绿边", 0., "defringe"), px("radius", "Fringe Width", "色边宽度", 6., 60., 30., "defringe"), MIX,
 ];
 
+// ------------------------------------------------------------------ appended: depth, artistic looks, time, warps by hand, recovered detail
+static DEPTH_FX: [ParamDef; 7] = [
+    ch("view", "Show As", "显示为", DEPTH_VIEW, 0, "depth"), unit("near", "Near Limit", "近端", 0., "depth"), unit("far", "To", "终点", 1., "depth"), unit("soft", "Softness", "柔化", 0., "depth"),
+    on("invert", "Invert", "反转", false, "depth"), pct("edges", "Follow Edges", "贴合边缘", 60., "depth"), MIX,
+];
+static FOCUS_FX: [ParamDef; 15] = [
+    ch("by", "Focus On", "对焦于", FOCUS_BY, 0, "focus"), pt("point", "Focus Point", "对焦点", [0.5, 0.5], "focus"), DISTANCE, f("aperture", "Aperture (f-number)", "光圈 (f 值)", 2.8, [0.7, 32.], [1., 22.], "", "focus"),
+    pct("deep", "Sharp Range", "清晰范围", 4., "focus"), pct("front", "Blur in Front", "前景虚化", 100., "focus"), pct("edges", "Follow Edges", "贴合边缘", 60., "focus"),
+    int("blades", "Blades (0 = round)", "光圈叶片 (0 = 圆形)", 0., [0., 12.], "bokeh"), ang("rotation", "Rotation", "旋转", 0., "bokeh"), pct("curvature", "Blade Curvature", "叶片弧度", 30., "bokeh"),
+    f("anamorphic", "Anamorphic Ratio", "变形宽高比", 1., [0.25, 4.], [0.5, 2.], "", "bokeh"), pct("boost", "Highlight Boost", "高光增强", 20., "bokeh"), f("threshold", "Highlight Threshold", "高光阈值", 0.8, [0., 64.], [0., 8.], "", "bokeh").auto(), SCENE_LIGHT_BOKEH, MIX,
+];
+static HAZE: [ParamDef; 14] = [
+    f("density", "Density", "浓度", 60., [0., 400.], [0., 200.], "%", "haze"), unit("start", "Begins At", "起始距离", 0., "haze"), unit("height", "Height", "高度", 1., "haze"), pct("falloff", "Height Falloff", "高度衰减", 40., "haze"), col("color", "Color", "颜色", [0.78, 0.83, 0.88, 1.], "haze"),
+    pt("light", "Light Position", "光源位置", [0.5, 0.2], "light"), pct("scatter", "Towards the Light", "向光散射", 30., "light"), pct("halo", "Light Halos", "光晕", 30., "light"), pct("rays", "Rays", "光线", 0., "light"),
+    pct("turbulence", "Turbulence", "湍流", 0., "turbulence"), f("scale", "Scale", "缩放", 400., [10., 4000.], [50., 1500.], "px@1080", "turbulence"), hz("speed", "Speed", "速度", 0.1, "turbulence"), ParamDef { group: "turbulence", ..SEED }, MIX,
+];
+static EMBOSS: [ParamDef; 5] = [ch("mode", "Mode", "模式", RELIEF, 0, "relief"), ang("angle", "Light Angle", "光线角度", -45., "relief"), px("size", "Size", "大小", 3., 60., 12., "relief"), f("strength", "Strength", "强度", 100., [0., 1000.], [0., 300.], "%", "relief"), MIX];
+static PRISM: [ParamDef; 7] = [int("faces", "Faces", "棱面数", 3., [2., 12.], "prism"), px("distance", "Distance", "距离", 120., 1000., 400., "prism"), ang("angle", "Angle", "角度", 0., "prism"), pct("spread", "Dispersion", "色散", 30., "prism"), pct("center_share", "Middle Picture", "中央画面", 40., "prism"), EDGES, MIX];
+static PENCIL: [ParamDef; 8] = [
+    px("width", "Line Width", "线宽", 1.6, 12., 6., "lines"), pct("lines", "Lines", "线条", 70., "lines"), pct("shade", "Hatching", "排线", 60., "lines"), f("spacing", "Hatch Spacing", "排线间距", 7., [2., 60.], [3., 24.], "px@1080", "lines"), ang("angle", "Hatch Angle", "排线角度", 45., "lines"),
+    col("color", "Pencil Color", "铅笔颜色", [0.16, 0.16, 0.18, 1.], "look"), col("paper", "Paper Color", "纸张颜色", [0.97, 0.96, 0.93, 1.], "look"), MIX,
+];
+static WATERCOLOR: [ParamDef; 7] = [px("radius", "Brush Size", "笔触大小", 10., 60., 30., "paint"), pct("edges", "Dark Edges", "边缘积色", 40., "paint"), pct("wet", "Bleeding", "晕染", 30., "paint"), pct("paper", "Paper", "纸纹", 40., "paint"), bi("saturation", "Saturation", "饱和度", 10., "look"), SEED, MIX];
+static ABSTRACTION: [ParamDef; 6] = [px("radius", "Smoothing", "平滑", 8., 60., 24., "paint"), int("levels", "Levels", "色阶数", 8., [2., 32.], "paint"), pct("softness", "Softness", "柔化", 50., "paint"), pct("lines", "Lines", "线条", 60., "lines"), px("width", "Line Width", "线宽", 1.6, 12., 6., "lines"), MIX];
+static HALFTONE_FX: [ParamDef; 7] = [ch("mode", "Mode", "模式", HALFTONE, 0, "dots"), f("size", "Dot Distance", "网点间距", 10., [2., 200.], [4., 40.], "px@1080", "dots"), ang("angle", "Angle", "角度", 45., "dots"), pct("softness", "Softness", "柔化", 10., "dots"), col("ink", "Ink Color", "油墨颜色", BLACK, "look"), col("paper", "Paper Color", "纸张颜色", WHITE, "look"), MIX];
+static DITHER_FX: [ParamDef; 6] = [int("levels", "Levels", "色阶数", 2., [2., 64.], "dots"), ch("pattern", "Pattern", "图案", DITHER, 0, "dots"), f("size", "Dot Size", "点大小", 3., [0.5, 60.], [1., 16.], "px@1080", "dots"), pct("strength", "Strength", "强度", 100., "dots"), on("mono", "Black and White", "黑白", false, "look"), MIX];
+static ECHO_FX: [ParamDef; 6] = [ch("mode", "Mode", "模式", ECHO, 0, "time"), int("frames", "Echoes", "回声数", 4., [1., 16.], "time"), int("spacing", "Frames Between", "间隔帧数", 2., [1., 30.], "time"), pct("decay", "Decay", "衰减", 70., "time"), on("ahead", "Ahead Instead", "改为向前", false, "time"), MIX];
+static STOP_MOTION: [ParamDef; 4] = [int("hold", "Frames Held", "保持帧数", 4., [1., 120.], "time"), int("offset", "Offset", "偏移", 0., [0., 119.], "time"), pct("dark", "Strobe", "频闪", 0., "time"), MIX];
+static SMEAR: [ParamDef; 3] = [int("frames", "Frame Count", "帧数", 8., [1., 24.], "time"), on("centered", "Around the Frame", "前后各半", false, "time"), MIX];
+static TIME_DISPLACE: [ParamDef; 8] = [
+    ch("map", "Map", "贴图", TIME_MAP, 0, "time"), int("frames", "Frame Count", "帧数", 12., [1., 24.], "time"), on("invert", "Invert", "反转", false, "time"), on("smooth", "Between Frames", "帧间混合", true, "time"),
+    pt("center", "Center", "中心", [0.5, 0.5], "map"), f("scale", "Scale", "缩放", 300., [10., 4000.], [50., 1500.], "px@1080", "map"), ParamDef { group: "map", ..SEED }, MIX,
+];
+static PIN_WARP: [ParamDef; 14] = [
+    int("pins", "Pins", "图钉数", 4., [1., 6.], "pins"),
+    pt("from1", "Pin 1", "图钉 1", [0.25, 0.25], "pins"), pt("to1", "Pin 1 To", "图钉 1 移至", [0.25, 0.25], "pins"), pt("from2", "Pin 2", "图钉 2", [0.75, 0.25], "pins"), pt("to2", "Pin 2 To", "图钉 2 移至", [0.75, 0.25], "pins"),
+    pt("from3", "Pin 3", "图钉 3", [0.25, 0.75], "pins"), pt("to3", "Pin 3 To", "图钉 3 移至", [0.25, 0.75], "pins"), pt("from4", "Pin 4", "图钉 4", [0.75, 0.75], "pins"), pt("to4", "Pin 4 To", "图钉 4 移至", [0.75, 0.75], "pins"),
+    pt("from5", "Pin 5", "图钉 5", [0.5, 0.5], "pins"), pt("to5", "Pin 5 To", "图钉 5 移至", [0.5, 0.5], "pins"), pt("from6", "Pin 6", "图钉 6", [0.5, 0.15], "pins"), pt("to6", "Pin 6 To", "图钉 6 移至", [0.5, 0.15], "pins"), MIX,
+];
+static CURVE_WARP: [ParamDef; 14] = [
+    pt("top_left", "Top Left", "左上", [0., 0.], "corners"), pt("top_right", "Top Right", "右上", [1., 0.], "corners"), pt("bottom_left", "Bottom Left", "左下", [0., 1.], "corners"), pt("bottom_right", "Bottom Right", "右下", [1., 1.], "corners"),
+    pt("top_a", "Top 1", "上边 1", [1. / 3., 0.], "curves"), pt("top_b", "Top 2", "上边 2", [2. / 3., 0.], "curves"), pt("bottom_a", "Bottom 1", "下边 1", [1. / 3., 1.], "curves"), pt("bottom_b", "Bottom 2", "下边 2", [2. / 3., 1.], "curves"),
+    pt("left_a", "Left 1", "左边 1", [0., 1. / 3.], "curves"), pt("left_b", "Left 2", "左边 2", [0., 2. / 3.], "curves"), pt("right_a", "Right 1", "右边 1", [1., 1. / 3.], "curves"), pt("right_b", "Right 2", "右边 2", [1., 2. / 3.], "curves"),
+    ch("edge", "Edges", "边缘处理", EDGE_A, 3, "output"), MIX,
+];
+static DETAIL_RECOVERY: [ParamDef; 6] = [ch("mode", "Mode", "模式", RECOVER, 0, "sharpen"), f("radius", "Softness of the Picture", "画面柔化程度", 2.4, [0.3, 12.], [0.5, 8.], "px@1080", "sharpen"), pct("amount", "Amount", "强度", 70., "sharpen"), pct("noise_protect", "Noise Protection", "噪点保护", 30., "sharpen"), pct("overshoot", "Allowed Overshoot", "允许过冲", 10., "sharpen"), MIX];
+static MOTION_DEBLUR: [ParamDef; 5] = [f("shutter", "Shutter of the Recording", "拍摄快门", 50., [5., 100.], [5., 100.], "%", "sharpen"), int("steps", "Steps", "步数", 8., [1., 24.], "sharpen"), pct("amount", "Amount", "强度", 100., "sharpen"), pct("noise_protect", "Noise Protection", "噪点保护", 30., "sharpen"), MIX];
+
 // ------------------------------------------------------------------ color
 static COLOR_SPACE_TRANSFORM: [ParamDef; 5] = [txt("in_space", "Input Space", "输入空间", "transform"), txt("out_space", "Output Space", "输出空间", "transform"), ch("tone_map", "Tone Mapping", "色调映射", TONEMAP, 0, "transform"), on("gamut_map", "Gamut Compression", "色域压缩", false, "transform"), MIX];
 static LUT: [ParamDef; 3] = [txt("path", "LUT", "LUT 文件", "lut"), ch("interpolation", "Interpolation", "插值", INTERP, 0, "lut"), MIX];
@@ -383,6 +449,7 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "directional_blur", "Directional Blur", "方向模糊", "blur", ANYWHERE, DIRECTIONAL_BLUR;
     "radial_blur", "Radial Blur", "径向模糊", "blur", 0, RADIAL_BLUR;
     "zoom_blur", "Zoom Blur", "缩放模糊", "blur", 0, ZOOM_BLUR;
+    "vector_blur", "Motion Vector Blur", "运动矢量模糊", "blur", TEMPORAL, VECTOR_BLUR;
     "lens_blur", "Lens Blur", "镜头模糊", "blur", ANYWHERE, LENS_BLUR;
     "tilt_shift", "Tilt Shift", "移轴", "blur", 0, TILT_SHIFT;
     "soft_focus", "Soft Focus", "柔焦", "blur", ANYWHERE, SOFT_FOCUS;
@@ -397,7 +464,7 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "old_film", "Old Film", "老电影", "film", ANIMATES, OLD_FILM;
     "chromatic_aberration", "Chromatic Aberration", "色差", "stylize", 0, CHROMATIC_ABERRATION;
     "lens_distortion", "Lens Distortion", "镜头畸变", "distort", ALPHA, LENS_DISTORTION;
-    "light_rays", "Light Rays", "光线", "light", 0, LIGHT_RAYS;
+    "light_rays", "Light Rays", "光线", "light", ANIMATES, LIGHT_RAYS;
     "sky_gradient", "Sky Gradient", "天空渐变", "light", PIXELWISE, SKY_GRADIENT;
     "edge_detect", "Edge Detect", "边缘检测", "stylize", ANYWHERE, EDGE_DETECT;
     "posterize", "Posterize", "色调分离", "stylize", PIXELWISE | ANYWHERE, POSTERIZE;
@@ -410,6 +477,7 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "chroma_key", "Chroma Key", "色度抠像", "matte", ALPHA | ANYWHERE, CHROMA_KEY;
     "luma_key", "Luma Key", "亮度抠像", "matte", ALPHA | ANYWHERE, LUMA_KEY;
     "shape_mask", "Shape Mask", "形状蒙版", "matte", PIXELWISE | ALPHA, SHAPE_MASK;
+    "mask", "Mask", "遮罩", "matte", ALPHA | ANYWHERE, OUTLINES;
     "drop_shadow", "Drop Shadow", "投影", "matte", ALPHA | ANYWHERE, DROP_SHADOW;
     "border", "Border", "边框", "matte", ALPHA | ANYWHERE, BORDER;
     "corner_pin", "Corner Pin", "边角定位", "distort", ALPHA, CORNER_PIN;
@@ -437,4 +505,22 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "bevel", "Bevel and Emboss", "斜面与浮雕", "matte", ANYWHERE, BEVEL;
     "matte_tools", "Matte Tools", "蒙版处理", "matte", ALPHA | ANYWHERE, MATTE_TOOLS;
     "chromatic_correction", "Chromatic Correction", "色差校正", "restore", 0, CHROMATIC_CORRECTION;
+    "depth", "Depth Map", "深度图", "matte", ALPHA, DEPTH_FX;
+    "focus", "Synthetic Focus", "合成焦点", "blur", 0, FOCUS_FX;
+    "haze", "Atmospheric Haze", "景深雾气", "light", ANIMATES, HAZE;
+    "emboss", "Emboss", "浮雕", "stylize", ANYWHERE, EMBOSS;
+    "prism", "Prism", "棱镜", "stylize", 0, PRISM;
+    "pencil", "Pencil", "铅笔", "art", 0, PENCIL;
+    "watercolor", "Watercolor", "水彩", "art", 0, WATERCOLOR;
+    "abstraction", "Abstraction", "抽象画", "art", 0, ABSTRACTION;
+    "halftone", "Halftone", "半色调", "art", 0, HALFTONE_FX;
+    "dither", "Dither", "抖动点", "art", 0, DITHER_FX;
+    "echo", "Echo", "回声", "time", TEMPORAL, ECHO_FX;
+    "stop_motion", "Stop Motion", "定格", "time", TEMPORAL, STOP_MOTION;
+    "smear", "Smear", "拖影", "time", TEMPORAL, SMEAR;
+    "time_displace", "Time Displacement", "时间位移", "time", TEMPORAL, TIME_DISPLACE;
+    "pin_warp", "Pin Warp", "图钉变形", "distort", 0, PIN_WARP;
+    "curve_warp", "Curve Warp", "曲线变形", "distort", ALPHA, CURVE_WARP;
+    "detail_recovery", "Detail Recovery", "细节恢复", "sharpen", ANYWHERE, DETAIL_RECOVERY;
+    "motion_deblur", "Motion Deblur", "运动去模糊", "sharpen", TEMPORAL, MOTION_DEBLUR;
 };

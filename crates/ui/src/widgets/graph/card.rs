@@ -15,7 +15,7 @@ impl NodeGraph<'_> {
         let fill = if out.resp.hovered { t.bg_hover } else { t.bg_raised };
         ui.draw.boxed(r, &BoxStyle::new(fill).radius(radius).border(hair, t.line_firm));
         // Words stay readable at every zoom.
-        let font = |f: Font| Font { size: (((f.size * k) * 2.0).round() * 0.5).max(9.0), ..f };
+        let font = |f: Font| Font { size: (((f.size * k) * 2.0).round() * 0.5).max(10.0), ..f };
         let z = |x: f32| x * k;
         let detail = k >= 0.6;
         let name = match n.kind {

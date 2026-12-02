@@ -31,19 +31,25 @@ macro_rules! indices { ($($m:ident { $($n:ident),* $(,)? })*) => { $(pub mod $m 
     pub const COUNT: usize = E::COUNT_ as usize;
 })* } }
 indices! {
-    cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT }
-    ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE }
+    cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT, IN_POSITION, IN_ZOOM, IN_ROTATION, IN_PITCH, IN_YAW, IN_FLIP_H, IN_FLIP_V }
+    ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE, STRETCH }
     ta { VOLUME, PAN, WIDTH, PHASE, EQ_ON,
         EQ1_TYPE, EQ1_FREQ, EQ1_GAIN, EQ1_Q, EQ2_TYPE, EQ2_FREQ, EQ2_GAIN, EQ2_Q, EQ3_TYPE, EQ3_FREQ, EQ3_GAIN, EQ3_Q, EQ4_TYPE, EQ4_FREQ, EQ4_GAIN, EQ4_Q, EQ5_TYPE, EQ5_FREQ, EQ5_GAIN, EQ5_Q, EQ6_TYPE, EQ6_FREQ, EQ6_GAIN, EQ6_Q,
         GATE_ON, GATE_THRESHOLD, GATE_RANGE, GATE_ATTACK, GATE_HOLD, GATE_RELEASE,
         COMP_ON, COMP_THRESHOLD, COMP_RATIO, COMP_KNEE, COMP_ATTACK, COMP_RELEASE, COMP_MAKEUP, COMP_MIX,
         LIM_ON, LIM_CEILING, LIM_RELEASE, DUCK_ON, DUCK_SOURCE, DUCK_AMOUNT, DUCK_THRESHOLD, DUCK_ATTACK, DUCK_RELEASE, DELAY, GATE_KEY, COMP_KEY, MUTE, PAN_DEPTH, DIVERGENCE, LFE }
     np { EXPOSURE, TEMP, TINT, CONTRAST, PIVOT, SAT, HUE, COLOR_BOOST, LUM_MIX, LIFT, GAMMA, GAIN, OFFSET, LOG_SHADOW, LOG_MID, LOG_HIGH, LOG_LOW_RANGE, LOG_HIGH_RANGE,
-        HDR_BLACK, HDR_DARK, HDR_SHADOW, HDR_LIGHT, HDR_HIGH, HDR_SPEC, HDR_GLOBAL, HDR_RANGES, HDR_RANGES2, SHADOWS, HIGHLIGHTS, MID_DETAIL, MIX_R, MIX_G, MIX_B, MIX_MONO, MIX_PRESERVE,
+        HDR_BLACK, HDR_DARK, HDR_SHADOW, HDR_LIGHT, HDR_HIGH, HDR_SPEC, HDR_GLOBAL, HDR_RANGES, HDR_RANGES2, HDR_SPACE, SHADOWS, HIGHLIGHTS, MID_DETAIL, MIX_R, MIX_G, MIX_B, MIX_MONO, MIX_PRESERVE,
         BLUR, BLUR_RGB, SHARPEN, SHARPEN_RADIUS, SHARPEN_CORING, SHARPEN_RGB, MIST, MIST_RGB, NR_LUMA, NR_CHROMA, NR_RADIUS, NR_MODE, NR_BLEND, NR_FRAMES, NR_T_LUMA, NR_T_CHROMA, NR_MOTION,
-        QUAL_ON, QUAL_MODE, QUAL_HUE, QUAL_SAT, QUAL_LUM, QUAL_R, QUAL_G, QUAL_B, QUAL_INVERT, QUAL_CLEAN, QUAL_GROW, QUAL_INOUT, QUAL_CLIP, KEY_GAIN, KEY_OFFSET, KEY_INVERT, KEY_BLUR, KEY_COMBINE, MIX, SOFT_LOW, SOFT_HIGH, CURVE_MIX }
-    wp { CENTER, SIZE, ROTATION, SOFTNESS, OPACITY, TRACK_POS, TRACK_SCALE, TRACK_ROTATION, TRACK_SHEAR, TRACK_PERSP }
-    lp { BLEND, OPACITY }
+        QUAL_ON, QUAL_MODE, QUAL_HUE, QUAL_SAT, QUAL_LUM, QUAL_R, QUAL_G, QUAL_B, QUAL_INVERT, QUAL_CLEAN, QUAL_GROW, QUAL_INOUT, QUAL_CLIP, QUAL_SPACE, QUAL_SIZE, QUAL_SOFT, QUAL_DESPILL, KEY_GAIN, KEY_OFFSET, KEY_INVERT, KEY_BLUR, KEY_COMBINE, MIX, SOFT_LOW, SOFT_HIGH, CURVE_MIX,
+        POSITION, ZOOM, ROTATION, PITCH, YAW, FLIP_H, FLIP_V, KEY_MOVES,
+        MATTE, MATTE_CHANNEL, MATTE_OFFSET, LUT_INTENSITY, CURVE_SHAPE, WARP_MIX, WARP_SMOOTH, WARP_AXIS,
+        NODE_SPACE, CHANNEL_1, CHANNEL_2, CHANNEL_3, ALPHA_OUT,
+        SLICE_RED, SLICE_SKIN, SLICE_YELLOW, SLICE_GREEN, SLICE_CYAN, SLICE_BLUE, SLICE_MAGENTA,
+        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT }
+    sz { POSITION, ZOOM, ROTATION, PITCH, YAW, FLIP_H, FLIP_V, BLANKING }
+    wp { CENTER, SIZE, ROTATION, SOFTNESS, OPACITY, TRACK_POS, TRACK_SCALE, TRACK_ROTATION, TRACK_SHEAR, TRACK_PERSP, SHAPE, MATTE_CLEAN, MATTE_GROW, MATTE_INOUT, MATTE_CLIP }
+    lp { BLEND, OPACITY, JOIN }
     tn { IN_SPACE, OUT_SPACE, TONE_MAP, GAMUT_MAP }
     tt { TEXT, FONT, WEIGHT, ITALIC, SIZE, COLOR, ALIGN, VALIGN, POSITION, MAX_WIDTH, TRACKING, LINE_SPACING, STROKE_WIDTH, STROKE_COLOR, SHADOW, SHADOW_OFFSET, SHADOW_BLUR, SHADOW_COLOR,
         BOX, BOX_COLOR, BOX_PAD, BOX_RADIUS, LINE, LINE_COLOR, LINE_WIDTH, ANIM_IN, ANIM_IN_DUR, ANIM_OUT, ANIM_OUT_DUR, ROLL, UPPERCASE, WORD_ANIM, WORD_COLOR,
@@ -51,7 +57,7 @@ indices! {
         STROKE_FILL, STROKE_COLOR_B, STROKE2_WIDTH, STROKE2_COLOR, STROKE3_WIDTH, STROKE3_COLOR, INNER, INNER_OFFSET, INNER_BLUR, INNER_COLOR,
         GLOW, GLOW_COLOR, GLOW_RADIUS, GLOW_STRENGTH, BEVEL, BEVEL_SIZE, BEVEL_ANGLE, BEVEL_STRENGTH, BOX_SCOPE, BOX_STROKE, BOX_STROKE_COLOR,
         ANIM_UNIT, ANIM_ORDER, ANIM_SPREAD, ANIM_EASE, ANIM_AMOUNT, ANIM_HOLD, HOLD_PERIOD, HOLD_AMOUNT,
-        WRITE_ON, UNIT_OFFSET, UNIT_SCALE, UNIT_ROTATION, UNIT_OPACITY, UNIT_BLUR, UNIT_DELAY, ROLL_HOLD, ROLL_SNAP, LINE_BALANCE, SHADOW_STRENGTH, SECOND_WEIGHT, SECOND_SIZE, SECOND_OPACITY, PATH, PATH_RADIUS, PATH_OFFSET, PATH_POINTS }
+        WRITE_ON, UNIT_OFFSET, UNIT_SCALE, UNIT_ROTATION, UNIT_OPACITY, UNIT_BLUR, UNIT_DELAY, ROLL_HOLD, ROLL_SNAP, LINE_BALANCE, SHADOW_STRENGTH, SECOND_WEIGHT, SECOND_SIZE, SECOND_OPACITY, PATH, PATH_RADIUS, PATH_OFFSET, PATH_POINTS, FRAME_HEIGHT, FRAME_FIT }
 }
 
 pub const BLEND_MODES: &[&str] = &["normal", "add", "subtract", "multiply", "screen", "overlay", "soft_light", "hard_light", "darken", "lighten", "difference", "exclusion", "color_dodge", "color_burn", "linear_burn", "linear_light", "vivid_light", "pin_light", "hue", "saturation", "color", "luminosity", "divide", "stencil_alpha", "stencil_luma"];
@@ -60,7 +66,7 @@ const FILTER: &[&str] = &["auto", "bilinear", "bicubic", "lanczos", "nearest"];
 const FADE: &[&str] = &["linear", "s_curve", "exponential", "logarithmic"];
 pub(crate) const AFADE: &[&str] = &["linear", "equal_power", "s_curve", "exponential", "logarithmic"];
 const EQ_TYPE: &[&str] = &["off", "low_cut", "low_shelf", "bell", "high_shelf", "high_cut", "notch"];
-const QMODE: &[&str] = &["hsl", "rgb", "luma"];
+const QMODE: &[&str] = &["hsl", "rgb", "luma", "volume"];
 pub(crate) const TONEMAP: &[&str] = &["none", "drt", "inverse_drt"];
 pub(crate) const NRR: &[&str] = &["small", "medium", "large"];
 /// How the key that is connected and the node's own one become one.
@@ -91,14 +97,44 @@ static CLIP_VIDEO: [ParamDef; cv::COUNT] = [
     ch("fade_curve", "Fade Curve", "淡入淡出曲线", FADE, 0, "composite"),
     on("crop_stays", "Crop Stays in Frame", "裁切固定于画面", false, "crop"),
     on("orient", "Orient along the path", "沿路径转向", false, "transform"),
+    // the recording inside of its own frame, before everything above (ui-spec C-31b)
+    v2("input_position", "Position", "位置", [0., 0.], PX, [-3840., 3840.], "px", "input_sizing"),
+    v2("input_zoom", "Zoom", "缩放", [1., 1.], [0., 100.], [0., 4.], "", "input_sizing"),
+    ang("input_rotation", "Rotation", "旋转", 0., "input_sizing"),
+    f("input_pitch", "Pitch", "俯仰", 0., [-89., 89.], [-45., 45.], "°", "input_sizing"),
+    f("input_yaw", "Yaw", "偏航", 0., [-89., 89.], [-45., 45.], "°", "input_sizing"),
+    on("input_flip_h", "Flip H", "水平翻转", false, "input_sizing"),
+    on("input_flip_v", "Flip V", "垂直翻转", false, "input_sizing"),
 ];
+/// Sizing of something that fills the frame, in one group: the timeline (with blanking), a still that is compared with, the picture that goes into a node.
+const fn sizing(i: usize, group: &'static str) -> ParamDef {
+    match i {
+        sz::POSITION => v2("position", "Position", "位置", [0., 0.], PX, [-3840., 3840.], "px", group),
+        sz::ZOOM => v2("zoom", "Zoom", "缩放", [1., 1.], [0., 100.], [0., 4.], "", group),
+        sz::ROTATION => ang("rotation", "Rotation", "旋转", 0., group),
+        sz::PITCH => f("pitch", "Pitch", "俯仰", 0., [-89., 89.], [-45., 45.], "°", group),
+        sz::YAW => f("yaw", "Yaw", "偏航", 0., [-89., 89.], [-45., 45.], "°", group),
+        sz::FLIP_H => on("flip_h", "Flip H", "水平翻转", false, group),
+        sz::FLIP_V => on("flip_v", "Flip V", "垂直翻转", false, group),
+        _ => p("blanking", "Blanking L/R/T/B", "遮幅 左/右/上/下", Vec4, [0.; 4], [0., 32768.], [0., 1920.], "px", group),
+    }
+}
+const OUT: &str = "output_sizing";
+const REF: &str = "reference_sizing";
+const NOD: &str = "sizing";
+static OUTPUT_SIZING: [ParamDef; sz::COUNT] = [sizing(0, OUT), sizing(1, OUT), sizing(2, OUT), sizing(3, OUT), sizing(4, OUT), sizing(5, OUT), sizing(6, OUT), sizing(7, OUT)];
+static REFERENCE_SIZING: [ParamDef; sz::BLANKING] = [sizing(0, REF), sizing(1, REF), sizing(2, REF), sizing(3, REF), sizing(4, REF), sizing(5, REF), sizing(6, REF)];
 static CLIP_AUDIO: [ParamDef; ca::COUNT] = [
     f("volume", "Volume", "音量", 0., [-100., 30.], [-60., 12.], "dB", "volume"),
     f("pan", "Pan", "声像", 0., [-100., 100.], [-100., 100.], "", "volume"),
     f("pitch", "Pitch", "音高", 0., [-24., 24.], [-12., 12.], "st", "pitch"),
     ch("fade_in_curve", "Fade In Curve", "淡入曲线", AFADE, 1, "fades"),
     ch("fade_out_curve", "Fade Out Curve", "淡出曲线", AFADE, 1, "fades"),
+    // how its sound is stretched, where its speed or its warp markers ask for it
+    ch("stretch", "Stretch", "拉伸方式", STRETCH, 0, "pitch"),
 ];
+/// By what it is; as a voice (its waveform is spliced, nothing of it is smeared), as anything (its spectrum is stretched).
+pub const STRETCH: &[&str] = &["auto", "voice", "general"];
 macro_rules! eq { ($t:literal,$f:literal,$g:literal,$q:literal,$n:literal,$ty:literal,$fr:literal,$qv:literal) => { [
     ch($t, concat!("Band ", $n, " Type"), concat!("频段 ", $n, " 类型"), EQ_TYPE, $ty, "eq"),
     f($f, concat!("Band ", $n, " Frequency"), concat!("频段 ", $n, " 频率"), $fr, [20., 20000.], [20., 20000.], "Hz", "eq"),
@@ -188,6 +224,8 @@ static NODE: [ParamDef; np::COUNT] = [
     v4("hdr_global", "Global", "全局", ZONE, [-8., 8.], W, "hdr"),
     v4("hdr_ranges", "Upper limits of dark zones", "暗区上限", [-4., -1.5, 1., 0.75], [-12., 12.], [-8., 8.], "hdr"),
     v4("hdr_ranges2", "Lower limits of light zones", "亮区下限", [-1., 1.5, 4., 0.], [-12., 12.], [-8., 8.], "hdr"),
+    // light: stops of each channel, zones that begin at their limit and go on to the end; perceptual: the hue plane of Oklab, zones that share every tone between them
+    ch("hdr_space", "Wheel space", "色轮空间", &["light", "perceptual"], 0, "hdr"),
     f("shadows", "Shadow Recovery", "阴影恢复", 0., HUN, HUN, "", "primary"),
     f("highlights", "Highlight Recovery", "高光恢复", 0., HUN, HUN, "", "primary"),
     f("mid_detail", "Midtone detail", "中间调细节", 0., HUN, HUN, "", "primary"),
@@ -226,6 +264,11 @@ static NODE: [ParamDef; np::COUNT] = [
     f("qual_grow", "Shrink / grow", "收缩/扩展", 0., [-100., 100.], [-20., 20.], "px", "qualifier"),
     f("qual_inout", "In/out ratio", "内外比", 0., [-1., 1.], [-1., 1.], "", "qualifier"),
     v2("qual_clip", "Clip", "裁切", [0., 1.], U, U, "", "qualifier"),
+    // of the volume: where distances of colours are measured, how far around the strokes it reaches, its soft edge, and what is taken out of the picture of its colour
+    ch("qual_space", "Key space", "键空间", &["rgb", "yuv", "lab", "hsl"], 0, "qualifier"),
+    f("qual_size", "Reach", "范围", 0.06, [0., 1.], [0., 0.4], "", "qualifier"),
+    f("qual_soft", "Key softness", "键柔化", 0.04, [0., 1.], [0., 0.4], "", "qualifier"),
+    f("qual_despill", "Despill", "去溢色", 0., [0., 100.], [0., 100.], "%", "qualifier"),
     f("key_gain", "Key gain", "键增益", 1., [0., 4.], U, "", "key"),
     f("key_offset", "Key offset", "键偏移", 0., [-1., 1.], [-1., 1.], "", "key"),
     on("key_invert", "Key invert", "键反转", false, "key"),
@@ -235,6 +278,43 @@ static NODE: [ParamDef; np::COUNT] = [
     f("soft_low", "Soft clip low", "柔切 低", 0., [0., 100.], [0., 100.], "", "softclip"),
     f("soft_high", "Soft clip high", "柔切 高", 0., [0., 100.], [0., 100.], "", "softclip"),
     p("curve_mix", "Curve intensity", "曲线强度", Vec4, [100.; 4], [0., 100.], [0., 100.], "%", "curves"),
+    // the picture that goes into the node, in the frame; `key_moves`: what the node keys goes with it (else it lies where it was drawn)
+    sizing(0, NOD), sizing(1, NOD), sizing(2, NOD), sizing(3, NOD), sizing(4, NOD), sizing(5, NOD), sizing(6, NOD),
+    on("key_moves", "Key moves too", "键随画面移动", false, NOD),
+    // the picture of another medium as a key, frame by frame beside the clip's own (`pn_model::mattes`)
+    txt("matte", "External matte", "外部遮罩", "key"),
+    ch("matte_channel", "Matte channel", "遮罩通道", crate::mattes::CHANNELS, 0, "key"),
+    int("matte_offset", "Matte offset", "遮罩偏移", 0., [-100000., 100000.], "key"),
+    // of the node's LUT, on top of the mix that it was given
+    f("lut_intensity", "LUT intensity", "LUT 强度", 100., [0., 100.], [0., 100.], "%", "lut"),
+    // which of the node's kept curves (`pn_model::shapes`): its keys are those of the curves
+    f("curve_shape", "Curves", "曲线", 0., [0., 4096.], [0., 4096.], "", "shapes"),
+    // of the colours that the node takes to others (`Node::warp`)
+    f("warp_mix", "Warp strength", "扭曲强度", 100., [0., 100.], [0., 100.], "%", "warp"),
+    f("warp_smooth", "Warp smoothing", "扭曲平滑", 0., [0., 100.], [0., 100.], "%", "warp"),
+    ang("warp_axis", "Chroma axis", "色度轴", 30., "warp"),
+    // what the node works on: the numbers of a space ("" = the working space, "lab" = CIE L*a*b*), and which of its channels it changes
+    txt("node_space", "Node space", "节点空间", NOD),
+    on("channel_1", "Channel 1", "通道 1", true, NOD),
+    on("channel_2", "Channel 2", "通道 2", true, NOD),
+    on("channel_3", "Channel 3", "通道 3", true, NOD),
+    // its key is what there is of the clip
+    on("alpha_out", "Key is transparency", "键作为透明度", false, "key"),
+    // seven vectors of hue: density, saturation, hue, centre; how far each reaches towards the next
+    v4("slice_red", "Red slice", "红切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    v4("slice_skin", "Skin slice", "肤色切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    v4("slice_yellow", "Yellow slice", "黄切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    v4("slice_green", "Green slice", "绿切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    v4("slice_cyan", "Cyan slice", "青切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    v4("slice_blue", "Blue slice", "蓝切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    v4("slice_magenta", "Magenta slice", "品红切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    f("slice_red_soft", "Red softness", "红柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    f("slice_skin_soft", "Skin softness", "肤色柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    f("slice_yellow_soft", "Yellow softness", "黄柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    f("slice_green_soft", "Green softness", "绿柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    f("slice_cyan_soft", "Cyan softness", "青柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    f("slice_blue_soft", "Blue softness", "蓝柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    f("slice_magenta_soft", "Magenta softness", "品红柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
 ];
 /// What tracking writes into a window.
 pub const TRACKED: [&str; 5] = ["track_pos", "track_scale", "track_rotation", "track_shear", "track_persp"];
@@ -251,10 +331,19 @@ static WINDOW: [ParamDef; wp::COUNT] = [
     // stretch along x against y and shear, logarithmic; tilt away from the picture, per picture height
     v2("track_shear", "Track shear", "跟踪切变", [0., 0.], [-4., 4.], [-1., 1.], "", "tracking"),
     v2("track_persp", "Track perspective", "跟踪透视", [0., 0.], [-16., 16.], [-1., 1.], "", "tracking"),
+    // which of its kept outlines (`pn_model::shapes`): its keys are those of the points
+    f("shape", "Shape", "形状", 0., [0., 4096.], [0., 4096.], "", "shapes"),
+    // of an outline: what is done to its mask before its softness, as with the key of a qualifier (denoise, clean black, clean white, blur)
+    v4("matte_clean", "Clean", "净化", [0., 0., 1., 0.], [0., 100.], U, "matte"),
+    f("matte_grow", "Shrink / grow", "收缩/扩展", 0., [-100., 100.], [-20., 20.], "px", "matte"),
+    f("matte_inout", "In/out ratio", "内外比", 0., [-1., 1.], [-1., 1.], "", "matte"),
+    v2("matte_clip", "Clip", "裁切", [0., 1.], U, U, "", "matte"),
 ];
 /// Those of a mixer of nodes: its pictures are opaque, a stencil has nothing to hold.
 pub const MIX_MODES: &[&str] = BLEND_MODES.split_at(23).0;
-static LAYER: [ParamDef; lp::COUNT] = [ch("blend", "Composite", "合成模式", MIX_MODES, 0, "mixer"), f("opacity", "Opacity", "不透明度", 1., U, U, "", "mixer")];
+static LAYER: [ParamDef; lp::COUNT] = [ch("blend", "Composite", "合成模式", MIX_MODES, 0, "mixer"), f("opacity", "Opacity", "不透明度", 1., U, U, "", "mixer"),
+    // of a parallel mixer
+    ch("join", "Branches", "分支合成", &["average", "sum"], 0, "mixer")];
 static TRANSFORM_NODE: [ParamDef; tn::COUNT] = [txt("in_space", "Input Space", "输入空间", "transform"), txt("out_space", "Output Space", "输出空间", "transform"), ch("tone_map", "Tone Mapping", "色调映射", TONEMAP, 0, "transform"), on("gamut_map", "Gamut Compression", "色域压缩", false, "transform")];
 
 macro_rules! schema_fn { ($($n:ident = $id:literal, $en:literal, $zh:literal, $cat:literal, $t:ident;)*) => { $(pub fn $n() -> &'static ParamSchema { static S: ParamSchema = ParamSchema { id: $id, en: $en, zh: $zh, category: $cat, defs: &$t, flags: 0 }; &S })* } }
@@ -267,6 +356,8 @@ schema_fn! {
     layer = "mixer", "Mixer", "混合器", "grade", LAYER;
     transform_node = "transform_node", "Color Space Transform", "色彩空间转换", "grade", TRANSFORM_NODE;
     title = "title", "Title", "标题", "title", TITLE;
+    output_sizing = "output_sizing", "Output sizing", "输出尺寸", "grade", OUTPUT_SIZING;
+    reference_sizing = "reference_sizing", "Reference sizing", "参考尺寸", "grade", REFERENCE_SIZING;
     job = "job", "Render job", "渲染任务", "render", JOB;
 }
 

@@ -537,6 +537,58 @@ fn whole(t: &mut T, of: Option<&[u8]>) -> Vec<u8> {
     }
     panic!("{} for {:?}", last.len(), of.map(<[u8]>::len));
 }
+/// Presets of a node in its menu, and the shared nodes of the menu that adds: each is seen before it is chosen, and stands; looking changes nothing.
+#[test]
+fn presets_and_shared_nodes_of_a_graph() {
+    let (mut t, id) = over(checker(&[]));
+    let call = |t: &T, a: serde_json::Value| t.sh.s.app.call(&Ctx::none(), "grade_node", a).unwrap().json;
+    call(&t, json!({"op": "add", "clip": format!("clip:{id}"), "kind": "corrector"}));
+    t.frames(3);
+    let node = t.clip(id).grade.as_ref().unwrap().output;
+    t.sh.s.app.call(&Ctx::none(), "param_set", json!({"targets": [format!("node:{id}/{node}")], "values": {"gain": [0.2, 0.2, 0.2, 0.2]}})).unwrap();
+    // a node that is shared and stands in no clip that is chosen
+    let c = t.sh.s.app.call(&Ctx::none(), "place", json!({"source": {"kind": "generator", "generator": "solid", "duration": "1s"}, "mode": "append"})).unwrap().json["video"][0].clone();
+    let n = call(&t, json!({"op": "add", "clip": c, "kind": "corrector"}))["node"].clone();
+    t.sh.s.app.call(&Ctx::none(), "param_set", json!({"targets": [format!("node:{}/{n}", c.as_str().unwrap().trim_start_matches("clip:"))], "values": {"gain": [0.3, 0.3, 0.3, 0.3]}})).unwrap();
+    call(&t, json!({"op": "share", "clip": c, "node": n, "name": "Dusk"}));
+    t.frames(3);
+    t.sh.s.page = Page::Color;
+    t.frames(6);
+    t.select(Obj::Clip(id));
+    t.frames(60);
+    let with = whole(&mut t, None);
+    let look = |t: &mut T, way: &[&str], name: &str, open: &dyn Fn(&mut T)| {
+        t.select(Obj::Clip(id));
+        t.frames(6);
+        let before = t.state();
+        open(t);
+        t.frames(2);
+        t.menu(way);
+        t.pass(0.3);
+        t.frames(3);
+        assert!(t.sh.s.preview.as_deref().is_some_and(|n| n.contains(name)), "{name}: {:?}", t.sh.s.preview);
+        assert_eq!(t.playing(), None, "{name} stands");
+        let seen = whole(t, Some(&with));
+        assert!(points(&with, &seen, 8) > 1000, "{name} is in the picture");
+        for _ in 0..4 {
+            t.go("key escape");
+            t.frames(2);
+        }
+        t.away();
+        t.gone();
+        assert_eq!(t.state(), before, "{name}: looking changes nothing");
+    };
+    let card = move |t: &mut T| {
+        let p = t.hl.tree().nodes.iter().find(|n| n.addr == format!("node:{id}/{node}") && n.path.contains("nodes") && n.rect.w > 40.0).unwrap().path.clone();
+        t.go(&format!("rclick {p}"));
+    };
+    look(&mut t, &["Node presets", "Vignette"], "Vignette", &card);
+    let add = |t: &mut T| {
+        let p = t.hl.tree().nodes.iter().find(|n| n.role == Role::Button && n.path.contains("nodes") && n.path.ends_with("nodes.add")).unwrap().path.clone();
+        t.go(&format!("click {p}"));
+    };
+    look(&mut t, &["Shared nodes", "Dusk"], "Dusk", &add);
+}
 /// A node that the pointer rests on is left out of the picture, by the viewer alone; leaving it, a press and Esc bring it back.
 #[test]
 fn a_node_is_left_out() {

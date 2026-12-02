@@ -51,9 +51,11 @@ pub fn parts(p: &Project, seq: &Sequence, range: (i64, i64), s: &ExportSettings,
             unique = format!("{name} {k}");
             k += 1;
         }
-        let (rate, w, h) = match v.filter(|v| s.source_size && v.rate.fps() > 0.0 && !m.is_some_and(|m| m.info.is_still())) {
-            Some(v) => (v.rate, v.width & !1, v.height & !1),
-            None => (seq.rate, seq.width, seq.height),
+        let nested = p.seq(c.sequence).filter(|_| c.kind == ClipKind::Compound);
+        let (rate, w, h) = match (v.filter(|v| s.source_size && v.rate.fps() > 0.0 && !m.is_some_and(|m| m.info.is_still())), nested.filter(|_| s.source_size)) {
+            (Some(v), _) => (v.rate, v.width & !1, v.height & !1),
+            (None, Some(q)) => (q.rate, q.width & !1, q.height & !1),
+            _ => (seq.rate, seq.width, seq.height),
         };
         let handles = reach(p, t, c, rate, s.handles as i64);
         let mut one = (***c).clone();
@@ -66,7 +68,12 @@ pub fn parts(p: &Project, seq: &Sequence, range: (i64, i64), s: &ExportSettings,
             one.src_in = one.src_in - if one.reverse { after } else { before }.mul_f64(one.speed.abs());
             one.key_origin = one.key_origin - before;
         }
-        let dur = rate.snap(one.dur + before + after).max(rate.frame_dur());
+        // (a timeline at another rate ends inside of a frame of this one: its file ends with it)
+        let whole = match nested.filter(|_| s.source_size && one.speed == 1.0 && !one.reverse) {
+            Some(q) => one.dur.min(q.duration() - one.src_in),
+            None => one.dur,
+        };
+        let dur = rate.snap(whole + before + after).max(rate.frame_dur());
         (one.start, one.dur) = (Time::ZERO, dur);
         let mut r = Sequence {
             name: unique.clone(),
@@ -82,6 +89,10 @@ pub fn parts(p: &Project, seq: &Sequence, range: (i64, i64), s: &ExportSettings,
             let of = m.info.tc_rate.unwrap_or(rate);
             r.start_tc = rate.snap(of.from_frame(tc) + one.src_in.max(Time::ZERO));
             r.drop_frame = m.info.drop_frame && rate == of;
+        }
+        if let Some(q) = nested.filter(|q| q.start_tc != Time::ZERO) {
+            r.start_tc = rate.snap(q.start_tc + one.src_in.max(Time::ZERO));
+            r.drop_frame = q.drop_frame && rate == q.rate;
         }
         // the sound that is linked to it
         for at in seq.audio.iter() {

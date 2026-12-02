@@ -10,9 +10,9 @@ The footage in the pictures of this manual is generated; no camera recorded it. 
 
 The **top bar** says what is open: the menu with the mark, the project, the timeline, a dot while changes are newer than the file, the colour pipeline of what is selected (press it to change it), the rate, the playback resolution, the agent chip, the second display, the list of panels and the command palette.
 
-The **bottom bar** has the pages, eleven toggles, a line of hints and the state of the machine. The hint line says what the pointer is over and what a press or a drag will do, and when a key does nothing it says why. At the right are background work, the cache, the GPU, dropped frames and free space; each opens its list.
+The **bottom bar** has the pages, twelve toggles, a line of hints and the state of the machine. The hint line says what the pointer is over and what a press or a drag will do, and when a key does nothing it says why. At the right are background work, the cache, the GPU, dropped frames and free space; each opens its list.
 
-The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Skimming (`⇧S`), Loop (`⌘L`), Use proxies (`⌥⌘P`), Beside (`⌥9`), Compare (`C`), Bypass everything (`P`), Show key (`H`), Write automation, and the count of what is soloed (`S`). Nothing else stays on without being seen.
+The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Ripple keeps sync, Skimming (`⇧S`), Loop (`⌘L`), Use proxies (`⌥⌘P`), Beside (`⌥9`), Compare (`C`), Bypass everything (`P`), Show key (`H`), Write automation, and the count of what is soloed (`S`). Nothing else stays on without being seen.
 
 **Panels** are the Browser, the Viewer, the Inspector, the Timeline, Nodes, Scopes, Keyframes, the Mixer, Loudness, Meters, the Queue, History and Assemble. `⌥⌘1` to `⌥⌘9` show and hide nine of them on the page where you are; the others are in the list of panels in the top bar. A panel keeps its scroll and its zoom on every page. Drag the gaps between panels to change sizes; `⌥⌘0` restores the page; `` ` `` makes the panel under the pointer as large as the window.
 
@@ -32,22 +32,37 @@ The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Skim
 - Numbers: drag them, or double-click and type; sums such as `1+2` are worked out. A value that is not possible stays in the field with the range that is.
 - Two fingers pan, pinch or `⌘`-scroll zooms at the pointer, `Z` fits the panel under the pointer.
 
+### Without a pointer
+
+Everything in the window is reached by keys when Keyboard navigation is on (System Settings, Keyboard). `Tab` and `⇧Tab` go from stop to stop; a line is drawn around what has the keyboard.
+
+- Controls that stand together are one stop: the arrows go from one to the next, `Space` or `↩` presses, `[` and `]` change a slider, knob, fader or wheel.
+- A list, a tree, the nodes, the points of a curve and the timeline are one stop each: `↑` `↓` choose in it, `⌘↑` `⌘↓` its first and last.
+- `⌃↩` opens the menu of what has the keyboard, else of what is selected.
+- The edges between panels and under tracks come last: the arrows go from one to the next, `[` and `]` pull.
+- Nodes: `Space` on the end of a wire and then on another end connects them, `⌫` on a wire removes it.
+- A parameter follows another one: `⌥⌘C` copies the address of the one, `=@` and that address are typed into the other.
+- Transcript: `[` and `]` carry the chosen words (of one word its paragraph) to the paragraph before or behind.
+- The size of the interface is `⌥⌘=` and `⌥⌘-`; increased contrast and reduced motion follow the system or are set in the settings of the application.
+
 ## Media
 
-![The Media page](images/media.png)
+![The Media page](images/media.jpg)
 
 - **Locations**, at the left: favourites, volumes, cameras (volumes with a folder structure of a known camera).
-- **Files**: what lies in the chosen place. Files are played and skimmed without being imported. A tick marks what is in the project. Below: `Import media`, which leaves the files where they are, and `Copy and import`, which copies cards with all their companion files, reads every copy back and compares checksums (xxHash64 or MD5) and writes a list (MHL).
+- **Files**: what lies in the chosen place. Files are played and skimmed without being imported. A tick marks what is in the project. Below: `Import media`, which leaves the files where they are, and `Copy and import`, which copies cards with all their companion files, reads every copy back and compares checksums (xxHash64 or MD5) and writes a list (MHL). Beside them: the checksum, the ingest preset and where to copy to.
 - **Viewer** and **Inspector** for what is selected: metadata, input colour space and the evidence for it, range, exposure, sound.
 - **Pool**, at the bottom: the bins of the project, smart bins (a search that keeps itself up to date; the generators are there too) and bins by camera.
 
 A card that Pounce has ejected may be taken out; if it is in use Pounce says what uses it.
 
+[Media](media.md) has the rest.
+
 ## Edit
 
-![The Edit page](images/edit.png)
+![The Edit page](images/edit.jpg)
 
-- **Browser**, at the left, with its views as tabs: Pool, Effects, Transitions, Titles, Generators, Looks, Index (edits, markers and subtitles as a list) and Transcript (the last ones under the three dots).
+- **Browser**, at the left, with its views as tabs: Pool, Effects, Transitions, Titles, Generators, Looks, Index (edits, markers, sound, comments, subtitles and tracks as lists, and Compare) and Transcript (the last ones under the three dots).
 - **Viewer** in the middle: the timeline, or the source when one is selected; `⌥9` (Beside) shows both. The name at its upper left says which it is.
 - **Inspector** at the right, with the tabs All, Video, Audio, Nodes and Metadata. A diamond beside a value sets a keyframe.
 - **Edit bar**: the commands used most, with their names, and at the right the zoom of the timeline and the height of its tracks.
@@ -57,20 +72,20 @@ In a track header: the track's number (bright on a target track, where placed ma
 
 ## Color
 
-![The Color page](images/color.png)
+![The Color page](images/color.jpg)
 
 - **Shots**, at the left: one picture for every clip of the visible video tracks. Glyphs say what a shot has: a grade, a window, a tracker, a LUT, keyframes.
 - **Viewer** with the overview below it.
 - **Nodes**: the graph of the clip; the tabs are Clip, Timeline, Group and Composition.
 - **Scopes**: choose the kind above each. The arrow shows them in a window of their own.
-- **Inspector**, below, in two parts: Wheels, Log, HDR, Bars and RGB mixer at the left; Curves, Hue, Qualifier, Windows, Tracker, Detail, Key and Looks in the middle.
+- **Inspector**, below, in two parts: Wheels, Log, HDR, Bars and RGB mixer at the left; Curves, Hue, Qualifier, Windows, Tracker, Detail, Key, Looks, Sizing, Warper and Color slice in the middle.
 - **Keyframes** at the right.
 
-[Colour](color.md) has the rest.
+[Colour](color.md) has the rest, [Compositions](compositions.md) what the tab Composition is.
 
 ## Audio
 
-![The Audio page](images/audio.png)
+![The Audio page](images/audio.jpg)
 
 - **Timeline** with the same tracks as on Edit; under a track its automation lanes.
 - **Viewer** and **Inspector**: of a clip, a track or a bus.
@@ -81,7 +96,7 @@ In a track header: the track's number (bright on a target track, where placed ma
 
 ## Deliver
 
-![The Deliver page](images/deliver.png)
+![The Deliver page](images/deliver.jpg)
 
 - **Queue**: the card New job, then the jobs in their order, and `Render all`.
 - **Viewer**: the picture as it will be written.
@@ -90,8 +105,17 @@ In a track header: the track's number (bright on a target track, where placed ma
 
 [Deliver](deliver.md) has the rest.
 
+## Layouts
+
+- Right press on the head of a panel: Maximize, hide it, or (most panels) put it into a window of its own. Closing that window brings the panel back.
+- Right press on a page in the page bar: Hide this page. Show all pages brings them back; a hidden page still opens by its key.
+- Settings, Workspaces: keep the layout of all pages under a name and load it again. Usual, Fast cutting and Vertical pictures come with Pounce. Fast cutting (Layout for fast cutting in the palette) opens Edit with the quick strip over the tracks, the whole film in a strip under them, and more room for the picture.
+- With a vertical timeline, or a vertical recording in the source viewer, the viewer stands in a column of its own on Media, Edit, Audio and Deliver.
+- Settings, Density, Compact: rows and controls are smaller and letters are not, so more is seen. Interface size changes both.
+- `⌥⌘0` resets the layout of the page.
+
 ## A second display
 
 The button in the top bar, or `⌃⌘2`, opens a second window. Its layouts are Reference, Scopes, Grade, Media and Mixer. `⇧⌘F` is the cinema viewer: the picture alone, over the whole screen. Picture on another display (in the palette) shows a clean picture on a display of your choice.
 
-Next: [Editing in depth](editing.md).
+Next: [Media](media.md).

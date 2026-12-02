@@ -24,6 +24,7 @@ features! {
     MarkerNotes = "marker notes",
     MarkerColors = "marker colors",
     MarkerKeywords = "marker keywords",
+    MarkerDrawings = "drawings on markers",
     Chapters = "chapters",
     InOutMarks = "timeline in and out points",
     TimelineGrade = "timeline grade",
@@ -44,6 +45,8 @@ features! {
     DisabledClips = "disabled clips",
     ClipLabels = "clip labels",
     ClipNotes = "clip notes",
+    ClipRoles = "roles of clips",
+    KeyPolicies = "what keyframes do with trims",
     Links = "links between clips",
     Titles = "titles",
     TitleStyle = "title font and layout",
@@ -64,11 +67,14 @@ features! {
     Freeze = "freeze frames",
     SpeedRamps = "speed ramps",
     RetimeQuality = "retime processing",
+    FlowChoices = "choices of optical flow",
     PitchFollowsSpeed = "pitch that follows speed",
     Position = "position",
     Zoom = "zoom",
     Rotation = "rotation",
     Anchor = "anchor points",
+    InputSizing = "input sizing",
+    OutputSizing = "output sizing and blanking",
     Orient = "turning along the path",
     Perspective = "pitch and yaw",
     Flip = "flips",
@@ -159,6 +165,7 @@ fn timeline(p: &Project, s: &Sequence, u: &mut Usage) {
     on(!s.comments.is_empty(), Comments);
     on(!s.notes.is_empty(), TimelineNotes);
     on(s.grade.is_some(), TimelineGrade);
+    on(!s.sizing.is_empty(), OutputSizing);
     on(!s.master.is_empty() || !s.master_fx.is_empty(), MasterStrip);
     on(!s.buses.is_empty() || !s.vcas.is_empty() || s.feeds().any(|f| *f.1 != Feed::default()), Buses);
     on(!s.script.is_empty(), PrompterText);
@@ -178,7 +185,7 @@ fn timeline(p: &Project, s: &Sequence, u: &mut Usage) {
         };
         on(!t.name.is_empty() && t.name != label, named);
         on(t.label != LabelColor::None, TrackLabels);
-        on(t.locked || !t.sync_lock || !t.target || !t.auto_select || t.source != 0 || t.height != 0.0, TrackState);
+        on(t.locked || t.position_lock || !t.sync_lock || !t.target || !t.auto_select || t.source != 0 || t.height != 0.0, TrackState);
         on(t.muted && !t.clips.is_empty(), MutedTracks);
         on(t.solo && !t.clips.is_empty(), SoloTracks);
         on(!t.audio.is_empty() || !t.afx.is_empty(), TrackStrip);
@@ -220,6 +227,7 @@ fn markers(list: &[Marker], kind: Feature, at: &str, u: &mut Usage) {
             (!m.note.is_empty(), Feature::MarkerNotes),
             (m.color != LabelColor::None, Feature::MarkerColors),
             (!m.keywords.is_empty(), Feature::MarkerKeywords),
+            (!m.shapes.is_empty(), Feature::MarkerDrawings),
             (m.chapter.is_some(), Feature::Chapters),
         ] {
             if yes {
@@ -258,6 +266,8 @@ fn clip(s: &Sequence, t: &Track, c: &Clip, u: &mut Usage) {
     on(!c.enabled, DisabledClips);
     on(c.label != LabelColor::None, ClipLabels);
     on(!c.note.is_empty(), ClipNotes);
+    on(!c.role.is_empty(), ClipRoles);
+    on(c.keys_go != KeysGo::default(), KeyPolicies);
     on(c.link != 0, Links);
     on(title && t.kind == TrackKind::Video, Titles);
     on(matches!(c.kind, ClipKind::Generator | ClipKind::Comp), Generators);
@@ -272,6 +282,7 @@ fn clip(s: &Sequence, t: &Track, c: &Clip, u: &mut Usage) {
     on(c.freeze, Freeze);
     on(c.remap.len() > 1 && !c.freeze, SpeedRamps);
     on(c.retime != RetimeMode::Nearest, RetimeQuality);
+    on(c.flow != Flow::default(), FlowChoices);
     on(!c.preserve_pitch, PitchFollowsSpeed);
     on(c.stabilization.is_some(), Stabilization);
     on(c.input.is_own(), ClipInput);
@@ -295,6 +306,7 @@ fn clip(s: &Sequence, t: &Track, c: &Clip, u: &mut Usage) {
             "zoom" => (Zoom, TransformKeys),
             "rotation" => (Rotation, TransformKeys),
             "orient" => (Orient, OtherKeys),
+            k if k.starts_with("input_") => (InputSizing, OtherKeys),
             "anchor" => (Anchor, TransformKeys),
             "pitch" if video => (Perspective, OtherKeys),
             "pitch" => (PitchShift, OtherKeys),

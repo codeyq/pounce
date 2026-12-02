@@ -122,12 +122,78 @@ fn piece(x: &[f32], rate: u32, lo: f64, from: f64, to: f64) -> Vec<Part> {
     });
     judge(&heard, x, rate, lo, from, to)
 }
+/// How a stretch of voices goes up and down, and how much of it has a pitch: of somebody who speaks both are high, between words it is quiet and vowels
+/// ring; of many at once neither, the pauses of one are filled by the others and their pitches are none together. (Spread of the loudness where voices are,
+/// 300 to 4000 Hz, by its mean; share of what sounds that has one pitch.)
+pub fn voices(x: &[f32], rate: u32) -> (f32, f32) {
+    let k = |hz: f32| 1.0 - (-std::f32::consts::TAU * hz / rate as f32).exp();
+    let (low, high) = (k(300.0), k(4000.0));
+    let (mut a, mut b) = (0f32, 0f32);
+    let hop = (rate / 100).max(1) as usize;
+    let mut env: Vec<f32> = Vec::with_capacity(x.len() / hop + 1);
+    for c in x.chunks(hop) {
+        let mut e = 0.0;
+        for v in c {
+            a += low * (v - a);
+            b += high * ((v - a) - b);
+            e += b * b;
+        }
+        env.push((e / c.len() as f32).sqrt());
+    }
+    // (over three hundredths of a second: not the pitch)
+    let env: Vec<f32> = (0..env.len()).map(|i| { let s = &env[i.saturating_sub(1)..(i + 2).min(env.len())]; s.iter().sum::<f32>() / s.len() as f32 }).collect();
+    let mean = env.iter().sum::<f32>() / env.len().max(1) as f32;
+    if mean < 1e-5 {
+        return (9.0, 1.0);
+    }
+    let spread = (env.iter().map(|e| (e - mean) * (e - mean)).sum::<f32>() / env.len() as f32).sqrt() / mean;
+    // the pitch, of a tenth of the rate
+    let d = (rate / 8000).max(1) as usize;
+    let y: Vec<f32> = x.chunks(d).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
+    let (n, step, lo, hi) = (400usize, 320usize, 20usize, 100usize);
+    let (mut sounds, mut pitched) = (0, 0);
+    let whole = (y.iter().map(|v| v * v).sum::<f32>() / y.len().max(1) as f32).sqrt();
+    let mut at = 0;
+    while at + n + hi < y.len() {
+        let w = &y[at..at + n];
+        let e: f32 = w.iter().map(|v| v * v).sum();
+        if (e / n as f32).sqrt() > 0.5 * whole {
+            sounds += 1;
+            let best = (lo..hi)
+                .map(|l| {
+                    let q = &y[at + l..at + l + n];
+                    let (c, f) = w.iter().zip(q).fold((0.0, 0.0), |s, (p, r)| (s.0 + p * r, s.1 + r * r));
+                    c / (e * f).sqrt().max(1e-9)
+                })
+                .fold(0f32, f32::max);
+            pitched += (best > 0.75) as usize;
+        }
+        at += step;
+    }
+    (spread, pitched as f32 / sounds.max(1) as f32)
+}
+/// Of many at once there is no rest and no pitch (`voices`); a voice in a hall or over noise has one of them at least, and what does not move at all is noise.
+fn many((spread, pitched): (f32, f32)) -> bool {
+    (0.11..0.42).contains(&spread) && pitched < 0.12
+}
+/// Seconds that are looked at for it.
+const AROUND: f64 = 1.5;
 /// The decisions, from what the classifier says about windows of the sound `x` (none: it cannot be asked).
 pub fn judge(heard: &[Heard], x: &[f32], rate: u32, lo: f64, from: f64, to: f64) -> Vec<Part> {
     let frames = activity::frames(x, rate);
     let own = if heard.is_empty() { activity::classify(x, rate) } else { vec![] };
     let said: Vec<_> = heard.iter().map(|h| (h.from, h.to, groups(h))).collect();
     let steps = ((to - from) / STEP - 1e-6).ceil().max(1.0) as usize;
+    // (asked only where somebody is heard, for a second at once)
+    let mut at_once: std::collections::HashMap<i64, bool> = Default::default();
+    let mut crowded = |c: f64| {
+        *at_once.entry(c.floor() as i64).or_insert_with(|| {
+            let m = c.floor() + 0.5;
+            let i = |t: f64| ((t.max(0.0) * rate as f64) as usize).min(x.len());
+            let w = &x[i(m - AROUND)..i(m + AROUND)];
+            w.len() as f64 >= AROUND * rate as f64 && many(voices(w, rate))
+        })
+    };
     (0..steps)
         .map(|k| {
             let (a, b) = (from + k as f64 * STEP, (from + (k + 1) as f64 * STEP).min(to));
@@ -160,6 +226,11 @@ pub fn judge(heard: &[Heard], x: &[f32], rate: u32, lo: f64, from: f64, to: f64)
             let pick = if v[0] >= 0.6 { 0 } else { (0..4).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap_or(3) };
             if w > 0.0 {
                 let pick = if v[pick] < SURE { 3 } else { pick };
+                // the classifier hears voices and takes many of them for one, or is sure of nothing
+                let voices = if pick == 0 { v[1] < 0.6 && like[0] != "whispering" } else { v[0] >= 0.12 && v[pick] < 0.5 && v[1] < 0.35 };
+                if voices && crowded(c) {
+                    return Part { from: a, to: b, kind: Kind::Crowd, sure: v[0].max(v[2]).min(1.0), like: "babble".into() };
+                }
                 return Part { from: a, to: b, kind: Kind::ALL[pick], sure: v[pick].min(1.0), like: like[pick].into() };
             }
             // the system has no classifier that answers: the features of our own, which know no crowds

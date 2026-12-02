@@ -2,7 +2,8 @@
 //! comes along when the master changes.
 use super::*;
 use pn_model::merge3;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::mem::take;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
@@ -175,16 +176,7 @@ fn adapt(p: &Project, c: &Clip, m: &Sequence, size: [u32; 2], src: Option<f64>) 
         }
         // places are pixels of the timeline
         if !c.video.is_default("position") {
-            match c.video.keys("position") {
-                Some(keys) => {
-                    let l: Vec<Keyframe> = keys.iter().map(|q| Keyframe { v: [q.v[0] * kx, q.v[1] * ky, 0.0, 0.0], ..q.clone() }).collect();
-                    n.video.set_keys(s, "position", l)?;
-                }
-                None => {
-                    let v = c.video.value(s, "position", Time::ZERO);
-                    n.video.set(s, "position", [v[0] * kx, v[1] * ky, 0.0, 0.0], None)?;
-                }
-            }
+            n.video.map_values(s, "position", Time::ZERO, &|_, v| [v[0] * kx, v[1] * ky, 0.0, 0.0]);
         }
     }
     Ok(n)
@@ -297,6 +289,87 @@ struct Told {
     /// Clips whose subject has to be found again.
     reframe: Vec<Id>,
 }
+/// A timeline without its clips and its tracks, marks and comments.
+fn frame_of(s: &Sequence) -> Sequence {
+    Sequence { video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], ..s.clone() }
+}
+/// What of a timeline as a whole comes from the master; the rest is as it is in `own`.
+fn followed(m: &Sequence, own: &Sequence) -> Sequence {
+    Sequence {
+        start_tc: m.start_tc,
+        drop_frame: m.drop_frame,
+        grade: m.grade.clone(),
+        fx: m.fx.clone(),
+        master: m.master.clone(),
+        master_fx: m.master_fx.clone(),
+        master_muted: m.master_muted,
+        buses: m.buses.clone(),
+        vcas: m.vcas.clone(),
+        linked: m.linked.clone(),
+        folders: m.folders.clone(),
+        script: m.script.clone(),
+        ..own.clone()
+    }
+}
+/// What the master gives beside clips: tracks (`homes`: theirs by the master's) and what it is as a whole. What it has not to say is as it is in the variant.
+fn beside(now: &Sequence, m: &Sequence, g: &Made, size: [u32; 2], homes: &HashMap<Id, Id>) -> Sequence {
+    let grade = m.grade.as_ref().map(|g| if same_shape(m, size) { Arc::new(ed::grade_into(g, (m.width, m.height), (size[0], size[1]))) } else { g.clone() });
+    let mut n = Sequence { grade, ..followed(m, &frame_of(now)) };
+    for (k, id, t) in &g.tracks {
+        n.list_mut(*k).push(Arc::new(Track { id: homes[id], ..t.clone() }))
+    }
+    pn_model::duck::follow(&mut n, homes);
+    n
+}
+/// Puts what the master gives beside clips, but for what was changed by hand in the variant since it was followed last.
+fn keep_by_hand(now: &mut Sequence, given: &Sequence, v: &Variant, told: &mut Told) -> Result<()> {
+    // (without what was given last everything that is there may be by hand: but for new tracks it stays)
+    let last = v.laid.as_deref().unwrap_or(given);
+    let whole = frame_of(now);
+    let mut theirs = frame_of(given);
+    // (being made, it has nothing by hand; and what the master says nothing of is as it is here)
+    let mut base = if v.tracks.is_empty() { whole.clone() } else { followed(last, &whole) };
+    let by_hand = whole != base;
+    // a graph is one thing
+    if whole.grade != base.grade {
+        if theirs.grade != base.grade && theirs.grade != whole.grade {
+            told.conflicts.push("the timeline grade: both changed it; what was set here was kept".into())
+        }
+        (base.grade, theirs.grade) = (whole.grade.clone(), whole.grade.clone());
+    }
+    let mut n = three_of(&base, &whole, &theirs, "the timeline", by_hand, told)?;
+    (n.video, n.audio, n.subs, n.markers, n.comments) = (take(&mut now.video), take(&mut now.audio), take(&mut now.subs), take(&mut now.markers), take(&mut now.comments));
+    *now = n;
+    for t in given.tracks() {
+        let label = now.track_label(t.id);
+        let Some(x) = now.list_mut(t.kind).iter_mut().find(|x| x.id == t.id) else { continue };
+        let x = Arc::make_mut(x);
+        let clips = take(&mut x.clips);
+        let new = v.tracks.values().all(|id| *id != t.id);
+        let base = last.track(t.id).filter(|_| !new).map_or_else(|| x.clone(), |b| (**b).clone());
+        let n = three_of(&base, x, t, &format!("track {label}"), *x != base, told)?;
+        *x = Track { id: t.id, kind: t.kind, clips, ..n };
+    }
+    // (what goes to a bus that is gone goes to the main one)
+    pn_model::mixing::rename(now, &mut |_| {});
+    Ok(())
+}
+fn three_of<T: serde::Serialize + serde::de::DeserializeOwned + Clone + PartialEq>(base: &T, ours: &T, theirs: &T, name: &str, by_hand: bool, told: &mut Told) -> Result<T> {
+    if ours == base || ours == theirs {
+        return Ok(theirs.clone());
+    }
+    if by_hand {
+        told.kept.push(format!("{name} was changed here"))
+    }
+    if theirs == base {
+        return Ok(ours.clone());
+    }
+    let (b, o, t) = (serde_json::to_value(base)?, serde_json::to_value(ours)?, serde_json::to_value(theirs)?);
+    let mut con: Vec<merge3::Conflict> = vec![];
+    let n = merge3::value(Some(&b), Some(&o), Some(&t), name, "", &mut con).unwrap_or(o);
+    told.conflicts.extend(con.into_iter().map(|x| format!("{} {}: {}; what was set here was kept", x.object, x.field, x.text)));
+    serde_json::from_value(n).with_context(|| format!("{name}, merged, cannot be read"))
+}
 /// Brings a variant to what its master gives now. The same for making one: there is nothing in it yet.
 fn follow(p: &mut Project, sid: Id) -> Result<Told> {
     let v = p.story.variants.get(&sid).cloned().with_context(|| format!("timeline:{sid} follows no other timeline"))?;
@@ -305,16 +378,20 @@ fn follow(p: &mut Project, sid: Id) -> Result<Told> {
     let mut told = Told { notes: g.notes.clone(), ..Default::default() };
     let mut now = (**p.seq(sid).with_context(|| format!("no timeline:{sid}"))?).clone();
     let mut next = Variant { made: BTreeMap::new(), tracks: BTreeMap::new(), seen: m.print(), ..v.clone() };
-    (now.rate, now.start_tc, now.drop_frame, now.sample_rate) = (m.rate, m.start_tc, m.drop_frame, m.sample_rate);
-    (now.grade, now.master, now.master_fx, now.master_muted) = (m.grade.clone(), m.master.clone(), m.master_fx.clone(), m.master_muted);
+    (now.rate, now.sample_rate) = (m.rate, m.sample_rate);
     if v.tracks.is_empty() {
         // what it has of its own may become another one's by hand
         (now.scaling, now.output, now.peak_nits, now.loudness, now.true_peak) = (m.scaling, m.output.clone(), m.peak_nits, m.loudness, m.true_peak);
+        // how the whole picture lies, and what is blank around it, is of the shape of the frame
+        if same_shape(&m, v.size) {
+            let (kx, ky) = (v.size[0] as f32 / m.width.max(1) as f32, v.size[1] as f32 / m.height.max(1) as f32);
+            now.sizing = m.sizing.clone();
+            now.sizing.map_values(schemas::output_sizing(), "position", Time::ZERO, &|_, x| [x[0] * kx, x[1] * ky, x[2], x[3]]);
+            now.sizing.map_values(schemas::output_sizing(), "blanking", Time::ZERO, &|_, x| [x[0] * kx, x[1] * kx, x[2] * ky, x[3] * ky]);
+        } else if m.sizing != ParamSet::default() {
+            told.notes.push("the sizing and blanking of the master's whole picture are of its shape: they did not come along".into());
+        }
     }
-    if same_shape(&m, v.size) {
-        now.grade = now.grade.map(|g| Arc::new(ed::grade_into(&g, (m.width, m.height), (v.size[0], v.size[1]))));
-    }
-    (now.buses, now.vcas, now.script) = (m.buses.clone(), m.vcas.clone(), m.script.clone());
     // ids of the clips that are there, by the master's
     let here: BTreeMap<Id, (Id, ClipRef)> = now.tracks().flat_map(|t| t.clips.iter().map(move |c| (c.id, (t.id, c.clone())))).collect();
     let ours: HashSet<Id> = v.made.values().map(|c| c.id).collect();
@@ -364,9 +441,7 @@ fn follow(p: &mut Project, sid: Id) -> Result<Told> {
                 if !moved_source {
                     for key in ["position", "zoom"] {
                         if o.video.animated(key) && !fresh.video.animated(key) {
-                            if let Some(keys) = o.video.keys(key) {
-                                fresh.video.set_keys(schemas::clip_video(), key, keys.to_vec())?;
-                            }
+                            fresh.video.take(key, &o.video)
                         }
                     }
                 }
@@ -433,20 +508,30 @@ fn follow(p: &mut Project, sid: Id) -> Result<Told> {
             told.conflicts.push(format!("{} {} would lie over a clip of the master: it was left out; undo brings it back", cid(c.id), c.name));
         }
     }
-    for (k, id, t) in &g.tracks {
-        let home = next.tracks[id];
-        if let Some(x) = now.list_mut(*k).iter_mut().find(|x| x.id == home) {
-            let x = Arc::make_mut(x);
-            *x = Track { id: home, clips: std::mem::take(&mut x.clips), ..t.clone() };
-        }
-    }
-    pn_model::duck::follow(&mut now, &next.tracks.iter().map(|(a, b)| (*a, *b)).collect());
-    // buses, sends and groups are its own: the same ones every time it follows
-    pn_model::mixing::rename(&mut now, &mut |id| {
+    // what the master gives beside clips, in ids of the variant: buses, sends and groups, effects, their outlines and windows are its own, the same ones every time
+    let homes = g.tracks.iter().map(|x| (x.1, next.tracks[&x.1])).collect();
+    let mut own = |id: &mut Id| {
         let own = v.tracks.get(id).copied().unwrap_or_else(|| p.new_id());
         next.tracks.insert(*id, own);
         *id = own;
-    });
+    };
+    let mut given = beside(&now, &m, &g, v.size, &homes);
+    pn_model::mixing::rename(&mut given, &mut own);
+    let mut fx = |e: &mut Effect| {
+        own(&mut e.id);
+        e.masks.iter_mut().for_each(|m| own(&mut Arc::make_mut(m).id))
+    };
+    given.fx.iter_mut().chain(&mut given.master_fx).for_each(&mut fx);
+    given.buses.iter_mut().flat_map(|b| &mut Arc::make_mut(b).afx).for_each(&mut fx);
+    for t in given.tracks_mut() {
+        let t = Arc::make_mut(t);
+        t.fx.iter_mut().chain(&mut t.afx).for_each(&mut fx)
+    }
+    if let Some(g) = &mut given.grade {
+        Arc::make_mut(g).nodes.iter_mut().flat_map(|n| &mut n.windows).for_each(|w| own(&mut w.id))
+    }
+    keep_by_hand(&mut now, &given, &v, &mut told)?;
+    next.laid = Some(Arc::new(given));
     let mine: HashSet<String> = now.markers.iter().map(|m| format!("{:?}{}", m.t, m.name)).collect();
     for k in &g.markers {
         if !mine.contains(&format!("{:?}{}", k.t, k.name)) {
@@ -681,7 +766,8 @@ fn extension(a: &Args) -> String {
         Some("image_sequence" | "still") => match word("image_format").unwrap_or("png16") {
             "jpeg" => "jpg".into(),
             "tiff8" | "tiff16" => "tif".into(),
-            "dpx10" => "dpx".into(),
+            "dpx10" | "dpx12" | "dpx16" => "dpx".into(),
+            "cineon" => "cin".into(),
             f => f.trim_end_matches(|c: char| c.is_ascii_digit()).into(),
         },
         Some("audio_only") => word("audio_file").unwrap_or("wav").into(),

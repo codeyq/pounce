@@ -38,8 +38,17 @@ pub const STRINGS: &[Entry] = &[
     ("assemble.cuts", "{n} shots, {s} s", "{n} 个镜头，{s} 秒"),
     ("assemble.other", "Alternative {i} of {n}", "备选 {i} / {n}"),
     ("assemble.faces", "Who is covered", "打码对象"),
-    ("assemble.faces_hint", "Press a row to leave that person visible", "按下某行，让此人保持可见"),
-    ("assemble.faces_none", "No faces were found. Detectors miss some: look at the footage yourself", "没有找到人脸。检测会有遗漏：请自行查看素材"),
+    ("assemble.faces_hint", "Press a row to leave it visible", "按下某行，让它保持可见"),
+    ("assemble.faces_none", "Nothing was found. Detectors miss some: look at the footage yourself", "没有找到。检测会有遗漏：请自行查看素材"),
+    ("assemble.kind_faces", "Faces", "人脸"),
+    ("assemble.kind_plates", "Plates", "车牌"),
+    ("assemble.kind_screens", "Screens", "屏幕"),
+    ("assemble.entry_person", "Person {n}", "人物 {n}"),
+    ("assemble.entry_plate", "Plate {n}", "车牌 {n}"),
+    ("assemble.entry_screen", "Screen {n}", "屏幕 {n}"),
+    ("assemble.entry_maybe", "Perhaps a screen {n}", "可能是屏幕 {n}"),
+    ("assemble.maybe_hint", "Flat, and shows something: a screen without a dark frame, paper, a poster or a sign. It stays visible unless you click it", "平面且有内容：无深色边框的屏幕、纸张、海报或招牌。点按前保持可见"),
+    ("assemble.one_kind", "One kind at least is looked for", "至少查找一种"),
     ("assemble.cover", "Cover {n}", "打码 {n} 项"),
     ("assemble.covered", "Covered · look at every picture before you deliver", "已打码 · 交付前请逐一查看"),
     ("assemble.visible", "stays visible", "保持可见"),
@@ -73,13 +82,28 @@ pub struct Assemble {
     /// Faces that were found, and the entries that stay visible.
     review: Option<Value>,
     visible: std::collections::BTreeSet<String>,
+    /// What is looked for: faces, plates, screens.
+    kinds: [bool; 3],
     task: Option<Task>,
     said: Arc<Mutex<Vec<Said>>>,
 }
 impl Default for Assemble {
     fn default() -> Self {
-        Assemble { kind: 0, music: 0, secs: 2, pace: 1, seed: 1, plan: None, swaps: Default::default(), judged: None, review: None, visible: Default::default(), task: None, said: Arc::default() }
+        Assemble { kind: 0, music: 0, secs: 2, pace: 1, seed: 1, plan: None, swaps: Default::default(), judged: None, review: None, visible: Default::default(), kinds: [true, false, false], task: None, said: Arc::default() }
     }
+}
+/// Kinds that can be covered, and what their entries are called.
+const KINDS: [((&str, &str), (&str, &str)); 3] = [
+    (("faces", "assemble.kind_faces"), ("person:", "assemble.entry_person")),
+    (("plates", "assemble.kind_plates"), ("plate:", "assemble.entry_plate")),
+    (("screens", "assemble.kind_screens"), ("screen:", "assemble.entry_screen")),
+];
+/// What may be a screen: it stays visible until it is clicked.
+const MAYBE: (&str, &str) = ("maybe:", "assemble.entry_maybe");
+/// "person:1" as it is called.
+fn called(entry: &str) -> String {
+    let of = KINDS.iter().map(|k| k.1).chain([MAYBE]).find_map(|k| Some((entry.strip_prefix(k.0)?, k.1)));
+    of.map_or_else(|| entry.to_string(), |(n, key)| trf(key, &[("n", n)]))
 }
 fn media_of(s: &Session) -> Vec<u64> {
     let sel = s.sel.iter().filter_map(|o| if let Obj::Media(i) = o { Some(*i) } else { None });
@@ -152,16 +176,20 @@ impl Assemble {
     pub fn judge(&mut self, ui: &mut Ui, s: &Session) {
         self.start(ui, s, tr("assemble.judge").text, |app, c| app.call(c, "assemble", json!({"op": "judge"})).map(|o| Said::Judged(o.json)));
     }
-    /// Looks for faces in the target clips; what is covered is decided in the list.
+    /// Looks for faces, plates and screens, as was chosen, in the target clips; what is covered is decided in the list.
     pub fn find_faces(&mut self, ui: &mut Ui, s: &Session) {
         let clips: Vec<Value> = s.target_clips().into_iter().filter(|c| s.is_video(c.id)).map(|c| json!(format!("clip:{}", c.id))).collect();
-        if !clips.is_empty() {
-            self.start(ui, s, tr("assemble.faces").text, move |app, c| app.call(c, "privacy", json!({"op": "find", "clips": clips})).map(|o| Said::Review(o.json)));
+        let kinds: Vec<&str> = KINDS.iter().zip(self.kinds).filter(|k| k.1).map(|k| k.0.0.0).collect();
+        if !clips.is_empty() && !kinds.is_empty() {
+            let a = json!({"op": "find", "clips": clips, "kinds": kinds});
+            self.start(ui, s, tr("assemble.faces").text, move |app, c| app.call(c, "privacy", a).map(|o| Said::Review(o.json)));
         }
     }
     pub fn cover(&mut self, ui: &mut Ui, s: &Session) {
         let Some(r) = &self.review else { return };
-        let a = json!({"op": "apply", "review": r["review"], "exclude": self.visible.iter().collect::<Vec<_>>(), "label": tr("assemble.faces").text});
+        // (by name: what may be a screen is covered when it is named)
+        let only: Vec<String> = self.found().into_iter().filter(|e| !self.visible.contains(e)).collect();
+        let a = json!({"op": "apply", "review": r["review"], "only": only, "label": tr("assemble.faces").text});
         self.start(ui, s, tr("assemble.faces").text, move |app, c| app.call(c, "privacy", a).map(|_| Said::Covered));
     }
     /// What was found, and what stays visible of it.
@@ -193,7 +221,7 @@ impl Assemble {
                 }
                 Said::Review(o) => {
                     self.review = Some(o);
-                    self.visible.clear();
+                    self.visible = self.found().into_iter().filter(|e| e.starts_with(MAYBE.0)).collect();
                 }
                 Said::Covered => {
                     let p = s.app.engine.doc.snapshot();
@@ -304,7 +332,7 @@ impl Assemble {
             let others = c["others"].as_array().cloned().unwrap_or_default();
             let x = if chosen > 0 { others.get(chosen - 1).unwrap_or(c) } else { c };
             let id = ui.make_id("cut");
-            let o = ui.interact(r, id, Sense::CLICK);
+            let o = ui.press_row("cuts", r, id);
             let lit = ui.row_fill(r, false, o.hovered, false);
             let pic = rect(r.x + 8.0, r.y + 3.0, 60.0, 34.0);
             let media = x["media"].as_u64().and_then(|m| s.f.p.media.get(&m).cloned());
@@ -369,6 +397,24 @@ impl Assemble {
                 self.cover(ui, s);
             }
         }
+        // what is looked for; another choice looks again
+        let busy = self.busy();
+        let mut line = r.cut_t(30.0).inset2(10.0, 4.0);
+        let was = self.kinds;
+        for (i, k) in KINDS.iter().enumerate() {
+            let name = tr(k.0.1);
+            let w = ui.draw.text.width(name.text, T11).ceil() + 34.0;
+            let last = self.kinds.iter().filter(|k| **k).count() == 1 && self.kinds[i];
+            let why = if last { Some(tr("assemble.one_kind").text) } else { None };
+            Toggle::new(Caption::keyed(k.0.0, name.text)).unavailable(why.filter(|_| !busy)).at(line.cut_l(w)).show(ui, &mut self.kinds[i]);
+            line.cut_l(4.0);
+        }
+        if busy {
+            self.kinds = was;
+        } else if self.kinds != was {
+            self.find_faces(ui, s);
+            return;
+        }
         if entries.is_empty() {
             EmptyState { icon: "blur", text: tr("assemble.faces_none").text, hint: "", cmds: &[] }.show(ui, r);
             return;
@@ -380,7 +426,7 @@ impl Assemble {
             let seen = e["seen"].as_array().cloned().unwrap_or_default();
             let open = self.visible.contains(&name);
             let id = ui.make_id("face");
-            let o = ui.interact(r, id, Sense::CLICK);
+            let o = ui.press_row("faces", r, id);
             let lit = ui.row_fill(r, false, o.hovered, false);
             let pic = rect(r.x + 8.0, r.y + 4.0, 86.0, 48.0);
             let best = &seen.first().map_or(Value::Null, |x| x["best"].clone());
@@ -401,17 +447,20 @@ impl Assemble {
                 }
             }
             let b = rect(r.x + 104.0, r.y + 8.0, r.w - 112.0, 18.0);
-            ui.draw.text_elided(b, &name, T11, t.promote_if(if open { t.text_3 } else { t.text_1 }, lit), Align::Left, Elide::End);
+            let title = called(&name);
+            ui.draw.text_elided(b, &title, T11, t.promote_if(if open { t.text_3 } else { t.text_1 }, lit), Align::Left, Elide::End);
             let state = tr(if open { "assemble.visible" } else { "assemble.covers" }).text;
             ui.draw.text_in(b, state, T10, if open { t.text_3 } else { t.warn }, Align::Right);
             let spans: Vec<String> = seen.iter().map(|x| format!("{} {}–{}", x["clip"].as_str().unwrap_or(""), x["from"]["tc"].as_str().unwrap_or(""), x["to"]["tc"].as_str().unwrap_or(""))).collect();
             ui.draw.text_elided(rect(b.x, b.y + 18.0, b.w, 16.0), &spans.join(", "), T10, t.promote_if(t.text_3, lit), Align::Left, Elide::End);
-            ui.tooltip(&o, &name, None, Some(&spans.join("\n")));
-            ui.node(id, "face", r, Role::Row, &name, |nd| {
+            let hint = if name.starts_with(MAYBE.0) { tr("assemble.maybe_hint").text } else { tr("assemble.faces_hint").text };
+            let more = if name.starts_with(MAYBE.0) { format!("{hint}\n{}", spans.join("\n")) } else { spans.join("\n") };
+            ui.tooltip(&o, &title, None, Some(&more));
+            ui.node(id, "face", r, Role::Row, &title, |nd| {
                 nd.value(format!("{state}: {}", spans.join(", ")));
             });
             if o.hovered {
-                ui.set_hint(tr("assemble.faces_hint").text);
+                ui.set_hint(hint);
             }
             if o.clicked {
                 flip = Some((name, !open));

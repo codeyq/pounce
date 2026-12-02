@@ -19,9 +19,9 @@ pub const CARRIED: [&str; 5] = ["lift", "gamma", "gain", "offset", "saturation"]
 fn corrector(g: &Grade) -> Option<&Node> {
     g.nodes.iter().find(|n| n.kind == NodeType::Corrector && n.enabled)
 }
-/// What a grade is as a CDL; its first corrector counts.
+/// What a grade is as a CDL: all of it, or where that is more its first corrector.
 pub fn of(g: &Grade) -> Cdl {
-    corrector(g).map_or(Cdl::default(), of_node)
+    whole(g, None).unwrap_or_else(|| corrector(g).map_or(Cdl::default(), of_node))
 }
 /// The same of one corrector.
 pub fn of_node(n: &Node) -> Cdl {
@@ -36,20 +36,78 @@ pub fn of_node(n: &Node) -> Cdl {
         sat: n.params.float(s, "saturation", Time::ZERO) as f64,
     }
 }
-/// A CDL says all of it: one corrector with nothing but these values, not animated, the offset wheel only without gamma.
+/// Nodes that lead from the picture to the output one behind the other. None: the graph is more than that.
+fn chain(g: &Grade) -> Option<Vec<&Node>> {
+    let (mut out, mut at) = (vec![], g.output);
+    while at != 0 {
+        let n = g.node(at)?;
+        if out.len() >= g.nodes.len() {
+            return None;
+        }
+        out.push(n);
+        // (what is switched off lets through what comes in)
+        at = match n.inputs[..] {
+            [] => 0,
+            [i] => i,
+            _ => return None,
+        };
+    }
+    out.reverse();
+    Some(out)
+}
+/// What one corrector does as a CDL, if nothing of it is more. `grey`: the code of mid grey that contrast turns about where no pivot is set.
+fn node(n: &Node, grey: Option<f64>) -> Option<Cdl> {
+    let plain = n.kind == NodeType::Corrector
+        && n.key_in == 0
+        && n.params.iter().all(|v| (CARRIED.contains(&&*v.id) || matches!(&*v.id, "contrast" | "pivot") || n.params.is_default(&v.id)) && v.keys.is_none() && !n.params.is_off(&v.id))
+        && n.curves == Curves::default()
+        && n.windows.is_empty()
+        && n.lut.is_empty()
+        && n.fx.is_empty()
+        && n.warp.is_empty()
+        && n.strokes.is_empty()
+        && n.shapes.is_empty();
+    if !plain {
+        return None;
+    }
+    // the offset wheel and contrast work behind the power
+    let straight = n.params.is_default("gamma");
+    let k = n.params.value(schemas::node(), "contrast", Time::ZERO)[0] as f64;
+    if !straight && (!n.params.is_default("offset") || k != 1.0) {
+        return None;
+    }
+    let mut c = of_node(n);
+    if k != 1.0 {
+        let set = n.params.value(schemas::node(), "pivot", Time::ZERO)[0] as f64;
+        let pivot = if set > 0.0 { set } else { grey? };
+        c.slope = c.slope.map(|s| s * k);
+        c.offset = c.offset.map(|o| o * k + pivot * (1.0 - k));
+    }
+    Some(c)
+}
+/// The whole grade as one CDL (color-cdl: "when possible"): correctors one behind the other, with what a slope, an offset, a power and a saturation say of them.
+/// A CDL in front of another is one where it has neither power nor saturation, or where the other has saturation alone.
+pub fn whole(g: &Grade, grey: Option<f64>) -> Option<Cdl> {
+    let neutral = |n: &Node| n.params.iter().all(|v| n.params.is_default(&v.id) && v.keys.is_none()) && n.curves == Curves::default() && n.lut.is_empty() && n.kind == NodeType::Corrector && n.warp.is_empty() && n.strokes.is_empty();
+    if g.pipeline != ColorPipeline::default() {
+        return None;
+    }
+    let mut c = Cdl::default();
+    for n in chain(g)?.into_iter().filter(|n| n.enabled && !neutral(n)) {
+        let x = node(n, grey)?;
+        let linear = c.power == [1.0; 3] && c.sat == 1.0;
+        let only_sat = Cdl { sat: 1.0, ..x } == Cdl::default();
+        c = match (linear, only_sat) {
+            (_, true) => Cdl { sat: c.sat * x.sat, ..c },
+            (true, _) => Cdl { slope: std::array::from_fn(|i| c.slope[i] * x.slope[i]), offset: std::array::from_fn(|i| c.offset[i] * x.slope[i] + x.offset[i]), ..x },
+            _ => return None,
+        }
+    }
+    Some(c)
+}
+/// A CDL says all of it.
 pub fn exact(g: &Grade) -> bool {
-    let plain = |n: &Node| {
-        n.params.iter().all(|v| CARRIED.contains(&&*v.id) && v.keys.is_none() && !n.params.is_off(&v.id))
-            && n.curves == Curves::default()
-            && n.windows.is_empty()
-            && n.lut.is_empty()
-            && n.fx.is_empty()
-    };
-    let neutral = |n: &Node| n.params.is_empty() && n.curves == Curves::default() && n.lut.is_empty() && n.kind == NodeType::Corrector;
-    let mut used = g.nodes.iter().filter(|n| n.enabled && !neutral(n));
-    let Some(n) = used.next() else { return g.pipeline == ColorPipeline::default() };
-    let folded = n.params.is_default("offset") || n.params.is_default("gamma");
-    used.next().is_none() && n.kind == NodeType::Corrector && plain(n) && folded && g.pipeline == ColorPipeline::default() && n.inputs == [0]
+    whole(g, None).is_some()
 }
 /// The values of the wheels that are a CDL, offset apart, which is none then. A wheel may not hold all of it: whoever sets them says so.
 pub fn wheels(c: &Cdl) -> [(&'static str, [f32; 4]); 4] {
@@ -81,8 +139,15 @@ pub fn grade(c: &Cdl) -> Result<Grade> {
 // ------------------------------------------------------------------ comments of edit lists
 /// "(1.0 1.0 1.0)(0.0 0.0 0.0)(1.0 1.0 1.0)"
 pub(crate) fn sop(c: &Cdl) -> String {
-    let t = |v: [f64; 3]| format!("({:.6} {:.6} {:.6})", v[0], v[1], v[2]);
+    let t = |v: [f64; 3]| format!("({} {} {})", number(v[0]), number(v[1]), number(v[2]));
     t(c.slope) + &t(c.offset) + &t(c.power)
+}
+/// Six decimals, or seven where a number has them: what is read again is the same to a ten-millionth, and the noise of 32 bits is not written.
+pub(crate) fn number(v: f64) -> String {
+    let text = format!("{v:.7}");
+    let keep = text.find('.').map_or(text.len(), |p| p + 7);
+    let (head, more) = text.split_at(keep);
+    format!("{head}{}", more.trim_end_matches('0'))
 }
 pub(crate) fn parse_sop(s: &str, c: &mut Cdl) -> bool {
     let v: Vec<f64> = s.replace(['(', ')', ','], " ").split_whitespace().filter_map(|x| x.parse().ok()).filter(|x: &f64| x.is_finite() && x.abs() < 1e4).collect();
@@ -113,5 +178,6 @@ mod tests {
         g.nodes[0].params.set_f(schemas::node(), "exposure", 1.0).unwrap();
         assert!(!exact(&g));
         assert!(exact(&Grade::default()) && of(&Grade::default()) == Cdl::default());
+        assert_eq!((number(1.0), number(0.1), number(-0.0123456789), number(1.0 / 3.0)), ("1.000000".into(), "0.100000".into(), "-0.0123457".into(), "0.3333333".into()));
     }
 }

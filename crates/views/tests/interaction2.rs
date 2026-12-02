@@ -254,7 +254,7 @@ fn n1_chosen_and_following_look_different() {
     let v = r.clips();
     r.click_clip(v[0]);
     assert_eq!(r.sh.s.target_why(), Why::Current);
-    assert!(!r.states(v[0]).contains("following"));
+    assert!(!r.states(v[0]).contains("跟随"));
     let header =
         |r: &Rig| r.h.tree().nodes.iter().filter(|n| n.path.contains("inspector")).any(|n| n.label == "跟随" || n.value.contains("跟随"));
     let d = std::env::var_os("I2_PNG").map_or_else(|| std::env::temp_dir().join(format!("pounce-i2-look-{}", std::process::id())), std::path::PathBuf::from);
@@ -269,7 +269,7 @@ fn n1_chosen_and_following_look_different() {
     r.sh.s.place_playhead(secs(3), false);
     r.settle();
     assert_eq!((r.sh.s.ids(Kind::Clip), r.sh.s.target_why()), (vec![v[1]], Why::Following));
-    assert!(r.states(v[1]).contains("following"), "{}", r.states(v[1]));
+    assert!(r.states(v[1]).contains("跟随播放头"), "{}", r.states(v[1]));
     r.sh.s.place_playhead(secs(1), false);
     r.settle();
     assert_eq!((r.sh.s.ids(Kind::Clip), r.sh.s.target_why()), (vec![v[0]], Why::Following));

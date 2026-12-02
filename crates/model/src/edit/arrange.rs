@@ -1,6 +1,6 @@
 //! Removing, moving, cutting, joining, ranges and gaps.
 use super::PlaceMode;
-use super::primitives::{fresh_ids, fresh_links};
+use super::primitives::{fresh_ids, fresh_links, trim_head};
 use super::ripple::{Step, Table};
 use super::source::SLOP;
 use super::transaction::{Ed, Sel, Tr, tx};
@@ -8,6 +8,7 @@ use crate::model::*;
 use crate::params::{ParamSchema, ParamSet};
 use crate::schemas;
 use pn_base::*;
+use crate::ids::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -24,14 +25,22 @@ impl Ed<'_> {
         let on = self.tracks_or_all(ids)?;
         Ok(if ids.is_empty() { self.with_locked_partners(on, a, b) } else { on })
     }
+    /// These without the captions that only go along with their clips (G-97 h).
+    fn shapes(&self, sel: &[Sel], linked: bool) -> Vec<Sel> {
+        let text = |s: &Sel| s.tr.0 == TrackKind::Subtitle;
+        let links: HashSet<Id> = sel.iter().filter(|s| linked && !text(s)).map(|s| self.c(s.tr, s.i).link).filter(|l| *l != 0).collect();
+        sel.iter().filter(|s| !text(s) || !links.contains(&self.c(s.tr, s.i).link)).copied().collect()
+    }
     fn spans(&self, sel: &[Sel]) -> Vec<(Tr, Time, Time)> {
         sel.iter().map(|s| (s.tr, self.c(s.tr, s.i).start, self.c(s.tr, s.i).end())).collect()
     }
     /// Tracks on which clips linked to a clip under t (on `tracks`) also cross t.
     fn linked_across(&self, t: Time, tracks: &[Tr]) -> Vec<Tr> {
         let link = |tr: Tr| self.t(tr).at(t).filter(|(_, c)| c.start < t).map_or(0, |(_, c)| c.link);
-        let links: Vec<Id> = tracks.iter().map(|tr| link(*tr)).filter(|l| *l != 0).collect();
-        self.all().into_iter().filter(|tr| !tracks.contains(tr) && links.contains(&link(*tr))).collect()
+        // (a caption is not divided because the clip under it is, and the clip not because the caption is)
+        let text = |tr: Tr| tr.0 == TrackKind::Subtitle;
+        let links: Vec<(bool, Id)> = tracks.iter().map(|tr| (text(*tr), link(*tr))).filter(|l| l.1 != 0).collect();
+        self.all().into_iter().filter(|tr| !tracks.contains(tr) && links.contains(&(text(*tr), link(*tr)))).collect()
     }
     /// Range [a, b) on the frame grid.
     fn range(&self, a: Time, b: Time) -> Result<(Time, Time)> {
@@ -45,7 +54,7 @@ impl Ed<'_> {
 pub fn remove_clips(p: &mut Project, seq: Id, clips: &[Id], ripple: bool, linked: bool) -> Result<()> {
     tx(p, seq, |e| {
         let sel = e.select(clips, linked)?;
-        let gone = e.spans(&sel);
+        let gone = e.spans(&e.shapes(&sel, linked));
         e.links = linked;
         if ripple {
             e.check_locked_partners(sel.iter().map(|s| (s.tr, s.i)))?;
@@ -81,7 +90,12 @@ pub fn move_clips(
         if mode == PlaceMode::Insert && !copy {
             e.check_locked_partners(sel.iter().map(|s| (s.tr, s.i)))?;
         }
-        let (a, b) = e.spans(&sel).iter().fold((Time::MAX, Time::ZERO), |(a, b), s| (a.min(s.1), b.max(s.2)));
+        // (captions that go with their clips say nothing about where: G-97 h)
+        let shapes = e.shapes(&sel, linked);
+        let text = |tr: Tr| tr.0 == TrackKind::Subtitle;
+        let alone = shapes.len() == sel.len();
+        let with: HashSet<Tr> = shapes.iter().filter(|s| text(s.tr)).map(|s| s.tr).collect();
+        let (a, b) = e.spans(&shapes).iter().fold((Time::MAX, Time::ZERO), |(a, b), s| (a.min(s.1), b.max(s.2)));
         let dt = e.snap(dt).max(-e.s.rate.snap_down(a));
         // destination tracks
         let named: HashSet<TrackKind> = sel.iter().filter(|s| s.explicit).map(|s| s.tr.0).collect();
@@ -100,7 +114,7 @@ pub fn move_clips(
             }
             to.push(tr);
         }
-        let gone = e.spans(&sel);
+        let gone = e.spans(&shapes);
         let mut moving: Vec<(Tr, Clip)> = if copy {
             let mut v: Vec<Clip> = sel.iter().map(|s| e.c(s.tr, s.i).clone()).collect();
             v.iter_mut().for_each(|c| fresh_ids(e.p, c));
@@ -109,32 +123,72 @@ pub fn move_clips(
         } else {
             to.iter().copied().zip(e.take(&sel).into_iter().map(|x| x.1)).collect()
         };
+        // (what would begin before the timeline does: captions in front of their clips)
+        for (tr, c) in moving.iter_mut().filter(|x| x.1.start + dt < Time::ZERO) {
+            let src = e.src(*tr, c);
+            if c.end() + dt >= e.fd() {
+                trim_head(c, -(c.start + dt), &src);
+                if !copy {
+                    e.report.shorten(c.id)
+                }
+            } else {
+                c.start = -dt
+            }
+        }
         let mut marks: Vec<Marker> = vec![];
         if mode == PlaceMode::Insert {
-            let mut into = to.clone();
+            let mut into: Vec<Tr> = to.iter().filter(|tr| alone || !text(**tr) || !with.is_empty()).copied().collect();
             into.sort_by_key(|t| (t.0 as u8, t.1));
             into.dedup();
             let ranges = if copy { vec![] } else { e.closable(gone, &into) };
-            // linked partners of what it falls into are cut there too (G-97 a)
+            let close = e.closing(&ranges);
+            // where it opens, as a time before the edit
             let before = {
                 let q = e.s.rate.snap_down(a + dt);
-                ranges.iter().fold(q, |q, r| if q > r.0 { q + (r.1 - r.0) } else { q })
+                e.insides(&ranges).iter().fold(q, |q, r| if q > r.0 { q + (r.1 - r.0) } else { q })
             };
-            let named = e.report.stayed.clone();
-            into = e.insert_points(&into, before).into_iter().map(|x| x.0).collect();
-            e.report.stayed = named;
             // time opens at a frame, also where sound begins between two
             let q = e.s.rate.snap_down(a + dt);
-            let (close, ranges, len) = (e.closing(&ranges), e.insides(&ranges), e.whole(b + dt - q));
+            if !alone {
+                e.close_captions(&[], &ranges.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), &close, &[], 0)?;
+            }
+            // linked partners of what it falls into are cut there too (G-97 a)
+            let (captions, with): (Vec<_>, Vec<_>) = e.insert_after(&into, before, &close).into_iter().partition(|x| text(x.0));
+            let mut came: HashMap<Id, Time> = with.iter().flat_map(|(tr, m)| m.iter().map(|m| (e.c(*tr, m.0).id, m.1))).collect();
+            let links: Vec<Id> = into.iter().filter_map(|tr| e.t(*tr).at(before).filter(|(_, c)| c.start < before && c.link != 0).map(|(_, c)| c.link)).collect();
+            // (captions of what it falls into are cut too, and go with the parts that they lie over)
+            for tr in into.iter().chain(with.iter().chain(&captions).map(|x| &x.0)) {
+                let left = e.t(*tr).at(before).map(|(_, c)| c.id);
+                if let Some(right) = e.split_track(*tr, before)
+                    && let Some(d) = left.and_then(|l| came.get(&l).copied())
+                {
+                    came.insert(right, d);
+                }
+            }
+            e.relink();
+            let with: Vec<Tr> = with.into_iter().map(|x| x.0).collect();
+            into.extend(&with);
+            let (ranges, len) = (e.insides(&ranges), e.whole(b + dt - q));
             let mut edited = Ed::own_of(&close);
             edited.extend(into.iter().filter(|tr| !edited.contains(tr)).copied().collect::<Vec<_>>());
+            if e.s.audio.iter().any(|t| t.feed.layer_of != 0) {
+                let mut at: Vec<Time> = ranges.iter().flat_map(|r| [r.0, r.1]).collect();
+                at.push(before);
+                e.layers_go(&edited, &at)
+            }
             let open = [Step { at: q, d: len, own: into.iter().map(|tr| (*tr, q)).collect() }];
             // the edited tracks close their own gaps, then they open: with them go their partners on the others
-            let own: Vec<[Table; 2]> = edited.iter().map(|tr| [e.own_table(*tr, &close), e.own_table(*tr, &open)]).collect();
+            let mine: Vec<Tr> = edited.iter().filter(|tr| !with.contains(tr)).copied().collect();
+            let closed = e.where_own_go(&mine, &close);
+            let opens: Vec<Table> = edited.iter().map(|tr| e.own_table(*tr, &open)).collect();
             // the other tracks in one go: the time that closes, the time that opens, and what rides along
             let by = |tr: Tr, c: &Clip| {
                 if let Some(i) = edited.iter().position(|x| *x == tr) {
-                    return Table::along(&own[i], c.start);
+                    let d = match closed.iter().find(|x| x.0 == tr) {
+                        Some(x) => x.2.at(c.start),
+                        None => came.get(&c.id).copied().unwrap_or_default(),
+                    };
+                    return d + opens[i].at(c.start + d);
                 }
                 if let Some((_, y, _)) = ranges.iter().find(|(x, y, _)| c.start >= *x && c.start < *y) {
                     return if c.end() <= *y { dt } else { Time::ZERO };
@@ -143,18 +197,18 @@ pub fn move_clips(
                 if c.start + closed >= q { closed + len } else { closed }
             };
             let mut points: Vec<Time> = ranges.iter().flat_map(|r| [r.0, r.1]).collect();
-            // where time opens, as a time before the edit
             points.push(before);
             let others = e.followers(&edited, &points, &by, false);
             e.shift_clips(others)?;
             for (x, y, _) in &ranges {
                 marks.extend(e.s.markers.extract_if(.., |m| m.t >= *x && m.t < *y));
             }
-            e.ripple_on(&edited, &close)?;
+            e.ripple_on(&mine, &close)?;
+            let moves = with.iter().map(|tr| (*tr, e.t(*tr).clips.iter().enumerate().filter_map(|(i, c)| Some((i, came.get(&c.id).copied()?))).filter(|m| m.1.0 != 0).collect())).collect();
+            e.shift_clips(moves)?;
             e.close_markers(&ranges);
             // (partners that stay whole, as where links are ignored, are named)
             let across = |e: &Ed, tr: Tr| e.t(tr).at(q).filter(|(_, c)| c.start < q && c.link != 0).map(|(_, c)| c.link);
-            let links: Vec<Id> = into.iter().filter_map(|tr| across(e, *tr)).collect();
             for tr in e.all().into_iter().filter(|tr| !into.contains(tr)) {
                 if across(e, tr).is_some_and(|l| links.contains(&l)) {
                     let id = e.t(tr).id;
@@ -173,8 +227,14 @@ pub fn move_clips(
             }
         }
         let ids = moving.iter().map(|(_, c)| c.id).collect();
+        let beside = !alone;
         for (tr, mut c) in moving.drain(..) {
             c.start += dt;
+            if beside && text(tr) {
+                e.tm(tr).clips.push(Arc::new(c));
+                e.part_captions(tr)?;
+                continue;
+            }
             e.put(tr, c);
         }
         e.s.markers.extend(marks.into_iter().map(|m| Marker { t: m.t + dt, ..m }));
@@ -220,7 +280,8 @@ impl Ed<'_> {
         let link = c.link;
         let right = self.split_at(tr, i, t);
         if linked && link != 0 {
-            for tr in self.all() {
+            let text = |tr: Tr| tr.0 == TrackKind::Subtitle;
+            for tr in self.all().into_iter().filter(|x| text(*x) == text(tr)) {
                 if self.t(tr).at(t).is_some_and(|(_, c)| c.start < t && c.link == link) {
                     self.split_track(tr, t);
                 }
@@ -244,7 +305,7 @@ fn content(c: &Clip) -> Clip {
         }
         Arc::new(g)
     };
-    let fx = |l: &[Effect]| l.iter().map(|e| Effect { id: 0, ..e.clone() }).collect();
+    let fx = |l: &[Effect]| l.iter().map(|e| Effect { id: 0, masks: e.masks.iter().map(|m| Arc::new(crate::vector::VShape { id: 0, ..(**m).clone() })).collect(), ..e.clone() }).collect();
     let zero = Time::ZERO;
     Clip {
         id: 0,
@@ -270,7 +331,7 @@ fn content(c: &Clip) -> Clip {
     }
 }
 fn animated(c: &Clip) -> bool {
-    let fx = c.fx.iter().chain(&c.afx).any(|e| e.params.any_animated());
+    let fx = c.fx.iter().chain(&c.afx).any(|e| e.animated());
     let node = |n: &Node| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated());
     c.video.any_animated()
         || c.audio.any_animated()

@@ -8,7 +8,7 @@ use pn_model::places::{Place, is_file_name, rename, visit};
 use pn_model::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -253,20 +253,22 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
         left.push(LeftOut { what: s.name.clone(), why: why.into() });
     }
     let (uses, fresh) = (needs::uses(&q, &[]), q.up_to_date());
-    let mut add = |copies: &mut Vec<Copy>, names: &mut Names, from: &Path, dir: &str, kind: Kind, media: Option<Id>, cut: Option<Cut>| -> Result<String> {
+    // `name`: the one that it was given with others, else its own
+    let mut add = |copies: &mut Vec<Copy>, names: &mut Names, from: &Path, dir: &str, kind: Kind, media: Option<Id>, cut: Option<Cut>, name: Option<String>| -> Result<String> {
         if let Some(i) = by_file.get(from) {
             let it: &mut Copy = &mut copies[*i];
             it.item.media.extend(media.filter(|x| !it.item.media.contains(x)));
             return Ok(it.item.path.clone());
         }
         let (size, modified) = stat(from)?;
-        let rel = names.give(dir, &from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        let rel = name.unwrap_or_else(|| names.give(dir, &from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
         let part = cut.as_ref().map(|c| [c.from.secs(), c.to.secs()]);
         copies.push(Copy { from: from.into(), modified, stamp: pn_media::stamp(from).ok(), cut, item: Item { path: rel.clone(), kind, size, media: media.into_iter().collect(), part, ..Default::default() } });
         by_file.insert(from.into(), copies.len() - 1);
         Ok(rel)
     };
     let first = std::mem::take(&mut left);
+    let mut began: HashSet<PathBuf> = HashSet::new();
     for x in q.media.values() {
         let mut say = |why: String| left.push(LeftOut { what: x.name.clone(), why });
         if let Some(t) = crate::reached::replaced(x) {
@@ -290,7 +292,7 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
                 for (f, rel) in needs::layout(x) {
                     let sub = rel.parent().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.is_empty());
                     let to = sub.map_or(dir.clone(), |s| format!("{dir}/{s}"));
-                    match add(&mut copies, &mut names, &f, &to, Kind::Media, Some(x.id), None) {
+                    match add(&mut copies, &mut names, &f, &to, Kind::Media, Some(x.id), None, None) {
                         Ok(r) if f == path => named = Some(r),
                         Ok(_) => {}
                         Err(e) => {
@@ -309,24 +311,28 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
                 }
                 if o.sidecars && !sequence {
                     for s in crate::files::sidecars(&path).iter().filter(|s| **s != Path::new(&x.proxy_path) && !files.contains(s)) {
-                        if let Err(e) = add(&mut copies, &mut names, s, &dir, Kind::Sidecar, Some(x.id), None) {
+                        if let Err(e) = add(&mut copies, &mut names, s, &dir, Kind::Sidecar, Some(x.id), None, None) {
                             say(format!("{}: {e:#}", file_name(&s.to_string_lossy())));
                         }
                     }
                 }
             } else {
-                match add(&mut copies, &mut names, &path, "Media", Kind::Media, Some(x.id), part) {
+                // what cameras wrote beside it goes with it under its name, also when that is another one there
+                let (side, missed) = if o.sidecars { crate::files::companions(&path) } else { Default::default() };
+                let side: Vec<PathBuf> = side.into_iter().filter(|s| *s != Path::new(&x.proxy_path)).collect();
+                let name = |f: &Path| f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let all: Vec<String> = std::iter::once(&path).chain(&side).map(|f| name(f)).collect();
+                // (the same file for another item of the project is there already)
+                let mut given_names = if began.insert(path.clone()) && path.is_file() { names.give_together("Media", &all).into_iter().map(Some).collect() } else { vec![None; all.len()] }.into_iter();
+                match add(&mut copies, &mut names, &path, "Media", Kind::Media, Some(x.id), part, given_names.next().flatten()) {
                     Ok(r) => {
                         given.insert((Place::Media, x.path.clone()), r);
-                        if o.sidecars {
-                            let (side, missed) = crate::files::companions(&path);
-                            for s in side.iter().filter(|s| **s != Path::new(&x.proxy_path)) {
-                                if let Err(e) = add(&mut copies, &mut names, s, "Media", Kind::Sidecar, Some(x.id), None) {
-                                    say(format!("{}: {e:#}", file_name(&s.to_string_lossy())));
-                                }
+                        for (s, n) in side.iter().zip(given_names) {
+                            if let Err(e) = add(&mut copies, &mut names, s, "Media", Kind::Sidecar, Some(x.id), None, n) {
+                                say(format!("{}: {e:#}", file_name(&s.to_string_lossy())));
                             }
-                            missed.into_iter().for_each(|f| say(f.1));
                         }
+                        missed.into_iter().for_each(|f| say(f.1));
                     }
                     Err(e) => say(format!("{e:#}")),
                 }
@@ -335,7 +341,7 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
             say(if o.media == With::Proxies { "only proxies were taken along".into() } else { "media were not taken along".into() });
         }
         if matches!(o.media, With::Proxies | With::Both) && is_file_name(&x.proxy_path) {
-            match add(&mut copies, &mut names, Path::new(&x.proxy_path), "Proxies", Kind::Proxy, Some(x.id), None) {
+            match add(&mut copies, &mut names, Path::new(&x.proxy_path), "Proxies", Kind::Proxy, Some(x.id), None, None) {
                 Ok(r) => drop(given.insert((Place::Proxy, x.proxy_path.clone()), r)),
                 Err(e) => say(format!("proxy: {e:#}")),
             }
@@ -347,11 +353,11 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
         let whole = copies.iter().any(|c| c.item.kind == Kind::Media && c.cut.is_none() && c.item.media.contains(&x.id));
         for (dir, ext) in CACHES.iter().filter(|_| whole) {
             let mut v: Vec<PathBuf> = std::fs::read_dir(cache_dir().join(dir)).into_iter().flatten().flatten().map(|e| e.path()).collect();
-            let head = format!("{:016x}-", x.info.fingerprint);
+            let head = format!("{:016x}-", x.pictured());
             v.retain(|f| f.extension().is_some_and(|e| e == *ext) && f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&head)));
             v.sort();
             for f in v {
-                if let Err(e) = add(&mut copies, &mut names, &f, &format!("Caches/{dir}"), Kind::Cache, Some(x.id), None) {
+                if let Err(e) = add(&mut copies, &mut names, &f, &format!("Caches/{dir}"), Kind::Cache, Some(x.id), None, None) {
                     left.push(LeftOut { what: x.name.clone(), why: format!("analysis: {e:#}") });
                 }
             }
@@ -370,7 +376,7 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
             left.push(LeftOut { what: file_name(&s).into(), why: "it was not asked for".into() });
             continue;
         }
-        match add(&mut copies, &mut names, Path::new(&s), dir, kind, None, None) {
+        match add(&mut copies, &mut names, Path::new(&s), dir, kind, None, None, None) {
             Ok(r) => drop(given.insert((k, s), r)),
             Err(e) => left.push(LeftOut { what: file_name(&s).into(), why: format!("{e:#}") }),
         }
@@ -436,6 +442,7 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
             c.src_in -= d;
             c.remap.iter_mut().for_each(|r| r.src -= d);
         }
+        pn_model::samples::begins_later(&mut c.afx, id, d);
         for t in c.takes.iter_mut().filter(|t| t.media == id && t.kind == ClipKind::Media) {
             t.src_in -= d;
             t.remap.iter_mut().for_each(|r| r.src -= d);

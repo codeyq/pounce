@@ -9,6 +9,7 @@ use pn_speech::timeline::{self, Said};
 use pn_speech::{breaks, search};
 use std::sync::Arc;
 
+mod convert;
 mod edit;
 mod make;
 
@@ -31,6 +32,9 @@ const OPS: &[&str] = &[
     "pair",
     "translate",
     "unpair",
+    "link",
+    "unlink",
+    "convert",
     "check",
     "fix",
     "spell",
@@ -41,8 +45,8 @@ const OPS: &[&str] = &[
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "subtitle", title: "Subtitles", zh: "字幕", core: false, ro: false, destr: true, idem: false, ops: OPS,
-            desc: "Subtitles live on subtitle tracks (S1). op=add(text, at, dur) ; add_many(items:[{text, start, end}]) ; set(clips, text?, start?, end?) ; list(track?, query?) ; clear(track?) ; import_srt(path, offset?, encoding?) (any subtitle format; encoding is detected, the answer says which, how sure that is and what else it can be: give that as encoding when the text is wrong) ; export_srt(path) ; export(path, tracks?, merged?) in the format of the file name, merged=true writes two tracks of a pair as one, speakers=name says who speaks, as the format does (<v Anna> in vtt, Anna: in srt) ; style(preset? = plain|highlight|karaoke|field|pop|build|boxed, region? = bottom|bottom_left|bottom_right|top|top_left|top_right|middle inside of the safe area of the frame, values: title parameters applied to the whole track, e.g. line_balance auto|even|fill, max_width a share of the frame) ; clip_style(clips, values?, region?, reset?) for single subtitles, over the track's ; language(track, language). From speech: from_speech(language?, from?, to?, clips?, track?, rules?, values?, speakers=none|name|color, replace=true) makes captions of what the timeline says (needs transcripts: transcribe), broken into lines, long enough to be read, at home with the shots. Editing: split(clip, at? | index?) ; merge(clips) ; shift(clips | track, by, ripple?) ; snap(clips | track, to=edits|speech, within=0.3) ; replace(find, with, regex?, case?, whole?, clips? | track?) changes texts (with=$1 is a group of a regex; all subtitle tracks when none is named) ; spell(clips? | track?, language?, known?:[names]) words that are in no dictionary of the language, with what may be meant ; words(clips | track) gives each word its time, for values {word_anim: highlight|karaoke|field|pop|build, word_color}. Two languages: pair(track, with | texts:[..], language?) stacks them with linked times ; unpair(track) ; translate(language, track? | clips?, glossary?:{term: translation}) lists what is to be translated, the same with texts:[..] (by you, in that order) writes the other track of a pair with the times of the first; a term of the glossary that is not translated as it says is refused. Rules: check(track?, rules?, profanity?:[..]) finds what is too fast, too long, too short, too close, over a shot change, outside of the safe area ; fix(track?, rules?, mask?, profanity?) puts right what can be: lines, times, what stands outside of the safe area; mask=true leaves the first letter of words that are not wanted. rules: {max_chars, max_lines, max_cps, min_dur, max_dur, min_gap, close_gap, pause, linger, snap, punctuation: keep|caption}; what is left out is usual for the language.",
-            schema: || obj(with(json!({"text": st("Text."), "at": time_s(), "dur": dur_s("Length."), "items": objs("Subtitles {text,start,end}, times."), "clips": clips_s(), "clip": st("One subtitle."), "path": st("File."), "offset": num("Seconds added on import."), "encoding": st("Text encoding of the file (default: detected)."), "track": st("Subtitle track (default S1)."), "tracks": strs("Subtitle tracks."), "values": free("Style: title parameters."), "preset": st("Look of a whole track: plain, highlight, karaoke, field, pop, build, boxed, or one of one's own (own:3, of library). Those with words need word times (from_speech makes them)."), "region": en(&REGIONS, "Place inside of the safe area."), "reset": boolean("Back to the track's style first."), "timeline": tl_s(), "query": st("Only those that say this."), "language": st("Language: zh-Hans, en, …"), "from": time_s(), "to": time_s(), "start": time_s(), "end": time_s(), "rules": free("Caption rules."), "speakers": en(&["none", "name", "color"], "How speakers are shown (default none)."), "replace": boolean("Replace subtitles that are in the way (default true)."), "index": int("Character in front of which the text is divided."), "by": dur_s("How far; negative is earlier."), "ripple": boolean("Also everything behind it on the track."), "within": num("Seconds."), "with": st("pair: the other subtitle track. replace: the text in its place."), "texts": strs("The other language, one text per subtitle of the track."), "merged": boolean("Both languages in one file."), "overwrite": boolean("Replace an existing file."), "profanity": strs("Words of your own that are not wanted."), "find": st("Text to look for."), "regex": boolean("find is a regular expression."), "case": boolean("Upper and lower case differ (default false)."), "whole": boolean("Not inside of a longer word.")}), json!({"glossary": free("translate: terms and their translations."), "provider": st("translate: caller (default): whoever calls translates."), "mask": boolean("fix: * for the other letters of such words."), "known": strs("spell: names and words that are right.")}))), run }.into(),
+            desc: "Subtitles live on subtitle tracks (S1). op=add(text, at, dur) ; add_many(items:[{text, start, end}]) ; set(clips, text?, start?, end?) ; list(track?, query?) ; clear(track?) ; import_srt(path, offset?, encoding?) (any subtitle format; encoding is detected, the answer says which, how sure that is and what else it can be: give that as encoding when the text is wrong) ; export_srt(path) ; export(path, tracks?, merged?) in the format of the file name, merged=true writes two tracks of a pair as one, speakers=name says who speaks, as the format does (<v Anna> in vtt, Anna: in srt) ; style(preset? = plain|highlight|karaoke|field|pop|build|boxed, region? = bottom|bottom_left|bottom_right|top|top_left|top_right|middle inside of the safe area of the frame, values: title parameters applied to the whole track, e.g. line_balance auto|even|fill, max_width a share of the frame) ; clip_style(clips, values?, region?, reset?) for single subtitles, over the track's ; language(track, language). From speech: from_speech(language?, from?, to?, clips?, track?, rules?, values?, speakers=none|name|color, replace=true) makes captions of what the timeline says (needs transcripts: transcribe), broken into lines, long enough to be read, at home with the shots. Editing: split(clip, at? | index?) ; merge(clips) ; shift(clips | track, by, ripple?) ; snap(clips | track, to=edits|speech, within=0.3) ; replace(find, with, regex?, case?, whole?, clips? | track?) changes texts (with=$1 is a group of a regex; all subtitle tracks when none is named) ; spell(clips? | track?, language?, known?:[names]) words that are in no dictionary of the language, with what may be meant ; words(clips | track) gives each word its time, for values {word_anim: highlight|karaoke|field|pop|build, word_color}. Two languages: pair(track, with | texts:[..], language?) stacks them with linked times ; unpair(track) ; translate(language, track? | clips?, glossary?:{term: translation}) lists what is to be translated, the same with texts:[..] (by you, in that order) writes the other track of a pair with the times of the first; a term of the glossary that is not translated as it says is refused; provider=apple translates them itself, on this Mac, where macOS has the languages installed (nothing is loaded or sent). Clips: link(clips | track) ties each to the clip that says it, else to the one under it: they move together, and one ends where most of it lies when that clip is divided ; unlink(clips | track) ; convert(clips | track, into=titles) makes titles of them above everything that look the same ; convert(clips, into=captions, track?) makes subtitles of titles. Rules: check(track?, rules?, profanity?:[..]) finds what is too fast, too long, too short, too close, over a shot change, outside of the safe area ; fix(track?, rules?, mask?, profanity?) puts right what can be: lines, times, what stands outside of the safe area; mask=true leaves the first letter of words that are not wanted. rules: {max_chars, max_lines, max_cps, min_dur, max_dur, min_gap, close_gap, pause, linger, snap, punctuation: keep|caption}; what is left out is usual for the language.",
+            schema: || obj(with(json!({"text": st("Text."), "at": time_s(), "dur": dur_s("Length."), "items": objs("Subtitles {text,start,end}, times."), "clips": clips_s(), "clip": st("One subtitle."), "path": st("File."), "offset": num("Seconds added on import."), "encoding": st("Text encoding of the file (default: detected)."), "track": st("Subtitle track (default S1)."), "tracks": strs("Subtitle tracks."), "values": free("Style: title parameters."), "preset": st("Look of a whole track: plain, highlight, karaoke, field, pop, build, boxed, or one of one's own (own:3, of library). Those with words need word times (from_speech makes them)."), "region": en(&REGIONS, "Place inside of the safe area."), "reset": boolean("Back to the track's style first."), "timeline": tl_s(), "query": st("Only those that say this."), "language": st("Language: zh-Hans, en, …"), "from": time_s(), "to": time_s(), "start": time_s(), "end": time_s(), "rules": free("Caption rules."), "speakers": en(&["none", "name", "color"], "How speakers are shown (default none)."), "replace": boolean("Replace subtitles that are in the way (default true)."), "index": int("Character in front of which the text is divided."), "by": dur_s("How far; negative is earlier."), "ripple": boolean("Also everything behind it on the track."), "within": num("Seconds."), "with": st("pair: the other subtitle track. replace: the text in its place."), "texts": strs("The other language, one text per subtitle of the track."), "merged": boolean("Both languages in one file."), "into": en(&["titles", "captions"], "convert: what they become."), "overwrite": boolean("Replace an existing file."), "profanity": strs("Words of your own that are not wanted."), "find": st("Text to look for."), "regex": boolean("find is a regular expression."), "case": boolean("Upper and lower case differ (default false)."), "whole": boolean("Not inside of a longer word.")}), json!({"glossary": free("translate: terms and their translations."), "provider": st("translate: caller (default): whoever calls translates; apple: macOS, on this Mac."), "mask": boolean("fix: * for the other letters of such words."), "known": strs("spell: names and words that are right.")}))), run }.into(),
     ]
 }
 /// What `check` finds in all subtitles of a timeline with the rules of their tracks: clip, from, to, rule, value, limit.
@@ -61,7 +65,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "from_speech" => make::from_speech(app, a),
         "words" => make::words(app, a),
         "pair" | "unpair" => make::pair(app, a),
-        "translate" => make::translate(app, a),
+        "translate" => make::translate(app, c, a),
+        "link" | "unlink" => convert::link(app, a),
+        "convert" => convert::convert(app, a),
         "check" => make::check(app, a),
         "fix" => make::fix(app, a),
         "spell" => edit::spell(app, a),
@@ -100,7 +106,7 @@ const PLACE: [&str; 6] = ["text", "position", "align", "valign", "max_width", "d
 pub(crate) fn look_values(style: &ParamSet) -> serde_json::Map<String, Value> {
     let s = schemas::title();
     let mut v: serde_json::Map<String, Value> = style.to_view(s, None).as_object().cloned().unwrap_or_default();
-    v.retain(|k, x| !PLACE.contains(&k.as_str()) && x.get("keys").is_none() && !x.is_null());
+    v.retain(|k, x| !PLACE.contains(&k.as_str()) && x.get("keys").is_none() && x.get("axes").is_none() && !x.is_null());
     for (_, look) in LOOKS {
         let x: Value = serde_json::from_str(look).unwrap_or_default();
         for k in x.as_object().into_iter().flatten().map(|x| x.0) {
@@ -177,6 +183,16 @@ fn needs_names(a: &Args, seq: &Sequence) -> Result<()> {
     Ok(())
 }
 /// Subtitles that are meant: `clips`, else those of the track.
+/// What is the same caption in other languages on other tracks: it is linked to it, and where a clip links more than them, shown at the same time.
+fn twins(seq: &Sequence, track: Id, c: &Clip) -> Vec<(Id, Id)> {
+    if c.link == 0 {
+        return vec![];
+    }
+    let many = seq.links_clips(c.link);
+    let together = |k: &Clip| !many || (k.end().min(c.end()) - k.start.max(c.start)) * 2 > k.dur.min(c.dur);
+    let on = |t: &TrackRef| t.clips.iter().filter(|k| k.link == c.link && together(k)).max_by_key(|k| k.end().min(c.end()) - k.start.max(c.start)).map(|k| (t.id, k.id));
+    seq.subs.iter().filter(|t| t.id != track).filter_map(on).collect()
+}
 fn captions_of(app: &App, a: &Args, seq: &Sequence) -> Result<Vec<(Id, Id)>> {
     let of = |c: Id| seq.subs.iter().find(|t| t.clips.iter().any(|x| x.id == c)).map(|t| t.id);
     if a.get("clips").is_some() || a.get("clip").is_some() {

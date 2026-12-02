@@ -172,7 +172,8 @@ impl<'a> Tabs<'a> {
         let mut out = TabsOut { changed: false, closed: None, moved: None, context: None, width: 0.0 };
         let f = T11.weight(500);
         let extra = if self.closable { 16.0 } else { 0.0 };
-        let mut w: Vec<f32> = self.items.iter().map(|c| (ui.draw.text.width(c.text, f) + 24.0 + extra).ceil().max(44.0)).collect();
+        // (a tab whose name in the other language is known is as wide as the wider of both: the same ones stand behind "…")
+        let mut w: Vec<f32> = self.items.iter().map(|c| (ui.draw.text.width(c.text, f).max(ui.draw.text.width(c.sub, f)) + 24.0 + extra).ceil().max(44.0)).collect();
         // words closer together before they give way to icons
         let mut slit = 9.0;
         if w.iter().sum::<f32>() > r.w {

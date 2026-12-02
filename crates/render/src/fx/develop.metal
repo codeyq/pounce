@@ -3,6 +3,7 @@
 // reads the recording in.
 constant int FC_PATTERN [[function_constant(0)]]; // 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR
 constant int FC_FINE [[function_constant(1)]];
+constant int FC_BIN [[function_constant(3)]]; // a picture of half the size: one colour of each two by two sensels (playback that may give up detail)
 constant int FC_REBUILD [[function_constant(2)]]; // of highlights: what is missing comes from the channels that are not full
 struct DevelopU { float4 lev; /* black, 1 / (white - black), -, - */ float4 wb; float4 m0, m1, m2; /* rows: linear light of the encoding's gamut */ };
 // 0 red, 1 green, 2 blue
@@ -18,11 +19,17 @@ inline float sensel(texture2d<float> t, constant DevelopU& u, int2 p) {
 #define AT(X, Y) sensel(t, u, p + int2(X, Y))
 kernel void dv_mosaic(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant DevelopU& u [[buffer(0)]], constant EncU& e [[buffer(1)]],
                       uint2 g [[thread_position_in_grid]]) {
-    int2 p = int2(g); uint k = colour(p);
+    int2 p = int2(g);
+    float3 v;
+    if (FC_BIN) {
+        p *= 2; v = float3(0);
+        for (int i = 0; i < 4; i++) { int2 d = int2(i & 1, i >> 1); uint c = colour(d); v[c] += AT(d.x, d.y) * (c == 1 ? 0.5f : 1.0f); }
+    } else {
+    uint k = colour(p);
     float c = AT(0, 0), w = AT(-1, 0), r = AT(1, 0), n = AT(0, -1), d = AT(0, 1);
     float nw = AT(-1, -1), ne = AT(1, -1), sw = AT(-1, 1), se = AT(1, 1);
     float side = (w + r) * 0.5f, up = (n + d) * 0.5f, cross4 = (w + r + n + d) * 0.25f, diag = (nw + ne + sw + se) * 0.25f;
-    float3 v; float a1, a2, a3;
+    float a1, a2, a3;
     if (k == 1) {
         // green: red and blue lie beside it and above it, or the other way round
         bool redBeside = colour(p + int2(1, 0)) == 0;
@@ -40,6 +47,7 @@ kernel void dv_mosaic(texture2d<float, access::write> o [[texture(0)]], texture2
             a1 = (4 * c + 2 * (w + r + n + d) - far) * 0.125f; a3 = (6 * c + 2 * (nw + ne + sw + se) - 1.5f * far) * 0.125f;
         }
         v = k == 0 ? float3(c, a1, a3) : float3(a3, a1, c);
+    }
     }
     if (FC_REBUILD) {
         // a channel that is full is as bright as the mean of those that are not says, where that is more; where all are full nothing says a colour: as bright as

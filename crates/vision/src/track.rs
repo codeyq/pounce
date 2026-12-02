@@ -299,7 +299,7 @@ impl WindowKeys {
                     w.params.reset(id);
                     w.params.set(s, id, k[0].v, None)
                 }
-                k => w.params.set_keys(s, id, k.to_vec()),
+                k => w.params.replace_keys(s, id, k.to_vec()),
             }
         };
         if dof.pan || dof.tilt {

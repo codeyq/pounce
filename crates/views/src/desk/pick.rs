@@ -18,12 +18,18 @@ pub enum Taker {
     Qualifier,
     Curve,
     Hue,
+    Warp,
 }
 /// What the next click in the viewer names.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Aim {
     /// A person or a thing.
     Subject,
+    /// A feature that a track goes by, or the place of a new one; stays until it is put away.
+    Feature,
+    /// A brush over the mask of an outline: every drag is a stroke, until it is put away.
+    Paint,
+    Erase,
     /// What should have no colour: at white, in between, at black.
     White,
     Grey,
@@ -56,6 +62,9 @@ pub struct Pick {
     pub open_qualifier: bool,
     pub aim: Option<Aim>,
     pub place: Option<Place>,
+    /// The stroke that goes on, fractions of the frame, and the one that is finished.
+    pub stroke: Vec<Vec2>,
+    pub painted: Option<(Aim, Vec<Vec2>)>,
     began: bool,
 }
 impl Pick {
@@ -78,33 +87,90 @@ impl Pick {
         if self.place.is_some_and(|p| aims.contains(&p.aim)) { self.place.take() } else { None }
     }
 }
+/// Half the width of the brush, heights of the frame, its soft share, and whether a stroke is for the whole clip.
+pub fn brush_of(ui: &Ui) -> (f32, f32, bool) {
+    let v = ui.persist.floats("mask_brush").unwrap_or_default();
+    (v.first().copied().unwrap_or(0.02).clamp(0.002, 0.2), v.get(1).copied().unwrap_or(0.5).clamp(0.0, 1.0), v.get(2).copied().unwrap_or(0.0) > 0.0)
+}
+pub fn set_brush(ui: &mut Ui, b: (f32, f32, bool)) {
+    if brush_of(ui) != b {
+        ui.persist.set_floats("mask_brush", &[b.0, b.1, b.2 as u32 as f32]);
+    }
+}
+/// A drag with the brush, and the brush at the pointer.
+fn brush(ui: &mut Ui, s: &mut Session, r: Rect, pic: &crate::viewer::picture::Pic, aim: Aim, o: Response) {
+    let m = ui.input.mouse;
+    if o.pressed {
+        s.pick.stroke.clear();
+    }
+    if o.pressed || o.held {
+        let p = pic.place(m);
+        let far = |q: &Vec2| (q.x - p.x).hypot(q.y - p.y) > 0.002;
+        if s.pick.stroke.last().is_none_or(far) && s.pick.stroke.len() < pn_model::MaskStroke::POINTS {
+            s.pick.stroke.push(p);
+        }
+        ui.repaint();
+    } else if !s.pick.stroke.is_empty() {
+        s.pick.painted = Some((aim, std::mem::take(&mut s.pick.stroke)));
+        ui.repaint();
+    }
+    let map = pic.map();
+    let to = |p: &Vec2| map.to_screen(vec2(p.x * pic.size.x, p.y * pic.size.y));
+    let radius = brush_of(ui).0 * pic.rect.h;
+    let col = if aim == Aim::Paint { ui.theme.info } else { ui.theme.err };
+    ui.draw.push_clip(r);
+    let pts: Vec<Vec2> = s.pick.stroke.iter().map(to).collect();
+    if pts.len() > 1 {
+        ui.draw.polyline(&pts, (radius * 2.0).max(1.0), col.fade(0.35), false);
+    }
+    if r.contains(m) {
+        let ring: Vec<Vec2> = (0..32).map(|i| (i as f32 / 32.0 * std::f32::consts::TAU).sin_cos()).map(|(y, x)| vec2(m.x + x * radius, m.y + y * radius)).collect();
+        ui.draw.polyline(&ring, 2.5, ui.theme.osc_casing, true);
+        ui.draw.polyline(&ring, 1.0, col, true);
+    }
+    ui.draw.pop_clip();
+}
 /// The viewer calls this last, with the area and the rectangle of the whole picture on the screen. True while picking: the viewer draws its
 /// loupe at the pointer.
-pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, picture: Rect) -> bool {
+pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::picture::Pic) -> bool {
+    let picture = pic.rect;
     let r = area.intersect(&picture);
     let m = ui.input.mouse;
-    let frac = |p: Vec2| vec2(((p.x - picture.x) / picture.w.max(1e-3)).clamp(0.0, 0.9999), ((p.y - picture.y) / picture.h.max(1e-3)).clamp(0.0, 0.9999));
+    // (through the output sizing: what is picked is what is seen there)
+    let frac = |p: Vec2| {
+        let q = pic.place(p);
+        vec2(q.x.clamp(0.0, 0.9999), q.y.clamp(0.0, 0.9999))
+    };
     s.pick.hover = (!r.is_empty() && ui.over(r)).then(|| frac(m));
     s.pick.phase = None;
     if let (Some(aim), false) = (s.pick.aim, r.is_empty()) {
         let id = ui.make_id("pick.aim");
-        let o = ui.interact(r, id, Sense::CLICK).cursor(ui, Cursor::Crosshair);
+        let sense = if matches!(aim, Aim::Paint | Aim::Erase) { Sense::CLICK | Sense::DRAG } else { Sense::CLICK };
+        let o = ui.interact(r, id, sense).cursor(ui, Cursor::Crosshair);
         if ui.input.take(Mods::NONE, Key::Escape) {
             s.pick.aim = None;
+            s.pick.stroke.clear();
+        } else if matches!(aim, Aim::Paint | Aim::Erase) {
+            brush(ui, s, r, pic, aim, o);
         } else if o.clicked {
-            s.pick.aim = None;
+            if aim != Aim::Feature {
+                s.pick.aim = None
+            }
             s.pick.place = Some(Place { aim, at: frac(m), shift: ui.input.mods.shift() });
             ui.repaint();
         }
         let hint = match aim {
             Aim::Subject => tr("vision.click_subject"),
+            Aim::Feature => tr("track.click_feature"),
+            Aim::Paint => tr("vision.paint_here"),
+            Aim::Erase => tr("vision.erase_here"),
             Aim::White => tr("grade.click_white"),
             Aim::Grey => tr("grade.click_grey"),
             Aim::Black => tr("grade.click_black"),
         };
         ui.set_hint(hint.text);
         // colours are looked at pixel by pixel
-        return aim != Aim::Subject;
+        return !matches!(aim, Aim::Subject | Aim::Feature | Aim::Paint | Aim::Erase);
     }
     if r.is_empty() || !s.pick.active(ui) {
         s.pick.began = false;

@@ -423,7 +423,7 @@ fn read_fields() -> Fields {
     of!(crate::rich::TextRun, Transcript, Speaker, CaptionWord, Comment, Reply, Drawing, Snapshot, Handoff, Folders, Story, Variant);
     of!(crate::Bus, crate::SendTo, crate::Feed, crate::Vca);
     of!(Decode, Develop, Take, SyncedSound);
-    of!(Comp, CompNode, Published, crate::vector::VShape, crate::vector::VState, crate::vector::VPoint);
+    of!(Comp, CompNode, Published, crate::comp::FromTemplate, crate::comp::NodeState, crate::comp::GraphNote, crate::vector::VShape, crate::vector::VState, crate::vector::VPoint);
     let _ = window_fields(Names(&mut out));
     Fields { known: out.into_iter().collect(), empty: null.into_iter().filter(|n| n.1).map(|n| n.0).collect() }
 }

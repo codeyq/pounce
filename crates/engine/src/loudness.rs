@@ -47,10 +47,11 @@ pub struct Report {
 fn db(x: f32) -> f32 {
     if x <= 1e-10 { -200.0 } else { 20.0 * x.log10() }
 }
-/// Measures samples [range.0, range.1) of anything that renders interleaved stereo.
+/// Measures samples [range.0, range.1) of anything that renders interleaved stereo. `one`: what is heard of it is one channel, the mean of both.
 pub fn measure_with(
     rate: u32,
     range: (i64, i64),
+    one: bool,
     render: &mut dyn FnMut(i64, &mut [f32]) -> Result<()>,
     progress: &dyn Fn(f64),
     cancelled: &dyn Fn() -> bool,
@@ -58,7 +59,7 @@ pub fn measure_with(
     ensure!(range.1 > range.0, "nothing to measure");
     let hop = (rate as f64 * STEP) as usize;
     let total = (range.1 - range.0) as usize;
-    let mut m = Measurer::new(rate);
+    let mut m = if one { Measurer::mono(rate) } else { Measurer::new(rate) };
     let mut tp = TruePeakMeter::default();
     let (mut block, mut fill) = ([[0.0f32; Q]; CH], 0);
     let mut h = History { start: range.0 as f64 / rate as f64, ..Default::default() };
@@ -70,6 +71,11 @@ pub fn measure_with(
         }
         let n = (total - done).min(hop * 10);
         render(range.0 + done as i64, &mut buf[..n * CH])?;
+        if one {
+            for f in buf[..n * CH].as_chunks_mut::<CH>().0 {
+                *f = [0.5 * (f[0] + f[1]); CH];
+            }
+        }
         for x in buf[..n * CH].chunks(hop * CH) {
             m.push(x);
             for f in x.as_chunks::<CH>().0 {
@@ -110,12 +116,24 @@ pub fn measure_main(assets: &MediaAssets, p: &ProjectRef, s: &SequenceRef, range
         None => Ok(measure(assets, p, s, range, progress, cancelled)?.measure),
     }
 }
-/// Measures the mix of a timeline between two times.
+/// Measures the mix of a timeline between two times: a mono main output as the one channel that it is.
 pub fn measure(
     assets: &MediaAssets,
     p: &ProjectRef,
     s: &SequenceRef,
     range: (Time, Time),
+    progress: &dyn Fn(f64),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Report> {
+    measure_as(assets, p, s, range, s.main_format == ChannelFormat::Mono, progress, cancelled)
+}
+/// The same as something that is delivered: in one channel, or in both.
+pub fn measure_as(
+    assets: &MediaAssets,
+    p: &ProjectRef,
+    s: &SequenceRef,
+    range: (Time, Time),
+    one: bool,
     progress: &dyn Fn(f64),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Report> {
@@ -126,6 +144,7 @@ pub fn measure(
     measure_with(
         rate,
         r,
+        one,
         &mut |at, out| {
             mixer.render(p, s, at, out, assets, &o);
             // media that cannot be read would be measured as silence
@@ -298,7 +317,7 @@ mod tests {
             Ok(())
         };
         let seen = std::cell::Cell::new(0.0);
-        let r = measure_with(rate, (0, 8 * rate as i64), &mut f, &|p| seen.set(p), &|| false).unwrap();
+        let r = measure_with(rate, (0, 8 * rate as i64), false, &mut f, &|p| seen.set(p), &|| false).unwrap();
         assert_eq!(seen.get(), 1.0);
         assert_eq!(r.history.len(), 80);
         assert!((r.history.momentary[30] + 23.0).abs() < 0.1, "{}", r.history.momentary[30]);
@@ -306,6 +325,6 @@ mod tests {
         assert!((r.history.time(79) - 8.0).abs() < 1e-9);
         assert!((40..=41).contains(&r.history.overs(-24.0).len()), "{}", r.history.overs(-24.0).len());
         assert!((gain_to(&r.measure, -14.0).unwrap() - (-14.0 - r.measure.loudness.integrated as f64)).abs() < 1e-6);
-        assert!(measure_with(rate, (0, 48000), &mut f, &|_| {}, &|| true).is_err());
+        assert!(measure_with(rate, (0, 48000), false, &mut f, &|_| {}, &|| true).is_err());
     }
 }

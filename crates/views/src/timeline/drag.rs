@@ -89,6 +89,8 @@ pub enum What {
     TransDur { x: Trans, right: bool },
     TransAlign { x: Trans },
     Marker { id: Id, end: bool },
+    /// A warp marker, from where it stood.
+    Warp { clip: Id, at: Time },
     /// An edge of a gap: it gets longer or shorter and what is behind it moves.
     Gap { gap: pn_model::edit::Gap, head: bool },
 }
@@ -171,6 +173,21 @@ fn together(op: &str, own: &[(Id, Edge)], with: &[(Id, Edge)], df: i64, linked: 
     let mut a = json!({"op": op, "edits": crate::verbs::object::edges_json(&v), "delta": frames(df), "linked": linked});
     if op == "resize" {
         a["overwrite"] = json!(true);
+    }
+    a
+}
+/// A ripple trim as the switch of the timeline has it (GT-6): with `toggle.keepSync` no track loses sync. (A cut that is named on both sides rolls.)
+pub fn in_sync(s: &Session, mut a: Value, ripple: bool) -> Value {
+    let rolls = a["edits"].as_array().filter(|v| v.len() == 2).is_some_and(|v| {
+        let of = |x: &Value| Some((pn_commands::id_of(&x["clip"])?, x["edge"] == "head"));
+        let Some((l, r)) = of(&v[0]).zip(of(&v[1])).map(|(x, y)| if x.1 { (y, x) } else { (x, y) }) else { return false };
+        !l.1 && r.1 && s.seq().and_then(|q| q.find(r.0)).is_some_and(|(t, i, _)| t.adjacent_prev(i).is_some_and(|c| c.id == l.0))
+    });
+    if ripple && s.toggles.keep_sync && !rolls {
+        a["keep_sync"] = json!(true);
+        if let Some(o) = a.as_object_mut() {
+            o.remove("overwrite");
+        }
     }
     a
 }
@@ -281,6 +298,7 @@ impl Drag {
             Part::TransFrom => What::TransDur { x: h.trans.clone()?, right: false },
             Part::TransTo => What::TransDur { x: h.trans.clone()?, right: true },
             Part::Marker(id) => What::Marker { id, end: false },
+            Part::Warp(at) => What::Warp { clip: h.clip, at },
         };
         let mut d = Drag::new(s, g, kind, press)?;
         d.speed = h.parts.speed.h > 0.0;
@@ -341,6 +359,7 @@ impl Drag {
             What::Speed { clip, .. } => format!("{} · {}", tr("tl.speed"), name(*clip)),
             What::TransDur { x, .. } | What::TransAlign { x } => format!("{} · {}", Kind::Transition.name(), schemas::transition(&x.kind).map(schema_name).unwrap_or_default()),
             What::Marker { .. } => Kind::Marker.name().to_string(),
+            What::Warp { clip, .. } => format!("{} · {}", tr("produce.warp").text, name(*clip)),
             What::Gap { gap, .. } => format!("{} · {}", Kind::Gap.name(), self.base.track_label(gap.track)),
         }
     }
@@ -466,9 +485,11 @@ impl Drag {
                     self.rest(s);
                     self.err = self.locked.clone().filter(|_| df != 0);
                 } else if with.is_empty() {
-                    self.send(s, "trim", json!({"op": op, "clip": clip_addr(clip), "edge": edge.id(), "delta": frames(df), "linked": linked, "overwrite": !ripple}));
+                    let a = json!({"op": op, "clip": clip_addr(clip), "edge": edge.id(), "delta": frames(df), "linked": linked, "overwrite": !ripple});
+                    self.send(s, "trim", in_sync(s, a, ripple));
                 } else {
-                    self.send(s, "trim", together(op, &[(clip, edge)], &with, df, linked));
+                    let a = together(op, &[(clip, edge)], &with, df, linked);
+                    self.send(s, "trim", in_sync(s, a, ripple));
                 }
                 let now = s.seq().and_then(|q| q.clip(clip)).cloned().unwrap_or(c.clone());
                 let moved = if edge == Edge::Tail { now.dur - c.dur } else { c.dur - now.dur };
@@ -632,6 +653,16 @@ impl Drag {
                     b => format!("{b} | {}", n - b),
                 };
             }
+            What::Warp { clip, at } => {
+                let df = self.travel(ui, s, g, &[(at, 0)], &|_| false);
+                let t = at + Time(rate.from_frame(df).0);
+                if df == 0 {
+                    self.rest(s)
+                } else {
+                    self.send(s, "keyframe", json!({"op": "move", "target": format!("clip:{clip}"), "param": "warp", "at": at.secs(), "to": t.secs()}));
+                    self.plate = format!("{} {}", if df > 0 { "+" } else { "−" }, dur_text(&self.base, Time(rate.from_frame(df.abs()).0)));
+                }
+            }
             What::Marker { id, end } => {
                 let Some(k) = crate::marks::find(&self.base, id) else { return };
                 // one of a clip stays in its clip
@@ -730,6 +761,8 @@ impl Drag {
         let step = |v: f32| landed(ui, k, v, dy);
         let id = k.def.id;
         match seg {
+            // (what has no height is not pulled up)
+            Some(_) if !k.scalar() => self.rest(s),
             Some(i) => {
                 let mut keys = k.keys().to_vec();
                 let Some(v0) = keys.get(i).map(|q| q.v[0]) else { return };
@@ -786,6 +819,10 @@ impl Drag {
         keep.sort_by_key(|x| x.t);
         if d.0 == 0 && dv == 0.0 {
             self.rest(s);
+        } else if k.set.split(k.def.id) {
+            // every axis that has one there, with its own way on
+            let edits: Vec<Value> = idx.iter().filter_map(|i| all.get(*i)).zip(&sel).map(|(q, t)| json!({"target": k.target, "param": k.def.id, "at": (k.zero + q.t).secs(), "to": (k.zero + *t).secs(), "copy": copy})).collect();
+            self.send(s, "keyframe", json!({"op": "edit", "edits": edits}));
         } else {
             self.send(s, "param_set", json!({"targets": [k.target], "values": {k.def.id: keys_json(k, &keep)}}));
         }
@@ -912,7 +949,7 @@ impl Drag {
         v.push(pic(c, c.end() - fd));
         v.extend(t.adjacent_next(i).map(|c| pic(c, c.start)));
         let _ = slip;
-        s.trim = Some(TrimView { pictures: v, delta: self.applied });
+        s.trim = Some(TrimView { pictures: v, delta: self.applied, edit: None });
     }
 }
 /// Last outgoing and first incoming frame of an edge.
@@ -927,7 +964,7 @@ pub fn edge_view(q: &Sequence, clip: Id, edge: Edge, delta: i64) -> Option<TrimV
     let mut v = vec![];
     v.extend(l.map(|c| pic(c, c.end() - fd)));
     v.extend(r.map(|c| pic(c, c.start)));
-    Some(TrimView { pictures: v, delta })
+    Some(TrimView { pictures: v, delta, edit: Some(TrimEdit { left: l.map(|c| c.id), right: r.map(|c| c.id) }) })
 }
 fn auto_lane(g: &Geom, track: Id, param: usize) -> Option<(Lane, Rect)> {
     let l = g.lanes.iter().find(|l| l.id == track)?;

@@ -139,6 +139,7 @@ pub struct Waves {
     pending: bool,
     /// How many of the sounds that were made again are known here.
     renewed: usize,
+    pub spectra: super::spectra::Spectra,
 }
 impl Waves {
     pub fn begin(&mut self, ui: &Ui, assets: &Arc<MediaAssets>, p: &Project) {
@@ -147,6 +148,7 @@ impl Waves {
         self.asks.clear();
         self.ask_open.clear();
         self.pending = false;
+        self.spectra.begin(self.now);
         let rate = pn_audio::PlayerConfig::default().rate;
         if self.assets.as_ref().is_none_or(|a| !Arc::ptr_eq(a, assets)) {
             let a = assets.clone();
@@ -168,6 +170,7 @@ impl Waves {
                 self.index.insert(id, self.sounds.len() as u32);
                 self.sounds.push(Sound { media: m, stream: id.1, asset: Asset::Opening });
                 self.sounds[i].asset = Asset::Failed;
+                self.spectra.forget(i as u32);
                 let gone: Vec<Key> = self.chunks.keys().filter(|k| k.asset == i as u32).copied().collect();
                 for k in gone {
                     self.free.extend(self.chunks.remove(&k).map(|c| c.slot));
@@ -204,7 +207,8 @@ impl Waves {
         let (k, _) = self.chunks.iter().filter(|(_, c)| c.used + 4 < self.frame).min_by_key(|(_, c)| c.used).map(|(k, c)| (*k, c.used))?;
         self.chunks.remove(&k).map(|c| c.slot)
     }
-    pub fn end(&mut self) {
+    pub fn end(&mut self, ui: &Ui) {
+        self.spectra.end(ui.waker());
         if let Some(o) = &self.open {
             o.submit(std::mem::take(&mut self.ask_open));
         }
@@ -214,7 +218,13 @@ impl Waves {
     }
     /// Something visible is still being read or conformed.
     pub fn pending(&self) -> bool {
-        self.pending
+        self.pending || self.spectra.pending()
+    }
+    pub fn asset(&self, i: u32) -> Option<Arc<dyn AudioAsset>> {
+        match self.sounds.get(i as usize).map(|s| &s.asset) {
+            Some(Asset::Ready(a)) => Some(a.clone()),
+            _ => None,
+        }
     }
     pub fn working(&self) -> bool {
         self.open.as_ref().is_some_and(Latest::working) || self.work.as_ref().is_some_and(Latest::working)

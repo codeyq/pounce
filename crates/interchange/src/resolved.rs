@@ -40,6 +40,9 @@ pub(crate) fn resolved(p: &Project, seq: Id, notes: &mut Notes) -> Project {
                 if spell(schemas::clip_video(), &mut x.video) | spell(schemas::clip_audio(), &mut x.audio) | title {
                     notes.approximated(SPELLED, walk::place(s, t, c));
                 }
+                if [&c.video, &c.audio, &c.gen_params].into_iter().any(|p| p.iter().any(|v| v.axes.is_some())) {
+                    notes.approximated(AXES, walk::place(s, t, c));
+                }
                 if t.kind == TrackKind::Video && (c.kind == ClipKind::Media || c.is_nested()) {
                     s.spell_out(&mut x);
                 }
@@ -63,12 +66,13 @@ pub(crate) fn resolved(p: &Project, seq: Id, notes: &mut Notes) -> Project {
     }
     out
 }
+const AXES: &str = "keyframes of single axes: written as keyframes of the whole, of every frame";
 const SPELLED: &str = "curves and repeats of keyframes: written as keyframes of every frame";
 /// What no format has (free curves and paths, courses, what repeats outside of the keyframes) as a keyframe on every frame of `span`, counted
 /// from `base`; whether there was any.
 fn spelled(s: &ParamSchema, p: &mut ParamSet, base: Time, span: (Time, Time), frame: Time) -> bool {
     let odd = |v: &&ParamValue| {
-        v.keys.as_ref().is_some_and(|k| k.len() > 1 && (!v.around.stays() || k[..k.len() - 1].iter().any(|k| k.interp.is_free() || k.interp.is_course())))
+        v.keys.as_ref().is_some_and(|k| v.axes.is_some() || k.len() > 1 && ( !v.around.stays() || k[..k.len() - 1].iter().any(|k| k.interp.is_free() || k.interp.is_course())))
     };
     let ids: Vec<Arc<str>> = p.iter().filter(odd).map(|v| v.id.clone()).collect();
     let mut any = false;
@@ -92,7 +96,7 @@ fn spelled(s: &ParamSchema, p: &mut ParamSet, base: Time, span: (Time, Time), fr
             keys.push(Keyframe::vec(at(n), v).with(if d.ty.discrete() { Interp::Hold } else { Interp::Linear }));
         }
         // (fails for texts only, and they have no keyframes)
-        any |= p.set_around(s, &id, Around::STAY).and_then(|()| p.set_keys(s, &id, keys)).is_ok();
+        any |= p.set_around(s, &id, Around::STAY).and_then(|()| p.replace_keys(s, &id, keys)).is_ok();
     }
     any
 }

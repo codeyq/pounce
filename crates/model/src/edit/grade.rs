@@ -1,6 +1,6 @@
 //! Grade graphs. Edges point from a node to its inputs; 0 is the graph source.
 use super::primitives::fresh_grade;
-use super::transaction::{all_or_nothing, tx};
+use super::transaction::{all_or_nothing, in_place};
 use crate::model::*;
 use crate::params::ParamSet;
 use pn_base::*;
@@ -373,13 +373,16 @@ pub fn node_later(n: &Node, by: Time) -> Node {
     let mut n = n.clone();
     n.params.map_key_times(|t| t + by);
     n.windows.iter_mut().for_each(|w| w.params.map_key_times(|t| t + by));
+    if !n.shared.is_empty() {
+        n.shared_at += by
+    }
     n
 }
 /// Deep copy with fresh node ids onto each clip (audio clips in the list are skipped). `from`: where the keyframes of `g` count from (`Clip::key_origin` of
 /// the clip it was taken from); they keep their distance from the head. None: they stay at the times they have.
 pub fn set_grade(p: &mut Project, seq: Id, clips: &[Id], g: &Grade, from: Option<Time>) -> Result<()> {
     ensure!(topo_order(g).is_some(), "the grade has a cycle");
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let sel: Vec<_> = e.select(clips, false)?.into_iter().filter(|s| s.tr.0 != TrackKind::Audio).collect();
         ensure!(!sel.is_empty(), "audio clips have no grade: select a video clip");
         for s in sel {
@@ -753,7 +756,7 @@ pub fn copy_to_node(to: &mut Node, from: &Node, parts: &NodeParts, origin: Time,
         Some(v) => v.clone(),
         None => src.params.iter().chain(to.params.iter()).map(|v| v.id.to_string()).collect(),
     };
-    for id in &chosen {
+    for id in chosen.iter().filter(|i| *i != crate::shapes::CURVES) {
         let moves = src.params.animated(id);
         match parts.keys {
             K::Only if !moves => continue,
@@ -768,6 +771,21 @@ pub fn copy_to_node(to: &mut Node, from: &Node, parts: &NodeParts, origin: Time,
     }
     if parts.curves {
         to.curves = src.curves.clone();
+        // with their keys, or as they are at the head
+        to.shapes = src.shapes.clone();
+        to.params.adopt(crate::shapes::CURVES, &src.params, crate::shapes::CURVES);
+        if parts.keys == K::Without && to.params.animated(crate::shapes::CURVES) {
+            let (a, b, k) = src.curves_between(origin);
+            to.curves = if k < 0.5 { a.clone() } else { b.clone() };
+            to.shapes.clear();
+            to.params.reset(crate::shapes::CURVES);
+        }
+    }
+    if chosen.iter().any(|c| c == "qual_mode") || parts.params.is_none() {
+        to.strokes = src.strokes.clone();
+    }
+    if chosen.iter().any(|c| c == "warp_mix") || parts.params.is_none() {
+        to.warp = src.warp.clone();
     }
     if parts.lut {
         (to.lut, to.lut_mix) = (src.lut.clone(), src.lut_mix);
@@ -776,6 +794,11 @@ pub fn copy_to_node(to: &mut Node, from: &Node, parts: &NodeParts, origin: Time,
         to.windows = src.windows.iter().zip(window_ids).map(|(w, id)| Window { id: *id, ..w.clone() }).collect();
         if parts.keys == K::Without {
             for w in &mut to.windows {
+                if w.params.animated(crate::shapes::POINTS) {
+                    w.points = w.points_at(origin).into_owned();
+                    w.shapes.clear();
+                    w.params.reset(crate::shapes::POINTS);
+                }
                 let moves: Vec<String> = w.params.iter().filter(|v| v.keys.is_some()).map(|v| v.id.to_string()).collect();
                 moves.iter().for_each(|id| w.params.clear_keys(crate::schemas::window(), id, origin));
             }

@@ -92,6 +92,11 @@ pub fn tr(key: &'static str) -> Tr {
     };
     Tr { key, text }
 }
+/// The same in the language that is not shown.
+pub fn other(key: &'static str) -> &'static str {
+    let t = table().read().unwrap_or_else(|e| e.into_inner());
+    t.get(key).map_or(key, |(en, zh)| if lang() == Lang::Zh { en } else { zh })
+}
 /// Translation with `{name}` placeholders.
 pub fn trf(key: &'static str, args: &[(&str, &str)]) -> String {
     let mut s = tr(key).text.to_string();
@@ -155,7 +160,12 @@ const TOOLKIT: &[Entry] = &[
     ("ui.pattern", "Pattern", "图案"),
     ("ui.search_area", "Search area", "搜索区域"),
     ("ui.node_graph", "Nodes", "节点"),
+    ("ui.n_nodes", "{n} nodes", "{n} 个节点"),
+    ("ui.n_points", "{n} points", "{n} 个点"),
+    ("ui.ascending", "ascending", "升序"),
+    ("ui.descending", "descending", "降序"),
     ("ui.wire", "Wire", "连线"),
+    ("ui.wire_from", "Go to the other end and press it: both are connected", "移到另一端并按下：两端相连"),
     ("ui.source", "Source", "源"),
     ("ui.graph_output", "Output", "输出"),
     ("ui.rgb_in", "RGB input", "RGB 输入"),
@@ -169,6 +179,7 @@ const TOOLKIT: &[Entry] = &[
     ("ui.center", "Center", "中心"),
     ("ui.width", "Width", "宽度"),
     ("ui.softness", "Softness", "柔化"),
+    ("ui.radius", "Corner radius", "圆角"),
     ("ui.input", "in", "输入"),
     ("ui.output", "out", "输出"),
     ("ui.not_for_point", "Not for a point", "点没有此项"),

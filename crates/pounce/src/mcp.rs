@@ -9,7 +9,7 @@ use std::time::Duration;
 
 /// The most that tools/list may have, in bytes of the line that a client gets.
 #[cfg(test)]
-const TOOLS_ON_THE_WIRE: usize = 24_000;
+const TOOLS_ON_THE_WIRE: usize = 30_000;
 
 /// Server with the whole registry for `app`.
 pub fn server(app: &Arc<App>) -> Server {

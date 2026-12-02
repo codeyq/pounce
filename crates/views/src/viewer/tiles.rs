@@ -110,7 +110,8 @@ impl Grid {
                     Of::Now => Some(frame(p.clone(), false)),
                     Of::Plain => Some(frame(p.clone(), true)),
                     Of::State(q) => Some(frame(q.clone(), false)),
-                    Of::File(path) => Some(Want::File { path: path.clone(), space: space.output.clone(), peak: space.peak_nits }),
+                    // (as it is: beside each other nothing lies on anything)
+                    Of::File(path) => Some(Want::File { path: path.clone(), space: space.output.clone(), peak: space.peak_nits, sizing: Default::default(), frame: (q.width, q.height) }),
                 };
                 let (name, obj) = match x.what {
                     What::Version { index, .. } => (crate::gallery::version_name(&x.name, index), Some(Obj::Version(c.id, index as u32))),
@@ -225,7 +226,7 @@ impl Grid {
                 }
             }
             let id = ui.make_id(("tile", first + i));
-            let o = ui.interact(b, id, Sense::CLICK);
+            let o = ui.press_row("tiles", b, id);
             let chosen = x.obj.as_ref().is_some_and(|o| s.sel.contains(o) || s.sub.contains(o));
             if chosen || x.current {
                 ui.draw.stroke(b, 0.0, if chosen { 2.0 } else { 1.0 }, th.accent);

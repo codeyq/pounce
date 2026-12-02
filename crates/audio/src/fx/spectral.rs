@@ -119,7 +119,15 @@ pub(super) struct DenoiseParams {
     pub steady: bool,
     /// 0..1 suppression of late reverberation.
     pub room: f32,
+    /// What a room does: its reverberation time (seconds for 60 dB), and how far down it is taken at most (dB).
+    pub decay: f32,
+    pub depth: f32,
+    /// Reverberation against the direct sound, as power, where that is said (0: everything that a room could still say of what was counts as reverberation).
+    pub tail: f32,
 }
+/// Of a room that nobody has said anything of.
+pub(super) const DECAY: f32 = 0.5;
+pub(super) const DEPTH: f32 = 15.0;
 impl Denoiser {
     pub fn new(rate: f64, profile: Option<&NoiseProfile>) -> Denoiser {
         let scale = ((rate / 50000.0).ceil() as usize).next_power_of_two();
@@ -212,9 +220,9 @@ impl Denoiser {
         // bias of a minimum over that many frames
         let cap = if p.steady { 6.0 } else { 4.0 };
         let room = p.room.clamp(0.0, 1.0);
-        let floor = 10f32.powf(-(p.amount.abs() + 15.0 * room) / 20.0);
-        // power decay per hop of a half-second room
-        let rho = (-13.8 * self.hop as f64 / (0.5 * self.rate)).exp() as f32;
+        let floor = 10f32.powf(-(p.amount.abs() + p.depth * room) / 20.0);
+        // power decay per hop
+        let rho = (-13.8 * self.hop as f64 / (p.decay.max(0.05) as f64 * self.rate)).exp() as f32;
         let kappa = rho.powi(LATE as i32);
         let slot = self.frames as usize % LATE;
         let bias = 10f32.powf(p.bias / 10.0);
@@ -252,10 +260,18 @@ impl Denoiser {
             }
             let mut noise = learned.map_or(*nz, |f| f[k]) * bias;
             if room > 0.0 {
-                self.late[k] = (rho * self.late[k]).max(kappa * self.past[slot][k]);
-                self.past[slot][k] = self.smooth[k];
+                let over = if p.tail > 0.0 {
+                    // what was said a moment ago goes on in the room (Lebart, Boucher, Denbigh, Acta Acustica 87, 2001: a decay of white noise)
+                    self.late[k] = rho * self.late[k] + (1.0 - rho) * p.tail * room * self.past[slot][k];
+                    self.past[slot][k] = (self.smooth[k] - self.late[k]).max(0.0);
+                    1.0
+                } else {
+                    self.late[k] = (rho * self.late[k]).max(kappa * self.past[slot][k]);
+                    self.past[slot][k] = self.smooth[k];
+                    2.0 * room
+                };
                 // with the noise amount at zero only the reverberation is removed
-                noise = if p.amount.abs() < 0.1 { 0.0 } else { noise } + 2.0 * room * self.late[k];
+                noise = if p.amount.abs() < 0.1 { 0.0 } else { noise } + over * self.late[k];
             }
             // decision directed Wiener gain
             let gamma = (y / noise.max(1e-12)).min(1e4);
@@ -365,19 +381,12 @@ impl Fx for NoiseFx {
                 learned: !adaptive && self.has_profile,
                 steady: !adaptive,
                 room: 0.0,
+                decay: DECAY,
+                depth: DEPTH,
+                tail: 0.0,
             },
         );
-        // listen: what is being removed
-        let (l0, l1) = self.heard.step(listen.on(c.p) as u8 as f32);
-        if l0 > 0.0 || l1 > 0.0 {
-            let mut rest = dry;
-            for ch in 0..CH {
-                for (r, w) in rest.ch[ch].iter_mut().zip(&b.ch[ch]) {
-                    *r -= w;
-                }
-            }
-            b.crossfade(&rest, l0, l1);
-        }
+        super::restore::removed(&mut self.heard, &dry, b, listen.on(c.p));
         blend(&mut self.wet, &dry, b, mix.frac(c.p));
     }
     fn reduction(&self) -> f32 {

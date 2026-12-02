@@ -1,7 +1,7 @@
 //! Three- and four-point editing: any marks of source and timeline become a placement; marks of the sound that are not those of the picture.
 use super::primitives::{trim_head, trim_tail, unscale};
 use super::source::{Plan, SLOP, Want, plan};
-use super::transaction::{Ed, Tr, tx};
+use super::transaction::{Ed, Tr, in_place, tx};
 use super::{PlaceMode, Placed, SourceSpec};
 use crate::model::*;
 use pn_base::*;
@@ -46,49 +46,51 @@ pub fn place_range(
     video_track: Option<Id>,
     audio_track: Option<Id>,
 ) -> Result<Placed> {
-    tx(p, seq, |e| {
-        let mark = |t: Option<Time>| t.map(|t| e.snap(t));
-        let (a, b) = (mark(range.start), mark(range.end));
-        if let (Some(a), Some(b)) = (a, b) {
-            ensure!(a < b, "the timeline range must be longer than 0");
-        }
-        let sound = (mark(range.sound_start), mark(range.sound_end));
-        let mut src = heard(src);
-        // only what has a length of its own has an out point
-        let ends = src.src_in.is_some() && src.src_out.is_some();
-        let natural = |e: &Ed, s: &SourceSpec| -> Result<Time> { Ok(plan(e, s, Want::Natural)?.clip.dur) };
-        let (at, want) = match (a, b) {
-            (Some(a), Some(b)) if mode == PlaceMode::FitToFill => (a, Want::Fit(b - a)),
-            (Some(a), Some(b)) => {
-                let fill = b - a;
-                let own = if ends && plan(e, &src, Want::Natural)?.ends { Some(natural(e, &src)?) } else { None };
-                match (own, four) {
-                    (Some(d), _) if d == fill => (a, Want::Natural),
-                    (None, _) => (a, Want::Exactly(fill)),
-                    (Some(d), FourPoint::Ask) => {
-                        let n = |t: Time| e.s.rate.to_frame_round(t);
-                        bail!("{DISAGREE}the source is {} frames long, the range {}; fit the speed, or leave one of the four points out", n(d), n(fill))
-                    }
-                    (_, FourPoint::Fit) => (a, Want::Fit(fill)),
-                    (_, FourPoint::IgnoreSourceIn) => {
-                        src.src_in = None;
-                        (a, Want::Exactly(fill))
-                    }
-                    (_, FourPoint::IgnoreSourceOut) => {
-                        src.src_out = None;
-                        (a, Want::Exactly(fill))
-                    }
-                    (Some(d), FourPoint::IgnoreRangeIn) => (b - d, Want::Natural),
-                    (Some(_), FourPoint::IgnoreRangeOut) => (a, Want::Natural),
-                }
+    super::place::apart(p, seq, src, |p| {
+        tx(p, seq, |e| {
+            let mark = |t: Option<Time>| t.map(|t| e.snap(t));
+            let (a, b) = (mark(range.start), mark(range.end));
+            if let (Some(a), Some(b)) = (a, b) {
+                ensure!(a < b, "the timeline range must be longer than 0");
             }
-            (Some(a), None) => (a, Want::Natural),
-            // back-timed: it ends at the mark
-            (None, Some(b)) => (b - natural(e, &src)?, Want::Natural),
-            (None, None) => (playhead, Want::Natural),
-        };
-        ensure!(mode != PlaceMode::FitToFill || matches!(want, Want::Fit(_)), "fit to fill needs a timeline range");
-        e.place_at(&src, mode, at, video_track, audio_track, want, sound)
+            let sound = (mark(range.sound_start), mark(range.sound_end));
+            let mut src = heard(src);
+            // only what has a length of its own has an out point
+            let ends = src.src_in.is_some() && src.src_out.is_some();
+            let natural = |e: &Ed, s: &SourceSpec| -> Result<Time> { Ok(plan(e, s, Want::Natural)?.clip.dur) };
+            let (at, want) = match (a, b) {
+                (Some(a), Some(b)) if mode == PlaceMode::FitToFill => (a, Want::Fit(b - a)),
+                (Some(a), Some(b)) => {
+                    let fill = b - a;
+                    let own = if ends && plan(e, &src, Want::Natural)?.ends { Some(natural(e, &src)?) } else { None };
+                    match (own, four) {
+                        (Some(d), _) if d == fill => (a, Want::Natural),
+                        (None, _) => (a, Want::Exactly(fill)),
+                        (Some(d), FourPoint::Ask) => {
+                            let n = |t: Time| e.s.rate.to_frame_round(t);
+                            bail!("{DISAGREE}the source is {} frames long, the range {}; fit the speed, or leave one of the four points out", n(d), n(fill))
+                        }
+                        (_, FourPoint::Fit) => (a, Want::Fit(fill)),
+                        (_, FourPoint::IgnoreSourceIn) => {
+                            src.src_in = None;
+                            (a, Want::Exactly(fill))
+                        }
+                        (_, FourPoint::IgnoreSourceOut) => {
+                            src.src_out = None;
+                            (a, Want::Exactly(fill))
+                        }
+                        (Some(d), FourPoint::IgnoreRangeIn) => (b - d, Want::Natural),
+                        (Some(_), FourPoint::IgnoreRangeOut) => (a, Want::Natural),
+                    }
+                }
+                (Some(a), None) => (a, Want::Natural),
+                // back-timed: it ends at the mark
+                (None, Some(b)) => (b - natural(e, &src)?, Want::Natural),
+                (None, None) => (playhead, Want::Natural),
+            };
+            ensure!(mode != PlaceMode::FitToFill || matches!(want, Want::Fit(_)), "fit to fill needs a timeline range");
+            e.place_at(&src, mode, at, video_track, audio_track, want, sound)
+        })
     })
 }
 /// A source of which only the sound is wanted has the marks of its sound.
@@ -137,7 +139,7 @@ impl Ed<'_> {
 }
 /// The track that a track of a source lands on: `source` counts from 1 (V1, A1). None: on none.
 pub fn set_destination(p: &mut Project, seq: Id, track: Id, source: u32) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let tr = e.track(track)?;
         ensure!(tr.0 != TrackKind::Subtitle, "a subtitle track is no destination of a source");
         ensure!(source <= 64, "a source has at most 64 tracks of a kind");

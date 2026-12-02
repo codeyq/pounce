@@ -5,7 +5,7 @@ use super::ripple::{self, RippleReport, RippleTracks};
 use super::source::Src;
 use crate::model::*;
 use pn_base::*;
-use std::collections::{HashMap, HashSet};
+use crate::ids::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// A track address: list and index in it.
@@ -24,6 +24,8 @@ pub(crate) struct Cut {
     pub link: Id,
     pub a: Time,
     pub b: Time,
+    /// It is a caption that was cut.
+    pub text: bool,
 }
 /// 1000 hours: far beyond any film, and every sum of times stays exact in f64 too.
 pub(crate) const MAX_TIMELINE: Time = crate::limits::TIMELINE;
@@ -33,34 +35,57 @@ pub(crate) struct Ed<'a> {
     pub cuts: Vec<Cut>,
     /// Links that lost a member; a single survivor is unlinked when the edit ends.
     pub thinned: HashSet<Id>,
+    /// Links that a picture or a sound went from.
+    pub lost: HashSet<Id>,
     /// Tracks that follow a ripple, whether links count, and what the edit's ripples did.
     pub ripple: RippleTracks,
     pub links: bool,
     /// Puts right what a file says: locks are for edits.
     pub repair: bool,
+    /// Tracks whose clips stay where they are (`Sequence::holds`); while places are edited they are as locked ones.
+    pub held: Vec<Id>,
     pub report: RippleReport,
     /// Time was opened or closed.
     pub rippled: bool,
     /// Where clips began whose heads were trimmed before the time behind them closes: what else closes looks at them there.
     pub stood: HashMap<Id, Time>,
+    /// Captions that lost a part of themselves: a time at which what is left lies over its clip.
+    pub over: HashMap<Id, Time>,
+    /// Tracks that follow whatever else does (layers of the edit's own).
+    pub along: Vec<Tr>,
 }
 
 /// Runs `f` on a private copy of the timeline and publishes it on success.
 pub(crate) fn tx<R>(p: &mut Project, seq: Id, f: impl FnOnce(&mut Ed) -> Result<R>) -> Result<R> {
+    transact(p, seq, true, f)
+}
+/// The same for what changes no place: names, links, grades, effects, levels, transitions. Where a clip must stay it is only looked whether it did.
+pub(crate) fn in_place<R>(p: &mut Project, seq: Id, f: impl FnOnce(&mut Ed) -> Result<R>) -> Result<R> {
+    transact(p, seq, false, f)
+}
+fn transact<R>(p: &mut Project, seq: Id, places: bool, f: impl FnOnce(&mut Ed) -> Result<R>) -> Result<R> {
     let before = p.seq(seq).with_context(|| format!("no timeline with id {seq}"))?.clone();
-    let s = (*before).clone();
+    let mut s = (*before).clone();
     let next_id = p.next_id;
+    let held: Vec<Id> = before.tracks().filter(|t| !t.locked && before.holds(t)).map(|t| t.id).collect();
+    if places {
+        s.tracks_mut().filter(|t| held.contains(&t.id)).for_each(|t| Arc::make_mut(t).locked = true)
+    }
     let mut e =
-        Ed { p, s, cuts: vec![], thinned: HashSet::new(), ripple: ripple::tracks_in_scope(), links: ripple::links_in_scope(), repair: false, report: RippleReport::default(), rippled: false, stood: HashMap::new() };
+        Ed { p, s, cuts: vec![], thinned: HashSet::default(), lost: HashSet::default(), ripple: ripple::tracks_in_scope(), links: ripple::links_in_scope(), repair: false, held, report: RippleReport::default(), rippled: false, stood: HashMap::default(), over: HashMap::default(), along: vec![] };
     let r = f(&mut e).and_then(|r| {
         let end = e.s.duration();
         ensure!(end <= MAX_TIMELINE, "the timeline would be {} long: the limit is {}", end.clock(), MAX_TIMELINE.clock());
         e.finish();
         if !e.repair {
             e.check_locked_tracks()?;
+            e.check_places()?;
         }
         Ok(r)
     });
+    if places {
+        e.open_held(&before);
+    }
     match r {
         Ok(r) => {
             e.name_apart();
@@ -102,8 +127,9 @@ pub(crate) fn share(p: &mut Project, old: &Sequence) {
         }
     }
 }
-/// Clamps fades and transitions of a whole timeline (repair).
-pub(crate) fn settle_sequence(p: &mut Project, seq: Id) {
+/// Fades and transitions of a whole timeline fit between their clips: when a file is opened, and where clips were given another source, angle or kind
+/// outside of an edit of the timeline (what a cut divided is one for a transition only as long as it shows the same).
+pub fn settle_sequence(p: &mut Project, seq: Id) {
     let _ = tx(p, seq, |e| {
         e.repair = true;
         e.all().into_iter().for_each(|tr| e.settle(tr));
@@ -111,6 +137,34 @@ pub(crate) fn settle_sequence(p: &mut Project, seq: Id) {
     });
 }
 
+/// A set that every clip of a timeline is asked about: nearly always one id, or two.
+enum Few {
+    Some(Vec<Id>),
+    Many(HashSet<Id>),
+}
+impl Few {
+    fn of(ids: impl ExactSizeIterator<Item = Id>) -> Few {
+        if ids.len() > 8 {
+            return Few::Many(ids.collect());
+        }
+        let mut v: Vec<Id> = ids.collect();
+        v.sort_unstable();
+        v.dedup();
+        Few::Some(v)
+    }
+    fn len(&self) -> usize {
+        match self {
+            Few::Some(v) => v.len(),
+            Few::Many(s) => s.len(),
+        }
+    }
+    fn contains(&self, id: &Id) -> bool {
+        match self {
+            Few::Some(v) => v.contains(id),
+            Few::Many(s) => s.contains(id),
+        }
+    }
+}
 impl Ed<'_> {
     // -------------------------------------------------------------- time grid
     pub fn fd(&self) -> Time {
@@ -167,6 +221,9 @@ impl Ed<'_> {
         self.s.track_label(self.t(tr).id)
     }
     pub fn unlocked(&self, tr: Tr) -> Result<()> {
+        if self.held.contains(&self.t(tr).id) && self.t(tr).locked {
+            bail!("{}", super::locked::held_why(&self.s, self.t(tr)))
+        }
         ensure!(!self.t(tr).locked, "track {} is locked: unlock it to edit it", self.label(tr));
         Ok(())
     }
@@ -185,8 +242,8 @@ impl Ed<'_> {
     /// Named clips (which must exist on unlocked tracks) plus, when linked, their partners; in track order.
     pub fn select(&self, clips: &[Id], linked: bool) -> Result<Vec<Sel>> {
         ensure!(!clips.is_empty(), "no clips given");
-        let want: HashSet<Id> = clips.iter().copied().collect();
-        let (mut out, mut links) = (Vec::with_capacity(want.len() * 2), HashSet::new());
+        let want = Few::of(clips.iter().copied());
+        let (mut out, mut links) = (Vec::with_capacity(want.len() * 2), HashSet::default());
         for tr in self.all() {
             for (i, c) in self.t(tr).clips.iter().enumerate().filter(|(_, c)| want.contains(&c.id)) {
                 self.unlocked(tr)?;
@@ -201,6 +258,7 @@ impl Ed<'_> {
             bail!("no clip with id {}", clips.iter().find(|c| !have.contains(c)).unwrap());
         }
         if !links.is_empty() {
+            let links = Few::of(links.into_iter());
             for tr in self.all() {
                 out.extend(
                     self.t(tr)
@@ -222,14 +280,17 @@ impl Ed<'_> {
         #[derive(Default)]
         struct Group {
             cuts: Vec<(Time, Time)>,
+            /// A picture or a sound was cut, not captions alone.
+            clips: bool,
             spanned: bool,
             /// Members per segment between the cuts.
             seg: Vec<Vec<(Tr, usize)>>,
         }
-        let cuts = std::mem::take(&mut self.cuts);
-        let mut g: HashMap<Id, Group> = HashMap::new();
+        let (cuts, over) = (std::mem::take(&mut self.cuts), std::mem::take(&mut self.over));
+        let mut g: HashMap<Id, Group> = HashMap::default();
         for c in cuts.iter().filter(|c| c.link != 0) {
             let e = g.entry(c.link).or_default();
+            e.clips |= !c.text;
             if !e.cuts.contains(&(c.a, c.b)) {
                 e.cuts.push((c.a, c.b));
             }
@@ -248,6 +309,15 @@ impl Ed<'_> {
             for (i, c) in self.t(tr).clips.iter().enumerate() {
                 let of = c.link != 0 && few.as_ref().is_none_or(|f| f.contains(&c.link));
                 let Some(e) = of.then(|| g.get_mut(&c.link)).flatten() else { continue };
+                // a caption belongs to the part that most of it lies over
+                if tr.0 == TrackKind::Subtitle && e.clips {
+                    let mid = over.get(&c.id).copied().unwrap_or(c.start + c.dur / 2);
+                    let k = e.cuts.partition_point(|(a, _)| *a <= mid);
+                    // (one on a locked track keeps its link, and so does what it belongs to)
+                    e.spanned |= k > 0 && locked;
+                    e.seg[k].push((tr, i));
+                    continue;
+                }
                 let k = e.cuts.partition_point(|(a, _)| *a <= c.start);
                 // a member reaching over the next cut was not divided there (or lies inside the cleared range)
                 e.spanned |= e.cuts.get(k).is_some_and(|(_, b)| c.end() > *b) || k > 0 && (c.end() <= e.cuts[k - 1].1 || locked);
@@ -260,6 +330,8 @@ impl Ed<'_> {
             for (k, members) in e.seg.iter().enumerate() {
                 let link = match (k, members.len()) {
                     (_, 0 | 1) => Some(0),
+                    // captions of what is gone
+                    _ if e.clips && members.iter().all(|m| m.0.0 == TrackKind::Subtitle) => Some(0),
                     (0, _) => None,
                     _ => Some(self.p.new_id()),
                 };
@@ -274,25 +346,35 @@ impl Ed<'_> {
     }
 
     // -------------------------------------------------------------- end of edit
-    fn finish(&mut self) {
-        self.relink();
+    /// What is alone in its link is linked to nothing.
+    pub(super) fn unlink_thinned(&mut self) {
         if !self.thinned.is_empty() {
-            let mut n: HashMap<Id, (usize, Tr, usize)> = HashMap::new();
+            let mut n: HashMap<Id, Vec<(Tr, usize)>> = HashMap::default();
             for tr in self.all() {
                 for (i, c) in self.t(tr).clips.iter().enumerate() {
                     if c.link != 0 && self.thinned.contains(&c.link) {
-                        n.entry(c.link).or_insert((0, tr, i)).0 += 1;
+                        n.entry(c.link).or_default().push((tr, i));
                     }
                 }
             }
-            for (k, tr, i) in n.into_values() {
-                if k == 1 && !self.t(tr).locked {
-                    self.cm(tr, i).link = 0;
+            // one alone is linked to nothing, and so are captions of what is gone
+            for (_, v) in n.into_iter().filter(|(l, v)| v.len() == 1 || self.lost.contains(l) && v.iter().all(|m| m.0.0 == TrackKind::Subtitle)).collect::<Vec<_>>() {
+                for (tr, i) in v {
+                    if !self.t(tr).locked {
+                        self.cm(tr, i).link = 0;
+                    }
                 }
             }
         }
+    }
+    fn finish(&mut self) {
+        self.relink();
+        self.unlink_thinned();
         if self.rippled {
-            self.follow_pictures();
+            match self.s.markers_stay {
+                true => self.leave_markers(),
+                false => self.follow_pictures(),
+            }
         }
         self.s.markers.sort_by_key(|m| (m.t, m.id));
         let old = self.p.sequences.get(&self.s.id).cloned();
@@ -324,6 +406,12 @@ impl Ed<'_> {
             back.into_iter().for_each(|(i, c)| t.clips[i] = c);
         }
     }
+    /// A timeline into which clips of this one were put: its fades and transitions fit there as at the end of every edit.
+    pub(crate) fn settled(&mut self, inner: Sequence) -> Sequence {
+        let outer = std::mem::replace(&mut self.s, inner);
+        self.all().into_iter().for_each(|tr| self.settle(tr));
+        std::mem::replace(&mut self.s, outer)
+    }
     /// Fades and transitions never outgrow their clips, and two transitions never overlap inside one.
     pub(crate) fn settle(&mut self, tr: Tr) {
         let fd = self.fd();
@@ -339,9 +427,12 @@ impl Ed<'_> {
                 long[i - 1] = long[i - 1] + long[i]
             }
         }
+        // and from its beginning up to the end of each part: as far as a tail reaches
+        let mut upto: Vec<Time> = clips.iter().map(|c| c.dur).collect();
         for i in 1..clips.len() {
             if !begins[i] {
-                long[i] = long[i - 1]
+                long[i] = long[i - 1];
+                upto[i] = upto[i - 1] + upto[i]
             }
         }
         // how much of the run its own head transition covers, and of the one before
@@ -369,7 +460,7 @@ impl Ed<'_> {
                 }
                 used = after_cut(&h).min(long[i]);
             }
-            let tail = c.tail.as_ref().map(|t| if last { t.dur.min(fit(long[i] - used)) } else { t.dur.min(fit(long[i])) });
+            let tail = c.tail.as_ref().map(|t| t.dur.min(fit(if last { upto[i] - used } else { upto[i] })));
             if (head, tail) != (c.head.as_ref().map(|h| h.dur), c.tail.as_ref().map(|t| t.dur)) {
                 let n = n.get_or_insert_with(|| Box::new(Clip::clone(c)));
                 if let (Some(h), Some(d)) = (&mut n.head, head) {

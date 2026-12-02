@@ -98,8 +98,15 @@ fn the_window_is_as_large_as_it_says() {
     eprintln!("back {:.0} MB, forth {:.0} MB", mb(back), mb(forth));
     assert!(back.max(forth) < (2 * l.window + l.packed + (48 << 20)) as isize, "{:.0} {:.0}", mb(back), mb(forth));
     drop(d);
-    std::thread::sleep(Duration::from_millis(300));
-    let left = LIVE.load(Relaxed) - base;
+    // (what puts states away lets go of them by itself; on a busy machine not at once)
+    let t0 = Instant::now();
+    let left = loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let left = LIVE.load(Relaxed) - base;
+        if left < 4 << 20 || t0.elapsed() > Duration::from_secs(30) {
+            break left;
+        }
+    };
     assert!(left < 4 << 20, "{:.1} MB are left", mb(left));
 }
 /// What the thread that puts states away costs while somebody edits and nothing is undone: processor time of both, per edit.

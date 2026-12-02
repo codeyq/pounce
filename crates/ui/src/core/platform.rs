@@ -269,6 +269,7 @@ pub struct HeadlessPlatform {
     pub log: Vec<String>,
     pub full_keyboard: bool,
     pub reduced_motion: bool,
+    pub contrast: bool,
     pub inset: f32,
     pub displays: Vec<super::Display>,
     /// Displays whose profile is known, by their number.
@@ -351,6 +352,9 @@ impl Platform for HeadlessPlatform {
     fn reduced_motion(&self) -> bool {
         self.reduced_motion
     }
+    fn increased_contrast(&self) -> bool {
+        self.contrast
+    }
     fn titlebar_inset(&self) -> f32 {
         self.inset
     }
@@ -411,7 +415,7 @@ impl Platform for HeadlessPlatform {
             Some(super::WindowKind::Display(id)) => self.displays.iter().find(|d| d.id == *id),
             _ => self.displays.iter().find(|d| d.main == main),
         };
-        if on { d.map_or(1.0, |d| d.headroom) } else { 1.0 }
+        if on { d.map_or(1.0, |d| super::Display::most(d.now, d.reference)) } else { 1.0 }
     }
     fn quit(&mut self) {
         self.log.push("quit".into())

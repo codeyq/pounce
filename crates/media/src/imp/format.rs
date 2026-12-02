@@ -210,6 +210,10 @@ pub fn output_formats(codec: &str, v: &VideoDesc) -> Vec<u32> {
     if codec.starts_with("prores") {
         return vec![f(b"sv22")];
     }
+    // (the one that these decoders make: every other one is made of it, with colours between where they were)
+    if matches!(codec, "mpeg2" | "mpeg1" | "dv") {
+        return vec![f(PACKED), f(b"422v")];
+    }
     if v.alpha {
         return vec![f(b"v0a8")];
     }
@@ -227,6 +231,37 @@ pub fn output_formats(codec: &str, v: &VideoDesc) -> Vec<u32> {
         _ => return vec![f(b"sv22")],
     };
     if v.tags.full_range { vec![f(full), f(video)] } else { vec![f(video), f(full)] }
+}
+/// Cb Y Cr Y, as decoders of tape and discs make them. The renderer takes luma and colours apart (`apart`).
+pub const PACKED: &[u8; 4] = b"2vuy";
+///
+/// `halved`: the stream has half as many lines of colour, each of which the decoder gives twice, also where they are of two fields: they become again what
+/// they were.
+fn apart(from: &PixelBuffer, halved: bool) -> Result<PixelBuffer> {
+    let (w, h) = (from.width(), from.height());
+    let mut pb = PixelBuffer::new(w, h, fourcc(if halved { b"420v" } else { b"422v" }))?;
+    let (wu, hu) = (w as usize, h as usize);
+    pb.map_write_all(|planes| {
+        let [luma, chroma] = planes else { bail!("the buffer has other planes") };
+        from.map_read(0, |d, row| {
+            for y in 0..hu {
+                let s = &d[y * row..][..wu / 2 * 4];
+                let l = &mut luma.0[y * luma.1..][..wu / 2 * 2];
+                if halved && y % 2 == 1 {
+                    for (s, l) in s.as_chunks::<4>().0.iter().zip(l.as_chunks_mut::<2>().0) {
+                        *l = [s[1], s[3]];
+                    }
+                    continue;
+                }
+                let c = &mut chroma.0[if halved { y / 2 } else { y } * chroma.1..][..wu / 2 * 2];
+                for ((s, l), c) in s.as_chunks::<4>().0.iter().zip(l.as_chunks_mut::<2>().0).zip(c.as_chunks_mut::<2>().0) {
+                    *l = [s[1], s[3]];
+                    *c = [s[0], s[2]];
+                }
+            }
+        })
+    })??;
+    Ok(pb.freeze())
 }
 pub fn is_full_range(format: u32) -> bool {
     matches!(
@@ -265,6 +300,7 @@ pub fn planes(pb: &PixelBuffer) -> Result<Vec<Tex>> {
 
 /// Black picture in a decoder output format.
 pub fn black(format: u32, w: u32, h: u32) -> Result<PixelBuffer> {
+    let format = if format == fourcc(PACKED) { fourcc(b"422v") } else { format };
     let l = layout(format, 0).context("no output format yet")?;
     let mut pb = PixelBuffer::new(w, h, format)?;
     let full = is_full_range(format);
@@ -310,6 +346,8 @@ pub struct Proto {
     pub siting: u8,
     /// What the container says about alpha.
     pub premultiplied: bool,
+    /// Colours have half as many lines as a decoder that packs them gives.
+    pub halved: bool,
 }
 impl Proto {
     pub fn new(v: &VideoDesc) -> Proto {
@@ -326,9 +364,11 @@ impl Proto {
             10 => 9,
             m => m,
         };
-        Proto { coded, crop: v.clap.unwrap_or([0., 0., coded.0 as f64, coded.1 as f64]), matrix, siting: 0, premultiplied: v.premultiplied }
+        Proto { coded, crop: v.clap.unwrap_or([0., 0., coded.0 as f64, coded.1 as f64]), matrix, siting: 0, premultiplied: v.premultiplied, halved: false }
     }
     pub fn frame(&self, pb: PixelBuffer, index: i64, pts: Time, dur: Time) -> Result<VideoFrame> {
+        let said = chroma_siting(&pb);
+        let pb = if pb.format() == fourcc(PACKED) { apart(&pb, self.halved)? } else { pb };
         let format = pb.format();
         let mut color = FrameColor { matrix: self.matrix, full_range: is_full_range(format), siting: self.siting, ..Default::default() };
         let mut bayer = 0;
@@ -342,7 +382,7 @@ impl Proto {
             b"v0a8" | b"s4as" => color.premultiplied = self.premultiplied || premultiplied(&pb, &format.to_be_bytes() == b"v0a8"),
             _ => {}
         }
-        if let Some(s) = chroma_siting(&pb) {
+        if let Some(s) = said {
             color.siting = s
         }
         // crop that had to move inside the buffer (some files declare apertures larger than the coded size)

@@ -382,3 +382,33 @@ fn what_other_cameras_tell() {
     assert_eq!((m(&i, "camera.make"), m(&i, "camera.model"), m(&i, "camera.serial"), m(&i, "firmware"), m(&i, "white_balance")), ("GoPro", "HERO13 Black", "C35199", "H24.01.1", "5500K"));
     assert_eq!((m(&i, "iso"), m(&i, "shutter"), m(&i, "gps"), m(&i, "lens")), ("", "", "", ""), "nothing says it");
 }
+
+/// What a recording is called is what it says of itself and what it is made of: the same maker has other kinds of files, which have no such name.
+#[test]
+fn other_kinds_of_a_maker_are_not_called_after_it() {
+    let text = |t: &[u8; 4], v: &str| fbx(t, 0, 0, &[&[0x55, 0xc4], v.as_bytes(), &[0]]);
+    let udta = |make: &str, model: &str| bx(b"udta", &[&text(b"manu", make), &text(b"modl", model)]);
+    let movie = |brand: &[u8; 4], make: &str, deep: bool, plain: bool| {
+        let cfg = avcc(&if deep { avc_sps(122, 10, 2, 120, 68, None) } else { avc_sps(100, 8, 1, 120, 68, None) });
+        let mut t = vec![video(visual(b"avc1", 1920, 1080, &[&cfg]), 25, 1, 4, 64, 1920, 1080)];
+        if plain {
+            t.push(T { id: 2, handler: *b"soun", ts: 48000, dur: 7680, entry: sound(b"sowt", 2, 16, 48000, &[]), stts: vec![(7680, 1)], uniform: 4, sizes: vec![0; 0], stsc: vec![[1, 7680, 1]], chunks: vec![64], ..Default::default() });
+        }
+        file(brand, &[0; 4096], &moov(25, 4, &t, &[&udta(make, "X")]), &[])
+    };
+    for (name, brand, make, deep, plain, want) in [
+        // a movie of a telephone, and the camera's own kind
+        ("a.mp4", b"mp42", "Sony", false, false, ""),
+        ("b.mp4", b"XAVC", "Sony", false, false, "XAVC S-I"),
+        ("c.mov", b"qt  ", "Sony", true, true, ""),
+        // photographic cameras of a decade wrote MOV with plain sound
+        ("d.mov", b"qt  ", "Canon", false, true, ""),
+        ("e.mp4", b"mp42", "Canon", false, true, "XF-AVC S Intra"),
+        ("f.mp4", b"mp42", "Canon", true, false, "XF-AVC S Intra"),
+        ("g.mov", b"qt  ", "Panasonic", true, true, "All-Intra"),
+        ("h.mov", b"qt  ", "Panasonic", false, true, ""),
+    ] {
+        let i = probe(name, &movie(brand, make, deep, plain), &[]);
+        assert_eq!((m(&i, "camera.make"), m(&i, "recording")), (make, want), "{name}: {:?}", i.meta);
+    }
+}

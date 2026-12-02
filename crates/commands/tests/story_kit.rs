@@ -269,7 +269,10 @@ fn every_bundled_recipe_passes_on_the_kit() {
     let mut all = three.clone();
     all.push(voice);
     run("narrated_film", json!({"voice": all, "lines": lines}));
-    assert_eq!(ids.len(), 7, "a new recipe is tested here: {ids:?}");
+    let v = run("rough_cut", json!({"media": all, "lines": lines, "brief": "the valley and the open sea", "target_dur": 6.6}));
+    assert!(v["steps"][0]["result"]["timeline"].is_string() || v["steps"][0]["result"][0]["timeline"].is_string(), "{v}");
+    run("privacy", json!({"clips": ["track:V1 and first"]}));
+    assert_eq!(ids.len(), 9, "a new recipe is tested here: {ids:?}");
     // a check that does not hold leaves nothing behind
     let n = r.app.engine.doc.history().len();
     let e = r.no("recipe", json!({"op": "run", "id": "beat_montage", "params": {"music": r.id("music-travel-104bpm.wav"), "secs": 14, "pace": 99}}));

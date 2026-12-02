@@ -153,6 +153,33 @@ fn cuts(nodes: usize, dissolve: i64) -> Result<Project> {
     p.active_sequence = id;
     Ok(p)
 }
+/// `n` clips of a second, every one with a grade of another kind: programs that nothing has made, this run or another (the system keeps those of other runs).
+fn kinds_of_grades(spec: &Spec, path: &Path, n: usize) -> Result<Project> {
+    let mut r = Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as u64);
+    let mut p = Project::default();
+    let m = add_media(&mut p, spec, path)?;
+    let mut t = Track { id: p.new_id(), ..Default::default() };
+    for k in 0..n {
+        let mut g = scene::grade(&mut p, 4, Nodes::Rich, "");
+        for x in &mut g.nodes {
+            for (id, v) in [("hue", 4.0), ("lum_mix", 60.0), ("shadows", 9.0), ("highlights", -12.0), ("color_boost", 14.0)] {
+                if r.below(2) == 1 {
+                    x.params.set_f(schemas::node(), id, v)?
+                }
+            }
+            if r.below(2) == 1 {
+                x.curves.hue_lum = vec![[0.2, 0.55], [0.6, 0.45]]
+            }
+            if r.below(2) == 1 {
+                x.curves.r = vec![[0.0, 0.02], [1.0, 0.98]]
+            }
+        }
+        let c = Clip { id: p.new_id(), media: m, start: spec.rate.from_frame(k as i64 * 60), dur: spec.rate.from_frame(60), src_in: spec.rate.from_frame((k as i64 * 37) % 120), grade: Some(Arc::new(g)), ..Default::default() };
+        t.clips.push(Arc::new(c));
+    }
+    p.active_sequence = p.add_sequence(Sequence { name: "grades".into(), rate: spec.rate, width: spec.w, height: spec.h, video: vec![Arc::new(t)], ..Default::default() });
+    Ok(p)
+}
 /// The same timeline with a different transition at every cut.
 fn kinds(mut p: Project) -> Result<Project> {
     const KINDS: [&str; 8] = ["morph_cut", "push", "spin", "film_burn", "gradient_wipe", "whip_pan", "split", "page_turn"];
@@ -840,18 +867,36 @@ fn playback(s: &mut Suite) {
             std::thread::sleep(Duration::from_millis(800));
             pb.play(1.0);
             let (t0, mut v, mut next) = (Instant::now(), vec![], 0.0);
+            // what was seen meanwhile: how many different pictures, and how many of the pictures were kept ones
+            let (mut shown, mut last, mut kept) = (0.0, -1, e.cache.stats().memory_hits);
+            // the picture that was seen last, and how long it has stood there
+            let (mut since, mut stood, mut said) = (Instant::now(), 0.0f64, 0);
             while t0.elapsed().as_secs_f64() < secs {
                 sys::sleep_until(Instant::now() + Duration::from_millis(8));
-                pb.current();
+                if let Some(f) = pb.current().filter(|f| f.frame != last) {
+                    (shown, last) = (shown + 1.0, f.frame);
+                    since = Instant::now();
+                    said = 0
+                }
                 let t = t0.elapsed().as_secs_f64();
+                stood = stood.max(since.elapsed().as_secs_f64());
+                if since.elapsed().as_secs_f64() > [1.0, 5.0, 30.0, f64::MAX][said] {
+                    said += 1;
+                    let (st, x) = (pb.state(), pb.stats());
+                    c.note(format!("at {t:.1} s: frame {last} has stood for {:.1} s; playing {}, position {:.3}, transport {:.3} s, ahead {}, errors {}, rendered {}", since.elapsed().as_secs_f64(), st.playing, pb.position().secs(), st.t.secs(), x.ahead, x.errors, x.rendered));
+                    eprintln!("  stood: {t:.1} s, frame {last}, playing {}, position {:.3}, ahead {}, rendered {}", st.playing, pb.position().secs(), x.ahead, x.rendered)
+                }
                 if t >= next {
                     let u = sys::usage();
-                    v.push([t, u.footprint as f64, pn_gpu::gpu().allocated() as f64, pn_media::cache::stats().bytes as f64]);
-                    next = t + 5.0;
+                    let hits = e.cache.stats().memory_hits;
+                    v.push([t, u.footprint as f64, pn_gpu::gpu().allocated() as f64, pn_media::cache::stats().bytes as f64, shown, (hits - kept) as f64]);
+                    (shown, kept, next) = (0.0, hits, t + 5.0);
                 }
             }
             pb.pause();
             close(e);
+            // (a loop that stands still also has a memory that does not grow)
+            c.value("stood", Kind::Wall, stood * 1e9);
             let mb = |x: f64| x / 1e6;
             let kinds = ["footprint", "gpu", "cache"];
             for (k, name) in kinds.iter().enumerate() {
@@ -863,7 +908,7 @@ fn playback(s: &mut Suite) {
             let table: Vec<String> = v
                 .iter()
                 .step_by(step)
-                .map(|x| format!("{:.0} s: {:.0} MB, gpu {:.0}, cache {:.0}", x[0], mb(x[1]), mb(x[2]), mb(x[3])))
+                .map(|x| format!("{:.0} s: {:.0} MB, gpu {:.0}, cache {:.0}; in the 5 s before it {:.0} pictures shown, {:.0} kept ones", x[0], mb(x[1]), mb(x[2]), mb(x[3]), x[4], x[5]))
                 .collect();
             c.note(table.join("; "));
             c.param("seconds", format!("{secs:.0}"));
@@ -941,14 +986,19 @@ fn scrubbing(s: &mut Suite) {
                         e.frames.source(&path.to_string_lossy(), 0)?.get(i % spec.frames as i64)?;
                     }
                 }
+                let mut calls = vec![];
                 let res = c.events("latency", c.scaled(60), |_| {
                     if cold {
                         fresh_cache()
                     }
                     let f = r.below(n as u64) as i64;
+                    let a = sys::counters();
                     pb.seek(q.rate.from_frame(f), false);
+                    calls.push((sys::counters() - a).instructions as f64);
                     wait_drawn(pb, Duration::from_secs(5), |x| x.frame == f).with_context(|| format!("frame {f}"))
                 });
+                // (the rest of what `latency` counts is the observer's: it looks every tenth of a millisecond)
+                c.metric("call.instr", Kind::Instr, &calls);
                 close(e);
                 res
             },
@@ -1057,10 +1107,14 @@ fn scrubbing(s: &mut Suite) {
                 wait_drawn(pb, Duration::from_secs(2), |f| f.rev >= rev)?;
             }
             // one step at a time
+            let mut calls = vec![];
             let res = c.events("latency", c.scaled(80), |_| {
+                let a = sys::counters();
                 let rev = turn()?;
+                calls.push((sys::counters() - a).instructions as f64);
                 wait_drawn(pb, Duration::from_secs(2), |f| f.rev >= rev)
             });
+            c.metric("call.instr", Kind::Instr, &calls);
             // a hand does not wait: 120 steps per second, how many pictures are drawn of it
             let (secs, t0) = (c.secs(2.0).as_secs_f64(), Instant::now());
             let (mut last, mut i) = (0, 0);
@@ -1117,11 +1171,16 @@ fn scrubbing(s: &mut Suite) {
 // ------------------------------------------------------------------ export
 fn exports(s: &mut Suite) {
     const ID: &str = "zf-uhd60-hevc10";
-    let mut case = |id: &'static str, about: &'static str, codec: VideoCodec, ext: &'static str, mbps: f64, l: Load| {
-        s.add(Weight::System, format!("export.{id}"), format!("{about}, from 4K60 HEVC 10-bit"), move |c| {
+    let mut case = |id: &'static str, about: &'static str, codec: VideoCodec, ext: &'static str, mbps: f64, l: Load, long: f64| {
+        s.add(Weight::System, format!("export.{id}"), format!("{about}, from 4K60 HEVC 10-bit, in a process that has made what the product makes at its start"), move |c| {
             let (spec, path) = clip(ID)?;
-            let secs = c.secs(4.0).as_secs_f64().max(1.5);
-            let e = engine(timeline(&spec, &path, secs, &l)?);
+            // (the program itself is started once; what it has made by then is not a part of any film)
+            if let Ok(ms) = super::first::warmed() {
+                c.note(format!("shaders made at the start and awaited, not measured: {ms:.0} ms"))
+            }
+            let secs = if long != 0.0 { long.abs() } else { c.secs(4.0).as_secs_f64().max(1.5) };
+            c.param("film", format!("{secs:.1} s"));
+            let e = engine(if long < 0.0 { kinds_of_grades(&spec, &path, -long as usize)? } else { timeline(&spec, &path, secs, &l)? });
             let dir = fixtures::dir().join("tmp");
             std::fs::create_dir_all(&dir)?;
             let out = dir.join(format!("{id}.{ext}"));
@@ -1134,9 +1193,19 @@ fn exports(s: &mut Suite) {
             if waited > 0.5 {
                 c.note(format!("waited {waited:.0} s for the encoder, not measured"));
             }
+            pn_base::perf::reset_all();
             let u0 = sys::usage();
             let t0 = Instant::now();
             let job = e.exporter.add(seq, &out.to_string_lossy(), set, range)?;
+            // when the first picture and the last one were handed to the encoder: what comes before and after does not become faster with the encoder
+            let until = |far: &dyn Fn(&JobStatus) -> bool| {
+                while e.exporter.wait(job, Duration::from_millis(1)).is_some_and(|s| s.live() && !far(&s))
+                    && t0.elapsed() < Duration::from_secs(60)
+                {}
+                t0.elapsed().as_secs_f64()
+            };
+            let first = until(&|s| s.frames_done > 0);
+            let last = until(&|s| s.frames_total > 0 && s.frames_done >= s.frames_total);
             let st = complete(&e, job)?;
             let el = t0.elapsed().as_secs_f64();
             let u = sys::usage() - u0;
@@ -1147,6 +1216,13 @@ fn exports(s: &mut Suite) {
             let fps = st.frames_total as f64 / el;
             c.value("fps", Kind::Rate, fps);
             c.value("realtime", Kind::Factor, fps / spec.fps());
+            c.value("start", Kind::Wall, first * 1e9);
+            c.value("end", Kind::Wall, (el - last) * 1e9);
+            c.value("between_realtime", Kind::Factor, (st.frames_total - 1) as f64 / (last - first).max(1e-3) / spec.fps());
+            // what the thread that renders waits for, per frame
+            for (name, x) in pn_base::perf::all().into_iter().filter(|x| x.0.starts_with("export.")) {
+                c.value(&name[7..], Kind::Wall, x.mean as f64 * x.count as f64 / st.frames_total as f64 * 1e6);
+            }
             c.value("cpu_per_frame", Kind::Cpu, u.cpu_ns as f64 / st.frames_total as f64);
             c.value("cpu_energy_per_frame", Kind::Energy, u.energy_nj as f64 / st.frames_total as f64);
             c.value("mbps", Kind::Info, st.size as f64 * 8.0 / (st.frames_total as f64 / spec.fps()) / 1e6);
@@ -1157,12 +1233,14 @@ fn exports(s: &mut Suite) {
         s.encodes();
     };
     let graded = || Load { nodes: 4, ..Default::default() };
-    case("hevc10.4k60", "HEVC 10-bit 85 Mb/s, 4 rich nodes", VideoCodec::Hevc10, "mp4", 85.0, graded());
-    case("h264.4k60", "H.264 60 Mb/s, 4 rich nodes", VideoCodec::H264, "mp4", 60.0, graded());
-    case("prores422hq.4k60", "ProRes 422 HQ, 4 rich nodes", VideoCodec::Prores422Hq, "mov", 0.0, graded());
-    case("prores4444.4k60", "ProRes 4444, 4 rich nodes", VideoCodec::Prores4444, "mov", 0.0, graded());
-    case("hevc422.4k60", "HEVC 4:2:2 10-bit, 4 rich nodes", VideoCodec::Hevc42210, "mov", 150.0, graded());
-    case("hevc10.plain", "HEVC 10-bit 85 Mb/s, log to display only", VideoCodec::Hevc10, "mp4", 85.0, Load::default());
+    case("hevc10.4k60", "HEVC 10-bit 85 Mb/s, 4 rich nodes", VideoCodec::Hevc10, "mp4", 85.0, graded(), 0.0);
+    case("hevc10.4k60.film", "HEVC 10-bit 85 Mb/s, 4 rich nodes, a film of 20 s", VideoCodec::Hevc10, "mp4", 85.0, graded(), 20.0);
+    case("hevc10.4k60.cuts", "HEVC 10-bit 85 Mb/s, 12 clips of a second, every one with 4 rich nodes of another kind", VideoCodec::Hevc10, "mp4", 85.0, graded(), -12.0);
+    case("h264.4k60", "H.264 60 Mb/s, 4 rich nodes", VideoCodec::H264, "mp4", 60.0, graded(), 0.0);
+    case("prores422hq.4k60", "ProRes 422 HQ, 4 rich nodes", VideoCodec::Prores422Hq, "mov", 0.0, graded(), 0.0);
+    case("prores4444.4k60", "ProRes 4444, 4 rich nodes", VideoCodec::Prores4444, "mov", 0.0, graded(), 0.0);
+    case("hevc422.4k60", "HEVC 4:2:2 10-bit, 4 rich nodes", VideoCodec::Hevc42210, "mov", 150.0, graded(), 0.0);
+    case("hevc10.plain", "HEVC 10-bit 85 Mb/s, log to display only", VideoCodec::Hevc10, "mp4", 85.0, Load::default(), 0.0);
     case(
         "hevc10.layers4",
         "HEVC 10-bit 85 Mb/s, 4 layers with 4 rich nodes",
@@ -1170,6 +1248,7 @@ fn exports(s: &mut Suite) {
         "mp4",
         85.0,
         Load { nodes: 4, layers: 4, ..Default::default() },
+        0.0,
     );
     s.add(Weight::Media, "export.encode_only.hevc10", "writer alone: HEVC 10-bit 4K frames that are already there", |c| {
         encode_only(c, VideoCodec::Hevc10, "mp4")

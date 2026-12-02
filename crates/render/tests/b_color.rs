@@ -227,6 +227,63 @@ fn parallel_inputs_are_their_mean() {
         }
     }
 }
+/// The sum: what every branch changes of the picture they all begin at, added to it; that picture is the source, or the node in front of the branches,
+/// wherever they come together again. A branch that changes nothing adds nothing.
+#[test]
+fn parallel_branches_add_up_what_they_change() {
+    let pic = ramps();
+    let first = json!({"gain": [0.8, 0.9, 1.0, 1.0], "offset": [0.02, 0.0, 0.01, 0.0]});
+    for (n, front) in [2usize, 3, 4, 5, 9].into_iter().flat_map(|n| [(n, false), (n, true)]) {
+        let looks: Vec<Value> = (0..n).map(|i| json!({"gain": [1.0 - 0.03 * i as f64, 0.97, 0.95 + 0.01 * i as f64, 1.0], "offset": [0.005 * i as f64, 0.004, 0.0, 0.0]})).collect();
+        let base = if front { one(&first, &pic) } else { pic.clone() };
+        let chain = |l: &Value| {
+            if front {
+                raw(
+                    &of(|g| {
+                        let a = g.node(first.clone());
+                        g.add(NodeType::Corrector, &[a], l.clone());
+                    }),
+                    &pic,
+                    None,
+                )
+            } else {
+                one(l, &pic)
+            }
+        };
+        let alone: Vec<Pic> = looks.iter().map(chain).collect();
+        for opacity in [1.0, 0.35] {
+            let got = raw(
+                &of(|g| {
+                    let a = if front { g.node(first.clone()) } else { 0 };
+                    let v: Vec<Id> = looks.iter().map(|l| g.add(NodeType::Corrector, &[a], l.clone())).collect();
+                    g.add(NodeType::Parallel, &v, json!({"opacity": opacity, "join": "sum"}));
+                }),
+                &pic,
+                None,
+            );
+            let all: Vec<&Pic> = [&base].into_iter().chain(&alone).collect();
+            held(&got, &all, 4e-3, &format!("{n} branches at {opacity}, front {front}"), |c| {
+                let sum = [0, 1, 2].map(|k| c[1..].iter().map(|x| x[k] - c[0][k]).sum::<f64>());
+                Some(each(c[0], sum, |f, s| f + s * opacity))
+            });
+        }
+    }
+    // a branch that is a wire, and one that is off; two nodes in one branch
+    let (a, b) = (json!({"offset": [0.04, 0.0, -0.02, 0.0]}), json!({"offset": [0.0, 0.05, 0.01, 0.0]}));
+    let got = raw(
+        &of(|g| {
+            let f = g.node(first.clone());
+            let (x, y) = (g.add(NodeType::Corrector, &[f], a.clone()), g.add(NodeType::Corrector, &[f], json!({"exposure": 1.0})));
+            g.g.node_mut(y).unwrap().enabled = false;
+            let z = g.add(NodeType::Corrector, &[x], b.clone());
+            let w = g.add(NodeType::Corrector, &[f], b.clone());
+            g.add(NodeType::Parallel, &[f, z, y, w], json!({"join": "sum"}));
+        }),
+        &pic,
+        None,
+    );
+    held(&got, &[&one(&first, &pic)], 4e-3, "a wire, one that is off, two in a row", |c| Some([c[0][0] + 0.04, c[0][1] + 0.1, c[0][2]]));
+}
 // -------------------------------------------------------------------- RGB mixer (color-rgb-mixer)
 /// Output is the matrix; monochrome the weights of red; with the luminance preserved the luma of every pixel is what it was, within one step of 8 bits; both
 /// together are the weights, as many of them as make one.
@@ -323,6 +380,128 @@ fn zones_that_meet_at_a_limit_add_up() {
         }
     }
 }
+/// Oklab, written out: light of Rec.709 to lightness and the hue plane, and back.
+fn oklab(l: C) -> C {
+    let c = [0.4122214708 * l[0] + 0.5363325363 * l[1] + 0.0514459929 * l[2], 0.2119034982 * l[0] + 0.6806995451 * l[1] + 0.1073969566 * l[2], 0.0883024619 * l[0] + 0.2817188376 * l[1] + 0.6299787005 * l[2]].map(f64::cbrt);
+    [0.2104542553 * c[0] + 0.7936177850 * c[1] - 0.0040720468 * c[2], 1.9779984951 * c[0] - 2.4285922050 * c[1] + 0.4505937099 * c[2], 0.0259040371 * c[0] + 0.7827717662 * c[1] - 0.8086757660 * c[2]]
+}
+fn from_oklab(q: C) -> C {
+    let c = [q[0] + 0.3963377774 * q[1] + 0.2158037573 * q[2], q[0] - 0.1055613458 * q[1] - 0.0638541728 * q[2], q[0] - 0.0894841775 * q[1] - 1.2914855480 * q[2]].map(|v| v * v * v);
+    [4.0767416621 * c[0] - 3.3077115913 * c[1] + 0.2309699292 * c[2], -1.2684380046 * c[0] + 2.6097574011 * c[1] - 0.3413193965 * c[2], -0.0041960863 * c[0] - 0.7034186147 * c[1] + 1.7076147010 * c[2]]
+}
+/// Weights of the six zones at a tone, each limit a smooth step.
+fn shared(dark: [f64; 4], light: [f64; 3], x: f64) -> [f64; 6] {
+    let s = [dark[0], dark[1], 0.5 * (dark[2] + light[0]), light[1], light[2]].map(|at| smooth((x - at + dark[3]) / (2.0 * dark[3])));
+    [1.0 - s[0], s[0] - s[1], s[1] - s[2], s[2] - s[3], s[3] - s[4], s[4]]
+}
+/// Wheels in the perceptual space (color-hdr-wheels): the zones share every tone between them, so that their weights are one together; exposure is stops, exact
+/// where a zone has all of a tone; balance leaves the lightness of Oklab as it is and adds its colour in the hue plane; saturation is a share of the chroma, and
+/// the hue stays. By the formula, for every zone and for all of them at once.
+#[test]
+fn perceptual_wheels_are_their_formula() {
+    let pic = ramps();
+    let names = ["hdr_black", "hdr_dark", "hdr_shadow", "hdr_light", "hdr_high", "hdr_spec"];
+    let tint = |v: [f64; 4]| {
+        let (r, a) = (v[0].hypot(v[1]), v[1].atan2(v[0]));
+        let q = oklab([0, 1, 2].map(|c| (r * (a - c as f64 * std::f64::consts::TAU / 3.0).cos()).exp2()));
+        [q[1] / q[0], q[2] / q[0]]
+    };
+    let grade = |c: C, zones: [[f64; 4]; 6], all: [f64; 4], dark: [f64; 4], light: [f64; 3]| -> C {
+        let l = c.map(|v: f64| v.max(0.0).powf(2.4));
+        let w = shared(dark, light, (luma(l).max(1e-7) / 0.18).log2());
+        assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-12 && w.iter().all(|w| *w >= 0.0), "{w:?}");
+        let mix = |f: &dyn Fn([f64; 4]) -> f64| (0..6).map(|z| w[z] * f(zones[z])).sum::<f64>();
+        let q = oklab(l.map(|v| v * (mix(&|z| z[2]) + all[2]).exp2()));
+        let (a, b) = (mix(&|z| tint(z)[0]) + tint(all)[0], mix(&|z| tint(z)[1]) + tint(all)[1]);
+        let k = mix(&|z| z[3]) * all[3];
+        from_oklab([q[0], (q[1] + q[0] * a) * k, (q[2] + q[0] * b) * k]).map(code)
+    };
+    let still = [0.0, 0.0, 0.0, 1.0];
+    for (dark, light) in [([-4.0, -1.5, 1.0, 0.75], [-1.0, 1.5, 4.0]), ([-3.0, -1.5, 0.0, 0.5], [0.0, 1.0, 2.0]), ([-6.0, -4.0, -2.0, 1.5], [-2.0, -1.0, 0.5])] {
+        let ranges = |m: &mut Value| {
+            m["hdr_space"] = json!("perceptual");
+            m["hdr_ranges"] = json!(dark);
+            m["hdr_ranges2"] = json!([light[0], light[1], light[2], 0.0]);
+        };
+        for v in [[0.0, 0.0, 0.5, 1.0], [0.16, -0.09, 0.0, 1.0], [0.0, 0.0, 0.0, 1.5], [0.0, 0.0, 0.0, 0.0], [-0.08, 0.06, 0.3, 0.6]] {
+            // (one by one, what falls behind a zone has room within the falloff)
+            let v = [v[0], v[1], v[2] * (dark[3] / 0.75f64).min(1.0), v[3]];
+            for z in 0..6 {
+                let mut m = json!({names[z]: v});
+                ranges(&mut m);
+                let mut zones = [still; 6];
+                zones[z] = v;
+                held(&one(&m, &pic), &[&pic], 6e-3, &m.to_string(), |c| Some(grade(c[0], zones, still, dark, light)));
+            }
+            let mut m = json!({"hdr_global": v});
+            ranges(&mut m);
+            held(&one(&m, &pic), &[&pic], 6e-3, &m.to_string(), |c| Some(grade(c[0], [still; 6], v, dark, light)));
+        }
+        // the same on every zone is that on everything: their weights are one
+        let v = [0.1, 0.05, 0.3, 1.2];
+        let mut each = json!({});
+        names.iter().for_each(|n| each[*n] = json!(v));
+        ranges(&mut each);
+        let mut all = json!({"hdr_global": v});
+        ranges(&mut all);
+        let (a, b) = (one(&each, &pic), one(&all, &pic));
+        assert!(max_diff(&a, &b) < 4e-3, "{dark:?}: {}", max_diff(&a, &b));
+        // rising exposures of all zones together
+        let zones = [[0.0, 0.0, -0.2, 1.0], [0.0, 0.0, -0.1, 1.1], [0.05, 0.0, 0.0, 1.0], [0.0, 0.0, 0.1, 0.9], [-0.05, 0.02, 0.15, 1.0], [0.0, 0.0, 0.2, 1.0]];
+        let mut m = json!({});
+        (0..6).for_each(|z| m[names[z]] = json!(zones[z]));
+        ranges(&mut m);
+        held(&one(&m, &pic), &[&pic], 6e-3, "all zones", |c| Some(grade(c[0], zones, still, dark, light)));
+    }
+    // nothing set: the picture as it is, to the bit; and the other space is as it was
+    assert_eq!(max_diff(&one(&json!({"hdr_space": "perceptual"}), &pic), &one(&json!({}), &pic)), 0.0);
+}
+/// color-hdr-wheels, "stops exact": where a zone has all of a tone its exposure is that many stops of the light, in the light space and in the perceptual one, to a
+/// hundredth of a stop. (The formula of every pixel allows 6 thousandths of the code, which a thirtieth of the stops is.)
+#[test]
+fn stops_are_exact_where_a_zone_has_all_of_a_tone() {
+    let names = ["hdr_black", "hdr_dark", "hdr_shadow", "hdr_light", "hdr_high"];
+    // limits: -4, -1.5, the middle of 1 and -1, 1.5, 4, each a quarter of a stop wide to either side
+    let tones = [-5.5f64, -2.75, -0.75, 0.75, 2.0];
+    for space in ["perceptual"] {
+        for (z, stop) in tones.into_iter().enumerate() {
+            let c = code(0.18 * stop.exp2()) as f32;
+            let pic = Pic::from_fn(64, 36, |_, _, _, _| [c, c, c, 1.0]);
+            for e in [0.5f64, -0.5] {
+                let mut m = json!({"hdr_space": space, "hdr_ranges": [-4.0, -1.5, 1.0, 0.25], "hdr_ranges2": [-1.0, 1.5, 4.0, 0.0]});
+                m[names[z]] = json!([0.0, 0.0, e, 1.0]);
+                // (as far as the falloff has room: half a stop is twice a quarter)
+                let (got, was) = (one(&m, &pic).at(32, 18), one(&json!({}), &pic).at(32, 18));
+                let stops = ((got[1].max(1e-9) as f64).powf(2.4) / (was[1].max(1e-9) as f64).powf(2.4)).log2();
+                println!("{space} {} at {stop}: {stops:.4} for {e}", names[z]);
+                assert!((stops - e).abs() < 0.01, "{space} {} at {stop}: {stops} stops for {e}", names[z]);
+            }
+        }
+    }
+}
+/// The limits of the zones give them their tones: stops that are far apart do not turn tones around, and the weights are one at every tone for any limits, also
+/// such that cross.
+#[test]
+fn shared_zones_are_one_at_every_tone() {
+    let mut seed = 3u32;
+    let mut random = move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    for _ in 0..500 {
+        let dark: [f32; 4] = [random() * 24.0 - 12.0, random() * 24.0 - 12.0, random() * 24.0 - 12.0, random() * 3.0];
+        let light: [f32; 4] = [random() * 24.0 - 12.0, random() * 24.0 - 12.0, random() * 24.0 - 12.0, 0.0];
+        let s = pn_render::zones::Shared::new(dark, light);
+        for i in 0..=160 {
+            let w = s.weights(-20.0 + i as f32 * 0.25);
+            assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-5 && w.iter().all(|w| *w > -1e-6), "{dark:?} {light:?}: {w:?}");
+        }
+        let e: [f32; 6] = std::array::from_fn(|_| random() * 8.0 - 4.0);
+        let t = s.bake(e, [[0.0; 3]; 6]);
+        let tone = |i: usize| pn_render::zones::FIRST + pn_render::zones::SPAN * i as f32 / (pn_render::zones::N - 1) as f32 + t[i * 4];
+        assert!((1..pn_render::zones::N).all(|i| tone(i) > tone(i - 1)), "{e:?}: tones are turned around");
+    }
+}
 // -------------------------------------------------------------------- keys (color-key-mixer)
 fn erf(x: f64) -> f64 {
     // Abramowitz and Stegun 7.1.26
@@ -334,6 +513,91 @@ fn key(pic: &Pic, v: &Value) -> Pic {
     let mut id = 0;
     let g = of(|g| id = g.node(v.clone()));
     raw(&g, pic, Some(id))
+}
+/// color-qualifier-3d: the key by volume is its formula in each of its spaces: near a colour that is in it, softly, and not where one that was taken out is nearer.
+/// Despill takes what lies in the direction of the key's colour out of the picture, as much as is said, and leaves everything else.
+#[test]
+fn a_volume_is_its_formula() {
+    let pic = ramps();
+    let (add, sub): (Vec<C>, Vec<C>) = (vec![[0.2, 0.7, 0.3], [0.3, 0.8, 0.35], [0.25, 0.6, 0.5]], vec![[0.45, 0.8, 0.3], [0.1, 0.5, 0.2]]);
+    let axes = |space: usize, c: C| -> C {
+        let y = luma(c);
+        match space {
+            1 => [0.5 * y, (c[2] - y) / 1.8556, (c[0] - y) / 1.5748],
+            2 => {
+                let q = oklab(c.map(|v| v.max(0.0).powf(2.2)));
+                [0.5 * q[0], 2.5 * q[1], 2.5 * q[2]]
+            }
+            3 => {
+                let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+                let d = mx - mn;
+                let h = if d < 1e-9 { 0.0 } else if mx == c[0] { ((c[1] - c[2]) / d).rem_euclid(6.0) } else if mx == c[1] { (c[2] - c[0]) / d + 2.0 } else { (c[0] - c[1]) / d + 4.0 } / 6.0 * std::f64::consts::TAU;
+                let s = if mx > 1e-9 { d / mx } else { 0.0 };
+                [0.5 * s * h.cos(), 0.5 * s * h.sin(), 0.5 * mx]
+            }
+            _ => c,
+        }
+    };
+    let strokes = || {
+        let f = |v: &[C]| v.iter().map(|c| c.map(|x| x as f32)).collect::<Vec<_>>();
+        vec![KeyStroke { sub: false, colors: f(&add[..2]) }, KeyStroke { sub: true, colors: f(&sub) }, KeyStroke { sub: false, colors: f(&add[2..]) }]
+    };
+    for (i, name) in ["rgb", "yuv", "lab", "hsl"].into_iter().enumerate() {
+        for (size, soft) in [(0.05, 0.1), (0.2, 0.0), (0.0, 0.3)] {
+            let mut id = 0;
+            let g = of(|g| {
+                id = g.node(json!({"qual_on": true, "qual_mode": "volume", "qual_space": name, "qual_size": size, "qual_soft": soft}));
+                g.g.node_mut(id).unwrap().strokes = strokes();
+            });
+            let got = raw(&g, &pic, Some(id));
+            let dist = |c: C, v: &[C]| v.iter().map(|p| (0..3).map(|k| (axes(i, *p)[k] - axes(i, c)[k]).powi(2)).sum::<f64>().sqrt()).fold(f64::MAX, f64::min);
+            let sm = |a: f64, b: f64, x: f64| smooth((x - a) / (b - a));
+            let key = |c: C| {
+                let (da, ds) = (dist(c, &add), dist(c, &sub));
+                let w = 0.5 * soft + 1e-4;
+                ((1.0 - sm(size, size + soft + 1e-4, da)) * sm(-w, w, ds - da), da, ds)
+            };
+            let (mut seen, mut inside) = (0, 0);
+            for (a, b) in pic.px.iter().zip(&got.px) {
+                let (k, da, ds) = key(rgb(a));
+                // (an edge that is hard is on either side of itself)
+                if soft == 0.0 && ((da - size).abs() < 2e-3 || (ds - da).abs() < 2e-3) {
+                    continue;
+                }
+                seen += 1;
+                inside += (k > 0.5) as usize;
+                assert!((b[0] as f64 - k).abs() < 0.02, "{name} {size} {soft}: {a:?} is {} of the key, not {k}", b[0]);
+            }
+            assert!(seen > 10000 && inside > 20, "{name} {size} {soft}: {seen} {inside}");
+        }
+    }
+    // despill: on the whole picture (the key turned round is everything but a point)
+    let amount = 0.8;
+    let green = [0.1, 0.8, 0.2];
+    let got = raw(
+        &of(|g| {
+            let n = g.node(json!({"qual_on": true, "qual_mode": "volume", "qual_size": 1.0, "qual_soft": 1.0, "qual_despill": 80}));
+            g.g.node_mut(n).unwrap().strokes = vec![KeyStroke { sub: false, colors: vec![green.map(|v| v as f32)] }];
+        }),
+        &pic,
+        None,
+    );
+    let d = green.map(|v| v - luma(green));
+    let len = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let dir = d.map(|v| v / len);
+    let (less, same) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    held(&got, &[&pic], 5e-3, "despill", |c| {
+        // (the key reaches as far as that)
+        let far = (0..3).map(|k| (c[0][k] - green[k]).powi(2)).sum::<f64>().sqrt();
+        if far > 0.99 {
+            return None;
+        }
+        let y = luma(c[0]);
+        let m = (0..3).map(|k| (c[0][k] - y) * dir[k]).sum::<f64>().max(0.0);
+        if m > 0.0 { less.set(less.get() + 1) } else { same.set(same.get() + 1) }
+        Some([0, 1, 2].map(|k| c[0][k] - dir[k] * m * amount))
+    });
+    assert!(less.get() > 1000 && same.get() > 1000, "{} {}", less.get(), same.get());
 }
 /// color-key-mixer, criterion: the key of a node is what limits it, multiplied: the key that it is given, its qualifier, its window; then its gain and offset, and the
 /// other way round where that is said. On ramps.

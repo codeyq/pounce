@@ -134,7 +134,7 @@ pub fn subject_at(src: &Arc<dyn VideoSource>, frame: i64, view: View, size: u32,
     Ok(pick(&masks(Instances::Foreground)?, p).map(|_| Subject::Objects))
 }
 /// Share of a box that a mask covers.
-fn covered(m: &Mask, b: &Box2) -> f32 {
+pub(super) fn covered(m: &Mask, b: &Box2) -> f32 {
     let b = b.clamped();
     let mut s = 0.0;
     for j in 0..12 {
@@ -145,12 +145,14 @@ fn covered(m: &Mask, b: &Box2) -> f32 {
     s / 144.0
 }
 /// Places where an independent detector sees somebody.
-fn witnesses(p: &Picture) -> Result<Vec<Box2>> {
+pub(super) fn witnesses(p: &Picture) -> Result<Vec<Box2>> {
     let mut v: Vec<Box2> = apple::faces(p, false, false)?.iter().map(|f| f.bounds).collect();
     v.extend(apple::people(p, true)?.iter().map(|b| b.0));
     v.extend(apple::people(p, false)?.iter().map(|b| b.0));
     Ok(v)
 }
+/// The part of somebody that the network of everybody has to see.
+const SEEN: f64 = 0.25;
 /// Frames between two checks of person masks against the face and body detectors.
 const WITNESS: i64 = 5;
 /// Neighbours used on either side.
@@ -180,6 +182,7 @@ pub fn segment(
     let mut tracks: Vec<MaskTrack> = vec![];
     let mut dims = (0, 0);
     let mut confirmed: Vec<u32> = vec![];
+    let (mut people, mut known) = (Follower::default(), vec![]);
     // finishes the entry at position k of the window
     let emit = |window: &VecDeque<Entry>, k: usize, tracks: &mut Vec<MaskTrack>, dims: (u32, u32)| -> Result<()> {
         let e = &window[k];
@@ -224,7 +227,27 @@ pub fn segment(
         let p = f.picture.context("no picture")?;
         dims = (p.w, p.h);
         let masks: Vec<Mask> = match (&mut seg, o.subject) {
-            (Some(s), _) => vec![Mask::from_raw(&s.next(&p)?, p.w, p.h)],
+            (Some(s), _) => {
+                let mut all = Mask::from_raw(&s.next(&p)?, p.w, p.h);
+                // what it misses of somebody the network that sees people one by one has: of those whom both see in part, or a detector sees
+                let each: Vec<Mask> = apple::instance_masks(&p, Instances::Person)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).filter(|m| m.area() > 2e-4).collect();
+                let ids = people.assign(&each);
+                for (id, m) in ids.iter().zip(&each).filter(|x| !known.contains(x.0)).collect::<Vec<_>>() {
+                    let (own, both) = m.v.iter().zip(&all.v).fold((0u64, 0u64), |(a, b), (x, y)| (a + *x as u64, b + *x.min(y) as u64));
+                    if both as f64 >= SEEN * own as f64 {
+                        known.push(*id)
+                    }
+                }
+                if (f.index - from) % WITNESS == 0 && ids.iter().any(|i| !known.contains(i)) {
+                    let boxes = witnesses(&p)?;
+                    let seen: Vec<u32> = ids.iter().zip(&each).filter(|(i, m)| !known.contains(i) && boxes.iter().any(|b| covered(m, b) > 0.3)).map(|x| *x.0).collect();
+                    known.extend(seen)
+                }
+                for (_, m) in ids.iter().zip(&each).filter(|x| known.contains(x.0)) {
+                    all.v.iter_mut().zip(&m.v).for_each(|(a, b)| *a = (*a).max(*b))
+                }
+                vec![all]
+            }
             (None, Subject::EachPerson) => {
                 apple::instance_masks(&p, Instances::Person)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).collect()
             }

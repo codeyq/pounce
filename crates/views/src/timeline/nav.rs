@@ -106,7 +106,8 @@ impl Timeline {
             axes: Axes::X,
             min: (least, 1.0),
             max: (PPF_MAX, 1.0),
-            content: Some(rect(0.0, -1e6, content as f32, 2e6)),
+            // (under a fixed playhead it is the time that is scrolled, from its beginning to its end)
+            content: Some(if s.prefs.timeline_fixed_playhead { rect(-1e7, -1e6, 2e7, 2e6) } else { rect(0.0, -1e6, content as f32, 2e6) }),
             fit: Some(rect(0.0, 0.0, (len / 0.9) as f32, 1.0)),
             pad: 0.0,
             pan: true,
@@ -116,6 +117,28 @@ impl Timeline {
         let old = View { x: g.ax.origin, y: 0.0, zx: g.ax.ppf, zy: 1.0 };
         let mut v = old;
         let n = ui.canvas("canvas", area, &mut v, &o);
+        // (settings: along or across, about the playhead)
+        if s.prefs.timeline_scroll == 1 && v.zx == old.zx && v.x != old.x && v.y != 0.0 {
+            if ((v.x - old.x) * old.zx).abs() >= v.y.abs() { v.y = 0.0 } else { v.x = old.x }
+        }
+        if s.prefs.timeline_zoom == 1 && v.zx != old.zx {
+            if let Some(a) = anchor {
+                let at = old.x + (a.x - area.x) as f64 / old.zx;
+                v.x = (at - (a.x - area.x) as f64 / v.zx).max(0.0);
+            }
+        }
+        // the playhead stays in the middle: what is scrolled is the time under it
+        if s.prefs.timeline_fixed_playhead && v.zx == old.zx && v.x != old.x && (ui.input.scroll.is_some() || n.panning) && !s.f.playing {
+            let t = Time(((g.ax.frames(s.f.t) + v.x - old.x).round().max(0.0) * g.ax.fd).round() as i64).min(seq.duration());
+            s.place_playhead(t, true);
+            self.nav.placed = true;
+            v.x = old.x;
+            ui.moved();
+            ui.relayout();
+        }
+        if s.prefs.timeline_fixed_playhead {
+            v.x = v.x.max(0.0);
+        }
         if (View { y: old.y, ..v }).differs(&old) {
             ui.moved();
         }
@@ -236,7 +259,12 @@ impl Timeline {
         let x = ax.xf(ax.frames(at));
         let w = g.video.w;
         let mut to: Option<f64> = None;
-        if playing && !self.nav.suspended && !self.press_busy() {
+        if s.prefs.timeline_fixed_playhead && !self.press_busy() && !self.ruler.scrubbing {
+            let f = (ax.frames(at) - 0.5 * w as f64 / ax.ppf).max(0.0);
+            if (f - ax.origin).abs() * ax.ppf > 0.5 {
+                to = Some(f);
+            }
+        } else if playing && !self.nav.suspended && !self.press_busy() {
             match s.tl.follow {
                 Follow::Off => {}
                 Follow::Continuous => to = Some(ax.frames(at) - 0.5 * w as f64 / ax.ppf),
@@ -334,7 +362,7 @@ impl Timeline {
         let w = (ui.draw.text.width(name.text, T10.weight(500)) + 12.0).ceil();
         let r = rect(g.ruler.r() - w - 4.0, g.ruler.y + 7.0, w, 14.0);
         let id = ui.make_id("follow");
-        let o = ui.interact(r, id, Sense::CLICK);
+        let o = ui.interact(r, id, Sense::PART);
         ui.draw.rrect(r, 7.0, if o.hovered { t.bg_on } else { t.bg_raised });
         ui.draw.text_in(r, name.text, T10.weight(500), if o.hovered { t.text_1 } else { t.text_2 }, Align::Center);
         ui.node(id, "follow", r, Role::Button, name.text, |n| n.min_hit = 14.0);

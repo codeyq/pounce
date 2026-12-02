@@ -27,6 +27,9 @@ impl Drop for T {
 }
 /// V1: a picture (11), a generator (12) and a picture again (13, named by hand, labelled); A1: sound (21, 22).
 fn rig() -> Option<T> {
+    rig_of((0..48000 * 8).flat_map(|i| { let v = (i as f32 / 384000.0) * if i % 2 == 0 { 1.0 } else { -1.0 }; [v, v * 0.5] }).collect())
+}
+fn rig_of(x: Vec<f32>) -> Option<T> {
     static NTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     pn_ui::i18n::set_thread_lang(Some(Lang::En));
     let _home = pn_base::Home::new();
@@ -39,7 +42,6 @@ fn rig() -> Option<T> {
         return None;
     }
     std::os::unix::fs::symlink(film.canonicalize().unwrap(), dir.join("C0042.mp4")).unwrap();
-    let x: Vec<f32> = (0..48000 * 8).flat_map(|i| { let v = (i as f32 / 384000.0) * if i % 2 == 0 { 1.0 } else { -1.0 }; [v, v * 0.5] }).collect();
     pn_audio::offline::write_wav(&dir.join("ZOOM0007.wav"), 48000, 2, 32, &x).unwrap();
     let mut p = Project { next_id: 1000, uuid: "00000000-0000-0000-0000-00000000clip".into(), name: "T".into(), ..Default::default() };
     let app = App::new(Engine::new());
@@ -120,6 +122,59 @@ impl T {
 fn distance(a: &[u8], b: &[u8]) -> (f64, usize) {
     let n = a.len() / 4;
     a.chunks_exact(4).zip(b.chunks_exact(4)).map(|(a, b)| (0..3).map(|i| (a[i] as f64 - b[i] as f64).abs()).fold(0.0, f64::max)).fold((0.0, 0), |(s, far), d| (s + d / n as f64, far + (d > 24.0) as usize))
+}
+/// aud-spectral: the spectrogram on a clip has every tone when it sounds and as high as it is: two octaves are the same step everywhere.
+#[test]
+fn a_spectrogram_has_its_tones_when_and_where_they_are() {
+    let hz = [250.0, 1000.0, 4000.0];
+    // a second each, then nothing
+    let x = (0..48000 * 8).flat_map(|i| { let v = hz.get(i / 48000).map_or(0.0, |f| ((i as f64 * f / 48000.0 * std::f64::consts::TAU).sin() * 0.5) as f32); [v, v] }).collect();
+    let Some(mut t) = rig_of(x) else { return };
+    let before = t.p();
+    t.show(2, "tl.wave.spectrum");
+    let c = t.hl.tree().nodes.iter().find(|n| n.path.ends_with("timeline/tracks/clip.21")).unwrap().rect;
+    // (all of the clip is in view: 110 frames)
+    let per = c.w as f64 / (110.0 / R.fps());
+    let began = Instant::now();
+    // left above, right below
+    let rows = loop {
+        t.frames(2);
+        let wide = t.hl.pixel_size().0 as usize;
+        let px = t.hl.pixels().unwrap();
+        let light = |x: usize, y: usize| px[(y * wide + x) * 4..][..3].iter().map(|v| *v as f64).sum::<f64>();
+        let quiet = c.x as usize + (3.6 * per) as usize;
+        let (top, end) = (c.y as usize + 17, c.b() as usize);
+        let mid = (top + end) / 2;
+        let row = |a: usize, b: usize, secs: f64| {
+            let x = c.x as usize + (secs * per) as usize;
+            // what is drawn over it (the line of the volume) is there in the silence too
+            (a..b).map(|y| (y, light(x, y) - light(quiet, y))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+        };
+        let at = [0.3, 0.7, 1.3, 1.7, 2.3, 2.7];
+        let v: Vec<(usize, f64)> = at.iter().map(|s| row(top, mid - 1, *s)).chain(at.iter().map(|s| row(mid + 1, end, *s))).collect();
+        let dark = [top + 4, mid + 6].iter().all(|y| light(quiet, *y) < 40.0);
+        if dark && v.iter().all(|r| r.1 > 250.0) {
+            break v;
+        }
+        assert!(began.elapsed() < Duration::from_secs(20), "{v:?} {dark}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if let Ok(f) = std::env::var("POUNCE_LOOK") {
+        let (w, h, px) = t.cut();
+        let i = pn_media::Image { w: w as u32, h: h as u32, px: px.chunks_exact(4).map(|c| [c[0], c[1], c[2], 255].map(|v| v as f32 / 255.0)).collect(), color_space: "srgb".into() };
+        pn_media::save_image(std::path::Path::new(&f), &i, pn_media::ImageFormat::Png8, 1.0).unwrap();
+    }
+    for lane in rows.chunks(6) {
+        let y: Vec<f64> = lane.iter().map(|r| r.0 as f64).collect();
+        // the same all the time that it sounds; two octaves and two octaves
+        assert!(y.chunks(2).all(|c| (c[0] - c[1]).abs() <= 1.0), "{rows:?}");
+        let (a, b) = (y[0] - y[2], y[2] - y[4]);
+        assert!((a - b).abs() <= 2.0 && a > 2.0, "{rows:?}");
+        // as high as its half of the clip has room: 40 Hz to 20 kHz, nine octaves
+        let whole = a / (4f64.ln() / 500f64.ln());
+        assert!(whole > 0.28 * c.h as f64 && whole < 0.6 * c.h as f64, "{whole} of {}", c.h);
+    }
+    assert_eq!(*t.p(), *before, "only looked at");
 }
 #[test]
 fn what_is_shown_on_clips_looks_as_it_did() {

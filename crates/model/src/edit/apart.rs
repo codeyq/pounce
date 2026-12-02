@@ -3,7 +3,7 @@
 use super::transaction::{Ed, Tr};
 use crate::model::*;
 use pn_base::*;
-use std::collections::{HashMap, HashSet};
+use crate::ids::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Less is what sound between two frames may be off.
@@ -71,7 +71,7 @@ impl Ed<'_> {
         if groups.is_empty() {
             return vec![];
         }
-        let mut more: HashMap<usize, Vec<At>> = HashMap::new();
+        let mut more: HashMap<usize, Vec<At>> = HashMap::default();
         for (tr, t) in same {
             for c in t.clips.iter().filter(|c| c.link != 0) {
                 if let Ok(i) = groups.binary_search_by_key(&c.link, |g| g[0].link) {
@@ -79,7 +79,7 @@ impl Ed<'_> {
                 }
             }
         }
-        let mut out: HashSet<Tr> = HashSet::new();
+        let mut out: HashSet<Tr> = HashSet::default();
         let mut order: Vec<Tr> = vec![];
         for (i, g) in groups.into_iter().enumerate() {
             let more = more.get(&i).map_or(&[][..], |m| m);

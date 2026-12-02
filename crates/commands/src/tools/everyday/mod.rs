@@ -16,7 +16,7 @@ mod playback;
 mod replace;
 mod stills;
 mod table;
-mod versus;
+pub(crate) mod versus;
 pub(crate) mod retime;
 
 pub(super) fn tools() -> Vec<ToolDef> {

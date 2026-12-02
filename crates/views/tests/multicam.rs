@@ -186,9 +186,14 @@ fn the_inspector_shows_angles_sound_and_grade() {
     assert_eq!(r.angles()[0].1, 2, "the playhead is at the head of the clip: all of it changes");
     let p = |r: &Rig| r.s.app.engine.doc.snapshot();
     // sound follows
-    let follow = r.node("mc.sound/follow");
-    r.run(&format!("click {follow}"));
-    assert_eq!(p(&r).seq(mc).unwrap().angle_sound, AngleSound::Follow);
+    for (label, mode) in [("Every track", AngleSound::Tracks), ("All channels", AngleSound::Adaptive), ("Mix", AngleSound::Mix), ("Follow", AngleSound::Follow)] {
+        let list = r.node("mc.sound");
+        r.run(&format!("click {list}"));
+        r.watch(0.1);
+        r.run(&format!("click {label}"));
+        r.watch(0.1);
+        assert_eq!(p(&r).seq(mc).unwrap().angle_sound, mode, "{label}");
+    }
     // its grade in place of the angle's, set aside, and back
     use pn_model::edit::Graded;
     assert_eq!(Graded::of(r.seq().clip(id).unwrap()), Graded::Over, "as it always was");
@@ -327,6 +332,56 @@ fn an_edit_moves_while_it_plays() {
     assert_eq!(r.s.app.engine.doc.snapshot(), before);
     let _ = json!({});
 }
+/// With the switch that keeps sync (`toggle.keepSync`) what moves while it plays keeps it: music across the cut is opened by as much as the tail gets longer, and the
+/// music behind it is as far from the second clip as it was. Without the switch it is whole.
+#[test]
+fn an_edit_that_moves_while_it_plays_keeps_sync() {
+    let mut p = Project::default();
+    let item = |p: &mut Project, name: &str, video: bool| {
+        let mut m = MediaItem { name: name.into(), path: format!("/no/{name}"), ..Default::default() };
+        m.info.duration = Time::SECOND * 40;
+        if video {
+            m.info.video.push(VideoStream { codec: "h264".into(), width: 640, height: 360, rate: R, frames: 1000, duration: Time::SECOND * 40, ..Default::default() });
+        } else {
+            m.info.audio.push(AudioStream { sample_rate: 48000, channels: 2, duration: Time::SECOND * 40, ..Default::default() });
+        }
+        p.add_media(m)
+    };
+    let (m, music) = (item(&mut p, "a.mov", true), item(&mut p, "m.wav", false));
+    let s = pn_model::edit::new_sequence(&mut p, "T", R, 640, 360, 1, 1).unwrap();
+    p.active_sequence = s;
+    for (a, b) in [(100, 200), (500, 600)] {
+        let src = pn_model::edit::SourceSpec { media: m, src_in: Some(R.from_frame(a)), src_out: Some(R.from_frame(b)), ..Default::default() };
+        pn_model::edit::place(&mut p, s, &src, pn_model::edit::PlaceMode::Append, Time::ZERO, None, None, None).unwrap();
+    }
+    let src = pn_model::edit::SourceSpec { media: music, src_in: Some(Time::ZERO), src_out: Some(R.from_frame(200)), ..Default::default() };
+    pn_model::edit::place(&mut p, s, &src, pn_model::edit::PlaceMode::Overwrite, Time::ZERO, None, None, None).unwrap();
+    assert_eq!(p.seq(s).unwrap().audio[0].clips.len(), 1);
+    for on in [false, true] {
+        let mut r = Rig::new(p.clone());
+        r.s.toggles.keep_sync = on;
+        let a = r.seq().video[0].clips[0].id;
+        let pb = r.s.app.engine.playback.clone();
+        pb.seek(R.from_frame(100), false);
+        r.s.sel.replace(Obj::Cut(a, pn_views::Edge::Tail));
+        r.s.held = true;
+        r.watch(0.1);
+        r.run("keydown t");
+        r.run("key l");
+        let t0 = Instant::now();
+        while R.to_frame(pb.position()) < 114 && t0.elapsed() < Duration::from_secs(20) {
+            r.watch(0.05);
+        }
+        r.run("keyup t");
+        r.watch(0.2);
+        let q = r.seq();
+        let d = R.to_frame_round(q.clip(a).unwrap().end()) - 100;
+        let music: Vec<(i64, i64)> = q.audio[0].clips.iter().map(|c| (R.to_frame_round(c.start), R.to_frame_round(c.end()))).collect();
+        println!("keep sync {on}: {d} longer, {music:?}");
+        assert!(d > 8, "{d}");
+        assert_eq!(music, if on { vec![(0, 100), (100 + d, 200 + d)] } else { vec![(0, 200)] }, "keep sync {on}");
+    }
+}
 /// The conversation of `pn-commands/tests/stage` (made there), cut by voice in the Inspector; pictures for people.
 #[test]
 #[ignore = "needs the films of pn-commands tests; pictures with POUNCE_SHOTS"]
@@ -369,4 +424,313 @@ fn cuts_by_voice_are_shown_before_they_are_made() {
         save(&mut r.h, &format!("voice-done-{name}"));
     }
     pn_ui::i18n::set_lang(pn_ui::i18n::Lang::En);
+}
+
+// ------------------------------------------------------------------ the grid
+fn cell(r: &Rig, i: usize) -> Option<Rect> {
+    r.h.tree().nodes.iter().find(|n| n.path.ends_with(&format!("/angle.{i}")) && n.visible.w > 0.0).map(|n| n.rect)
+}
+fn shown(r: &Rig) -> Vec<usize> {
+    (0..40).filter(|i| cell(r, *i).is_some()).collect()
+}
+fn looks(r: &mut Rig, b: Rect) -> [u8; 3] {
+    let px = r.h.pixels().unwrap();
+    let i = ((b.cy() as u32 * r.h.pixel_size().0 + b.cx() as u32) * 4) as usize;
+    [px[i], px[i + 1], px[i + 2]]
+}
+/// 2, 4, 9, 16 or 25 angles at a time: as many cells, each with its name, its picture and its meter's place; the pages are flipped by commands, buttons and
+/// agents; the page that shows the first one that was seen stays when the size changes.
+#[test]
+fn a_page_has_as_many_angles_as_were_chosen() {
+    let (p, mc, _) = project(30);
+    let mut r = Rig::new(p);
+    for (id, n) in [("multicam.grid2", 2usize), ("multicam.grid4", 4), ("multicam.grid9", 9), ("multicam.grid16", 16), ("multicam.grid25", 25), ("multicam.gridAll", 25)] {
+        r.run(&format!("command {id}"));
+        r.watch(0.15);
+        assert_eq!(shown(&r), (0..n).collect::<Vec<_>>(), "{id}");
+        let cells: Vec<Rect> = (0..n).map(|i| cell(&r, i).unwrap()).collect();
+        let side = (n as f32).sqrt();
+        let (cols, rows) = if n == 2 { (2, 1) } else { (side as usize, side as usize) };
+        for (i, b) in cells.iter().enumerate() {
+            assert!(b.w > 8.0 && (b.w / b.h - 16.0 / 9.0).abs() < 0.12, "{id}: {b:?}");
+            assert!((b.x - cells[i % cols].x).abs() < 0.6 && (b.y - cells[i / cols * cols].y).abs() < 0.6, "{id}: {i} is out of line");
+            assert!(i + 1 >= n || (i + 1) % cols == 0 || (cells[i + 1].x - b.r() - 1.0).abs() < 0.6, "{id}: gaps are one point");
+        }
+        assert_eq!(n.div_ceil(cols), rows);
+        let name = &r.h.tree().nodes.iter().find(|x| x.path.ends_with("/angle.1")).unwrap().label.clone();
+        assert!(name.contains("Cam 2"), "{name}");
+    }
+    let pages = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path.ends_with("angles.page")).map(|n| n.value.clone());
+    r.run("command multicam.grid9");
+    r.watch(0.1);
+    assert_eq!(pages(&r).as_deref(), Some("Angles 1 to 9 of 30"));
+    assert_eq!(r.h.ui.cmds.reason("multicam.previousPage"), Some("No more angles"));
+    for (to, first, n) in [("command multicam.nextPage", 9usize, 9usize), ("command multicam.nextPage", 18, 9), ("command multicam.nextPage", 27, 3), ("command multicam.previousPage", 18, 9)] {
+        r.run(to);
+        r.watch(0.1);
+        assert_eq!(shown(&r), (first..first + n).collect::<Vec<_>>(), "{to}");
+    }
+    // (of the third page the names are those of its angles)
+    for i in [18usize, 20, 26] {
+        let name = r.h.tree().nodes.iter().find(|x| x.path.ends_with(&format!("/angle.{i}"))).unwrap().label.clone();
+        assert!(name.contains(&format!("Cam {}", i + 1)), "{i}: {name}");
+    }
+    let b = r.node("multicam.nextPage");
+    r.run(&format!("click {b}"));
+    r.watch(0.1);
+    assert_eq!((shown(&r)[0], r.h.ui.cmds.reason("multicam.nextPage")), (27, Some("No more angles")));
+    // smaller pages: the one that was seen first is still seen
+    r.run("command multicam.grid4");
+    r.watch(0.1);
+    assert!(shown(&r).contains(&27), "{:?}", shown(&r));
+    // one click in the list
+    let list = r.node("angles.grid");
+    r.run(&format!("click {list}"));
+    r.watch(0.1);
+    r.run("click 16");
+    r.watch(0.1);
+    assert_eq!(r.s.viewer.grid, 16);
+    // a cell of a later page cuts to its angle
+    r.run("command multicam.grid9");
+    r.watch(0.15);
+    let at = r.node("/angle.12");
+    r.run(&format!("dblclick {at}"));
+    assert_eq!(r.angles().last().unwrap().1, 12);
+    assert!(r.s.app.engine.doc.snapshot().seq(mc).is_some());
+}
+/// The grid shows what every angle shows at the playhead: where that goes the pictures go, standing still and playing.
+#[test]
+fn the_grid_goes_with_the_playhead() {
+    let (mut p, mc, _) = project(4);
+    let q = p.seq_mut(mc).unwrap();
+    for (i, t) in q.video.iter_mut().enumerate() {
+        let c = Arc::make_mut(&mut Arc::make_mut(t).clips[0]);
+        let key = |n: i64, v: f32| {
+            let mut k = Keyframe::new(R.from_frame(n), v);
+            k.v = [v, v, v, 1.0];
+            k
+        };
+        // each begins at another light and they get brighter
+        c.gen_params.set_keys(schemas::generator("solid").unwrap(), "color", vec![key(0, 0.05 + 0.02 * i as f32), key(399, 0.9)]).unwrap();
+    }
+    let mut r = Rig::new(p);
+    let pb = r.s.app.engine.playback.clone();
+    let mut last = [0u8; 4];
+    for at in [0i64, 120, 300] {
+        pb.seek(R.from_frame(at), false);
+        let t0 = Instant::now();
+        let mut now = [0u8; 4];
+        while t0.elapsed() < Duration::from_secs(10) {
+            r.watch(0.1);
+            now = std::array::from_fn(|i| {
+                let b = cell(&r, i).unwrap();
+                looks(&mut r, b)[0]
+            });
+            if (0..4).all(|i| now[i] > last[i].saturating_add(8)) {
+                break;
+            }
+        }
+        assert!((0..4).all(|i| now[i] > last[i].saturating_add(8)), "at {at}: {now:?} after {last:?}");
+        last = now;
+    }
+    // it plays along
+    pb.seek(Time::ZERO, false);
+    r.watch(0.4);
+    let first = {
+        let b = cell(&r, 2).unwrap();
+        looks(&mut r, b)[0]
+    };
+    pb.play(1.0);
+    r.watch(2.5);
+    let b = cell(&r, 2).unwrap();
+    let later = looks(&mut r, b)[0];
+    pb.pause();
+    assert!(later > first + 5, "{first} {later}");
+}
+/// The whole display shows the grid, number keys cut as ever, and Esc or the command brings the window back.
+#[test]
+fn the_angles_have_the_whole_display() {
+    use pn_views::Shell;
+    let (p, _, id) = project(4);
+    pn_views::strings::register();
+    pn_ui::i18n::set_lang(pn_ui::i18n::Lang::En);
+    let _home = pn_base::Home::new();
+    let mut sh = Shell::new(App::new(Engine::with(Document::new(p))));
+    sh.s.page = Page::Edit;
+    let mut h = Headless::new(1600.0, 900.0, 1.0);
+    let steps = |sh: &mut Shell, h: &mut Headless, n: usize| (0..n).for_each(|_| h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui)));
+    steps(&mut sh, &mut h, 6);
+    sh.s.sel.replace(Obj::Clip(id));
+    sh.s.held = true;
+    steps(&mut sh, &mut h, 4);
+    let run = |sh: &mut Shell, h: &mut Headless, c: &str| {
+        h.run(c, &mut |ui: &mut Ui| sh.ui(ui)).unwrap_or_else(|e| panic!("{c}: {e:#}"));
+        (0..6).for_each(|_| h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui)));
+    };
+    run(&mut sh, &mut h, "command multicam.fullScreen");
+    assert!(sh.s.win.cinema && sh.s.viewer.grid_full);
+    let wide: Vec<Rect> = (0..4).filter_map(|i| h.tree().nodes.iter().find(|n| n.path.ends_with(&format!("/angle.{i}")) && n.visible.w > 0.0).map(|n| n.rect)).collect();
+    assert!(wide.len() == 4 && wide[0].w * 2.0 > 1300.0, "{wide:?}\n{}", h.dump());
+    assert!(h.tree().find("edit/timeline").is_none(), "nothing else is there");
+    sh.s.app.engine.playback.seek(R.from_frame(50), false);
+    steps(&mut sh, &mut h, 3);
+    run(&mut sh, &mut h, "key 3");
+    let q = sh.s.app.engine.doc.snapshot().active().cloned().unwrap();
+    assert_eq!(q.video[0].clips.iter().map(|c| c.angle).collect::<Vec<_>>(), [0, 2]);
+    run(&mut sh, &mut h, "key esc");
+    assert!(!sh.s.win.cinema && !sh.s.viewer.grid_full);
+    assert!(h.tree().find("edit/timeline").is_some() || h.tree().nodes.iter().any(|n| n.path.contains("timeline")), "{}", h.dump());
+    run(&mut sh, &mut h, "command multicam.fullScreen");
+    run(&mut sh, &mut h, "command multicam.fullScreen");
+    assert!(!sh.s.win.cinema && !sh.s.viewer.grid_full);
+}
+/// The bar of a cell is as high as what its angle recorded is loud, while it plays: -6 dB fills nine tenths of it, -40 dB a third, silence nothing.
+#[test]
+fn bars_show_what_an_angle_hears() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bars-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = |name: &str, amp: f64| -> String {
+        let n = 48000 * 6;
+        let data: Vec<u8> = (0..n).flat_map(|i| (((std::f64::consts::TAU * 440.0 * i as f64 / 48000.0).sin() * amp * 32767.0) as i16).to_le_bytes()).collect();
+        let mut f = vec![];
+        f.extend(b"RIFF");
+        f.extend((36 + data.len() as u32).to_le_bytes());
+        f.extend(b"WAVEfmt ");
+        f.extend(16u32.to_le_bytes());
+        for v in [1u16, 1] {
+            f.extend(v.to_le_bytes());
+        }
+        f.extend(48000u32.to_le_bytes());
+        f.extend(96000u32.to_le_bytes());
+        for v in [2u16, 16] {
+            f.extend(v.to_le_bytes());
+        }
+        f.extend(b"data");
+        f.extend((data.len() as u32).to_le_bytes());
+        f.extend(data);
+        let path = dir.join(format!("{name}.wav"));
+        std::fs::write(&path, f).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let files = [wav("loud", 0.5), wav("low", 0.01), wav("none", 0.0), wav("middle", 0.1)];
+    let app = App::new(Engine::new());
+    let call = |t: &str, a: serde_json::Value| app.call(&pn_commands::Ctx::none(), t, a.clone()).unwrap_or_else(|e| panic!("{t} {a}: {e:#}")).json;
+    let ids: Vec<serde_json::Value> = files.iter().map(|f| call("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone()).collect();
+    call("timeline", json!({"op": "create", "name": "T", "rate": "25", "size": [1280, 720]}));
+    let angles: Vec<serde_json::Value> = ids.iter().zip(["Loud", "Low", "None", "Middle"]).map(|(m, n)| json!({"name": n, "media": [m]})).collect();
+    let o = call("multicam", json!({"op": "create", "angles": angles, "method": "start", "name": "bars", "place": true}));
+    let clip = o["placed"]["audio"][0].as_str().or(o["placed"]["video"][0].as_str()).unwrap().to_string();
+    // a picture of it, so that the viewer has it as its target
+    let mut p = (*app.engine.doc.snapshot()).clone();
+    let (seq, mc) = (p.active_sequence, o["timeline"].as_str().unwrap()[9..].parse::<Id>().unwrap());
+    let id = p.new_id();
+    let _ = clip;
+    let q = p.seq_mut(seq).unwrap();
+    let c = Clip { id, kind: ClipKind::Multicam, sequence: mc, name: "Talk".into(), dur: R.from_frame(140), ..Default::default() };
+    Arc::make_mut(&mut q.video[0]).clips = vec![Arc::new(c)];
+    app.engine.doc.reset(p);
+    let mut s = Session::new(app);
+    s.page = Page::Edit;
+    s.toggles.beside = true;
+    s.sel.replace(Obj::Clip(id));
+    s.held = true;
+    let mut r = Rig { s, v: Viewer::default(), i: Inspector::default(), h: Headless::new(1500.0, 700.0, 1.0) };
+    r.watch(0.4);
+    r.s.app.engine.playback.play(1.0);
+    let t0 = Instant::now();
+    let mut seen = [0.0f32; 3];
+    while t0.elapsed() < Duration::from_secs(15) {
+        r.watch(0.15);
+        let px = r.h.pixels().unwrap();
+        let w = r.h.pixel_size().0;
+        for (i, seen) in seen.iter_mut().enumerate() {
+            let Some(b) = cell(&r, i) else { continue };
+            let x = (b.r() - 4.0) as u32;
+            let (top, all) = ((b.y + 3.0) as u32, (b.h - 6.0) as u32);
+            let lit = (top..top + all).filter(|y| {
+                let k = ((y * w + x) * 4) as usize;
+                px[k + 1] as i32 > px[k + 2] as i32 + 40 || px[k] as i32 > px[k + 2] as i32 + 60
+            });
+            *seen = lit.count() as f32 / all as f32;
+        }
+        if (seen[0] - 0.9).abs() < 0.05 && (seen[1] - 0.33).abs() < 0.05 && seen[2] == 0.0 {
+            break;
+        }
+        if R.to_frame(r.s.app.engine.playback.position()) > 110 {
+            r.s.app.engine.playback.seek(Time::ZERO, false);
+        }
+    }
+    // the second page of two at a time: what its own angles hear
+    r.run("command multicam.grid2");
+    r.run("command multicam.nextPage");
+    let t0 = Instant::now();
+    let mut later = [0.0f32; 2];
+    while t0.elapsed() < Duration::from_secs(15) {
+        r.watch(0.15);
+        let px = r.h.pixels().unwrap();
+        let w = r.h.pixel_size().0;
+        for (i, later) in later.iter_mut().enumerate() {
+            let Some(b) = cell(&r, i + 2) else { continue };
+            let x = (b.r() - 4.0) as u32;
+            let (top, all) = ((b.y + 3.0) as u32, (b.h - 6.0) as u32);
+            let lit = (top..top + all).filter(|y| {
+                let k = ((y * w + x) * 4) as usize;
+                px[k + 1] as i32 > px[k + 2] as i32 + 40 || px[k] as i32 > px[k + 2] as i32 + 60
+            });
+            *later = lit.count() as f32 / all as f32;
+        }
+        if later[0] == 0.0 && (later[1] - 0.667).abs() < 0.05 {
+            break;
+        }
+        if R.to_frame(r.s.app.engine.playback.position()) > 110 {
+            r.s.app.engine.playback.seek(Time::ZERO, false);
+        }
+    }
+    r.s.app.engine.playback.pause();
+    assert!(later[0] == 0.0 && (later[1] - 0.667).abs() < 0.05, "the second page: {later:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!((seen[0] - 0.9).abs() < 0.05 && (seen[1] - 0.33).abs() < 0.05 && seen[2] == 0.0, "{seen:?}");
+}
+/// To be measured in the lead's window (a Mac with nothing else to do): nine angles of 1080p at 60 fps, every picture of every angle, none of the programme
+/// dropped. `cargo test --release -p pn-views --test multicam -- --ignored nine_angles`, POUNCE_CLIP = a 1080p 60 fps recording of 12 s or more.
+#[test]
+#[ignore]
+fn nine_angles_of_1080p60() {
+    let Ok(file) = std::env::var("POUNCE_CLIP") else { panic!("POUNCE_CLIP = a 1080p 60 fps file") };
+    let app = App::new(Engine::new());
+    let call = |t: &str, a: serde_json::Value| app.call(&pn_commands::Ctx::none(), t, a.clone()).unwrap_or_else(|e| panic!("{t} {a}: {e:#}")).json;
+    // a file of its own for every angle: one that was brought in is not brought in again
+    let dir = std::env::temp_dir().join(format!("pn-nine-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = |k: i32| {
+        let to = dir.join(format!("cam{}.mp4", k + 1));
+        std::fs::copy(&file, &to).unwrap();
+        to.to_string_lossy().into_owned()
+    };
+    let ids: Vec<serde_json::Value> = (0..9).map(|k| call("media_import", json!({"paths": [copy(k)]}))["imported"][0]["id"].clone()).collect();
+    assert!(ids.iter().all(|m| !m.is_null()), "{ids:?}");
+    let angles: Vec<serde_json::Value> = ids.iter().enumerate().map(|(i, m)| json!({"name": format!("Cam {}", i + 1), "media": [m]})).collect();
+    call("timeline", json!({"op": "create", "name": "T", "rate": "60", "size": [1920, 1080]}));
+    call("multicam", json!({"op": "create", "angles": angles, "method": "start", "name": "nine", "place": true}));
+    let p = app.engine.doc.snapshot();
+    let mut s = Session::new(app);
+    s.page = Page::Edit;
+    s.toggles.beside = true;
+    s.viewer.grid = 9;
+    let id = p.active().unwrap().video[0].clips[0].id;
+    s.sel.replace(Obj::Clip(id));
+    s.held = true;
+    let mut r = Rig { s, v: Viewer::default(), i: Inspector::default(), h: Headless::new(1728.0, 1000.0, 2.0) };
+    r.watch(1.0);
+    let pb = r.s.app.engine.playback.clone();
+    pb.play(1.0);
+    r.watch(2.0);
+    pb.reset_stats();
+    r.watch(8.0);
+    let (a, b) = (pb.stats(), r.v.angles.stats().expect("the grid plays"));
+    pb.pause();
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("programme: {} dropped; grid: {} angles, {:.1} of {:.0} fps, every {}. frame, {} shown, {} late", a.dropped, b.angles, b.fps, b.rate, b.step, b.shown, b.late);
+    assert_eq!((a.dropped, b.angles, b.step), (0, 9, 1));
+    assert!(b.fps >= 59.0, "{b:?}");
 }

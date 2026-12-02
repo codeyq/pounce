@@ -1136,5 +1136,659 @@
     "to": 75
    }
   ]
+ },
+ {
+  "task": "rough_cut",
+  "suite": "rough_cut",
+  "prompt": {
+   "en": "Build a rough cut of a narration as a new timeline, 13 seconds long (3 % more or less). It is about the mountain and the ocean; \"why I go back\" and \"nobody spoke\" have to be in it. Of two takes of one sentence the better one stands, the other is its other take. Leave out what says nothing. Every sentence has a marker that explains why it was kept. The recording is the only media of the project; what is said when, in its seconds: 1.0-4.2 s \"We left before the sun came up that day.\"; 6.0-6.9 s \"Um, so\"; 8.0-11.4 s \"The mountain was covered with sno\"; 14.0-18.0 s \"The mountain was covered with snow and ice.\"; 20.0-23.4 s \"I had not eaten anything, which was a mistake.\"; 26.0-30.6 s \"Then the ocean opened in front of us, and nobody spoke.\"; 34.0-36.4 s \"My bag is blue, by the way.\"; 42.0-45.4 s \"That is why I go back every single year.\". The speaker is Ada.",
+   "zh": "把一段旁白剪成新的粗剪时间线，长 13 秒（误差 3 % 以内）。主题是山与海；必须包含“why I go back”和“nobody spoke”。同一句的两条取较好的一条，另一条留作备选；不要废话；每句都有说明保留理由的标记。项目里唯一的媒体就是录音，各句起止（秒）：1.0-4.2 s \"We left before the sun came up that day.\"; 6.0-6.9 s \"Um, so\"; 8.0-11.4 s \"The mountain was covered with sno\"; 14.0-18.0 s \"The mountain was covered with snow and ice.\"; 20.0-23.4 s \"I had not eaten anything, which was a mistake.\"; 26.0-30.6 s \"Then the ocean opened in front of us, and nobody spoke.\"; 34.0-36.4 s \"My bag is blue, by the way.\"; 42.0-45.4 s \"That is why I go back every single year.\"。说话人 Ada。"
+  },
+  "files": [
+   {
+    "id": "voice",
+    "secs": 60,
+    "spoken": [
+     [
+      1.0,
+      4.2
+     ],
+     [
+      6.0,
+      6.9
+     ],
+     [
+      8.0,
+      11.4
+     ],
+     [
+      14.0,
+      18.0
+     ],
+     [
+      20.0,
+      23.4
+     ],
+     [
+      26.0,
+      30.6
+     ],
+     [
+      34.0,
+      36.4
+     ],
+     [
+      42.0,
+      45.4
+     ]
+    ]
+   }
+  ],
+  "setup": [],
+  "scripted": "calls",
+  "calls": [
+   {
+    "tool": "recipe",
+    "args": {
+     "op": "run",
+     "id": "rough_cut",
+     "params": {
+      "media": [
+       "${voice}"
+      ],
+      "brief": "the mountain and the ocean; \"why I go back\" \"nobody spoke\"",
+      "target_dur": 13,
+      "lines": [
+       {
+        "media": "${voice}",
+        "start": 1.0,
+        "end": 4.2,
+        "text": "We left before the sun came up that day.",
+        "speaker": "Ada"
+       },
+       {
+        "media": "${voice}",
+        "start": 6.0,
+        "end": 6.9,
+        "text": "Um, so",
+        "speaker": "Ada"
+       },
+       {
+        "media": "${voice}",
+        "start": 8.0,
+        "end": 11.4,
+        "text": "The mountain was covered with sno",
+        "speaker": "Ada"
+       },
+       {
+        "media": "${voice}",
+        "start": 14.0,
+        "end": 18.0,
+        "text": "The mountain was covered with snow and ice.",
+        "speaker": "Ada"
+       },
+       {
+        "media": "${voice}",
+        "start": 20.0,
+        "end": 23.4,
+        "text": "I had not eaten anything, which was a mistake.",
+        "speaker": "Ada"
+       },
+       {
+        "media": "${voice}",
+        "start": 26.0,
+        "end": 30.6,
+        "text": "Then the ocean opened in front of us, and nobody spoke.",
+        "speaker": "Ada"
+       },
+       {
+        "media": "${voice}",
+        "start": 34.0,
+        "end": 36.4,
+        "text": "My bag is blue, by the way.",
+        "speaker": "Ada"
+       },
+       {
+        "media": "${voice}",
+        "start": 42.0,
+        "end": 45.4,
+        "text": "That is why I go back every single year.",
+        "speaker": "Ada"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "as long as was asked for, at least",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "duration.s",
+    "is": ">=",
+    "to": 12.61
+   },
+   {
+    "about": "and not longer",
+    "tool": "timeline_get",
+    "args": {},
+    "path": "duration.s",
+    "is": "<=",
+    "to": 13.39
+   },
+   {
+    "about": "why I go back",
+    "tool": "timeline_index",
+    "args": {
+     "op": "markers",
+     "text": "why I go back",
+     "limit": 10
+    },
+    "path": "count",
+    "is": ">=",
+    "to": 1
+   },
+   {
+    "about": "nobody spoke",
+    "tool": "timeline_index",
+    "args": {
+     "op": "markers",
+     "text": "the ocean opened",
+     "limit": 10
+    },
+    "path": "count",
+    "is": ">=",
+    "to": 1
+   },
+   {
+    "about": "the better take",
+    "tool": "timeline_index",
+    "args": {
+     "op": "markers",
+     "text": "covered with snow",
+     "limit": 10
+    },
+    "path": "count",
+    "is": ">=",
+    "to": 1
+   },
+   {
+    "about": "nothing that says nothing",
+    "tool": "timeline_index",
+    "args": {
+     "op": "markers",
+     "text": "My bag",
+     "limit": 10
+    },
+    "path": "count",
+    "is": "==",
+    "to": 0
+   }
+  ]
+ },
+ {
+  "task": "match_the_second",
+  "suite": "match",
+  "prompt": {
+   "en": "The second clip shows the same test chart as the first, but darker and colder. Match it to the first (grade): mean lightness within 0.02, the cast (cast_cb, cast_cr) within 0.003. Leave the first as it is.",
+   "zh": "第二个片段与第一个是同一张测试卡，但偏暗、偏冷。把它匹配到第一个（调色）：平均亮度相差 0.02 以内，偏色（cast_cb、cast_cr）相差 0.003 以内。第一个不动。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "color_checker",
+      "duration": "50f",
+      "name": "A"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "b",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "color_checker",
+      "duration": "50f",
+      "name": "B"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "off",
+    "tool": "grade_node",
+    "args": {
+     "op": "add",
+     "clip": "${b.video.0}",
+     "kind": "corrector"
+    }
+   },
+   {
+    "id": "dark",
+    "tool": "param_set",
+    "args": {
+     "target": "node:${b.video.0}/1",
+     "values": {
+      "exposure": -0.9,
+      "temp": -35
+     }
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "m",
+    "tool": "grade",
+    "args": {
+     "op": "match",
+     "clips": [
+      "${b.video.0}"
+     ],
+     "reference": "${a.video.0}"
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "as light as the first",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.luma.mean",
+    "is": ">=",
+    "to": 0.2683
+   },
+   {
+    "about": "as warm as the first",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.cast_cb",
+    "is": "<=",
+    "to": -0.0079
+   },
+   {
+    "about": "as red as the first",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.cast_cr",
+    "is": ">=",
+    "to": 0.0044
+   },
+   {
+    "about": "not lighter than the first",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.luma.mean",
+    "is": "<=",
+    "to": 0.3083
+   },
+   {
+    "about": "not warmer",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.cast_cb",
+    "is": ">=",
+    "to": -0.0139
+   },
+   {
+    "about": "not redder",
+    "tool": "scope_read",
+    "args": {
+     "at": [
+      "75f"
+     ]
+    },
+    "path": "frames.0.stats.cast_cr",
+    "is": "<=",
+    "to": 0.0104
+   },
+   {
+    "about": "the first is as it was",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=A.grade",
+    "is": "missing"
+   }
+  ]
+ },
+ {
+  "task": "find_and_mend",
+  "suite": "qc",
+  "prompt": {
+   "en": "Something is wrong with the pictures of this film: look at every frame (qc), find a hole of black and a flash of one picture, and mend both without changing anything else: no clip other than the flash loses a frame, and they follow each other.",
+   "zh": "这条片子的画面有问题：逐帧检查（qc），找出一段黑场空隙和一帧闪白，并修好，其他不动：除闪帧外任何片段都不少一帧，且首尾相接。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "gradient",
+      "duration": "50f",
+      "name": "A"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "flash",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "solid",
+      "duration": "1f",
+      "name": "Flash",
+      "params": {
+       "color": "#ffffff"
+      }
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "b",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "color_checker",
+      "duration": "50f",
+      "name": "B"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "gap",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "solid",
+      "duration": "2f",
+      "name": "Gap",
+      "params": {
+       "color": "#000000"
+      }
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "c",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "grid",
+      "duration": "50f",
+      "name": "C"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "hole",
+    "tool": "edit",
+    "args": {
+     "op": "delete",
+     "clips": [
+      "${gap.video.0}"
+     ]
+    }
+   }
+  ],
+  "solution": [
+   {
+    "id": "scan",
+    "tool": "qc",
+    "args": {
+     "op": "scan"
+    }
+   },
+   {
+    "id": "out",
+    "tool": "edit",
+    "args": {
+     "op": "ripple_delete",
+     "clips": [
+      "${flash.video.0}"
+     ]
+    }
+   },
+   {
+    "id": "shut",
+    "tool": "edit",
+    "args": {
+     "op": "close_all_gaps",
+     "track": "V1"
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "A is whole",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=A.f.1",
+    "is": "==",
+    "to": 50
+   },
+   {
+    "about": "B follows A",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=B.f.0",
+    "is": "==",
+    "to": 50
+   },
+   {
+    "about": "C follows B",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=C.f.0",
+    "is": "==",
+    "to": 100
+   },
+   {
+    "about": "C is whole",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.name=C.f.1",
+    "is": "==",
+    "to": 150
+   },
+   {
+    "about": "nothing else is there",
+    "tool": "timeline_get",
+    "args": {
+     "format": "full",
+     "tracks": [
+      "V1"
+     ]
+    },
+    "path": "tracks.0.clips.#",
+    "is": "==",
+    "to": 3
+   }
+  ]
+ },
+ {
+  "task": "versions_by_recipe",
+  "suite": "recipes",
+  "prompt": {
+   "en": "Make a square version (1:1) of this film with the workflow for social networks, which follows the film; do not reframe.",
+   "zh": "用社交网络版本工作流做一个方形（1:1）版本，跟随原片；不重新构图。"
+  },
+  "setup": [
+   {
+    "id": "t",
+    "tool": "timeline",
+    "args": {
+     "op": "create",
+     "name": "Film",
+     "rate": "25",
+     "size": [
+      320,
+      180
+     ]
+    }
+   },
+   {
+    "id": "a",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "gradient",
+      "duration": "50f",
+      "name": "A"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   },
+   {
+    "id": "b",
+    "tool": "place",
+    "args": {
+     "source": {
+      "kind": "generator",
+      "generator": "color_checker",
+      "duration": "50f",
+      "name": "B"
+     },
+     "mode": "append",
+     "track": "V1"
+    }
+   }
+  ],
+  "scripted": "calls",
+  "calls": [
+   {
+    "tool": "recipe",
+    "args": {
+     "op": "run",
+     "id": "social_versions",
+     "params": {
+      "shapes": [
+       "1:1"
+      ],
+      "reframe": false
+     }
+    }
+   }
+  ],
+  "checks": [
+   {
+    "about": "there are two timelines",
+    "tool": "project_get",
+    "args": {
+     "fields": [
+      "timelines"
+     ]
+    },
+    "path": "timelines.#",
+    "is": "==",
+    "to": 2
+   },
+   {
+    "about": "one follows the other",
+    "tool": "variant",
+    "args": {
+     "op": "list"
+    },
+    "path": "variants.#",
+    "is": "==",
+    "to": 1
+   }
+  ]
  }
 ]

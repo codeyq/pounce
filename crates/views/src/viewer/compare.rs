@@ -79,7 +79,8 @@ impl Compare {
             Reference::Ungraded => Ok(frame(s.f.p.clone(), true)),
             Reference::Still(id) => {
                 let still = s.f.p.stills.iter().find(|x| x.id == id).ok_or("viewer.no_still")?;
-                Ok(Want::File { path: still.image_path.clone().into(), space: s.f.p.color_shown().output.clone(), peak: s.f.p.color_shown().peak_nits })
+                let frame = s.seq().map_or((0, 0), |q| (q.width, q.height));
+                Ok(Want::File { path: still.image_path.clone().into(), space: s.f.p.color_shown().output.clone(), peak: s.f.p.color_shown().peak_nits, sizing: still.sizing.clone(), frame })
             }
             Reference::Version(v) => {
                 let c = s.target_clip().ok_or("reason.no_clip")?;
@@ -151,7 +152,7 @@ pub fn key_node(s: &Session) -> Option<(Id, Id)> {
 pub fn mode(s: &Session, size: Vec2) -> Mode {
     let v = &s.viewer;
     match v.wipe {
-        Wipe::Vertical | Wipe::Horizontal | Wipe::Diagonal => Mode::Wipe { at: [v.line.x, v.line.y], angle: v.line.angle },
+        Wipe::Vertical | Wipe::Horizontal | Wipe::Diagonal => Mode::Wipe { at: [v.line.x, v.line.y], angle: v.line.angle, soft: v.line.soft },
         Wipe::Mix => Mode::Mix { amount: v.mix },
         Wipe::Difference => Mode::Difference { gain: 1.0 },
         Wipe::SideBySide => Mode::SideBySide,

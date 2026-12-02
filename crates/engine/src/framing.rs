@@ -42,6 +42,13 @@ impl Framing {
         let (sid, cid, t1) = (id(), id(), id());
         let over: Vec<Id> = (0..f.marks.as_ref().map_or(0, Marks::tracks)).map(|_| id()).collect();
         f.media = id();
+        // what is drawn has the shape of the timeline, in the size in which it is written
+        if let Some(m) = &mut f.marks {
+            let k = (w as f64 / s.width.max(1) as f64).max(h as f64 / s.height.max(1) as f64).min(8192.0 / s.width.max(s.height).max(1) as f64);
+            if let Err(e) = m.draw(((s.width as f64 * k).round() as u32).max(2), ((s.height as f64 * k).round() as u32).max(2)) {
+                logw!("export", "annotations: {e:#}")
+            }
+        }
         // (a picture each)
         let pictures = f.marks.as_ref().map_or(vec![], |m| m.media(f.media));
         for _ in 1..pictures.len() {
@@ -90,6 +97,7 @@ impl Framing {
         let mut q = outer.clone();
         let clips = marks.clips(&self.p, &self.s, t, (q.width, q.height), *free, self.media);
         let next = free + clips.len() as u64;
+        // (those that have nothing to say at this time leave their track empty)
         for (k, c) in clips.into_iter().enumerate() {
             Arc::make_mut(&mut q.video[k + 1]).clips = vec![Arc::new(c)];
         }

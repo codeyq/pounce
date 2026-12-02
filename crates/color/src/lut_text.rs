@@ -59,7 +59,7 @@ pub fn parse_pandora(text: &str) -> Result<Lut> {
         if l.is_empty() || l.starts_with('#') {
             continue;
         }
-        let bad = || format!("line {}: {l}", i + 1);
+        let bad = || format!("line {}: '{l}' is not understood", i + 1);
         let w: Vec<&str> = l.split_whitespace().collect();
         match w[0].to_ascii_lowercase().as_str() {
             "channel" => ensure!(w.get(1).is_some_and(|c| c.eq_ignore_ascii_case("3d")), "only 3D tables are read: {l}"),

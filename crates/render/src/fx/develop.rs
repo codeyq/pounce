@@ -55,9 +55,13 @@ pub(crate) fn developed(cmd: &mut Cmd, env: &Env, l: &Layer, f: &FrameRef) -> Re
         Demosaic::Fine => true,
     };
     let t = &f.planes[0];
-    let out = c.pass(&M, "dv_mosaic").modes(&[(pattern & 3) as i32, fine as i32, !d.clip_highlights as i32]).ins(&[t]).u(&u).at(t.width(), t.height(), fmt::RGBA16F)?;
+    // what plays may give up detail (`playback` decode): half the size is as little as a mosaic has in every colour. A picture that is kept, or looked at, never
+    let bin = d.demosaic == Demosaic::Auto && c.quality() == Quality::Draft && c.decode() >= 2 && t.width().min(t.height()) >= 64;
+    let (w, h) = if bin { (t.width() / 2, t.height() / 2) } else { (t.width(), t.height()) };
+    let out = c.pass(&M, "dv_mosaic").modes(&[(pattern & 3) as i32, fine as i32, !d.clip_highlights as i32, bin as i32]).ins(&[t]).u(&u).at(w, h, fmt::RGBA16F)?;
     cmd.keep(f.clone());
     let VideoFrame { pb, index, pts, dur, crop, concealed, .. } = &**f;
+    let crop = if bin { crop.map(|v| v * 0.5) } else { *crop };
     let color = FrameColor { matrix: 0, full_range: true, siting: 1, ..Default::default() };
-    Ok(Arc::new(VideoFrame { pb: pb.clone(), index: *index, pts: *pts, dur: *dur, crop: *crop, layout: Layout::Rgba, color, planes: vec![out], concealed: *concealed }))
+    Ok(Arc::new(VideoFrame { pb: pb.clone(), index: *index, pts: *pts, dur: *dur, crop, layout: Layout::Rgba, color, planes: vec![out], concealed: *concealed }))
 }

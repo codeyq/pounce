@@ -432,7 +432,7 @@ fn flattened_it_shows_the_same_frames() {
                 let mut t = Time::ZERO;
                 let end = g.p.seq(mc).unwrap().duration().secs() - 0.1;
                 let points = (0..2 + r.n(4)).map(|_| {
-                    let x = RemapPoint { t, src: r.secs(0.0, end), interp: Interp::Linear };
+                    let x = RemapPoint { t, src: r.secs(0.0, end), interp: Interp::Linear, ..Default::default() };
                     t += r.secs(0.5, 6.0);
                     x
                 }).collect();

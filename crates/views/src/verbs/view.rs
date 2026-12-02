@@ -7,6 +7,7 @@ use crate::session::{Follow, Page, Session};
 use crate::viewer::header::{CHANNEL_IDS, CHANNELS};
 use crate::displays;
 use crate::win::{Ask, Panel, Pop};
+use pn_base::Time;
 use pn_base::{cache, logw, sys};
 use std::path::{Path, PathBuf};
 use pn_ui::i18n::{Entry, trf};
@@ -44,7 +45,7 @@ pub const STRINGS: &[Entry] = &[
     ("view.size", "Interface size {v}", "界面大小 {v}"),
 ];
 /// Commands that only the interface itself posts (actions of messages).
-pub const HIDDEN: &[CmdDef] = &[cmd("undo.goToIt", "Go to it", "转到").hidden(), cmd("result.show", "Show", "显示").hidden(), cmd("gpu.show", "Graphics", "显卡").hidden(), cmd("library.undo", "Undo", "撤销").hidden(), cmd("job.show", "Show in Finder", "在访达中显示").hidden(), cmd("notes.show", "Repairs", "修复").hidden(), cmd("notes.refused", "Refused file", "无法打开的文件").hidden(), cmd("notes.read", "Differences from a file", "与文件的不同").hidden(), cmd("suggestion.take", "Apply", "应用").hidden(), cmd("settings.back", "Undo", "撤销").hidden(), cmd("unsaved.show", "Work that is in no file", "未存储的改动").hidden()];
+pub const HIDDEN: &[CmdDef] = &[cmd("undo.goToIt", "Go to it", "转到").hidden(), cmd("result.show", "Show", "显示").hidden(), cmd("gpu.show", "Graphics", "显卡").hidden(), cmd("library.undo", "Undo", "撤销").hidden(), cmd("job.show", "Show in Finder", "在访达中显示").hidden(), cmd("notes.show", "Repairs", "修复").hidden(), cmd("notes.refused", "Refused file", "无法打开的文件").hidden(), cmd("notes.read", "Differences from a file", "与文件的不同").hidden(), cmd("suggestion.take", "Apply", "应用").hidden(), cmd("settings.back", "Undo", "撤销").hidden(), cmd("ingest.back", "Undo", "撤销").hidden(), cmd("workspace.back", "Undo", "撤销").hidden(), cmd("media.showCard", "Show files", "显示文件").hidden(), cmd("unsaved.show", "Work that is in no file", "未存储的改动").hidden()];
 
 /// The persistent states of GT-6 by command id.
 pub fn toggle<'a>(s: &'a mut Session, id: &str) -> Option<&'a mut bool> {
@@ -53,7 +54,10 @@ pub fn toggle<'a>(s: &'a mut Session, id: &str) -> Option<&'a mut bool> {
     Some(match id {
         "toggle.snap" => &mut t.snap,
         "toggle.linked" => &mut t.linked,
+        "toggle.keepSync" => &mut t.keep_sync,
         "toggle.skim" => &mut t.skim,
+        "toggle.gang" => &mut t.gang,
+        "viewer.timecode" => &mut o.timecode,
         "toggle.proxy" => &mut t.proxy,
         "toggle.automation" => &mut t.automation,
         "viewer.beside" => &mut t.beside,
@@ -62,8 +66,13 @@ pub fn toggle<'a>(s: &'a mut Session, id: &str) -> Option<&'a mut bool> {
         "viewer.key" => &mut t.key,
         "viewer.node" => &mut s.viewer.node,
         // of the viewer that is driven
+        "viewer.annotations" => &mut o.annotations,
         "viewer.safe" => o.safe_of(axis),
         "viewer.guides" => o.guides_of(axis),
+        "viewer.rulers" => o.rulers_of(axis),
+        "viewer.ownGuides" => o.own_guides_of(axis),
+        "viewer.rulerPercent" => &mut s.viewer.ruler_percent,
+        "viewer.synced" => &mut s.viewer.synced,
         "viewer.falseColor" => &mut o.false_color,
         "viewer.peaking" => &mut o.peaking,
         "viewer.zebra" => &mut o.zebra,
@@ -75,9 +84,10 @@ pub fn toggle<'a>(s: &'a mut Session, id: &str) -> Option<&'a mut bool> {
     })
 }
 /// In the order of the state cluster.
-pub const CLUSTER: [&str; 11] = [
+pub const CLUSTER: [&str; 12] = [
     "toggle.snap",
     "toggle.linked",
+    "toggle.keepSync",
     "toggle.skim",
     "play.loop",
     "toggle.proxy",
@@ -88,9 +98,16 @@ pub const CLUSTER: [&str; 11] = [
     "toggle.automation",
     "object.solo",
 ];
-pub const OVERLAYS: [&str; 9] = [
+pub const OVERLAYS: [&str; 16] = [
+    "viewer.synced",
+    "toggle.gang",
+    "viewer.timecode",
+    "viewer.annotations",
     "viewer.safe",
     "viewer.guides",
+    "viewer.rulers",
+    "viewer.ownGuides",
+    "viewer.rulerPercent",
     "viewer.falseColor",
     "viewer.peaking",
     "viewer.zebra",
@@ -101,7 +118,29 @@ pub const OVERLAYS: [&str; 9] = [
 ];
 const PAGE_IDS: [&str; 6] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.last"];
 
+/// The other playhead goes as far as the one that went (`toggle.gang`): as far apart as they were when they were put together.
+fn gang(s: &mut Session) {
+    let source = s.app.engine.source.clone();
+    if !s.toggles.gang || s.source_item().is_none() {
+        s.ganged = None;
+        return;
+    }
+    let (a, b) = (s.playback().position(), source.position());
+    let (was, apart) = *s.ganged.get_or_insert(((a, b), b - a));
+    if was.0 != a && was.1 == b {
+        source.seek((a + apart).max(Time::ZERO), s.f.playing);
+    } else if was.1 != b && was.0 == a {
+        s.playback().seek((b - apart).max(Time::ZERO), source.is_playing());
+        s.f.t = s.playback().position();
+    } else if was != (a, b) {
+        // both were put somewhere: so far apart they are now
+        s.ganged = Some(((a, b), b - a));
+        return;
+    }
+    s.ganged = Some(((s.playback().position(), source.position()), apart));
+}
 pub fn update(s: &mut Session, ui: &mut Ui) {
+    gang(s);
     for id in CLUSTER.iter().chain(&OVERLAYS) {
         if let Some(v) = toggle(s, id) {
             let v = *v;
@@ -116,6 +155,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("viewer.node", if node { Ok(()) } else { Err(tr("grade.choose_nodes").text) });
     let soloed = !s.solo.is_empty() || s.seq().is_some_and(|q| q.tracks().any(|t| t.solo));
     ui.cmds.set_on("object.solo", soloed);
+    ui.cmds.set_on("toggle.autoKey", s.app.auto_key());
     crate::awake::way::update(s, ui);
     ui.cmds.enable("solo.end", if soloed { Ok(()) } else { Err(tr("awake.no_solo").text) });
     ui.cmds.set_on("viewer.cinema", s.win.cinema);
@@ -136,6 +176,12 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["layout.reset", "view.maximize", "viewer.cinema", "pipeline.show", "timeline.open"] {
         ui.cmds.enable(id, open);
     }
+    let hidden = crate::session::PAGES.into_iter().filter(|p| layout::page_hidden(ui, *p)).count();
+    ui.cmds.enable("page.hide", if hidden + 1 < crate::session::PAGES.len() { open } else { Err(tr("layout.last_page").text) });
+    ui.cmds.enable("page.showAll", if hidden > 0 { Ok(()) } else { Err(tr("layout.all_pages").text) });
+    ui.cmds.enable("layout.fastCut", open);
+    ui.cmds.set_on("view.verticalLayout", layout::wants_vertical(ui));
+    ui.cmds.set_on("view.quickStrip", crate::quick_strip::shown(ui));
     ui.cmds.set_label("view.maximize", s.win.max.map(|_| tr("ui.restore").text));
     displays::update(ui, s);
     crate::kept::update(s, ui);
@@ -223,6 +269,23 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     if !acts(phase) {
         return false;
     }
+    if id == "page.hide" {
+        let p = s.page;
+        if layout::hide_page(ui, p, true).is_ok() {
+            // the one that was open before, else the first that is there
+            let next = [s.last_page].into_iter().chain(crate::session::PAGES).find(|q| *q != p && !layout::page_hidden(ui, *q));
+            if let Some(q) = next {
+                go_page(s, ui, q)
+            }
+        }
+        return true;
+    }
+    if id == "page.showAll" {
+        for p in crate::session::PAGES {
+            let _ = layout::hide_page(ui, p, false);
+        }
+        return true;
+    }
     if let Some(p) = id.strip_prefix("page.") {
         let next = if p == "last" { s.last_page } else { Page::parse(p).unwrap_or(s.page) };
         if p == "last" && next == s.page {
@@ -252,10 +315,22 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "notes.show" | "notes.refused" | "notes.read" => crate::notes::open(s, ui, id),
         "unsaved.show" => crate::unsaved::open(s, ui),
         "solo.end" => s.end_solo(ui),
+        "toggle.autoKey" => {
+            let on = !s.app.auto_key();
+            s.run(ui, "keyframe", json!({"op": "auto", "on": on}));
+            ui.repaint();
+        }
         "way.clear" => crate::awake::way::clear(s, ui),
         "gpu.show" => s.win.pop = Some(crate::win::Pop::Gpu),
         "library.undo" => _ = super::taken::restore(s, ui),
         "result.show" => super::answer::show(s, ui),
+        "view.verticalLayout" => {
+            let on = !layout::wants_vertical(ui);
+            ui.persist.set_bool("layout/vertical", on);
+            ui.relayout()
+        }
+        "view.quickStrip" => crate::quick_strip::toggle(ui),
+        "layout.fastCut" => _ = crate::workspaces::load(s, ui, crate::workspaces::FAST_CUT),
         "layout.reset" => {
             let before = (ui.persist.save(), s.win.max);
             layout::reset(ui, s.page);

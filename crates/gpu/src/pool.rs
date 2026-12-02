@@ -20,10 +20,12 @@ pub struct TexDesc {
     pub shared: bool,
     /// Tile-memory only render target (never stored).
     pub memoryless: bool,
+    /// Passes draw into it, no kernel writes it (they read it): then the GPU keeps it compressed, without loss. What kernels may write it keeps as it is.
+    pub drawn: bool,
 }
 impl Default for TexDesc {
     fn default() -> Self {
-        TexDesc { w: 1, h: 1, fmt: Fmt::RGBA16Float, mips: false, shared: false, memoryless: false }
+        TexDesc { w: 1, h: 1, fmt: Fmt::RGBA16Float, mips: false, shared: false, memoryless: false, drawn: false }
     }
 }
 
@@ -70,7 +72,11 @@ impl Tex {
     }
     /// Kernels may write into it.
     pub fn writable(&self) -> bool {
-        self.0.writable && !self.0.desc.memoryless
+        self.0.writable && !self.0.desc.memoryless && !self.0.desc.drawn
+    }
+    /// Bytes of memory behind it, with what the GPU keeps of how they are compressed.
+    pub fn allocated(&self) -> u64 {
+        MTLResource::allocatedSize(&*self.0.t) as u64
     }
     pub fn ptr_eq(&self, o: &Tex) -> bool {
         Arc::ptr_eq(&self.0, &o.0)
@@ -418,7 +424,8 @@ fn make_tex(dev: &Device, d: &TexDesc) -> Option<RawTex> {
         td.setUsage(MTLTextureUsage::RenderTarget);
         td.setStorageMode(MTLStorageMode::Memoryless)
     } else {
-        td.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
+        let kernels = if d.drawn { MTLTextureUsage::empty() } else { MTLTextureUsage::ShaderWrite };
+        td.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead | kernels);
         td.setStorageMode(if d.shared { MTLStorageMode::Shared } else { MTLStorageMode::Private });
     }
     dev.newTextureWithDescriptor(&td)

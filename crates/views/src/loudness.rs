@@ -42,13 +42,17 @@ impl Loudness {
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         audio::frame(s, ui);
         let nine = ui.persist.bool("loudness.scale9").unwrap_or(false);
-        let mut flip = false;
-        let f = &mut flip;
+        let field = ui.persist.bool("loudness.field").unwrap_or(false);
+        let (mut flip, mut turn) = (false, false);
+        let (f, g) = (&mut flip, &mut turn);
         let out = Panel::new("loudness", tr("panel.loudness")).tools(move |ui| {
             IconButton::cmd("audio.loudnessReset").small().show(ui);
             let o = IconButton::new("more", Caption::keyed("options", tr("ui.more").text)).small().show(ui);
-            if ui.menu_button(&o, || Menu::new().item("s18", tr("loud.scale18").text).checked(!nine).item("s9", tr("loud.scale9").text).checked(nine)).is_some_and(|x| (x == "s9") != nine) {
-                *f = true;
+            let items = || Menu::new().item("s18", tr("loud.scale18").text).checked(!nine).item("s9", tr("loud.scale9").text).checked(nine).sep().item("field", tr("field.title").text).checked(field);
+            match ui.menu_button(&o, items).as_deref() {
+                Some("field") => *g = true,
+                Some(x) if (x == "s9") != nine => *f = true,
+                _ => {}
             }
         });
         out.show(ui, area, |ui| {
@@ -57,8 +61,12 @@ impl Loudness {
                 EmptyState { icon: "loudness", text: tr("audio.no_timeline").text, hint: "", cmds: &[] }.show(ui, r);
                 return;
             }
-            ScrollArea::vertical("scroll").show(ui, r, |ui| body(ui, s, r, nine));
+            ScrollArea::vertical("scroll").show(ui, r, |ui| body(ui, s, r, nine, field));
         });
+        if turn {
+            ui.persist.set_bool("loudness.field", !field);
+            ui.relayout();
+        }
         if flip {
             ui.persist.set_bool("loudness.scale9", !nine);
             ui.repaint();
@@ -72,7 +80,7 @@ enum Source {
     Heard,
     Nothing,
 }
-fn body(ui: &mut Ui, s: &mut Session, view: Rect, nine: bool) {
+fn body(ui: &mut Ui, s: &mut Session, view: Rect, nine: bool, field: bool) {
     let t = ui.theme;
     ui.gap(0.0);
     ui.space(4.0);
@@ -177,6 +185,10 @@ fn body(ui: &mut Ui, s: &mut Session, view: Rect, nine: bool) {
     let w = ui.draw.text.width(&more, T10);
     ui.draw.text_elided(rect(r.x, r.y, r.w - w - 8.0, r.h), &text, T10, c, Align::Left, Elide::End);
     ui.draw.text_in(r, &more, T10, t.err, Align::Right);
+    if field {
+        let r = ui.alloc_fill(126.0).inset2(10.0, 3.0);
+        audio::field::draw(ui, s, r);
+    }
     // history takes what is left
     let h = (view.b() - ui.avail().y - if idle { 6.0 } else { 40.0 }).max(102.0);
     let r = ui.alloc_fill(h).inset2(10.0, 3.0);

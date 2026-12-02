@@ -133,7 +133,7 @@ struct ScD {
     uint4 dims;        // columns, panes, channels, flags (1 colorize, 2 square root histogram, 4 fill, 8 HLS)
     float4 view;       // vectorscope: half range, Cb and Cr scale ; CIE: x0, y0, units per pixel, 1 = CIE 1976
     float4 luma;       // weights of the Y'CbCr matrix
-    float4 col[6];     // linear trace colors: Y R G B Cb Cr
+    float4 col[6];     // linear trace colors: Y R G B Cb Cr ; CIE: 3 and 4 the corners of the gamut beyond which the trace is red, 4.z 1 = there is one
 };
 struct ScV { float4 pos [[position]]; float2 p; };
 vertex ScV sc_vs(uint i [[vertex_id]], constant ScD& u [[buffer(0)]]) {
@@ -241,5 +241,12 @@ fragment float4 sc_cie_fs(ScV in [[stage_in]], constant ScD& u [[buffer(0)]], de
     float3 rgb = float3(dot(X, float3(3.2404542f, -1.5371385f, -0.4985314f)), dot(X, float3(-0.9692660f, 1.8760108f, 0.0415560f)), dot(X, float3(0.0556434f, -0.2040259f, 1.0572252f)));
     rgb = max(rgb, 0.0f); rgb /= max(max3(rgb.r, rgb.g, rgb.b), 1e-4f); rgb = pow(rgb, 1.0f / 2.2f);
     float i = sc_spot(cie, q * float2(u.norm.w) + 0.5f, u.norm.w * u.view.z, u); rgb = pow(rgb, 2.2f);
-    return sc_out((u.dims.w & 4 ? rgb * cov * 0.035f : float3(0)) + (u.dims.w & 1 ? mix(rgb, float3(0.8f), 0.35f) : u.col[0].rgb) * i);
+    float3 trace = u.dims.w & 1 ? mix(rgb, float3(0.8f), 0.35f) : u.col[0].rgb;
+    if (u.col[4].z > 0) { // how far outside of the gamut, with a bin or two of room at its edge
+        float2 a[3] = {u.col[3].xy, u.col[3].zw, u.col[4].xy}; float far = -1e9f;
+        float turn = sign((a[1].x - a[0].x) * (a[2].y - a[0].y) - (a[1].y - a[0].y) * (a[2].x - a[0].x));
+        for (uint k = 0; k < 3; k++) { float2 e = a[(k + 1) % 3] - a[k], v = q - a[k]; far = max(far, -turn * (e.x * v.y - e.y * v.x) / length(e)); }
+        if (far > 0.003f) trace = float3(1.0f, 0.06f, 0.04f);
+    }
+    return sc_out((u.dims.w & 4 ? rgb * cov * 0.035f : float3(0)) + trace * i);
 }

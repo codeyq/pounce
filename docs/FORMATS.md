@@ -30,13 +30,16 @@ Fades and dissolves have the value of their curve at the middle of each frame: t
 
 | Codec | Depth / chroma | Structure |
 |---|---|---|
-| H.264 | 8-bit 4:2:0; 10-bit 4:2:0 / 4:2:2 | long GOP, open GOP, all-intra |
-| HEVC | 8/10-bit 4:2:0, 10-bit 4:2:2, 4:4:4 10-bit, alpha; 12-bit 4:2:0, 4:2:2 and 4:4:4 decoded in software (this Mac has no hardware decoder for it; the others are hardware, `pn-media` `proof.rs`) | long GOP, all-intra, Dolby Vision 8.4 base layer |
+| H.264 | 8-bit 4:2:0; 10-bit 4:2:0 / 4:2:2 | long GOP, open GOP, all-intra; interlaced (fields or frames of both): 8-bit 4:2:0 by the system, 10-bit and 4:2:2 (AVC-Intra 50/100/200, XAVC Intra and Long, AVC-LongG, XF-AVC) by Pounce on the processor (Rec. ITU-T H.264); damaged pictures and those that need them are marked; how fast was not measured |
+| HEVC | 8/10-bit 4:2:0, 10-bit 4:2:2, 4:4:4 10-bit, alpha; 12-bit 4:2:0, 4:2:2 and 4:4:4 decoded in software, the others by the hardware | long GOP, all-intra, Dolby Vision 8.4 base layer |
 | ProRes | Proxy, LT, 422, HQ, 4444, 4444 XQ (alpha) | intra |
 | ProRes RAW, RAW HQ | the mosaic of the sensor, developed by the renderer into a log space or linear light (`raw_space`), on its own primaries or others (`raw_gamut`), with `raw_exposure`, `raw_iso`, `raw_temperature`, `raw_tint`, `raw_highlights`, `raw_demosaic`; measured with mosaics of known light, not yet with recordings | intra |
-| AV1, VP9, MPEG-2, MPEG-4 Simple Profile, MJPEG | 8/10-bit | any |
-| DNxHD, DNxHR | 8/10/12-bit 4:2:2, 10/12-bit 4:4:4 and RGB (`pn-dnx`; an installed decoder goes first); alpha is not decoded, its coding is not public | intra, interlaced HD |
-| Stills and sequences | JPEG, PNG 8/16, TIFF 8/16/float, HEIC, EXR, DPX 10, camera JPEG; runs with holes | any size up to 16384; numbered pictures are stills, one clip when asked for (`as_sequence`, a pattern, the choice of the import panel); EXR and DPX of one size are one clip by themselves |
+| AV1, VP9, MPEG-4 Simple Profile, MJPEG | 8/10-bit | any; MJPEG of whole pictures and of two fields in a sample, also without its tables (Motion JPEG B is not read) |
+| MPEG-2 (XDCAM, HDV, program and transport streams) | 8-bit 4:2:0 and 4:2:2, by the system | any, interlaced |
+| DV, DVCPRO, DVCPRO 50; DVCPRO HD | 8-bit 4:1:1, 4:2:0, 4:2:2, by the system; DVCPRO HD only where a decoder is installed (Apple's Pro Video Formats), else told: size, rate and fields are known | intra |
+| Uncompressed | MOV v210, 2vuy, yuvs; AVI v210, UYVY, YUY2, I420, YV12, RGB of 1, 2, 4 and 8 bits with a palette, 16 (5 5 5, or as masks say), 24 and 32: the codes as they are; RLE, Y800 and RGBA in AVI are named and refused | |
+| DNxHD, DNxHR | 8/10/12-bit 4:2:2, 10/12-bit 4:4:4 and RGB, by Pounce (an installed decoder goes first); alpha, always by Pounce: in the rows, with the transform or without loss (SMPTE ST 2019-1:2016, amendment 1:2023; read from generated files only), and as a second picture behind each one (QuickTime); DNxHR 4:2:0 is refused | intra, interlaced HD |
+| Stills and sequences | JPEG, PNG 8/16, TIFF 8/16/float, HEIC, EXR, DPX 8/10/12/16 (filled and packed, both byte orders, lines in all eight ways; film log, log, linear and video as the header says), Cineon 10, camera JPEG; runs with holes | any size up to 16384; numbered pictures are stills, one clip when asked for (`as_sequence`, a pattern, the choice of the import panel); EXR and DPX of one size are one clip by themselves |
 | Animated pictures | GIF, PNG (APNG), WebP as clips: every picture at its own time, one pass; their number of plays is in the metadata | as stills; jumping in long ones is not measured |
 | Camera RAW | NEF, ARW, DNG and what else the system develops; into a log space or linear light, on its own primaries or others (`raw_gamut`), with controls | stills and time-lapses |
 | Layers, vector graphics | PSD/PSB flattened or by layer, SVG, PDF by page | drawn at the size that is wanted |
@@ -47,8 +50,8 @@ Fades and dissolves have the value of their curve at the middle of each frame: t
 Known limit: MPEG-4 with the tools of the Advanced Simple Profile (B-frames, quarter-pel motion, MPEG quantisation) is refused when it is opened,
 whatever profile its label says; the system has no decoder for it.
 
-Without a tag pictures of 720 lines or 1280 columns and more are BT.709, smaller ones BT.601, JPEG is BT.601 in full range. OpenEXR is read by
-`pn_image::exr`: scan lines and tiles, none, RLE, ZIPS, ZIP, PIZ, PXR24, B44, B44A, DWAA and DWAB, whole numbers, half and float, several parts and
+Without a tag pictures of 720 lines or 1280 columns and more are BT.709, smaller ones BT.601, JPEG is BT.601 in full range. OpenEXR is read
+with scan lines and tiles, none, RLE, ZIPS, ZIP, PIZ, PXR24, B44, B44A, DWAA and DWAB, whole numbers, half and float, several parts and
 layers (`part`, `media_get fields=layers`), data windows of any place, luminance and chroma; deep pictures are refused with words. It is written with
 none, RLE, ZIPS, ZIP, PIZ, DWAA or DWAB, half or float, as scan lines of one part, with timecode and rate.
 
@@ -82,4 +85,4 @@ A playhead that rests keeps the next pictures, the decoders and the first sound 
 | the internal disk | up to 30 s after the last picture; not while the Mac is hot, saves power or Pounce is in the background | on time |
 | cards, other disks, servers | about 2 s after the last picture, so that they can be ejected | may be late by opening the file and decoding from its key frame, also after a short rest |
 
-`media_release` (also with `eject`), a volume that is ejected in the Finder and one that is gone close their files at once, also what is kept for the playhead. What is played, rendered or copied (from it or to it) keeps its files: `media_release` says so, also in the interface (Media page, 推出 / Eject), and the Finder says that the disk is in use. A card that is pulled out all the same shows incomplete pictures, and is there again when it is put back in (`media_faults a_card_is_ejected`, run by hand).
+`media_release` (also with `eject`), a volume that is ejected in the Finder and one that is gone close their files at once, also what is kept for the playhead. What is played, rendered or copied (from it or to it) keeps its files: `media_release` says so, also in the interface (Media page, 推出 / Eject), and the Finder says that the disk is in use. A card that is pulled out all the same shows incomplete pictures, and is there again when it is put back in.

@@ -27,6 +27,10 @@ impl Persist {
     pub fn set_f32(&mut self, k: &str, v: f32) {
         self.set(k, format!("{v}"))
     }
+    /// Is there any key that begins so?
+    pub fn has_prefix(&self, p: &str) -> bool {
+        self.map.range::<str, _>((std::ops::Bound::Included(p), std::ops::Bound::Unbounded)).next().is_some_and(|(k, _)| k.starts_with(p))
+    }
     pub fn bool(&self, k: &str) -> Option<bool> {
         self.get(k).map(|s| s == "1")
     }

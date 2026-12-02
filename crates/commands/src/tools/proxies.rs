@@ -2,11 +2,11 @@
 use super::*;
 use pn_engine::proxies as px;
 
-pub(super) const OPS: &[&str] = &["generate", "attach", "remove", "status", "relink", "mode", "optimize", "clear", "auto"];
-pub(super) const DESC: &str = "Lighter copies for playback; renders take the originals unless their job says otherwise. op=generate(ids, height=1080, codec=prores422_proxy|hevc10, only_hard, overwrite?) renders proxies that keep the camera's code values, in the background (they wait while somebody plays), and returns jobs; they attach when finished (call status). only_hard: just what this Mac has trouble with (no hardware decoder, 8K, long-GOP 4:2:2 and AV1). Copies that cameras put beside their files (DJI LRF, GoPro LRV, Sony SUB/…S03, Canon _Proxy, a Proxy folder) attach by themselves at import when they hold the same frames ; attach(ids:[one], path) checks that it does ; remove(ids) detaches ; relink(folder, ids?) finds proxies by name again ; status(ids?) attaches what was finished and lists each item: ready, missing, wrong (why), none (and why one would help) ; mode(prefer: proxy|original) switches this session ; optimize(ids) renders full-size ProRes copies into the cache, used by playback only and found again by content ; clear(ids?) removes optimised media ; auto(on) renders and attaches proxies by itself for media that is hard to play.";
+pub(super) const OPS: &[&str] = &["generate", "attach", "remove", "status", "relink", "mode", "optimize", "clear", "auto", "watch"];
+pub(super) const DESC: &str = "Lighter copies for playback; renders take the originals unless their job says otherwise. op=generate(ids, height=1080, codec=prores422_proxy|hevc10, only_hard, overwrite?) renders proxies that keep the camera's code values, in the background (they wait while somebody plays), and returns jobs; they attach when finished (call status). only_hard: just what this Mac has trouble with (no hardware decoder, 8K, long-GOP 4:2:2 and AV1). Copies that cameras put beside their files (DJI LRF, GoPro LRV, Sony SUB/…S03, Canon _Proxy, a Proxy folder) attach by themselves at import when they hold the same frames ; attach(ids:[one], path) checks that it does ; remove(ids) detaches ; relink(folder, ids?) finds proxies by name again ; status(ids?) attaches what was finished and lists each item: ready, missing, wrong (why), none (and why one would help) ; mode(prefer: proxy|original) switches this session ; optimize(ids) renders full-size ProRes copies into the cache, used by playback only and found again by content ; clear(ids?) removes optimised media ; auto(on) renders and attaches proxies by itself for media that is hard to play ; watch(folder, on=true) renders them of what comes into a folder that is watched (media_import watch).";
 pub(super) fn schema() -> Value {
     obj(
-        json!({"ids": strs("media ids (default: all video without proxy)"), "height": int("Proxy height."), "codec": en(&["prores422_proxy", "prores422_lt", "hevc10", "h264"], "Codec."), "path": st("Proxy file."), "folder": st("Folder to look in."), "prefer": en(&["proxy", "original"], "What is shown in this session."), "only_hard": boolean("Only media that is hard to play."), "on": boolean("Automatic proxies."), "overwrite": boolean("generate: replace files of the proxies' names in the project's folder for them.")}),
+        json!({"ids": strs("media ids (default: all video without proxy)"), "height": int("Proxy height."), "codec": en(&["prores422_proxy", "prores422_lt", "hevc10", "h264"], "Codec."), "path": st("Proxy file."), "folder": st("Folder to look in."), "prefer": en(&["proxy", "original"], "What is shown in this session."), "only_hard": boolean("Only media that is hard to play."), "on": boolean("Automatic proxies; watch: of what comes."), "overwrite": boolean("generate: replace files of the proxies' names in the project's folder for them.")}),
     )
 }
 /// Proxies that are being rendered: what each becomes when it is done. By project: numbers of media mean nothing in another one.
@@ -153,6 +153,15 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 Ok(())
             })?;
             Ok(json!({"auto": on}).into())
+        }
+        "watch" => {
+            let path = abs_path(a.need("folder")?);
+            let on = a.bool("on").unwrap_or(true);
+            ensure!(app.engine.watched.folders().iter().any(|f| f.path == path), "{} is not watched: media_import watch watches it", path.display());
+            if a.bool("dry_run") != Some(true) {
+                app.engine.watched.proxies(&path, on);
+            }
+            Ok(json!({"watched": app.engine.watched.folders().iter().map(|f| json!({"path": f.path, "bin": f.bin, "proxy": f.proxy})).collect::<Vec<_>>()}).into())
         }
         _ => status(app, a, &p, &ids),
     }

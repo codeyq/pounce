@@ -1,6 +1,6 @@
 //! Attributes of clips, by groups: pasted from the copied clip, or removed, on many clips; with their keyframes, the keyframes alone, or without.
 use super::clipboard::{Payload, apply};
-use super::transaction::{all_or_nothing, tx};
+use super::transaction::{all_or_nothing, in_place};
 use super::{PasteAttrs, set_remap, set_speed};
 use crate::model::*;
 use crate::params::{ParamSchema, ParamSet};
@@ -101,6 +101,10 @@ pub fn paste_chosen(p: &mut Project, seq: Id, payload: &Value, clips: &[Id], wha
     let first = |sound: bool| {
         let c = if sound { load.first(true) } else { load.picture(p, seq, clips) };
         c.map(|mut c| {
+            // (the numbers of another project say nothing here: what a file holds does)
+            if load.project != p.uuid {
+                crate::samples::renamed(&mut c.afx, &mut |_| None, &mut |_| None);
+            }
             if what.keys == KeyGroups::Without {
                 let t = c.key_origin;
                 let all = Attributes { attrs: PasteAttrs { grade: true, transform: true, fx: true, audio: true, afx: true, speed: false, pipeline: false, title_style: true }, ..Default::default() };
@@ -128,7 +132,7 @@ fn single(p: &mut Project, seq: Id, video: &Option<Clip>, audio: &Option<Clip>, 
     if what.groups.is_empty() && !what.fades && !what.input {
         return Ok(());
     }
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         for s in e.select(clips, false)? {
             let sound = s.tr.0 == TrackKind::Audio;
             let Some(from) = (if sound { audio } else { video }) else { continue };
@@ -162,7 +166,7 @@ fn single(p: &mut Project, seq: Id, video: &Option<Clip>, audio: &Option<Clip>, 
 }
 /// The keyframes alone: each animated parameter of the chosen groups. Effects and nodes are matched by their type and their order.
 fn paste_keys(p: &mut Project, seq: Id, video: &Option<Clip>, audio: &Option<Clip>, clips: &[Id], what: &Attributes) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let mut hit = false;
         for s in e.select(clips, false)? {
             let sound = s.tr.0 == TrackKind::Audio;
@@ -200,8 +204,14 @@ fn paste_keys(p: &mut Project, seq: Id, video: &Option<Clip>, audio: &Option<Cli
                 let g = Arc::make_mut(g);
                 for (o, x) in g.nodes.iter_mut().zip(&h.nodes).filter(|(o, x)| o.kind == x.kind && o.fx == x.fx) {
                     put(&mut o.params, x.params.clone());
+                    if x.params.animated(crate::shapes::CURVES) {
+                        o.shapes = x.shapes.clone()
+                    }
                     for (w, v) in o.windows.iter_mut().zip(&x.windows).filter(|(w, v)| w.kind == v.kind) {
                         put(&mut w.params, v.params.clone());
+                        if v.params.animated(crate::shapes::POINTS) {
+                            w.shapes = v.shapes.clone()
+                        }
                     }
                 }
             }
@@ -221,7 +231,7 @@ fn paste_keys(p: &mut Project, seq: Id, video: &Option<Clip>, audio: &Option<Cli
 pub fn remove_attributes(p: &mut Project, seq: Id, clips: &[Id], what: &Attributes, t: Time) -> Result<()> {
     all_or_nothing(p, |p| {
         let mut slow = vec![];
-        tx(p, seq, |e| {
+        in_place(p, seq, |e| {
             for s in e.select(clips, false)? {
                 let sound = s.tr.0 == TrackKind::Audio;
                 let c = e.c(s.tr, s.i).clone();

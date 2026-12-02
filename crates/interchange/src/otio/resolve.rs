@@ -123,10 +123,10 @@ fn store(
         let Some(v) = number(p.value) else { return false };
         let mut x = set.value(s, id, origin);
         x[comp] = conv(v);
-        return set.set(s, id, x, None).is_ok();
+        // (the other axis has keyframes already: those stay)
+        return if def.ty.comps() > 1 && set.animated(id) { set.put_axis_still(s, id, comp, x[comp]).is_ok() } else { set.set(s, id, x, None).is_ok() };
     }
-    let mut keys: Vec<Keyframe> = set.keys(id).map(|k| k.to_vec()).unwrap_or_default();
-    let base = keys.clone();
+    let base = set.find(id).map_or(def.def, |p| p.v);
     let mut mine = vec![];
     for (i, (frame, k)) in p.keys.iter().enumerate() {
         let Some(v) = k.get("Value").and_then(number) else { return false };
@@ -134,7 +134,7 @@ fn store(
             return false;
         }
         let t = origin + rate.from_frame(*frame);
-        let mut x = if base.is_empty() { set.find(id).map_or(def.def, |p| p.v) } else { eval_keys(&base, t, false) };
+        let mut x = base;
         x[comp] = conv(v);
         let mut key = Keyframe::vec(t, x);
         if let Some((next, n)) = p.keys.get(i + 1) {
@@ -144,13 +144,11 @@ fn store(
         }
         mine.push(key);
     }
-    // the two axes are keyed at the same times in practice; other times are sampled
-    for k in &mut keys {
-        k.v[comp] = eval_keys(&mine, k.t, false)[comp];
+    // the axes come one after the other, each with its own times and ways
+    if !set.animated(id) {
+        return set.set_keys(s, id, mine).is_ok();
     }
-    keys.retain(|k| mine.iter().all(|m| m.t != k.t));
-    keys.extend(mine);
-    set.set_keys(s, id, keys).is_ok()
+    set.put_axis_list(s, id, comp, mine.iter().map(|k| pn_model::params::of_axis(k, comp)).collect()).is_ok()
 }
 /// Bezier handles are offsets [frames, value] from their keys.
 fn ease(f0: i64, a: &Value, f1: i64, b: &Value) -> Option<[f32; 4]> {

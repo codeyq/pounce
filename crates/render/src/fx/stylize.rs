@@ -61,7 +61,7 @@ pub(crate) fn edge_detect(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let out = pass.like(t)?;
     let radius = p.f("thickness") * c.px * 18.0;
     let b = light::Bloom {
-        level: light::Level { threshold: 0.08, scale: 1.0, limit: 0.0 },
+        level: light::Level { threshold: 0.08, scale: 1.0, limit: 0.0, dim: 0.0 },
         knee: 0.8,
         radius,
         intensity: 2.2,

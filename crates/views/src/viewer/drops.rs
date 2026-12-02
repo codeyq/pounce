@@ -53,7 +53,7 @@ fn onto_target(s: &Session, d: &ObjDrag) -> Option<(&'static str, Value)> {
     let clips: Vec<Id> = s.target_clips().iter().map(|c| c.id).collect();
     if let Obj::Preset(p) = o {
         if let Some(k) = p.strip_prefix("fx:") {
-            pn_model::schemas::video_fx(&crate::browser::apply::effect_id(p)?)?;
+            picture_fx(&crate::browser::apply::effect_id(p)?).then_some(())?;
             let v: Vec<String> = clips.iter().filter(|c| s.is_video(**c)).map(|c| format!("clip:{c}")).collect();
             return (!v.is_empty()).then(|| ("fx", json!({"op": "add", "clips": v, "type": k})));
         }

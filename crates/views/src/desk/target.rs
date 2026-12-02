@@ -252,6 +252,12 @@ impl Session {
         }
         match o {
             Obj::Clip(i) | Obj::Node(i, _) | Obj::Transition(i, _) => crate::params::of_clip(self.clip_ref(*i)?, o, self.f.t, audio),
+            // of a composition as effect: what it offers
+            Obj::Fx(_, f) if find_fx(seq, *f).is_some_and(|e| e.kind == "comp") => {
+                let e = find_fx(seq, *f)?;
+                let at = seq.video.iter().flat_map(|t| t.clips.iter()).find(|c| c.fx.iter().any(|x| x.id == *f)).map_or(self.f.t, |c| c.local_time(self.f.t));
+                pn_model::links::fx_schema(&self.f.p, e).filter(|s| !s.defs.is_empty()).map(|schema| crate::params::ParamRef { schema, set: &e.params, t: at })
+            }
             _ => crate::params::lookup(seq, o, self.f.t, audio),
         }
     }

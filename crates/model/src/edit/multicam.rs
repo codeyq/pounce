@@ -4,9 +4,10 @@ use super::nest::{check_rate, standard_rate, timeline_rate, unused_name};
 use super::primitives::{fresh_ids, unscale};
 use super::refit::Met;
 use super::source::{SLOP, Src};
-use super::transaction::{Ed, MAX_TIMELINE, Tr, all_or_nothing, tx};
+use super::transaction::{Ed, MAX_TIMELINE, Sel, Tr, all_or_nothing, in_place, tx};
 use crate::model::*;
 use pn_base::*;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Angles a multicam timeline can have: what a person can tell apart, and what the keys and grids are made for.
@@ -345,7 +346,7 @@ impl Graded {
 /// Both grades are kept whatever is seen, so that going back and forth loses nothing; a first own grade in place of the angle's starts as a
 /// copy of it.
 pub fn set_angle_grade(p: &mut Project, seq: Id, clips: &[Id], how: Graded) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         for id in clips {
             let (tr, i) = e.target(*id)?;
             let c = e.c(tr, i);
@@ -363,13 +364,26 @@ pub fn set_angle_grade(p: &mut Project, seq: Id, clips: &[Id], how: Graded) -> R
         Ok(())
     })
 }
+/// How many tracks of sound an angle recorded, at most at one time.
+pub fn recorded_tracks(p: &Project, s: &Sequence, angle: usize) -> usize {
+    let n = |c: &ClipRef| p.media_item(c.media).filter(|_| c.kind == ClipKind::Media).map_or(1, |m| m.info.heard().len());
+    s.audio.get(angle).into_iter().flat_map(|t| &t.clips).map(n).max().unwrap_or(0)
+}
+/// `Clip::stream` of the sounds that a multicam clip has where it is placed.
+pub(crate) fn sounds(p: &Project, s: &Sequence) -> Vec<u32> {
+    match s.angle_sound {
+        AngleSound::Tracks => (0..recorded_tracks(p, s, s.sound_angle as usize).max(1) as u32).collect(),
+        AngleSound::Adaptive => vec![ALL_STREAMS],
+        _ => vec![0],
+    }
+}
 /// The sound (and the first picture) of a multicam clip that is placed, by the setting of its timeline.
 pub(crate) fn first_angle(p: &Project, kind: TrackKind, c: &mut Clip) {
     let Some(s) = p.seq(c.sequence).filter(|s| c.kind == ClipKind::Multicam && s.multicam) else { return };
     let filled = |l: &[TrackRef]| l.iter().position(|t| !t.clips.is_empty()).unwrap_or(0) as u32;
     let picture = filled(&s.video);
     c.angle = match (kind, s.angle_sound) {
-        (TrackKind::Audio, AngleSound::Locked) if s.audio.get(s.sound_angle as usize).is_some_and(|t| !t.clips.is_empty()) => s.sound_angle,
+        (TrackKind::Audio, AngleSound::Locked | AngleSound::Tracks | AngleSound::Adaptive) if s.audio.get(s.sound_angle as usize).is_some_and(|t| !t.clips.is_empty()) => s.sound_angle,
         (TrackKind::Audio, AngleSound::Mix) => {
             c.kind = ClipKind::Compound;
             0
@@ -405,7 +419,7 @@ impl Ed<'_> {
 /// an angle that recorded none there. `cut` false: in the whole clips. Returns how many clips changed.
 pub fn switch_angles(p: &mut Project, seq: Id, clip: Id, cuts: &[(Time, u32)], what: Switch, cut: bool) -> Result<usize> {
     ensure!(!cuts.is_empty(), "no cuts given");
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let (tr, i) = e.target(clip)?;
         let c = e.c(tr, i);
         ensure!(c.kind == ClipKind::Multicam, "'{}' is not a multicam clip", c.name);
@@ -491,34 +505,61 @@ pub fn set_angle_sound(p: &mut Project, seq: Id, mc: Id, clips: &[Id], mode: Ang
         if clips.is_empty() {
             return Ok(0);
         }
-        tx(p, seq, |e| {
+        in_place(p, seq, |e| {
             let of = |c: &Clip| c.is_nested() && c.sequence == mc;
             let sel = e.select(clips, true)?;
             let mut ids: Vec<(Tr, Id)> = sel.iter().filter(|s| s.tr.0 == TrackKind::Audio && of(e.c(s.tr, s.i))).map(|s| (s.tr, s.id)).collect();
             ids.sort_by_key(|x| (x.0.1, x.1));
             ids.dedup();
+            let before: HashMap<Id, Clip> = ids.iter().filter_map(|(_, id)| e.find(*id).ok().map(|(tr, i)| (*id, e.c(tr, i).clone()))).collect();
+            // the further tracks of a sound go with its first one
+            let further = |c: &Clip| c.kind == ClipKind::Multicam && c.stream != 0 && c.stream != ALL_STREAMS;
+            let first = |c: &Clip| before.values().any(|o| !further(o) && o.link != 0 && o.link == c.link && o.start == c.start && o.dur == c.dur);
+            let gone: Vec<Id> = ids.iter().filter(|(_, id)| before.get(id).is_some_and(|c| further(c) && first(c))).map(|x| x.1).collect();
             let mut n = 0;
-            for (tr, id) in ids {
-                let i = e.find(id)?.1;
-                let before = e.c(tr, i).clone();
+            for id in &gone {
+                let (tr, i) = e.find(*id)?;
+                e.take(&[Sel { tr, i, id: *id, explicit: true }]);
+                n += 1;
+            }
+            for id in ids.into_iter().map(|x| x.1).filter(|id| !gone.contains(id)) {
+                let (tr, i) = e.find(id)?;
+                let c = e.cm(tr, i);
+                c.stream = if mode == AngleSound::Adaptive { ALL_STREAMS } else { 0 };
                 match mode {
-                    AngleSound::Locked => {
-                        let c = e.cm(tr, i);
-                        (c.kind, c.angle) = (ClipKind::Multicam, angle);
-                    }
-                    AngleSound::Mix => {
-                        let c = e.cm(tr, i);
-                        (c.kind, c.angle) = (ClipKind::Compound, 0);
-                    }
+                    AngleSound::Locked | AngleSound::Tracks | AngleSound::Adaptive => (c.kind, c.angle) = (ClipKind::Multicam, angle),
+                    AngleSound::Mix => (c.kind, c.angle) = (ClipKind::Compound, 0),
                     AngleSound::Follow => n += e.follow(tr, i, mc, &inner)?,
                 }
-                n += e.find(id).is_ok_and(|(tr, i)| *e.c(tr, i) != before) as usize;
+                if mode == AngleSound::Tracks {
+                    n += e.lay_tracks(id, recorded_tracks(e.p, &inner, angle as usize) as u32)?;
+                }
+                n += e.find(id).is_ok_and(|(tr, i)| before.get(&id) != Some(e.c(tr, i))) as usize;
             }
             Ok(n)
         })
     })
 }
 impl Ed<'_> {
+    /// Beside the first track of a recorded sound the others, on the next tracks that are free there. Returns how many.
+    fn lay_tracks(&mut self, id: Id, tracks: u32) -> Result<usize> {
+        let (tr, i) = self.find(id)?;
+        if tracks > 1 && self.c(tr, i).link == 0 {
+            let link = self.p.new_id();
+            self.cm(tr, i).link = link;
+        }
+        let c = self.c(tr, i).clone();
+        let mut used = vec![tr];
+        for k in 1..tracks {
+            let to = self.free_track(TrackKind::Audio, tr.1 + 1, c.start, c.end(), &used)?;
+            used.push(to);
+            let mut n = Clip { stream: k, ..c.clone() };
+            super::primitives::fresh_ids(self.p, &mut n);
+            n.link = c.link;
+            self.put(to, n);
+        }
+        Ok(tracks.saturating_sub(1) as usize)
+    }
     /// Cuts a sound clip where the picture linked to it changes its angle, and plays those angles. Returns the pieces it made.
     fn follow(&mut self, tr: Tr, i: usize, mc: Id, inner: &Sequence) -> Result<usize> {
         let c = self.c(tr, i).clone();
@@ -554,7 +595,7 @@ impl Ed<'_> {
 // ------------------------------------------------------------------ flattening
 /// Replaces multicam clips (pictures and sounds) by the recordings they show, with what was set on either side. Returns the new clips.
 pub fn flatten(p: &mut Project, seq: Id, clips: &[Id]) -> Result<Vec<Id>> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let sel = e.select(clips, true)?;
         let mut ids: Vec<Id> = sel.iter().filter(|s| e.c(s.tr, s.i).kind == ClipKind::Multicam).map(|s| s.id).collect();
         ensure!(!ids.is_empty(), "none of the clips is a multicam clip");
@@ -582,11 +623,36 @@ pub fn flatten(p: &mut Project, seq: Id, clips: &[Id]) -> Result<Vec<Id>> {
         Ok(out)
     })
 }
+/// The sound of an angle with the recorded track that the clip plays; a recording without it plays nothing.
+fn of_tracks(p: &Project, c: &Clip, t: &Track) -> Result<Track> {
+    let mut v = vec![];
+    for x in &t.clips {
+        let mut n = Clip::clone(x);
+        if let Some(m) = p.media_item(x.media).filter(|_| x.kind == ClipKind::Media) {
+            let heard = m.info.heard();
+            if c.stream == ALL_STREAMS {
+                ensure!(heard.len() < 2, "'{}' plays every track of '{}' as one sound, which one clip of it cannot: choose another sound for it before flattening", c.name, m.name);
+                n.channel_order = vec![];
+            }
+            let Some(k) = heard.get(if c.stream == ALL_STREAMS { 0 } else { c.stream as usize }) else { continue };
+            n.stream = *k;
+        }
+        v.push(Arc::new(n));
+    }
+    Ok(Track { clips: v, ..t.clone() })
+}
 /// The recordings under a multicam clip, with the places, source positions and settings they need to look and sound the same.
 fn flat(e: &Ed, tr: Tr, c: &Clip, inner: &Sequence) -> Result<Vec<Clip>> {
     let list = inner.list(tr.0);
     let track = list.get(c.angle as usize).with_context(|| format!("'{}' has no angle {}", c.name, c.angle + 1))?;
     let retimed = c.remap.len() > 1 || c.speed != 1.0 || c.reverse;
+    let recorded;
+    let track = if tr.0 == TrackKind::Audio && c.stream != 0 {
+        recorded = of_tracks(e.p, c, track)?;
+        &recorded
+    } else {
+        &**track
+    };
     if tr.0 == TrackKind::Audio {
         ensure!(track.audio.is_empty() && track.afx.is_empty(), "angle {} has faders or effects of its own inside, which would be lost: reset them first", c.angle + 1);
     } else {
@@ -610,7 +676,7 @@ fn flat(e: &Ed, tr: Tr, c: &Clip, inner: &Sequence) -> Result<Vec<Clip>> {
     let (n0, n1) = (grid(c.src_in), c.src_in + scale_up(c.dur, c.speed));
     if c.freeze {
         let x = track.at(n0).map(|x| x.1).with_context(|| format!("angle {} of '{}' recorded nothing here", c.angle + 1, c.name))?;
-        let mut n = merged(c, &here(x)?, tr.0)?;
+        let mut n = merged(e.p, c, &here(x)?, tr.0)?;
         (n.freeze, n.src_in) = (true, x.source_time(n0));
         return Ok(vec![n]);
     }
@@ -670,7 +736,7 @@ fn flat(e: &Ed, tr: Tr, c: &Clip, inner: &Sequence) -> Result<Vec<Clip>> {
         for w in cuts.windows(2) {
             let Some((_, x)) = track.at(grid(c.source_time(w[0]))).filter(|x| x.1.enabled) else { continue };
             plain(x)?;
-            let mut n = merged(c, &here(x)?, tr.0)?;
+            let mut n = merged(e.p, c, &here(x)?, tr.0)?;
             lay(&mut n, w[0], w[1]);
             n.key_origin = c.key_origin + (w[0] - c.start);
             let (src, speed) = shown(x, w[0], w[1]);
@@ -709,7 +775,7 @@ fn flat(e: &Ed, tr: Tr, c: &Clip, inner: &Sequence) -> Result<Vec<Clip>> {
         if from >= to {
             continue;
         }
-        let mut n = merged(c, &here(x)?, tr.0)?;
+        let mut n = merged(e.p, c, &here(x)?, tr.0)?;
         let (src, speed) = shown(x, from, to);
         n.speed = c.speed * speed;
         lay(&mut n, from, to);
@@ -720,7 +786,7 @@ fn flat(e: &Ed, tr: Tr, c: &Clip, inner: &Sequence) -> Result<Vec<Clip>> {
         n.src_in = at.max(Time::ZERO);
         if at.0 < 0 && c.reverse && tr.0 == TrackKind::Video {
             // its last frame, backwards, would go on before the recording begins: what a speed cannot say, two points do
-            let point = |t, src| RemapPoint { t: n.key_origin + (t - from), src, interp: crate::Interp::Linear };
+            let point = |t, src| RemapPoint { t: n.key_origin + (t - from), src, interp: crate::Interp::Linear, ..Default::default() };
             let inside = |t: Time| src + scale_up(t - x.start, speed);
             // (a hair early: where it meets the edge of a frame the rounding of the points must not reach over it)
             let hair = Time(1 + (1.0 / n.speed).ceil() as i64);
@@ -749,7 +815,7 @@ fn within(ramp: &[RemapPoint], (lo, hi): (Time, Time), seen: (Time, Time)) -> Op
             for k in over {
                 let t = a.t + (b.t - a.t).mul_f64((k - a.src).0 as f64 / (b.src - a.src).0 as f64);
                 if v.last().is_none_or(|l| l.t < t) && t < b.t {
-                    v.push(RemapPoint { t, src: k, interp: crate::Interp::Linear })
+                    v.push(RemapPoint { t, src: k, interp: crate::Interp::Linear, ..Default::default() })
                 }
             }
         }
@@ -760,12 +826,12 @@ fn within(ramp: &[RemapPoint], (lo, hi): (Time, Time), seen: (Time, Time)) -> Op
     Some(v)
 }
 fn keyed(c: &Clip) -> bool {
-    let fx = |l: &[Effect]| l.iter().any(|e| e.params.any_animated());
+    let fx = |l: &[Effect]| l.iter().any(|e| e.animated());
     let g = c.grade.iter().any(|g| g.nodes.iter().any(|n| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated())));
     c.video.any_animated() || c.audio.any_animated() || fx(&c.fx) || fx(&c.afx) || g || !c.markers.is_empty()
 }
 /// The clip of the timeline with the source of the recording: its grade when that stands in place of the angle's, effects after its effects.
-fn merged(c: &Clip, x: &Clip, kind: TrackKind) -> Result<Clip> {
+fn merged(p: &Project, c: &Clip, x: &Clip, kind: TrackKind) -> Result<Clip> {
     let own = c.own_grade().is_some();
     ensure!(
         c.angle_grade == AngleGrade::Replace || !own && c.group == 0,
@@ -785,6 +851,7 @@ fn merged(c: &Clip, x: &Clip, kind: TrackKind) -> Result<Clip> {
         angle: 0,
         angle_grade: AngleGrade::Over,
         grade_off: false,
+        conform_lock: c.conform_lock || x.conform_lock,
         takes: vec![],
         take: 0,
         stream: x.stream,
@@ -793,6 +860,7 @@ fn merged(c: &Clip, x: &Clip, kind: TrackKind) -> Result<Clip> {
         channel_order: if c.channel_order.is_empty() { x.channel_order.clone() } else { c.channel_order.clone() },
         stabilization: x.stabilization.clone(),
         retime: if c.retime == RetimeMode::Nearest { x.retime } else { c.retime },
+        flow: if c.retime == RetimeMode::Nearest { x.flow } else { c.flow },
         ..c.clone()
     };
     if kind == TrackKind::Video {
@@ -805,7 +873,9 @@ fn merged(c: &Clip, x: &Clip, kind: TrackKind) -> Result<Clip> {
         n.fx = x.fx.iter().chain(&c.fx).cloned().collect();
     } else {
         n.audio = both(&c.audio, &x.audio, "sound")?;
-        n.afx = x.afx.iter().chain(&c.afx).cloned().collect();
+        let mut own = c.afx.clone();
+        crate::samples::taken_out(p, &mut own, c, x);
+        n.afx = x.afx.iter().cloned().chain(own).collect();
     }
     Ok(n)
 }

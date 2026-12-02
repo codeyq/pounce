@@ -483,6 +483,7 @@ pub fn name_hint(path: &Path) -> Option<(&'static str, &'static str, &'static st
         (&["l-log", "l_log", "llog"], "llog", "L-Log"),
         (&["i-log", "i_log", "ilog"], "ilog", "I-Log"),
         (&["acescct"], "acescct", "ACEScct"),
+        (&["cineon"], "cineon", "Cineon"),
         (&["acescg"], "acescg", "ACEScg"),
         (&["hlg"], "hlg", "HLG"),
         (&["hdr10", "st2084"], "pq", "PQ"),

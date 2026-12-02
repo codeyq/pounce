@@ -16,7 +16,7 @@ fragment half4 picker_fs(UiV v [[stage_in]], constant U& u [[buffer(0)]], consta
     float3 c = u.mode < 0.5 ? ui_hsv(u.h, v.uv.x, 1.0 - v.uv.y) : ui_hsv(v.uv.y, 1.0, 1.0);
     return ui_out(v, ui_color(c, f), 1.0);
 }"#;
-fn field_shader() -> &'static Arc<Shader> {
+pub(super) fn field_shader() -> &'static Arc<Shader> {
     static S: OnceLock<Arc<Shader>> = OnceLock::new();
     S.get_or_init(|| Shader::new("picker_fs", FIELD))
 }
@@ -152,7 +152,13 @@ impl Ui {
         let hs = rect(top.r() - 12.0, top.y, 12.0, top.h);
         // Saturation / brightness.
         let fid = self.make_id("field");
-        let fo = self.interact(f, fid, Sense::CLICK | Sense::DRAG);
+        let fo = self.interact(f, fid, Sense::CLICK | Sense::DRAG | Sense::VALUE);
+        // by keys its brightness (its saturation is the number below)
+        let up = self.nudged(fid) * 0.01;
+        if up != 0.0 {
+            st.hsv[2] = (st.hsv[2] + up).clamp(0.0, 1.0);
+            out = Some((put(&mut st, c.a), EditPhase::Once));
+        }
         if let Some((uv, ph)) = self.direct_drag(&fo, f, &mut st, c, |s| vec2(s.hsv[1], 1.0 - s.hsv[2])) {
             st.hsv[1] = uv.x;
             st.hsv[2] = 1.0 - uv.y;
@@ -171,7 +177,12 @@ impl Ui {
         });
         // Hue.
         let hid = self.make_id("hue");
-        let ho = self.interact(hs.inset2(-4.0, 0.0), hid, Sense::CLICK | Sense::DRAG);
+        let ho = self.interact(hs.inset2(-4.0, 0.0), hid, Sense::CLICK | Sense::DRAG | Sense::VALUE);
+        let up = self.nudged(hid) / 360.0;
+        if up != 0.0 {
+            st.hsv[0] = (st.hsv[0] + up).rem_euclid(1.0).min(0.9999);
+            out = Some((put(&mut st, c.a), EditPhase::Once));
+        }
         if let Some((uv, ph)) = self.direct_drag(&ho, hs, &mut st, c, |s| vec2(0.5, s.hsv[0])) {
             st.hsv[0] = uv.y.min(0.9999);
             out = Some((if ph == EditPhase::Cancel { st.start } else { put(&mut st, c.a) }, ph));
@@ -185,7 +196,13 @@ impl Ui {
         // Alpha.
         let ar = self.alloc_fill(12.0);
         let aid = self.make_id("alpha");
-        let ao = self.interact(ar.inset2(0.0, -4.0), aid, Sense::CLICK | Sense::DRAG);
+        let ao = self.interact(ar.inset2(0.0, -4.0), aid, Sense::CLICK | Sense::DRAG | Sense::VALUE);
+        let up = self.nudged(aid) * 0.01;
+        if up != 0.0 {
+            let n = c.alpha((c.a + up).clamp(0.0, 1.0));
+            st.rgb = n;
+            out = Some((n, EditPhase::Once));
+        }
         if let Some((uv, ph)) = self.direct_drag(&ao, ar, &mut st, c, |s| vec2(s.rgb.a, 0.5)) {
             let n = c.alpha(uv.x);
             st.rgb = n;
@@ -302,7 +319,7 @@ impl Ui {
                 let r = rect(row.x + i as f32 * ((row.w - 20.0) / 7.0), row.y, 20.0, 20.0);
                 let r = self.draw.snap_rect(r);
                 let id = self.make_id((n, i));
-                let o = self.interact(r, id, Sense::CLICK);
+                let o = self.press_row("swatches", r, id);
                 self.paint_swatch(r, *c, o.hovered, false);
                 self.tooltip(&o, name, None, None);
                 self.node(id, (n, i), r, Role::Button, name, |_| {});

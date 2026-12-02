@@ -144,6 +144,20 @@ pub struct Feed {
     /// Where it goes in a main output or bus of more than two channels.
     #[serde(skip_serializing_if = "dflt")] pub channels: BedChannels,
     #[serde(skip_serializing_if = "dflt")] pub auto: AutoMode,
+    /// Of a track of sound: it is a layer of that track (another recording of the same), 0 = none. A layer is not heard; parts of it are promoted.
+    #[serde(skip_serializing_if = "dflt")] pub layer_of: Id,
+}
+/// Tracks that are kept together: they are shown small while it is closed, and switched as one.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    pub id: Id,
+    pub name: String,
+    #[serde(skip_serializing_if = "dflt")] pub label: LabelColor,
+    #[serde(skip_serializing_if = "dflt")] pub closed: bool,
+}
+impl Folder {
+    pub const MOST: usize = 256;
 }
 /// A sum of tracks and other buses with a strip of its own: a submix, or the return of an effect.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -170,6 +184,8 @@ pub struct Vca {
     #[serde(skip_serializing_if = "dflt")] pub solo: bool,
     /// schemas::vca(): volume.
     #[serde(skip_serializing_if = "dflt")] pub params: ParamSet,
+    /// The group it is in itself, 0 = none: its members follow that one too.
+    #[serde(skip_serializing_if = "dflt")] pub vca: Id,
 }
 pub type BusRef = Arc<Bus>;
 /// What a track is for, by its name.
@@ -192,6 +208,8 @@ pub fn role(name: &str) -> Option<&'static str> {
 /// Buses of one timeline, and sends of one strip.
 pub const MAX_BUSES: usize = 64;
 pub const MAX_SENDS: usize = 16;
+/// Fader groups of one timeline.
+pub const MAX_VCAS: usize = 64;
 
 impl Feed {
     /// Where it goes: (send id or 0 for the strip's own output, bus or 0 for the main output).
@@ -250,6 +268,13 @@ impl Sequence {
     pub fn beds(&self) -> bool {
         self.main_format.pairs() > 1 || self.buses.iter().any(|b| b.feed.format.pairs() > 1)
     }
+    pub fn folder(&self, id: Id) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+    /// Layers of a track of sound, in their order.
+    pub fn layers(&self, track: Id) -> impl Iterator<Item = &TrackRef> {
+        self.audio.iter().filter(move |t| track != 0 && t.feed.layer_of == track)
+    }
     pub fn bus(&self, id: Id) -> Option<&BusRef> {
         self.buses.iter().find(|b| b.id == id)
     }
@@ -258,6 +283,16 @@ impl Sequence {
     }
     pub fn vca(&self, id: Id) -> Option<&Vca> {
         self.vcas.iter().find(|v| v.id == id)
+    }
+    /// A fader group and those it is in, from the inside out.
+    pub fn groups(&self, id: Id) -> impl Iterator<Item = &Vca> {
+        // (one that is in itself is refused; here it would only end)
+        std::iter::successors(self.vca(id).filter(|_| id != 0), |v| self.vca(v.vca).filter(|_| v.vca != 0)).take(MAX_VCAS)
+    }
+    /// Tracks, buses and groups right under a fader group.
+    pub fn members(&self, group: Id) -> impl Iterator<Item = Id> + '_ {
+        let strips = self.feeds().filter(move |(_, f)| f.vca == group).map(|x| x.0);
+        strips.chain(self.vcas.iter().filter(move |v| v.vca == group).map(|v| v.id))
     }
     pub fn vca_mut(&mut self, id: Id) -> Option<&mut Vca> {
         self.vcas.iter_mut().find(|v| v.id == id)
@@ -326,16 +361,18 @@ impl Sequence {
         }
         true
     }
+    /// Takes a group away: its members stand under the one it was in.
     pub fn remove_vca(&mut self, id: Id) -> bool {
-        let n = self.vcas.len();
+        let Some(to) = self.vca(id).map(|v| v.vca) else { return false };
         self.vcas.retain(|v| v.id != id);
         for t in self.audio.iter_mut().filter(|t| t.feed.vca == id) {
-            Arc::make_mut(t).feed.vca = 0
+            Arc::make_mut(t).feed.vca = to
         }
         for b in self.buses.iter_mut().filter(|b| b.feed.vca == id) {
-            Arc::make_mut(b).feed.vca = 0
+            Arc::make_mut(b).feed.vca = to
         }
-        n != self.vcas.len()
+        self.vcas.iter_mut().filter(|v| v.vca == id).for_each(|v| v.vca = to);
+        true
     }
 }
 /// Buses such that every one comes before those it feeds (indices into `buses`); None = a bus feeds itself.
@@ -381,9 +418,8 @@ pub struct Heard {
 }
 impl Heard {
     pub fn of(s: &Sequence) -> Heard {
-        let group = |f: &Feed| s.vcas.iter().find(|v| v.id == f.vca && v.id != 0);
-        let muted = |own: bool, f: &Feed| own || group(f).is_some_and(|v| v.muted);
-        let solo = |own: bool, f: &Feed| own || group(f).is_some_and(|v| v.solo);
+        let muted = |own: bool, f: &Feed| own || f.layer_of != 0 || s.groups(f.vca).any(|v| v.muted);
+        let solo = |own: bool, f: &Feed| f.layer_of == 0 && (own || s.groups(f.vca).any(|v| v.solo));
         let order = bus_order(&s.buses).unwrap_or_default();
         // a bus that is heard itself, and whether it or something behind it is soloed
         let (mut live, mut feeds): (HashSet<Id>, HashSet<Id>) = (HashSet::from([0]), HashSet::new());
@@ -431,7 +467,20 @@ impl Heard {
 
 /// What is wrong with the mixer of a timeline.
 pub(crate) fn errors(s: &Sequence, next: Id) -> Vec<String> {
-    if s.buses.is_empty() && s.vcas.is_empty() && s.feeds().all(|f| *f.1 == Feed::default()) {
+    let mut kept = vec![];
+    for t in s.tracks() {
+        if t.folder != 0 && s.folder(t.folder).is_none() {
+            kept.push(format!("timeline {}: track {} is in a missing folder", s.id, t.id));
+        }
+        let of = t.feed.layer_of;
+        if of != 0 && (t.kind != TrackKind::Audio || s.audio.iter().all(|x| x.id != of || x.feed.layer_of != 0)) {
+            kept.push(format!("timeline {}: track {} is a layer of {of}, which is no track of sound of its own", s.id, t.id));
+        }
+    }
+    if !kept.is_empty() {
+        return kept;
+    }
+    if s.buses.is_empty() && s.vcas.is_empty() && s.linked.is_empty() && s.feeds().all(|f| *f.1 == Feed::default()) {
         return vec![];
     }
     let mut out = vec![];
@@ -458,11 +507,23 @@ pub(crate) fn errors(s: &Sequence, next: Id) -> Vec<String> {
     if bus_order(&s.buses).is_none() {
         out.push(format!("timeline {}: a bus feeds itself", s.id));
     }
+    if s.vcas.len() > MAX_VCAS {
+        out.push(format!("timeline {}: more than {MAX_VCAS} fader groups", s.id));
+    }
+    for v in &s.vcas {
+        if v.vca != 0 && s.vca(v.vca).is_none() {
+            out.push(format!("timeline {}: group {} is in a missing group", s.id, v.id));
+        }
+        if s.groups(v.vca).any(|x| x.id == v.id) {
+            out.push(format!("timeline {}: group {} is in itself", s.id, v.id));
+        }
+    }
     out
 }
 /// Ids that `validate` counts.
 pub(crate) fn ids(s: &Sequence) -> impl Iterator<Item = Id> + '_ {
-    s.buses.iter().map(|b| b.id).chain(s.vcas.iter().map(|v| v.id)).chain(s.feeds().flat_map(|f| f.1.sends.iter().map(|x| x.id)))
+    let linked = s.linked.iter().map(|l| l.id);
+    s.buses.iter().map(|b| b.id).chain(s.vcas.iter().map(|v| v.id)).chain(s.feeds().flat_map(|f| f.1.sends.iter().map(|x| x.id))).chain(linked).chain(s.folders.iter().map(|f| f.id))
 }
 /// Every id of the mixer, effects of buses included.
 pub(crate) fn all_ids(s: &Sequence) -> impl Iterator<Item = Id> + '_ {
@@ -470,10 +531,27 @@ pub(crate) fn all_ids(s: &Sequence) -> impl Iterator<Item = Id> + '_ {
 }
 /// Makes the mixer sound; `claim` gives an id that is nobody else's. Call when the tracks have their final ids.
 pub(crate) fn repair(s: &mut Sequence, claim: &mut dyn FnMut(&mut Id)) {
-    if s.buses.is_empty() && s.vcas.is_empty() && s.feeds().all(|f| *f.1 == Feed::default()) {
+    let mut folder = vec![];
+    for f in &mut s.folders {
+        let old = f.id;
+        claim(&mut f.id);
+        folder.push((old, f.id));
+    }
+    let home = |id: Id| folder.iter().find(|x: &&(Id, Id)| x.0 == id).map_or(0, |x| x.1);
+    for t in s.tracks_mut().filter(|t| t.folder != 0) {
+        Arc::make_mut(t).folder = home(t.folder);
+    }
+    // (where their tracks get their ids they are followed: `linked::follow`; a layer of nothing is a track that is not heard)
+    let own: HashSet<Id> = s.audio.iter().filter(|t| t.feed.layer_of == 0).map(|t| t.id).collect();
+    for t in s.audio.iter_mut().filter(|t| t.feed.layer_of != 0 && !own.contains(&t.feed.layer_of)) {
+        let t = Arc::make_mut(t);
+        (t.feed.layer_of, t.muted) = (0, true);
+    }
+    if s.buses.is_empty() && s.vcas.is_empty() && s.linked.is_empty() && s.feeds().all(|f| *f.1 == Feed::default()) {
         return;
     }
     s.buses.truncate(MAX_BUSES);
+    s.vcas.truncate(MAX_VCAS);
     let (mut bus, mut vca) = (vec![], vec![]);
     for b in &mut s.buses {
         let b = Arc::make_mut(b);
@@ -487,6 +565,21 @@ pub(crate) fn repair(s: &mut Sequence, claim: &mut dyn FnMut(&mut Id)) {
         vca.push((old, v.id));
     }
     let to = |m: &[(Id, Id)], id: Id| m.iter().find(|x| x.0 == id).map(|x| x.1);
+    for i in 0..s.vcas.len() {
+        s.vcas[i].vca = to(&vca, s.vcas[i].vca).unwrap_or(0);
+    }
+    // a group that is in itself stands alone
+    for i in 0..s.vcas.len() {
+        if s.groups(s.vcas[i].vca).any(|x| x.id == s.vcas[i].id) {
+            s.vcas[i].vca = 0
+        }
+    }
+    for l in &mut s.linked {
+        claim(&mut l.id);
+        // (tracks are followed where they get their ids: `Linked::follow`)
+        l.members.iter_mut().for_each(|m| *m = to(&bus, *m).unwrap_or(*m));
+        l.tidy();
+    }
     let mut fix = |f: &mut Feed| {
         f.out = to(&bus, f.out).unwrap_or(0);
         f.vca = to(&vca, f.vca).unwrap_or(0);
@@ -525,6 +618,20 @@ pub(crate) fn repair(s: &mut Sequence, claim: &mut dyn FnMut(&mut Id)) {
 /// Gives the buses, sends and groups of a copied timeline the ids that `to` makes of theirs.
 pub fn rename(s: &mut Sequence, to: &mut dyn FnMut(&mut Id)) {
     repair(s, to)
+}
+/// Folders without a track, and layers whose track is gone.
+pub(crate) fn settle(s: &mut Sequence) {
+    if !s.folders.is_empty() {
+        let used: HashSet<Id> = s.tracks().map(|t| t.folder).collect();
+        s.folders.retain(|f| used.contains(&f.id));
+    }
+    if s.audio.iter().any(|t| t.feed.layer_of != 0) {
+        let own: HashSet<Id> = s.audio.iter().filter(|t| t.feed.layer_of == 0).map(|t| t.id).collect();
+        for t in s.audio.iter_mut().filter(|t| t.feed.layer_of != 0 && !own.contains(&t.feed.layer_of)) {
+            let t = Arc::make_mut(t);
+            (t.feed.layer_of, t.muted) = (0, true);
+        }
+    }
 }
 pub(crate) fn fresh(p: &mut Project, s: &mut Sequence) {
     let mut new = |id: &mut Id| *id = p.new_id();

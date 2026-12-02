@@ -208,6 +208,36 @@ pub fn is_wide(c: char) -> bool {
 pub fn is_hangul(c: char) -> bool {
     matches!(c as u32, 0xAC00..=0xD7A3 | 0x1100..=0x11FF | 0x3130..=0x318F)
 }
+/// Letters of scripts that part no words though their letters are narrow: Thai, Lao, Myanmar, Khmer, Tai Le, New Tai Lue, Tai Tham, Tai Viet (The Unicode Standard,
+/// UAX #14, the line breaking class SA; by the blocks of these scripts in Blocks.txt).
+pub fn is_unparted(c: char) -> bool {
+    matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x1950..=0x19FF | 0x1A20..=0x1AAF | 0xA9E0..=0xA9FF | 0xAA60..=0xAADF)
+}
+/// A sign that belongs to the letter in front of it, so that no word begins with it: combining marks, and of scripts that part no words the vowels, tones and the
+/// vowels that are written behind (The Unicode Standard: general categories Mn and Mc of these blocks, and for Thai and Lao the vowels of UAX #29, SpacingMark,
+/// with A and AA).
+fn goes_on(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0x200D | 0xFE00..=0xFE0F | 0x3099 | 0x309A
+        | 0x0E30..=0x0E3A | 0x0E45 | 0x0E47..=0x0E4E | 0x0EB0..=0x0EBC | 0x0EC8..=0x0ECE
+        | 0x102B..=0x103E | 0x1056..=0x1059 | 0x105E..=0x1060 | 0x1062..=0x1064 | 0x1067..=0x106D | 0x1071..=0x1074 | 0x1082..=0x108D | 0x108F | 0x109A..=0x109D
+        | 0x17B4..=0x17D3 | 0x17DD | 0x1A55..=0x1A7F | 0xAAB0 | 0xAAB2..=0xAAB4 | 0xAAB7 | 0xAAB8 | 0xAABE | 0xAABF | 0xAAC1)
+}
+/// A sign that what comes next belongs to: the vowels of Thai, Lao, New Tai Lue and Tai Viet that are written in front of their consonant (Logical_Order_Exception of
+/// PropList.txt), and what stacks the next consonant under this one (viramas of Myanmar, Khmer and Tai Tham).
+fn leads(c: char) -> bool {
+    matches!(c as u32, 0x0E40..=0x0E44 | 0x0EC0..=0x0EC4 | 0x19B5..=0x19B7 | 0x19BA | 0xAAB5 | 0xAAB6 | 0xAAB9 | 0xAABB | 0xAABC | 0x1039 | 0x17D2 | 0x1A60 | 0x200D)
+}
+/// Whether a word may begin or end between two letters: where words are parted only beside what is no letter, where they are not anywhere but inside of a syllable.
+pub fn word_edge(before: Option<char>, after: Option<char>) -> bool {
+    let (Some(a), Some(b)) = (before, after) else { return true };
+    if goes_on(b) || leads(a) || a.is_numeric() && b.is_numeric() {
+        return false;
+    }
+    // (and the narrow letters of Japanese)
+    let free = |c: char| is_wide(c) || is_unparted(c) || matches!(c, '\u{ff61}'..='\u{ff9f}') || !(c.is_alphanumeric() || goes_on(c));
+    free(a) || free(b)
+}
 /// Whether a space stands between two neighbouring pieces of text. Korean has spaces between its words.
 pub fn spaced(before: &str, after: &str) -> bool {
     let (Some(a), Some(b)) = (before.chars().last(), after.chars().next()) else { return false };

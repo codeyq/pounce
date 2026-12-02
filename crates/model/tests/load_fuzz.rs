@@ -109,7 +109,7 @@ fn project(r: &mut Rng) -> Project {
                 p.stills.push(Still { id: still, name: "still".into(), grade, ..Default::default() });
                 p.queue.push(RenderJob { id: job, name: "job".into(), sequence: s, mark_in: Some(f(3)), ..Default::default() });
             }
-            11 => if let Ok(x) = p.clip_mut(s, c) { x.remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear }, RemapPoint { t: f(50), src: f(80), interp: Interp::Linear }] },
+            11 => if let Ok(x) = p.clip_mut(s, c) { x.remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(50), src: f(80), interp: Interp::Linear, ..Default::default() }] },
             12 => if let Ok(x) = p.clip_mut(s, c) { x.stabilization = Some(Stabilize::default()) },
             13 => {
                 // a composition of an effect, and one that is a clip; one loads what is there, one publishes
@@ -123,7 +123,7 @@ fn project(r: &mut Rng) -> Project {
                     CompNode { inputs: vec![ids[2]], ..CompNode::new(ids[3], "fx.gaussian_blur") },
                     CompNode { inputs: vec![ids[3]], inner: Some(Arc::new(Comp { nodes: vec![CompNode::new(ids[4], "input")], output: ids[4], ..Default::default() })), ..CompNode::new(ids[5], "group") },
                 ];
-                let published = vec![Published { id: "soft".into(), name: "Soft".into(), node: ids[3], param: "radius".into() }];
+                let published = vec![Published { id: "soft".into(), name: "Soft".into(), node: ids[3], param: "radius".into(), ..Default::default() }];
                 let k = p.add_comp(Comp { name: "graph".into(), nodes, output: ids[5], published, ..Default::default() });
                 if let Ok(x) = p.clip_mut(s, c) { x.fx.push(Effect { comp: k, ..Effect::new(ids[6], "comp") }) }
                 drop(place(p, s, &SourceSpec { kind: ClipKind::Comp, comp: k, src_out: Some(f(20)), ..Default::default() }, PlaceMode::Append, Time::ZERO, None, None, None));

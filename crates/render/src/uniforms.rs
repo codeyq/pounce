@@ -45,6 +45,10 @@ pub mod light {
     pub const DISPLAY: u32 = 1;
     /// HLG scene light, 1 = its reference white.
     pub const HLG: u32 = 2;
+    /// As DISPLAY, with the highlights of SDR stretched to reference white (`pn_color::Expansion`; `DrtU::ts`).
+    pub const EXPANDED: u32 = 3;
+    /// HDR that SDR shows by BT.2408 (`DrtU::ts`: peak of the recording, its reference white, whether it is HLG).
+    pub const TO_SDR: u32 = 4;
 }
 impl DrtU {
     pub fn new(p: &DrtParams) -> DrtU {
@@ -59,15 +63,23 @@ impl DrtU {
             peak: p.peak as f32,
             scale: p.scale as f32,
             light: 0,
-            mode: if p.hue.is_some() { 2 } else { (p.drt != Drt::None) as u32 },
+            mode: if p.aces.is_some() { 3 } else if p.hue.is_some() { 2 } else { (p.drt != Drt::None) as u32 },
             hlg_inv_gamma: (1.0 / hlg_gamma(p.peak)) as f32,
             shoulder: p.ts.k as f32,
             from: p.ts.shoulder.map_or(0.0, |s| s.from as f32),
             clipped: p.ts.shoulder.map_or(0.0, |s| s.clip as f32),
             out_tf: p.out.tf.into(),
-            power: [p.ts.p as f32, 0.0, 0.0, 0.0],
-            hue_of: p.hue.map_or([[0.0; 4]; 3], |h| h.light.msl()),
-            shown: p.hue.map_or([[0.0; 4]; 3], |h| h.shown.msl()),
+            power: [if p.aces.is_some() { p.contrast } else { p.ts.p } as f32, 0.0, 0.0, 0.0],
+            hue_of: match (&p.aces, p.hue) {
+                (Some(a), _) => p.out.gamut.to(a.limit).msl(),
+                (_, Some(h)) => h.light.msl(),
+                _ => [[0.0; 4]; 3],
+            },
+            shown: match (&p.aces, p.hue) {
+                (Some(a), _) => a.limit.to(p.out.gamut).msl(),
+                (_, Some(h)) => h.shown.msl(),
+                _ => [[0.0; 4]; 3],
+            },
         }
     }
 }
@@ -101,6 +113,7 @@ pub struct LayerU {
     pub look_out: M3,
     pub stay: [f32; 4],
     pub stay_soft: [f32; 4],
+    pub ap_to_node: M3,
 }
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Debug, PartialEq)]
@@ -170,7 +183,7 @@ const _: () = {
     assert!(
         size_of::<Tf>() == 48
             && size_of::<DrtU>() == 320
-            && size_of::<LayerU>() == 1104
+            && size_of::<LayerU>() == 1152
             && size_of::<XformU>() == 544
             && size_of::<XformU>() <= size_of::<NodeU>()
             && size_of::<NodeU>() == 544

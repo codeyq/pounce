@@ -139,6 +139,35 @@ fn tc(q: &Sequence, t: Time) -> String {
     let f = q.rate.to_frame(t) + q.rate.to_frame(q.start_tc);
     q.rate.timecode(f, q.drop_frame).replace('-', "−")
 }
+/// The window with the timecode: of the timeline, and of what is shown there.
+pub fn timecode(ui: &mut Ui, s: &Session) {
+    let t = ui.theme;
+    let r = ui.screen();
+    ui.draw.rect(r, t.bg_black);
+    let Some(q) = s.seq() else { return };
+    let at = s.playback().peeked().unwrap_or(s.f.t);
+    let text = tc(q, at);
+    // as large as the window lets it
+    let wide = ui.draw.text.width("00:00:00:00", N28).max(1.0);
+    let k = ((r.w - 24.0) / wide).min(r.h * 0.6 / N28.size).clamp(0.3, 6.0);
+    let font = pn_ui::text::Font::ui(N28.size * k, 500).tabular();
+    ui.draw.text_in(rect(r.x, r.y, r.w, r.h * 0.74), &text, font, t.text_1, Align::Center);
+    let c = q.video.iter().rev().filter(|x| !x.muted).find_map(|x| x.at(at).map(|y| y.1.clone()).filter(|c| c.enabled));
+    let name = c.as_ref().map_or(String::new(), |c| c.name.clone());
+    ui.draw.text_in(rect(r.x + 8.0, r.y + r.h * 0.74, r.w - 16.0, r.h * 0.22), &name, T11, t.text_2, Align::Center);
+    ui.node(Wid::NONE, "timecode", r, Role::Text, &text, |n| {
+        n.value(name);
+    });
+}
+/// The name of the file and what it is.
+pub fn file_rows(m: &pn_model::MediaItem) -> Vec<(&'static str, String)> {
+    let mut v = vec![("viewer.data_file", file_name(&m.path).to_string())];
+    if let Some(x) = m.info.video.first() {
+        let space = if m.info.color_space.is_empty() { String::new() } else { format!(" · {}", m.info.color_space) };
+        v.push(("viewer.data_info", format!("{}×{} · {} · {}{space}", x.width, x.height, x.rate, x.codec)));
+    }
+    v
+}
 /// `viewer.data`: record and source timecode, clip, reel.
 pub fn data(ui: &mut Ui, s: &Session, axis: Axis, q: &Sequence, at: Time, p: &Pic) {
     let mut rows = vec![];
@@ -154,6 +183,7 @@ pub fn data(ui: &mut Ui, s: &Session, axis: Axis, q: &Sequence, at: Time, p: &Pi
                 rows.push(("viewer.data_src", v.rate.timecode(f, m.info.drop_frame).replace('-', "−")));
             }
             rows.push(("viewer.data_clip", c.name.clone()));
+            rows.extend(m.map(|m| file_rows(m)).into_iter().flatten());
             if let Some(r) = m.map(|m| m.info.reel.clone()).filter(|r| !r.is_empty()) {
                 rows.push(("viewer.data_reel", r));
             }
@@ -162,6 +192,7 @@ pub fn data(ui: &mut Ui, s: &Session, axis: Axis, q: &Sequence, at: Time, p: &Pi
         rows.push(("viewer.data_src", tc(q, at)));
         if let Some(m) = s.source_item() {
             rows.push(("viewer.data_clip", m.name.clone()));
+            rows.extend(file_rows(&m));
             if !m.info.reel.is_empty() {
                 rows.push(("viewer.data_reel", m.info.reel.clone()));
             }
@@ -244,7 +275,8 @@ impl Readout {
         let Some(f) = &p.frame else { return };
         let (w, h) = (f.tex.width(), f.tex.height());
         let (x, y) = (((at.x * w as f32) as u32).min(w - 1), ((at.y * h as f32) as u32).min(h - 1));
-        if self.asked == Some((f.serial, x, y, radius)) || !ui.draw.enabled {
+        // (its shader comes with those of the picture)
+        if self.asked == Some((f.serial, x, y, radius)) || !ui.draw.enabled || pn_render::preparing(pn_render::Made::Viewer) {
             return;
         }
         self.asked = Some((f.serial, x, y, radius));
@@ -345,7 +377,8 @@ pub fn navigator(ui: &mut Ui, s: &Session, painter: &Painter, p: &Pic) -> Option
     ui.draw.rect(b.inset(-1.0), t.osc_casing);
     ui.draw.rect(b, t.bg_black);
     if let Some(f) = &p.frame {
-        painter.draw(ui, &shot_of(f, &s.f.p.color), None, &ViewerParams::new([0.0; 4], [0.0; 4]), b, b);
+        let plain = ViewerParams { lut: super::monitor_lut(ui, s, "viewer"), ..ViewerParams::new([0.0; 4], [0.0; 4]) };
+        painter.draw(ui, &shot_of(f, &s.f.p.color), None, &plain, b, b);
     }
     let (f0, f1) = (p.frac(vec2(vis.x, vis.y)), p.frac(vec2(vis.r(), vis.b())));
     let r = rect(b.x + f0.x * b.w, b.y + f0.y * b.h, (f1.x - f0.x) * b.w, (f1.y - f0.y) * b.h);

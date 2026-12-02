@@ -299,6 +299,8 @@ fn the_table_has_a_row_for_everything() {
 #[test]
 #[ignore = "measures time: a quiet Mac"]
 fn skimming_4k_takes_less_than_fifty_milliseconds() {
+    // as the main thread of the application
+    pn_base::sys::set_thread_qos(pn_base::sys::Qos::UserInteractive);
     let d = dir("latency");
     let f = d.0.join("big.mp4");
     if !film(&f, 3840, 2160, 250, "hevc") {
@@ -346,6 +348,8 @@ fn skimming_4k_takes_less_than_fifty_milliseconds() {
 #[test]
 #[ignore = "measures time: a quiet Mac, release"]
 fn five_thousand_items_are_scrolled() {
+    // as the main thread of the application
+    pn_base::sys::set_thread_qos(pn_base::sys::Qos::UserInteractive);
     let mut p = Project { uuid: new_uuid(), ..Default::default() };
     for k in 0..5000 {
         let mut m = MediaItem { name: format!("CLIP_{k:05}"), path: format!("/nowhere/CLIP_{k:05}.mov"), ..Default::default() };

@@ -358,6 +358,7 @@ impl Work<'_> {
                 }
                 q.feather = q.feather.map(|x| (x as f64 * o.lines()) as f32)
             }
+            st.expand = (st.expand as f64 * o.lines()) as f32;
         }
     }
     /// `px`: of a length in pixels of the timeline.
@@ -368,6 +369,7 @@ impl Work<'_> {
                     let s = schemas::node();
                     self.map(&mut n.params, s, "blur", at, &mul(px));
                     self.map(&mut n.params, s, "key_blur", at, &mul(px));
+                    self.map(&mut n.params, s, "position", at, &mul(px));
                     if !n.params.is_default("sharpen") {
                         self.map(&mut n.params, s, "sharpen_radius", at, &mul(px))
                     }
@@ -400,7 +402,7 @@ impl Work<'_> {
             self.map(&mut w.params, s, "center", at, &place);
             self.map(&mut w.params, s, "size", at, &mul2(o.share()));
             self.map(&mut w.params, s, "track_pos", at, &mul2(o.share()));
-            for q in &mut w.points {
+            for q in w.points.iter_mut().chain(w.shapes.iter_mut().flatten()) {
                 *q = o.place([q[0] as f64, q[1] as f64]).map(|x| x as f32)
             }
         }
@@ -454,6 +456,7 @@ fn clip(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, left: &mut BTreeSet<Left
         let (k, z) = (k(t), z(t));
         mul((k[0] * k[1]).sqrt() * z)(t, v)
     });
+    w.map(&mut c.video, s, "input_position", at0, &|t, v| mul2(k(t))(t, v));
     let first = was.video.keys("position").and_then(|k| k.first()).map_or(at0, |k| k.t);
     let (p0, p1) = (pose(&was, first, from, f.from, f.usual), pose(c, first, to, f.to, f.usual));
     if alike {
@@ -515,7 +518,7 @@ fn clip(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, left: &mut BTreeSet<Left
     if drawn {
         left.insert(Left::Composition);
     }
-    if ["pitch", "yaw"].iter().any(|i| was.video.animated(i) || was.video.value(s, i, at0)[0] != 0.0) {
+    if ["pitch", "yaw", "input_pitch", "input_yaw"].iter().any(|i| was.video.animated(i) || was.video.value(s, i, at0)[0] != 0.0) {
         left.insert(Left::Perspective);
     }
     // at its ends and at its keys
@@ -585,6 +588,12 @@ pub fn clip_into(p: &Project, c: &Clip, from: (u32, u32), to: &Sequence) -> Clip
 pub fn grade_into(g: &Grade, from: (u32, u32), to: (u32, u32)) -> Grade {
     Frames::new(from, to, Main::Frame, 0).map_or_else(|| g.clone(), |f| grade_by(g, f))
 }
+/// Effects that lie over the whole frame (of a track, of a timeline), as those of adjustment clips.
+fn effects_by(l: &mut [Effect], f: Frames) {
+    if !f.alike() {
+        Work { left: &mut BTreeSet::new(), places: false }.effects(l, Time::ZERO, false, &|_| Onto::whole(f))
+    }
+}
 fn grade_by(g: &Grade, f: Frames) -> Grade {
     let (mut n, mut left, o) = (g.clone(), BTreeSet::new(), Onto::whole(f));
     let mut w = Work { left: &mut left, places: false };
@@ -633,6 +642,7 @@ pub fn resize(p: &mut Project, seq: Id, w: u32, h: u32) -> Result<()> {
         for t in s.video.iter_mut().chain(&mut s.subs) {
             let mut n = Track::clone(t);
             n.clips.iter_mut().for_each(|c| each_clip(c, f, picture(&before, c).map(|s| (s, s))));
+            effects_by(&mut n.fx, f);
             if n != **t {
                 *t = Arc::new(n)
             }
@@ -640,6 +650,11 @@ pub fn resize(p: &mut Project, seq: Id, w: u32, h: u32) -> Result<()> {
         if let Some(g) = &s.grade {
             s.grade = Some(Arc::new(grade_by(g, f)))
         }
+        effects_by(&mut s.fx, f);
+        // where its picture lies in the frame, and what of that is blank, are the same share of it
+        let (sc, by) = (schemas::output_sizing(), f.by());
+        s.sizing.map_values(sc, "position", Time::ZERO, &|t, v| mul2(by)(t, v));
+        s.sizing.map_values(sc, "blanking", Time::ZERO, &|_, v| [(v[0] as f64 * by[0]) as f32, (v[1] as f64 * by[0]) as f32, (v[2] as f64 * by[1]) as f32, (v[3] as f64 * by[1]) as f32]);
         (s.width, s.height, s.pixels) = (w, h, s.pixels.filter(|_| s.width == w));
         // clips that show it, in frames that stay what they are
         let shows: Vec<Id> = before.sequences.iter().filter(|(id, q)| **id != seq && q.video.iter().flat_map(|t| &t.clips).any(|c| c.is_nested() && c.sequence == seq)).map(|x| *x.0).collect();
@@ -698,6 +713,7 @@ fn shown(c: &mut Clip, frame: V2, usual: i32, (from, to): (V2, V2), alike: bool)
         c.video.map_values(s, "zoom", at, &|t, v| mul2(k(t).map(|k| if (k - 1.0).abs() > 0.01 { 1.0 / k } else { 1.0 }))(t, v));
     }
     c.video.map_values(s, "anchor", at, &|t, v| mul2(k(t))(t, v));
+    c.video.map_values(s, "input_position", at, &|t, v| mul2(k(t))(t, v));
     c.video.map_values(s, "crop", at, &|t, v| {
         let k = k(t);
         [(v[0] as f64 * k[0]) as f32, (v[1] as f64 * k[0]) as f32, (v[2] as f64 * k[1]) as f32, (v[3] as f64 * k[1]) as f32]

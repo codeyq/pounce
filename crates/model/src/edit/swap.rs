@@ -33,7 +33,10 @@ pub fn swap_clips(p: &mut Project, seq: Id, a: Id, b: Id, linked: bool) -> Resul
             _ if from >= t1 && to <= t2 => earlier,
             _ => Time::ZERO,
         };
-        let by = |_: Tr, k: &Clip| part(k.id).unwrap_or_else(|| beside(k.start, k.end()));
+        // (sound may last parts of a frame; pictures and captions go by whole ones)
+        let rate = e.s.rate;
+        let whole = move |tr: Tr, d: Time| if tr.0 == TrackKind::Audio { d } else { rate.snap(d) };
+        let by = |tr: Tr, k: &Clip| whole(tr, part(k.id).unwrap_or_else(|| beside(k.start, k.end())));
         let mut tracks: Vec<Tr> = x.iter().chain(&y).map(|s| s.tr).collect();
         tracks.sort_by_key(|t| (t.0 as u8, t.1));
         tracks.dedup();
@@ -41,10 +44,12 @@ pub fn swap_clips(p: &mut Project, seq: Id, a: Id, b: Id, linked: bool) -> Resul
         for tr in &tracks {
             e.unlocked(*tr)?;
             let of = |f: &dyn Fn(&Clip) -> Time| -> Moves { e.t(*tr).clips.iter().enumerate().map(|(i, k)| (i, f(k))).filter(|m| m.1.0 != 0).collect() };
-            let alone = of(&|k| part(k.id).unwrap_or_default());
+            let alone = of(&|k| whole(*tr, part(k.id).unwrap_or_default()));
             let all = if e.follows(*tr) { of(&|k| by(*tr, k)) } else { alone.clone() };
             let go = if e.apart(*tr, &all, false) { all } else { alone };
-            ensure!(e.apart(*tr, &go, false), "'{}' and '{}' cannot be swapped: there is no room for what is linked to them on {}", c.name, d.name, e.label(*tr));
+            // (captions go with their clips and stop nothing: G-97 h)
+            let text = tr.0 == TrackKind::Subtitle && l.0.0 != TrackKind::Subtitle;
+            ensure!(text || e.apart(*tr, &go, false), "'{}' and '{}' cannot be swapped: there is no room for what is linked to them on {}", c.name, d.name, e.label(*tr));
             moves.push((*tr, go));
         }
         let others = e.followers(&tracks, &[t0, t1, t2], &by, false);
@@ -53,8 +58,11 @@ pub fn swap_clips(p: &mut Project, seq: Id, a: Id, b: Id, linked: bool) -> Resul
             let t = e.tm(tr);
             m.into_iter().for_each(|(i, d)| Arc::make_mut(&mut t.clips[i]).start += d);
             t.clips.sort_by_key(|c| c.start);
+            if tr.0 == TrackKind::Subtitle && l.0.0 != TrackKind::Subtitle {
+                e.part_captions(tr)?
+            }
         }
-        e.s.markers.iter_mut().for_each(|m| m.t += beside(m.t, m.t + m.dur.max(Time(1))));
+        e.s.markers.iter_mut().for_each(|m| m.t += rate.snap(beside(m.t, m.t + m.dur.max(Time(1)))));
         Ok(())
     })
 }

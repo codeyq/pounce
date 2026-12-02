@@ -18,6 +18,11 @@ pub const CHANNELS: &[&str] =
 /// `StabModel` by index.
 const STABILIZE: &[&str] = &["translation", "similarity", "perspective"];
 const RETIME: &[&str] = &["nearest", "blend", "optical_flow"];
+/// What keyframes do when a clip is trimmed or gets another speed.
+pub const KEYS_GO: &[&str] = &["content", "edges", "stretch"];
+/// `FlowRange`, `FlowQuality` by index.
+const FLOW_RANGE: &[&str] = &["small", "medium", "large"];
+const FLOW_QUALITY: &[&str] = &["faster", "better", "best"];
 const GENERATORS: &[&str] = &["solid", "gradient", "smpte_bars", "ramp", "color_checker", "checkerboard", "noise", "grid", "zone_plate", "countdown", "timecode", "ebu_bars", "timer", "bt2111_bars", "palette", "tone"];
 const TRANSITIONS: &[&str] = &[
     "cross_dissolve", "additive_dissolve", "film_dissolve", "dip_to_color", "wipe", "iris", "clock_wipe", "barn_door", "push", "slide", "cover", "zoom_blur", "whip_pan",
@@ -27,7 +32,12 @@ const TRANSITIONS: &[&str] = &[
 ];
 const RANGE: &[&str] = &["auto", "video", "full"];
 const MODE: &[&str] = &["inherit", "managed", "lut", "bypass"];
-const DRT: &[&str] = &["pounce", "filmic", "aces", "hue", "none"];
+const DRT: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "none"];
+/// The first of each is stored as "" (`pn_model::colour_ids`).
+const GAMUT_LIMIT: &[&str] = &["none", "p3", "rec709"];
+const WHITE: &[&str] = &["own", "d60", "dci"];
+const SDR_TO_HDR: &[&str] = &["direct", "expand"];
+const HDR_TO_SDR: &[&str] = &["render", "bt2408"];
 const SAMPLE: &[&str] = &["44100", "48000", "88200", "96000"];
 const OPERATION: &[&str] = &["add", "subtract", "intersect"];
 const U: [f32; 2] = [0., 1.];
@@ -35,17 +45,21 @@ const SIDE: [f32; 2] = [limits::SIDE[0] as f32, limits::SIDE[1] as f32];
 const SPEED: [f32; 2] = [limits::SPEED[0] as f32, limits::SPEED[1] as f32];
 const RATING: [f32; 2] = [limits::RATING[0] as f32, limits::RATING[1] as f32];
 
-static CLIP: [ParamDef; 35] = [
+static CLIP: [ParamDef; 39] = [
     txt("name", "Name", "名称", "general"),
     on("enabled", "Enabled", "启用", true, "general"),
     ch("label", "Label colour", "标签颜色", LABELS, 0, "general"),
+    txt("role", "Role", "角色", "general"),
     txt("note", "Note", "备注", "notes"),
     // a factor, as in every command; the interface shows per cent
     f("speed", "Speed", "速度", 1., SPEED, [0.1, 4.], "", "retime"),
     on("reverse", "Reverse", "倒放", false, "retime"),
     on("preserve_pitch", "Keep pitch", "保持音高", true, "retime"),
     ch("retime", "Frame interpolation", "帧插值", RETIME, 0, "retime"),
+    ch("flow_range", "Motion range", "运动范围", FLOW_RANGE, 1, "retime"),
+    ch("flow_quality", "Flow quality", "光流质量", FLOW_QUALITY, 1, "retime"),
     on("freeze", "Freeze frame", "冻结帧", false, "retime"),
+    ch("keys_go", "Keyframes go with", "关键帧跟随", KEYS_GO, 0, "retime"),
     f("fade_in", "Fade in", "淡入", 0., [0., 3600.], [0., 5.], "s", "fades"),
     f("fade_out", "Fade out", "淡出", 0., [0., 3600.], [0., 5.], "s", "fades"),
     ch("channel_mode", "Channels", "声道", CHANNELS, 0, "volume"),
@@ -126,7 +140,24 @@ static MEDIA: [ParamDef; 47] = [
 ];
 /// Width of a pixel over its height.
 const ASPECT: ParamDef = f("pixel_aspect", "Pixel aspect", "像素宽高比", 1., [0.25, 4.], [0.5, 2.], "×", "defaults");
-static PROJECT: [ParamDef; 33] = [
+/// A choice whose first is stored as "".
+fn stored(of: &[&str], id: &str) -> Value {
+    json!(if id.is_empty() { of[0] } else { id })
+}
+fn to_store(of: &[&str], i: f32) -> String {
+    of.get(i as usize).filter(|_| i as usize > 0).map_or(String::new(), |s| s.to_string())
+}
+/// The choices of the colour settings that are stored so; `color_manage` takes the same words.
+pub(super) fn color_choice(key: &str) -> Option<&'static [&'static str]> {
+    Some(match key {
+        "sdr_to_hdr" => SDR_TO_HDR,
+        "hdr_to_sdr" => HDR_TO_SDR,
+        "gamut_limit" => GAMUT_LIMIT,
+        "white" => WHITE,
+        _ => return None,
+    })
+}
+static PROJECT: [ParamDef; 41] = [
     txt("name", "Name", "名称", "general"),
     txt("note", "Notes", "备注", "general"),
     txt("rate", "Frame rate of new timelines", "新时间线帧率", "defaults"),
@@ -140,6 +171,14 @@ static PROJECT: [ParamDef; 33] = [
     f("peak_nits", "Display peak", "显示峰值", 100., limits::PEAK, [100., 4000.], "nits", "color"),
     f("drt_contrast", "Display contrast", "显示对比度", 1., limits::CONTRAST, [0.7, 1.4], "", "color"),
     f("paper_white", "Reference white", "参考白", 203., limits::WHITE, [80., 400.], "nits", "color"),
+    ch("sdr_to_hdr", "SDR in HDR", "HDR 中的 SDR", SDR_TO_HDR, 0, "color"),
+    ch("hdr_to_sdr", "HDR in SDR", "SDR 中的 HDR", HDR_TO_SDR, 0, "color"),
+    ch("gamut_limit", "Gamut limit", "色域限制", GAMUT_LIMIT, 0, "color"),
+    ch("white", "White of the picture", "画面白点", WHITE, 0, "color"),
+    on("gamut_compress", "Compress camera colours", "压缩摄影机色域", false, "color"),
+    txt("viewer_lut", "Viewer LUT", "查看器 LUT", "color"),
+    txt("feed_lut", "Clean feed LUT", "纯净画面 LUT", "color"),
+    txt("scopes_lut", "Scopes LUT", "示波器 LUT", "color"),
     ch("mode", "Pipeline", "管线", MODE, 1, "pipeline"),
     txt("lut", "LUT", "LUT", "pipeline"),
     txt("lut_input", "LUT input", "LUT 输入", "pipeline"),
@@ -161,7 +200,7 @@ static PROJECT: [ParamDef; 33] = [
     decode::SIZE,
     decode::DEMOSAIC,
 ];
-static TIMELINE: [ParamDef; 14] = [
+static TIMELINE: [ParamDef; 17] = [
     txt("name", "Name", "名称", "general"),
     v2("size", "Size", "尺寸", [3840., 2160.], SIDE, [16., 8192.], "px", "format"),
     ParamDef { group: "format", ..ASPECT },
@@ -175,6 +214,9 @@ static TIMELINE: [ParamDef; 14] = [
     f("loudness_lufs", "Loudness target", "响度目标", -14., AIM, [-36., -5.], "LUFS", "audio"),
     f("true_peak", "True peak limit", "真峰值上限", -1., TRUE, [-6., 0.], "dBTP", "audio"),
     on("enabled", "Enabled", "启用", true, "general"),
+    on("decompose", "Placed as its clips", "放入时拆成片段", false, "general"),
+    on("position_lock", "Position lock", "位置锁定", false, "general"),
+    on("ripple_markers", "Markers go with ripples", "标记随波纹移动", true, "general"),
     txt("note", "Notes", "备注", "notes"),
 ];
 /// What a timeline can have of its own (`timeline op=settings`), in the order in which it is told.
@@ -182,11 +224,12 @@ pub const OF_TIMELINE: [&str; 12] = ["rate", "size", "pixel_aspect", "scaling", 
 /// What the meters of a timeline can aim at.
 const AIM: [f32; 2] = [-60., 0.];
 const TRUE: [f32; 2] = [-24., 0.];
-static TRACK: [ParamDef; 13] = [
+static TRACK: [ParamDef; 14] = [
     txt("name", "Name", "名称", "general"),
     on("enabled", "Enabled", "启用", true, "general"),
     ch("label", "Label colour", "标签颜色", LABELS, 0, "general"),
     on("locked", "Locked", "锁定", false, "general"),
+    on("position_lock", "Position lock", "位置锁定", false, "general"),
     on("solo", "Solo", "独奏", false, "general"),
     on("sync_lock", "Sync lock", "同步锁", true, "general"),
     on("target", "Target track", "目标轨道", true, "general"),
@@ -197,7 +240,7 @@ static TRACK: [ParamDef; 13] = [
     super::mixer::TRACK_GROUP,
     super::mixer::TRACK_AUTO,
 ];
-static MARKER: [ParamDef; 10] = [
+static MARKER: [ParamDef; 12] = [
     txt("name", "Name", "名称", "general"),
     ch("label", "Label colour", "标签颜色", LABELS, 9, "general"),
     txt("note", "Note", "备注", "general"),
@@ -208,6 +251,8 @@ static MARKER: [ParamDef; 10] = [
     on("chapter", "Chapter", "章节", false, "chapter"),
     txt("title", "Title", "标题", "chapter"),
     f("thumbnail", "Picture at", "画面位置", 0., [0., 1e6], [0., 3600.], "s", "chapter"),
+    txt("draw_color", "Colour of the drawing", "批注颜色", "drawn"),
+    f("draw_width", "Line of the drawing", "批注线宽", 6., [0.1, 200.], [1., 24.], "px", "drawn"),
 ];
 static BIN: [ParamDef; 3] =
     [txt("name", "Name", "名称", "general"), ch("label", "Label colour", "标签颜色", LABELS, 0, "general"), on("enabled", "Enabled", "启用", true, "general")];
@@ -298,10 +343,14 @@ pub fn clip_value(p: &Project, c: &Clip, id: &str) -> Option<Value> {
         "enabled" => json!(c.enabled),
         "label" => label(c.label),
         "note" => json!(c.note),
+        "role" => json!(c.role),
+        "keys_go" => serde_json::to_value(c.keys_go).ok()?,
         "speed" if c.has_source() => num(c.speed.abs() as f32),
         "reverse" if c.has_source() => json!(c.reverse),
         "preserve_pitch" if c.has_source() => json!(c.preserve_pitch),
         "retime" if c.has_source() => serde_json::to_value(c.retime).ok()?,
+        "flow_range" if c.has_source() => serde_json::to_value(c.flow.range).ok()?,
+        "flow_quality" if c.has_source() => serde_json::to_value(c.flow.quality).ok()?,
         "freeze" if c.has_source() => json!(c.freeze),
         k if k.starts_with("stab_") => {
             let s = c.stabilization.as_ref()?;
@@ -376,10 +425,14 @@ pub fn clip_same(a: &Clip, b: &Clip, id: &str) -> bool {
         "enabled" => a.enabled == b.enabled,
         "label" => a.label == b.label,
         "note" => a.note == b.note,
+        "role" => a.role == b.role,
+        "keys_go" => a.keys_go == b.keys_go,
         "speed" => source && a.speed == b.speed,
         "reverse" => source && a.reverse == b.reverse,
         "preserve_pitch" => source && a.preserve_pitch == b.preserve_pitch,
         "retime" => source && a.retime == b.retime,
+        "flow_range" => source && a.flow.range == b.flow.range,
+        "flow_quality" => source && a.flow.quality == b.flow.quality,
         "freeze" => source && a.freeze == b.freeze,
         "fade_in" => a.fade_in == b.fade_in,
         "fade_out" => a.fade_out == b.fade_out,
@@ -430,7 +483,15 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
             "drt" => json!(p.color.drt),
             "peak_nits" => num(p.color.peak_nits),
             "drt_contrast" => num(p.color.contrast),
+            "viewer_lut" => json!(p.color.viewer_lut),
+            "feed_lut" => json!(p.color.feed_lut),
+            "scopes_lut" => json!(p.color.scopes_lut),
             "paper_white" => num(p.color.paper_white),
+            "sdr_to_hdr" => stored(SDR_TO_HDR, &p.color.sdr_to_hdr),
+            "hdr_to_sdr" => stored(HDR_TO_SDR, &p.color.hdr_to_sdr),
+            "gamut_limit" => stored(GAMUT_LIMIT, &p.color.gamut_limit),
+            "white" => stored(WHITE, &p.color.white),
+            "gamut_compress" => json!(p.color.gamut_compress),
             "lut_dirs" => json!(p.lut_dirs.join("\n")),
             id if decode::is_raw(id) => return decode::developed(&p.raw, id),
             _ => return pipeline(&p.color.defaults, id),
@@ -451,6 +512,9 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
                 "loudness_lufs" => num(super::audio::delivery_target(p, s).0 as f32),
                 "true_peak" => num(super::audio::delivery_target(p, s).1 as f32),
                 "enabled" => json!(!s.off),
+                "decompose" => json!(s.decompose),
+                "position_lock" => json!(s.position_lock),
+                "ripple_markers" => json!(!s.markers_stay),
                 "note" => json!(s.notes),
                 _ => return None,
             }
@@ -462,6 +526,7 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
                 "enabled" => json!(!t.muted),
                 "label" => label(t.label),
                 "locked" => json!(t.locked),
+                "position_lock" => json!(t.position_lock),
                 "solo" => json!(t.solo),
                 "sync_lock" => json!(t.sync_lock),
                 "target" => json!(t.target),
@@ -485,6 +550,8 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
                 "chapter" => json!(m.chapter.is_some()),
                 "title" => json!(m.chapter.as_ref()?.title),
                 "thumbnail" => num(m.chapter.as_ref().map(|_| m.thumb())?.secs() as f32),
+                "draw_color" => json!(m.shapes.first()?.color),
+                "draw_width" => num(m.shapes.first()?.width),
                 _ => return None,
             }
         }
@@ -693,6 +760,10 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 "angle" => {
                     let n = p.seq(c.sequence).map_or(0, |s| s.video.len());
                     ensure!((x[0] as usize) < n, "the multicam clip has {n} angles");
+                    p.clip_mut(sid, id)?.angle = x[0] as u32;
+                    // (a part that shows another one is no part of the clips beside it: their transitions reach no further than it)
+                    ed::settle_sequence(p, sid);
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -717,7 +788,11 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 }
                 "label" => c.label = label()?,
                 "note" => c.note = text()?.into(),
+                "role" => c.role = pn_model::roles::parse(text()?)?,
+                "keys_go" => c.keys_go = serde_json::from_value(json!(KEYS_GO[x[0] as usize]))?,
                 "retime" => c.retime = serde_json::from_value(json!(RETIME[x[0] as usize]))?,
+                "flow_range" => c.flow.range = serde_json::from_value(json!(FLOW_RANGE[x[0] as usize]))?,
+                "flow_quality" => c.flow.quality = serde_json::from_value(json!(FLOW_QUALITY[x[0] as usize]))?,
                 k if k.starts_with("stab_") => {
                     let s = c.stabilization.as_mut().with_context(|| format!("clip:{id} is not stabilised yet; stabilize(op=analyze) first"))?;
                     let v = (x[0] as f64 * 1e4).round() / 1e4;
@@ -737,7 +812,6 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 }
                 "channel_mode" => c.channel_mode = x[0] as u8,
                 "channel_order" => c.channel_order = order(text()?, channels, &c.name)?,
-                "angle" => c.angle = x[0] as u32,
                 id if decode::is_raw(id) => {
                     ensure!(!heard, "{} is of pictures: clip:{} is sound", d.id, c.id);
                     let (mut m, of) = read.clone().context("it has no medium")?;
@@ -807,7 +881,15 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
             "drt" => p.color.drt = DRT[x[0] as usize].into(),
             "peak_nits" => p.color.peak_nits = x[0],
             "drt_contrast" => p.color.contrast = x[0],
+            "viewer_lut" => p.color.viewer_lut = super::color::lut_id(text()?)?,
+            "feed_lut" => p.color.feed_lut = super::color::lut_id(text()?)?,
+            "scopes_lut" => p.color.scopes_lut = super::color::lut_id(text()?)?,
             "paper_white" => p.color.paper_white = x[0],
+            "sdr_to_hdr" => p.color.sdr_to_hdr = to_store(SDR_TO_HDR, x[0]),
+            "hdr_to_sdr" => p.color.hdr_to_sdr = to_store(HDR_TO_SDR, x[0]),
+            "gamut_limit" => p.color.gamut_limit = to_store(GAMUT_LIMIT, x[0]),
+            "white" => p.color.white = to_store(WHITE, x[0]),
+            "gamut_compress" => p.color.gamut_compress = x[0] > 0.5,
             id if decode::is_raw(id) => decode::set_of_project(p, id, x[0])?,
             "lut_dirs" => p.lut_dirs = text()?.lines().map(str::trim).filter(|s| !s.is_empty()).map(|s| abs_path(s).to_string_lossy().into_owned()).collect(),
             "mode" if x[0] < 0.5 => bail!("the project has nothing to inherit from; use managed, lut or bypass"),
@@ -876,6 +958,9 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                     s.drop_frame = b
                 }
                 "enabled" => s.off = !b,
+                "decompose" => s.decompose = b,
+                "position_lock" => s.position_lock = b,
+                "ripple_markers" => s.markers_stay = !b,
                 _ => s.sample_rate = SAMPLE[x[0] as usize].parse()?,
             }
         }
@@ -899,6 +984,7 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 "enabled" => t.muted = !b,
                 "label" => t.label = label()?,
                 "solo" => t.solo = b,
+                "position_lock" => t.position_lock = b,
                 "sync_lock" => t.sync_lock = b,
                 "target" => t.target = b,
                 "auto_select" => t.auto_select = b,
@@ -924,6 +1010,16 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                         c.title = text()?.trim().into()
                     } else {
                         c.thumb = seq.rate.snap(Time::from_secs(n)).min(seq.duration().max(t)) - t
+                    }
+                }
+                "draw_color" | "draw_width" => {
+                    ensure!(!m.shapes.is_empty(), "nothing is drawn on this marker: marker(op=annotate)");
+                    let c = text().map(|t| t.trim().to_lowercase());
+                    for x in &mut m.shapes {
+                        if d.id == "draw_width" { x.width = n as f32 } else { x.color = c.as_ref().map_err(|e| anyhow!("{e:#}"))?.clone() }
+                    }
+                    if let Some(e) = m.shapes.iter().find_map(Drawing::problem) {
+                        bail!("{e}")
                     }
                 }
                 _ => m.dur = seq.rate.snap(Time::from_secs(n)),

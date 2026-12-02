@@ -2,7 +2,8 @@
 //! it or typing into it from that menu.
 use super::input::KeyEvent;
 use super::{Id, Key, Mods, MouseButton, Node, Role, Ui};
-use pn_base::{Rect, rect};
+use super::Event;
+use pn_base::{Rect, Vec2, rect, vec2};
 
 /// What a menu does to a control in the next pass.
 #[derive(Clone, Debug, Default)]
@@ -11,6 +12,10 @@ pub(crate) struct Ask {
     pub press: Option<(Id, u64)>,
     /// A key that goes to whatever has the focus.
     pub key: Option<(Mods, Key)>,
+    /// A right press here, by whom.
+    pub at: Option<(Vec2, u32)>,
+    /// What has the keyboard is stepped up or down.
+    pub step: Option<bool>,
 }
 impl Ui {
     /// A right press in this pass: what is drawn says what it is.
@@ -22,6 +27,35 @@ impl Ui {
         if self.m.ask.press.is_some_and(|p| p.1 + 4 < self.pass_no) {
             self.m.ask.press = None;
         }
+    }
+    /// The menu of what has the keyboard, else of the subject, as a right press on it opens it. False: there is neither.
+    pub fn menu_by_key(&mut self) -> bool {
+        let f = self.m.focus;
+        let control = self.m.focusables.iter().find(|x| self.m.focus_visible && x.id == f && self.list_with_keys().is_none()).map(|x| x.rect);
+        // (what lies in a window of its own has its own points)
+        let main = |l: u16| self.m.layers.get(l as usize).is_some_and(|l| l.win == super::WindowId::MAIN);
+        if self.m.focusables.iter().any(|x| x.id == f && !main(x.layer)) {
+            return false;
+        }
+        let Some(r) = control.or(self.m.subject_at) else { return false };
+        self.m.ask.at = Some((vec2(r.cx(), r.cy()), self.m.doer.by));
+        self.repaint();
+        true
+    }
+    /// The right press that a key asked for, before what else comes. The pointer is where it was afterwards.
+    pub(super) fn asked_by_key(&mut self, events: Vec<Event>, scale: f32) -> Vec<Event> {
+        let Some((p, by)) = self.m.ask.at.take() else { return events };
+        let pos = p * scale;
+        let back = if self.input.inside { Event::MouseMove { pos: self.input.mouse * scale, delta: vec2(0.0, 0.0) } } else { Event::MouseLeave };
+        let press = [
+            Event::By(by),
+            Event::MouseMove { pos, delta: vec2(0.0, 0.0) },
+            Event::MouseDown { pos, button: MouseButton::Right, clicks: 1 },
+            Event::MouseUp { pos, button: MouseButton::Right },
+            back,
+            Event::By(0),
+        ];
+        press.into_iter().chain(events).collect()
     }
     /// The control under a right press of this pass, when no menu was opened for it. To be asked when everything is drawn.
     pub fn control_asked(&self) -> Option<Node> {

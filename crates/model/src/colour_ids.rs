@@ -40,6 +40,7 @@ pub const SPACES: &[&str] = &[
     "davinci-intermediate",
     "acescct",
     "acescc",
+    "cineon",
     "rec709",
     "rec709-g22",
     "srgb",
@@ -90,6 +91,11 @@ pub const ALIASES: &[&str] = &[
 /// Gamuts that a curve can have in place of its own ("nlog+ap1").
 pub const GAMUTS: &[&str] = &["davinci-wide", "rec2020", "p3-d65", "sgamut3cine", "ap1", "ap0"];
 pub const DRTS: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "none"];
+/// What the colours of the output stay in, its white, SDR in HDR and HDR in SDR: as they are stored ("" = the first, as it was before there was a choice).
+pub const GAMUT_LIMITS: &[&str] = &["", "p3", "rec709"];
+pub const WHITES: &[&str] = &["", "d60", "dci"];
+pub const SDR_TO_HDR: &[&str] = &["", "expand"];
+pub const HDR_TO_SDR: &[&str] = &["", "bt2408"];
 /// What stands in for a space that is not known: for what is shown, what is graded in, what a clip is.
 pub const OUTPUT: &str = "Rec.709 Gamma 2.4";
 pub const WORKING: &str = "DaVinci Intermediate";
@@ -108,7 +114,9 @@ pub fn known_drt(id: &str) -> bool {
     DRTS.contains(&id)
 }
 /// The texts of nodes and effects that name a space; nothing stands in for the one a node works in.
-const NAMED: [(&str, &str); 2] = [("in_space", "input colour space"), ("out_space", "output colour space")];
+const NAMED: [(&str, &str); 3] = [("in_space", "input colour space"), ("out_space", "output colour space"), ("node_space", "colour space of a node")];
+/// What a node may work on that is no colour space: CIE L*a*b*.
+pub const LAB: &str = "lab";
 pub const OWN: &str = "the space it works in";
 
 /// A name that this version does not know.
@@ -148,7 +156,7 @@ pub fn pipeline(p: &ColorPipeline, say: Say) {
 pub fn params(set: &crate::params::ParamSet, say: Say) {
     for (key, what) in NAMED {
         let id = set.find(key).and_then(|v| v.text.as_deref()).unwrap_or("");
-        if !id.is_empty() && !known_space(id) {
+        if !id.is_empty() && !known_space(id) && !(key == "node_space" && id == LAB) {
             say(what, id, OWN);
         }
     }
@@ -162,6 +170,16 @@ pub fn settings(c: &ColorSettings, say: Say) {
     }
     if !known_drt(&c.drt) {
         say("display transform", &c.drt, DRT);
+    }
+    for (what, id, known) in [
+        ("gamut limit", &c.gamut_limit, GAMUT_LIMITS),
+        ("white", &c.white, WHITES),
+        ("mapping of SDR into HDR", &c.sdr_to_hdr, SDR_TO_HDR),
+        ("mapping of HDR into SDR", &c.hdr_to_sdr, HDR_TO_SDR),
+    ] {
+        if !known.contains(&id.as_str()) {
+            say(what, id, "")
+        }
     }
 }
 pub fn media(m: &MediaItem, say: Say) {

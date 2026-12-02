@@ -171,6 +171,15 @@ impl Heads {
         let what = if ids.len() > 1 { trf("tl.n_tracks", &[("n", &ids.len().to_string())]) } else { l.label() };
         s.run(ui, "batch", json!({"ops": ops, "label": format!("{} · {what}", name.text)}));
     }
+    /// The button of the lock: it opens what is shut, also what keeps its clips where they are.
+    fn lock(&self, ui: &mut Ui, s: &mut Session, l: &Lane) {
+        let tk = &l.track;
+        match s.seq().filter(|q| !tk.locked && q.holds(tk)).cloned() {
+            None => self.set(ui, s, l, "locked", !tk.locked, tr(if tk.locked { "tl.unlock" } else { "tl.lock" })),
+            Some(_) if tk.position_lock => self.set(ui, s, l, "position_lock", false, tr("tl.open_places")),
+            Some(q) => drop(s.run(ui, "param_set", json!({"target": format!("timeline:{}", q.id), "values": {"position_lock": false}, "label": tr("tl.open_all").text}))),
+        }
+    }
     fn one(&mut self, ui: &mut Ui, s: &mut Session, g: &Geom, l: &Lane, tv: &mut TrackViews, asks: &mut Vec<Ask>) {
         let t = ui.theme;
         let r = l.head;
@@ -186,9 +195,23 @@ impl Heads {
         // the header is the track object
         let id = ui.make_id("header");
         let resp = ui.interact(r, id, Sense::CLICK | Sense::DRAG);
+        let pressed = ui.key_stop(pn_ui::prelude::Id::new("track.headers"), r, id);
+        if selected && s.sel.lead.as_ref() == Some(&o) {
+            ui.subject_at(r);
+        }
         // an automatic name is the id, which stands beside it already
         let own = if automatic_name(&tk.name) { String::new() } else { tk.name.clone() };
         let name = if own.is_empty() { l.label() } else { own.clone() };
+        // what is written there: a layer says so, a track in a folder which one; a layer that the listener hears stands out
+        let (shown, heard) = match s.seq() {
+            Some(q) if tk.feed.layer_of != 0 => {
+                let on = s.app.engine.sound.opened().is_some_and(|p| p.auditions().contains(&(tk.feed.layer_of, tk.id)));
+                (format!("↳{} {own}", q.track_label(tk.feed.layer_of)), on)
+            }
+            Some(q) if tk.folder != 0 => (q.folder(tk.folder).map_or(own.clone(), |f| if own.is_empty() { format!("{} ›", f.name) } else { format!("{} › {own}", f.name) }), false),
+            _ => (own.clone(), false),
+        };
+        let name_ink = if heard { ui.theme.accent } else { pro(ui.theme.text_2) };
         ui.node(id, "header", r, Role::Row, &name, |n| {
             n.flag(Flags::SELECTED, selected).flag(Flags::OFF, tk.muted).value(l.label());
             n.addr = addr(l);
@@ -197,7 +220,7 @@ impl Heads {
                 n.visible = rect(r.x + 66.0, r.y + 4.0, r.w - 82.0, 18.0).intersect(&n.visible);
             }
         });
-        if resp.clicked || resp.right_clicked && !selected {
+        if resp.clicked || pressed || resp.right_clicked && !selected {
             let mode = if resp.right_clicked { grammar::SelMode::Replace } else { grammar::select_mode(ui.input.mods) };
             if mode == grammar::SelMode::Replace {
                 s.click(o.clone(), None);
@@ -248,7 +271,14 @@ impl Heads {
             self.set(ui, s, l, "target", !tk.target, tr("tl.target"));
         }
         let video = l.kind != TrackKind::Audio;
-        let lock = Btn { key: "lock", icon: if tk.locked { "lock" } else { "unlock" }, letter: "", name: tr(if tk.locked { "tl.unlock" } else { "tl.lock" }), fill: tk.locked.then_some(t.bg_on), ink: if tk.locked { t.accent } else { pro(t.text_4) }, slash: false };
+        // (what keeps its clips where they are stands in the same place: one press opens it)
+        let shut = tk.locked || s.seq().is_some_and(|q| q.holds(&tk));
+        let (icon, says) = match (tk.locked, shut) {
+            (true, _) => ("lock", "tl.unlock"),
+            (_, true) => ("pin", if tk.position_lock { "tl.open_places" } else { "tl.open_all" }),
+            _ => ("unlock", "tl.lock"),
+        };
+        let lock = Btn { key: "lock", icon, letter: "", name: tr(says), fill: shut.then_some(t.bg_on), ink: if shut { t.accent } else { pro(t.text_4) }, slash: false };
         let sync = Btn { key: "sync", icon: "sync", letter: "", name: tr("tl.sync"), fill: None, ink: if tk.sync_lock { pro(t.text_2) } else { pro(t.text_4) }, slash: !tk.sync_lock };
         let eye = if video {
             Btn { key: "enabled", icon: if tk.muted { "eye_off" } else { "eye" }, letter: "", name: tr(if tk.muted { "tl.show_track" } else { "tl.hide_track" }), fill: tk.muted.then_some(t.bg_on), ink: if tk.muted { t.warn } else { pro(t.text_2) }, slash: false }
@@ -256,15 +286,15 @@ impl Heads {
             Btn { key: "enabled", icon: "", letter: "M", name: tr(if tk.muted { "tl.unmute" } else { "tl.mute" }), fill: tk.muted.then_some(t.bg_on), ink: if tk.muted { t.warn } else { pro(t.text_3) }, slash: false }
         };
         let solo = Btn { key: "solo", icon: "", letter: "S", name: tr("tl.solo"), fill: tk.solo.then_some(t.bg_on), ink: if tk.solo { t.accent } else { pro(t.text_3) }, slash: false };
-        let armed = s.armed.contains(&l.id);
-        let recording = false;
+        let armed = crate::audio::voice::armed(s, l.id);
+        let recording = armed && crate::audio::voice::busy(s);
         let arm = Btn { key: "arm", icon: "arm", letter: "", name: tr("tl.arm"), fill: recording.then_some(t.err_wash), ink: if armed { t.err } else { pro(t.text_3) }, slash: false };
         if two {
             if let Some((n, st)) = self.streams.get(&l.id).cloned() {
                 let sw = (ui.draw.text.width(&st, N10) + 4.0).ceil().clamp(26.0, 29.0);
                 let sr = rect(r.x + 36.0, y1, sw, 18.0);
                 let sid = ui.make_id("stream");
-                let so = ui.interact(sr, sid, Sense::CLICK | Sense::DRAG);
+                let so = ui.interact(sr, sid, Sense::PART | Sense::DRAG);
                 let h = ui.draw.hair();
                 ui.draw.stroke(sr, R3, h, t.line_strong);
                 let (tw, base) = (ui.draw.text.width(&st, N10), ui.draw.baseline(sr.cy(), N10));
@@ -287,11 +317,11 @@ impl Heads {
                     }
                 }
             }
-            self.name(ui, s, l, rect(r.x + 66.0, y1, (r.w - 66.0 - if tv.keyed.contains(&l.id) { 36.0 } else { 14.0 }).max(0.0), 18.0), &own, pro(t.text_2));
+            self.name(ui, s, l, rect(r.x + 66.0, y1, (r.w - 66.0 - if tv.keyed.contains(&l.id) { 36.0 } else { 14.0 }).max(0.0), 18.0), &shown, name_ink);
             let y2 = r.y + 26.0;
             let at = |x: f32| rect(r.x + x, y2, 18.0, 18.0);
-            if button(ui, at(6.0), lock, tk.locked, None).clicked {
-                self.set(ui, s, l, "locked", !tk.locked, tr(if tk.locked { "tl.unlock" } else { "tl.lock" }));
+            if button(ui, at(6.0), lock, shut, None).clicked {
+                self.lock(ui, s, l);
             }
             if button(ui, at(28.0), sync, tk.sync_lock, None).clicked {
                 self.set(ui, s, l, "sync_lock", !tk.sync_lock, tr("tl.sync"));
@@ -303,8 +333,7 @@ impl Heads {
                 self.set(ui, s, l, "solo", !tk.solo, tr("tl.solo"));
             }
             if !video && button(ui, at(94.0), arm, armed, None).clicked {
-                if armed { s.armed.retain(|i| *i != l.id) } else { s.armed.push(l.id) }
-                ui.repaint();
+                crate::audio::voice::arm(s, ui, l.id);
             }
             // where there is room; it is in the track's menu too
             let x = if video { 94.0 } else { 116.0 };
@@ -330,7 +359,7 @@ impl Heads {
             let h = 18.0f32.min(r.h - 4.0);
             let y = r.y + ((r.h - h) * 0.5).round();
             for (i, b) in [lock, eye, solo].into_iter().enumerate() {
-                let on = [tk.locked, tk.muted, tk.solo][i];
+                let on = [shut, tk.muted, tk.solo][i];
                 if x + 18.0 > end {
                     if on {
                         rest.push(if i == 1 { t.warn } else { t.accent });
@@ -338,13 +367,13 @@ impl Heads {
                     continue;
                 }
                 if button(ui, rect(x, y, 18.0, h), b, on, None).clicked {
-                    let (key, nm) = [("locked", tr("tl.lock")), ("muted", tr(if video { "tl.hide_track" } else { "tl.mute" })), ("solo", tr("tl.solo"))][i];
-                    self.set(ui, s, l, key, !on, nm);
+                    let (key, nm) = [("", tr("tl.lock")), ("muted", tr(if video { "tl.hide_track" } else { "tl.mute" })), ("solo", tr("tl.solo"))][i];
+                    if i == 0 { self.lock(ui, s, l) } else { self.set(ui, s, l, key, !on, nm) }
                 }
                 x += 22.0;
             }
             if x + 24.0 < end {
-                self.name(ui, s, l, rect(x + 4.0, y, end - x - 4.0, h), &own, pro(t.text_2));
+                self.name(ui, s, l, rect(x + 4.0, y, end - x - 4.0, h), &shown, name_ink);
             }
             if armed {
                 rest.push(t.err);
@@ -444,6 +473,15 @@ impl Heads {
         if o.hovered || o.held {
             let h = ui.draw.hair();
             ui.draw.rect(rect(r.x, l.head.b() - h, r.w, h), if o.held { t.accent } else { t.line_strong });
+        }
+        let pulled = ui.edge(id, r);
+        if pulled != 0.0 {
+            let sel = s.ids(Kind::Track);
+            let ids = if sel.contains(&l.id) { sel } else { vec![l.id] };
+            for t in s.seq().into_iter().flat_map(|q| ids.iter().filter_map(|i| q.track(*i))) {
+                tv.set_height(ui, t, tv.height(t) + pulled);
+            }
+            return;
         }
         if o.drag_started {
             let sel = s.ids(Kind::Track);

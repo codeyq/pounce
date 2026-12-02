@@ -1,5 +1,5 @@
 //! Search by name: 中文, pinyin, pinyin initials, English.
-use pn_ui::text::ct::to_latin;
+use pn_ui::text::latin::to_latin;
 use pn_ui::widgets::latin_initials;
 
 /// What a name can be found by, lower case.

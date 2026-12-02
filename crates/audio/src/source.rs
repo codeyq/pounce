@@ -162,13 +162,14 @@ pub(crate) fn announce(
             let (a, b) = (a.min(b), a.max(b));
             match c.kind {
                 ClipKind::Media => {
-                    if let Some(m) = p.media_item(c.media).and_then(|m| assets.get(m, c.stream, rate)) {
+                    for m in p.media_item(c.media).into_iter().flat_map(|m| m.info.streams(c.stream).into_iter().filter_map(|s| assets.get(m, s, rate))) {
                         out.push((m, a.to_scale(rate as i64), b.to_scale(rate as i64)));
                     }
                 }
                 ClipKind::Compound | ClipKind::Multicam if depth < crate::engine::MAX_DEPTH => {
                     if let Some(n) = p.seq(c.sequence) {
                         let only = (c.kind == ClipKind::Multicam).then_some(c.angle);
+                        let n = &crate::recorded::heard(p, n, only, crate::recorded::Recorded::of(c), t.feed.format, 0);
                         announce(p, n, only, (a, b + Time(1)), rate, assets, depth + 1, out);
                     }
                 }

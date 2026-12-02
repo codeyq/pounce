@@ -2,6 +2,7 @@
 //! What lies on one track stays under the settings of that track, and its transitions at the edges stay outside; what lies on several takes
 //! the settings of its tracks along.
 use super::primitives::{after_cut, before_cut};
+use crate::through::{one_source, reach};
 use super::transaction::{Ed, Sel, Tr};
 use crate::duck;
 use crate::mixing::Feed;
@@ -92,12 +93,14 @@ pub(super) fn same_sound(a: &Track, b: &Track, by: Time) -> bool {
     let quiet = !duck::on(a) && !duck::on(b);
     let sch = track_audio();
     let same = |s: &crate::params::ParamSchema, a: &ParamSet, b: &ParamSet, id: &str| {
-        let of = |p: &ParamSet, by: Time| -> (Option<Vec<Keyframe>>, crate::Around, [f32; 4], bool) {
+        let of = |p: &ParamSet, by: Time| {
             let off = p.is_off(id);
-            let keys = p.keys(id).filter(|k| !off && !k.is_empty()).map(|k| k.iter().map(|k| Keyframe { t: k.t + by, ..*k }).collect::<Vec<_>>());
+            let later = |k: &[Keyframe]| k.iter().map(|k| Keyframe { t: k.t + by, ..*k }).collect::<Vec<_>>();
+            let keys = p.keys(id).filter(|k| !off && !k.is_empty()).map(|k| later(k));
+            let axes = p.axes(id).filter(|_| keys.is_some()).map(|a| a.iter().map(|l| later(l)).collect::<Vec<_>>());
             let v = if keys.is_some() { [0.0; 4] } else { p.value(s, id, Time::ZERO) };
             let around = if keys.is_some() { p.around(id) } else { crate::Around::STAY };
-            (keys, around, v, off)
+            (keys, axes, around, v, off)
         };
         of(a, Time::ZERO) == of(b, by)
     };
@@ -472,6 +475,23 @@ impl View<'_, '_> {
     }
 
     // ------------------------------------------------------------- transitions at the edges
+    /// Subtitles go inside with their transitions; those that they share with one that stays outside cannot.
+    fn captions(&mut self) {
+        for s in self.of(TrackKind::Subtitle).copied().collect::<Vec<_>>() {
+            let (t, c) = (self.e.t(s.tr), self.c(&s));
+            let out = |x: Option<&ClipRef>| x.filter(|x| !self.ids.contains(&x.id)).cloned();
+            let (prev, next) = (out(t.adjacent_prev(s.i)), out(t.adjacent_next(s.i)));
+            let shown = self.shown(&s);
+            let pair = |u: &Clip, n: &Clip| format!("the transition between clip:{} and clip:{} is cut off: one of them stays outside", u.id, n.id);
+            let mut said = vec![];
+            said.extend(prev.as_ref().filter(|_| shown && active(&c.head).is_some()).map(|u| pair(u, c)));
+            said.extend(next.as_ref().filter(|n| shown && active(&n.head).is_some()).map(|n| pair(c, n)));
+            // (a tail beside a neighbour sleeps, and goes on sleeping without it)
+            let asleep = [prev.filter(|u| u.tail.is_some()).map(|u| u.id), next.filter(|_| c.tail.is_some()).map(|_| c.id)];
+            self.out.asleep.extend(asleep.into_iter().flatten());
+            said.into_iter().for_each(|w| self.differs(w))
+        }
+    }
     fn edges(&mut self, kind: TrackKind) {
         let half = match kind {
             TrackKind::Audio => self.out.audio.take(),
@@ -599,6 +619,25 @@ impl View<'_, '_> {
         None
     }
 }
+/// A transition reaches over the parts that a cut divided a clip into: it has to have them all. Those that have not, of these clips.
+pub(super) fn parts(s: &Sequence, clips: &[Id]) -> Vec<String> {
+    let mine = |c: &Clip| clips.contains(&c.id);
+    let mut out = vec![];
+    for t in s.tracks().filter(|t| on_air(s.list(t.kind), t)) {
+        for (i, c) in t.clips.iter().enumerate().filter(|(_, c)| mine(c) && c.enabled) {
+            let cut = |k: usize| k > 0 && k < t.clips.len() && mine(&t.clips[k - 1]) != mine(&t.clips[k]) && one_source(&t.clips[k - 1], &t.clips[k]);
+            let edges = [cut(i).then_some(c.start), cut(i + 1).then_some(c.end())];
+            if edges == [None; 2] {
+                continue;
+            }
+            let (head, tail) = reach(t, i);
+            if edges.iter().flatten().any(|p| head.is_some_and(|x| x > *p) || tail.is_some_and(|x| x < *p)) {
+                out.push(format!("a transition goes on in another part of clip:{} on {}, which stays outside", c.id, s.track_label(t.id)))
+            }
+        }
+    }
+    out
+}
 /// What has to be done so that it stays the same, and what cannot.
 pub(super) fn plan(e: &Ed, sel: &[Sel], a: Time, b: Time) -> Whole {
     let mut v = View { e, sel, ids: sel.iter().map(|s| s.id).collect(), a, b, out: Whole::default() };
@@ -606,7 +645,9 @@ pub(super) fn plan(e: &Ed, sel: &[Sel], a: Time, b: Time) -> Whole {
     v.sound();
     v.edges(TrackKind::Video);
     v.edges(TrackKind::Audio);
+    v.captions();
     let mut w = v.out;
+    w.differs.extend(parts(&e.s, &sel.iter().map(|s| s.id).collect::<Vec<_>>()));
     let up = |t: Time| e.s.rate.from_frame(e.s.rate.to_frame(t + e.fd() - Time(1)));
     w.lead = w.more.iter().map(|m| up(m.1)).max().unwrap_or_default().min(a);
     // a picture that is held at its first frame is held there only where nothing of another kind lies before it

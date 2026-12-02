@@ -97,9 +97,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, q: &Sequence, typing: &mut Option<Typi
     let t = ui.theme;
     let v = value(q, m, key);
     let id = it.resp.id.child(*key);
-    if ui.over_free(r) || ui.active() == id {
+    // (in the row that is chosen also for the keyboard)
+    if ui.over_free(r) || ui.active() == id || it.lit && ui.walks() {
         let b = c.cut_r(16.0);
-        let o = ui.interact(b, id, Sense::CLICK);
+        let o = ui.interact(b, id, if it.lit { Sense::PART } else { Sense::CLICK });
         ui.draw.icon(b, "rename", 12.0, if o.hovered { t.text_1 } else { t.text_3 });
         ui.tooltip(&o, tr("browser.edit_cell").text, None, Some(tr("browser.cell_tip").text));
         ui.node(id, *key, b, Role::Button, tr("browser.edit_cell").text, |n| n.min_hit = 14.0);
@@ -123,7 +124,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, q: &Sequence, typing: &mut Option<Typi
 fn colour(ui: &mut Ui, s: &mut Session, m: &Marker, c: &mut Rect, it: &ItemOut) {
     let b = c.cut_l(12.0);
     let id = it.resp.id.child("colour");
-    let o = ui.interact(b, id, Sense::CLICK);
+    let o = ui.interact(b, id, if it.lit { Sense::PART } else { Sense::CLICK });
     let chip = super::card::label_color(m.color).unwrap_or(ui.theme.text_3);
     let side = if o.hovered { 8.0 } else { 6.0 };
     ui.draw.rrect(rect(b.x, b.cy() - side * 0.5, side, side), 1.0, chip);

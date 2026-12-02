@@ -11,10 +11,13 @@ use pn_commands::tools::params::Target;
 use pn_model::*;
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
+use serde_json::json;
 
 pub const STRINGS: &[Entry] = &[
     ("clip.speed_ramp", "Speed ramp", "变速曲线"),
     ("clip.ramp_points", "{n} speed points", "{n} 个变速点"),
+    ("clip.stretch", "Stretch {n}", "第 {n} 段"),
+    ("clip.stretch_still", "The picture stands still here", "此段画面静止"),
     ("clip.duration", "Duration", "时长"),
     ("clip.source_range", "Source range", "源范围"),
     ("clip.ramped", "The speed follows its ramp", "速度由变速曲线决定"),
@@ -126,6 +129,7 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         if let Some(p) = &mut text {
             title::show(g, ui, s, p, objs);
         }
+        super::zones::show(g, ui, s, objs);
         if let Some(p) = &mut own {
             if p.index("generator").is_some() {
                 g.plain_group(ui, s, p, "generator", Head::new("clip/generator"));
@@ -135,6 +139,7 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             g.plain_group(ui, s, p, "transform", Head::new("clip/transform"));
             g.group(ui, s, p, "composite", Head::new("clip/composite"), &["fade_curve"], |_, _, _, _| {});
             g.plain_group(ui, s, p, "crop", Head::new("clip/crop").closed());
+            g.plain_group(ui, s, p, "input_sizing", Head::new("clip/input_sizing").closed());
         }
     }
     if (g.on(Tab::Video) || g.on(Tab::Audio) && only_audio) && own.is_some() {
@@ -193,14 +198,33 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         p.apply(ui, s);
     }
 }
+/// A keyframe of anything: of the clip, of what it is made of, of an effect or of its grade.
+fn has_keys(c: &pn_model::Clip) -> bool {
+    let of = |e: &pn_model::Effect| e.params.any_animated();
+    c.video.any_animated()
+        || c.audio.any_animated()
+        || c.gen_params.any_animated()
+        || c.fx.iter().chain(&c.afx).any(of)
+        || c.grade.iter().any(|g| g.nodes.iter().any(|n| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated())))
+}
 /// Speed, direction, interpolation; the ramp is edited as a lane of the keyframe editor.
 fn speed(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[Obj]) {
     let lead = clips(s, &objs[..1]).next().cloned();
     let ramp = lead.as_ref().map_or(0, |c| c.remap.len());
     // sound has no frames to interpolate
     let sound = objs.iter().all(|o| matches!(o, Obj::Clip(i) if on_audio(s, *i)));
-    let skip: &[&str] = if sound { &["retime", "freeze"] } else { &[] };
-    g.group(ui, s, p, "retime", Head::new("clip/speed"), skip, |g, ui, s, _| {
+    // how motion is estimated is of optical flow
+    let flows = clips(s, objs).any(|c| c.retime == pn_model::RetimeMode::OpticalFlow);
+    let mut skip: Vec<&str> = match (sound, flows) {
+        (true, _) => vec!["retime", "flow_range", "flow_quality", "freeze"],
+        (_, false) => vec!["flow_range", "flow_quality"],
+        _ => vec![],
+    };
+    // what keyframes go with is asked where there are any (or where it was said)
+    if !clips(s, objs).any(|c| has_keys(&c) || c.keys_go != Default::default()) {
+        skip.push("keys_go")
+    }
+    g.group(ui, s, p, "retime", Head::new("clip/speed"), &skip, |g, ui, s, _| {
         let Some(c) = lead else { return };
         super::length::row(g, ui, s, objs);
         if objs.len() == 1 {
@@ -225,7 +249,55 @@ fn speed(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[Obj
                 crate::keyframes::open_ramp(ui, s, c.id);
             }
         }
+        if ramp > 1 && objs.len() == 1 {
+            stretches(g, ui, s, &c);
+        }
     });
+}
+/// The speed of each stretch of a ramp in percent: typed, pulled, put back to 100 %; what follows moves (`speed op=stretch`).
+fn stretches(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &Clip) {
+    if !g.plain(tr("clip.speed_ramp").text) {
+        return;
+    }
+    let (from, to) = (c.key_origin, c.key_origin + c.dur);
+    let on = |t: Time| c.start + (t - c.key_origin);
+    let rate = s.rate();
+    let tc = |t: Time| rate.timecode(rate.to_frame_round(t), false);
+    let list: Vec<(usize, Time, Time, f64)> = c
+        .remap
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| w[0].t < to && w[1].t > from && w[1].t > w[0].t)
+        .map(|(i, w)| (i, w[0].t, w[1].t, (w[1].src - w[0].src).0 as f64 / (w[1].t - w[0].t).0 as f64))
+        .take(24)
+        .collect();
+    for (n, (i, a, b, speed)) in list.into_iter().enumerate() {
+        g.shown += 1;
+        let name = trf("clip.stretch", &[("n", &(n + 1).to_string())]);
+        let id = format!("stretch{i}");
+        let addr = format!("clip:{}.{id}", c.id);
+        let still = tr("clip.stretch_still").text;
+        let reason = g.reason.clone().or_else(|| (speed == 0.0).then(|| still.to_string()));
+        let help = format!("{} – {}", tc(on(a.max(from)) - c.start), tc(on(b.min(to)) - c.start));
+        let d = ParamDesc { name: &name, unit: "%", decimals: Some(1), min: 1.0, max: 10_000.0, smin: 1.0, smax: 400.0, help: &help, ..ParamDesc::float(&id, "").def(100.0) };
+        // (backwards it is as fast: a stretch keeps its direction)
+        let v = ParamVal { addr: &addr, reason: reason.as_deref(), ..ParamVal::scalar((speed.abs() * 100.0) as f32) };
+        let label = format!("{name} · {}", c.name);
+        // its beginning does not move when it is made faster or slower
+        let at = on(a.max(from)).secs();
+        let args = |x: f32| json!({"op": "stretch", "clip": format!("clip:{}", c.id), "at": at, "percent": (x as f64 * 10.0).round() / 10.0});
+        for act in ui.param_row(&d, &v) {
+            match act {
+                ParamAct::Set { v, phase, .. } => s.set(ui, phase, &label, "speed", args(v[0])),
+                ParamAct::Reset => {
+                    let mut a = args(100.0);
+                    a["label"] = json!(label);
+                    s.run(ui, "speed", a);
+                }
+                _ => {}
+            }
+        }
+    }
 }
 fn source_tc(s: &Session, c: &Clip, t: Time) -> String {
     match s.f.p.media.get(&c.media) {

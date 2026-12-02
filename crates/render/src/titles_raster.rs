@@ -50,6 +50,8 @@ pub(super) struct Caches {
     pub once: Lru<()>,
     /// Whether a text has the same letterforms at two sizes.
     pub optical: Lru<bool>,
+    /// How much smaller a text is in its frame.
+    pub fitted: Lru<f32>,
     /// Titles that have been made ahead of time.
     prepared: Lru<()>,
     /// Runs of characters, by the text and how they are written.
@@ -67,6 +69,7 @@ pub(super) fn caches() -> &'static Mutex<Caches> {
             still: Lru::new(400 << 20),
             once: Lru::new(256),
             optical: Lru::new(256),
+            fitted: Lru::new(256),
             prepared: Lru::new(256),
             runs: Lru::new(256),
             ramps: Lru::new(64),
@@ -114,7 +117,13 @@ pub(super) fn layout_of(spec: &Spec) -> Arc<TextLayout> {
     // filled lines depend on the width itself
     let filled = if spec.fills() { spec.max_width.to_bits() as u64 + 1 } else { 0 };
     let key = |w: &Wrap| hash64(&[w.key(spec.max_width).to_le_bytes(), filled.to_le_bytes()].concat(), base);
-    let wrap = caches().lock().wraps.get(base);
+    // one that never breaks says nothing about where one of a width does
+    let free = !spec.max_width.is_finite();
+    let unbroken = hash64(&[2], base);
+    if let Some(l) = free.then(|| caches().lock().layouts.get(unbroken)).flatten() {
+        return l;
+    }
+    let wrap = caches().lock().wraps.get(base).filter(|_| !free);
     if let Some(w) = wrap
         && let Some(l) = caches().lock().layouts.get(key(&w))
     {
@@ -133,9 +142,11 @@ pub(super) fn layout_of(spec: &Spec) -> Arc<TextLayout> {
     for f in l.fallback.iter().filter(|f| f.font.is_none()) {
         logw!("titles", "no installed font has {}", f.text);
     }
-    let k = key(&l.wrap);
+    let k = if free { unbroken } else { key(&l.wrap) };
     let mut c = caches().lock();
-    c.wraps.put(base, l.wrap.clone(), 1);
+    if !free {
+        c.wraps.put(base, l.wrap.clone(), 1);
+    }
     c.layouts.put(k, l.clone(), 1);
     l
 }

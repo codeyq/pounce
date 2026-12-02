@@ -681,3 +681,44 @@ fn renders_have_no_windows_and_a_plug_in_without_one_says_so() {
     });
     assert_eq!(*all.lock().unwrap(), [Say::Shown(false)]);
 }
+/// A window that is asked for while its unit is still being opened (the helper runs, the plug-in is not in it yet): the unit is not ready, which is said, and
+/// nobody is told that it has no window. It comes when it is asked for again.
+#[test]
+fn a_unit_that_is_being_opened_is_not_told_to_have_no_window() {
+    setup();
+    let _g = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    use au::control::{self, Say};
+    control::take();
+    let of = number("test:slow");
+    let all = std::sync::Arc::new(std::sync::Mutex::new((vec![], vec![])));
+    let keep = all.clone();
+    playing("test:slow", 48000 * 4, 2.0, move |k, _| {
+        let mut g = keep.lock().unwrap();
+        let (v, why) = &mut *g;
+        let until = |limit: std::time::Instant, is: &mut dyn FnMut() -> bool| {
+            while !is() && std::time::Instant::now() < limit {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        if k == 2 {
+            // from the first moment on that there is somebody to ask
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            until(limit, &mut || match control::show(of) {
+                Ok(()) => true,
+                Err(e) => {
+                    if control::opening(of) {
+                        assert!(!control::ready(of));
+                        why.push(e.to_string())
+                    }
+                    false
+                }
+            });
+            until(limit, &mut || said(v, "test:slow") > 0);
+        }
+        said(v, "test:slow");
+        false
+    });
+    let (v, why) = all.lock().unwrap().clone();
+    assert!(v.first() == Some(&Say::Shown(true)) && !v.contains(&Say::Shown(false)), "{v:?}");
+    assert!(!why.is_empty() && why.iter().all(|w| w.contains("still being opened")), "{why:?}");
+}

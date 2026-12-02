@@ -56,14 +56,18 @@ pub const STRINGS: &[pn_ui::i18n::Entry] = &[
     ("index.speed", "Speed changes", "变速"),
     ("index.effects", "Effects", "效果"),
     ("index.ungraded", "Not graded", "未调色"),
+    ("index.long", "Long shots", "长镜头"),
+    ("index.short", "Short shots", "短镜头"),
+    ("index.jump", "Jump cuts", "跳切"),
 ];
 /// What the list can be narrowed to: the words of `timeline_index` with their names.
-const ONLY: [(&str, &str); 10] = [("", "index.all"), ("through", "index.through"), ("repeated", "index.repeated"), ("offline", "index.offline"), ("flagged", "index.flagged"), ("gap", "index.gap"), ("disabled", "index.disabled"), ("speed", "index.speed"), ("effects", "index.effects"), ("ungraded", "index.ungraded")];
+const ONLY: [(&str, &str); 13] = [("", "index.all"), ("through", "index.through"), ("repeated", "index.repeated"), ("offline", "index.offline"), ("flagged", "index.flagged"), ("gap", "index.gap"), ("disabled", "index.disabled"), ("speed", "index.speed"), ("effects", "index.effects"), ("ungraded", "index.ungraded"), ("long", "index.long"), ("short", "index.short"), ("jump_cut", "index.jump")];
 /// Places of the lists that are not clips.
 const MARKERS: usize = 1;
 const COMMENTS: usize = 3;
 const VERSIONS: usize = 4;
 const SUBTITLES: usize = 5;
+const TRACKS: usize = 6;
 #[derive(Default)]
 pub struct Index {
     what: usize,
@@ -101,11 +105,11 @@ impl Index {
         let hair = ui.draw.hair();
         ui.draw.rect(rect(bar.x, bar.b() - hair, bar.w, hair), t.line_soft);
         let mut b = bar.inset2(6.0, 3.0);
-        let names = [Choice::new("edits", tr("index.edits").text), Choice::new("markers", tr("index.markers").text), Choice::new("audio", tr("index.audio").text), Choice::new("comments", tr("comments.title").text), Choice::new("versions", tr("versus.title").text), Choice::new("subtitles", tr("index.subtitles").text)];
+        let names = [Choice::new("edits", tr("index.edits").text), Choice::new("markers", tr("index.markers").text), Choice::new("audio", tr("index.audio").text), Choice::new("comments", tr("comments.title").text), Choice::new("versions", tr("versus.title").text), Choice::new("subtitles", tr("index.subtitles").text), Choice::new("tracks", tr("tracklist.title").text)];
         let w = Segmented::width(ui, &names);
         let mut what = self.what;
         // with room for what narrows the list and for the search behind it, whichever list it is
-        if w + 66.0 + 150.0 <= b.w {
+        if w + 160.0 <= b.w {
             Segmented::new("show", &names).at(b.cut_l(w)).show(ui, &mut what);
         } else {
             Dropdown::new(Caption::keyed("show", tr("index.show").text), &names).at(b.cut_l((b.w * 0.5).min(120.0))).show(ui, &mut what);
@@ -147,6 +151,9 @@ impl Index {
         if self.what == COMMENTS {
             return self.comments.ui(ui, s, r, &q, &self.search);
         }
+        if self.what == TRACKS {
+            return super::tracks::ui(ui, s, r, &q, &self.search);
+        }
         if self.what == VERSIONS {
             return self.versus.ui(ui, s, r, &q, &self.search);
         }
@@ -159,7 +166,7 @@ impl Index {
                 self.replace_row(ui, s, &q, &mut r)
             }
         }
-        let list = self.rows(&q, &s.f.p);
+        let list = self.rows(&q, &s.f.p, (s.prefs.timeline_pace_long, s.prefs.timeline_pace_short));
         if list.is_empty() {
             if !self.search.is_empty() {
                 return super::no_match(ui, r, &mut self.search);
@@ -331,9 +338,9 @@ impl Index {
         b.cut_r(4.0);
         TextField::new(tr("index.with")).at(b).show(ui, &mut self.with);
     }
-    fn rows(&mut self, q: &SequenceRef, p: &ProjectRef) -> Arc<Vec<Obj>> {
+    fn rows(&mut self, q: &SequenceRef, p: &ProjectRef, pace: (f32, f32)) -> Arc<Vec<Obj>> {
         let mut h = StableHasher::default();
-        (Arc::as_ptr(q) as usize, Arc::as_ptr(p) as usize, q.id, self.what, self.only, self.hue, &self.search, &self.sort, self.replacing.then_some(self.how)).hash(&mut h);
+        (Arc::as_ptr(q) as usize, Arc::as_ptr(p) as usize, q.id, self.what, self.only, self.hue, &self.search, &self.sort, self.replacing.then_some(self.how), pace.0.to_bits(), pace.1.to_bits()).hash(&mut h);
         let key = h.finish();
         if let Some((k, v)) = &self.list {
             if *k == key {
@@ -341,6 +348,16 @@ impl Index {
             }
         }
         let hit = |words: &[&str]| self.search.is_empty() || find::matches(&self.search, &find::words_of(words));
+        if !self.search.is_empty() {
+            // (thousands of them, and each is found by what it sounds like)
+            let tracks: &[TrackRef] = if self.what == SUBTITLES { &q.subs } else if self.what == 0 { &q.video } else { &q.audio };
+            let clips = || tracks.iter().flat_map(|t| t.clips.iter());
+            if self.what == SUBTITLES {
+                pn_ui::text::latin::ahead(clips().flat_map(|c| [c.gen_params.text("text"), c.note.as_str()]))
+            } else if self.what != MARKERS {
+                pn_ui::text::latin::ahead(clips().flat_map(|c| [c.name.as_str(), c.note.as_str()]))
+            }
+        }
         let mut v: Vec<(Obj, Row)> = vec![];
         self.marks.clear();
         if self.what == MARKERS {
@@ -379,16 +396,26 @@ impl Index {
             }
         } else {
             let only = ONLY[self.only.min(ONLY.len() - 1)].0;
+            // what the pace of the cut says of pictures
+            let mut paced: std::collections::HashMap<pn_base::Id, Vec<&str>> = Default::default();
+            if self.what == 0 {
+                let l = pn_model::cut_pace::Limits { long: Time::from_secs(pace.0 as f64), short: q.rate.from_frame(pace.1.round() as i64) };
+                let (shots, flagged) = pn_model::cut_pace::check(q, l);
+                for x in &flagged {
+                    shots[x.shot].clips.iter().for_each(|c| paced.entry(*c).or_default().push(x.what.id()))
+                }
+            }
+            let is = |c: pn_base::Id, w: &str| paced.get(&c).is_some_and(|v| v.contains(&w));
             let events = pn_commands::lists::events(q, &Default::default());
             let mut keep = std::collections::HashSet::new();
             self.remarks.clear();
             for e in &events {
                 let Some(c) = e.clip else { continue };
-                let words: Vec<&str> = [("through", "index.through"), ("repeated", "index.repeated"), ("offline", "index.offline")].iter().filter(|w| pn_commands::event_is(p, q, e, w.0)).map(|w| tr(w.1).text).collect();
+                let words: Vec<&str> = [("through", "index.through"), ("repeated", "index.repeated"), ("offline", "index.offline")].iter().filter(|w| pn_commands::event_is(p, q, e, w.0)).map(|w| tr(w.1).text).chain([("long", "index.long"), ("short", "index.short"), ("jump_cut", "index.jump")].iter().filter(|w| is(c.id, w.0)).map(|w| tr(w.1).text)).collect();
                 if !words.is_empty() {
                     self.remarks.insert(c.id, words.join(" · "));
                 }
-                if only.is_empty() || pn_commands::event_is(p, q, e, only) {
+                if only.is_empty() || is(c.id, only) || pn_commands::event_is(p, q, e, only) {
                     keep.insert(c.id);
                 }
             }

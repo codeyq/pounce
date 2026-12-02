@@ -8,7 +8,8 @@
 //!    a link of their own, unless a partner that was not cut still holds both sides together.
 //!  * Ripple edits (`ripple.rs`, G-97) move what begins at or after the edit point, on the edited tracks and those that follow
 //!    (`RippleTracks`: by default unlocked tracks with `sync_lock`), and sequence markers. Only the edit's own target tracks are ever
-//!    cut. A track that cannot follow stays whole and is named in the `RippleReport`. A ripple that changes or moves a clip
+//!    cut. A track that cannot follow stays whole and is named in the `RippleReport`. Linked captions belong to the edit of their
+//!    clip: they lose what they say in time that closes. A ripple that changes or moves a clip
 //!    whose linked partner lies on a locked track is refused.
 //!  * Content stays put: keyframes, clip markers and the source frame at each moment survive every cut, trim and move.
 //!  * Head/tail transitions stay attached to their clip, are clamped to the clip lengths, and a head transition is dropped only
@@ -24,24 +25,31 @@ mod attributes;
 mod auto_select;
 mod build;
 mod chapters;
+mod cleanup;
 mod clipboard;
 mod comp;
+mod compare;
 mod durations;
 mod follow;
 mod gaps;
+pub mod layers;
 mod grade;
 mod grade_ripple;
 mod handles;
+mod kept;
+mod keys_go;
 mod locked;
 mod markers;
 mod marks;
 mod nearest;
 mod multicam;
 mod nest;
+mod outlines;
 mod place;
 mod points;
 mod refit;
 mod primitives;
+pub mod ramps;
 mod range;
 mod replace;
 mod retime;
@@ -49,6 +57,7 @@ mod ripple;
 mod sound;
 mod set_source;
 mod shared;
+mod shared_nodes;
 mod source;
 mod swap;
 mod synced;
@@ -57,6 +66,7 @@ mod tracks;
 mod transaction;
 mod trim;
 mod trim_set;
+pub mod warp;
 mod whole;
 pub use align::*;
 pub use arrange::*;
@@ -64,13 +74,17 @@ pub use attributes::*;
 pub use auto_select::*;
 pub use build::*;
 pub use chapters::*;
+pub use cleanup::*;
 pub use clipboard::*;
 pub use comp::*;
+pub use compare::{Difference, Compared, compare, pair_clips, same_source, take_over, take_over_from, in_these_numbers, Others};
 pub use durations::*;
 pub use gaps::*;
 pub use grade::*;
 pub use grade_ripple::*;
 pub use handles::*;
+pub use kept::*;
+pub use locked::{held_why, kept_places, lock_track, open_places, unlink_widows};
 pub use marks::*;
 pub use nearest::*;
 pub use multicam::*;
@@ -85,6 +99,7 @@ pub use ripple::{RippleMoved, RippleOptions, RippleReport, RippleTracks, followi
 pub use sound::*;
 pub use set_source::set_source;
 pub use shared::*;
+pub use shared_nodes::*;
 pub use source::{handle_head, handle_tail};
 pub use swap::*;
 pub use synced::*;
@@ -95,7 +110,7 @@ pub use trim_set::*;
 pub(crate) use arrange::content_goes_on;
 pub(crate) use primitives::{after_cut, before_cut, fresh_fx, fresh_grade, fresh_ids, trim_head, trim_tail};
 pub(crate) use source::{Src, nests};
-pub(crate) use transaction::settle_sequence;
+pub use transaction::settle_sequence;
 
 /// Clip speeds an edit accepts (1 = 100 %).
 pub const SPEED_MIN: f64 = 0.01;
@@ -126,8 +141,10 @@ pub struct SourceSpec {
     /// Marks of the sound in source time, where they are not those of the picture.
     pub sound_in: Option<Time>,
     pub sound_out: Option<Time>,
+    /// A timeline: taken apart into its clips where it is placed; None = as it says itself (`Sequence::decompose`).
+    pub decompose: Option<bool>,
 }
-impl Default for SourceSpec { fn default() -> Self { SourceSpec { kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, generator: String::new(), src_in: None, src_out: None, want_video: true, want_audio: true, video_stream: 0, sound_streams: None, speed: 1.0, name: None, sound_in: None, sound_out: None } } }
+impl Default for SourceSpec { fn default() -> Self { SourceSpec { kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, generator: String::new(), src_in: None, src_out: None, want_video: true, want_audio: true, video_stream: 0, sound_streams: None, speed: 1.0, name: None, sound_in: None, sound_out: None, decompose: None } } }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaceMode {

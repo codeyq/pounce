@@ -255,12 +255,10 @@ impl Pattern {
         Ok(out)
     }
 }
-/// Not part of a longer Latin word or number.
+/// Not part of a longer word or number where words are parted.
 fn alone(text: &str, a: usize, b: usize) -> bool {
-    let latin = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() && (c as u32) < 0x2E80);
-    let inner = &text[a..b];
-    !(latin(text[..a].chars().next_back()) && latin(inner.chars().next()))
-        && !(latin(text[b..].chars().next()) && latin(inner.chars().next_back()))
+    let edge = |i: usize| pn_model::transcript::word_edge(text[..i].chars().next_back(), text[i..].chars().next());
+    edge(a) && edge(b)
 }
 fn looks(l: Look, text: &str, at: usize) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
@@ -317,6 +315,11 @@ mod tests {
         assert_eq!(p.find_all("Art, start, art艺术").len(), 2);
         let p = Pattern::new("光", false, false, true).unwrap();
         assert_eq!(p.find_all("时光里的光").len(), 2, "Chinese has no spaces between words");
+        // nor have Thai, Lao, Khmer and Burmese; a part of a syllable is no word, and Latin words among them are
+        for (find, text, n) in [("ทะเลสาบ", "เราพักที่ทะเลสาบไซรัมเมื่อวาน", 1), ("ที", "ที่นี่ที", 1), ("ก", "เกม ก", 1), ("ທະເລ", "ພວກເຮົາໄປທະເລສາບ", 1), ("បឹង", "យើងស្នាក់នៅបឹងសៃរ៉ាំ", 1), ("ကန်", "ဆိုင်ရမ်ကန်မှာ", 1), ("Sayram", "ไปSayramเมื่อวาน Sayrams", 1), ("๒", "๑๒ ๒", 1), ("cafe", "cafe\u{301} cafe", 1)] {
+            let p = Pattern::new(find, false, false, true).unwrap();
+            assert_eq!(p.find_all(text).len(), n, "{find} in {text}");
+        }
     }
     /// No pattern hangs it, and what is found is a match.
     #[test]

@@ -76,7 +76,7 @@ pub(crate) fn taken(p: &Project) -> Vec<String> {
 }
 
 // ------------------------------------------------------------------ names
-const PARAMS: [&str; 2] = ["in_space", "out_space"];
+const PARAMS: [&str; 3] = ["in_space", "out_space", "node_space"];
 fn of_params(s: &ParamSet, f: &mut dyn FnMut(&str)) {
     for k in PARAMS {
         if let Some(t) = s.find(k).and_then(|v| v.text.as_deref()) {

@@ -45,10 +45,12 @@ impl Snapshots {
             let lit = ui.row_fill(r, false, o.hovered, false);
             ui.draw.icon(rect(r.x + 10.0, r.y, 14.0, r.h), "pin", 14.0, t.promote_if(t.text_3, lit));
             let mut b = rect(r.x + 30.0, r.y, r.w - 36.0, r.h);
+            let mut looked = false;
             for (key, icon, tip, remove) in [("remove", "trash", "snapshots.remove", true), ("restore", "undo", "snapshots.restore", false)] {
                 let x = b.cut_r(22.0);
                 let bid = ui.make_id((key, i));
-                let bo = ui.interact(x, bid, Sense::CLICK);
+                let bo = ui.interact(x, bid, Sense::PART);
+                looked |= !remove && ui.walks() && ui.has_focus(bid);
                 let label = trf(tip, &[("name", name)]);
                 ui.draw.icon(x, icon, 14.0, if bo.hovered { t.text_1 } else { t.promote_if(t.text_3, lit) });
                 ui.tooltip(&bo, &label, None, None);
@@ -69,7 +71,7 @@ impl Snapshots {
             if o.double_clicked {
                 act = Some((i, false));
             }
-            if o.hovered && !ui.pointer_busy() {
+            if (o.hovered || looked) && !ui.pointer_busy() {
                 let (uid, name) = (&list[i].0, &list[i].1);
                 s.hover_preview(ui, name, &format!("snapshot/{uid}"), "snapshot", json!({"op": "restore", "id": uid}));
             }

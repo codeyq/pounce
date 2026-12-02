@@ -21,6 +21,7 @@ pub const STRINGS: &[Entry] = &[
     ("item.created", "Created", "创建时间"),
     ("item.firmware", "Firmware", "固件"),
     ("item.profile", "Picture profile", "图片配置"),
+    ("item.recording", "Recording format", "录制格式"),
     ("item.picture", "Picture", "画面"),
     ("item.sound", "Sound", "声音"),
     ("item.camera", "Camera", "摄影机"),
@@ -100,6 +101,16 @@ pub const STRINGS: &[Entry] = &[
     ("item.q_shake", "Shake", "抖动"),
     ("item.q_flaws", "Flaws", "缺陷"),
     ("item.q_best", "Best frames", "最佳帧"),
+    ("item.shot_size", "Shot size", "景别"),
+    ("item.shot_people", "People", "人数"),
+    ("item.shot_colors", "Dominant colors", "主色"),
+    ("size.extreme_wide", "extreme wide", "大远景"),
+    ("size.wide", "wide", "全景"),
+    ("size.medium_wide", "medium wide", "中全景"),
+    ("size.medium", "medium", "中景"),
+    ("size.medium_close", "medium close-up", "中近景"),
+    ("size.close", "close-up", "特写"),
+    ("size.extreme_close", "extreme close-up", "大特写"),
     ("item.heard", "Heard", "听到的内容"),
     ("item.priming", "Codec padding", "编码填充"),
     ("item.priming_n", "{before} samples before and {behind} behind, taken off", "首 {before}、尾 {behind} 个采样,已去除"),
@@ -137,10 +148,11 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, kind: Kind, objs: &[Obj]
         Kind::Bin => bin(g, ui, s, objs),
         Kind::Marker | Kind::Still => {
             let mut own = Params::own(s, objs, |_| true);
-            if let Some(p) = &mut own {
+            let mut sizing = if kind == Kind::Still { Params::table(s, objs, Table::Sizing, |_| true) } else { None };
+            for p in [&mut own, &mut sizing].into_iter().flatten() {
                 all_groups(g, ui, s, p, "item");
             }
-            if let Some(p) = own {
+            for p in [own, sizing].into_iter().flatten() {
                 p.apply(ui, s);
             }
         }
@@ -170,6 +182,7 @@ fn media(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     if g.on(Tab::Metadata) {
         g.plain_group(ui, s, p, "general", Head::new("media/general"));
         g.plain_group(ui, s, p, "take", Head::new("media/take"));
+        super::custom::media(g, ui, s, objs);
     }
     if objs.len() == 1 && g.on(Tab::Audio) {
         super::multicam::media(g, ui, s, &m);
@@ -198,6 +211,9 @@ fn media(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             quality(g, ui, s, &m);
         }
         facts(g, ui, &m, false);
+    }
+    if objs.len() == 1 && video {
+        crate::scenes::section(g, ui, s, &m);
     }
     if objs.len() == 1 && g.on(Tab::Metadata) {
         usage(g, ui, s, &m);
@@ -285,6 +301,7 @@ fn codec_name(id: &str) -> String {
 const META: &[(&str, &str)] = &[
     ("camera.make", "item.make"),
     ("camera.model", "item.model"),
+    ("recording", "item.recording"),
     ("lens", "item.lens"),
     ("iso", "item.iso"),
     ("shutter", "item.shutter"),
@@ -304,6 +321,9 @@ const QUALITY: &[(&str, &str)] = &[
     ("quality.exposure", "item.q_exposure"),
     ("quality.shake", "item.q_shake"),
     ("quality.flaws", "item.q_flaws"),
+    ("shot.size", "item.shot_size"),
+    ("shot.people", "item.shot_people"),
+    ("shot.colors", "item.shot_colors"),
     ("slate.production", "item.slate_production"),
     ("slate.roll", "item.slate_roll"),
     ("slate.scene", "item.slate_scene"),
@@ -312,6 +332,19 @@ const QUALITY: &[(&str, &str)] = &[
     ("slate.camera", "item.slate_camera"),
 ];
 const BEST: &str = "quality.best_frames";
+fn size(s: &str) -> &str {
+    let k = match s {
+        "extreme_wide" => "size.extreme_wide",
+        "wide" => "size.wide",
+        "medium_wide" => "size.medium_wide",
+        "medium" => "size.medium",
+        "medium_close" => "size.medium_close",
+        "close" => "size.close",
+        "extreme_close" => "size.extreme_close",
+        _ => return s,
+    };
+    tr(k).text
+}
 fn flaw(f: &str) -> &str {
     let k = match f {
         "blurred" => "flaw.blurred",
@@ -367,6 +400,7 @@ fn quality(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &MediaItem) {
         .filter_map(|(k, name)| {
             let v = m.info.meta.get(*k)?;
             let v = match *k {
+                "shot.size" => v.split(", ").map(size).collect::<Vec<_>>().join(", "),
                 "quality.flaws" => v.split(", ").map(flaw).collect::<Vec<_>>().join(", "),
                 _ => v.clone(),
             };
@@ -665,8 +699,9 @@ fn timeline(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     let mut own = Params::own(s, objs, |_| true);
     let active = s.seq().is_some_and(|q| q.id == id);
     let mut master = if active && objs.len() == 1 { Params::table(s, objs, Table::Main, |_| true) } else { None };
-    let mut color = Params::own(s, &[Obj::Project], |d| matches!(d.id, "drt" | "drt_contrast" | "paper_white"));
-    for p in [&mut own, &mut master, &mut color].into_iter().flatten() {
+    let mut color = Params::own(s, &[Obj::Project], |d| matches!(d.id, "drt" | "drt_contrast" | "paper_white" | "sdr_to_hdr" | "hdr_to_sdr" | "gamut_limit" | "white" | "gamut_compress"));
+    let mut sizing = if active && objs.len() == 1 { Params::table(s, objs, Table::Sizing, |_| true) } else { None };
+    for p in [&mut own, &mut master, &mut color, &mut sizing].into_iter().flatten() {
         p.with_ui(ui);
     }
     {
@@ -702,6 +737,19 @@ fn timeline(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         if let Some(p) = &mut color {
             g.plain_group(ui, s, p, "color", Head { note: tr("item.colour_of").text, ..Head::new("timeline/project_color").closed() });
         }
+        if let Some(p) = &mut sizing {
+            g.group(ui, s, p, "output_sizing", Head::new("timeline/output_sizing").closed(), &[], |g, ui, s, _| {
+                let name = tr("sizing.preset").text;
+                if g.plain(name) {
+                    g.shown += 1;
+                    let r = ui.alloc_fill(dim::ROW);
+                    if ui.builds(r) {
+                        let v = labelled(ui, r, name);
+                        crate::desk::sizing::chooser(ui, s, v, 3, &[Obj::Timeline(id)]);
+                    }
+                }
+            });
+        }
         if active && objs.len() == 1 {
             fx::picture(g, ui, s, &Obj::Timeline(id));
         }
@@ -723,7 +771,7 @@ fn timeline(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     if g.on(Tab::Nodes) && active {
         nodes::timeline(g, ui, s, id);
     }
-    for p in [own, master, color].into_iter().flatten() {
+    for p in [own, master, color, sizing].into_iter().flatten() {
         p.apply(ui, s);
     }
 }
@@ -769,6 +817,7 @@ fn project(g: &mut Grid, ui: &mut Ui, s: &mut Session) {
     cameras(g, ui, s);
     g.plain_group(ui, s, p, "raw", Head::new("project/raw").closed());
     g.plain_group(ui, s, p, "files", Head::new("project/files").closed());
+    super::custom::project(g, ui, s);
     saving(g, ui, s);
     if let Some(p) = own {
         p.apply(ui, s);
@@ -1135,8 +1184,9 @@ fn library(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
                 // what one's own preset has that is not as delivered
                 for (k, v) in &values {
                     let d = sc.defs.iter().find(|d| d.id == k);
-                    let text = match v.get("keys").and_then(|k| k.as_array()) {
-                        Some(a) => format!("◆ {}", a.len()),
+                    let keyed = |v: &serde_json::Value| v.get("keys").and_then(|k| k.as_array()).map(|a| a.len());
+                    let text = match keyed(v).or_else(|| v.get("axes")?.as_array().map(|a| a.iter().filter_map(keyed).sum())) {
+                        Some(n) => format!("◆ {n}"),
                         None => v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()),
                     };
                     rows.push((k.clone(), d.map_or(k.clone(), |d| crate::params::param_name(d).to_string()), text));
@@ -1162,6 +1212,7 @@ mod tests {
     use super::*;
     #[test]
     fn padding_is_told_in_words() {
+        crate::strings::register();
         assert_eq!(priming("decoder 529, encoder 576 and 1105"), "1105 samples before and 576 behind, taken off");
         assert!(priming("decoder 529, encoder unknown").starts_with("529 samples of the decoder taken off; what the encoder added is not in the file"));
         assert_eq!(priming("else"), "else");

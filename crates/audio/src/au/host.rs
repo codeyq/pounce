@@ -33,7 +33,7 @@ impl Fake {
     fn open(id: &str) -> Option<Fake> {
         std::env::var_os("POUNCE_AU_TEST")?;
         Some(match id {
-            "test:gain" | "test:window_crash" | "test:window_hang" | "test:closes" => Fake::Gain { db: Default::default() },
+            "test:gain" | "test:window_crash" | "test:window_hang" | "test:closes" | "test:slow" | "test:slower" | "test:refuses" => Fake::Gain { db: Default::default() },
             "test:secret" => Fake::Secret { db: Default::default() },
             "test:late" => Fake::Late { ring: vec![[0.0; 2]; 100], at: 0 },
             "test:crash" => Fake::Crash { left: 60 },
@@ -42,6 +42,18 @@ impl Fake {
             "test:nan" => Fake::Nan,
             _ => return None,
         })
+    }
+    /// Some take their time where they are to play (they are asked for their window before they are open), and one does not open there.
+    fn enter(id: &str) -> Result<()> {
+        if std::env::var_os("POUNCE_AU_TEST").is_some() {
+            match id {
+                "test:slow" => std::thread::sleep(std::time::Duration::from_millis(700)),
+                "test:slower" => std::thread::sleep(std::time::Duration::from_secs(3600)),
+                "test:refuses" => bail!("refused"),
+                _ => {}
+            }
+        }
+        Ok(())
     }
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         match self {
@@ -261,6 +273,7 @@ fn with_window(s: UnixStream, second: UnixStream) -> Result<()> {
     std::thread::Builder::new().name("sound".into()).spawn(move || {
         crate::device::promote_thread(10.0, 5.0);
         let _ = serve(s, &mut |id, rate, state| {
+            Fake::enter(id)?;
             let (back, answer) = channel();
             asks.send(Work::Open(id.into(), rate, state.to_vec(), back)).context("closed")?;
             answer.recv().context("closed")?

@@ -215,7 +215,12 @@ fn places() -> Vec<(String, &'static ParamSchema, Box<dyn Fn(&ParamSet) -> (Proj
     v.push((
         "corrector".into(),
         schemas::node(),
-        Box::new(move |s| graded(Node { id: 1, params: s.clone(), ..Default::default() }, vec![], 1)),
+        Box::new(move |s| {
+            // with what its keys, shares and strengths are of
+            let line = |a: f32, b: f32| Curves { y: vec![[0.0, a], [1.0, b]], ..Default::default() };
+            let warp = vec![WarpPoint { from: [0.6, 0.3], to: [0.7, 0.3], range: 1.0, ..Default::default() }, WarpPoint { plane: WarpPlane::ChromaLuma, from: [0.0, 0.5], to: [0.0, 0.6], range: 1.0, ..Default::default() }];
+            graded(Node { id: 1, params: s.clone(), curves: line(0.0, 0.9), shapes: vec![line(0.1, 0.9), line(0.0, 0.7)], warp, lut: "builtin:teal_orange".into(), ..Default::default() }, vec![], 1)
+        }),
     ));
     v.push((
         "transform node".into(),
@@ -246,6 +251,8 @@ fn places() -> Vec<(String, &'static ParamSchema, Box<dyn Fn(&ParamSet) -> (Proj
 /// Every parameter of every schema, from several states of the others.
 #[test]
 fn every_parameter() {
+    // (effects that go by the depth of a recording have one)
+    deep();
     let (mut tried, mut seen, mut wrongs) = (BTreeSet::new(), BTreeSet::new(), vec![]);
     let o = opts(W, H);
     for (name, schema, build) in places() {
@@ -259,6 +266,10 @@ fn every_parameter() {
                         let v = rng.value(d);
                         set(&mut base, schema, d, v, &mut rng)
                     }
+                }
+                // (what moves a picture out of its frame hides the rest)
+                if round % 2 == 0 {
+                    ["position", "zoom", "pitch", "yaw", "input_position", "input_zoom", "input_pitch", "input_yaw"].iter().for_each(|i| base.reset(i));
                 }
             }
             let (p, q, t) = build(&base);
@@ -452,14 +463,24 @@ fn everything() -> (Project, Id) {
             op: MaskOp::Add,
             params: ParamSet::default(),
             points: vec![[0.2, 0.2], [0.8, 0.3], [0.5, 0.9]],
+            shapes: vec![vec![[0.2, 0.2], [0.8, 0.3], [0.5, 0.9]], vec![[0.3, 0.2], [0.8, 0.4], [0.5, 0.7]]],
             outline: None,
+            paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })],
             raw: None,
         }],
         lut: "builtin:teal_orange".into(),
         lut_mix: 0.6,
         fx: String::new(),
+        strokes: vec![],
+        shapes: vec![Curves { y: vec![[0.0, 0.1], [1.0, 0.9]], ..Default::default() }, Curves { y: vec![[0.0, 0.0], [1.0, 1.0]], ..Default::default() }],
+        warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.15, 0.4], ..Default::default() }],
+        shared: String::new(),
+        shared_at: Time::ZERO,
+        locked: false,
     };
     n1.params.set_f(ns, "exposure", 0.7).unwrap();
+    n1.params.set_keys(ns, "curve_shape", vec![Keyframe::new(f(0), 0.0), Keyframe::new(f(90), 1.0)]).unwrap();
+    n1.windows[0].params.set_keys(schemas::window(), "shape", vec![Keyframe::new(f(0), 0.0), Keyframe::new(f(90), 1.0)]).unwrap();
     n1.params
         .set_keys(
             ns,
@@ -514,6 +535,9 @@ fn everything() -> (Project, Id) {
         label: LabelColor::Pink,
         flags: vec![LabelColor::Teal],
         note: "note".into(),
+        role: "music".into(),
+        keys_go: KeysGo::Edges,
+        keys_from: Some(Arc::new(KeysFrom { base: f(90), len: f(100), shared: false, go: KeysGo::Edges, keys: vec![(f(3), f(4), true)] })),
         start: f(start),
         dur: f(100),
         src_in: f(60),
@@ -522,6 +546,7 @@ fn everything() -> (Project, Id) {
         freeze: false,
         preserve_pitch: false,
         retime: RetimeMode::Blend,
+        flow: Flow { range: FlowRange::Large, quality: FlowQuality::Faster },
         remap: vec![],
         key_origin: f(5),
         video: video.clone(),
@@ -551,6 +576,7 @@ fn everything() -> (Project, Id) {
         grade_off: false,
         takes: vec![Take { media, ..Default::default() }],
         take: 0,
+        conform_lock: false,
     };
     let ids: Vec<Id> = (0..9).map(|_| p.new_id()).collect();
     let first = whole(ids[0], a, 0, &mut p);
@@ -559,8 +585,8 @@ fn everything() -> (Project, Id) {
         fade_in: Time::ZERO,
         fade_in_part: Beyond::default(),
         remap: vec![
-            RemapPoint { t: f(0), src: f(10), interp: Interp::Bezier },
-            RemapPoint { t: f(150), src: f(90), interp: Interp::Linear },
+            RemapPoint { t: f(0), src: f(10), interp: Interp::Bezier, ..Default::default() },
+            RemapPoint { t: f(150), src: f(90), interp: Interp::Linear, ..Default::default() },
         ],
         ..whole(ids[1], b, 100, &mut p)
     };
@@ -964,7 +990,8 @@ fn nothing_else_is_read() {
     for p in files {
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
         // the plan evaluates, and comp/build.rs for it (into what CompPlan::write says); identity.rs decides; scopes and the viewer show what is there
-        if ["plan.rs", "build.rs", "identity.rs", "groups.rs", "titles_place.rs"].contains(&name.as_str()) {
+        // (more.rs is a part of build.rs)
+        if ["plan.rs", "build.rs", "more.rs", "identity.rs", "groups.rs", "titles_place.rs"].contains(&name.as_str()) {
             continue;
         }
         let text = std::fs::read_to_string(&p).unwrap();
@@ -985,7 +1012,7 @@ fn nothing_else_is_read() {
             }
         }
         for x in of(text, "clip.") {
-            let ok = ["video", "fx", "stream", "kind", "generator", "gen_params", "stabilization", "retime", "map", "local_time"];
+            let ok = ["video", "fx", "stream", "kind", "generator", "gen_params", "stabilization", "retime", "flow", "map", "local_time"];
             // titles and generators: the span is part of the key; transitions begin their flicker with the id of a clip; who asks for an automatic
             // value looks for the clip in a plan of its own, drawing does not
             let place = matches!(
@@ -993,6 +1020,8 @@ fn nothing_else_is_read() {
                 ("titles.rs", "life_run" | "words") | ("generators.rs", "life_run") | ("compose.rs" | "layer.rs" | "automatic.rs", "id")
                     // whose pictures of nodes are kept: a place to find them, not what is drawn
                     | ("node_cache.rs", "id")
+                    // which clip is nothing but its recording (told to the export; nothing is drawn)
+                    | ("recorded.rs", "id")
                     // whose layer it is among those of the plan, and the clip with one of its effects at full strength
                     | ("paint.rs", "id" | "clone")
             );
@@ -1025,4 +1054,54 @@ fn what_it_costs_to_know() {
     let id = t.elapsed().as_secs_f64() / n as f64;
     eprintln!("a plan {:.1} us, its identity {:.1} us", build * 1e6, id * 1e6);
     assert!(id < 0.5e-3, "{id}");
+}
+/// Axes that have keyframes of their own (key-curves): another time, value or way of one of them is another picture and another key; what is far from the moment, on every
+/// axis, leaves the key alone.
+#[test]
+fn every_keyframe_of_an_axis() {
+    let mut p = Project::default();
+    let m = media(&mut p, "axes");
+    let mut c = Clip { id: 5, kind: ClipKind::Media, media: m, dur: f(100), ..Default::default() };
+    let s = schemas::clip_video();
+    let ks = [(0, [-20.0, 4.0]), (20, [12.0, -9.0]), (40, [30.0, 10.0]), (70, [0.0, 0.0]), (95, [9.0, 9.0])];
+    c.video.set_keys(s, "position", ks.iter().map(|(n, v)| Keyframe::vec(f(*n), [v[0], v[1], 0.0, 0.0])).collect()).unwrap();
+    c.video.separate(s, "position").unwrap();
+    let q = timeline(&mut p, vec![vec![c]]);
+    let o = opts(W, H);
+    let at = |p: &Project, n: i64| look(&Arc::new(p.clone()), q, f(n), &o);
+    let edit = |axis: &str, g: &dyn Fn(&mut ParamSet, &'static ParamSchema, &str)| {
+        let mut n = p.clone();
+        let (i, k) = pn_model::params::axis_of(s, axis).unwrap();
+        let c = n.clip_mut(q, 5).unwrap();
+        let (mut one, table) = c.video.axis(s, i, k).unwrap();
+        g(&mut one, table, axis);
+        c.video.put_axis(s, i, k, &one).unwrap();
+        n
+    };
+    let before = at(&p, 30);
+    let before_key = before.key.as_ref().unwrap().key;
+    let mut other = 0;
+    for axis in ["position_x", "position_y"] {
+        let near: [&dyn Fn(&mut ParamSet, &'static ParamSchema, &str); 4] = [
+            &|one, t, a| one.add_key(t, a, Keyframe::new(f(20), 25.0)).unwrap(),
+            &|one, t, a| one.add_key(t, a, Keyframe::new(f(33), -20.0)).unwrap(),
+            &|one, t, a| {
+                let mut k = one.keys(a).unwrap().to_vec();
+                k[1] = k[1].with(Interp::Hold);
+                one.set_keys(t, a, k).unwrap()
+            },
+            &|one, _, a| assert!(one.remove_key(a, f(40), Time(1))),
+        ];
+        for g in near {
+            let n = edit(axis, g);
+            let after = at(&n, 30);
+            assert!(!wrong(&before, &after), "{axis}: another picture under the same key");
+            assert_ne!(after.key.as_ref().unwrap().key, before_key, "{axis}");
+            other += (after.px != before.px) as u32;
+        }
+        // far from it
+        let n = edit(axis, &|one, t, a| one.add_key(t, a, Keyframe::new(f(95), 1.0)).unwrap());
+        assert_eq!(at(&n, 30).key.unwrap().key, before_key, "{axis}: far away");
+    }
+    assert_eq!(other, 8, "each is seen");
 }

@@ -1,4 +1,4 @@
-//! De-esser, de-hum, de-click.
+//! De-esser, de-hum, de-click, de-clip.
 use super::{Fx, FxCtx, Par};
 use crate::dsp::biquad::{Biquad, bell, cascade, rbj};
 use crate::dsp::math::{db_fast, lin_fast, one_pole};
@@ -303,12 +303,128 @@ const ORDER: usize = 24;
 /// Frames per hop and context on either side at 48 kHz.
 const HOP: usize = 2048;
 const PAD: usize = 1024;
+/// Linear prediction of windowed samples: `K` is `N` + 1 coefficients, the first one is 1. None: there is nothing to predict.
+fn predictor<const N: usize, const K: usize>(x: &[f32]) -> Option<[f64; K]> {
+    let n = x.len();
+    let mut r = [0.0f64; K];
+    for (l, r) in r.iter_mut().enumerate() {
+        *r = crate::dsp::block::dot(&x[l..], &x[..n - l]) as f64;
+    }
+    if r[0] < 1e-6 {
+        return None;
+    }
+    r[0] *= 1.0 + 1e-5;
+    let mut a = [0.0f64; K];
+    a[0] = 1.0;
+    let mut e = r[0];
+    for i in 1..=N {
+        let mut acc = r[i];
+        for j in 1..i {
+            acc += a[j] * r[i - j];
+        }
+        let g = -acc / e;
+        let prev = a;
+        for j in 1..i {
+            a[j] = prev[j] + g * prev[i - j];
+        }
+        a[i] = g;
+        e *= 1.0 - g * g;
+        if e <= 0.0 {
+            return None;
+        }
+    }
+    Some(a)
+}
+/// Autocorrelation of a predictor: the normal equations of the interpolation.
+fn normal<const K: usize>(a: &[f64; K]) -> [f64; K] {
+    std::array::from_fn(|l| (0..K - l).map(|j| a[j] * a[j + l]).sum())
+}
+/// The samples `s` to `t` that the predictor expects between those around them (least squares), into `rhs`.
+fn interpolate<const N: usize, const K: usize>(x: &[f32], s: usize, t: usize, bc: &[f64; K], band: &mut [[f64; K]], rhs: &mut [f64]) -> bool {
+    let w = t - s;
+    for r in 0..w {
+        let p = s + r;
+        let mut acc = 0.0;
+        for l in 1..=N {
+            if p < s + l {
+                acc += bc[l] * x[p - l] as f64;
+            }
+            if p + l >= t {
+                acc += bc[l] * x[p + l] as f64;
+            }
+        }
+        rhs[r] = -acc;
+    }
+    solve::<N, K>(w, |r, j| bc[r - j], band, rhs)
+}
+/// Solves a symmetric system that is nothing but `N` places beside its diagonal: banded Cholesky, band[r][q] = L(r, r - q); the right side becomes the answer.
+fn solve<const N: usize, const K: usize>(w: usize, of: impl Fn(usize, usize) -> f64, band: &mut [[f64; K]], rhs: &mut [f64]) -> bool {
+    for r in 0..w {
+        for j in r.saturating_sub(N)..=r {
+            let mut v = of(r, j);
+            for q in r.saturating_sub(N)..j {
+                if j - q <= N {
+                    v -= band[r][r - q] * band[j][j - q];
+                }
+            }
+            if r == j {
+                if v <= 1e-12 {
+                    return false;
+                }
+                band[r][0] = v.sqrt();
+            } else {
+                band[r][r - j] = v / band[j][0];
+            }
+        }
+    }
+    for r in 0..w {
+        let mut v = rhs[r];
+        for q in r.saturating_sub(N)..r {
+            v -= band[r][r - q] * rhs[q];
+        }
+        rhs[r] = v / band[r][0];
+    }
+    for r in (0..w).rev() {
+        let mut v = rhs[r];
+        for q in r + 1..(r + N + 1).min(w) {
+            v -= band[q][q - r] * rhs[q];
+        }
+        rhs[r] = v / band[r][0];
+    }
+    true
+}
+/// Fills the samples `from` to `to` of `x` from what is around them. False: there is too little of it, or nothing to go by.
+pub fn mend(x: &mut [f32], from: usize, to: usize) -> bool {
+    let n = x.len();
+    if to <= from || from < DEEP || to + DEEP > n {
+        return false;
+    }
+    let mut y: Vec<f32> = x.to_vec();
+    // (what is there is a click as a rule: the prediction is made of a straight line there first)
+    let (a, b) = (y[from - 1], y[to]);
+    for (i, v) in y[from..to].iter_mut().enumerate() {
+        *v = a + (b - a) * (i + 1) as f32 / (to - from + 1) as f32;
+    }
+    let (mut band, mut rhs, mut w) = (vec![[0.0; DEEP + 1]; to - from], vec![0.0; to - from], vec![0.0f32; n]);
+    for _ in 0..PASSES {
+        w.iter_mut().enumerate().for_each(|(i, v)| *v = y[i] * crate::dsp::math::hann(i, n) as f32);
+        let Some(p) = predictor::<DEEP, { DEEP + 1 }>(&w) else { break };
+        if !interpolate::<DEEP, { DEEP + 1 }>(&y, from, to, &normal(&p), &mut band, &mut rhs) {
+            break;
+        }
+        y[from..to].iter_mut().zip(&rhs).for_each(|(v, r)| *v = (*r as f32).clamp(-4.0, 4.0));
+    }
+    x[from..to].copy_from_slice(&y[from..to]);
+    true
+}
 /// Impulse detection with forward and backward linear prediction residuals, repair by least-squares autoregressive interpolation.
 pub(super) struct DeClickFx {
     hop: usize,
     pad: usize,
     win: usize,
     x: [Vec<f32>; CH],
+    /// The same as it came: what is in `x` was mended in the window before already.
+    raw: [Vec<f32>; CH],
     out: [Vec<f32>; CH],
     fill: usize,
     window: Vec<f32>,
@@ -319,7 +435,7 @@ pub(super) struct DeClickFx {
     med: [Vec<f32>; 2],
     band: Vec<[f64; ORDER + 1]>,
     rhs: Vec<f64>,
-    p: [Par; 4],
+    p: [Par; 5],
     repaired: f32,
 }
 impl DeClickFx {
@@ -333,6 +449,7 @@ impl DeClickFx {
             pad,
             win,
             x: [vec![0.0; win], vec![0.0; win]],
+            raw: [vec![0.0; win], vec![0.0; win]],
             out: [vec![0.0; hop], vec![0.0; hop]],
             fill: 0,
             window: (0..win).map(|i| crate::dsp::math::hann(i, win) as f32).collect(),
@@ -343,7 +460,7 @@ impl DeClickFx {
             med: [vec![0.0; win / 256], vec![0.0; win / 256]],
             band: vec![[0.0; ORDER + 1]; pad],
             rhs: vec![0.0; pad],
-            p: [p("sensitivity", 50.0), p("width", 2.0), p("crackle", 0.0), p("listen", 0.0)],
+            p: [p("sensitivity", 50.0), p("width", 2.0), p("crackle", 0.0), p("listen", 0.0), p("amount", 100.0)],
             repaired: 0.0,
         })
     }
@@ -354,34 +471,7 @@ impl DeClickFx {
         for (s, (v, w)) in self.scratch.iter_mut().zip(x.iter().zip(&self.window)) {
             *s = v * w;
         }
-        // autocorrelation -> Levinson
-        let mut r = [0.0f64; ORDER + 1];
-        for (l, r) in r.iter_mut().enumerate() {
-            *r = crate::dsp::block::dot(&self.scratch[l..], &self.scratch[..n - l]) as f64;
-        }
-        if r[0] < 1e-6 {
-            return 0;
-        }
-        r[0] *= 1.0 + 1e-5;
-        let mut a = [0.0f64; ORDER + 1];
-        a[0] = 1.0;
-        let mut e = r[0];
-        for i in 1..=ORDER {
-            let mut acc = r[i];
-            for j in 1..i {
-                acc += a[j] * r[i - j];
-            }
-            let g = -acc / e;
-            let prev = a;
-            for j in 1..i {
-                a[j] = prev[j] + g * prev[i - j];
-            }
-            a[i] = g;
-            e *= 1.0 - g * g;
-            if e <= 0.0 {
-                return 0;
-            }
-        }
+        let Some(a) = predictor::<ORDER, { ORDER + 1 }>(&self.scratch[..n]) else { return 0 };
         let f: [f32; ORDER + 1] = std::array::from_fn(|i| a[i] as f32);
         // an impulse shows up in both directions, the filter tails it leaves only in one
         for i in 0..n {
@@ -419,7 +509,7 @@ impl DeClickFx {
             }
         }
         // autocorrelation of the predictor: the interpolator's normal equations
-        let bc: [f64; ORDER + 1] = std::array::from_fn(|l| (0..=ORDER - l).map(|j| a[j] * a[j + l]).sum());
+        let bc: [f64; ORDER + 1] = normal(&a);
         let mut fixed = 0;
         let mut i = ORDER;
         while i < n - ORDER {
@@ -451,54 +541,8 @@ impl DeClickFx {
             if energy(t, t + 128) > 8.0 * energy(s.saturating_sub(128), s) + 1e-9 {
                 continue;
             }
-            // banded Cholesky: band[r][q] = L(r, r - q)
-            let mut ok = true;
-            'chol: for r in 0..w {
-                let p = s + r;
-                let mut acc = 0.0;
-                for l in 1..=ORDER {
-                    if p < s + l {
-                        acc += bc[l] * x[p - l] as f64;
-                    }
-                    if p + l >= t {
-                        acc += bc[l] * x[p + l] as f64;
-                    }
-                }
-                self.rhs[r] = -acc;
-                for j in r.saturating_sub(ORDER)..=r {
-                    let mut v = bc[r - j];
-                    for q in r.saturating_sub(ORDER)..j {
-                        if j - q <= ORDER {
-                            v -= self.band[r][r - q] * self.band[j][j - q];
-                        }
-                    }
-                    if r == j {
-                        if v <= 1e-12 {
-                            ok = false;
-                            break 'chol;
-                        }
-                        self.band[r][0] = v.sqrt();
-                    } else {
-                        self.band[r][r - j] = v / self.band[j][0];
-                    }
-                }
-            }
-            if !ok {
+            if !interpolate::<ORDER, { ORDER + 1 }>(x, s, t, &bc, &mut self.band, &mut self.rhs) {
                 continue;
-            }
-            for r in 0..w {
-                let mut v = self.rhs[r];
-                for q in r.saturating_sub(ORDER)..r {
-                    v -= self.band[r][r - q] * self.rhs[q];
-                }
-                self.rhs[r] = v / self.band[r][0];
-            }
-            for r in (0..w).rev() {
-                let mut v = self.rhs[r];
-                for q in r + 1..(r + ORDER + 1).min(w) {
-                    v -= self.band[q][q - r] * self.rhs[q];
-                }
-                self.rhs[r] = v / self.band[r][0];
             }
             for r in 0..w {
                 x[s + r] = self.rhs[r].clamp(-4.0, 4.0) as f32;
@@ -516,10 +560,158 @@ impl Fx for DeClickFx {
         2 * self.win
     }
     fn reset(&mut self, c: &FxCtx) {
-        self.x.iter_mut().chain(&mut self.out).for_each(|v| v.fill(0.0));
+        self.x.iter_mut().chain(&mut self.raw).chain(&mut self.out).for_each(|v| v.fill(0.0));
         // hops sit on a fixed timeline grid, whatever the start position
         self.fill = (c.sample + self.latency() as i64).rem_euclid(self.hop as i64) as usize;
         self.repaired = 0.0;
+    }
+    fn process(&mut self, b: &mut Block, c: &FxCtx) {
+        let (at, hop, pad) = (self.fill, self.hop, self.pad);
+        for (ch, v) in b.ch.iter_mut().enumerate() {
+            for i in 0..Q {
+                self.raw[ch][2 * pad + at + i] = v[i];
+                self.x[ch][2 * pad + at + i] = std::mem::replace(&mut v[i], self.out[ch][at + i]);
+            }
+        }
+        self.fill += Q;
+        if self.fill < hop {
+            return;
+        }
+        self.fill = 0;
+        let [sens, width, crackle, listen, amount] = &self.p;
+        // sensitivity 0..100: 14 .. 4 robust deviations
+        let k = 14.0 - 10.0 * sens.frac(c.p).clamp(0.0, 1.0);
+        let longest = ((width.get(c.p) as f64 * 1e-3 * c.rate) as usize).max(1);
+        let (crackle, listen, amount) = (crackle.on(c.p), listen.on(c.p), amount.frac(c.p));
+        let fine = (0.0003 * c.rate) as usize;
+        let mut fixed = 0;
+        for ch in 0..CH {
+            fixed += self.pass(ch, k, longest);
+            if crackle {
+                fixed += self.pass(ch, 0.6 * k, fine);
+            }
+            for j in 0..hop {
+                let n = self.x[ch][pad + j];
+                let was = self.raw[ch][pad + j];
+                let n = if amount < 1.0 { was + (n - was) * amount } else { n };
+                self.out[ch][j] = if listen { was - n } else { n };
+            }
+            self.x[ch].copy_within(hop.., 0);
+            self.raw[ch].copy_within(hop.., 0);
+        }
+        self.repaired = self.repaired * 0.9 + fixed as f32;
+    }
+    fn reduction(&self) -> f32 {
+        self.repaired * 0.01
+    }
+}
+
+// ------------------------------------------------------------------ de-clip
+/// More than for clicks: what is missing is as long as a half wave of a voice.
+const DEEP: usize = 40;
+/// Passes over a window: prediction out of what was restored before (Janssen, Veldhuis, Vries, IEEE Trans. ASSP-34, 1986).
+const PASSES: usize = 4;
+/// Rows of the interpolation at 48 kHz: the longest run that is restored.
+const LONGEST: usize = 512;
+/// Runs of samples that stand at the limit of the recording are made anew: the predictor fills them between what is around them, never below the limit that they hit.
+pub(super) struct DeClipFx {
+    hop: usize,
+    pad: usize,
+    win: usize,
+    x: [Vec<f32>; CH],
+    out: [Vec<f32>; CH],
+    fill: usize,
+    window: Vec<f32>,
+    scratch: Vec<f32>,
+    work: Vec<f32>,
+    runs: Vec<(usize, usize)>,
+    band: Vec<[f64; DEEP + 1]>,
+    rhs: Vec<f64>,
+    p: [Par; 3],
+    restored: f32,
+}
+impl DeClipFx {
+    pub fn create(rate: f64, s: &'static ParamSchema, _: &ParamSet) -> Box<dyn Fx> {
+        let p = |id: &str, d: f32| Par::new(s, id, d);
+        let scale = ((rate / 50000.0).ceil() as usize).next_power_of_two();
+        let (hop, pad) = (HOP * scale, PAD * scale);
+        let win = hop + 2 * pad;
+        Box::new(DeClipFx {
+            hop,
+            pad,
+            win,
+            x: [vec![0.0; win], vec![0.0; win]],
+            out: [vec![0.0; hop], vec![0.0; hop]],
+            fill: 0,
+            window: (0..win).map(|i| crate::dsp::math::hann(i, win) as f32).collect(),
+            scratch: vec![0.0; win],
+            work: vec![0.0; win],
+            runs: Vec::with_capacity(win / 2),
+            band: vec![[0.0; DEEP + 1]; LONGEST * scale],
+            rhs: vec![0.0; LONGEST * scale],
+            p: [p("threshold", -0.5), p("amount", 100.0), p("listen", 0.0)],
+            restored: 0.0,
+        })
+    }
+    /// Restores channel `c` into `work`; the number of samples.
+    fn restore(&mut self, c: usize, limit: f32) -> usize {
+        let n = self.win;
+        let x = &self.x[c];
+        self.work.copy_from_slice(x);
+        self.runs.clear();
+        let mut i = DEEP;
+        while i < n - DEEP {
+            if x[i].abs() < limit {
+                i += 1;
+                continue;
+            }
+            let (s, up) = (i, x[i] > 0.0);
+            while i < n - DEEP && x[i].abs() >= limit && (x[i] > 0.0) == up {
+                i += 1;
+            }
+            if i - s <= self.band.len() {
+                self.runs.push((s, i));
+            }
+        }
+        if self.runs.is_empty() {
+            return 0;
+        }
+        let mut done = 0;
+        for pass in 0..PASSES {
+            for (v, (w, x)) in self.scratch.iter_mut().zip(self.window.iter().zip(&self.work)) {
+                *v = w * x;
+            }
+            let Some(a) = predictor::<DEEP, { DEEP + 1 }>(&self.scratch) else { return 0 };
+            let bc = normal(&a);
+            for (s, t) in &self.runs {
+                if !interpolate::<DEEP, { DEEP + 1 }>(&self.work, *s, *t, &bc, &mut self.band, &mut self.rhs) {
+                    continue;
+                }
+                for r in 0..t - s {
+                    let was = x[s + r];
+                    // (it went at least as far as the limit, to the same side)
+                    let v = (self.rhs[r] as f32 * was.signum()).clamp(was.abs(), 8.0 * was.abs());
+                    self.work[s + r] = v * was.signum();
+                }
+                if pass == 0 {
+                    done += t - s;
+                }
+            }
+        }
+        done
+    }
+}
+impl Fx for DeClipFx {
+    fn latency(&self) -> usize {
+        self.hop + self.pad
+    }
+    fn settle(&self, _: &LiveSet) -> usize {
+        2 * self.win
+    }
+    fn reset(&mut self, c: &FxCtx) {
+        self.x.iter_mut().chain(&mut self.out).for_each(|v| v.fill(0.0));
+        self.fill = (c.sample + self.latency() as i64).rem_euclid(self.hop as i64) as usize;
+        self.restored = 0.0;
     }
     fn process(&mut self, b: &mut Block, c: &FxCtx) {
         let (at, hop, pad) = (self.fill, self.hop, self.pad);
@@ -533,30 +725,21 @@ impl Fx for DeClickFx {
             return;
         }
         self.fill = 0;
-        let [sens, width, crackle, listen] = &self.p;
-        // sensitivity 0..100: 14 .. 4 robust deviations
-        let k = 14.0 - 10.0 * sens.frac(c.p).clamp(0.0, 1.0);
-        let longest = ((width.get(c.p) as f64 * 1e-3 * c.rate) as usize).max(1);
-        let (crackle, listen) = (crackle.on(c.p), listen.on(c.p));
-        let fine = (0.0003 * c.rate) as usize;
-        let mut fixed = 0;
+        let [threshold, amount, listen] = &self.p;
+        let (limit, amount, listen) = (crate::dsp::math::lin(threshold.get(c.p)), amount.frac(c.p), listen.on(c.p));
+        let mut n = 0;
         for ch in 0..CH {
+            n += self.restore(ch, limit);
             for j in 0..hop {
-                self.out[ch][j] = self.x[ch][pad + j];
-            }
-            fixed += self.pass(ch, k, longest);
-            if crackle {
-                fixed += self.pass(ch, 0.6 * k, fine);
-            }
-            for j in 0..hop {
-                let n = self.x[ch][pad + j];
-                self.out[ch][j] = if listen { self.out[ch][j] - n } else { n };
+                let was = self.x[ch][pad + j];
+                let new = was + (self.work[pad + j] - was) * amount;
+                self.out[ch][j] = if listen { was - new } else { new };
             }
             self.x[ch].copy_within(hop.., 0);
         }
-        self.repaired = self.repaired * 0.9 + fixed as f32;
+        self.restored = self.restored * 0.9 + n as f32;
     }
     fn reduction(&self) -> f32 {
-        self.repaired * 0.01
+        self.restored * 0.01
     }
 }

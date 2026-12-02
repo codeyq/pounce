@@ -137,7 +137,8 @@ pub(super) fn extend(app: &App, a: &Args) -> Result<Out> {
         _ => ed::ExtendBy::Roll,
     };
     let linked = a.bool("linked").unwrap_or(true);
-    let (got, info) = app.mutate(a, "Trim: extend", |p| ed::extend_edits(p, sid, &list, to, by, linked))?;
+    let safe = a.bool("keep_sync") == Some(true);
+    let ((got, kept), info) = app.mutate(a, "Trim: extend", |p| if safe { ed::extend_in_sync(p, sid, &list, to, linked) } else { ed::extend_edits(p, sid, &list, to, by, linked).map(|v| (v, vec![])) })?;
     let f = |t: Time| seq.rate.to_frame_round(t);
     let rows: Vec<Value> = list
         .iter()
@@ -152,6 +153,9 @@ pub(super) fn extend(app: &App, a: &Args) -> Result<Out> {
         }
     }
     o["edits"] = json!(rows);
+    if safe {
+        o["kept_in_sync"] = super::edit::kept_in_sync(&seq, &kept)
+    }
     let mut o = with(info, o);
     let short = got.iter().filter(|(want, got)| want != got).count();
     if short > 0 {
@@ -184,6 +188,15 @@ pub(super) fn dynamic(app: &App, a: &Args) -> Result<Out> {
     };
     let linked = a.bool("linked").unwrap_or(true);
     let key = a.str("pass").map(|x| format!("pass:{x}")).unwrap_or_default();
+    if a.bool("keep_sync") == Some(true) {
+        let [(id, head)] = list[..] else { bail!("takes one edit with keep_sync: clip and edge") };
+        let ((d, kept), info) = app.mutate_key(a, "Dynamic trim", &key, |p| ed::trim_in_sync(p, sid, id, head, delta, linked))?;
+        let mut o = with(info, json!({"delta": time_json(&seq, d.abs()), "delta_s": d.secs(), "stopped_at": time_json(&seq, at(id, head) + d), "kept_in_sync": super::edit::kept_in_sync(&seq, &kept)}));
+        if d != delta {
+            warn(&mut o, Some(format!("asked for {:.3} s, {:.3} s were possible", delta.secs(), d.secs())));
+        }
+        return Ok(o.into());
+    }
     let (r, info) = app.mutate_key(a, "Dynamic trim", &key, |p| ed::trim_set(p, sid, &list, by, delta, linked))?;
     let d = r.by;
     let mut o = with(info, json!({"delta": time_json(&seq, d.abs()), "delta_s": d.secs(), "stopped_at": time_json(&seq, at(list[0].0, list[0].1) + d)}));
@@ -211,6 +224,12 @@ pub(super) fn set(app: &App, a: &Args) -> Result<Out> {
         _ => ed::TrimBy::Edge,
     };
     let key = super::edit::merge_key(a, &format!("trim:{op}:{list:?}"));
+    if op == "ripple" && a.bool("keep_sync") == Some(true) {
+        let [(id, head)] = list[..] else { bail!("takes one edit with keep_sync: clip and edge") };
+        let ((d, kept), info) = app.mutate_key(a, "Trim: ripple", &key, |p| ed::trim_in_sync(p, seq.id, id, head, delta, a.bool("linked").unwrap_or(true)))?;
+        let f = |t: Time| seq.rate.to_frame_round(t);
+        return Ok(with(info, json!({"requested_f": f(delta), "applied_f": f(d), "clamped": f(delta) != f(d), "kept_in_sync": super::edit::kept_in_sync(&seq, &kept)})).into());
+    }
     let (r, info) = app.mutate_key(a, &format!("Trim: {op}"), &key, |p| ed::trim_set(p, seq.id, &list, by, delta, a.bool("linked").unwrap_or(true)))?;
     let f = |t: Time| seq.rate.to_frame_round(t);
     let row = |(id, head): &(Id, bool)| {

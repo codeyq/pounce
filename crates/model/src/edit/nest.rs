@@ -1,9 +1,9 @@
 //! Timelines as objects: creation, duplication, compound and multicam clips.
 use super::grade::check_unlocked;
-use super::primitives::{after_cut, before_cut, cut_head, cut_tail, fresh_fx, fresh_grade, fresh_ids, fresh_links, lives, trim_head, trim_tail};
+use super::primitives::{before_cut, cut_head, cut_tail, fresh_fx, fresh_grade, fresh_ids, fresh_links, lives, trim_head, trim_tail};
 use super::refit::Met;
 use super::source::{SLOP, Src, check_nesting, nested_below};
-use super::transaction::{Ed, MAX_TIMELINE, Sel, Tr, all_or_nothing, tx};
+use super::transaction::{Ed, MAX_TIMELINE, Sel, Tr, all_or_nothing, settle_sequence, in_place, tx};
 use super::whole::{self, Spot, settings};
 use super::{PlaceMode, SourceSpec, place};
 use crate::duck;
@@ -205,18 +205,20 @@ pub fn split_nested(p: &mut Project, seq: Id, clips: &[Id], name: &str) -> Resul
                 if own.contains(&s) {
                     check_unlocked(p, s, c.id)?
                 }
-                p.clip_mut(s, c.id)?.sequence = now[&c.sequence]
+                crate::samples::shows_copy(p.clip_mut(s, c.id)?, now[&c.sequence])
             }
         }
         let mut out = Apart::default();
         for c in given.iter().filter(|c| now.contains_key(&c.sequence)) {
-            p.clip_mut(seq, c.id)?.sequence = now[&c.sequence];
+            crate::samples::shows_copy(p.clip_mut(seq, c.id)?, now[&c.sequence]);
             match out.clips.iter_mut().find(|x| x.0 == c.sequence) {
                 Some(x) => x.2.push(c.id),
                 None => out.clips.push((c.sequence, now[&c.sequence], vec![c.id])),
             }
         }
         out.inside = copied.iter().filter(|q| !direct.contains(q)).map(|q| (*q, now[q])).collect();
+        // (a part that shows another timeline than the next one is no part of it)
+        settle_sequence(p, seq);
         Ok(out)
     })
 }
@@ -339,10 +341,10 @@ pub fn make_compound_with(p: &mut Project, seq: Id, clips: &[Id], name: &str, fo
             );
             halves[n] = id;
         }
-        let inside = inner.tracks().flat_map(|t| &t.clips).filter(|c| c.is_nested()).map(|c| nested_below(e.p, c.sequence) + 1);
+        let inside = inner.tracks().flat_map(|t| &t.clips).flat_map(|c| crate::comp::timelines_of(e.p, c)).map(|q| nested_below(e.p, q) + 1);
         check_nesting(e.p, e.s.id, inside.max().unwrap_or(0), &name)?;
         let out = Nested { timeline: inner.id, video: halves[0], audio: halves[1], differs: w.differs };
-        made = Some(inner);
+        made = Some(e.settled(inner));
         Ok(out)
     })?;
     p.sequences.extend(made.map(|s| (s.id, Arc::new(s))));
@@ -404,6 +406,7 @@ fn set_on_timeline(s: &Sequence, k: TrackKind) -> Vec<&'static str> {
     let sound = k == TrackKind::Audio;
     [
         (!sound && s.grade.is_some(), "a timeline grade inside"),
+        (!sound && !s.sizing.is_empty(), "an output sizing inside"),
         (!sound && s.picture_fx().next().is_some(), "effects on tracks or on the timeline inside"),
         (sound && (!s.master.is_empty() || !s.master_fx.is_empty() || s.master_muted), "a master bus that is set inside"),
         (sound && s.audio.iter().any(|t| !t.clips.is_empty() && !t.feed.straight()), "buses, sends or groups inside"),
@@ -468,11 +471,7 @@ pub fn decompose(p: &mut Project, seq: Id, clip: Id) -> Result<()> {
             let t = e.t(*tr);
             let i = t.clips.iter().position(|x| x.id == c.id).context("clip")?;
             let (f, l) = (crate::through::first_part(t, i), crate::through::last_part(t, i));
-            let head = t.clips[f].head.as_ref().filter(|h| !h.off).map(|h| t.clips[f].start + if t.adjacent_prev(f).is_some() { after_cut(h) } else { h.dur });
-            let tail = match t.adjacent_next(l) {
-                Some(n) => n.head.as_ref().filter(|h| !h.off).map(|h| n.start - before_cut(h)),
-                None => t.clips[l].tail.as_ref().filter(|h| !h.off).map(|h| t.clips[l].end() - h.dur),
-            };
+            let (head, tail) = crate::through::reach(t, i);
             let edges: Vec<Time> = [(i > f).then_some(c.start), (i < l).then_some(c.end())].into_iter().flatten().collect();
             if edges.iter().any(|p| head.is_some_and(|x| x > *p) || tail.is_some_and(|x| x < *p)) {
                 lost.push("a transition that goes on in another part of it");
@@ -608,7 +607,7 @@ pub fn make_multicam(p: &mut Project, medias: &[Id], offsets: &[Time], name: &st
 }
 /// Shows another angle from t on (cut: the clip and its linked sound are cut there, the sound keeps its angle), or in the whole clip.
 pub fn switch_angle(p: &mut Project, seq: Id, clip: Id, t: Time, angle: u32, cut: bool) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let (tr, i) = e.target(clip)?;
         let c = e.c(tr, i);
         ensure!(c.kind == ClipKind::Multicam, "'{}' is not a multicam clip", c.name);

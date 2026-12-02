@@ -66,6 +66,7 @@ fn project(src: &str, out: &str, w: usize, h: usize) -> Setup {
 }
 #[test]
 fn effects_stay_sane() {
+    deep();
     let (mut bad, mut r) = (vec![], Rng(7));
     for (w, h) in SIZES {
         for (src, out) in PATHS {

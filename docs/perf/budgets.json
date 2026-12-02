@@ -121,6 +121,13 @@
    "group": "Playback"
   },
   {
+   "id": "play.memory.loop",
+   "metric": "stood.median",
+   "max": "1 s",
+   "reason": "A loop at real speed: no picture stands for longer than a second while it is played. 245 ms the longest in 600 s; the fault of round E was 222 s in 420.",
+   "group": "Playback"
+  },
+  {
    "id": "play.memory.repeat",
    "metric": "growth.median",
    "max": "20 MB",
@@ -832,6 +839,20 @@
    "group": "Audio"
   },
   {
+   "id": "export.hevc10.4k60.film",
+   "metric": "realtime.median",
+   "min": "1.5",
+   "reason": "The same of a film of 20 s: the start and the end are a smaller part of it. Measured 1.70 and 1.71.",
+   "group": "Export"
+  },
+  {
+   "id": "export.hevc10.4k60.cuts",
+   "metric": "realtime.median",
+   "min": "1.2",
+   "reason": "Twelve clips of a second, each with another grade: programs of later clips are made beside the render. Measured 1.43 and 1.58; 0.94 and 0.96 when they are made at the cut.",
+   "group": "Export"
+  },
+  {
    "id": "export.hevc10.4k60",
    "metric": "realtime.median",
    "min": "1.5",
@@ -1162,8 +1183,36 @@
   {
    "id": "command.param_set.50k",
    "metric": "instr.median",
-   "max": "6000000",
-   "reason": "4.0 M: what an edit took away, the LUTs and the links are asked of what it changed, not of 50,000 clips (75.7 M in version 1).",
+   "max": "2500000",
+   "reason": "1.9 M: what an edit changed is gone through (nodes that are shared, windows, fades, transitions, LUTs), not 50,000 clips (4.9 M before that, 75.7 M in version 1).",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.param_set.5k",
+   "metric": "instr.median",
+   "max": "900000",
+   "reason": "0.67 M: 1.68 M when the 60 markers of the timeline were told apart by their texts and every clip of the track was looked at for every sentence.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.param_set.5k",
+   "metric": "allocs.median",
+   "max": "450",
+   "reason": "316; 1,354 with the texts of markers that nobody changed.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.batch100.5k",
+   "metric": "instr.median",
+   "max": "46000000",
+   "reason": "39 M for 100 parameter changes; 56 M before an edit went through what it changed.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.50k.param",
+   "metric": "instr.median",
+   "max": "900000",
+   "reason": "0.74 M; 1.06 M when every clip was asked for a shared node.",
    "group": "Interaction"
   },
   {
@@ -1192,6 +1241,62 @@
    "metric": "instr.median",
    "max": "4500000",
    "reason": "3.4 M; a clip that is moved about for every clip of a track is 2 M more.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.load.5k",
+   "metric": "instr.median",
+   "max": "255000000",
+   "reason": "229 M; 264 M while every grade was copied to see whether it names a file.",
+   "group": "Files"
+  },
+  {
+   "id": "model.load.5k",
+   "metric": "allocs.median",
+   "max": "80000",
+   "reason": "68 k; 94 k while every parameter had a name of its own and every grade was copied.",
+   "group": "Files"
+  },
+  {
+   "id": "model.memory.20k",
+   "metric": "bytes_per_clip.median",
+   "max": "1.95 kB",
+   "reason": "1.73 kB a clip of an open project (2.20 while what is read kept the room that it grew with).",
+   "group": "Files"
+  },
+  {
+   "id": "model.clone.5k",
+   "metric": "instr.median",
+   "max": "12000",
+   "reason": "4.4 k; the media copied with every copy of the project are 33 k more (200 of them).",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.5k.noop",
+   "metric": "instr.median",
+   "max": "100000",
+   "reason": "14 k: what two states share is not compared; 6.2 M when it is.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.5k.move",
+   "metric": "instr.median",
+   "max": "2000000",
+   "reason": "1.07 M; a table of all clips for one that came from another track is 1.6 M more (4.9 M before, 2.4 in version 1).",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.5k.enable",
+   "metric": "instr.median",
+   "max": "700000",
+   "reason": "0.39 M (1.42 before, 0.87 in version 1): one id is compared, not hashed with every clip.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.5k.ripple",
+   "metric": "instr.median",
+   "max": "22000000",
+   "reason": "19.8 M (23.7 before, 20.5 in version 1).",
    "group": "Interaction"
   },
   {

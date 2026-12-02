@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 use crate::tables::{CIDS, Cid};
 use crate::{Chroma, Error, Info};
 
@@ -23,7 +24,10 @@ pub(crate) struct Header {
     pub interlaced: bool,
     /// Macroblocks choose between frame and field lines.
     pub mbaff: bool,
+    /// Behind the video of every row of macroblocks lies its alpha; it is coded without loss; the colours were multiplied with it.
     pub alpha: bool,
+    pub lossless_alpha: bool,
+    pub premultiplied: bool,
     pub color_volume: u8,
     /// Macroblock rows the unit says it has.
     pub rows: usize,
@@ -46,7 +50,8 @@ impl Header {
         }
         let size = be32(d, 0);
         let hr = d[4] == 3 && (0x280..=0x2170).contains(&size) && size & 3 == 0;
-        if !hr && !(size == 0x280 && matches!(d[4], 1 | 2)) {
+        // (4: HD with alpha, ST 2019-1:2016 amendment 1)
+        if !hr && !(size == 0x280 && matches!(d[4], 1 | 2 | 4)) {
             return Err(Error::NotDnx);
         }
         if d.len() < ROW_TABLE {
@@ -66,6 +71,10 @@ impl Header {
         let is_444 = d[0x2c] & 0x40 != 0;
         if is_444 && bits == 8 {
             return Err(Error::Unsupported("8 bit 4:4:4"));
+        }
+        // (SSC of coding control B, SMPTE ST 2019-1:2016 7.2.5: 01b is 4:2:0, of header version 3 and more)
+        if d[4] >= 3 && d[0x2c] >> 5 & 3 == 1 {
+            return Err(Error::Unsupported("4:2:0"));
         }
         let fields = d[5] & 2 != 0;
         if fields && !cid.interlaced {
@@ -103,7 +112,10 @@ impl Header {
             bottom_field: fields && d[5] & 1 != 0,
             interlaced: fields || d[0x22] & 4 != 0,
             mbaff: d[6] & 0x20 != 0,
-            alpha: d[7] & 1 != 0,
+            // (header versions 1 and 2 have none)
+            alpha: d[4] >= 3 && d[7] & 1 != 0,
+            lossless_alpha: d[4] >= 3 && d[7] & 3 == 3,
+            premultiplied: d[4] >= 3 && d[7] & 5 == 5,
             color_volume: d[0x2c] >> 1 & 3,
             rows,
             data_offset,
@@ -128,6 +140,7 @@ impl Header {
             bits: self.bits,
             chroma,
             alpha: self.alpha,
+            premultiplied: self.premultiplied,
             interlaced: self.interlaced,
             top_field_first: self.interlaced && !self.bottom_field,
             cid: self.cid.cid,

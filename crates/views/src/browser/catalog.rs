@@ -179,7 +179,7 @@ impl Catalog {
         let many = todo.len() > 200;
         let work = move || {
             for c in todo.chunks(500) {
-                let v: Vec<(Id, usize, Arc<str>)> = c.iter().map(|m| (m.id, Arc::as_ptr(m) as usize, text_of(m).into())).collect();
+                let v: Vec<(Id, usize, Arc<str>)> = pn_ui::text::latin::together(|| c.iter().map(|m| (m.id, Arc::as_ptr(m) as usize, text_of(m).into())).collect());
                 let mut t = texts.lock();
                 for (id, at, x) in v {
                     t.insert(id, (at, x));

@@ -18,17 +18,18 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 
 ![Edit page: media pool, viewer, inspector and timeline](docs/images/edit-en.jpg)
 
-**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them, in twelve milestones. 377 of them are finished (72.7 % when weighted by use) and 123 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
+**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them, in twelve milestones. 488 of them are finished (81.4 % when weighted by use) and 84 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
-| Page | Contents |
+| Area | Contents |
 |---|---|
-| Media | Copies from cards with checksums (xxHash, MHL), detection of the camera and its log, smart bins by rules, search, synchronisation by sound and timecode, multicam |
-| Edit | Insert, overwrite, ripple, roll, slip and slide, J and L cuts, trims by number, speed curves, transitions, titles with Chinese and Japanese setting, subtitles, transcripts, keyframes, compound clips, stabilisation |
-| Colour | Managed colour for camera logs, or a LUT of your choice, or neither; a graph of nodes; primaries, log wheels, HDR zones, curves, qualifiers, windows, tracking, matching, stills, memories, scopes |
-| Audio | Mixer with buses, mono, stereo, 5.1 and 7.1 mains, automation, equaliser, dynamics, reverb, noise reduction, ducking, loudness measurement and normalising, Audio Units, cutting of silence |
-| Deliver | A queue; H.264, HEVC, ProRes, image sequences (PNG, TIFF, EXR, DPX), animated pictures and sound files; SDR, PQ and HLG; EDL, FCPXML, OTIO, XML; a check of the file after it is written |
+| Media | Copies from cards with checksums (xxHash, MHL) and presets, detection of the camera and its log, smart bins by rules, shared bins, fields of your own, detection of scenes, search by words, pictures and people, synchronisation by sound and timecode, multicam |
+| Edit | Insert, overwrite, ripple, roll, slip and slide, J and L cuts, a trim editor, trims by number, speed curves, comparing timelines, roles, annotations, transitions, titles with Chinese and Japanese setting and templates, subtitles, transcripts, keyframes with curves for every axis, compound clips, stabilisation, reframing |
+| Effects and compositions | About eighty effects, masks drawn by hand, synthetic focus and haze by estimated depth, stylised looks, covering faces, plates and screens; compositions as graphs of some 180 nodes with keys, paint, shapes, warps, passes, Cryptomatte and nodes programmed by you |
+| Colour | Managed colour for camera logs, ACES 2.0, or a LUT of your choice, or neither; a graph of nodes, shared nodes; primaries, log wheels, HDR zones, curves, colour slices and warps, qualifiers, windows, outlines of people and things, tracking, matching, colour charts, stills, memories, sizing, CDL, scopes |
+| Audio | Mixer with buses, groups and links, folders and layers of tracks, mono, stereo, 5.1 and 7.1 mains, a control room, automation, equaliser, dynamics, reverb, restoration, matching of recordings, warp markers, ducking, loudness measurement and normalising, Audio Units, cutting of silence |
+| Deliver | A queue; H.264, HEVC, ProRes, image sequences (PNG, TIFF, EXR, DPX, Cineon), animated pictures and sound files (WAV, AIFF, M4A, FLAC, MP3); SDR, PQ and HLG; copying of what is untouched, patches of finished files; EDL, FCPXML, OTIO, XML, conforming, plates for visual effects; a check of the file after it is written, and for flashes |
 
 | Colour | Audio |
 |---|---|
@@ -73,9 +74,19 @@ The crates depend on each other in one direction:
 
 ```mermaid
 flowchart LR
-  base --> model & color
-  model & color --> gpu --> demux & media
-  demux & media --> audio --> render --> engine --> commands --> mcp & ui & views --> pounce
+  base --> model & color & gpu
+  model --> demux & interchange
+  demux & avc & dnx & mp3 & image --> media
+  model & color & gpu --> media
+  media --> audio & vision
+  vision --> render
+  audio & render & interchange --> engine
+  audio --> speech
+  audio & vision --> story
+  engine & speech & story --> commands
+  gpu --> ui
+  commands & ui --> views
+  commands & mcp & views --> pounce
 ```
 
 `unsafe` is used only at the edges of the system (Metal, VideoToolbox, CoreAudio, AppKit, text layout). The code that reads files from elsewhere forbids it.
@@ -88,11 +99,11 @@ The contract for formats is [docs/FORMATS.md](docs/FORMATS.md): 16 to 16,384 pix
 
 ## Manual
 
-[docs/manual](docs/manual/index.md) (English) and [docs/manual/zh-CN](docs/manual/zh-CN/index.md) (简体中文): requirements and installation, a film in ten minutes, the five pages, editing, colour, sound, delivery, agents, command line, [every key](docs/manual/keys.md), formats and cameras, troubleshooting and known limits. Parts of it that could not be tried (movie encodes, recording, plug-in windows) rest on the program's specification.
+[docs/manual](docs/manual/index.md) (English) and [docs/manual/zh-CN](docs/manual/zh-CN/index.md) (简体中文): requirements and installation, a film in ten minutes, the five pages, media, editing, effects, compositions, colour, sound, delivery, agents, command line, [every key](docs/manual/keys.md), formats and cameras, troubleshooting and known limits. Parts of it that could not be tried (movie encodes, recording, plug-in windows) rest on the program's specification.
 
 ## For AI agents
 
-Pounce has a native [MCP](https://modelcontextprotocol.io) server with 59 listed tools, and about 120 in all.
+Pounce has a native [MCP](https://modelcontextprotocol.io) server with 25 listed tools, and 127 in all.
 
 ```sh
 claude mcp add pounce -- /Applications/Pounce.app/Contents/MacOS/pounce mcp
@@ -133,6 +144,6 @@ A bundle that you built yourself opens as it is. Some tests need generated foota
 
 ## License
 
-Source-available under the MIT License with the Commons Clause: use it, also commercially, change it and pass it on; do not sell the software itself. The text that counts is in [LICENSE](LICENSE). The crates that the program is linked of are listed with their licences in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md); it is also inside the app. Because selling is restricted this is not an OSI-approved open-source license.
+Source-available under the MIT License with the Commons Clause: use it, also commercially, change it and pass it on; do not sell the software itself. The text that counts is in [LICENSE](LICENSE). The crates that the program is linked of are listed with their licences in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md); it is also inside the app. One part, the DNxHD and DNxHR decoder in [crates/dnx](crates/dnx/NOTICE.md), is under the LGPL 2.1 or later. Because selling is restricted this is not an OSI-approved open-source license.
 
 Nikon, Sony, DJI, Apple, ProRes, RED and the other names used here are trademarks of their owners and are used only to say what Pounce works with. Pounce is not affiliated with them.

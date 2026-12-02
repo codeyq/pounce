@@ -311,7 +311,7 @@ fn sets(kinds: &[Scope], low_pass: bool, hdr: bool) -> Sets {
 /// State shared with the closures that record GPU work.
 #[derive(Default)]
 struct Gpu {
-    of: Option<(u64, u64, Sets, AnalyzeOpts)>,
+    of: Option<(u64, u64, Sets, AnalyzeOpts, Option<usize>)>,
     made: Vec<(Vec<Scope>, bool, Analysis)>,
     size: [u32; 2],
     probe: Option<(PendingProbe, Arc<AtomicBool>)>,
@@ -374,7 +374,7 @@ impl Scopes {
                 if ui.window_id().is_main() && area.w > 240.0 {
                     IconButton::cmd("scope.window").show(ui);
                 }
-                let r = ui.alloc(if area.w > 300.0 { 118.0 } else { 76.0 }, dim::HEADER);
+                let r = ui.alloc(if area.w > 300.0 { 118.0 * ui.opts.letters.max(1.0) } else { 76.0 }, dim::HEADER);
                 intensity(ui, r.mid_strip(dim::ROW), &mut edit.borrow_mut().intensity);
                 if n == 1 {
                     let r = ui.alloc(128.0f32.min(area.w * 0.4), dim::HEADER);
@@ -411,7 +411,12 @@ impl Scopes {
     }
     /// Records the analysis (when the picture or the kinds changed) and the readout under the pointer.
     fn record(&mut self, ui: &mut Ui, s: &Session, frame: Option<&ViewerFrame>, src: Option<&Source>, kinds: &[Scope], set: &Setup) {
-        let (Some(f), Some(src)) = (frame, src) else {
+        // (right after the start: the window does not wait for a compiler)
+        let made = !pn_render::preparing(pn_render::Made::Scopes);
+        if !made {
+            ui.repaint()
+        }
+        let (Some(f), Some(src)) = (frame.filter(|_| made), src) else {
             self.gpu.borrow_mut().made.clear();
             self.gpu.borrow_mut().of = None;
             return;
@@ -431,7 +436,8 @@ impl Scopes {
             }
         }
         let opts = AnalyzeOpts { min_luma: set.bright_only.then_some(0.05), ..Default::default() };
-        let key = (f.serial, f.tex.width() as u64 | (f.tex.height() as u64) << 32, key_sets, opts.clone());
+        let lut = crate::viewer::monitor_lut(ui, s, "scopes");
+        let key = (f.serial, f.tex.width() as u64 | (f.tex.height() as u64) << 32, key_sets, opts.clone(), lut.as_ref().map(|l| l.0.id()));
         let hover = s.pick.hover.filter(|_| set.focus).map(|h| ((h.x * f.tex.width() as f32) as u32, (h.y * f.tex.height() as f32) as u32));
         // an eyedropper takes 3 x 3 pixels; otherwise it is what the readout shows
         let radius = if s.pick.active(ui) { 1 } else { s.viewer.readout_radius() };
@@ -445,8 +451,11 @@ impl Scopes {
             g.size = o.size;
             if g.of.as_ref() != Some(&key) {
                 let mut made = vec![];
+                // (seen through the LUT of the scopes; the readout under the pointer is of the picture)
+                let seen = lut.as_ref().and_then(|l| pn_render::viewer::through(o.cmd, &gpu().main, &src, &l.0).inspect_err(|e| pn_base::loge!("scopes", "{e:#}")).ok());
+                let src = seen.as_ref().unwrap_or(&src);
                 for (set, low_pass) in &key.2 {
-                    match sc::analyze(o.cmd, &gpu().main, &src, set, &AnalyzeOpts { low_pass: *low_pass, ..key.3.clone() }) {
+                    match sc::analyze(o.cmd, &gpu().main, src, set, &AnalyzeOpts { low_pass: *low_pass, ..key.3.clone() }) {
                         Ok(a) => made.push((set.clone(), *low_pass, a)),
                         Err(e) => pn_base::loge!("scopes", "{e:#}"),
                     }
@@ -528,7 +537,7 @@ impl Scopes {
                 set.zoom[i] = now;
             }
         }
-        let st = style(set, kind, &cell.view, plot, ui.draw.scale);
+        let st = ScopeStyle { gamut: pn_render::ends::reached(&s.f.p.color_shown(), src.space), ..style(set, kind, &cell.view, plot, ui.draw.scale) };
         let key = GratKey { kind, style: st, space: src.space, rendering: src.rendering, w: plot.w, h: plot.h, lines: set.graticule };
         let grat = match &cell.grat {
             Some((k, g)) if *k == key => g.clone(),
@@ -674,7 +683,11 @@ impl Scopes {
             }
             let id = ui.make_id(("line", k));
             let hit = if across { rect(plot.x, p - 5.0, plot.w, 10.0) } else { rect(p - 5.0, plot.y, 10.0, plot.h) };
-            let o = ui.interact(hit, id, Sense::CLICK | Sense::DRAG).cursor(ui, if across { Cursor::ResizeV } else { Cursor::ResizeH });
+            let o = ui.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::VALUE).cursor(ui, if across { Cursor::ResizeV } else { Cursor::ResizeH });
+            let up = ui.nudged(id) * 0.01;
+            if up != 0.0 {
+                set.lines[k] = ((set.lines[k] + up).clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+            }
             if o.held && o.delta != vec2(0.0, 0.0) {
                 set.lines[k] = (value(ui.input.mouse) * 1000.0).round() / 1000.0;
                 ui.repaint();

@@ -46,6 +46,8 @@ pub struct Kindred {
     pub src: Src,
     pub schema: &'static ParamSchema,
     pub index: usize,
+    /// Where the parameter that it is an axis of stands in its table (itself, where it is none), and which axis, counted from 1.
+    pub of: (&'static ParamSchema, usize, usize),
     pub group: String,
     pub title: String,
 }
@@ -65,6 +67,8 @@ pub struct Anim {
     pub target: String,
     pub keys: Arc<Vec<Keyframe>>,
     pub around: Around,
+    /// Its axes have keyframes of their own: they say what it is between its keyframes.
+    split: Option<pn_model::params::ParamValue>,
 }
 /// A parameter of a clip in its row.
 #[derive(Clone)]
@@ -87,6 +91,9 @@ impl Seg {
         (t, t >= self.clip.start && t < self.clip.end())
     }
     pub fn value(&self, d: &ParamDef, t: Time) -> [f32; 4] {
+        if let Some(p) = &self.anim().split {
+            return p.at(t - self.zero(), d.ty.discrete());
+        }
         pn_model::params::eval_around(&self.anim().keys, self.anim().around, t - self.zero(), d.ty.discrete())
     }
     pub fn obj(&self, t: Time) -> Obj {
@@ -470,7 +477,7 @@ impl KeyRows {
             }
         }
     }
-    fn kind(&mut self, src: Src, schema: &'static ParamSchema, index: usize, title: &dyn Fn() -> String) -> usize {
+    fn kind(&mut self, src: Src, schema: &'static ParamSchema, index: usize, of: (&'static ParamSchema, usize, usize), title: &dyn Fn() -> String) -> usize {
         let key = (src, schema.defs[index].id);
         if let Some(i) = self.by.get(&key) {
             return *i;
@@ -483,7 +490,7 @@ impl KeyRows {
             }
             s => (format!("{s:?}"), title()),
         };
-        self.kinds.push(Kindred { src, schema, index, group, title });
+        self.kinds.push(Kindred { src, schema, index, of, group, title });
         self.by.insert(key, self.kinds.len() - 1);
         self.kinds.len() - 1
     }
@@ -503,8 +510,14 @@ impl KeyRows {
             for p in set.iter() {
                 let Some(keys) = p.keys.as_ref().filter(|k| !k.is_empty()) else { continue };
                 let Some(i) = schema.find(&p.id).filter(|i| schema.defs[*i].ty.comps() > 0) else { continue };
-                let row = me.kind(src.clone(), schema, i, title);
-                v.push(Anim { row, addr: format!("{target}.{}", p.id).into(), target: target.clone(), keys: keys.clone(), around: p.around });
+                let row = me.kind(src.clone(), schema, i, (schema, i, 0), title);
+                v.push(Anim { row, addr: format!("{target}.{}", p.id).into(), target: target.clone(), keys: keys.clone(), around: p.around, split: p.axes.is_some().then(|| p.clone()) });
+                // axes with keyframes of their own: a row each, under it
+                for (c, l) in p.axes.iter().flat_map(|a| a.iter().enumerate()).filter(|x| !x.1.is_empty()) {
+                    let one = pn_model::params::axis_schema(schema, i, c);
+                    let row = me.kind(src.clone(), one, 0, (schema, i, c + 1), title);
+                    v.push(Anim { row, addr: format!("{target}.{}", one.defs[0].id).into(), target: target.clone(), keys: l.clone().into(), around: p.around, split: None });
+                }
             }
         };
         let fx_title = |e: &Effect, n: u16| {
@@ -578,8 +591,9 @@ impl KeyRows {
         }
         ids.sort_by_key(|i| {
             let k = &self.kinds[*i];
-            let first = k.schema.defs.iter().position(|d| d.group == k.def().group).unwrap_or(0);
-            (k.src.rank(), if matches!(k.src, Src::Main | Src::Audio) { first } else { 0 }, k.index)
+            let (table, i, axis) = k.of;
+            let first = table.defs.iter().position(|d| d.group == k.def().group).unwrap_or(0);
+            (k.src.rank(), if matches!(k.src, Src::Main | Src::Audio) { first } else { 0 }, i, axis)
         });
         let h = self.open.heights.get(&t.id).copied().unwrap_or(ROW).clamp(ROW_MIN, ROW_MAX);
         let mut y = 0.0;

@@ -110,6 +110,57 @@ pub fn average_spectrum(x: &[f32], rate: u32, n: usize) -> Vec<f32> {
     acc.iter().map(|s| (10.0 * (s / f64::max(k, 1.0)).max(1e-15).log10()) as f32).collect()
 }
 
+/// Correlation of two channels and their levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Phase {
+    /// -1 to 1; 0 where one of them is silent.
+    pub correlation: f64,
+    /// Mean squares of left, right, middle and side ((L + R) / 2, (L - R) / 2).
+    pub power: [f64; 4],
+}
+/// Sums of two channels, piece by piece.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PhaseSum {
+    ll: f64,
+    rr: f64,
+    lr: f64,
+    n: f64,
+}
+impl PhaseSum {
+    pub fn push(&mut self, f: [f32; 2]) {
+        let (l, r) = (f[0] as f64, f[1] as f64);
+        self.ll += l * l;
+        self.rr += r * r;
+        self.lr += l * r;
+        self.n += 1.0;
+    }
+    pub fn add(&mut self, o: &PhaseSum) {
+        (self.ll, self.rr, self.lr, self.n) = (self.ll + o.ll, self.rr + o.rr, self.lr + o.lr, self.n + o.n);
+    }
+    pub fn phase(&self) -> Phase {
+        let n = self.n.max(1.0);
+        let m = (self.ll * self.rr).sqrt();
+        // (-100 dBFS of either: there is nothing to compare)
+        let there = self.ll.min(self.rr) / n > 1e-10;
+        Phase { correlation: if there { (self.lr / m).clamp(-1.0, 1.0) } else { 0.0 }, power: [self.ll / n, self.rr / n, 0.25 * (self.ll + self.rr + 2.0 * self.lr) / n, 0.25 * (self.ll + self.rr - 2.0 * self.lr) / n] }
+    }
+}
+/// The colour (sRGB) of a level from 0 to 1 in a spectrogram: black, blue, red, yellow, white.
+pub fn heat(k: f32) -> [f32; 4] {
+    const C: [[f32; 3]; 6] = [[0.0, 0.0, 0.02], [0.07, 0.06, 0.32], [0.45, 0.08, 0.42], [0.86, 0.27, 0.22], [0.98, 0.72, 0.24], [1.0, 1.0, 0.94]];
+    let x = k.clamp(0.0, 1.0) * 5.0;
+    let i = (x as usize).min(4);
+    let f = x - i as f32;
+    let v: [f32; 3] = std::array::from_fn(|c| C[i][c] + (C[i + 1][c] - C[i][c]) * f);
+    [v[0], v[1], v[2], 1.0]
+}
+/// Where a frame stands in a goniometer: x from left (-1) to right (1), y up; a sound that is the same on both sides is a line straight up, one on the left alone
+/// leans to the left by 45 degrees.
+pub fn goniometer(f: [f32; 2]) -> [f32; 2] {
+    let k = std::f32::consts::FRAC_1_SQRT_2;
+    [(f[1] - f[0]) * k, (f[0] + f[1]) * k]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -47,6 +47,10 @@ pub(crate) mod bit {
     pub const HALF: u32 = 16384;
     /// A crop that stays in the frame (`LayerU::stay`).
     pub const STAYS: u32 = 32768;
+    /// The light of the source is compressed into AP1.
+    pub const COMPRESS: u32 = 131072;
+    /// The rendering is ACES 2.0.
+    pub const ACES: u32 = 65536;
 }
 /// Sampling patterns of the layer shader besides n×n boxes (`FC_TAPS`).
 pub(crate) mod taps {
@@ -140,6 +144,8 @@ pub(crate) struct Setup {
     pub tex: Vec<Tex>,
     pub cam: Option<Tex>,
     pub look: Option<Tex>,
+    /// What a rendering by ACES 2.0 reads.
+    pub aces: Option<Arc<pn_color::aces2::Aces2>>,
     pub scissor: [u32; 4],
     /// Homographies of transform motion blur.
     pub path: Vec<M3>,
@@ -169,6 +175,7 @@ impl Setup {
             tex: vec![],
             cam: None,
             look: None,
+            aces: None,
             scissor: [0, 0, ow, oh],
             path: vec![],
             steady: vec![],
@@ -185,8 +192,8 @@ impl Setup {
     /// Stops before the output stage: the picture stays in node space.
     pub fn unshown(&mut self) {
         self.out_kind = 0;
-        self.bits &= !(bit::LOOK | bit::LUT_OUT | bit::INVERSE);
-        (self.cam, self.look) = (None, None)
+        self.bits &= !(bit::LOOK | bit::LUT_OUT | bit::INVERSE | bit::ACES);
+        (self.cam, self.look, self.aces) = (None, None, None)
     }
     /// Transform, crop, distortion, motion blur, sampling. False: nothing visible.
     fn place(&mut self, plan: &Plan, l: &Layer, p: &Prepared) -> bool {
@@ -219,7 +226,7 @@ impl Setup {
         }
         let soft = l.clip.video.f(s, cv::CROP_SOFT, lt) * ow as f32 / plan.seq.width.max(1) as f32;
         if self.bits & bit::STAYS != 0 { u.stay_soft[0] = soft } else { u.misc[2] = soft }
-        if geo.identity && crop == [0.0; 4] {
+        if geo.identity && crop == [0.0; 4] && soft <= 0.0 {
             self.bits |= bit::IDENTITY
         }
         // positive = barrel; pincushion pulls the corners of the picture outside its rectangle
@@ -247,9 +254,11 @@ impl Setup {
                         "stabilisation: a frame was not measured (a transition reaches further than that): stabilize op=analyze again";
                     self.warnings.push(why.into())
                 }
+                self.warnings.extend(s.why);
                 if !s.rows.is_empty() {
                     self.bits = (self.bits | bit::STEADY) & !bit::IDENTITY;
                     u.flags[0] = s.per_frame;
+                    u.stay_soft[1] = s.sized.unwrap_or(0.0) as f32;
                     self.steady = s.rows
                 }
             }
@@ -341,9 +350,19 @@ impl Setup {
         if st.convert {
             u.src_to_node = l.src_space.gamut.to(st.node.gamut).msl()
         }
+        if plan.compresses(l) {
+            self.bits |= bit::CONVERT | bit::COMPRESS;
+            u.src_to_node = l.src_space.gamut.to(Gamut::Ap1).msl();
+            u.ap_to_node = Gamut::Ap1.to(if st.convert { st.node.gamut } else { l.src_space.gamut }).msl()
+        }
         u.node_to_out = st.node.gamut.to(Gamut::Rec709).msl(); // reference of hue/sat/lum keys
         u.drt = plan.converted(l.src_space, st.node.gamut);
-        let rendering = || DrtU::new(&plan.rendering_of(l, st.node.gamut));
+        let mut aces = None;
+        let mut rendering = || {
+            let p = plan.rendering_of(l, st.node.gamut);
+            aces = p.aces.clone();
+            DrtU::new(&p)
+        };
         // display light on its way into a scene-referred output
         let mut shown = None;
         self.out_kind = match st.out {
@@ -388,7 +407,12 @@ impl Setup {
             }
             u.drt = d;
             u.lut_to_out = m(from.gamut);
-            u.from_display = p.to_display.inverse().msl()
+            u.from_display = p.to_display.inverse().msl();
+            aces = p.aces.clone()
+        }
+        if aces.is_some() {
+            self.bits |= bit::ACES;
+            self.aces = aces
         }
         let keyed = plan.opts.key.is_some_and(|k| k.0 == l.clip.id);
         if !l.pipeline.look.is_empty() && !plan.opts.raw && !keyed && l.media.is_some() {
@@ -599,7 +623,7 @@ fn motion_path(plan: &Plan, l: &Layer, p: &Prepared, ow: u32, oh: u32, bounds: &
     }
     path
 }
-fn pipeline(lib: &Lib, constants: &[(u32, Const)], f: Fmt) -> Result<RenderPso> {
+pub(crate) fn pipeline(lib: &Lib, constants: &[(u32, Const)], f: Fmt) -> Result<RenderPso> {
     gpu().render_pipeline(lib, &PipelineDesc { vs: "full_vs", fs: "layer_fs", color: &[f], blend: Blend::None, constants })
 }
 /// Identity of a pipeline apart from its shader library.
@@ -616,6 +640,7 @@ impl Renderer {
     /// Pipelines of ordinary layers: whole-frame video of common cameras at full size and usual reductions.
     pub(crate) fn warm(&self) -> Result<()> {
         self.ext_lib()?;
+        self.warm_mattes()?;
         let s = Arc::new(Sequence::default());
         let plan = Plan::build(&Arc::new(Project::default()), &s, Time::ZERO, &RenderOpts::new(s.width, s.height));
         let p = Prepared::dst(&plan);
@@ -684,9 +709,9 @@ impl Renderer {
             if set.bits & bit::MOTION != 0 {
                 set.bits = (set.bits & !bit::MOTION) | bit::COVER
             }
-            if s.comp.alpha {
-                set.bits |= bit::ALPHA
-            }
+        }
+        if program.compiled().alpha && !ops.is_empty() {
+            set.bits |= bit::ALPHA
         }
         if target.format() == fmt::RGBA16F {
             set.bits |= bit::HALF
@@ -694,7 +719,11 @@ impl Renderer {
         set.u.kinds = [set.kind, set.taps, blend, set.out_kind];
         let (constants, format) = (set.constants(blend), target.format());
         let variant = variant("layer", &constants, format.0 as u64);
-        let code = Code { sig, ops: &ops, stores: &[], ext };
+        let shapes = program.compiled().shapes(&ops);
+        let code = Code { sig, ops: &ops, shapes: &shapes, stores: &[], ext };
+        if sig != 0 && plan.opts.exact {
+            self.way(crate::jit::Way { variant, constants: constants.to_vec(), format })
+        }
         let pso = self.pipeline_of(code, variant, plan.opts.exact, info, move |lib| pipeline(lib, &constants, format))?;
         info.warnings.append(&mut set.warnings);
         info.complete &= set.settled;
@@ -737,7 +766,7 @@ impl LayerDraw {
         e.triangle();
     }
 }
-/// Buffers 1..=8 of the layer shader.
+/// Buffers 1..=9 of the layer shader.
 pub(crate) fn bind_program(comp: &grade::Compiled, ops: &[[u32; 4]], s: &Setup, mut f: impl FnMut(usize, &[u8])) {
     fn bytes<T: bytemuck::Pod>(v: &[T]) -> std::borrow::Cow<'_, [u8]> {
         if v.is_empty() { bytemuck::bytes_of(&T::zeroed()).to_vec().into() } else { bytemuck::cast_slice(v).into() }
@@ -750,6 +779,7 @@ pub(crate) fn bind_program(comp: &grade::Compiled, ops: &[[u32; 4]], s: &Setup, 
     f(6, &bytes(&s.path));
     f(7, &bytes(&s.steady));
     f(8, &bytes(&s.reduce));
+    f(9, &bytes(s.aces.as_ref().map_or(&[][..], |a| a.rows())));
 }
 /// Textures of the layer shader; unused slots get dummies.
 pub(crate) fn bind_textures(s: &Setup, comp: &grade::Compiled, imgs: &[Tex], ext: bool, mut f: impl FnMut(usize, &Tex)) {

@@ -417,6 +417,43 @@ fn reference(p: &Px, i: &[C], u: &[Row], pos: [f64; 2]) -> Option<C> {
             let x = i[0][0].clamp(0.0, 1.0).powf(uf(0, 3));
             lit([uf(0, 0) * x, uf(0, 1) * x, uf(0, 2) * x, 1.0])
         }
+        "px_background" => {
+            let k = [(pos[0] / uf(4, 0)).clamp(0.0, 1.0), (pos[1] / uf(4, 1)).clamp(0.0, 1.0)];
+            let mix = |a: C, b: C, t: f64| -> C {
+                if l[1] == 0 {
+                    return [0, 1, 2, 3].map(|c| a[c] + (b[c] - a[c]) * t);
+                }
+                let al = a[3] + (b[3] - a[3]) * t;
+                let (x, y) = (st(&a).map(|v| v.cbrt()), st(&b).map(|v| v.cbrt()));
+                let c = [0, 1, 2].map(|c| (x[c] + (y[c] - x[c]) * t).powi(3) * al);
+                [c[0], c[1], c[2], al]
+            };
+            let row = |r: usize| [0, 1, 2, 3].map(|c| uf(r, c));
+            lit(match l[0] {
+                0 => row(0),
+                1 => mix(row(0), row(1), k[0]),
+                2 => mix(row(0), row(1), k[1]),
+                _ => mix(mix(row(0), row(1), k[0]), mix(row(2), row(3), k[0]), k[1]),
+            })
+        }
+        "px_depth" => {
+            let d = uf(0, 1) - uf(0, 0);
+            let x = ((chan(&i[0], &u[1], l[0]) - uf(0, 0)) / d).clamp(0.0, 1.0).powf(uf(0, 2));
+            lit(mask(if uf(0, 3) > 0.5 { 1.0 - x } else { x }))
+        }
+        "px_relight" => {
+            let mut v = [0, 1, 2].map(|c| if l[0] == 1 { i[1][c] * 2.0 - 1.0 } else { i[1][c] });
+            if l[1] == 0 {
+                v[1] = -v[1]
+            }
+            if l[2] == 1 {
+                let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                v = v.map(|x| x / n.max(1e-12))
+            }
+            let on = (0..3).map(|c| v[c] * uf(0, c)).sum::<f64>().max(0.0);
+            lit([i[0][0] * (uf(0, 3) + uf(1, 0) * on), i[0][1] * (uf(0, 3) + uf(1, 1) * on), i[0][2] * (uf(0, 3) + uf(1, 2) * on), i[0][3]])
+        }
+        "px_weave" => lit(if (pos[1].floor() as i64) & 1 == l[0] as i64 { i[0] } else { i[1] }),
         _ => None,
     }
 }
@@ -456,7 +493,11 @@ fn every_operation_is_its_formula() {
             "px_alpha" => &[4],
             "px_gain" => &[2, 2],
             "px_despill" => &[4],
-            "px_gradient" | "px_matrix" | "px_log" | "px_wrap" | "px_key_luma" | "px_key_chroma" | "px_key_volume" | "px_key_diff" => &[2],
+            "px_background" => &[4, 2],
+            "px_gradient" => &[4],
+            "px_pattern" | "px_depth" => &[6],
+            "px_relight" => &[2, 2, 2],
+            "px_matrix" | "px_log" | "px_wrap" | "px_key_luma" | "px_key_chroma" | "px_key_volume" | "px_key_diff" | "px_fractal" | "px_sky" | "px_grain" | "px_weave" => &[2],
             "px_noise" => &[1],
             _ => &[],
         };
@@ -511,6 +552,14 @@ fn every_operation_is_its_formula() {
                 "px_alpha" => vec![[(round % 2) as f32, (round / 2 % 2) as f32, 0., 0.]],
                 "px_key_diff" => vec![[n(&mut g, 0., 0.1), n(&mut g, 0.1, 0.4), (round % 2) as f32, (round / 2 % 2) as f32]],
                 "px_channels" => vec![luma],
+                "px_background" => (0..4).map(|_| [n(&mut g, 0., 2.), n(&mut g, 0., 2.), n(&mut g, 0., 2.), 1.0]).chain([[W as f32, H as f32, 0., 0.]]).collect(),
+                "px_plasma" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [1., 0.7, 0.2, 1.], [0.02, n(&mut g, 0., 2.), (round % 5) as f32, 0.], [32., 16., 0., 0.]],
+                "px_fractal" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [1., 0., 0., 1.], [-0.5, 0., 0.06, 0.], [-0.8, 0.156, 40., 16.], [32., 16., 0., 0.]],
+                "px_sky" => vec![[0.1, 0.2, 0.5, 1.], [0.6, 0.7, 0.8, 1.], [0.1, 0.1, 0.05, 1.], [1., 0.9, 0.7, 1.], [n(&mut g, -1., 1.), 40., 24., 32.], [0.3, 0.8, 0.2, 0.2], [-1., -0.32, 10., -3.], [0.45, 2., 0., 0.]],
+                "px_pattern" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [32., 16., 0.8, 0.6], [n(&mut g, 6., 14.), n(&mut g, 0.2, 0.8), 0., 0.]],
+                "px_grain" => vec![[0.1, [1.0, 1.7][round as usize % 2], round as f32, 3.], [1., 0.5, 0.8, 0.]],
+                "px_depth" => vec![[n(&mut g, 0., 0.3), n(&mut g, 0.5, 1.2), n(&mut g, 0.5, 2.), (round % 2) as f32], luma],
+                "px_relight" => vec![[0.3, 0.5, 0.8, n(&mut g, 0., 1.)], [n(&mut g, 0., 2.), n(&mut g, 0., 2.), n(&mut g, 0., 2.), 0.]],
                 "px_key_ultra" => {
                     let d = [n(&mut g, -0.4, 0.4), n(&mut g, -0.4, 0.4), n(&mut g, -0.4, 0.4)];
                     let len = d.iter().map(|x| x * x).sum::<f32>();

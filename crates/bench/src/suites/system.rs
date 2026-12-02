@@ -37,6 +37,7 @@ fn first_picture(c: &mut Cx) -> Result<()> {
     let home = crate::telemetry::workspace_root().join("target/scratch/perf/launch-home");
     std::fs::create_dir_all(&home)?;
     let (mut wall, mut instr, mut peak) = (vec![], vec![], vec![]);
+    let (mut calls, mut messages) = (vec![], vec![]);
     let mut stages: Vec<(String, Vec<f64>)> = vec![];
     let mut made = [f64::NAN; 2];
     for k in 0..c.scaled(12) + 2 {
@@ -53,6 +54,7 @@ fn first_picture(c: &mut Cx) -> Result<()> {
         std::io::BufReader::new(p.stdout.take().context("output")?).read_line(&mut line)?;
         let ns = t.elapsed().as_nanos() as f64;
         let used = crate::sys::usage_of(p.id());
+        let asked = crate::sys::syscalls_of(p.id());
         // its input ends: it goes
         drop(p.stdin.take());
         ensure!(p.wait()?.success(), "pounce ended before its first picture");
@@ -64,6 +66,10 @@ fn first_picture(c: &mut Cx) -> Result<()> {
         if let Some(u) = used {
             instr.push(u.instructions as f64);
             peak.push(u.footprint_peak as f64)
+        }
+        if let Some((a, b)) = asked {
+            calls.push(a as f64);
+            messages.push(b as f64)
         }
         let mut before = 0.0;
         for (name, ms) in v["ms"].as_object().context("stages")? {
@@ -81,6 +87,8 @@ fn first_picture(c: &mut Cx) -> Result<()> {
     c.metric("wall", Kind::Wall, &wall);
     c.metric("instr", Kind::Instr, &instr);
     c.metric("mem_peak", Kind::Bytes, &peak);
+    c.metric("syscalls", Kind::Count, &calls);
+    c.metric("messages", Kind::Count, &messages);
     for (k, v) in &stages {
         c.metric(&format!("{k}.wall"), Kind::Wall, v)
     }

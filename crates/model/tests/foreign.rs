@@ -21,8 +21,8 @@ fn rig() -> (Rig, Id, Id, Value) {
     })
     .unwrap();
     g.p.clip_mut(g.s, v).unwrap().remap = vec![
-        RemapPoint { t: Time::ZERO, src: Time::ZERO, interp: Interp::Linear },
-        RemapPoint { t: Time::SECOND, src: Time::SECOND, interp: Interp::Linear },
+        RemapPoint { t: Time::ZERO, src: Time::ZERO, interp: Interp::Linear, ..Default::default() },
+        RemapPoint { t: Time::SECOND, src: Time::SECOND, interp: Interp::Linear, ..Default::default() },
     ];
     let j = g.p.new_id();
     g.p.queue.push(RenderJob { id: j, ..Default::default() });

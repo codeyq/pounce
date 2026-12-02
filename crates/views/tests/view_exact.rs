@@ -267,12 +267,18 @@ impl T {
 #[test]
 #[ignore = "measures time: a quiet Mac, release"]
 fn two_thousand_clips_are_panned_and_zoomed() {
+    // as the main thread of the application
+    pn_base::sys::set_thread_qos(pn_base::sys::Qos::UserInteractive);
     let mut t = rig(2.0);
     let app = t.sh.s.app.clone();
     app.engine
         .doc
         .edit("many", "", |p| {
             let s = p.active_sequence;
+            let mut m = MediaItem { name: "m".into(), path: "/nowhere/m.wav".into(), ..Default::default() };
+            m.info.duration = Time::SECOND * 60;
+            m.info.audio.push(AudioStream { channels: 2, sample_rate: 48_000, ..Default::default() });
+            let media = p.add_media(m);
             let mut id = 20_000;
             let q = p.seq_mut(s)?;
             let mut track = |k: i64, kind: TrackKind| {
@@ -280,13 +286,14 @@ fn two_thousand_clips_are_panned_and_zoomed() {
                     .map(|n| {
                         id += 1;
                         let kind = if kind == TrackKind::Video { ClipKind::Generator } else { ClipKind::Media };
-                        Arc::new(Clip { id, kind, generator: "solid".into(), name: format!("Clip {id}"), start: f(n * 40 + k), dur: f(38), ..Default::default() })
+                        Arc::new(Clip { id, kind, media: if kind == ClipKind::Media { media } else { 0 }, generator: "solid".into(), name: format!("Clip {id}"), start: f(n * 40 + k), dur: f(38), ..Default::default() })
                     })
                     .collect();
                 Arc::new(Track { id: 10_000 + k as Id, kind, clips, ..Default::default() })
             };
             q.video = (0..5).map(|k| track(k, TrackKind::Video)).collect();
             q.audio = (5..10).map(|k| track(k, TrackKind::Audio)).collect();
+            p.next_id = p.next_id.max(id + 1);
             Ok(())
         })
         .unwrap();

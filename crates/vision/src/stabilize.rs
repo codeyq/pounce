@@ -743,6 +743,53 @@ mod tests {
             Stabilization::new(7, 0, FrameRate::new(30, 1), sim, Settings { model: Model::Perspective, ..Default::default() }).is_err()
         );
     }
+    /// Nine tenths of the shake of its kind and more go in every mode, and no border is shown.
+    #[test]
+    fn each_mode_takes_out_nine_tenths_of_its_shake() {
+        let (x, y, a, b) = (shake(1, 0.05, 0.25), shake(2, 0.05, 0.25), shake(8, 0.05, 0.2), shake(9, 0.05, 0.2));
+        let shift = move |t: f64| Pose { pos: [0.004 * t + 0.012 * x(t), 0.010 * y(t)], ..Default::default() }.matrix([0.0; 2]);
+        let turn = hand(0.004, 1.0);
+        let f = turn.clone();
+        let lean = move |t: f64| compose(&Pose { shear: [0.006 * a(t), 0.006 * b(t)], persp: [0.012 * b(t), 0.012 * a(t)], ..Default::default() }.matrix([0.0; 2]), &f(t));
+        let left = |f: &dyn Fn(f64) -> Mat3, model: Model| {
+            let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&f, model), Settings { model, ..Default::default() }).unwrap();
+            no_border(&s);
+            jitter(&seen(&s, &f)) / jitter(&plain(&f))
+        };
+        let got = [left(&shift, Model::Translation), left(&shift, Model::Similarity), left(&turn, Model::Similarity), left(&turn, Model::Perspective), left(&lean, Model::Perspective)];
+        println!("left of the shake: {got:.3?}");
+        assert!(got.iter().all(|x| *x <= 0.1), "{got:?}");
+        // and a kind that a mode does not correct stays: they are no names for the same
+        assert!(left(&turn, Model::Translation) > 0.1 && left(&lean, Model::Similarity) > 2.0 * got[4], "{} {}", left(&turn, Model::Translation), left(&lean, Model::Similarity));
+    }
+    /// Smoothness: the longer the time, the less is left of a slow sway. Strength: in between what is shot and what is steady.
+    #[test]
+    fn a_longer_time_is_smoother_and_more_strength_takes_out_more() {
+        let f = move |t: f64| Pose { pos: [0.02 * (t * 0.12).sin(), 0.012 * (t * 0.17).cos()], ..Default::default() }.matrix([0.0; 2]);
+        let sway = |v: &[[P2; 5]]| {
+            let mean = |c: usize| v.iter().map(|x| x[0][c]).sum::<f64>() / v.len() as f64;
+            (v.iter().map(|x| (x[0][0] - mean(0)).powi(2) + (x[0][1] - mean(1)).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+        };
+        let before = sway(&plain(&f));
+        let of = |seconds: f64| {
+            let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&f, Model::Similarity), Settings { method: Method::Gaussian { seconds }, ..Default::default() }).unwrap();
+            no_border(&s);
+            sway(&seen(&s, &f)) / before
+        };
+        let got = [0.1, 0.4, 1.0, 2.5].map(of);
+        println!("left of the sway: {got:.3?}");
+        assert!(got.windows(2).all(|w| w[1] < w[0] * 0.9) && got[0] > 0.8, "{got:?}");
+        let g = hand(0.0, 1.0);
+        let s = Stabilization::new(7, 0, FrameRate::new(30, 1), path(&g, Model::Similarity), Settings::default()).unwrap();
+        let before = jitter(&plain(&g));
+        let by = |k: f64| {
+            let v: Vec<[P2; 5]> = (0..N).map(|i| { let m = compose(&inverse(&g(i as f64)), &s.centered(i, k, 1.0)); PROBES.map(|p| apply(&m, p)) }).collect();
+            jitter(&v) / before
+        };
+        let got = [0.0, 0.25, 0.5, 0.75, 1.0].map(by);
+        println!("left by strength: {got:.3?}");
+        assert!((got[0] - 1.0).abs() < 0.02 && got.windows(2).all(|w| w[1] < w[0] - 0.15), "{got:?}");
+    }
     #[test]
     fn adaptive_zoom_is_never_larger_than_needed_by_the_static_one() {
         let f = hand(0.0, 1.0);

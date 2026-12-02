@@ -179,7 +179,7 @@ pub fn marks(ui: &mut Ui, s: &Session, q: &Sequence, pic: &Pic) {
     let text = c.gen_params.text("text");
     let byte = |n: u32| text.char_indices().nth(n as usize).map_or(text.len(), |x| x.0);
     let b = measured(q, c, s.f.t);
-    Surface { b: &b, place: Placed::of(&s.f.p, q, c, s.f.t), map: pic.map() }.mark(ui, byte(k.from)..byte(k.to), false);
+    Surface { b: &b, place: Placed::of(&s.f.p, q, c, s.f.t), map: pic.map_of(q, k.clip) }.mark(ui, byte(k.from)..byte(k.to), false);
 }
 /// The title being typed. True while there is one: the handles are away.
 pub fn show(ui: &mut Ui, s: &mut Session, q: &Sequence, pic: &Pic) -> bool {
@@ -190,9 +190,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, q: &Sequence, pic: &Pic) -> bool {
     };
     let place = Placed::of(&s.f.p, q, &c, s.f.t);
     let b = measured(q, &c, s.f.t);
-    let f = Surface { b: &b, place, map: pic.map() };
+    let map = pic.map_of(q, c.id);
+    let f = Surface { b: &b, place, map };
     let g = title_geom(&place, &b);
-    let corners = [0u8, 1, 2, 3].map(|i| pic.map().to_screen(g.corner(i)));
+    let corners = [0u8, 1, 2, 3].map(|i| map.to_screen(g.corner(i)));
     let (x, y) = (corners.map(|p| p.x), corners.map(|p| p.y));
     let (x0, x1) = (x.into_iter().fold(f32::MAX, f32::min), x.into_iter().fold(f32::MIN, f32::max));
     let (y0, y1) = (y.into_iter().fold(f32::MAX, f32::min), y.into_iter().fold(f32::MIN, f32::max));
@@ -213,6 +214,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, q: &Sequence, pic: &Pic) -> bool {
         let at = |b: usize| chars_to(&text, b);
         let k = Chars { clip: t.clip, from: at(e.sel.start), to: at(e.sel.end) };
         s.viewer.chars = (k.from < k.to).then_some(k);
+        let at = crate::verbs::title::Caret { clip: t.clip, from: k.from, to: k.to, text: text.clone() };
+        if s.viewer.caret.as_ref() != Some(&at) {
+            s.viewer.caret = Some(at);
+        }
     }
     if let Some((r, copied)) = &e.copied {
         // looks travel with the characters inside the application; elsewhere they are plain text

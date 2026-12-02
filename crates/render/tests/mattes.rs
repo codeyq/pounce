@@ -256,7 +256,7 @@ fn a_mask_that_is_not_there_covers_nothing_and_says_so() {
     near(&p, center(5), AREA, "the new file");
     // more than a program can read
     let mut many = Shot::new(&g);
-    for _ in 0..mattes::MAX {
+    for _ in 0..pn_render::mattes::MAX {
         many = many.add(&g, json!({}));
     }
     let (p, info) = many.at(5);
@@ -301,4 +301,112 @@ fn interpreter_specialised_shader_and_passes_agree() {
     let (a, b) = (draw(&Renderer::new().unwrap(), shot(0.0, true), true).0, draw(&Renderer::new().unwrap(), shot(0.02, true), true).0);
     assert!(psnr(&a, &b) > 40.0, "{}", psnr(&a, &b));
     let _ = std::fs::remove_file(place(&f));
+}
+/// color-object-mask, matte finesse: what the key of a qualifier has is there for the mask of an outline too, before its softness, and is exact.
+#[test]
+fn finesse_of_an_outline() {
+    let f = disc("finesse", MEDIA);
+    let at = |v: Value| Shot::new(&f).window(|w| v.as_object().unwrap().iter().for_each(|(k, x)| w.params.set_json(schemas::window(), k, x, None).unwrap())).at(7);
+    let area = |r: f64| std::f64::consts::PI * r * r;
+    let (plain, info) = at(json!({}));
+    // grown and shrunk by as many pixels of the timeline as it says
+    for d in [6.0, -6.0, 12.0] {
+        let (p, _) = at(json!({"matte_grow": d}));
+        let (g, a) = blob(&p);
+        let r = (a / std::f64::consts::PI).sqrt();
+        assert!(((r - R) * H as f64 - d).abs() < 0.8, "{d}: the radius is {:.2} px more", (r - R) * H as f64);
+        assert!(((g[0] - center(7)[0]) * W as f64).hypot((g[1] - center(7)[1]) * H as f64) < 0.5);
+    }
+    // blurred: as much of it, and a wider edge
+    let row = (center(7)[1] * H as f64) as usize;
+    let edge = |p: &Pic| (0..W as usize).filter(|x| (0.05..0.95).contains(&p.px[row * W as usize + x][0])).count();
+    let (p, _) = at(json!({"matte_clean": [0, 0, 1, 16]}));
+    assert!((blob(&p).1 / AREA - 1.0).abs() < 0.02 && edge(&p) > edge(&plain) * 3, "{} {}", edge(&p), edge(&plain));
+    // of that the lower half goes: what is left is smaller; a clip at the top makes it whole sooner
+    let (cut, _) = at(json!({"matte_clean": [0, 0, 1, 16], "matte_clip": [0.5, 1]}));
+    let (more, _) = at(json!({"matte_clean": [0, 0, 1, 16], "matte_clip": [0, 0.5]}));
+    let r = |p: &Pic| (blob(p).1 / std::f64::consts::PI).sqrt();
+    assert!(r(&cut) < r(&p) - 0.005 && r(&more) > r(&p) + 0.005, "{} {} {}", r(&cut), r(&p), r(&more));
+    // clean levels: what is nearly out is out, what is nearly in is in; the edge is as sharp as can be
+    let (hard, _) = at(json!({"matte_clean": [0, 0.45, 0.55, 0]}));
+    assert!(edge(&hard) <= edge(&plain) && (blob(&hard).1 / AREA - 1.0).abs() < 0.03, "{} {}", edge(&hard), edge(&plain));
+    // in and out ratio moves the edge of what is blurred
+    let (inn, _) = at(json!({"matte_clean": [0, 0, 1, 16], "matte_inout": 0.5}));
+    assert!((r(&inn) - r(&p)).abs() > 0.004, "{} {}", r(&inn), r(&p));
+    // it comes before the softness of the window, and all of it is as the order says: grown, then soft
+    let (soft, _) = at(json!({"matte_grow": 6, "softness": [0.05, 0.05, 0, 0]}));
+    assert!((blob(&soft).1 / area(R + 6.0 / H as f64) - 1.0).abs() < 0.03 && edge(&soft) > edge(&plain) * 2);
+    // specks go: one of two pixels beside the disc, not the disc
+    let speck = {
+        let (w, h) = (320u32, 180u32);
+        let mut t = MaskTrack::new(MEDIA, 0, Subject::Objects, 1, 0, w, h);
+        for i in 0..30 {
+            let c = center(i);
+            let v = (0..w * h).map(|k| {
+                let (x, y) = (((k % w) as f64 + 0.5) / h as f64, ((k / w) as f64 + 0.5) / h as f64);
+                let dot = k % w == 260 && k / w == 30;
+                let d = (x - c[0] * 16.0 / 9.0).hypot(y - c[1]);
+                if dot { 255 } else { (((R - d) * h as f64 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8 }
+            }).collect();
+            t.push(&Mask { w, h, v });
+        }
+        let o = named("speck");
+        t.keep(&o).unwrap();
+        o
+    };
+    let dot = |p: &Pic| (60..62).flat_map(|y| (520..522).map(move |x| p.px[y * W as usize + x][0])).fold(0.0, f32::max);
+    let (dirty, _) = Shot::new(&speck).at(7);
+    let (clean, _) = Shot::new(&speck).window(|w| w.params.set_json(schemas::window(), "matte_clean", &json!([100, 0, 1, 0]), None).unwrap()).at(7);
+    assert!(dot(&dirty) > 0.2 && dot(&clean) < 0.05 && (blob(&clean).1 / AREA - 1.0).abs() < 0.06, "{} {} {}", dot(&dirty), dot(&clean), blob(&clean).1 / AREA);
+    // what nobody asked for costs nothing
+    let (again, i2) = at(json!({"matte_grow": 0, "matte_clean": [0, 0, 1, 0], "matte_clip": [0, 1]}));
+    assert!(again.px == plain.px && i2.passes == info.passes);
+    let (_, i3) = at(json!({"matte_grow": 6}));
+    assert!(i3.passes >= info.passes);
+}
+/// color-object-mask, paint fix: strokes over the mask, in one frame, or in many, where they go along with it.
+#[test]
+fn strokes_over_a_mask() {
+    let f = disc("strokes", MEDIA);
+    let stroke = |erase: bool, frame: i64, span: [i64; 2], p: Vec<[f64; 2]>, radius: f32| MaskStroke { erase, radius, soft: 0.0, frame, first: span[0], last: span[1], points: p.iter().map(|p| p.map(|v| v as f32)).collect() };
+    let at = |s: Vec<MaskStroke>, i: i64| Shot::new(&f).window(|w| w.paint = s.into_iter().map(Arc::new).collect()).at(i).0;
+    let px = |p: &Pic, c: [f64; 2]| p.px[(c[1] * H as f64) as usize * W as usize + (c[0] * W as f64) as usize][0];
+    // a dot beside it, in one frame alone
+    let dot = [0.8, 0.8];
+    let add = stroke(false, 7, [7, 7], vec![dot], 0.05);
+    let (p, q) = (at(vec![add.clone()], 7), at(vec![add.clone()], 8));
+    assert!(px(&p, dot) > 0.99 && px(&q, dot) < 0.01);
+    let a = blob(&p).1 - AREA;
+    assert!((a / (std::f64::consts::PI * 0.05 * 0.05) - 1.0).abs() < 0.04, "a disc of the brush: {a}");
+    // a line is a line
+    let line = at(vec![stroke(false, 7, [7, 7], vec![[0.7, 0.8], [0.9, 0.8]], 0.02)], 7);
+    assert!(px(&line, [0.72, 0.8]) > 0.99 && px(&line, [0.8, 0.8]) > 0.99 && px(&line, [0.8, 0.86]) < 0.01 && px(&line, [0.66, 0.8]) < 0.01);
+    // and taken away, in the order in which they were painted
+    let c = center(7);
+    let rub = stroke(true, 7, [7, 7], vec![c], 0.06);
+    assert!(px(&at(vec![rub.clone()], 7), c) < 0.01);
+    assert!(px(&at(vec![rub.clone(), stroke(false, 7, [7, 7], vec![c], 0.06)], 7), c) > 0.99);
+    assert!(px(&at(vec![stroke(false, 7, [7, 7], vec![c], 0.06), rub], 7), c) < 0.01);
+    // through many frames it goes along with the disc: where it is from its middle, it stays
+    let beside = [c[0] - 0.12, c[1] - 0.02];
+    let along = stroke(false, 7, [3, 25], vec![beside], 0.04);
+    for i in [3, 7, 16, 25] {
+        let at_i = [center(i)[0] - 0.12, center(i)[1] - 0.02];
+        let p = at(vec![along.clone()], i);
+        assert!(px(&p, at_i) > 0.99, "frame {i}");
+        if i == 25 {
+            assert!(px(&p, beside) < 0.01, "it is not where it was painted");
+        }
+    }
+    for i in [2, 26] {
+        assert!((blob(&at(vec![along.clone()], i)).1 / AREA - 1.0).abs() < 0.02, "frame {i} is as it was found");
+    }
+    // a soft rim
+    let soft = MaskStroke { soft: 1.0, ..add };
+    let p = at(vec![soft], 7);
+    let half = px(&p, [dot[0] + 0.025 * 9.0 / 16.0, dot[1]]);
+    assert!((half - 0.5).abs() < 0.08, "half way out it is half there: {half}");
+    // where nothing was found at all it is what is there (frames 30 to 34 have no mask)
+    let p = at(vec![stroke(false, 32, [32, 32], vec![dot], 0.05)], 32);
+    assert!(px(&p, dot) > 0.99 && (blob(&p).1 / (std::f64::consts::PI * 0.05 * 0.05) - 1.0).abs() < 0.04);
 }

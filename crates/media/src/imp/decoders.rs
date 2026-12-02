@@ -18,8 +18,10 @@ const CODECS: &[(&str, &[u8; 4], &[u8; 4], bool)] = &[
     ("MPEG-2", b"mp2v", b"420v", true),
     ("Motion JPEG", b"jpeg", b"420v", true),
     ("DNxHD / DNxHR", b"AVdn", b"422v", true),
+    // (what it is in frames the system's decoder of H.264 takes; its fields are what is asked for here)
     ("AVC-Intra 100", b"ai15", b"x422", true),
-    ("XDCAM HD422", b"xd5b", b"422v", true),
+    // (in MXF its pictures are MPEG-2 as they are)
+    ("XDCAM HD422", b"mp2v", b"422v", true),
     ("DVCPRO HD", b"dvhp", b"422v", true),
     ("CineForm", b"CFHD", b"x422", true),
     ("Blackmagic RAW", b"brhq", b"bp16", true),
@@ -66,7 +68,7 @@ fn one(c: &(&'static str, &'static [u8; 4], &'static [u8; 4], bool)) -> DecoderI
         // these need a stream to be opened; all Macs that Pounce runs on decode them in software at least
         o.by = if matches!(name, "AV1" | "VP9") { "none" } else { "system" };
     }
-    if o.by == "none" && name.starts_with("DNx") {
+    if o.by == "none" && ["DNx", "AVC-Intra"].iter().any(|n| name.starts_with(n)) {
         o.by = "Pounce";
     }
     if o.by == "none" && o.note.is_empty() {

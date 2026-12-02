@@ -29,7 +29,7 @@ thread_local! {
     pub(crate) static READ: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
 }
 pub struct Args {
-    v: Value,
+    pub(crate) v: Value,
     /// It was called inside of a rehearsal that began outside of it (a batch, a recipe, `command_run`): what it does to the project goes on the draft that
     /// is thrown away, what it does besides it leaves out.
     pub(crate) within_rehearsal: bool,
@@ -369,7 +369,7 @@ fn read<'a>(sel: &'a str) -> Result<Vec<Vec<Item<'a>>>> {
 }
 /// Selectors that stand alone, and those that need what they are compared with.
 const FLAGS: &[&str] = &["all", "*", "video", "audio", "selected", "under_playhead", "playhead", "current", "drone", "graded", "ungraded", "disabled", "enabled", "stabilised", "stabilized", "tracked", "linked", "first", "last"];
-const KEYED: &[&str] = &["track", "name", "media", "camera", "space", "codec", "kind", "label", "group", "from", "to"];
+const KEYED: &[&str] = &["track", "name", "media", "camera", "space", "codec", "kind", "label", "role", "group", "from", "to"];
 /// A clip named by number, "12" or "clip:12"; anything else ("track:V1", "name:B002") is a selector.
 fn clip_id(v: &Value) -> Option<Id> {
     match v {
@@ -839,6 +839,11 @@ fn select_term<'a>(app: &App, seq: &'a Sequence, set: &mut Set<'a>, term: &str) 
                 let hit: Vec<bool> = set.iter().map(|x| crate::tools::everyday::flagged(&p, &x.1, &lv)).collect::<Result<_>>()?;
                 let mut hit = hit.into_iter();
                 set.retain(|_| hit.next() == Some(true))
+            }
+            "role" => {
+                let want = pn_model::roles::parse(v)?;
+                let of: std::collections::HashMap<Id, bool> = seq.tracks().flat_map(|t| t.clips.iter().map(|c| (c.id, pn_model::roles::same(pn_model::roles::of(t, c), &want)))).collect();
+                set.retain(|x| of.get(&x.1.id) == Some(&true))
             }
             "label" => set.retain(|x| serde_json::to_value(x.1.label).ok().and_then(|k| k.as_str().map(|s| s == lv)).unwrap_or(false)),
             "drone" => set.retain(|x| media(&x.1).is_some_and(|m| drone(&m))),

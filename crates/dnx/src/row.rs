@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! One row of macroblocks: entropy decoding, dequantisation, and the pixels of its band of picture lines.
 use crate::bits::Bits;
 use crate::header::Header;
@@ -39,6 +40,9 @@ pub(crate) struct Band<'b> {
     pub luma_stride: usize,
     pub chroma: &'b mut [u8],
     pub chroma_stride: usize,
+    /// Empty: alpha is not asked for.
+    pub alpha: &'b mut [u8],
+    pub alpha_stride: usize,
     /// First line and distance of lines inside the band (fields).
     pub first: usize,
     pub step: usize,
@@ -61,12 +65,14 @@ pub(crate) struct Params {
     shift: u32,
     dc_shift: u32,
     dc_start: i32,
-    mbaff: bool,
+    pub mbaff: bool,
     is_444: bool,
-    mbs: usize,
-    width: usize,
+    pub mbs: usize,
+    pub width: usize,
     chroma_width: usize,
     bits: u8,
+    /// Alpha lies behind the video of a row; without loss.
+    pub alpha: Option<bool>,
 }
 impl Params {
     pub fn new(h: &Header) -> Self {
@@ -93,6 +99,7 @@ impl Params {
             width: h.width as usize,
             chroma_width: if h.is_444 { h.width as usize } else { h.width.div_ceil(2) as usize },
             bits: h.bits,
+            alpha: h.alpha.then_some(h.lossless_alpha),
         }
     }
     pub fn bytes(&self) -> usize {
@@ -105,19 +112,21 @@ impl Params {
 }
 /// Working memory of one thread.
 pub(crate) struct Decoder<'p> {
-    p: &'p Params,
+    pub p: &'p Params,
     scale: [[Scale; 64]; 2],
     qscale: u32,
     coefs: Coefs,
-    pixels: [[u16; 64]; 12],
+    pub pixels: [[u16; 64]; 12],
+    /// Which reading of the lossless alpha the last row had (`alpha`).
+    pub alpha_way: usize,
     /// Colour models of the macroblocks in the rows that were decoded: bit 0 RGB, bit 1 YCbCr.
     pub act_seen: u8,
 }
 impl<'p> Decoder<'p> {
     pub fn new(p: &'p Params) -> Self {
-        Decoder { p, scale: [[Scale { mul: 0, add: 0 }; 64]; 2], qscale: u32::MAX, coefs: [0; 64], pixels: [[0; 64]; 12], act_seen: 0 }
+        Decoder { p, scale: [[Scale { mul: 0, add: 0 }; 64]; 2], qscale: u32::MAX, coefs: [0; 64], pixels: [[0; 64]; 12], alpha_way: 0, act_seen: 0 }
     }
-    fn set_qscale(&mut self, q: u32) {
+    pub fn set_qscale(&mut self, q: u32) {
         if q == self.qscale {
             return;
         }
@@ -168,7 +177,10 @@ impl<'p> Decoder<'p> {
                 self.store::<D, C444, false>(x, field_mb, band);
             }
         }
-        if let Some(size) = size {
+        if p.alpha.is_some() {
+            // (what is not asked for is not looked at)
+            suspect |= !band.alpha.is_empty() && !self.alpha::<D>(r, size, band);
+        } else if let Some(size) = size {
             let used = r.consumed_bits().div_ceil(8);
             if used > size {
                 return Outcome::Bad;
@@ -179,7 +191,7 @@ impl<'p> Decoder<'p> {
         if suspect { Outcome::Suspect } else { Outcome::Ok }
     }
     #[inline(always)]
-    fn block<D: Depth>(&mut self, reader: &mut Bits, n: usize, component: usize, last_dc: &mut i32) -> bool {
+    pub fn block<D: Depth>(&mut self, reader: &mut Bits, n: usize, component: usize, last_dc: &mut i32) -> bool {
         let p = self.p;
         let (fast, shift) = (&*p.ac.fast, p.shift);
         let scale = &self.scale[usize::from(component != 0)];

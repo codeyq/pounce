@@ -111,8 +111,14 @@ impl Previews {
                 ("transition", k) => return self.transition(s, k, own, h, phase, prio),
                 ("title", k) => return mini(s, stage(s, vec![title(k)?])?, &name, DUR / 2, h.max(405), prio),
                 ("afx", _) | ("generator", "adjustment") => return None,
-                ("generator", k) => return mini(s, stage(s, vec![generator(k)?])?, &name, DUR / 2, h, prio),
-                ("fx", k) if schemas::video_fx(k).is_none() => return None,
+                ("generator", k) if graphic(k) => {
+                    let p = generated(s, k)?;
+                    let t = middle(&p);
+                    // (another version of a template is another picture)
+                    return mini(s, p, &format!("{name}#{}", version_of(k)), t, if k.starts_with(TEMPLATE) { h.max(405) } else { h }, prio);
+                }
+                ("generator", k) => return mini(s, generated(s, k)?, &name, DUR / 2, h, prio),
+                ("fx", k) if !crate::objects::picture_fx(k) || schemas::video_fx(k).is_none() && self.base.is_none() => return None,
                 _ => {}
             }
         }
@@ -158,6 +164,10 @@ impl Previews {
             Some((h, Box::new(move || Ok((p.clone(), p.active().cloned().context("no timeline")?, Time::from_secs(tau), None)))))
         };
         match kind {
+            "generator" if graphic(id) => {
+                let p = generated(s, id)?;
+                Some((h, Box::new(move || Ok((p.clone(), p.active().cloned().context("no timeline")?, Time::from_secs(tau), None)))))
+            }
             "title" | "generator" => alone(if kind == "title" { h.max(405) } else { h }, crate::moving::alone(kind, id, &own)?),
             "transition" => {
                 let phase = (tau / course.whole).clamp(0.0, 1.0);
@@ -174,11 +184,12 @@ impl Previews {
                 let b = self.base.as_ref()?;
                 let (tool, args) = apply::command(s, o, &[b.clip.id]).ok()?;
                 let (app, seq, t, clip) = (s.app.clone(), b.seq, b.t, b.clip.id);
+                let under = crate::moving::under(id);
                 Some((
                     h,
                     Box::new(move || {
                         let (_, p) = app.draft_call(&Ctx { actor: "person", ..Ctx::none() }, tool, args)?;
-                        let p = crate::moving::along(&p, seq, &[clip], t, tau, crate::moving::Under::Here).context("the clip is gone")?;
+                        let p = crate::moving::along(&p, seq, &[clip], t, tau, under).context("the clip is gone")?;
                         let q = p.seq(seq).cloned().context("the timeline is gone")?;
                         Ok((p, q, t, Some(clip)))
                     }),
@@ -317,6 +328,53 @@ fn stage(s: &Session, clips: Vec<Clip>) -> Option<ProjectRef> {
     }
     let q = Sequence { rate: FrameRate::new(25, 1), width: 1920, height: 1080, video: vec![Arc::new(Track { id: tid, clips: v, ..Default::default() })], ..Default::default() };
     p.active_sequence = p.add_sequence(q);
+    Some(Arc::new(p))
+}
+/// Something that is drawn as a composition: a graphic, a template.
+fn graphic(k: &str) -> bool {
+    pn_model::graphics::graphic(k).is_some() || k.starts_with(TEMPLATE)
+}
+/// How long a template is, for its picture at rest.
+fn middle(p: &ProjectRef) -> Time {
+    p.active().map_or(DUR, |q| q.duration()) / 2
+}
+/// How long what a template makes is.
+pub fn template_length(k: &str) -> Time {
+    made_of(k).map_or(DUR, |m| m.1.dur)
+}
+/// A graphic or a template, made once a version: every row asks for it in every pass, what moves thirty times a second. (A template is read from its file.)
+fn made_of(k: &str) -> Option<(ProjectRef, Clip)> {
+    type Made = std::collections::HashMap<String, (u32, ProjectRef, Clip)>;
+    const MOST: usize = 128;
+    thread_local!(static MADE: std::cell::RefCell<Made> = Default::default());
+    let version = version_of(k);
+    MADE.with_borrow_mut(|m| {
+        if let Some(x) = m.get(k).filter(|x| x.0 == version) {
+            return Some((x.1.clone(), x.2.clone()));
+        }
+        let mut p = Project::default();
+        let c = pn_commands::tools::graphic(&mut p, k)?;
+        if m.len() >= MOST {
+            m.clear()
+        }
+        let p = Arc::new(p);
+        m.insert(k.into(), (version, p.clone(), c.clone()));
+        Some((p, c))
+    })
+}
+/// Which version of a template the library has; 0: it is none.
+fn version_of(k: &str) -> u32 {
+    k.strip_prefix(TEMPLATE).and_then(|n| pn_commands::tools::templates().iter().find(|t| t.name == n).map(|t| t.version)).unwrap_or(0)
+}
+/// A generator or a graphic alone in a project, as long as it is placed.
+fn generated(s: &Session, k: &str) -> Option<ProjectRef> {
+    if !graphic(k) {
+        return stage(s, vec![generator(k)?]);
+    }
+    let (made, c) = made_of(k)?;
+    let mut p = (*stage(s, vec![c])?).clone();
+    p.comps = made.comps.clone();
+    p.next_id = p.next_id.max(made.next_id);
     Some(Arc::new(p))
 }
 pub fn title(k: &str) -> Option<Clip> {

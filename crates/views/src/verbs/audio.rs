@@ -25,7 +25,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.set_on("audio.record", running);
     let arm = armable(s);
     ui.cmds.enable("audio.arm", if arm.is_some() { Ok(()) } else { Err(tr("audio.no_audio_track").text) });
-    ui.cmds.set_on("audio.arm", s.audio.voice.armed.is_some());
+    ui.cmds.set_on("audio.arm", !s.audio.voice.armed.is_empty());
     ui.cmds.enable("bus.add", timeline);
     ui.cmds.enable("audio.monitorMute", Ok(()));
     ui.cmds.set_on("audio.monitorMute", s.audio.monitor.mute);
@@ -90,8 +90,9 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             ui.plat.reveal(std::path::Path::new(&p));
         }
         "audio.monitorMute" => {
-            s.audio.monitor.mute = !s.audio.monitor.mute;
-            audio::monitor(s);
+            let on = !s.audio.monitor.mute;
+            s.run(ui, "audio_monitor", json!({"op": "set", "mute": on}));
+            s.audio.monitor.mute = s.app.engine.sound.opened().is_some_and(|p| p.listen().mute());
             // (the button is on the Audio page only)
             let what = ui.cmds.label(id);
             s.say(ui, trf(if s.audio.monitor.mute { "said.on" } else { "said.off" }, &[("what", &what)]));
@@ -100,10 +101,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "audio.unitWindow" => audio::units::toggle(s, ui),
         "audio.arm" => {
             if let Some(id) = armable(s) {
-                audio::voice::arm(s, id);
+                audio::voice::arm(s, ui, id);
                 let track = s.seq().map(|q| q.track_label(id)).unwrap_or_default();
                 let what = format!("{} · {track}", tr("audio.arm").text);
-                s.say(ui, trf(if s.audio.voice.armed == Some(id) { "said.on" } else { "said.off" }, &[("what", &what)]));
+                s.say(ui, trf(if audio::voice::armed(s, id) { "said.on" } else { "said.off" }, &[("what", &what)]));
             }
         }
         "bus.add" => {
@@ -181,7 +182,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
 fn armable(s: &Session) -> Option<Id> {
     let q = s.seq()?;
     let chosen = s.ids(Kind::Track).into_iter().find(|i| q.audio.iter().any(|t| t.id == *i && !t.locked));
-    chosen.or(s.audio.voice.armed).or_else(|| q.audio.iter().find(|t| !t.locked).map(|t| t.id))
+    chosen.or(s.audio.voice.armed.first().map(|x| x.track)).or_else(|| q.audio.iter().find(|t| !t.locked).map(|t| t.id))
 }
 /// Selected clips with sound to the delivery target, else the main output.
 fn normalise(s: &mut Session, ui: &mut Ui) {

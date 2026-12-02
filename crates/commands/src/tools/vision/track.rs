@@ -3,7 +3,7 @@ use super::live::Report;
 use super::*;
 use crate::tools::color::find_window;
 use pn_model::{Keyframe, eval_keys};
-use pn_vision::cloud::{TrackOptions, track_behind, track_points, track_region};
+use pn_vision::cloud::{Chosen, TrackOptions, track_behind, track_chosen, track_points, track_region};
 use pn_vision::keys::fit_keys;
 use pn_vision::point::{Adapt, PointOptions};
 use pn_vision::track::{Dof, PlaneSample, PlaneTrack, PointTrack, Status, WindowBase, WindowKeys};
@@ -16,6 +16,8 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
         "run" => window(app, c, a),
         "clear" => clear(app, a),
+        "features" => features(app, a),
+        "frame_mode" => frame_mode(app, a),
         "point" => point(app, c, a),
         "node" => super::attach::node(app, c, a),
         "attach" => super::attach::attach(app, c, a),
@@ -97,6 +99,8 @@ pub(super) enum What {
     Region(Region, Dof),
     /// The same behind something that moves on its own.
     Behind(Region, Dof, Occluder),
+    /// A region by features that somebody chose.
+    Chosen(Region, Dof, Chosen),
     Points(Vec<P2>),
     /// Points whose patterns follow their look in another way (`adapt`).
     Look(Vec<P2>, Adapt),
@@ -155,6 +159,15 @@ pub(super) fn follow(c: &Ctx, s: &Shot, r: Reach, what: &What, stop: &Stop, live
                 stop.go()
             })?])
         }
+        What::Chosen(region, dof, chosen) => {
+            let o = TrackOptions { dof: *dof, ..Default::default() };
+            Ok(vec![track_chosen(&s.f.src, &s.region(region, r.at), from, lo, hi, &o, &there(s, r.at, chosen), &|_| vec![], &ctl, |x, points| {
+                if let Some(l) = live {
+                    l.region(x, points)
+                }
+                stop.go()
+            })?])
+        }
         What::Points(p) | What::Look(p, _) => {
             let adapt = if let What::Look(_, a) = what { *a } else { Adapt::default() };
             let po = PointOptions { adapt, ..Default::default() };
@@ -206,6 +219,98 @@ pub(super) fn summary(s: &Shot, t: &PlaneTrack) -> Value {
     })
 }
 
+/// What is said of features, in the source frame that is shown as number `at`.
+fn there(s: &Shot, at: usize, c: &Chosen) -> Chosen {
+    let m = s.to_source(at);
+    let aspect = s.aspect();
+    let (sw, sh) = s.f.size();
+    let own = sw / sh.max(1.0);
+    // a radius as long as it is upright in the picture
+    let far = |p: P2, r: f64| {
+        let (a, b) = (geom::apply(&m, p), geom::apply(&m, [p[0] + r / aspect, p[1]]));
+        ((b[0] - a[0]) * own).hypot(b[1] - a[1])
+    };
+    Chosen { leave_out: c.leave_out.iter().map(|(p, r)| (geom::apply(&m, *p), far(*p, *r))).collect(), add: c.add.iter().map(|p| geom::apply(&m, *p)).collect() }
+}
+fn chosen(a: &Args) -> Result<Chosen> {
+    let leave_out = a
+        .list("leave_out")
+        .iter()
+        .map(|v| {
+            let x: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+            ensure!(matches!(x.len(), 2 | 3) && x.iter().all(|v| v.is_finite()), "leave_out: [x, y] or [x, y, radius] each, 0 to 1 of the frame, not {v}");
+            let r = x.get(2).copied().unwrap_or(0.015);
+            ensure!((0.001..=1.0).contains(&r), "leave_out: a radius of 0.001 to 1 heights of the frame, not {r}");
+            Ok(([x[0], x[1]], r))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Chosen { leave_out, add: points(a, "add")? })
+}
+/// The window that is followed, its clip, and what of it.
+fn followed(app: &App, a: &Args) -> Result<(Shot, Window, usize, Region)> {
+    let (seq, id) = (app.seq(a)?, window_id(a)?);
+    let (owner, _) = find_window(&app.project(), &seq, id)?;
+    ensure!(seq.clip(owner).is_some(), "window:{id} belongs to the grade of {}; only the window of a clip can follow its picture", if owner == seq.id { "the timeline" } else { "a group" });
+    let s = Shot::open(app, &seq, owner)?;
+    let g = s.clip.grade.as_ref().context("the clip has no grade")?;
+    let win = g.nodes.iter().flat_map(|n| &n.windows).find(|w| w.id == id).context("no such window")?.clone();
+    let at = s.index(app, a, "at")?;
+    let region = Region::of_window(&win, s.shows[at].1, s.aspect());
+    Ok((s, win, at, region))
+}
+/// Where the features lie that a window would be followed by.
+fn features(app: &App, a: &Args) -> Result<Out> {
+    let (s, win, at, region) = followed(app, a)?;
+    let dof = if a.str("model") == Some("planar") { Dof::PERSPECTIVE } else { Dof::SIMILARITY };
+    let o = TrackOptions { dof, ..Default::default() };
+    let list = pn_vision::cloud::features(&s.f.src, &s.region(&region, at), s.shows[at].2, &o, &there(&s, at, &chosen(a)?))?;
+    let back = geom::inverse(&s.to_source(at));
+    let rows: Vec<Value> = list.iter().map(|p| json!({"at": place(geom::apply(&back, p.p)), "by_hand": p.manual})).collect();
+    Ok(json!({"window": format!("window:{}", win.id), "at": s.time(at), "features": rows}).into())
+}
+/// A correction of one frame: a key of the track there, which it goes through; the frames that were measured beside it stay as they are.
+fn frame_mode(app: &App, a: &Args) -> Result<Out> {
+    let (s, win, at, region) = followed(app, a)?;
+    let t = s.shows[at].1;
+    let (owner, node) = find_window(&app.project(), &s.seq, win.id)?;
+    let sc = schemas::window();
+    ensure!(win.kind != pn_model::WindowType::Matte, "window:{} is an outline: it follows its subject by itself", win.id);
+    let place: Vec<f64> = a.list("center").iter().filter_map(Value::as_f64).collect();
+    ensure!(a.get("center").is_none() || place.len() == 2 && place.iter().all(|v| v.abs() <= 8.0), "center: where the middle of the window is in this frame, [x, y] of the frame");
+    let (factor, angle) = (a.f64("factor"), a.f64("angle"));
+    ensure!(factor.is_none_or(|k| (0.05..=20.0).contains(&k)), "factor: 0.05 to 20, 1 = as large as it was drawn");
+    ensure!(angle.is_none_or(|k| k.abs() <= 3600.0), "angle: degrees, -3600 to 3600");
+    ensure!(!place.is_empty() || factor.is_some() || angle.is_some(), "frame_mode needs center [x, y], factor or angle: how the window lies in this frame");
+    let mut want: Vec<(&str, [f32; 4])> = vec![];
+    if let Some(p) = place.first_chunk::<2>() {
+        let (v, c) = (win.params.value(sc, "track_pos", t), region.center());
+        want.push(("track_pos", [v[0] + (p[0] - c[0]) as f32, v[1] + (p[1] - c[1]) as f32, 0.0, 0.0]))
+    }
+    if let Some(k) = factor {
+        want.push(("track_scale", [k as f32, 0.0, 0.0, 0.0]))
+    }
+    if let Some(d) = angle {
+        want.push(("track_rotation", [d as f32, 0.0, 0.0, 0.0]))
+    }
+    let first = s.shows.first().map_or(t, |x| x.1);
+    let (_, info) = app.mutate(a, "Correct track", |p| {
+        bound::same(p, s.seq.id, &s.clip, bound::Same::Part)?;
+        ed::mutate_graph(p, s.seq.id, owner, node, |g| {
+            let w = find(g, win.id)?;
+            for (id, v) in &want {
+                // without a track it stands where it was at the beginning, and comes from there
+                if !w.params.animated(id) && first < t {
+                    let now = w.params.value(sc, id, t);
+                    w.params.add_key(sc, id, Keyframe::vec(first, now))?
+                }
+                w.params.add_key(sc, id, Keyframe::vec(t, *v))?
+            }
+            Ok(())
+        })
+    })?;
+    Ok(with(info, json!({"window": format!("window:{}", win.id), "at": s.time(at), "keys": want.iter().map(|w| w.0).collect::<Vec<_>>()})).into())
+}
+
 // ------------------------------------------------------------------ windows
 fn window(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let (seq, id) = (app.seq(a)?, window_id(a)?);
@@ -235,8 +340,13 @@ fn window(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     );
     let write = asked.unwrap_or_else(|| PARTS.iter().filter(|k| **k != "perspective" || model == "planar" || tilted).map(|k| k.to_string()).collect());
     let what = match model {
-        "region" => What::Region(region.clone(), Dof::SIMILARITY),
-        "planar" => What::Region(region.clone(), Dof::PERSPECTIVE),
+        m @ ("region" | "planar") => {
+            let dof = if m == "planar" { Dof::PERSPECTIVE } else { Dof::SIMILARITY };
+            match chosen(a)? {
+                c if c == Chosen::default() => What::Region(region.clone(), dof),
+                c => What::Chosen(region.clone(), dof, c),
+            }
+        }
         _ => {
             let p = points(a, "points")?;
             ensure!(p.len() <= 2, "points: a window follows one or two points, got {}", p.len());
@@ -328,13 +438,48 @@ pub(super) fn write_keys(p: &mut ParamSet, k: &WindowKeys, parts: &[&str], frame
 /// Puts new keys in place of what a parameter did over their span. The other frames keep the value they had: the old curve is cut, not bent.
 fn splice<const N: usize>(p: &mut ParamSet, id: &str, new: &[Keyframe], frames: &[Time], tol: [f64; N]) -> Result<()> {
     let s = schemas::window();
-    let (Some(a), Some(b)) = (new.first().map(|k| k.t), new.last().map(|k| k.t)) else { return Ok(()) };
+    if p.split(id) {
+        // every axis by itself; one that stands still gets keyframes too where the new ones move it
+        for c in 0..N {
+            let of: Vec<Keyframe> = new.iter().map(|k| pn_model::params::of_axis(k, c)).collect();
+            let i = s.find(id).context("parameter")?;
+            let Some((mut one, table)) = p.axis(s, i, c) else { continue };
+            let x = table.defs[0].id;
+            let old = match one.keys(x) {
+                Some(k) => k.to_vec(),
+                // (from before all of it on: there it stands)
+                None if of.iter().all(|k| k.v == one.get(table, 0, Time::ZERO)) => continue,
+                None => frames.first().map(|t| Keyframe::vec(*t, one.get(table, 0, Time::ZERO))).into_iter().collect(),
+            };
+            let keys = spliced::<1>(&old, &of, frames, [tol[c]]);
+            if keys.iter().all(|k| k.v == keys[0].v) {
+                one.set(table, x, keys[0].v, None)?
+            } else if !keys.is_empty() {
+                one.set_keys(table, x, keys)?
+            }
+            p.put_axis(s, i, c, &one)?
+        }
+        return Ok(());
+    }
+    if new.is_empty() {
+        return Ok(());
+    }
     let old: Vec<Keyframe> = p.keys(id).map(|k| k.to_vec()).unwrap_or_default();
+    let keys = spliced(&old, new, frames, tol);
+    if keys.iter().all(|k| k.v == keys[0].v) {
+        p.reset(id);
+        return p.set(s, id, keys[0].v, None);
+    }
+    p.set_keys(s, id, keys)
+}
+/// One list with the new keys in it.
+fn spliced<const N: usize>(old: &[Keyframe], new: &[Keyframe], frames: &[Time], tol: [f64; N]) -> Vec<Keyframe> {
+    let (Some(a), Some(b)) = (new.first().map(|k| k.t), new.last().map(|k| k.t)) else { return old.to_vec() };
     let cut = |t: &[Time]| -> Vec<Keyframe> {
         let v: Vec<[f64; N]> = t
             .iter()
             .map(|t| {
-                let v = eval_keys(&old, *t, false);
+                let v = eval_keys(old, *t, false);
                 std::array::from_fn(|c| v[c] as f64)
             })
             .collect();
@@ -355,11 +500,7 @@ fn splice<const N: usize>(p: &mut ParamSet, id: &str, new: &[Keyframe], frames: 
         keys.extend(v);
         keys.extend(after);
     }
-    if keys.iter().all(|k| k.v == keys[0].v) {
-        p.reset(id);
-        return p.set(s, id, keys[0].v, None);
-    }
-    p.set_keys(s, id, keys)
+    keys
 }
 
 // ------------------------------------------------------------------ numbers

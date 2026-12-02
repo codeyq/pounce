@@ -1,10 +1,11 @@
 //! Sound between frames. A clip on an audio track may begin at any time (`validate`): it is moved, or its content is slipped under fixed
 //! edges, by less than a frame.
 use super::source::SLOP;
-use super::primitives::{trim_head, trim_tail};
+use super::primitives::{fresh_ids, trim_head, trim_tail};
 use super::transaction::{Ed, Sel, Tr, tx};
 use crate::model::*;
 use pn_base::*;
+use std::sync::Arc;
 
 /// How sound gets to another place.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -69,7 +70,9 @@ pub fn nudge_sound(p: &mut Project, seq: Id, clips: &[Id], by: Time, how: SoundB
                 SoundBy::Slip => {
                     let by = if d.0 > 0 { -scale_up(d, c.speed) } else { scale_up(-d, c.speed) };
                     c.src_in = (c.src_in + if c.reverse { -by } else { by }).max(src.start).max(Time::ZERO);
+                    let (was, dur) = (c.key_origin, c.dur);
                     c.key_origin -= d;
+                    super::keys_go::go(c, was, dur);
                 }
                 _ => {}
             }
@@ -162,6 +165,87 @@ pub fn whole_frames(p: &mut Project, seq: Id, clips: &[Id]) -> Result<Vec<Id>> {
             }
         }
         Ok(changed)
+    })
+}
+/// A part of a clip of sound: what of the timeline it fills, on which track, and the fades that overlap the parts beside it (linear: two that overlap are
+/// together what was there).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct SoundPart {
+    pub from: Time,
+    pub to: Time,
+    pub track: Id,
+    pub fade_in: Time,
+    pub fade_out: Time,
+}
+/// Divides a clip of sound into parts on other tracks, which may overlap by their fades. Each plays what the clip played there; the first one is the clip
+/// itself, all of them stay in its group. Returns their ids.
+pub fn sound_parts(p: &mut Project, seq: Id, clip: Id, parts: &[SoundPart]) -> Result<Vec<Id>> {
+    ensure!(!parts.is_empty(), "no parts");
+    tx(p, seq, |e| {
+        let (tr, i) = e.target(clip)?;
+        ensure!(tr.0 == TrackKind::Audio, "'{}' on {} is not sound", e.c(tr, i).name, e.label(tr));
+        let c = e.c(tr, i).clone();
+        let src = e.src(tr, &c);
+        e.tm(tr).clips.remove(i);
+        let mut out = vec![];
+        for (k, x) in parts.iter().enumerate() {
+            let (a, b) = (x.from.max(c.start), x.to.min(c.end()));
+            ensure!(a < b, "a part from {} to {} is not inside '{}'", e.tc(x.from), e.tc(x.to), c.name);
+            let mut n = c.clone();
+            if k > 0 {
+                fresh_ids(e.p, &mut n);
+            }
+            let (at, until) = (n.local_time(a), n.local_time(b));
+            n.markers = c.markers.iter().filter(|m| (k == 0 || m.t >= at) && (k + 1 == parts.len() || m.t < until)).cloned().collect();
+            // (the edge first that the other one counts from)
+            trim_tail(&mut n, b - c.end(), &src);
+            trim_head(&mut n, a - c.start, &src);
+            let (first, last) = (a == c.start, b == c.end());
+            // its own fades go on in it as after a cut, also one that is longer than it; where it overlaps another part it has that fade (and the caller sees to
+            // what of its own goes on in there)
+            let (mut rise, mut fall) = (c.fades_behind(a)[0], c.fades_before(b)[1]);
+            if first {
+                rise = (c.fade_in, c.fade_in_part)
+            } else {
+                n.head = None;
+                if x.fade_in.0 > 0 {
+                    rise = (x.fade_in, Beyond::default());
+                    n.audio.set_f(crate::schemas::clip_audio(), "fade_in_curve", 0.0)?;
+                }
+            }
+            if last {
+                fall = (c.fade_out, c.fade_out_part)
+            } else {
+                n.tail = None;
+                if x.fade_out.0 > 0 {
+                    fall = (x.fade_out, Beyond::default());
+                    n.audio.set_f(crate::schemas::clip_audio(), "fade_out_curve", 0.0)?;
+                }
+            }
+            // of one that is longer as much is in it as there is room for
+            let over = |(t, x): (Time, Beyond), room: Time, rises: bool| {
+                let room = room.max(Time::ZERO);
+                let rest = (t - room).max(Time::ZERO);
+                (t - rest, if rises { Beyond { after: x.after + rest, ..x } } else { Beyond { before: x.before + rest, ..x } })
+            };
+            let (xin, xout) = (if first { Time::ZERO } else { x.fade_in }, if last { Time::ZERO } else { x.fade_out });
+            if xin.0 == 0 {
+                rise = over(rise, n.dur - fall.0.min(if last { n.dur } else { xout }), true)
+            }
+            if xout.0 == 0 {
+                fall = over(fall, n.dur - rise.0, false)
+            }
+            n.set_fades([rise, fall]);
+            let to = e.track(x.track)?;
+            e.unlocked(to)?;
+            ensure!(to.0 == TrackKind::Audio, "{} is no audio track", e.label(to));
+            let at = e.t(to).clips.partition_point(|o| o.start < n.start);
+            let clear = (at == 0 || e.t(to).clips[at - 1].end() <= n.start) && e.t(to).clips.get(at).is_none_or(|o| o.start >= n.end());
+            ensure!(clear, "there is sound on {} at {} already", e.label(to), e.tc(n.start));
+            out.push(n.id);
+            e.tm(to).clips.insert(at, Arc::new(n));
+        }
+        Ok(out)
     })
 }
 /// The nearest sample.

@@ -238,7 +238,7 @@ pub fn rules(g: &mut Grid, ui: &mut Ui, s: &mut Session, bin: Id, query: &str) {
     }
 }
 /// A text of the question, as it is while it is typed. Some: it is kept, and another one than it was.
-fn typed(ui: &mut Ui, key: &'static str, label: &str, r: pn_base::Rect, was: &str) -> Option<String> {
+pub(crate) fn typed(ui: &mut Ui, key: &'static str, label: &str, r: pn_base::Rect, was: &str) -> Option<String> {
     #[derive(Default)]
     struct Draft(Option<String>);
     let id = ui.id_of(key);

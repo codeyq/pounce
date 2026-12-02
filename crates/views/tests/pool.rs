@@ -293,7 +293,7 @@ fn both_views_have_everything() {
     let count = |f: fn(&Obj) -> bool| seen.iter().filter(|o| f(o)).count();
     assert_eq!((count(|o| matches!(o, Obj::Media(_))), count(|o| matches!(o, Obj::Timeline(_))), count(|o| matches!(o, Obj::Bin(_)))), (12, 3, 2));
     // every generator there is, and the adjustment clip
-    assert_eq!(count(|o| matches!(o, Obj::Preset(_))), schemas::GENERATORS.len() + 1);
+    assert_eq!(count(|o| matches!(o, Obj::Preset(_))), schemas::GENERATORS.len() + pn_model::graphics::GRAPHICS.len());
 }
 /// Generators are in the pool: seen, chosen, named, found, sorted, placed.
 #[test]
@@ -306,7 +306,7 @@ fn generators() {
         p.active_sequence = s;
     });
     r.run("click Generators");
-    assert_eq!(r.b.pool_list().len(), schemas::GENERATORS.len() + 1);
+    assert_eq!(r.b.pool_list().len(), schemas::GENERATORS.len() + pn_model::graphics::GRAPHICS.len());
     r.run("click browser.grid");
     // each card has its picture: it comes while it is in sight
     let bars = r.cards(Role::GridItem).into_iter().find(|c| c.0 == "SMPTE Color Bars" || c.0.contains("SMPTE")).unwrap_or_else(|| panic!("{:?}", r.cards(Role::GridItem)));

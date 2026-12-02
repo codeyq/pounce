@@ -44,7 +44,89 @@ fn nest(k: &[u8; 4], parts: &[Vec<u8>]) -> Vec<u8> {
 fn apple_iso() {
     let keys = qt_keys(&[("com.apple.quicktime.make", "Apple"), ("com.apple.quicktime.model", "iPhone 17 Pro"), ("com.apple.quicktime.camera.iso", "250"), ("com.apple.quicktime.camera.focal_length.35mm_equivalent", "24")]);
     let i = probe("IMG_2001.MOV", &movie(&[picture(HLG, &[])], &[&keys], &[]), &[]);
-    assert_eq!((m(&i, "camera.model"), m(&i, "iso"), m(&i, "focal_length")), ("iPhone 17 Pro", "250", "24"));
+    assert_eq!((m(&i, "camera.model"), m(&i, "iso"), m(&i, "focal_length")), ("iPhone 17 Pro", "250", "24 mm"));
+}
+/// Apple (and whoever else writes the keys of SMPTE RDD 18): shutter, white balance, sensitivity, stop, of the movie, of the track of the pictures, of a
+/// track of timed metadata, in every form that AVMetadataFormat.h names. The entry of the timed track is, byte for byte, what AVAssetWriter of macOS 27
+/// wrote.
+#[test]
+fn what_apple_says_of_the_exposure() {
+    let apple = [("com.apple.quicktime.make", "Apple"), ("com.apple.quicktime.model", "iPhone 17 Pro")];
+    let of = |name: &str, kv: &[(&str, &str)]| probe(name, &movie(&[picture(HLG, &[])], &[&qt_keys(&[&apple[..], kv].concat())], &[]), &[]);
+    let told = |i: &MediaInfo| ["iso", "shutter", "shutter_angle", "white_balance", "aperture"].map(|k| m(i, k).to_string());
+    const R: &str = "org.smpte.rdd18.camera.";
+    let k = |n: &str| format!("{R}{n}");
+    // of the movie
+    let i = of("IMG_7101.MOV", &[(&k("isosensitivity"), "800"), (&k("shutterspeed_angle"), "10800"), (&k("shutterspeed_time"), "0.0208333"), (&k("whitebalance"), "5500K")]);
+    assert_eq!(told(&i), ["800", "1/48", "180", "5500K", ""]);
+    // in the other forms
+    for (key, value, at, want) in [
+        ("shutterspeed_angle", "21600", 2, "360"),
+        ("shutterspeed_angle", "360.00deg", 2, "360"),
+        ("shutterspeed_angle", "172.80deg", 2, "172.8"),
+        // 5.4 degrees: 1/2000 s at 30 frames a second
+        ("shutterspeed_angle", "324", 2, "5.4"),
+        ("shutterspeed_time", "0.02", 1, "1/50"),
+        ("shutterspeed_time", "1/120", 1, "1/120"),
+        ("shutterspeed_time", "0.5 s", 1, "0.5 s"),
+        ("whitebalance", "5500", 3, "5500K"),
+        ("whitebalance", "3200K", 3, "3200K"),
+        // nonsense is nothing
+        ("shutterspeed_angle", "0", 2, ""),
+        ("shutterspeed_angle", "999999", 2, ""),
+        ("shutterspeed_angle", "wide", 2, ""),
+        ("shutterspeed_time", "0", 1, ""),
+        ("shutterspeed_time", "1/0", 1, ""),
+        ("whitebalance", "auto", 3, ""),
+        ("whitebalance", "3", 3, ""),
+        ("isosensitivity", "-100", 0, ""),
+    ] {
+        let i = of("IMG_7102.MOV", &[(&k(key), value)]);
+        assert_eq!(told(&i)[at], want, "{key} = {value}");
+    }
+    // of the track of the pictures
+    let lens = qt_keys(&[("com.apple.quicktime.camera.lens_model", "iPhone 17 Pro back camera 6.765mm f/1.78"), ("com.apple.quicktime.camera.lens_irisfnumber", "F1.78"), ("com.apple.quicktime.camera.focal_length.35mm_equivalent", "24.00mm")]);
+    let i = probe("IMG_7103.MOV", &movie(&[T { extra: lens, ..picture(HLG, &[]) }], &[&qt_keys(&apple)], &[]), &[]);
+    assert_eq!((m(&i, "lens"), m(&i, "aperture"), m(&i, "focal_length")), ("iPhone 17 Pro back camera 6.765mm f/1.78", "f/1.78", "24 mm"));
+    // of a track of timed metadata: the first sample
+    let key = |id: u32, name: &str, kind: u32| bx(&id.to_be_bytes(), &[&bx(b"keyd", &[b"mdta", name.as_bytes()]), &bx(b"dtyp", &[&u32s(&[0, kind])])]);
+    let value = |id: u32, v: &[u8]| bx(&id.to_be_bytes(), &[v]);
+    let timed = |name: &str, keys: &[Vec<u8>], sample: &[u8]| {
+        let t = T { entry: plain_entry(b"mebx", &bx(b"keys", &[&keys.concat()])), ..meta_track(2, b"mebx", sample.len() as u32, 64) };
+        probe(name, &movie(&[picture(HLG, &[]), t], &[&qt_keys(&apple)], sample), &[])
+    };
+    let four = [key(3, &k("shutterspeed_angle"), 1), key(1, &k("isosensitivity"), 1), key(4, &k("shutterspeed_time"), 1), key(2, &k("whitebalance"), 1)];
+    let sample = [value(1, b"800"), value(2, b"5500K"), value(3, b"10800"), value(4, b"0.0208333")].concat();
+    let i = timed("IMG_7104.MOV", &four, &sample);
+    assert_eq!(told(&i), ["800", "1/48", "180", "5500K", ""]);
+    assert_eq!((m(&i, "camera.make"), m(&i, "camera.model")), ("Apple", "iPhone 17 Pro"));
+    // numbers of other kinds; a key without a value; a value without a key; what is none of the camera's
+    let keys = [key(1, &k("isosensitivity"), 77), key(2, &k("whitebalance"), 1), key(5, "com.apple.quicktime.camera.lens_irisfnumber", 23), key(6, "com.apple.quicktime.detected-face", 1)];
+    let sample = [value(1, &640u32.to_be_bytes()), value(5, &2.8f32.to_be_bytes()), value(6, b"somebody"), value(9, b"7")].concat();
+    let i = timed("IMG_7105.MOV", &keys, &sample);
+    assert_eq!(told(&i), ["640", "", "", "", "f/2.8"]);
+    assert!(!i.meta.values().any(|v| v.contains("somebody")));
+    // the movie says it before its track does
+    let t = T { entry: plain_entry(b"mebx", &bx(b"keys", &[&four.concat()])), ..meta_track(2, b"mebx", 16, 64) };
+    let i = probe("IMG_7106.MOV", &movie(&[picture(HLG, &[]), t], &[&qt_keys(&[(&k("isosensitivity"), "200")])], &value(1, b"800\0\0\0\0\0")), &[]);
+    assert_eq!(m(&i, "iso"), "200");
+    // damage: cut at every byte, and sizes that lie, in the keys and in the sample
+    let whole = four.concat();
+    let sample = [value(1, b"800"), value(2, b"5500K")].concat();
+    for n in 0..whole.len() {
+        timed("IMG_7107.MOV", &[whole[..n].to_vec()], &sample);
+    }
+    for (i, v) in (0..whole.len()).flat_map(|i| [0u8, 1, 0xff].map(|v| (i, v))) {
+        let mut d = whole.clone();
+        d[i] = v;
+        timed("IMG_7107.MOV", &[d], &sample);
+    }
+    for (i, v) in (0..sample.len()).flat_map(|i| [0u8, 1, 0xff].map(|v| (i, v))) {
+        let mut d = sample.clone();
+        d[i] = v;
+        timed("IMG_7108.MOV", &four, &d);
+        timed("IMG_7108.MOV", &four, &sample[..i]);
+    }
 }
 /// The general boxes of places (QuickTime's, 3GPP's) in files of makers that use them.
 #[test]

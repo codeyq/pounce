@@ -153,8 +153,8 @@ fn a_lit_highlight_glows_and_a_low_key_picture_stays_quiet() {
         r.ok("fx", json!({"op": "measure", "target": r.clip}));
         let (p99, _) = change(&bare, &r.picture(1.0));
         println!("QUIET {kind}: {p99:.4}");
-        // (the rule as it is defined is at that limit for halation, and above it for light rays: told in  not asserted here)
-        if p99 >= QUIET && kind == "glow" {
+        // (by the threshold alone it is at that limit for halation, and above it for light rays: what is dim counts less, `found_light::DIM`)
+        if p99 >= QUIET {
             loud.push(format!("{kind}: {p99}"))
         }
     }
@@ -224,6 +224,14 @@ fn a_persons_edit_is_seen_at_once_and_one_step_with_its_light() {
     };
     let set = |v: f64| json!({"op": "set", "node": node, "values": {"exposure": v}});
     let person = |v: f64| r.app.call(&Ctx { actor: "person", ..Ctx::none() }, "grade_node", set(v)).unwrap();
+    // what was not measured in time is measured all the same, into that step (nothing else happens meanwhile)
+    let fresh_at_last = || {
+        let t = std::time::Instant::now();
+        while stale() {
+            assert!(t.elapsed().as_secs() < 30, "it is never measured");
+            std::thread::sleep(std::time::Duration::from_millis(5))
+        }
+    };
     // the passes of the window
     let passes = || {
         let t = std::time::Instant::now();
@@ -244,17 +252,34 @@ fn a_persons_edit_is_seen_at_once_and_one_step_with_its_light() {
         let h = doc.history();
         assert_eq!((h.len(), h.last().unwrap().actor.as_str()), (n + 1, "person"));
         assert!(h.last().unwrap().label != "Measure light", "{h:?}");
-        match stale() {
-            true => assert_eq!(r.fx(&f).light, Some(before), "what is stale is what was measured"),
-            false => fresh += 1,
-        }
+        fresh += !stale() as u32;
+        // in the end it is that of the grade, in this step
+        fresh_at_last();
+        let after = r.fx(&f).light.unwrap();
+        assert!(after.of != before.of && ((after.light / before.light - 1.0).abs() > 0.2), "{before:?} {after:?}");
+        let h = doc.history();
+        assert_eq!((h.len(), h.last().unwrap().actor.as_str(), doc.gesture_base().is_none()), (n + 1, "person", true));
+        assert!(h.last().unwrap().label != "Measure light", "{h:?}");
         // one press takes back the grade and its number, and what was redone is there again
         assert!(doc.undo() && serde_json::to_vec(&*doc.snapshot()).unwrap() == state);
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(doc.can_redo() && doc.redo(), "nothing was measured behind the undo");
     }
     println!("FRESH {fresh} of 6");
-    assert!(fresh > 0, "no measurement in 150 ms in six tries");
+    // nobody waits at all: the step stands with the number of before, and gets its own
+    let mut late = 0;
+    for k in 0..8 {
+        let n = doc.history().len();
+        person(if k % 2 == 0 { -1.5 } else { 0.5 });
+        r.app.light_followed(true);
+        assert!(doc.gesture_base().is_none() && doc.history().len() == n + 1);
+        late += stale() as u32;
+        fresh_at_last();
+        let h = doc.history();
+        assert_eq!((h.len(), h.last().unwrap().actor.as_str()), (n + 1, "person"));
+        assert!(h.last().unwrap().label != "Measure light", "{h:?}");
+    }
+    assert!(late > 0, "it was never late");
     // undone before the number is there: it stays undone, with the number of before
     let state = serde_json::to_vec(&*doc.snapshot()).unwrap();
     person(-3.0);
@@ -310,6 +335,61 @@ fn passes_or_none(r: &Rig) {
         r.app.light_followed(false);
         std::thread::sleep(std::time::Duration::from_millis(3));
     }
+}
+/// A measurement that takes longer than a person waits: the step is made without it and says so, then it is put into that step. Not into another one, not
+/// behind an undo, not into a drag that is open; what came in between is measured by itself.
+#[test]
+fn a_number_that_comes_late_goes_into_its_step() {
+    let r = Rig::new("late", LIT, "rec709");
+    let f = r.add("glow", json!({}));
+    r.ok("fx", json!({"op": "measure", "fx": f}));
+    let node = r.ok("grade_node", json!({"op": "add", "clip": r.clip}))["node"].clone();
+    let node = node.as_str().map(str::to_string).unwrap_or_else(|| format!("node:{}/{node}", &r.clip[5..]));
+    let doc = &r.app.engine.doc;
+    let set = |v: f64| json!({"op": "set", "node": node, "values": {"exposure": v}});
+    // the step of a person as it stands when nobody waited: the grade, and the light of before
+    let step = |v: f64| {
+        let light = r.fx(&f).light;
+        doc.gesture_begin("Exposure");
+        r.app.gesture_call(&Ctx { actor: "person", ..Ctx::none() }, "grade_node", set(v)).unwrap();
+        doc.gesture_commit();
+        assert_eq!(r.fx(&f).light, light);
+        let (p, rev) = doc.now();
+        (p, rev)
+    };
+    let put = |rev: u64, light: f32| {
+        let id: Id = f[3..].parse().unwrap();
+        let (sid, clip): (Id, Id) = (r.seq().id, r.clip[5..].parse().unwrap());
+        doc.amend(rev, |p| {
+            let of = pn_model::found_light::FoundLight::of(p, p.seq(sid).unwrap().clip(clip).unwrap(), id);
+            p.clip_mut(sid, clip)?.fx.iter_mut().filter(|e| e.id == id).for_each(|e| e.light = Some(pn_model::found_light::FoundLight { light, of }));
+            Ok(())
+        })
+        .unwrap()
+    };
+    let n = doc.history().len();
+    let before = serde_json::to_vec(&*doc.snapshot()).unwrap();
+    let (_, rev) = step(-1.0);
+    assert!(put(rev, 0.25) && r.fx(&f).light.unwrap().light == 0.25);
+    let h = doc.history();
+    assert_eq!((h.len(), h.last().unwrap().label.as_str(), doc.revision() > rev), (n + 1, "Exposure", true), "one step, its own name");
+    // one undo takes back both, redo brings both
+    assert!(doc.undo() && serde_json::to_vec(&*doc.snapshot()).unwrap() == before);
+    assert!(doc.redo() && r.fx(&f).light.unwrap().light == 0.25);
+    // something else happened: nothing is written
+    let (_, rev) = step(-2.0);
+    r.ok("param_set", json!({"target": r.clip, "values": {"opacity": 90}}));
+    let now = serde_json::to_vec(&*doc.snapshot()).unwrap();
+    assert!(!put(rev, 0.1) && serde_json::to_vec(&*doc.snapshot()).unwrap() == now);
+    // an undo: redo stays possible
+    let (_, rev) = step(-3.0);
+    assert!(doc.undo() && !put(rev, 0.1) && !put(doc.revision(), 0.1) && doc.can_redo());
+    assert!(doc.redo());
+    // a drag that is open
+    let rev = doc.revision();
+    doc.gesture_begin("Opacity");
+    assert!(!put(rev, 0.1));
+    doc.gesture_cancel();
 }
 /// A number of something else (a merge, an older version) is in use, says what it is, and the next edit measures it.
 #[test]

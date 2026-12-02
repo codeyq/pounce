@@ -22,6 +22,9 @@ fn shape(v: Value, paths: Vec<VShape>, size: (u32, u32), output: &str) -> Pic {
     let (p, s) = Setup::new(size.0, size.1).build();
     let mut p = Project::clone(&p);
     p.color.output = output.into();
+    if output != "rec709" {
+        p.color.peak_nits = 1000.0
+    }
     let (sid, clip) = (s.id, s.video[0].clips[0].id);
     let (_, comp) = comp_of_clips(&mut p, sid, &[clip], "").unwrap();
     let mut params = ParamSet::default();
@@ -231,4 +234,45 @@ fn paths_are_joined_by_their_operations() {
     against(json!({"type": "path", "fill": false, "stroke": true, "stroke_width": 40, "join": "round", "cap": "round"}), vec![open], "an open path", |x, y| {
         near([-400.0, 100.0], [0.0, -150.0], [x, y]).0.min(near([0.0, -150.0], [400.0, 100.0], [x, y]).0) < 20.0
     });
+}
+/// Fill and stroke have colours and opacities of their own, the stroke over the fill; a gradient goes from its first place to its second; all together are as opaque as
+/// they say. In SDR and, as light of the same swatch, in HDR.
+#[test]
+fn fills_and_strokes_have_their_colours() {
+    // pixels of a swatch in an output
+    let code = |c: [f32; 3], output: &str| {
+        let enc = titles::Encoding::new(pn_color::space(output), 203.0, 1000.0);
+        enc.swatch([c[0], c[1], c[2], 1.0])
+    };
+    let v = json!({"type": "rectangle", "size": [800, 480], "fill_color": "#3060c0", "fill_opacity": 60, "stroke": true, "stroke_width": 80, "stroke_color": "#e0a020", "stroke_opacity": 80});
+    for output in ["rec709", "pq", "hlg"] {
+        let p = shape(v.clone(), vec![], (W, H), output);
+        let at = |x: f64, y: f64| p.at((W as f64 * 0.5 + x * K) as usize, (H as f64 * 0.5 + y * K) as usize);
+        let (inner, over, outside) = (at(0.0, 0.0), at(420.0, 0.0), at(500.0, 0.0));
+        assert!((inner[3] - 0.6).abs() < 0.005 && outside[3] == 0.0 && (over[3] - 0.8).abs() < 0.005, "{output}: {inner:?} {over:?}");
+        for (px, hex) in [(inner, [0x30, 0x60, 0xc0]), (over, [0xe0, 0xa0, 0x20])] {
+            let want = code(hex.map(|v| v as f32 / 255.0), output);
+            assert!((0..3).all(|k| (px[k] / px[3] - want[k]).abs() < 0.02), "{output}: {:?}, not {want:?}", [px[0] / px[3], px[1] / px[3], px[2] / px[3]]);
+        }
+        // where both lie the stroke is over the fill
+        let both = at(380.0, 0.0);
+        assert!((both[3] - (0.8 + 0.2 * 0.6)).abs() < 0.01, "{output}: {both:?}");
+        let (fill, stroke) = (code([0x30, 0x60, 0xc0].map(|v| v as f32 / 255.0), output), code([0xe0, 0xa0, 0x20].map(|v| v as f32 / 255.0), output));
+        let off = |a: [f32; 4], x: f32, b: [f32; 4], y: f32| (0..3).map(|k| (both[k] - (a[k] * x + b[k] * y * (1.0 - x))).abs()).fold(0.0f32, f32::max);
+        assert!(off(stroke, 0.8, fill, 0.6) < 0.1 && off(fill, 0.6, stroke, 0.8) > 2.0 * off(stroke, 0.8, fill, 0.6), "{output}: {both:?}, {} as it should be, {} the other way", off(stroke, 0.8, fill, 0.6), off(fill, 0.6, stroke, 0.8));
+    }
+    // all of it half
+    let p = shape(json!({"type": "ellipse", "size": [600, 600], "opacity": 50}), vec![], (W, H), "rec709");
+    assert!((p.at(W as usize / 2, H as usize / 2)[3] - 0.5).abs() < 0.004);
+    // a gradient from left to right of the frame: its middle is the mixture, its ends are the colours
+    let p = shape(json!({"type": "rectangle", "size": [1600, 400], "fill_type": "linear", "fill_color": "#000000", "fill_color_b": "#ffffff", "fill_from": [0.1, 0.5], "fill_to": [0.9, 0.5]}), vec![], (W, H), "rec709");
+    let mut last = -1.0f32;
+    for i in 0..9 {
+        let x = (0.1 + 0.8 * (i as f64 + 0.5) / 9.0) * W as f64;
+        let c = p.at(x as usize, H as usize / 2)[0];
+        assert!(c > last, "it rises: {c} after {last}");
+        last = c
+    }
+    let (a, b) = (p.at((0.11 * W as f64) as usize, H as usize / 2)[0], p.at((0.89 * W as f64) as usize, H as usize / 2)[0]);
+    assert!(a < 0.15 && b > 0.95, "{a} {b}");
 }

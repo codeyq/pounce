@@ -108,7 +108,7 @@ pub fn collect(cx: &Cx, skip: &dyn Fn(Id) -> bool, faded: &dyn Fn(&Clip) -> bool
         for c in l.track.clips[i0..].iter().take_while(|c| c.start < t1) {
             let (x0, x1) = (g.ax.x(c.start), g.ax.x(c.end()));
             if x1 - x0 < thin + 1e-4 {
-                let head = tinted(cx, c, l.kind).head;
+                let head = tinted(cx, c, &l.track).head;
                 let end = x0 + g.ax.hair();
                 match &mut run {
                     Some(r) if x0 <= r.1 + 1e-4 && r.2 == head => r.1 = end.max(r.1),
@@ -137,8 +137,13 @@ pub fn collect(cx: &Cx, skip: &dyn Fn(Id) -> bool, faded: &dyn Fn(&Clip) -> bool
     }
 }
 /// Colours of a clip: those of its kind, with the head of its label where clips are coloured by labels (2.6).
-fn tinted(cx: &Cx, c: &Clip, kind: TrackKind) -> ClipColors {
-    let k = colors(c, kind);
+fn tinted(cx: &Cx, c: &Clip, on: &Track) -> ClipColors {
+    let k = colors(c, on.kind);
+    if cx.s.prefs.clip_roles {
+        if let Some(l) = label(pn_model::roles::color(pn_model::roles::of(on, c))) {
+            return ClipColors { head: l.head, ..k };
+        }
+    }
     match label(c.label).filter(|_| cx.s.prefs.clip_labels) {
         Some(l) => ClipColors { head: l.head, ..k },
         None => k,
@@ -147,7 +152,7 @@ fn tinted(cx: &Cx, c: &Clip, kind: TrackKind) -> ClipColors {
 /// Colours of a clip with the states of its track and its own applied.
 pub fn look(cx: &Cx, l: &Lane, c: &Clip) -> ClipColors {
     let t = Theme::get(Default::default());
-    let mut k = shade(t, tinted(cx, c, l.kind), !c.enabled, l.dim || cx.soloed.silences(l.kind, c.id), false);
+    let mut k = shade(t, tinted(cx, c, &l.track), !c.enabled, l.dim || cx.soloed.silences(l.kind, c.id), false);
     if offline(cx.p, c) {
         k.body = t.bg_stripe;
     }
@@ -314,6 +319,14 @@ pub fn waves(ui: &mut Ui, cx: &Cx, vis: &[Vis], w: &mut Waves, b: &mut Batch) {
                     n if n >= 4 => (n as u32 - 4).min(channels - 1),
                     _ => (h as u32).min(channels - 1),
                 };
+                if l.display.wave == Wave::Spectrum {
+                    if let Some(a) = w.asset(asset) {
+                        // (both channels as one where there is one lane for them)
+                        let of = if halves == 1 && v.c.channel_mode == 0 { 0 } else { ch + 1 };
+                        w.spectra.draw(ui, r, (asset, of), &a, s0, spp, strength(cx, l, &v.c));
+                    }
+                    continue;
+                }
                 pieces.clear();
                 w.pieces(asset, ch, s0, spp, sx1 - sx0, &mut pieces);
                 for (g0, g1, gx0, gx1) in gains(&v.c, v.r.x, r, ax) {
@@ -760,7 +773,7 @@ pub fn speed_lanes(ui: &mut Ui, cx: &Cx, vis: &[Vis], b: &mut Batch, lit: Option
         ui.draw.push_clip(part);
         ui.draw.rect(r, t.bg_scope.alpha(0.5));
         let mut x0 = r.x;
-        for (n, (x, k)) in super::hit::speed_marks(cx, &v.c).into_iter().enumerate() {
+        for (n, x, k) in super::hit::speed_marks(cx, &v.c) {
             let seg = rect(x0, r.y, (x - x0).max(0.0), r.h);
             if k < 0.0 {
                 b.chevrons(&ui.draw, seg.intersect(&part), x0, v.look.edge, 8.0);
@@ -793,6 +806,28 @@ pub fn marks<'a>(ax: &super::geom::TimeAxis, c: &'a Clip) -> Vec<&'a Marker> {
         v[i..].iter().take_while(|n| n.t < m.t + apart).any(|n| n.id != m.id && is(n) && (bar(n) || !bar(m)))
     };
     v.iter().filter(|m| !crowd(m)).copied().collect()
+}
+/// How high the foot of a warp marker is.
+pub const WARP: f32 = 9.0;
+/// Warp markers of clips of sound: a line through the clip, its foot at the bottom, where it is taken.
+pub fn warps(ui: &mut Ui, cx: &Cx, vis: &[Vis]) {
+    let t = ui.theme;
+    let hair = ui.draw.hair();
+    for v in vis.iter().filter(|v| v.c.remap.len() > 2 && v.r.w >= 10.0 && v.parts.body.h >= 14.0) {
+        let l = &cx.g.lanes[v.lane];
+        if l.kind != TrackKind::Audio {
+            continue;
+        }
+        ui.draw.push_clip(v.r.intersect(&cx.g.part(l.kind)));
+        for (at, _) in pn_model::edit::warp::markers(&v.c) {
+            let x = ui.draw.snap(cx.g.ax.x(at));
+            let b = v.parts.body;
+            ui.draw.rect(rect(x - hair * 0.5, b.y, hair, b.h), t.accent.alpha(0.7));
+            let pts: Vec<Vec2> = [(-4.0, 0.0), (4.0, 0.0), (0.0, -WARP)].iter().map(|p| vec2(x + p.0, b.b() + p.1)).collect();
+            ui.draw.poly(&pts, t.accent, Some((hair, t.bg_app)));
+        }
+        ui.draw.pop_clip();
+    }
 }
 /// Houses hanging from the top of the body; at the beats of a song a line through it, stronger at the bars.
 pub fn markers(ui: &mut Ui, cx: &Cx, vis: &[Vis]) {
@@ -844,12 +879,21 @@ pub fn nodes(ui: &mut Ui, cx: &Cx, vis: &[Vis], id: pn_ui::prelude::Id) {
                 });
             }
         }
+        if l.kind == TrackKind::Audio {
+            for (k, (at, _)) in pn_model::edit::warp::markers(&v.c).into_iter().enumerate() {
+                let r = rect(cx.g.ax.x(at) - 5.0, v.parts.body.b() - WARP, 10.0, WARP);
+                if r.overlaps(&part) && v.r.w >= 10.0 {
+                    let key = format!("warp.{}.{k}", v.c.id);
+                    ui.node(id.child(&key), &key, r, Role::Key, tr("produce.warp").text, |n| n.min_hit = 9.0);
+                }
+            }
+        }
         let base = cx.g.ax.base(cx.seq);
         let f = |t: Time| base.timecode(cx.seq.rate.to_frame_round(t));
         let mut states: Vec<&str> = vec![];
-        for (on, s) in [(!v.c.enabled, "disabled"), (offline(cx.p, &v.c), "offline"), (replaced(cx.p, &v.c), "replaced"), (v.health.as_ref().is_some_and(|h| h.state != pn_engine::damage::ClipState::Behind), "damaged"), (v.health.as_ref().is_some_and(|h| h.state == pn_engine::damage::ClipState::Behind), "behind its media"), (l.track.locked, "locked"), (l.dim || cx.soloed.silences(l.kind, v.c.id), "silenced"), (cx.soloed.has(v.c.id), "soloed"), (v.selected && cx.s.held, "held"), (v.selected && cx.s.clip_follows(), "following")] {
+        for (on, s) in [(!v.c.enabled, "tl.is_disabled"), (offline(cx.p, &v.c), "tl.is_offline"), (replaced(cx.p, &v.c), "tl.is_replaced"), (v.health.as_ref().is_some_and(|h| h.state != pn_engine::damage::ClipState::Behind), "tl.is_damaged"), (v.health.as_ref().is_some_and(|h| h.state == pn_engine::damage::ClipState::Behind), "tl.is_behind"), (l.track.locked, "tl.is_locked"), (l.dim || cx.soloed.silences(l.kind, v.c.id), "tl.is_silenced"), (cx.soloed.has(v.c.id), "tl.is_soloed"), (v.selected && cx.s.held, "tl.is_held"), (v.selected && cx.s.clip_follows(), "tl.is_following")] {
             if on {
-                states.push(s)
+                states.push(tr(s).text)
             }
         }
         let val = format!("{} {} – {}{}{}", l.label(), f(v.c.start), f(v.c.end()), if states.is_empty() { "" } else { ", " }, states.join(", "));

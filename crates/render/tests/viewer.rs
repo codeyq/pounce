@@ -374,7 +374,7 @@ fn warnings_and_zebra_mark_exactly_their_pixels() {
     assert!(i.px[1][0] > 0.9 && i.px[1][1] < 0.4 && (i.px[6][0] - i.px[6][1]).abs() < 2e-3, "{:?} {:?}", i.px[1], i.px[6]);
     let sdr = source(tex16(8, 8, |_, _| [0.9; 3]), "display-p3");
     let mut p = full(8, 8);
-    (p.compare, p.split_line) = (Compare::Wipe { at: [0.5, 0.5], angle: 0.0 }, false);
+    (p.compare, p.split_line) = (Compare::Wipe { at: [0.5, 0.5], angle: 0.0, soft: 0.0 }, false);
     let i = draw(&src, Some(&sdr), &p, 8, 8, fmt::RGBA16F);
     assert!((i.px[15][0] - 0.9).abs() < 3e-3, "{:?}", i.px[15]);
     // gamut: a P3 green inside a Rec.2020 picture is outside 709 but inside P3
@@ -418,12 +418,23 @@ fn comparison_modes() {
         draw(&a, Some(&b), &p, 100, 100, fmt::RGBA16F)
     };
     let at = |i: &Image, x: u32, y: u32| i.px[(y * 100 + x) as usize][1];
-    let i = show(Compare::Wipe { at: [0.3, 0.5], angle: 0.0 });
+    let i = show(Compare::Wipe { at: [0.3, 0.5], angle: 0.0, soft: 0.0 });
     assert!((at(&i, 10, 50) - 0.2).abs() < 3e-3 && (at(&i, 60, 50) - vb).abs() < 3e-3 && at(&i, 30, 50) > 0.6, "line drawn");
-    let i = show(Compare::Wipe { at: [0.5, 0.5], angle: 90.0 });
+    let i = show(Compare::Wipe { at: [0.5, 0.5], angle: 90.0, soft: 0.0 });
     assert!((at(&i, 50, 20) - 0.2).abs() < 3e-3 && (at(&i, 50, 80) - vb).abs() < 3e-3);
-    let i = show(Compare::Wipe { at: [0.5, 0.5], angle: 45.0 });
+    let i = show(Compare::Wipe { at: [0.5, 0.5], angle: 45.0, soft: 0.0 });
     assert!((at(&i, 20, 20) - 0.2).abs() < 3e-3 && (at(&i, 80, 80) - vb).abs() < 3e-3 && (at(&i, 80, 10) - 0.2).abs() < 3e-3);
+    // a soft one: as far from the line as it says to both sides, as a share of the height, half of both on the line, evenly between
+    for (angle, at_) in [(0.0, [0.4, 0.5]), (90.0, [0.5, 0.4])] {
+        let i = show(Compare::Wipe { at: at_, angle, soft: 0.2 });
+        let v = |d: i32| if angle == 0.0 { at(&i, (40 + d) as u32, 50) } else { at(&i, 50, (40 + d) as u32) };
+        assert!((v(-22) - 0.2).abs() < 3e-3 && (v(21) - vb).abs() < 3e-3, "{angle}: {} {}", v(-22), v(21));
+        for d in [-18, -12, -6, 6, 12, 18] {
+            let t = ((d as f32 + 0.5) / 20.0 + 1.0) / 2.0;
+            let want = 0.2 + (vb - 0.2) * t * t * (3.0 - 2.0 * t);
+            assert!((v(d) - want).abs() < 4e-3, "{angle}: {d} from the line: {} instead of {want}", v(d));
+        }
+    }
     // side by side: both pictures whole, 8 points apart, nothing around them
     let i = show(Compare::SideBySide);
     assert!((at(&i, 20, 50) - 0.2).abs() < 3e-3 && (at(&i, 80, 50) - vb).abs() < 3e-3);
@@ -448,7 +459,7 @@ fn comparison_modes() {
     // peaking belongs to the picture on its side
     let edge = source(tex16(100, 100, |x, _| [if x < 70 { 0.2 } else { 0.8 }; 3]), "display-p3");
     let mut p = full(100, 100);
-    (p.compare, p.split_line, p.peaking) = (Compare::Wipe { at: [0.5, 0.5], angle: 0.0 }, false, Some(Peaking::default()));
+    (p.compare, p.split_line, p.peaking) = (Compare::Wipe { at: [0.5, 0.5], angle: 0.0, soft: 0.0 }, false, Some(Peaking::default()));
     assert!(draw(&a, Some(&edge), &p, 100, 100, fmt::RGBA16F).px[50 * 100 + 69][1] > 0.97);
     assert!(draw(&edge, Some(&a), &p, 100, 100, fmt::RGBA16F).px.iter().all(|p| p[1] < 0.9));
     let i = show(Compare::Checker { cell: 25.0 });
@@ -459,7 +470,7 @@ fn comparison_modes() {
     assert!((at(&i, 50, 50) - (0.2 + 0.25 * (vb - 0.2))).abs() < 4e-3);
     // the app draws its own wipe handle
     let mut p = full(100, 100);
-    (p.compare, p.split_line) = (Compare::Wipe { at: [0.3, 0.5], angle: 0.0 }, false);
+    (p.compare, p.split_line) = (Compare::Wipe { at: [0.3, 0.5], angle: 0.0, soft: 0.0 }, false);
     let i = draw(&a, Some(&b), &p, 100, 100, fmt::RGBA16F);
     assert!((0..100).all(|x| at(&i, x, 50) < vb + 3e-3));
     // a picture against itself shows nothing; without a still every mode is off
@@ -624,7 +635,7 @@ fn contact_sheet() {
     add("focus peaking", &|p| p.peaking = Some(Peaking { sensitivity: 0.35, ..Default::default() }));
     add("zebra 95 % + 70±5 %", &|p| p.zebra = Zebra { high: Some(0.95), mid: Some([0.7, 0.05]) });
     add("clip + crush warning", &|p| p.warnings = Warnings { highlights: true, shadows: true, ..Default::default() });
-    add("wipe 20°", &|p| p.compare = Compare::Wipe { at: [0.5, 0.5], angle: 20.0 });
+    add("wipe 20°", &|p| p.compare = Compare::Wipe { at: [0.5, 0.5], angle: 20.0, soft: 0.0 });
     add("side by side", &|p| p.compare = Compare::SideBySide);
     add("checker", &|p| p.compare = Compare::Checker { cell: 45.0 });
     add("difference ×6", &|p| p.compare = Compare::Difference { gain: 6.0 });

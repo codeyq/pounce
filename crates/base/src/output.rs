@@ -74,6 +74,18 @@ impl Output {
         let full = full_for(path);
         Ok(Output { path: path.into(), tmp, f, taken, pos: 0, full, settled: AtomicBool::new(false), done: false })
     }
+    /// The same, beginning as what `from` holds: a clone where the disk makes one, which copies no byte.
+    pub fn clone_of(path: &Path, from: &Path, taken: Taken) -> Result<Output> {
+        let mut o = Output::create(path, taken)?;
+        // (a clone is made under a name that is free)
+        std::fs::remove_file(&o.tmp)?;
+        let n = std::fs::copy(from, &o.tmp).with_context(|| format!("cannot write {}", path.display()))?;
+        o.room(0)?;
+        o.f = std::fs::OpenOptions::new().read(true).write(true).open(&o.tmp).with_context(|| format!("cannot write {}", path.display()))?;
+        o.settled.store(false, Relaxed);
+        o.pos = n;
+        Ok(o)
+    }
     /// Where the work goes on until it is complete.
     pub fn temporary(&self) -> &Path {
         &self.tmp

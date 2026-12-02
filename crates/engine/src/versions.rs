@@ -17,6 +17,17 @@ fn of_clip(p: &Project, c: &Clip, name: &str) -> Option<Arc<Grade>> {
         Some(edit::for_clip(&mut q, &Clip { shared: g.name.clone(), ..c.clone() }, &g))
     })
 }
+/// The timeline with clips of these roles alone (`pn_model::roles`). "" = as it is.
+pub fn of_roles(p: &ProjectRef, seq: &SequenceRef, text: &str) -> Result<(ProjectRef, SequenceRef)> {
+    let roles = pn_model::roles::there(seq, text)?;
+    if roles.is_empty() {
+        return Ok((p.clone(), seq.clone()));
+    }
+    let one = Arc::new(pn_model::roles::only(p, seq, &roles));
+    let mut q = Project::clone(p);
+    q.sequences.insert(one.id, one.clone());
+    Ok((Arc::new(q), one))
+}
 /// How many clips (in any timeline) and groups have a version that is called so.
 pub fn count(p: &Project, name: &str) -> usize {
     let clips = p.sequences.values().flat_map(|s| s.video.iter().flat_map(|t| &t.clips)).filter(|c| of_clip(p, c, name).is_some()).count();

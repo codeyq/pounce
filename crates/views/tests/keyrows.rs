@@ -694,7 +694,7 @@ fn a_selection_is_scaled_by_its_brackets() {
     for k in SCALES {
         let mut t = T::keyed(k);
         t.open(&[10, 12]);
-        assert!(!t.hl.dump().contains("stretch"), "nothing selected");
+        assert!(!t.hl.dump().contains("keyrows.stretch"), "nothing selected");
         let a = t.at("clip:10.opacity", 24);
         t.click(a);
         assert!(!t.hl.dump().contains("keyrows.stretch"), "one is not scaled");
@@ -2606,5 +2606,68 @@ fn a_chosen_stretch_of_a_row_moves_as_one() {
             let c = t.at("clip:10.opacity", 72);
             t.gesture("the next one", vec2((b.x + c.x) * 0.5, (b.y + c.y) * 0.5), vec2(0.0, -10.0), "", |t| assert_eq!(t.vals(10, "opacity").len(), 4));
         }
+    }
+}
+/// Axes that have keyframes of their own have rows of their own, under that of the whole: a mark of one is pulled, goes and comes alone, in one step, and nothing of
+/// the other axis changes; a mark of the whole takes what all axes have there; the command in the menu of a key separates them and takes it back.
+#[test]
+fn axes_have_rows_of_their_own() {
+    for scale in [1.0, 2.0] {
+        let mut t = T::new(scale);
+        t.key("clip:10", "position", 24, json!([0, 100]));
+        t.key("clip:10", "position", 60, json!([200, -80]));
+        t.open(&[10]);
+        assert!(t.find("clip:10.position_x", 24).is_none());
+        let p = t.at("clip:10.position", 24);
+        t.click(p);
+        let before = t.json();
+        t.go("command keyframe.separate");
+        t.frames(3);
+        let names = t.names("V1");
+        assert_eq!(names, ["Position", "Position X", "Position Y"], "{names:?}");
+        let own = |t: &T, c: usize| {
+            let s = t.seq();
+            let k = s.clip(10).unwrap().clone();
+            k.video.axes("position").map(|a| a[c].iter().map(|x| (rate().to_frame_round(k.start - k.key_origin + x.t), x.v[0])).collect::<Vec<_>>()).unwrap_or_default()
+        };
+        assert_eq!((own(&t, 0), own(&t, 1)), (vec![(24, 0.0), (60, 200.0)], vec![(24, 100.0), (60, -80.0)]));
+        // one of y is pulled along: x stays
+        let y = t.at("clip:10.position_y", 60);
+        t.gesture("y of the second", y, vec2(8.0 * PPF as f32, 0.0), "", |t| {
+            assert_eq!((own(t, 0), own(t, 1)), (vec![(24, 0.0), (60, 200.0)], vec![(24, 100.0), (68, -80.0)]));
+            assert!(t.find("clip:10.position_y", 68).is_some() && t.find("clip:10.position_x", 60).is_some() && t.find("clip:10.position", 68).is_some(), "the whole has both");
+        });
+        // the whole is pulled: both go
+        let w = t.at("clip:10.position", 60);
+        t.gesture("both of the second", w, vec2(-6.0 * PPF as f32, 0.0), "", |t| assert_eq!((own(t, 0), own(t, 1)), (vec![(24, 0.0), (54, 200.0)], vec![(24, 100.0), (54, -80.0)])));
+        // one is removed, and how one goes on is its own
+        let x = t.at("clip:10.position_x", 24);
+        t.click(x);
+        assert_eq!(t.sub(), [("clip:10.position_x".to_string(), 24)]);
+        t.go("command keyframe.hold");
+        let s = t.seq();
+        let a = s.clip(10).unwrap().video.axes("position").unwrap().clone();
+        assert_eq!((a[0][0].interp, a[1][0].interp), (Interp::Hold, Interp::Linear));
+        t.click(x);
+        t.go("key backspace");
+        assert_eq!((own(&t, 0), own(&t, 1)), (vec![(60, 200.0)], vec![(24, 100.0), (60, -80.0)]));
+        t.undo();
+        t.undo();
+        // joined again by the same command, from a mark of an axis
+        t.frames(3);
+        let x = t.at("clip:10.position_x", 24);
+        t.click(x);
+        assert!(t.hl.ui.cmds.is_on("keyframe.separate"));
+        t.go("command keyframe.separate");
+        t.frames(3);
+        assert_eq!(t.json(), before, "as it was");
+        assert_eq!(t.names("V1"), ["Position"]);
+        // a number has no axes, and that is said
+        t.key("clip:10", "opacity", 24, json!(50));
+        t.frames(3);
+        let o = t.at("clip:10.opacity", 24);
+        t.click(o);
+        t.frames(2);
+        assert!(t.hl.ui.cmds.reason("keyframe.separate").is_some_and(|w| w.contains("no axes")));
     }
 }

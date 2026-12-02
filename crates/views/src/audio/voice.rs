@@ -14,6 +14,10 @@ pub const STRINGS: &[Entry] = &[
     ("voice.title", "Recording", "录音"),
     ("voice.input", "Input", "输入"),
     ("voice.default", "System default", "系统默认"),
+    ("voice.channel", "Input channel", "输入声道"),
+    ("voice.channels_all", "All of them", "全部"),
+    ("voice.loop", "Loop into layers", "循环录入叠层"),
+    ("voice.loop_marks", "Set in and out first: the marked range is played again and again", "先设定入点和出点：将反复播放标记范围"),
     ("voice.count", "Count-in", "倒计时"),
     ("voice.beats", "{n} beeps", "{n} 声"),
     ("voice.no_count", "None", "无"),
@@ -49,8 +53,10 @@ struct Seen {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Voice {
-    /// Track that records.
-    pub armed: Option<Id>,
+    /// Tracks that record (those of the engine, of this frame), in order.
+    pub armed: Vec<takes::Armed>,
+    /// The marked range again and again, into layers.
+    looped: bool,
     device: String,
     count: usize,
     preroll: usize,
@@ -70,7 +76,7 @@ pub fn busy(s: &Session) -> bool {
 }
 /// Why recording is not possible now.
 pub fn problem(s: &Session) -> Option<&'static str> {
-    if s.audio.voice.armed.is_none() {
+    if s.audio.voice.armed.is_empty() {
         return Some(tr("voice.arm_first").text);
     }
     match s.audio.voice.seen.lock().permission {
@@ -80,9 +86,36 @@ pub fn problem(s: &Session) -> Option<&'static str> {
         Some(Permission::NotTheApp) => Some(tr("voice.not_app").text),
     }
 }
-pub fn arm(s: &mut Session, id: Id) {
-    let v = &mut s.audio.voice;
-    v.armed = if v.armed == Some(id) { None } else { Some(id) };
+/// A track of the open timeline is one that records.
+pub fn armed(s: &Session, id: Id) -> bool {
+    s.audio.voice.armed.iter().any(|x| x.track == id)
+}
+/// What the engine has armed, of the open timeline.
+fn read(s: &Session) -> Vec<takes::Armed> {
+    let all = s.app.engine.voice.armed();
+    if all.is_empty() {
+        return all;
+    }
+    all.into_iter().filter(|x| s.seq().is_some_and(|q| q.audio.iter().any(|t| t.id == x.track))).collect()
+}
+/// Arms a track or lets it go; with several of them each gets a channel of its own.
+pub fn arm(s: &mut Session, ui: &mut Ui, id: Id) {
+    let mut ids: Vec<Id> = read(s).iter().map(|x| x.track).collect();
+    if ids.contains(&id) { ids.retain(|i| *i != id) } else { ids.push(id) }
+    if let Some(q) = s.seq() {
+        ids.sort_by_key(|i| q.audio.iter().position(|t| t.id == *i));
+    }
+    put(s, ui, &ids, None);
+}
+fn put(s: &mut Session, ui: &mut Ui, ids: &[Id], inputs: Option<Vec<u32>>) {
+    let tracks: Vec<String> = ids.iter().map(|i| strip_addr(s, *i).trim_start_matches("track:").to_string()).collect();
+    let mut a = json!({"op": "arm", "tracks": if tracks.is_empty() { vec!["none".to_string()] } else { tracks }});
+    if let Some(i) = inputs {
+        a["inputs"] = json!(i)
+    }
+    s.run(ui, "audio_record", a);
+    s.audio.voice.armed = read(s);
+    ui.repaint();
 }
 /// The record key: starts at the in mark or the playhead, stops what is running.
 pub fn toggle(s: &mut Session, ui: &mut Ui) {
@@ -96,13 +129,16 @@ pub fn toggle(s: &mut Session, ui: &mut Ui) {
         s.run(ui, "audio_record", json!({"op": "allow"}));
         return;
     }
-    let Some(id) = s.audio.voice.armed else {
+    if s.audio.voice.armed.is_empty() {
         ui.set_hint(tr("voice.arm_first").text);
         return;
-    };
+    }
     let v = &s.audio.voice;
     let (count, preroll) = (COUNTS[v.count.min(3)], PREROLLS[v.preroll.min(3)]);
-    let mut a = json!({"op": "start", "track": strip_addr(s, id).trim_start_matches("track:"), "count": count, "preroll": preroll, "monitor": v.monitor});
+    let mut a = json!({"op": "start", "count": count, "preroll": preroll, "monitor": v.monitor});
+    if v.looped && s.seq().is_some_and(|q| q.mark_in.is_some() && q.mark_out.is_some()) {
+        a["loop"] = json!(true)
+    }
     if !v.device.is_empty() {
         a["device"] = json!(v.device)
     }
@@ -113,17 +149,15 @@ pub fn toggle(s: &mut Session, ui: &mut Ui) {
 /// Once per frame.
 pub fn frame(s: &mut Session, ui: &mut Ui) {
     let st = s.app.engine.voice.status();
-    let gone = s.audio.voice.armed.is_some_and(|i| s.seq().is_none_or(|q| q.audio.iter().all(|t| t.id != i)));
+    let armed = read(s);
     let (now, dt) = (ui.time(), ui.dt());
     let v = &mut s.audio.voice;
-    if gone {
-        v.armed = None;
-    }
+    v.armed = armed;
     if !v.ready {
         v.ready = true;
         (v.count, v.preroll) = (2, 2);
     }
-    if v.armed.is_some() {
+    if !v.armed.is_empty() {
         let mut x = v.seen.lock();
         if !x.asking && (x.permission.is_none() || now - v.looked > 2.0) {
             x.asking = true;
@@ -152,9 +186,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
 }
 /// Section of an armed track's strip.
 pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
-    if s.audio.voice.armed != Some(id) {
-        return;
-    }
+    let Some(own) = s.audio.voice.armed.iter().find(|x| x.track == id).copied() else { return };
     let Some(q) = s.seq().cloned() else { return };
     let addr = strip_addr(s, id);
     let sec = format!("{addr}.recording");
@@ -173,6 +205,12 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     let r = row(ui, tr("voice.input").text);
     Dropdown::new(Caption::keyed("input", tr("voice.input").text), &items).at(r).show(ui, &mut i);
     v.device = names[i].0.clone();
+    // which channel of it this track gets
+    let words: Vec<String> = std::iter::once(tr("voice.channels_all").text.to_string()).chain((1..=8).map(|n| format!("{n}"))).collect();
+    let items: Vec<Choice> = words.iter().map(|w| Choice::new(w, w)).collect();
+    let r = row(ui, tr("voice.channel").text);
+    let mut ch = own.input as usize;
+    Dropdown::new(Caption::keyed("channel", tr("voice.channel").text), &items).at(r).show(ui, &mut ch);
     let words: Vec<String> = COUNTS.iter().map(|n| if *n == 0 { tr("voice.no_count").text.into() } else { trf("voice.beats", &[("n", &n.to_string())]) }).collect();
     let items: Vec<Choice> = words.iter().map(|w| Choice::new(w, w)).collect();
     let r = row(ui, tr("voice.count").text);
@@ -181,6 +219,9 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     let items: Vec<Choice> = words.iter().map(|w| Choice::new(w, w)).collect();
     let r = row(ui, tr("voice.preroll").text);
     Dropdown::new(Caption::keyed("preroll", tr("voice.preroll").text), &items).at(r).show(ui, &mut v.preroll);
+    let r = row(ui, tr("voice.loop").text);
+    let marked = q.mark_in.is_some() && q.mark_out.is_some();
+    Toggle::new(Caption::keyed("loop", tr("voice.loop").text)).bare().unavailable((!marked).then(|| tr("voice.loop_marks").text)).at(rect(r.x, r.y, 40.0, r.h)).show(ui, &mut v.looped);
     let (why, ask) = {
         let x = v.seen.lock();
         (x.room, x.permission == Some(Permission::Undetermined))
@@ -218,7 +259,11 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
             Phase::Recording => "voice.phase_recording",
             _ => "voice.phase_finishing",
         };
-        let text = if st.phase == Phase::Recording { format!("{}  {:.1} s", tr(word).text, -st.to_go) } else { format!("{}  {:.0}", tr(word).text, st.to_go.max(0.0).ceil()) };
+        let text = if st.phase == Phase::Recording && st.passes > 0 {
+            format!("{}  {:.1} s  ×{}", tr(word).text, -st.to_go, st.passes + 1)
+        } else if st.phase == Phase::Recording {
+            format!("{}  {:.1} s", tr(word).text, -st.to_go)
+        } else { format!("{}  {:.0}", tr(word).text, st.to_go.max(0.0).ceil()) };
         ui.draw.text_elided(r, &text, T11.weight(600), if st.phase == Phase::Recording { t.err } else { t.text_1 }, Align::Left, Elide::End);
     } else if let Some(w) = hint {
         ui.draw.text_elided(r, w, T11, t.text_3, Align::Left, Elide::End);
@@ -262,6 +307,11 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     ui.space(4.0);
     ui.pop_scope();
     s.audio.voice = v;
+    if ch != own.input as usize {
+        let ids: Vec<Id> = s.audio.voice.armed.iter().map(|x| x.track).collect();
+        let inputs = s.audio.voice.armed.iter().map(|x| if x.track == id { ch as u32 } else { x.input }).collect();
+        put(s, ui, &ids, Some(inputs));
+    }
     if let Some(x) = keep {
         s.run(ui, "audio_record", json!({"op": "script", "text": x}));
     }

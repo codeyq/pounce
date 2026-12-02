@@ -114,10 +114,16 @@ impl Way<'_> {
         }
     }
 }
+/// The edges of panels.
+const EDGES: &str = "edges";
 /// The stops of Tab in their order.
 pub(crate) fn stops(areas: &[Area], list: &[Focusable]) -> Vec<Stop> {
     let mut out = vec![];
     Way::new(areas, list).walk(0, None, &mut out);
+    if let Some(i) = out.iter().position(|s| s.group == Id::new(EDGES)) {
+        let edges = out.remove(i);
+        out.push(edges);
+    }
     out
 }
 impl Ui {
@@ -153,7 +159,34 @@ impl Ui {
         self.areas.pop();
         out
     }
-    /// The same, for what is not built in one piece.
+    /// A line of a list that is pressed (and is no object): one stop with the others of its list, the arrows go from one to the next.
+    pub fn press_row(&mut self, list: &'static str, r: Rect, id: Id) -> super::Response {
+        self.focus_group(Id::new(list), |ui| ui.interact(r, id, super::Sense::PART))
+    }
+    /// A stop for what the pointer gets hold of in another way (the end of a wire): true when Space or Return pressed it.
+    pub fn key_stop(&mut self, list: Id, r: Rect, id: Id) -> bool {
+        if !self.focus_walks() && !self.record || self.out_of_reach(r) {
+            return false;
+        }
+        // (it is read where it begins)
+        self.focus_group(list, |ui| ui.focusable(id, Rect { h: r.h.min(1.0), ..r }, false, false));
+        self.come_to(id, r);
+        if self.focus_ring(id) {
+            self.ring(r, crate::theme::R3);
+        }
+        let hit = self.has_focus(id)
+            && self.m.popups.last().is_none_or(|p| !p.menu)
+            && (self.input.take(Mods::NONE, Key::Space) || self.input.take(Mods::NONE, Key::Enter));
+        if hit {
+            self.m.pressed_by_key = id;
+        }
+        hit
+    }
+    /// Was it pressed by a key in this pass? (Where a press chooses and a second one opens, a key does both.)
+    pub fn pressed_by_key(&self, id: Id) -> bool {
+        self.m.pressed_by_key == id && !id.is_none()
+    }
+    /// `focus_group` for what is not built in one piece.
     pub fn group_begin(&mut self, id: Id) {
         self.begin_area(AreaKind::Group, id, Rect::default());
     }
@@ -210,6 +243,89 @@ impl Ui {
             self.m.focus_seen = true;
         }
     }
+    /// A collection (a list, a tree, a grid, a graph, the points of a curve): one stop of Tab, whose arrows go through what stands in it.
+    pub fn list_stop(&mut self, id: Id, area: Rect) {
+        if area.is_empty() || !(self.record || self.m.asked || self.focus_walks()) {
+            return;
+        }
+        // (it is read where it begins: what stands in it comes after it)
+        self.focusable(id, Rect { h: 1.0, ..area }, false, true);
+        self.come_to(id, area);
+        let clip = self.draw.clip_rect();
+        let r = if area.overlaps(&clip) { area.intersect(&clip) } else { area };
+        self.node(id, "list", r, super::Role::List, "", |_| {});
+        if self.has_focus(id) {
+            self.m.list_keys = id;
+            if self.focus_ring(id) {
+                let w = if self.increased_contrast() { 2.5 } else { 1.5 };
+                self.ring(r.inset(1.0 + w + 0.5), crate::theme::R3);
+            }
+        }
+    }
+    /// One unit up or down of a value or an edge, as an assistive technology asks for it: it has the keyboard and `]` or `[` is pressed.
+    pub fn step_value(&mut self, id: Id, up: bool) {
+        self.set_focus(id, true);
+        self.m.value_keys = id;
+        self.m.ask.step = Some(up);
+        self.repaint();
+    }
+    /// An edge that is pulled (between panels, under a track): a stop among the other edges, which come last; how far `[` and `]` pull it, in points.
+    pub fn edge(&mut self, id: Id, r: Rect) -> f32 {
+        if !self.focus_walks() && !self.record || self.out_of_reach(r) {
+            return 0.0;
+        }
+        self.focus_group(Id::new(EDGES), |ui| ui.focusable(id, r, false, false));
+        self.come_to(id, r);
+        if self.focus_ring(id) {
+            self.m.value_keys = id;
+            self.ring(r, crate::theme::R2);
+        }
+        (self.nudged(id) * 10.0).round()
+    }
+    /// Steps that `[` and `]` ask for while the list has the keyboard and what is chosen in it can be carried.
+    pub fn list_nudged(&mut self, list: Id) -> f32 {
+        if self.list_with_keys() != Some(list) {
+            return 0.0;
+        }
+        self.m.value_keys = list;
+        self.nudged(list)
+    }
+    /// What has the keyboard is changed by `[` and `]`: a value, an edge.
+    pub fn value_has_keys(&self) -> bool {
+        self.keyed() && self.m.focus == self.m.value_keys
+    }
+    /// What has the keyboard takes the verbs itself (a wire that is removed).
+    pub fn claim_verbs(&mut self, id: Id) {
+        if self.focus_ring(id) && self.has_focus(id) {
+            self.m.verb_keys = id;
+        }
+    }
+    pub fn verbs_claimed(&self) -> bool {
+        self.keyed() && self.m.focus == self.m.verb_keys
+    }
+    /// What has the keyboard is a part of a parameter, or takes the verbs itself: they are its.
+    pub fn part_has_keys(&self) -> bool {
+        self.verbs_claimed() || self.keyed() && self.m.part.as_ref().or(self.m.part_was.as_ref()).is_some()
+    }
+    /// The collection that has the keyboard.
+    pub fn list_with_keys(&self) -> Option<Id> {
+        let f = self.m.focus;
+        (self.m.focus_visible && !f.is_none() && f == self.m.list_keys).then_some(f)
+    }
+    /// Out of view where nothing scrolls to it.
+    fn out_of_reach(&self, r: Rect) -> bool {
+        let v = r.intersect(&self.draw.clip_rect());
+        (v.w < 0.5 || v.h < 0.5) && !self.scrolls()
+    }
+    /// The keyboard has just come to it: it comes into view.
+    pub(crate) fn come_to(&mut self, id: Id, r: Rect) {
+        if self.m.moved_to == id && !id.is_none() {
+            self.m.moved_to = Id::NONE;
+            if self.scrolls() {
+                self.reveal(r);
+            }
+        }
+    }
     /// Is this built although it may be out of view? The whole tree is recorded, or the keyboard walks and may come to it next.
     pub fn builds(&self, r: Rect) -> bool {
         if self.recording() || self.draw.visible(r) {
@@ -221,6 +337,14 @@ impl Ui {
     /// A control has the keyboard by a key.
     pub fn walks(&self) -> bool {
         self.m.focus_visible && !self.m.focus.is_none() && self.focus_walks()
+    }
+    /// Tab goes through controls here.
+    pub fn tab_walks(&self) -> bool {
+        self.focus_walks()
+    }
+    /// A control has the keyboard by a key, or by whoever asks for the tree of the window (an assistive technology).
+    fn keyed(&self) -> bool {
+        self.m.focus_visible && !self.m.focus.is_none() && (self.record || self.focus_walks())
     }
     /// The stops of the topmost layer, or of the layer that has the keyboard.
     fn focus_stops(&self) -> Vec<Stop> {
@@ -246,12 +370,18 @@ impl Ui {
         }
         let n = stops.len();
         let i = stops.iter().position(|s| s.items.contains(&self.m.focus));
-        let s = &stops[match (i, back) {
+        // where what had the keyboard went away it goes on from there
+        let on = |was: &Vec<Id>| stops.iter().position(|s| s.items.iter().any(|x| was.contains(x)));
+        let went = self.m.went.as_ref().filter(|_| i.is_none()).and_then(|(order, at)| {
+            let (before, behind) = (order[..*at].iter(), order[at + 1..].iter());
+            if back { before.rev().chain(behind.rev()).find_map(on) } else { behind.chain(before).find_map(on) }
+        });
+        let s = &stops[went.unwrap_or(match (i, back) {
             (Some(i), false) => (i + 1) % n,
             (Some(i), true) => (i + n - 1) % n,
             (None, false) => 0,
             (None, true) => n - 1,
-        }];
+        })];
         let to = self.m.roved.get(&s.group).copied().filter(|r| s.items.contains(r)).unwrap_or(s.items[0]);
         self.focus_by_key(to);
         true
@@ -279,13 +409,22 @@ impl Ui {
     }
     /// A verb while the keyboard is on a part of a parameter is for that parameter: it becomes the subject when something is done, not when it is passed.
     pub(crate) fn part_is_subject(&mut self, cmd: &str) -> bool {
-        if !self.walks() || !(cmd.starts_with("object.") || cmd.starts_with("keyframe.")) {
+        if !self.keyed() || !(cmd.starts_with("object.") || cmd.starts_with("keyframe.")) {
             return false;
         }
         let Some(a) = self.m.part.clone().filter(|a| *a != self.subject()) else { return false };
         self.choose_subject(&a);
         self.relayout();
         true
+    }
+    /// What has the keyboard is not there any more: where Tab stopped a moment ago, and at which of the stops that was.
+    pub(crate) fn went(&self, id: Id) -> Option<(Vec<Vec<Id>>, usize)> {
+        let f = self.m.focusables_prev.iter().find(|f| f.id == id)?;
+        let all = self.focus_layer().is_some() || self.opts.full_keyboard.unwrap_or_else(|| self.plat.full_keyboard());
+        let list: Vec<Focusable> = self.m.focusables_prev.iter().filter(|x| x.layer == f.layer && (x.field || all)).copied().collect();
+        let order: Vec<Vec<Id>> = stops(&self.m.areas_prev, &list).into_iter().map(|s| s.items).collect();
+        let at = order.iter().position(|s| s.contains(&id))?;
+        Some((order, at))
     }
     fn focus_by_key(&mut self, to: Id) {
         self.set_focus(to, true);

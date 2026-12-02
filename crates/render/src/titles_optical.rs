@@ -37,6 +37,42 @@ pub(super) fn layout(st: &mut Style, out: Option<(u32, u32)>) -> Arc<TextLayout>
     *st = Style { zoom: size / near, ..at_step(st, near) };
     lay
 }
+/// The largest size, the one that is set at most, at which the text fits into its frame; lines break as they do at that size. Strokes and padding stay as they
+/// are. Found once for a text, its look and its frame.
+pub(super) fn shrink(st: &mut Style, w: u32, h: u32) {
+    let Some([fw, fh]) = st.frame else { return };
+    let of = [fw, fh, st.zoom, px_per_pt(w, h), st.line.map_or(0.0, |l| l.1), st.anchor[0]];
+    let key = hash64(bytemuck::cast_slice(&of), st.spec.key());
+    let known = caches().lock().fitted.get(key);
+    let k = known.unwrap_or_else(|| {
+        let fits = |k: f32| {
+            let s = Style { spec: Spec { size: st.spec.size * k, ..st.spec.clone() }, ..st.clone() };
+            let lay = layout_of(&s.spec);
+            if lay.lines.is_empty() {
+                return true;
+            }
+            let p = Placed::new(&s, &lay, w, h, None);
+            // (a word that is wider than the frame is no line that could break)
+            p.tw <= fw + 0.5 && p.th <= fh + 0.5
+        };
+        let k = if fits(1.0) {
+            1.0
+        } else {
+            let (mut lo, mut hi) = (0.02f32, 1.0);
+            for _ in 0..12 {
+                let mid = (lo * hi).sqrt();
+                if fits(mid) { lo = mid } else { hi = mid }
+            }
+            lo
+        };
+        caches().lock().fitted.put(key, k, 1);
+        k
+    });
+    if k < 1.0 {
+        st.spec.size *= k;
+        st.sizes.iter_mut().for_each(|s| *s *= k)
+    }
+}
 /// A style drawn at a step of its sizes.
 fn at_step(st: &Style, size: f32) -> Style {
     let k = size / st.spec.size;

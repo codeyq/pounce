@@ -187,6 +187,9 @@ impl Writer<'_> {
         if !n.markers.is_empty() {
             self.notes.add(Outcome::Private, "markers of nested timelines", &n.name);
         }
+        if t.kind == TrackKind::Audio && c.kind == ClipKind::Multicam && c.stream != 0 {
+            self.notes.approximated("recorded tracks of multicam clips: the first one is written", &c.name);
+        }
         // sound of a nest whose picture is written elsewhere needs only the sound
         let scope = if t.kind == TrackKind::Audio && !self.full.insert(n.id) { Scope::Audio } else { Scope::All };
         self.full.insert(n.id);

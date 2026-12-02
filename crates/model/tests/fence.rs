@@ -13,7 +13,7 @@ const NAMES: &[&str] = &[
     // what a recording says of itself
     "codec", "profile", "fourcc", "role", "container", "reel", "camera", "log_transfer", "color_space", "color_reason", "timecode", "start_tc", "meta", "fields",
     // ids, kinds and choices
-    "id", "kind", "format", "uuid", "uid", "of", "space", "param", "fx", "generator", "shared", "method", "preset", "query", "working", "output", "drt", "lut_input", "lut_output", "color_space_override", "default_grade", "version", "color",
+    "id", "kind", "format", "uuid", "uid", "of", "space", "param", "fx", "generator", "shared", "method", "preset", "query", "working", "output", "drt", "gamut_limit", "white", "sdr_to_hdr", "hdr_to_sdr", "lut_input", "lut_output", "color_space_override", "default_grade", "version", "color",
     "layout", "raw", "hash", "state", "ui", "vars", "source", "text", "link", "matches", "input", "track", "object", "field", "choices", "unit", "font", "group", "key", "value", "keys",
     // trees of their own, in which every text is looked at by how it looks
     "recipes", "made", "def",
@@ -63,12 +63,12 @@ fn every_text_is_a_file_or_words() {
     assert!(n > 60, "{n}");
     // parameters
     let mut p = 0;
-    for f in ["schemas.rs", "schemas_audio.rs", "schemas_fx.rs", "schemas_job.rs", "schemas_mix.rs", "schemas_title.rs", "comp_kinds.rs"] {
+    for f in ["schemas.rs", "schemas_audio.rs", "schemas_fx.rs", "schemas_job.rs", "schemas_mix.rs", "schemas_title.rs", "comp_kinds.rs", "comp_more.rs"] {
         let text = src(f);
         for (i, _) in text.match_indices("txt(\"") {
             let id = text[i + 5..].split('"').next().unwrap();
             p += 1;
-            let names = ["in_space", "out_space", "color_space", "duck_source", "gate_key", "comp_key", "media", "audio_of", "grade_version", "watermark", "path_points", "audio_languages"];
+            let names = ["in_space", "out_space", "node_space", "color_space", "duck_source", "gate_key", "comp_key", "media", "audio_of", "grade_version", "watermark", "path_points", "audio_languages", "layer", "curve", "edits", "roles"];
             if !FILES.contains(&id) && !WORDS.contains(&id) && !NAMES.contains(&id) && !names.contains(&id) {
                 open.push(format!("{f}: the parameter {id}: is it a file?"));
             }

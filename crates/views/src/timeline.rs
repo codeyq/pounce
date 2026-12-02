@@ -4,11 +4,12 @@ mod badge;
 mod bar;
 mod clip;
 mod drag;
-mod drop;
+pub(crate) mod drop;
 pub mod film;
 pub mod flag;
 mod geom;
 mod gfx;
+pub(crate) use gfx::warm;
 mod ghost;
 mod head;
 mod health;
@@ -26,6 +27,7 @@ mod lines;
 mod links;
 mod menu;
 mod nav;
+pub mod pace;
 mod near;
 mod pull;
 mod ripple;
@@ -36,6 +38,7 @@ mod tabs;
 mod text;
 mod tracks;
 mod trans;
+mod spectra;
 mod wave;
 
 mod prelude {
@@ -53,12 +56,12 @@ mod prelude {
     pub use std::sync::Arc;
 }
 pub use clip::continuous;
-pub use drag::{linked, mods};
-pub use ripple::{count, covers, moves};
+pub use drag::{delta_text, in_sync, linked, mods};
+pub use ripple::{count, covers, kept, moves};
 pub use solo::Soloed;
 pub use drop::take_clips;
 pub use head::automatic_name;
-pub use trans::Trans;
+pub use trans::{Trans, bow};
 use clip::{Cx, Vis};
 use input::{blade_at, make_cx};
 use drag::{Drag, What};
@@ -109,6 +112,8 @@ pub const STRINGS: &[Entry] = &[
     ("tl.overwrite", "Overwrite", "覆盖"),
     ("tl.moves", "moves {n} · {t}", "移动 {n} · {t}"),
     ("tl.stayed", "{t} did not follow", "{t} 未跟随"),
+    ("tl.padded", "{t} padded by {n} frames", "{t} 补入 {n} 帧"),
+    ("tl.trimmed_by", "{t} trimmed by {n} frames", "{t} 剪去 {n} 帧"),
     ("tl.on_new_track", "New track {t}", "新轨道 {t}"),
     ("tl.out_of_view", "{n} outside the view", "{n} 个在画面外"),
     ("tl.covers", "covers {n} · {t}", "覆盖 {n} · {t}"),
@@ -120,7 +125,14 @@ pub const STRINGS: &[Entry] = &[
     ("tl.dest_none", "None", "无"),
     ("tl.lock", "Lock", "锁定"),
     ("tl.unlock", "Unlock", "解锁"),
+    ("tl.open_places", "Position lock: press to open", "位置锁定：按下解除"),
+    ("tl.open_all", "Position lock of the timeline: press to open", "时间线位置锁定：按下解除"),
+    ("tl.held_here", "Clips here are locked in place", "这里的片段位置已锁定"),
     ("tl.sync", "Sync lock", "同步锁"),
+    ("tl.pace_long", "long shot", "长镜头"),
+    ("tl.pace_short", "short shot", "短镜头"),
+    ("tl.pace_jump_cut", "jump cut", "跳切"),
+    ("tl.pace_repeated", "shown twice", "重复画面"),
     ("tl.hide_track", "Hide track", "隐藏轨道"),
     ("tl.show_track", "Show track", "显示轨道"),
     ("tl.mute", "Mute", "静音"),
@@ -133,6 +145,17 @@ pub const STRINGS: &[Entry] = &[
     ("tl.rename", "Rename", "重命名"),
     ("tl.locked", "Track locked", "轨道已锁定"),
     ("tl.offline", "Media offline", "媒体离线"),
+    ("tl.editbar", "Tools of the timeline", "时间线工具"),
+    ("tl.is_disabled", "disabled", "已停用"),
+    ("tl.is_offline", "offline", "离线"),
+    ("tl.is_replaced", "replaced", "已被替换"),
+    ("tl.is_damaged", "damaged", "已损坏"),
+    ("tl.is_behind", "behind its media", "落后于媒体"),
+    ("tl.is_locked", "locked", "已锁定"),
+    ("tl.is_silenced", "silenced", "已静音"),
+    ("tl.is_soloed", "soloed", "独奏中"),
+    ("tl.is_held", "held", "已选定"),
+    ("tl.is_following", "following", "跟随播放头"),
     ("tl.unreadable", "Media cannot be read", "媒体无法读取"),
     ("tl.behind", "Reaches {s} s behind the end of its media", "超出素材结尾 {s} 秒"),
     ("tl.damaged", "Damaged in {n} places", "{n} 处数据损坏"),
@@ -163,6 +186,7 @@ pub const STRINGS: &[Entry] = &[
     ("tl.why_speed_lane", "Speed is dragged at the boundary that ends a stretch", "在一段末尾的边界上拖动速度"),
     ("tl.hint_trans", "drag aligns it on the cut", "拖动改变与剪辑点的对齐"),
     ("tl.hint_trans_dur", "drag sets the length", "拖动设定长度"),
+    ("tl.hint_warp", "drag: what it holds is heard there", "拖动：它所固定的声音移到该处"),
     ("tl.hint_marker", "drag moves, double-click edits, ⌥ copies", "拖动移动，连按编辑，⌥ 复制"),
     ("tl.hint_blade", "click splits at the pointer", "点按在指针处分割"),
     ("tl.hint_gap", "press chooses the gap, drag selects", "点按选中空隙，拖动框选"),
@@ -199,7 +223,20 @@ pub const STRINGS: &[Entry] = &[
     ("tl.reset_heights", "Default heights", "默认高度"),
     ("tl.wave_full", "Full waveform", "完整波形"),
     ("tl.wave_small", "Small waveform", "小波形"),
+    ("tl.wave_spectrum", "Spectrogram", "声谱图"),
     ("tl.wave_off", "No waveform", "不显示波形"),
+    ("tl.layers", "Layers", "叠层"),
+    ("tl.layers_show", "Show at full height", "展开显示"),
+    ("tl.layer_new", "New layer", "新建叠层"),
+    ("tl.layer_of", "Layer of", "设为叠层，属于"),
+    ("tl.layer_free", "Make it a track of its own", "改为独立轨道"),
+    ("tl.layer_hear", "Audition", "试听此叠层"),
+    ("tl.layer_promote", "Promote the marked range", "提升标记范围"),
+    ("tl.layer_mark", "Mark a range first (in and out)", "先标记范围（入点和出点）"),
+    ("tl.folder", "Folder", "轨道文件夹"),
+    ("tl.folder_new", "New folder", "新建文件夹"),
+    ("tl.folder_none", "None", "无"),
+    ("tl.folder_closed", "Closed: thin lanes", "收起（细轨）"),
     ("tl.wave_mirrored", "Mirrored", "对称"),
     ("tl.pic_strip", "Filmstrip", "胶片条"),
     ("tl.pic_ends", "Head and tail", "头和尾"),
@@ -208,6 +245,7 @@ pub const STRINGS: &[Entry] = &[
     ("tl.written", "On all clips", "所有片段上"),
     ("tl.written_durations", "Durations", "时长"),
     ("tl.written_labels", "Colour by label", "按标签着色"),
+    ("tl.written_roles", "Colour by role", "按角色着色"),
     ("tl.follow_page", "By page", "按页"),
     ("tl.follow_continuous", "Continuous", "连续"),
     ("tl.follow_off", "Off", "关"),
@@ -250,6 +288,8 @@ pub struct Timeline {
     menu: Option<menu::For>,
     /// Text being typed in place: of a subtitle, or the name of a clip.
     typing: Option<Typing>,
+    /// Marks of the pace, for the timeline and the limits they were made of.
+    pace: pace::Marks,
     /// The skimmer is this panel's.
     skimming: bool,
     vis: Vec<Vis>,
@@ -259,6 +299,10 @@ pub struct Timeline {
 }
 /// Tracks whose height goes back to the default.
 pub struct ResetHeights(pub Vec<Id>);
+/// How a label is seen; none of `None`.
+pub fn label_color(l: LabelColor) -> Option<&'static pn_ui::theme::LabelColor> {
+    clip::label(l)
+}
 /// Where the next clip, title or marker goes, when that is not the playhead (G-18): behind the clip whose last picture is shown.
 fn insertion(ui: &mut Ui, g: &geom::Geom, seq: &Sequence, at: Time) {
     let t = ui.theme;
@@ -350,6 +394,7 @@ impl Timeline {
     pub fn bar(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         let mut b = std::mem::take(&mut self.bar);
         ui.focus_place(area, |ui| b.show(self, ui, s, area));
+        ui.node(pn_ui::prelude::Id::new("editbar"), "editbar", area, Role::Group, tr("tl.editbar").text, |_| {});
         self.bar = b;
     }
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
@@ -377,9 +422,14 @@ impl Timeline {
             EmptyState { icon: "timeline", text: tr("tl.none").text, hint: "", cmds: &["timeline.new"] }.show(ui, area);
             return;
         }
-        let area = self.tabs.show(ui, s, area);
+        let mut area = self.tabs.show(ui, s, area);
         let Some(seq) = s.seq().cloned() else { return };
+        if crate::quick_strip::shown(ui) && area.h > 200.0 {
+            let r = area.cut_t(crate::quick_strip::H);
+            crate::quick_strip::show(ui, s, r);
+        }
         self.views.sync(ui, &s.f.p);
+        self.views.fold(&seq);
         self.views.asked(&s.audio.shown);
         // Deliver shows what is rendered: all tracks, as high as they fit
         let n = seq.tracks().count().max(1) as f32;
@@ -462,7 +512,7 @@ impl Timeline {
         self.overview(ui, s, &seq, &g);
         self.menus(ui, s);
         self.film.end(ui);
-        self.waves.end();
+        self.waves.end(ui);
         if self.waves.pending() && !self.waves.working() {
             ui.repaint_after(0.3);
         }
@@ -524,8 +574,9 @@ impl Timeline {
         let o = ui.interact(g.divider, id, Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::ResizeV);
         ui.node(id, "divider", g.divider, Role::Splitter, tr("tl.divider").text, |n| n.min_hit = 5.0);
         let room = g.video.h + g.audio.h;
-        if o.dragging {
-            let h = ui.input.mouse.y - g.video.y;
+        let pulled = ui.edge(id, g.divider);
+        if o.dragging || pulled != 0.0 {
+            let h = if pulled != 0.0 { g.video.h + pulled } else { ui.input.mouse.y - g.video.y };
             ui.persist.set_f32("timeline/split", (h / room.max(1.0)).clamp(0.0, 1.0));
             ui.relayout();
         }
@@ -541,8 +592,10 @@ impl Timeline {
         let id = ui.make_id("headers");
         let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::ResizeH);
         ui.node(id, "headers", r, Role::Splitter, tr("tl.headers").text, |n| n.min_hit = 5.0);
-        if o.dragging {
-            ui.persist.set_f32("timeline/headers", (ui.input.mouse.x - g.panel.x).clamp(120.0, 320.0).round());
+        let pulled = ui.edge(id, r);
+        if o.dragging || pulled != 0.0 {
+            let w = if pulled != 0.0 { g.video.x - g.panel.x + pulled } else { ui.input.mouse.x - g.panel.x };
+            ui.persist.set_f32("timeline/headers", w.clamp(120.0, 320.0).round());
             ui.relayout();
         }
         if o.double_clicked {
@@ -630,7 +683,8 @@ impl Timeline {
     // ---------------------------------------------------------------- painting
     fn paint(&mut self, ui: &mut Ui, s: &Session, seq: &SequenceRef, g: &Geom) {
         let t = ui.theme;
-        let Timeline { links, speed, hover, vis, blocks, batch, film, waves, drag, drop, menu, tabs, soloed, health, keyrows, aimed, .. } = self;
+        self.pace.refresh(s, seq);
+        let Timeline { links, speed, hover, vis, blocks, batch, film, waves, drag, drop, menu, tabs, soloed, health, keyrows, aimed, pace, .. } = self;
         keyrows.badges.borrow_mut().clear();
         health.begin(&s.app.engine, &s.f.p, ui.time());
         let cx = Cx { opened: tabs.open(), ..make_cx(links, speed, soloed, keyrows, hover.clip().map(|h| h.clip), s, seq, g) };
@@ -643,6 +697,9 @@ impl Timeline {
                 ui.draw.rect(rect(l.r.x, l.r.b(), l.r.w, geom::GAP), t.bg_app);
                 if l.track.locked {
                     batch.hatch(&ui.draw, l.r.intersect(&part), l.r.x, t.bg_stripe, 8.0, 1.0);
+                }
+                if seq.holds(&l.track) {
+                    ui.draw.rect(rect(l.r.x, l.r.b() - 1.0, l.r.w, 1.0), t.text_4);
                 }
                 if !l.track.sync_lock {
                     ui.draw.dashed(vec2(l.r.x, l.r.y + 0.5), vec2(l.r.r(), l.r.y + 0.5), 1.0, t.text_4, 4.0, 4.0, 0.0);
@@ -723,6 +780,7 @@ impl Timeline {
                     _ => None,
                 };
                 clip::speed_lanes(ui, &cx, list, batch, lit);
+                clip::warps(ui, &cx, list);
                 clip::markers(ui, &cx, list);
             }
             // automation lanes
@@ -733,6 +791,9 @@ impl Timeline {
             }
             keyrows_paint::paint(ui, &cx, keyrows, part, audio, drag.as_ref(), marks_of(seq));
             health::paint(ui, g, list);
+            if !pace.is_empty() && !audio {
+                pace.paint(ui, list);
+            }
             clip::outlines(ui, &cx, list, batch);
             ghost::handles(ui, &cx, list, drag.is_some());
             batch.flush(&mut ui.draw, part, None);
@@ -795,6 +856,22 @@ impl Timeline {
         } else {
             HeadState::Parked
         };
+        if let Some(p) = s.painting.as_ref().filter(|p| !p.shown.is_empty()) {
+            for (i, (track, a, b)) in p.shown.iter().enumerate() {
+                let lane = track.and_then(|t| g.lane_of(t)).map_or(rect(g.tracks().x, g.tracks().y, g.tracks().w, 18.0), |l| l.r);
+                let r = rect(g.ax.x(*a), lane.y, g.ax.x(*b) - g.ax.x(*a), lane.h).intersect(&g.tracks());
+                let c = ui.theme.accent;
+                ui.draw.rect(r, c.alpha(0.35));
+                ui.draw.stroke(r, 0.0, 1.0, c);
+                ui.node(pn_ui::prelude::Id::NONE, ("painted", i), r, Role::Custom, tr("cutting.painting").text, |_| {});
+            }
+        }
+        if s.prefs.timeline_shadow > 0.0 {
+            let (a, b) = (g.ax.x(s.f.t - Time::from_secs(s.prefs.timeline_shadow as f64)), g.ax.x(s.f.t + Time::from_secs(s.prefs.timeline_shadow as f64)));
+            let r = rect(a, g.tracks().y, b - a, g.tracks().h).intersect(&g.tracks());
+            ui.draw.rect(r, ui.theme.accent.alpha(0.10));
+            ui.node(pn_ui::prelude::Id::NONE, "shadow", r, Role::Custom, tr("tl.playhead").text, |_| {});
+        }
         ui.playhead("playhead", g.ruler, g.tracks(), g.ax.x(seq.rate.snap_down(s.f.t)), state);
         let next = crate::verbs::cut::place_time(s, seq);
         if !s.f.playing && next != seq.rate.snap_down(s.f.t) {
@@ -810,6 +887,12 @@ impl Timeline {
         ui.push_scope("tracks");
         clip::nodes(ui, &cx, vis, id);
         ui.pop_scope();
+        ui.list_stop(id, g.tracks());
+        // the clip that is chosen, where its name is
+        let lead = s.sel.lead.as_ref().and_then(|o| if let Obj::Clip(c) = o { Some(*c) } else { None });
+        if let Some(v) = vis.iter().find(|v| Some(v.c.id) == lead).filter(|_| s.sub.is_empty()) {
+            ui.subject_at(v.r.intersect(&cx.g.part(cx.g.lanes[v.lane].kind)));
+        }
         ui.push_scope("keys");
         keyrows_paint::nodes(ui, &cx, keyrows);
         ui.pop_scope();
@@ -920,6 +1003,7 @@ impl Timeline {
         let marks = marks_of(seq).map(|(a, b)| (f(a), f(b)));
         let o = Overview { base, len, rows: &self.strip.rows, markers: &self.strip.markers, marks, head: f(s.f.t), view, width: g.video.w };
         let out = o.show(ui, "overview", g.overview);
+        crate::overview::drops(ui, s, seq, g.overview, len);
         if let Some(k) = out.seek {
             if k.phase == EditPhase::Begin {
                 s.push_back();

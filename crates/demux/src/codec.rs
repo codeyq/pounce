@@ -865,6 +865,8 @@ pub fn describe_video(v: &mut VideoDesc, f: &[u8; 4], codec: &str, atoms: &[(Str
                 let i = find(r, b"0001").map_or(4, |i| i + 4);
                 v.tags.full_range = be32(r, i) == 2;
             }
+            // (behind each picture one of its alpha: Avid's QuickTime codec, as files of it have it)
+            v.alpha = atom(atoms, "AALP").is_some_and(|r| find(r, b"0001").is_some_and(|i| be32(r, i + 4) != 0));
         }
         "v210" => (v.bit_depth, v.chroma) = (10, 422),
         "uyvy" | "yuyv" => v.chroma = 422,
@@ -1009,12 +1011,16 @@ pub fn peek_video(v: &mut VideoDesc, codec: &mut String, atoms: &mut Vec<(String
                 (v.bit_depth, v.chroma) = (bits, chroma);
                 v.interlaced |= interlaced;
                 if interlaced {
-                    v.top_field_first = true;
+                    // (the first unit says which field it is: SMPTE ST 2019-1, the field count of coding control A)
+                    v.top_field_first = head[5] & 1 == 0;
                 }
                 if hr && w > 0 && h > 0 && (v.coded_w == 0 || v.coded_h == 0) {
                     (v.coded_w, v.coded_h) = (w, h);
                 }
                 v.profile = if hr { format!("DNxHR {}", dnxhr_name(be32(head, 0x28))) } else { "DNxHD".into() };
+                // (ALP, LLA and PMA of coding control A: SMPTE ST 2019-1:2016 7.2.2 and amendment 1:2023)
+                v.alpha |= head[4] >= 3 && head[7] & 1 != 0;
+                v.premultiplied |= head[4] >= 3 && head[7] & 5 == 5;
                 // RGB without a word about its range has the full one, as RGB has elsewhere
                 let said = v.range_said || atom(atoms, "ACLR").is_some() || atom(atoms, "colr").is_some_and(|c| c.starts_with(b"nclx"));
                 if head.get(0x2c).is_some_and(|b| b & 0x41 == 0x40) && !said {
@@ -1341,8 +1347,8 @@ pub fn apply_mpeg2(v: &mut VideoDesc, m: &Mpeg2) {
 pub fn gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { gcd(b, a % b) } }
 /// (bit depth, chroma, interlaced, width, height, is DNxHR).
 pub fn dnx_header(d: &[u8]) -> Option<(u8, u16, bool, u32, u32, bool)> {
-    // header size, then 1 = DNxHD, 2 = DNxHD 4:4:4, 3 = DNxHR
-    if d.len() < 0x40 || !(0x280..=0x2170).contains(&be32(d, 0)) || !(1..=3).contains(&d[4]) {
+    // header size, then 1 = DNxHD, 2 = DNxHD 4:4:4, 3 = DNxHR, 4 = DNxHD with alpha
+    if d.len() < 0x40 || !(0x280..=0x2170).contains(&be32(d, 0)) || !(1..=4).contains(&d[4]) {
         return None;
     }
     let (h, w) = (be16(d, 0x18) as u32, be16(d, 0x1a) as u32);
@@ -1354,6 +1360,46 @@ pub fn dnx_header(d: &[u8]) -> Option<(u8, u16, bool, u32, u32, bool)> {
     };
     let is444 = matches!(cid, 1256 | 1270);
     Some((bits, if is444 { 444 } else { 422 }, d[5] & 2 != 0, w, h, (1270..=1274).contains(&cid)))
+}
+/// What a picture of DV says it is: how QuickTime calls it, its size, its colours, whether it has fields, the upper one first.
+pub struct Dv {
+    pub fourcc: [u8; 4],
+    pub w: u32,
+    pub h: u32,
+    pub chroma: u16,
+    pub fields: Option<bool>,
+}
+/// IEC 61834-2 and -4, SMPTE 314M, 370M: a picture is sequences of blocks of 80 bytes, of which the first three say what the block is (the section is in
+/// the three highest bits). A sequence begins with a block of the header, two of subcodes and three of auxiliary data of the picture (VAUX); each of those
+/// three has fifteen packs of five bytes, whose first one says which pack it is.
+pub fn dv_header(d: &[u8]) -> Option<Dv> {
+    const BLOCK: usize = 80;
+    let block = |n: usize| d.get(n * BLOCK..(n + 1) * BLOCK);
+    let section = |n: usize| block(n).map(|b| b[0] >> 5);
+    if [0, 1, 5].map(section) != [Some(0), Some(1), Some(2)] {
+        return None;
+    }
+    let head = block(0)?;
+    // DSF: twelve sequences a picture, of 50 fields a second; APT: 0 is IEC 61834, 1 SMPTE 314M
+    let (fifty, professional) = (head[3] >> 7 == 1, head[4] & 7 == 1);
+    // the pack VAUX SOURCE (60h): STYPE is in the five lowest bits of its fourth byte
+    let packs = (3..6).filter_map(block).flat_map(|b| b[3..78].as_chunks::<5>().0);
+    let stype = packs.filter(|p| p[0] == 0x60).map(|p| p[3] & 0x1f).next().unwrap_or(0);
+    let (fourcc, w, h, chroma, fields) = match (stype, fifty) {
+        // 370M: 1080 lines, 720 lines
+        (0x14, false) => (b"dvh6", 1280, 1080, 422, Some(true)),
+        (0x14, true) => (b"dvh5", 1440, 1080, 422, Some(true)),
+        (0x18, false) => (b"dvhp", 960, 720, 422, None),
+        (0x18, true) => (b"dvhq", 960, 720, 422, None),
+        // 314M: 50 Mb/s
+        (4, false) => (b"dv5n", 720, 480, 422, Some(false)),
+        (4, true) => (b"dv5p", 720, 576, 422, Some(false)),
+        // 25 Mb/s: 4:1:1, but DV of 625 lines, which is 4:2:0
+        (_, false) => (b"dvc ", 720, 480, 411, Some(false)),
+        (_, true) if professional => (b"dvpp", 720, 576, 411, Some(false)),
+        _ => (b"dvcp", 720, 576, 420, Some(false)),
+    };
+    Some(Dv { fourcc: *fourcc, w, h, chroma, fields })
 }
 /// (bits, chroma, width, height) of a baseline/progressive JPEG.
 pub fn jpeg_header(d: &[u8]) -> Option<(u8, u16, u32, u32)> {

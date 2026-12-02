@@ -320,6 +320,16 @@ pub fn support_dir() -> std::path::PathBuf {
 pub fn support_path() -> std::path::PathBuf {
     sandbox().unwrap_or_else(|| home_dir().join("Library/Application Support/Pounce"))
 }
+/// A path with "~" for the home folder, as people read it; another folder whose name only begins like it stays as it is.
+pub fn with_tilde(p: &str) -> String {
+    tilde_for(&home_dir().to_string_lossy(), p)
+}
+fn tilde_for(home: &str, p: &str) -> String {
+    match p.strip_prefix(home) {
+        Some(r) if home.len() > 1 && (r.is_empty() || r.starts_with('/')) => format!("~{r}"),
+        _ => p.to_string(),
+    }
+}
 /// Expands ~, makes absolute, normalizes . and .. without touching the filesystem.
 pub fn abs_path(p: &str) -> std::path::PathBuf {
     let p = if p == "~" {
@@ -433,6 +443,12 @@ pub fn base64_decode(s: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_home_folder_is_a_tilde() {
+        let t = |p: &str| tilde_for("/Volumes/h", p);
+        assert_eq!((t("/Volumes/h"), t("/Volumes/h/a/b.mov"), t("/Volumes/home/a"), t("/Volumes")), ("~".into(), "~/a/b.mov".into(), "/Volumes/home/a".into(), "/Volumes".into()));
+        assert_eq!((tilde_for("", "/a"), tilde_for("/", "/a")), ("/a".into(), "/a".into()));
+    }
     /// Two tests of one process have two homes, and so have the threads that they start; afterwards it is as before, and nothing is left.
     #[test]
     fn a_home_belongs_to_a_thread_and_to_those_it_starts() {

@@ -63,7 +63,7 @@ pub(super) fn clips(s: &Session) -> Vec<ClipRef> {
     let p = s.picked();
     if p.clips.is_empty() { s.target_clips().into_iter().filter(|c| s.is_video(c.id)).collect() } else { p.video().cloned().collect() }
 }
-fn clip_args(s: &Session) -> Vec<String> {
+pub(crate) fn clip_args(s: &Session) -> Vec<String> {
     clips(s).iter().map(|c| format!("clip:{}", c.id)).collect()
 }
 /// The clip `n` places before another on its track.
@@ -173,6 +173,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("grade.fromPrev", clip.and(if prev(1) { Ok(()) } else { Err(tr("grade.no_prev").text) }));
     ui.cmds.enable("grade.fromPrev2", clip.and(if prev(2) { Ok(()) } else { Err(tr("grade.no_prev").text) }));
     ui.cmds.enable("grade.match", clip.and(if reference(s).is_some() { Ok(()) } else { Err(tr("grade.no_reference").text) }));
+    ui.cmds.enable("grade.chart", clip);
     let follow = clip.and(followers(s).map(|_| ()));
     for id in ["grade.ripple", "grade.rippleOffset", "grade.ripplePercent"] {
         ui.cmds.enable(id, follow);
@@ -211,6 +212,27 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let on_wires = |n: usize| graph.and(if some && chosen >= n { Ok(()) } else { Err(tr("grade.choose_nodes").text) });
     ui.cmds.enable("node.extract", on_wires(1));
     ui.cmds.enable("node.swap", graph.and(if some && chosen == 2 { Ok(()) } else { Err(tr("grade.choose_two").text) }));
+    // a node that clips share
+    let one = target.filter(|t| s.clip_ref(t.0).is_some()).and_then(|(k, n)| of(k, n));
+    let is = |want: bool, why: &'static str| match one {
+        None if target.is_some_and(|t| t.1 != 0) => Err(tr("grade.node_of_clip").text),
+        None => Err(tr("grade.choose_nodes").text),
+        Some(n) if n.shared.is_empty() == want => Err(tr(why).text),
+        Some(_) => Ok(()),
+    };
+    let more = clips(s).iter().any(|c| one.is_some_and(|n| !c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|m| m.id == n.id || !n.shared.is_empty() && m.shared == n.shared))));
+    ui.cmds.enable("node.share", graph.and(if more && one.is_some() { Ok(()) } else { is(false, "grade.node_shared") }));
+    for id in ["node.unlink", "node.lock"] {
+        ui.cmds.enable(id, graph.and(is(true, "grade.node_own")));
+    }
+    ui.cmds.enable("node.uses", is(true, "grade.node_own"));
+    let locked = one.is_some_and(|n| n.locked);
+    ui.cmds.set_label("node.lock", Some(tr(if locked { "nodes.unlock" } else { "nodes.lock" }).text));
+    ui.cmds.set_on("node.lock", locked);
+    // (a key holds what is there at the playhead)
+    let correct = graph.and(if target.and_then(|(k, n)| of(k, n)).is_some_and(|n| n.kind == NodeType::Corrector) { Ok(()) } else { Err(tr("grade.choose_nodes").text) });
+    ui.cmds.enable("curve.key", correct);
+    ui.cmds.enable("node.key", graph.and(if target.and_then(|(k, n)| of(k, n)).is_some_and(|n| !n.params.is_empty() || n.bends() || n.windows.iter().any(|w| !w.params.is_empty())) { Ok(()) } else { Err(tr("grade.nothing_set").text) }));
     ui.cmds.enable("node.compare", if some && chosen >= 1 { Ok(()) } else { Err(tr("grade.choose_nodes").text) });
     ui.cmds.enable("node.arrange", graph.and(if some { Ok(()) } else { Err(tr("grade.no_grade").text) }));
     let takes = match target.and_then(|(k, n)| s.node(k, n)).map(|n| n.kind) {
@@ -225,6 +247,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         _ => Err(tr("grade.no_shape").text),
     };
     ui.cmds.enable("window.convert", curve);
+    ui.cmds.enable("window.key", match tracker::window(s).map(|w| w.2.kind) {
+        Some(WindowType::Polygon | WindowType::Bezier) => graph,
+        _ => Err(tr("grade.no_outline").text),
+    });
     let colour = graph.and(if s.page != Page::Color { Err(tr("grade.takes_no_color").text) } else { Ok(()) });
     ui.cmds.enable("pick.color", colour);
     pickers(s, ui, colour.map_err(str::to_string));
@@ -233,6 +259,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["track.forward", "track.backward", "track.both"] {
         ui.cmds.enable(id, track.map_or(Ok(()), Err));
     }
+    tracker::pick(ui, s, track);
     ui.cmds.enable("track.stop", if busy { Ok(()) } else { Err(tr("grade.not_tracking").text) });
     let tracked = tracker::window(s).is_some_and(|w| windows::tracked(&w.2));
     ui.cmds.enable("track.clear", graph.and(if tracked { Ok(()) } else { Err(tr("desk.not_tracked").text) }));
@@ -711,6 +738,27 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let label = format!("{name} · {}", s.name(&s.settle(Obj::Clip(owner))));
             s.run(ui, "grade_node", json!({"op": op, "clip": owner_address(s, owner), "nodes": v, "label": label}));
         }
+        "node.share" | "node.unlink" | "node.lock" | "node.uses" => shared_node(s, ui, id, &name),
+        "node.key" | "curve.key" => {
+            let to: Vec<(Id, Id)> = s.target_nodes().iter().filter_map(|o| s.node_of(o)).filter(|n| n.1 != 0).collect();
+            let label = format!("{name} · {}", to.first().map(|(k, n)| s.name(&Obj::Node(*k, *n))).unwrap_or_default());
+            let ops: Vec<Value> = to
+                .iter()
+                .map(|(k, n)| {
+                    let mut a = json!({"op": "add", "target": s.node_addr(*k, *n), "at": "playhead"});
+                    if id == "curve.key" {
+                        a["param"] = json!(pn_model::shapes::CURVES)
+                    }
+                    json!({"tool": "keyframe", "args": a})
+                })
+                .collect();
+            s.run(ui, "batch", json!({"ops": ops, "label": label}));
+        }
+        "window.key" => {
+            if let Some((_, _, w)) = tracker::window(s) {
+                s.run(ui, "keyframe", json!({"op": "add", "target": format!("window:{}", w.id), "param": pn_model::shapes::POINTS, "at": "playhead", "label": format!("{name} · {}", windows::kind_name(w.kind))}));
+            }
+        }
         "node.compare" => {
             s.viewer.reference = Reference::Node;
             s.toggles.compare = true;
@@ -738,6 +786,15 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let c: Vec<String> = clips(s).iter().filter(|c| c.id != from).map(|c| format!("clip:{}", c.id)).collect();
             let a = json!({"op": "match", "clips": c, "reference": format!("clip:{from}"), "at": t.secs().to_string(), "label": label});
             background(s, ui, &name, "difference", "grade", a, evidence);
+        }
+        "grade.chart" => {
+            let Some(c) = clips(s).first().cloned() else { return true };
+            let mut a = json!({"op": "chart", "clip": format!("clip:{}", c.id), "label": label});
+            // as it is seen now, where the playhead is on it
+            if (c.start..c.end()).contains(&s.f.t) {
+                a["at"] = json!("playhead")
+            }
+            background(s, ui, &name, "wheel", "grade", a, |o| Some(trf("grade.chart_done", &[("d", &format!("{:.1}", o["delta_e"]["mean"].as_f64().unwrap_or(0.0)))])));
         }
         "grade.ripple" | "grade.rippleOffset" | "grade.ripplePercent" | "grade.appendNode" => ripple(s, ui, id, &label),
         "grade.save" => {
@@ -797,6 +854,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "track.forward" | "track.backward" | "track.both" => tracker::start(ui, s, &name, &id[6..]),
         "track.stop" => tracker::stop(ui, s),
         "track.clear" => tracker::clear(ui, s),
+        "track.features" => s.pick.toggle(Aim::Feature),
         "window.convert" => {
             if let Some((_, _, w)) = tracker::window(s) {
                 s.run(ui, "grade_node", json!({"op": "window_convert", "window": format!("window:{}", w.id), "at": "playhead", "label": format!("{name} · {}", windows::kind_name(w.kind))}));
@@ -823,7 +881,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
 fn handles(id: &str) -> bool {
     matches!(
         id,
-        "frame.save" | "frame.saveSheet" | "space.import" | "space.adopt" | "space.keep" | "lut.relink" | "lut.convert" | "pick.white" | "pick.grey" | "pick.black" | "suggestion.take" | "still.grab" | "still.show" | "track.forward" | "track.backward" | "track.both" | "track.stop" | "track.clear" | "window.convert" | "window.add" | "window.circle" | "window.rectangle" | "window.polygon" | "window.curve" | "window.gradient"
+        "frame.save" | "frame.saveSheet" | "space.import" | "space.adopt" | "space.keep" | "lut.relink" | "lut.convert" | "pick.white" | "pick.grey" | "pick.black" | "suggestion.take" | "still.grab" | "still.show" | "track.forward" | "track.backward" | "track.both" | "track.stop" | "track.features" | "track.clear" | "curve.key" | "window.key" | "window.convert" | "window.add" | "window.circle" | "window.rectangle" | "window.polygon" | "window.curve" | "window.gradient"
     ) || ["version.", "node.", "grade.", "favourite.", "memory.", "scope.", "printer.", "channels."].iter().any(|p| id.starts_with(p))
 }
 /// What an automatic correction did and why, in words (G-60).
@@ -946,6 +1004,34 @@ fn chosen_nodes(s: &Session) -> Option<(Id, Vec<Id>)> {
     let owner = v.first()?.0;
     v.retain(|x| x.0 == owner && x.1 != 0);
     Some((owner, v.into_iter().map(|x| x.1).collect::<Vec<_>>())).filter(|v| !v.1.is_empty())
+}
+/// A node that clips share: made one, the clip's own again, locked, and the clips that have it.
+fn shared_node(s: &mut Session, ui: &mut Ui, id: &str, name: &str) {
+    let Some((owner, n)) = s.target_node().filter(|t| t.1 != 0) else { return };
+    let Some(node) = s.node(owner, n).cloned() else { return };
+    let addr = s.node_addr(owner, n);
+    let label = format!("{name} · {}", crate::desk::header::node_label(s, owner, n));
+    match id {
+        "node.share" => {
+            let to: Vec<String> = clips(s).iter().filter(|c| c.id != owner).map(|c| format!("clip:{}", c.id)).collect();
+            let mut a = json!({"op": "share", "node": addr, "label": label});
+            if !to.is_empty() {
+                a["clips"] = json!(to)
+            }
+            s.run(ui, "grade_node", a);
+        }
+        "node.unlink" => drop(s.run(ui, "grade_node", json!({"op": "unlink", "node": addr, "label": label}))),
+        "node.lock" => drop(s.run(ui, "grade_node", json!({"op": "lock", "node": addr, "on": !node.locked, "label": label}))),
+        _ => {
+            let Some((_, u)) = pn_model::edit::shared_nodes(&s.f.p).into_iter().find(|x| x.0.shared == node.shared) else { return };
+            let now = s.seq().map_or(0, |q| q.id);
+            let all: std::collections::BTreeSet<Id> = u.iter().map(|u| u.clip).collect();
+            let lines: std::collections::BTreeSet<Id> = u.iter().map(|u| u.timeline).collect();
+            let here: std::collections::BTreeSet<Id> = u.iter().filter(|u| u.timeline == now).map(|u| u.clip).collect();
+            s.sel.set(here.into_iter().map(Obj::Clip));
+            ui.set_hint(&trf("nodes.in_clips", &[("name", &node.label), ("n", &all.len().to_string()), ("t", &lines.len().to_string())]));
+        }
+    }
 }
 /// Tidy positions of every node of the target's graph.
 fn arrange(s: &mut Session, ui: &mut Ui, name: &str) {
@@ -1361,7 +1447,7 @@ mod tests {
             .map(|c| c.id)
             .filter(|i| {
                 ["still.grab", "version.", "node.", "grade.", "pick.", "favourite."].iter().any(|p| i.starts_with(p))
-                    || matches!(*i, "track.forward" | "track.backward" | "track.both" | "track.stop" | "track.clear" | "window.add")
+                    || matches!(*i, "track.forward" | "track.backward" | "track.both" | "track.stop" | "track.features" | "track.clear" | "curve.key" | "window.key" | "window.add")
                     || windows::KINDS.iter().any(|k| k.0 == *i)
             })
             .collect();

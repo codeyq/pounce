@@ -8,14 +8,14 @@ pub(super) fn tools() -> Vec<ToolDef> {
         D { name: "param_set", title: "Set parameters", zh: "设置参数", core: true, ro: false, destr: false, idem: true, ops: &[],
             desc: "Set parameters on one or many targets (same addresses as param_get; targets may also be a clip selector for clip transforms/audio). values: {\"position\":[100,0], \"opacity\":50, \"zoom\":1.2, \"volume\":-6, \"exposure\":0.7, \"gain\":[1.05,1,0.95,1], \"blend\":\"screen\", \"fade_in\":\"12f\"}. Relative: {\"exposure\":{\"add\":0.3}} or {\"mul\":1.1}; printer points of a node: {\"offset\":{\"points\":[1,0,-2,0]}} (red, green, blue, all; or one number for all; a point is 0.025 of density, a twelfth of a stop). null resets. {\"keys\":[{\"t\":0,\"v\":0,\"interp\":\"bezier\"}]} animates; t counts seconds from the head of the clip as it was placed, {\"at\":\"clip:12.start\"} instead of t is a time on the timeline; keys outside of what the clip shows are reported. at sets a key of a parameter that has keys (one without is refused: keyframe op=add sets the first). [100,null] leaves a component as it is; components have names: {\"gain\":{\"master\":1.2}}, {\"position\":{\"y\":40}} (one number sets both parts of a pair, so zoom and scale grow in both directions - in keys, presets and recipes too, and from a link that makes one number - and is refused for colours). speed is a factor (2 = twice as fast). Values outside of a range are brought into it and listed under clamped. {\"enabled\":false} takes a parameter out of the result (its default is used, the value is kept). Numbers may carry their unit (\"-6 dB\", \"150 %\"). Own properties of every kind are parameters too: clip name, label, note, speed, reverse, fade_in, fade_out, channel_mode; media name, rating, keywords, note, color_space, range, exposure, mode, lut, look; project working, output, drt, rate, size; timeline size, rate, start_timecode; track locked, solo, label; marker name, note, time; transition type, duration, align, enabled. Title text via target title:12 values {text,size,color:\"#ff9d33\",...}.",
             schema: || req(obj(json!({"target": st("Object address."), "targets": strs("Several addresses or clip selectors."), "values": free("Parameter id -> value."), "at": time_s(), "merge": boolean("Key repeats: joins the same change of the last second in one undo step."), "timeline": tl_s()})), &["values"]), run: set }.into(),
-        D { name: "keyframe", title: "Keyframes", zh: "关键帧", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "clear", "list", "move", "ease", "loop", "smooth", "edit", "scale"],
-            desc: "Keyframes of one parameter. op=add(target, param, at, value, interp? linear|hold|bezier|spline|path|bounce|elastic|spring, ease? [x1,y1,x2,y2], handles? {out, in}, preset?) ; remove(at) ; clear ; list ; move(at, to) ; ease(at, interp, ease, handles, or preset: back, bounce, elastic, spring and ease with _in, _out, _in_out) ; loop(mode loop|ping_pong|relative|stay, side? before|after|both) repeats them outside of their range ; smooth(at? or all keys, path?) smooth tangents. spline = a free curve per component: handles.out and handles.in are offsets in value units from this key and from the next one, ease x1 and x2 their shares of the time; path = a place moves along a curve with these handles, ease is the progress along it. Times are timeline times inside the clip. edit(edits:[{target, param, at, to?, v?, interp?, ease?, preset?, handles?, enabled?, remove?, copy?, add?}]) changes many keyframes of any parameters at once: every one is found at its time before any of them moves; copy leaves the original, add makes a new one, a null component of v stays. scale(edits:[{target, param, at}], factor, around? start|end|middle|time) brings these keyframes closer together or further apart, on frames.",
-            schema: || obj(json!({"target": st("Object address (see param_get)."), "param": st("Parameter id."), "edits": objs("op=edit: changes of single keyframes; op=scale: which."), "factor": num("scale: 2 = twice as far apart."), "around": st("scale: what stays, start (the first of them, default), end, middle, or a time."), "at": time_s(), "to": time_s(), "value": json!({"description": "The value as param_set takes it: number, [numbers], text, or named components.", "type": ["number", "array", "string", "boolean", "object"]}), "v": num("Same as value (older name)."), "vec": nums("Same as value (older name)."), "interp": en(INTERPS, "Interpolation of the segment after the key."), "ease": nums("Bezier handles x1,y1,x2,y2."), "preset": en(&pn_model::curves::PRESETS, "Ease by name."), "mode": en(&["loop", "ping_pong", "relative", "stay"], "op=loop."), "side": en(&["before", "after", "both"], "op=loop: where (default both)."), "handles": free("Handles in value units: {out: number or [numbers], in: ...}."), "path": boolean("smooth: one curve in the picture (positions) instead of one over time per component."), "timeline": tl_s()})), run: keyframe }.into(),
+        D { name: "keyframe", title: "Keyframes", zh: "关键帧", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "clear", "list", "move", "ease", "loop", "smooth", "edit", "scale", "reverse", "sheet", "separate", "join", "auto", "record", "policy"],
+            desc: "Keyframes of one parameter, or of a whole node. op=add(target, param, at, value, interp? linear|hold|bezier|spline|path|bounce|elastic|spring, ease? [x1,y1,x2,y2], handles? {out, in}, preset?) ; remove(at) ; clear ; without param add, remove and clear are of everything that is set in a node (target node:12/3): its values, curves (curve_shape) and windows, one step ; the curves of a node (param curve_shape) and the points of a window (param shape) have keys that hold what is there ; list ; move(at, to) ; ease(at, interp, ease, handles, or preset: back, bounce, elastic, spring and ease with _in, _out, _in_out) ; loop(mode loop|ping_pong|relative|stay, side? before|after|both) repeats them outside of their range ; smooth(at? or all keys, path?) smooth tangents. spline = a free curve per component: handles.out and handles.in are offsets in value units from this key and from the next one, ease x1 and x2 their shares of the time; path = a place moves along a curve with these handles, ease is the progress along it. Times are timeline times inside the clip. edit(edits:[{target, param, at, to?, v?, interp?, ease?, preset?, handles?, enabled?, remove?, copy?, add?}]) changes many keyframes of any parameters at once: every one is found at its time before any of them moves; copy leaves the original, add makes a new one, a null component of v stays. scale(edits:[{target, param, at}], factor, around? start|end|middle|time) brings these keyframes closer together or further apart, on frames. reverse(edits:[{target, param, at}]) plays what lies between the first and the last of them backwards, every parameter for itself; reverse(target, param) all of it. sheet(target, or targets; from?, to?) a table: a row for every moment that has a keyframe, a column for every parameter that is animated, what each of them is there and whether it has a keyframe. separate(target, param) gives every axis of a vector keyframes of its own: each is then a parameter by its name (position_x, position_y: param of every other op here; colours _r _g _b _a, crop _left ...), nothing about the value changes ; join(target, param) one list for all of them again, at all of their times (straight: between how many the axes did not go alike and are straight now). auto(on?) the mode in which a value that is set at a time (param_set with at; a person's hand at the playhead) sets a keyframe there, also the first one, of pictures, titles, effects, nodes and windows; without on: whether it is on. record(target, param, points: [[seconds, value], ...], tolerance?) a move that was played: the fewest keyframes whose lines stay within the tolerance of every point (default half a pixel, a tenth of a degree, a thousandth of the slider), in place of those between its first and last point. ; policy(target: a clip or several, mode: content (they stay on what they were set on, the usual), edges (as far from the edges of the clip), stretch (on the same part of it)) what all keyframes of a clip do when it is trimmed or gets another speed; those that come to lie outside of it are kept.",
+            schema: || obj(json!({"target": st("Object address (see param_get)."), "targets": strs("sheet: several objects."), "from": time_s(), "param": st("Parameter id."), "edits": objs("op=edit: changes of single keyframes; op=scale: which."), "factor": num("scale: 2 = twice as far apart."), "around": st("scale: what stays, start (the first of them, default), end, middle, or a time."), "at": time_s(), "to": time_s(), "value": json!({"description": "The value as param_set takes it: number, [numbers], text, or named components.", "type": ["number", "array", "string", "boolean", "object"]}), "v": num("Same as value (older name)."), "vec": nums("Same as value (older name)."), "interp": en(INTERPS, "Interpolation of the segment after the key."), "ease": nums("Bezier handles x1,y1,x2,y2."), "preset": en(&pn_model::curves::PRESETS, "Ease by name."), "mode": en(&["loop", "ping_pong", "relative", "stay", "content", "edges", "stretch"], "loop: the first four; policy: the others."), "side": en(&["before", "after", "both"], "op=loop: where (default both)."), "handles": free("Handles in value units: {out: number or [numbers], in: ...}."), "path": boolean("smooth: one curve in the picture (positions) instead of one over time per component."), "on": boolean("auto: on or off."), "points": json!({"type": "array", "items": {"type": "array"}, "description": "record: [seconds of the timeline, value], as it was seen."}), "tolerance": num("record: how far the keyframes may be from the points, in the unit of the parameter."), "timeline": tl_s()})), run: keyframe }.into(),
         D { name: "fx", title: "Effects", zh: "特效", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "enable", "disable", "reorder", "move", "copy", "reset", "list", "clear", "pip", "collage", "measure", "sample"],
             desc: "Video and audio effects on clips, tracks, the whole picture of a timeline (target=timeline), grade groups (target=group:5: all its clips, after their own) or the master. Effects of a video track work on what the track shows, those of the timeline on everything below an adjustment clip would; their keyframes are in timeline time. op=list(target) or list without target = available effects with parameters (filter with text) ; add(target clip:12 / track:A1 / track:V1 / timeline / group:5 / bus:B1 / master or clips selector, type, or own:<n> a preset of library (one effect or a whole stack), values?, index?) ; remove(fx or fxs) ; enable/disable(fx or fxs) ; reorder(fx, index) ; move(fx or fxs, target, index?) to another clip, track or the master ; copy(fx or fxs, target, index?) ; reset(fx or fxs) parameters ; clear(target) ; pip(clips, values: anchor bottom_right.., width 30 % of the frame, margin 4 % of its height, ratio?, and the look: shape rectangle|rounded|ellipse|polygon|star|heart, radius, border and color, shadow, anim none|fade|pop|slide, anim_dur) puts pictures small over others ; collage(clips in order, values: layout \"2x2\" or auto, spacing, margin px at 1080 lines, sync, stagger s, and the look) puts each into a tile, on tracks of their own from the same moment to the end of the shortest ; measure(fx, fxs, target or clips) what is bright where a glow, halation or light_rays of a clip stands: its threshold, when it is not set, is then the smaller of the usual one and 0.75 x that; stored, and measured again after a regrade (reset forgets it) ; sample(fx of a chroma_key, at?, points?: one place or two corners, 0..1 of the frame) sets its colour to that of the screen as the key sees it; without points the green or blue along the edges of the frame. Set parameters later with param_set target fx:<id>.",
             schema: || obj(json!({"target": st("clip:12, track:V1, timeline, group:5, master."), "clips": clips_s(), "type": st("Effect id, e.g. gaussian_blur, film_grain, compressor."), "domain": en(&["video", "audio"], "For ids that exist as both (noise_reduction); by the target when left out."), "values": free("Initial parameters."), "fx": st("Effect id fx:88."), "fxs": strs("Several effects."), "index": int("New position."), "text": st("Filter for list."), "at": time_s(), "points": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "sample: [[x, y]] or two corners of a field, 0..1 of the frame."}), "timeline": tl_s()})), run: fx }.into(),
         super::transitions::tool(),
-        D { name: "title", title: "Titles", zh: "标题", core: false, ro: false, destr: false, idem: false, ops: &["add", "set", "presets", "fonts", "get", "style", "ruby", "replace", "check", "fit", "animations", "watermark", "burnin", "template_save", "template_apply", "template_list"],
+        D { name: "title", title: "Titles", zh: "标题", core: false, ro: false, destr: false, idem: false, ops: &["add", "set", "presets", "fonts", "get", "style", "ruby", "replace", "check", "fit", "animations", "watermark", "burnin", "template_save", "template_apply", "template_list", "template_update", "template_import"],
             desc: super::titles::DESC, schema: super::titles::schema, run: title }.into(),
     ]
 }
@@ -50,7 +50,7 @@ pub enum Target {
     Group(Id),
 }
 /// The timeline of a call; render jobs, media items and the project do not need one.
-fn seq_for(app: &App, a: &Args) -> Result<SequenceRef> {
+pub(super) fn seq_for(app: &App, a: &Args) -> Result<SequenceRef> {
     let free = |t: &str| ["job:", "project", "media:", "bin:", "still:", "comp:"].iter().any(|k| t.starts_with(k));
     let timeless = a.str("target").into_iter().map(String::from).chain(a.strings("targets")).all(|t| free(&t));
     match app.seq(a) {
@@ -98,6 +98,9 @@ pub fn resolve(app: &App, seq: &Sequence, s: &str) -> Result<Target> {
     }
     let (k, v) = s.split_once(':').unwrap_or(("clip", s));
     let p = app.project();
+    if s == "timeline" {
+        return Ok(Target::Timeline(seq.id));
+    }
     let id = |what: &str, ok: &dyn Fn(Id) -> bool| -> Result<Id> {
         let i = parse_id(v).with_context(|| format!("bad {what} id in '{s}'"))?;
         ensure!(ok(i), "no {what}:{i}");
@@ -231,6 +234,29 @@ pub(crate) fn to_read(p: &Project, sid: Id, t: &Target) -> Project {
     }
     p
 }
+/// The same of one parameter: where that is the name of an axis (`position_x`), `f` has the axis, as a parameter in a table of its own.
+pub(crate) fn with_axis<R>(p: &mut Project, sid: Id, t: &Target, param: &str, mut f: impl FnMut(&mut ParamSet, SchemaRef) -> Result<R>) -> Result<Vec<R>> {
+    with_sets(p, sid, t, |ps, s| match pn_model::params::axis_of(s, param) {
+        None => f(ps, s),
+        Some((i, c)) => {
+            let id = s.defs[i].id;
+            let (mut one, table) = ps.axis(s, i, c).with_context(|| {
+                if ps.animated(id) { format!("{param}: the axes of {id} have one list of keyframes; keyframe(op=separate, target, param=\"{id}\") gives every one its own") } else { format!("{param}: {id} has no keyframes: keyframe(op=add) sets the first one, op=separate gives every axis its own") }
+            })?;
+            let r = f(&mut one, table)?;
+            ps.put_axis(s, i, c, &one)?;
+            Ok(r)
+        }
+    })
+}
+/// What is said of the components of a vector, of one of them.
+fn axis_json(v: &Value, c: usize) -> Value {
+    match v {
+        Value::Array(a) => a.get(c).cloned().unwrap_or(Value::Null),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), axis_json(x, c))).collect()),
+        v => v.clone(),
+    }
+}
 pub(crate) fn with_sets<R>(p: &mut Project, sid: Id, t: &Target, mut f: impl FnMut(&mut ParamSet, SchemaRef) -> Result<R>) -> Result<Vec<R>> {
     Ok(match t {
         Target::Clip(c) => {
@@ -242,12 +268,21 @@ pub(crate) fn with_sets<R>(p: &mut Project, sid: Id, t: &Target, mut f: impl FnM
                 vec![f(&mut c.video, schemas::clip_video())?, f(&mut c.audio, schemas::clip_audio())?]
             }
         }
-        Target::Node(c, n) => vec![ed::mutate_graph(p, sid, *c, *n, |g| {
-            let id = if *n == 0 { g.nodes.first().map(|n| n.id).unwrap_or(0) } else { *n };
-            let node = crate::there::node(g, id)?;
-            let s = node.schema();
-            f(&mut node.params, s)
-        })?],
+        Target::Node(c, n) => {
+            let (r, matte) = ed::mutate_graph(p, sid, *c, *n, |g| {
+                let id = if *n == 0 { g.nodes.first().map(|n| n.id).unwrap_or(0) } else { *n };
+                let node = crate::there::node(g, id)?;
+                let s = node.schema();
+                let was = node.params.text(pn_model::mattes::MATTE).to_string();
+                let r = f(&mut node.params, s)?;
+                let is = node.params.text(pn_model::mattes::MATTE).trim().to_string();
+                Ok((r, Some(is).filter(|x| !x.is_empty() && *x != was)))
+            })?;
+            if let Some(m) = matte {
+                super::color::no_matte(p, sid, *c, &m)?;
+            }
+            vec![r]
+        }
         Target::Title(c) => {
             let c = p.clip_mut(sid, *c)?;
             ensure!(c.kind == ClipKind::Title, "clip:{} is not a title", c.id);
@@ -347,12 +382,19 @@ pub(crate) fn with_sets<R>(p: &mut Project, sid: Id, t: &Target, mut f: impl FnM
             };
             vec![f(&mut e.params, sc)?]
         }
-        Target::Media(_) | Target::Project | Target::Timeline(_) | Target::Marker(_) | Target::Bin(_) | Target::Still(_) | Target::Comp(_) | Target::Group(_) => vec![],
+        Target::Timeline(id) => vec![f(&mut p.seq_mut(*id)?.sizing, schemas::output_sizing())?],
+        Target::Still(id) => {
+            let x = p.stills.iter_mut().find(|x| x.id == *id).with_context(|| format!("no still:{id}"))?;
+            let r = f(&mut x.sizing, schemas::reference_sizing())?;
+            ensure!(!x.sizing.any_animated(), "a still has no time: its sizing has no keyframes");
+            vec![r]
+        }
+        Target::Media(_) | Target::Project | Target::Marker(_) | Target::Bin(_) | Target::Comp(_) | Target::Group(_) => vec![],
         Target::Job(id) => vec![f(&mut super::render::find_job(p, *id)?.params, schemas::job())?],
     })
 }
 /// A parameter that a target does not have, and where it is.
-fn unknown(seq: &Sequence, t: &Target, id: &str) -> String {
+pub(super) fn unknown(seq: &Sequence, t: &Target, id: &str) -> String {
     format!("unknown parameter '{id}' for this target{}", elsewhere(seq, t, id).map_or(String::new(), |w| format!(". {w}")))
 }
 /// A parameter that exists, but on another kind of object: which one.
@@ -522,8 +564,21 @@ const NOTES: &[(&str, &str, &str)] = &[
     ("clip_video", "yaw", "degrees about the vertical line through the anchor, after rotation and pitch; + pushes the right side away. Camera: see pitch"),
     ("clip_video", "flip_h", "left and right exchanged, about the anchor: with an anchor beside the middle the picture moves by twice of it"),
     ("clip_video", "flip_v", "top and bottom exchanged, about the anchor: with an anchor beside the middle the picture moves by twice of it"),
+    ("clip_video", "input_position", "pixels of the timeline: the picture inside of its own frame, before its transform and its crop; what is moved out of that frame is not seen"),
+    ("output_sizing", "position", "pixels of the timeline: the finished picture in the frame, after the timeline's effects and grade; subtitles lie on it and stay where they are"),
+    ("output_sizing", "blanking", "pixels of the timeline from each side that are black, over the sized picture and under the subtitles"),
+    ("reference_sizing", "position", "pixels of the timeline: where the still lies when something is compared with it"),
+    ("node", "position", "pixels of the timeline: the picture that goes into the node, before its noise reduction; the node's key stays where it is (key_moves takes it along)"),
     ("window", "center", "fraction of the frame"),
     ("window", "size", "half of the width and height, as a fraction of the frame"),
+    ("node", "matte", "\"media:7\": the picture of another medium limits the node, frame by frame beside the clip's own; \"\" = none"),
+    ("node", "matte_offset", "frames of the matte: 1 = its next frame, -1 = the one before; beyond its ends its first and its last frame stay"),
+    ("node", "curve_shape", "the number of one of the node's kept curves: keys are set with keyframe(op=add, param=curve_shape) and grade(op=set_curve, at=), between two keys every value of the curves goes evenly"),
+    ("window", "shape", "the number of one of the window's kept outlines: keys are set with keyframe(op=add, param=shape) and grade_node(op=window_set, points, at=)"),
+    ("node", "lut_intensity", "share of the LUT's mix, with keys"),
+    ("node", "node_space", "a colour space, or lab (CIE L*a*b*): what lift, gamma, gain, offset, contrast, curves of channels, blur, sharpness and noise reduction work on; \"\" = the working space"),
+    ("node", "channel_1", "off: the node leaves this channel of its space as it is (red; in lab the lightness)"),
+    ("node", "alpha_out", "the key of the node is what there is of the clip"),
     ("node", "exposure", "stops, in linear light"),
     ("node", "temp", "+ is warmer; 100 = 75 mired"),
     ("node", "tint", "+ is more magenta"),
@@ -576,6 +631,9 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     found.push(d.id.to_string());
                     let mut o = describe(s, d);
                     o["value"] = if d.ty == ParamType::Str { value::shown(&of_job, d.id, json!(ps.text(d.id))) } else { value::shown(&seq, d.id, pick(pn_model::params::value_json(d, &current(&project, &seq, &t, ps, s, i, kt.unwrap_or_default())))) };
+                    if let Some(x) = pn_model::exact::number(ps, d).filter(|_| ps.link(d.id).is_none()) {
+                        o["value"] = json!(x)
+                    }
                     if let Some(a) = automatic(&project, &seq, &t, d).filter(|_| ps.is_default(d.id) || ps.is_off(d.id)) {
                         o["automatic"] = json!(true);
                         o["headroom"] = json!(a.headroom);
@@ -594,7 +652,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 .collect();
             return Ok(json!({"schema": s.id, "params": defs}));
         }
-        let mut v = ps.to_view(s, kt);
+        let mut v = pn_model::exact::view(&ps, s, ps.to_view(s, kt));
         // what is not set and automatic is in use too
         let found: serde_json::Map<String, Value> = s
             .defs
@@ -602,7 +660,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             .filter(|d| ps.is_default(d.id) || ps.is_off(d.id))
             .filter_map(|d| Some((d.id.to_string(), json!(automatic(&project, &seq, &t, d)?.value))))
             .collect();
-        for k in pn_model::duck::LISTENS.map(|x| x.0).into_iter().chain(["audio_of", "burn_track"].into_iter().filter(|_| s.id == "job")) {
+        for k in pn_model::duck::LISTENS.map(|x| x.0).into_iter().chain(["audio_of", "burn_track", "matte_of"].into_iter().filter(|_| s.id == "job")) {
             if let Some(x) = v.get_mut(k) {
                 *x = value::shown(&of_job, k, x.take())
             }
@@ -749,6 +807,8 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         for (t, name) in targets.iter().zip(&said) {
             let points = crate::printer::values(&now, &seq, t, &vals, at)?;
             let vals = points.as_ref().unwrap_or(&vals);
+            let sized = super::sizing::spelled(t, vals)?;
+            let vals = sized.as_ref().unwrap_or(vals);
             let kt = key_time(p, &seq, t, at);
             if at.is_some() && strict {
                 keyed(&seq, t, name, at, vals)?;
@@ -762,6 +822,8 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             };
             for (k, v) in vals {
                 crate::applies::check(p, &seq, t, k)?;
+                let shape = matches!((t, k.as_str()), (Target::Window(_), pn_model::shapes::POINTS) | (Target::Node(..), pn_model::shapes::CURVES));
+                ensure!(!shape, "{k} is no number: a key holds what is there at that moment (grade op=set_curve at=, grade_node op=window_set at= change it)");
                 crate::applies::later_of_clip(&seq, t, k, v)
             }
             // two fades that are given together are read together, in whatever order they come
@@ -826,10 +888,15 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 for k in mine {
                     let d = s.def(k).unwrap();
                     let v = &vals[k];
+                    if let Some(x) = kt.filter(|_| super::auto_key::by_itself(app, t) && owner(&seq, t).zip(at).is_none_or(|(c, at)| c.contains(at)) && d.ty != ParamType::Str && !ps.animated(k) && !v.is_null() && v.get("keys").is_none() && v.get("axes").is_none() && v.get("enabled").is_none() && !crate::applies::of_other_half(&seq, t, s, k)) {
+                        // (a key with what is there, then the value as it is given)
+                        let there = current(&now, &seq, t, ps, s, s.find(k).unwrap_or_default(), x);
+                        ps.add_key(s, k, Keyframe::vec(x, there))?
+                    }
                     if at.is_some() && strict {
                         ensure!(ps.animated(k), "{k} of {name} has no keys, so there is none to set at a time: without at the value holds for the whole of it; keyframe(op=add, target=\"{name}\", param=\"{k}\", at=..., value=...) sets the first key. Nothing was done");
                         ensure!(!v.is_null(), "null takes every key of {k} away: leave at out, or keyframe(op=remove, target=\"{name}\", param=\"{k}\", at=...) takes one; nothing was done");
-                        ensure!(v.get("keys").is_none(), "{k}: keys have times of their own: leave at out; nothing was done");
+                        ensure!(v.get("keys").is_none() && v.get("axes").is_none(), "{k}: keys have times of their own: leave at out; nothing was done");
                     }
                     if let Some(x) = v.as_object().filter(|o| o.contains_key("add") || o.contains_key("mul")).and_then(|o| o.keys().find(|x| !["add", "mul"].contains(&x.as_str()))) {
                         bail!("{k}: a relative value has add and mul, not '{x}'; nothing was done")
@@ -855,6 +922,31 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                             v.iter_mut().zip(add.iter().flatten()).for_each(|(c, x)| *c += x);
                             v.iter_mut().zip(mul.iter().flatten()).for_each(|(c, x)| *c *= x);
                         };
+                        if each.is_some() && ps.split(k) {
+                            // every axis as a parameter of its own, one that stands still too
+                            for c in 0..d.ty.comps() {
+                                let Some((mut one, table)) = ps.axis(s, i, c) else { continue };
+                                let x = &table.defs[0];
+                                let own = |v: &mut [f32; 4]| {
+                                    let mut all = [0.0; 4];
+                                    all[c] = v[0];
+                                    change(&mut all);
+                                    v[0] = all[c]
+                                };
+                                let list = one.keys(x.id).cloned();
+                                let still = [Keyframe::new(Time::ZERO, one.get(table, 0, Time::ZERO)[0])];
+                                let new = crate::keyed::each(x, name, list.as_ref().map_or(&still[..], |l| l.as_slice()), own, ask)?;
+                                for k in &new {
+                                    let mut v = d.def;
+                                    v[c] = k.v[0];
+                                    value::note(s, d, &v)
+                                }
+                                if list.is_some() { one.set_keys(table, x.id, new)? } else { one.set(table, x.id, new[0].v, None)? }
+                                ps.put_axis(s, i, c, &one)?
+                            }
+                            left.retain(|x| *x != k);
+                            continue;
+                        }
                         if let Some(keys) = each {
                             let new = crate::keyed::each(d, name, &keys, change, ask)?;
                             for k in &new {
@@ -864,8 +956,11 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                             left.retain(|x| *x != k);
                             continue;
                         }
+                        let was = pn_model::exact::number(ps, d).or(Some(cur[0] as f64));
                         change(&mut cur);
                         value::put(ps, s, k, cur, kt)?;
+                        let by = |x: &str, rest: f64| o.get(x).map_or(rest, |v| v.as_f64().unwrap_or(rest));
+                        value::changed(ps, d, was, by("add", 0.0), by("mul", 1.0));
                         keyed(ps, k);
                     } else {
                         let v = placed_keys(app, &seq, t, k, v)?;
@@ -941,7 +1036,7 @@ fn keyed(seq: &Sequence, t: &Target, name: &str, at: Option<Time>, vals: &serde_
     Ok(())
 }
 /// The clip that a target belongs to.
-fn owner(seq: &Sequence, t: &Target) -> Option<ClipRef> {
+pub(super) fn owner(seq: &Sequence, t: &Target) -> Option<ClipRef> {
     match t {
         Target::Clip(c) | Target::Node(c, _) | Target::Title(c) | Target::Generator(c) | Target::Transition(c, _) => seq.clip(*c).cloned(),
         Target::Fx(id) => seq.tracks().flat_map(|t| &t.clips).find(|c| c.fx.iter().chain(&c.afx).any(|e| e.id == *id)).cloned(),
@@ -987,8 +1082,7 @@ fn edit_keys(app: &App, a: &Args) -> Result<Out> {
             if edits.iter().any(|e| e.raw["remove"] != true) {
                 crate::applies::check(p, &seq, t, param)?
             }
-            let r = with_sets(p, seq.id, t, |ps, s| {
-                let Some(i) = s.find(param).filter(|_| !crate::applies::of_other_half(&seq, t, s, param)) else { return Ok(false) };
+            let act = |ps: &mut ParamSet, s: SchemaRef, param: &str, i: usize, edits: &[&Edit]| -> Result<()> {
                 let d = &s.defs[i];
                 let before = ps.clone();
                 let mut old: Vec<Keyframe> = ps.keys(param).map(|k| k.to_vec()).unwrap_or_default();
@@ -1065,6 +1159,62 @@ fn edit_keys(app: &App, a: &Args) -> Result<Out> {
                     ps.set_keys(s, param, all)?
                 }
                 crate::applies::later(&spoken(&seq, t), s, &before, ps, param);
+                Ok(())
+            };
+            let r = with_axis(p, seq.id, t, param, |ps, s| {
+                let Some(i) = s.find(param).filter(|_| !crate::applies::of_other_half(&seq, t, s, param)) else { return Ok(false) };
+                let all: Vec<&Edit> = edits.iter().collect();
+                if !ps.split(param) {
+                    act(ps, s, param, i, &all)?;
+                    return Ok(true);
+                }
+                // of the whole: what every axis has at these times
+                let d = &s.defs[i];
+                let has = |ps: &ParamSet, e: &Edit| ps.keys(param).is_some_and(|k| k.iter().any(|k| (k.t - e.at).abs() <= tol));
+                ensure!(all.iter().all(|e| e.raw["add"] == true || has(ps, e)), "{param} has no keyframe there");
+                for c in 0..d.ty.comps() {
+                    let Some((mut one, table)) = ps.axis(s, i, c) else { continue };
+                    let name = table.defs[0].id;
+                    let mut own: Vec<Edit> = vec![];
+                    for e in &all {
+                        let there = one.keys(name).is_some_and(|k| k.iter().any(|k| (k.t - e.at).abs() <= tol));
+                        let mut raw = e.raw.clone();
+                        for k in ["v", "handles"] {
+                            if let Some(x) = raw.get(k).filter(|x| !x.is_null()).cloned() {
+                                raw[k] = axis_json(&value::vector(s, d, &x).unwrap_or(x), c)
+                            }
+                        }
+                        if there || raw["add"] == true && !(e.raw["v"].is_array() && raw["v"].is_null()) {
+                            own.push(Edit { at: e.at, to: e.to, raw });
+                            continue;
+                        }
+                        if e.raw["remove"] == true {
+                            continue;
+                        }
+                        // an axis that has none there, and is told where to be: it gets one there (without any keyframe its number is it), what it does elsewhere stays
+                        let v = value::vector(s, d, &raw["v"])?;
+                        let v = v.as_f64().or_else(|| v[0].as_f64()).map(|v| v as f32);
+                        let there = e.to.unwrap_or(e.at);
+                        if let Some(v) = v.filter(|v| (v - one.value(table, name, there)[0]).abs() > 1e-4) {
+                            if one.keys(name).is_some() {
+                                value::warn(format!("{name} had no keyframe there and has one now"));
+                                raw["add"] = json!(true);
+                                own.push(Edit { at: there, to: None, raw });
+                                continue;
+                            }
+                            value::warn(format!("{name} has no keyframes, its value is {v} now"));
+                            value::put(&mut one, table, name, [v, 0.0, 0.0, 0.0], None)?;
+                            ps.put_axis(s, i, c, &one)?;
+                        }
+                        if raw["handles"].as_object().is_some_and(|o| o.values().any(|v| !v.is_null())) {
+                            value::warn(format!("{name} has no keyframe there: its handles were left out"))
+                        }
+                    }
+                    if !own.is_empty() {
+                        act(&mut one, table, name, 0, &own.iter().collect::<Vec<_>>())?;
+                        ps.put_axis(s, i, c, &one)?
+                    }
+                }
                 Ok(true)
             })?;
             ensure!(r.iter().any(|x| *x), "{}", unknown(&seq, t, param));
@@ -1108,26 +1258,62 @@ fn scale_keys(app: &App, a: &Args) -> Result<Out> {
     }
     edit_keys(app, &Args::new(args)?)
 }
+/// What keyframes of clips do when these are trimmed or get another speed.
+fn policy(app: &App, a: &Args) -> Result<Out> {
+    let seq = app.seq(a)?;
+    let mode = a.str("mode").context("mode is required: content, edges or stretch")?;
+    let go = match mode {
+        "content" => KeysGo::Content,
+        "edges" => KeysGo::Edges,
+        "stretch" => KeysGo::Stretch,
+        _ => bail!("mode is content, edges or stretch, not '{mode}'"),
+    };
+    let clips = Args::new(json!({"clips": a.get("target").context("target is required: a clip (clip:12) or a selector")?}))?.need_clips("clips", app, &seq)?;
+    let (_, info) = app.mutate(a, "Keyframe policy", |p| {
+        for c in &clips {
+            p.clip_mut(seq.id, *c)?.keys_go = go
+        }
+        Ok(())
+    })?;
+    Ok(with(info, json!({"clips": clips.iter().map(|c| cid(*c)).collect::<Vec<_>>(), "mode": mode})).into())
+}
 fn keyframe(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
         "edit" => return edit_keys(app, a),
         "scale" => return scale_keys(app, a),
+        "reverse" => return super::key_tables::reverse(app, a),
+        "sheet" => return super::key_tables::sheet(app, a),
+        "auto" => return super::auto_key::auto(app, a),
+        "record" => return super::auto_key::record(app, a),
+        "policy" => return policy(app, a),
         _ => {}
     }
     let seq = app.seq(a)?;
     let t = resolve(app, &seq, a.need("target")?)?;
-    let param = a.need("param")?.to_string();
+    if a.str("param") == Some(super::warp_marks::PARAM) && matches!(t, Target::Clip(_)) {
+        return super::warp_marks::run(app, a, &seq, &t);
+    }
     let at = a.time("at", app, &seq)?;
-    if !matches!(a.op(), "list" | "clear" | "smooth") {
+    if !matches!(a.op(), "list" | "clear" | "smooth" | "separate" | "join") {
         timed(&app.project(), &seq, &t, at)?
     }
     let kt = key_time(&app.project(), &seq, &t, at);
+    if a.get("param").is_none() && matches!(t, Target::Node(..)) {
+        let interp: Option<Interp> = a.str("interp").map(|s| serde_json::from_value(json!(s))).transpose().context(super::curves::INTERP)?;
+        return super::shape_keys::whole(app, a, &seq, &t, kt, interp);
+    }
+    let param = a.need("param")?.to_string();
+    if let ("add", true) = (a.op(), matches!((&t, param.as_str()), (Target::Node(..), "curve_shape") | (Target::Window(_), "shape"))) {
+        ensure!(["value", "v", "vec"].iter().all(|k| a.get(k).is_none()), "{param} is no number: a key holds what is there at that moment (grade op=set_curve at=, grade_node op=window_set at= change it)");
+        let k = kt.with_context(|| no_time(a.get("at").is_some()))?;
+        return super::shape_keys::add(app, a, &seq, &t, k, a.str("interp") == Some("hold"));
+    }
     let tol = Time(seq.rate.frame_dur().0 / 2);
     let op = a.op();
     if op == "list" {
         let mut p = to_read(&app.project(), seq.id, &t);
         let mut known = false;
-        let v: Vec<Value> = with_sets(&mut p, seq.id, &t, |ps, s| {
+        let v: Vec<Value> = with_axis(&mut p, seq.id, &t, &param, |ps, s| {
             known |= s.find(&param).is_some();
             Ok(if s.find(&param).is_some() && !crate::applies::of_other_half(&seq, &t, s, &param) {
                 let mut v = ps.to_view(s, None);
@@ -1155,62 +1341,63 @@ fn keyframe(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let to = key_time(&project, &seq, &t, to);
     let strict = crate::keyed::strict(a);
     let none_there = |k: Time, keys: &[Keyframe]| crate::there::no_key(&param, k, keys, clip_of(&seq, &t).map(|c| (&*seq, &**c)));
+    let mut straight = 0;
     let (hit, info) = app.mutate(a, &format!("Keyframe {op}"), |p| {
         if matches!(op, "add" | "ease") {
             crate::applies::check(p, &seq, &t, &param)?
         }
-        let r = with_sets(p, seq.id, &t, |ps, s| {
-            let Some(i) = s.find(&param).filter(|_| !crate::applies::of_other_half(&seq, &t, s, &param)) else { return Ok(false) };
-            let before = ps.clone();
+        let mut act = |ps: &mut ParamSet, s: SchemaRef, param: &str, i: usize, op: &str, handles: Option<&Value>| -> Result<()> {
             match op {
-                "add" => {
+                "separate" => ps.separate(s, param)?,
+                "join" => straight += ps.unite(s, param)?,
+                "add" | "add_plain" => {
                     let k = kt.with_context(|| no_time(a.get("at").is_some()))?;
                     // a key of its own, then the value as param_set writes it
                     let now = current(&project, &seq, &t, ps, s, i, k);
-                    ps.add_key(s, &param, Keyframe::vec(k, now))?;
+                    ps.add_key(s, param, Keyframe::vec(k, now))?;
                     if let Some(v) = a.get("value").map(|v| v.get("v").unwrap_or(v)).or(a.get("v")).or(a.get("vec")) {
-                        value::set(ps, s, &param, v, Some(k), Some(&seq))?
+                        value::set(ps, s, param, v, Some(k), Some(&seq))?
                     }
-                    if interp.is_some() || ease.is_some() || handles.is_some() || preset.is_some() {
-                        ease_key(ps, s, &param, k, tol, interp, ease, handles, preset)?
+                    if op == "add" && (interp.is_some() || ease.is_some() || handles.is_some() || preset.is_some()) {
+                        ease_key(ps, s, param, k, tol, interp, ease, handles, preset)?
                     }
                 }
                 "remove" => {
                     let k = kt.with_context(|| no_time(a.get("at").is_some()))?;
-                    let keys = ps.keys(&param).map(|k| k.to_vec()).unwrap_or_default();
-                    if !ps.remove_key(&param, k, tol) {
+                    let keys = ps.keys(param).map(|k| k.to_vec()).unwrap_or_default();
+                    if !ps.remove_key(param, k, tol) {
                         return Err(none_there(k, &keys));
                     }
                 }
-                "clear" => ps.clear_keys(s, &param, kt.unwrap_or_default()),
+                "clear" => ps.clear_keys(s, param, kt.unwrap_or_default()),
                 "move" => {
                     let (k, n) = (kt.with_context(|| no_time(a.get("at").is_some()))?, to.context("to is required")?);
-                    let mut ks: Vec<Keyframe> = ps.keys(&param).map(|k| k.to_vec()).unwrap_or_default();
+                    let mut ks: Vec<Keyframe> = ps.keys(param).map(|k| k.to_vec()).unwrap_or_default();
                     let i = nearest_key(&ks, k, tol).ok_or_else(|| none_there(k, &ks))?;
                     let moved = Keyframe { t: n, ..ks[i] };
-                    crate::keyed::onto(&param, &spoken(&seq, &t), &ks, &[i], &[moved], strict)?;
+                    crate::keyed::onto(param, &spoken(&seq, &t), &ks, &[i], &[moved], strict)?;
                     // what was moved lies on top of what it lands on
                     ks.remove(i);
                     ks.push(moved);
-                    ps.set_keys(s, &param, ks)?
+                    ps.set_keys(s, param, ks)?
                 }
                 "loop" => {
                     use pn_model::Again;
                     let side = a.str("side").unwrap_or("both");
                     let how = Again::of(a.need("mode")?).context("mode is loop, ping_pong, relative or stay")?;
-                    let on = ps.keys(&param).map(|k| k.iter().filter(|k| !k.off).count()).unwrap_or_default();
+                    let on = ps.keys(param).map(|k| k.iter().filter(|k| !k.off).count()).unwrap_or_default();
                     ensure!(on > 1 || how == Again::Stay, "{param} has nothing that could be repeated: it needs two keyframes");
-                    let mut around = ps.around(&param);
+                    let mut around = ps.around(param);
                     if side != "after" {
                         around.before = how
                     }
                     if side != "before" {
                         around.after = how
                     }
-                    ps.set_around(s, &param, around)?
+                    ps.set_around(s, param, around)?
                 }
                 "smooth" => {
-                    let mut ks: Vec<Keyframe> = ps.keys(&param).map(|k| k.to_vec()).unwrap_or_default();
+                    let mut ks: Vec<Keyframe> = ps.keys(param).map(|k| k.to_vec()).unwrap_or_default();
                     ensure!(ks.len() > 1, "{param} has no curve: it needs two keyframes");
                     ensure!(!s.defs[i].ty.discrete(), "{param} has steps: no curve goes between them");
                     let path = a.bool("path").unwrap_or(false);
@@ -1221,16 +1408,50 @@ fn keyframe(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     }
                     let one = kt.and_then(|k| nearest_key(&ks, k, tol));
                     pn_model::curves::smooth(&mut ks, |n| one.is_none_or(|i| i == n), path);
-                    ps.set_keys(s, &param, ks)?
+                    ps.set_keys(s, param, ks)?
                 }
                 _ => {
                     let k = kt.with_context(|| no_time(a.get("at").is_some()))?;
-                    let keys = ps.keys(&param).map(|k| k.to_vec()).unwrap_or_default();
+                    let keys = ps.keys(param).map(|k| k.to_vec()).unwrap_or_default();
                     if !keys.iter().any(|x| (x.t - k).abs() <= tol) {
                         return Err(none_there(k, &keys));
                     }
-                    ease_key(ps, s, &param, k, tol, interp, ease, handles, preset)?
+                    ease_key(ps, s, param, k, tol, interp, ease, handles, preset)?
                 }
+            }
+            Ok(())
+        };
+        let r = with_axis(p, seq.id, &t, &param, |ps, s| {
+            let Some(i) = s.find(&param).filter(|_| !crate::applies::of_other_half(&seq, &t, s, &param)) else { return Ok(false) };
+            let before = ps.clone();
+            let shaped = interp.is_some() || ease.is_some() || handles.is_some() || preset.is_some();
+            if ps.split(&param) && (matches!(op, "move" | "smooth" | "ease") || op == "add" && shaped) {
+                // of the whole: what every axis has there
+                if op == "add" {
+                    act(ps, s, &param, i, "add_plain", None)?
+                }
+                let mut any = false;
+                for c in 0..s.defs[i].ty.comps() {
+                    let Some((mut one, table)) = ps.axis(s, i, c) else { continue };
+                    let name = table.defs[0].id;
+                    let at_it = |k: &Keyframe| kt.is_some_and(|t| (k.t - t).abs() <= tol);
+                    let own = handles.map(|h| axis_json(h, c));
+                    if !one.keys(name).is_some_and(|k| k.iter().any(at_it) || op == "smooth" && kt.is_none() && k.len() > 1) {
+                        if own.as_ref().is_some_and(|h| h.as_object().is_some_and(|o| o.values().any(|v| !v.is_null()))) {
+                            value::warn(format!("{name} has no keyframe there: its handles were left out"))
+                        }
+                        continue;
+                    }
+                    act(&mut one, table, name, 0, if op == "add" { "ease" } else { op }, own.as_ref())?;
+                    ps.put_axis(s, i, c, &one)?;
+                    any = true
+                }
+                if !any {
+                    let keys = ps.keys(&param).map(|k| k.to_vec()).unwrap_or_default();
+                    return Err(none_there(kt.unwrap_or_default(), &keys));
+                }
+            } else {
+                act(ps, s, &param, i, op, handles)?
             }
             if op == "add" {
                 crate::applies::later(&spoken(&seq, &t), s, &before, ps, &param)
@@ -1244,6 +1465,10 @@ fn keyframe(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         Ok(true)
     })?;
     let _ = hit;
+    let mut info = info;
+    if op == "join" {
+        info["straight"] = json!(straight)
+    }
     Ok(info.into())
 }
 #[allow(clippy::too_many_arguments)]
@@ -1321,6 +1546,9 @@ fn fx(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     }
     if op == "sample" {
         return super::screen::run(app, a);
+    }
+    if op == "add" && a.str("type") == Some(pn_model::graphics::MAGNIFIER) {
+        return super::graphics::magnify(app, a);
     }
     if op == "list" && a.get("target").is_none() && a.get("clips").is_none() {
         let t = a.str("text").unwrap_or("").to_ascii_lowercase();
@@ -1657,9 +1885,11 @@ pub(super) fn with_fx(p: &mut Project, sid: Id, id: Id, f: impl FnOnce(&mut Vec<
 }
 fn title(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
-        "template_save" => return super::graphics::template_save(app, a),
-        "template_apply" => return super::graphics::template_apply(app, a),
-        "template_list" => return super::graphics::template_list(),
+        "template_save" => return super::title_templates::template_save(app, a),
+        "template_apply" => return super::title_templates::template_apply(app, a),
+        "template_list" => return super::title_templates::template_list(app),
+        "template_import" => return super::title_templates::template_import(a),
+        "template_update" => return super::title_templates::template_update(app, a),
         "presets" => return super::titles::presets(a),
         "fonts" => return super::titles::fonts(a),
         op if super::titles::OPS.contains(&op) => return super::titles::run(app, a),

@@ -80,8 +80,11 @@ impl Timeline {
         let area = g.tracks();
         let id = ui.make_id("tracks");
         let o = ui.interact(area, id, Sense::CLICK | Sense::DRAG);
-        let q = Quasi::now(ui);
+        let mut q = Quasi::now(ui);
         let p = ui.input.mouse;
+        if q.focus {
+            q.range |= g.lanes.iter().any(|l| l.kind == TrackKind::Audio && l.r.contains(p) && p.y < l.r.cy());
+        }
         // what is under the pointer
         let free = ui.over_free(area) && !ui.pointer_busy();
         if free {
@@ -149,8 +152,11 @@ impl Timeline {
     fn hover_feedback(&mut self, ui: &mut Ui, s: &mut Session, g: &Geom, seq: &SequenceRef, q: Quasi) {
         if q.range {
             ui.cursor(Cursor::Crosshair);
-            ui.set_hint(tr("range.hint").text);
+            ui.set_hint(tr(if q.focus { "range.focus_hint" } else { "range.hint" }).text);
             return;
+        }
+        if q.focus {
+            ui.set_hint(tr("range.focus_hint").text);
         }
         match &self.hover {
             Place::Clip(h) => {
@@ -177,6 +183,7 @@ impl Timeline {
                     Part::TransFrom | Part::TransTo => "tl.hint_trans_dur",
                     Part::TransBody => "tl.hint_trans",
                     Part::Marker(_) => "tl.hint_marker",
+                    Part::Warp(_) => "tl.hint_warp",
                 });
                 ui.set_hint(&format!("{name} · {hint}"));
                 if h.part == Part::SpeedLane && !l.track.locked && grammar::makes_copy(mods(ui)) {
@@ -249,7 +256,7 @@ impl Timeline {
             _ => {}
         }
         if let Some(t) = self.hover.time() {
-            if s.toggles.skim && !s.f.playing && !q.blade {
+            if crate::browser::card::skims(ui, s) && !s.f.playing && !q.blade {
                 s.skim = Some(t);
                 self.skimming = true;
             }
@@ -362,7 +369,7 @@ impl Timeline {
                             select(s, x.obj());
                         }
                     }
-                    Part::Body | Part::Slip | Part::Slide => s.sub.clear(),
+                    Part::Body | Part::Slip | Part::Slide | Part::Warp(_) => s.sub.clear(),
                     Part::Marker(id) => select(s, Obj::Marker(id)),
                 }
                 if matches!(h.part, Part::Body) && grammar::careful(mods(ui)) && s.sel.is_empty() {
@@ -545,7 +552,7 @@ impl Timeline {
         let mode = grammar::select_mode(mods);
         match &p.place {
             Place::Clip(h) => match h.part {
-                Part::Body | Part::Slip | Part::Slide => {
+                Part::Body | Part::Slip | Part::Slide | Part::Warp(_) => {
                     if let Some((k, m)) = p.pending {
                         let seq = seq.clone();
                         s.sel.click(k, m, &move |a, b| Timeline::range(&seq, a, b));

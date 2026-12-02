@@ -86,6 +86,9 @@ pub struct Marks {
     marked: bool,
     /// Pictures of watermarks, each once.
     pictures: Vec<Arc<MediaItem>>,
+    /// What is drawn on markers, every list once, and how pictures of another shape than the frame lie in it. Their pictures are behind those of the watermarks.
+    drawn: Vec<(Vec<Drawing>, Option<Arc<MediaItem>>)>,
+    fill: bool,
     /// Files of watermarks that cannot be read, and why.
     unread: std::collections::BTreeMap<String, String>,
     /// When the render began, local time.
@@ -168,7 +171,7 @@ fn texts(s: &ExportSettings) -> Vec<(usize, String)> {
 impl Marks {
     /// With what the project and the clips of a timeline say when the settings ask for it.
     pub fn of(s: &ExportSettings, p: &Project, seq: &Sequence) -> Option<Marks> {
-        let mut m = Marks { job: Layer::of_job(s), project: Layer::default(), clips: Default::default(), places: vec![], marked: false, pictures: vec![], unread: Default::default(), now: String::new() };
+        let mut m = Marks { job: Layer::of_job(s), project: Layer::default(), clips: Default::default(), places: vec![], marked: false, pictures: vec![], drawn: vec![], fill: false, unread: Default::default(), now: String::new() };
         if s.burn_project {
             m.project = Layer::of(&p.burn);
             m.clips = seq.video.iter().flat_map(|t| &t.clips).filter(|c| !c.burn.is_empty()).map(|c| (c.id, Layer::of(&c.burn))).collect();
@@ -189,7 +192,28 @@ impl Marks {
                 }
             }
         }
-        if m.places.is_empty() && !m.marked {
+        if s.burn_annotations {
+            m.fill = s.fit == crate::export::Fit::Fill;
+            // From where anything begins or ends to the next such time the same is seen: a marker, and a clip with one, which is gone with its clip. (What ends
+            // within a frame is asked there and on the frames beside it: files have other rates.)
+            let fd = seq.rate.frame_dur();
+            let of = |t: Time, x: &Marker| [t, t + x.dur];
+            let mut at: Vec<Time> = seq.markers.iter().filter(|x| !x.shapes.is_empty()).flat_map(|x| of(x.t, x)).collect();
+            for c in seq.tracks().flat_map(|k| &k.clips).filter(|c| c.markers.iter().any(|x| !x.shapes.is_empty())) {
+                at.extend([c.start, c.end()]);
+                at.extend(c.markers.iter().filter(|x| !x.shapes.is_empty()).flat_map(|x| of(edit::at(c, x), x)));
+            }
+            at = at.into_iter().flat_map(|t| [t, seq.rate.snap_down(t), seq.rate.snap_down(t) + fd]).collect();
+            at.sort_unstable();
+            at.dedup();
+            for t in at {
+                let list: Vec<Drawing> = drawn::at(seq, t).into_iter().cloned().collect();
+                if !list.is_empty() && !m.drawn.iter().any(|d| d.0 == list) {
+                    m.drawn.push((list, None))
+                }
+            }
+        }
+        if m.places.is_empty() && !m.marked && m.drawn.is_empty() {
             return None;
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -211,16 +235,34 @@ impl Marks {
     }
     /// Tracks that `clips` needs.
     pub fn tracks(&self) -> usize {
-        self.places.len() + self.marked as usize
+        self.places.len() + self.marked as usize + !self.drawn.is_empty() as usize
+    }
+    /// Draws what is drawn, as finely as the file is written.
+    pub fn draw(&mut self, w: u32, h: u32) -> Result<()> {
+        for d in &mut self.drawn {
+            d.1 = Some(Arc::new(crate::import::item(&crate::drawn::file(&d.0, w, h)?)?));
+        }
+        Ok(())
     }
     /// The pictures of the watermarks, as media of the project that is rendered: ids from `id` on.
     pub fn media(&self, id: Id) -> Vec<MediaItem> {
-        self.pictures.iter().enumerate().map(|(k, m)| MediaItem { id: id + k as u64, ..(**m).clone() }).collect()
+        self.pictures.iter().chain(self.drawn.iter().filter_map(|d| d.1.as_ref())).enumerate().map(|(k, m)| MediaItem { id: id + k as u64, ..(**m).clone() }).collect()
     }
     /// At most one clip a track for frame time `t` of timeline `s`; `frame`: the size of the picture they lie on. Their ids follow `id`.
     pub fn clips(&self, p: &Project, s: &Sequence, t: Time, frame: (u32, u32), id: Id, media: Id) -> Vec<Clip> {
         let base = |k: usize| Clip { id: id + k as u64, start: s.rate.snap_down(t), dur: s.rate.frame_dur() * 2, name: "Burn-in".into(), ..Default::default() };
         let mut out: Vec<Clip> = vec![];
+        // what is drawn lies on the picture, under every text
+        if !self.drawn.is_empty() {
+            let list: Vec<&Drawing> = drawn::at(s, t);
+            let known: Vec<&(Vec<Drawing>, Option<Arc<MediaItem>>)> = self.drawn.iter().filter(|d| d.1.is_some()).collect();
+            if let Some(k) = known.iter().position(|d| d.0.iter().eq(list.iter().copied())).filter(|_| !list.is_empty()) {
+                let mut c = base(0);
+                (c.kind, c.media, c.name) = (ClipKind::Media, media + (self.pictures.len() + k) as u64, "Annotations".into());
+                c.video.set_f(schemas::clip_video(), "fit", if self.fill { 1.0 } else { 0.0 }).expect("clips have 'fit'");
+                out.push(c);
+            }
+        }
         let says = Words::new(p, s, t, &self.now);
         let mine = match says.top {
             Some(x) => self.clips.get(&x.0.id),

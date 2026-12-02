@@ -3,25 +3,34 @@ mod analyze;
 mod leaves;
 mod attributes;
 mod audio;
+mod auto_key;
 mod automate;
 mod bins;
 mod burnins;
 mod cache;
+mod chart;
+mod checkerboard;
+pub mod by_code;
+mod closeup;
 pub mod color;
 pub mod comp;
+mod comp_more;
 mod comp_own;
 mod compare;
 mod curves;
 mod conform;
+mod conform_more;
 pub(crate) mod decode;
 mod assist;
 mod diagnostics;
 mod edit;
 pub(crate) mod graphics;
+mod title_templates;
 pub(crate) mod everyday;
 /// Ready-made speed ramps: (part of the source, speed) of each.
 pub use everyday::retime::PRESETS as RAMPS;
 mod index;
+mod ingest;
 mod inplace;
 pub(crate) mod interchange;
 mod collage;
@@ -37,8 +46,10 @@ pub(crate) mod listed;
 pub use listed::{INSTRUCTIONS, instructed, more, says_the_name};
 pub(crate) mod markers;
 pub(crate) mod media;
+mod match_look;
 mod meta;
 pub(crate) mod mixer;
+pub(crate) mod room;
 mod multicam;
 pub mod objects;
 mod packages;
@@ -65,6 +76,16 @@ mod review;
 mod scope_more;
 mod differ;
 mod frame_own;
+mod key_tables;
+pub mod node_presets;
+mod shared_nodes;
+pub mod shape_keys;
+pub mod warp;
+pub(crate) mod warp_marks;
+pub(crate) mod matching;
+pub(crate) mod samples;
+mod folders;
+pub mod sizing;
 mod sheet;
 mod sound_kinds;
 mod soundings;
@@ -75,6 +96,7 @@ mod variables;
 pub(crate) mod story;
 mod sounds;
 pub(crate) mod render;
+mod patch_movie;
 mod speech;
 mod subtitles;
 pub use subtitles::{look_of as subtitle_look_of, looks as subtitle_looks, own_look_of as subtitle_own_look_of, own_looks as subtitle_own_looks};
@@ -84,10 +106,13 @@ mod sync;
 mod takes;
 mod transitions;
 pub(crate) mod titles;
+mod vfx;
 mod view;
 mod vision;
 pub use pn_story::recipe::Recipe;
 pub use story::{Run, bundled_recipes, own_recipes, reviews, runs, unread_recipes};
+pub use graphics::shown as graphic;
+pub use title_templates::{Listed as Template, listed as templates};
 pub use vision::live::{Live, tracking};
 use crate::*;
 
@@ -108,10 +133,12 @@ pub fn all() -> &'static [ToolDef] {
             edit::tools,
             everyday::tools,
             params::tools,
+            sizing::tools,
             subtitles::tools,
             speech::tools,
             audio::tools,
             mixer::tools,
+            room::tools,
             automate::tools,
             record::tools,
             plugins::tools,
@@ -142,6 +169,7 @@ pub fn all() -> &'static [ToolDef] {
             review::tools,
             macros::tools,
             conform::tools,
+            vfx::tools,
             index::help_tools,
             story::tools,
             sync::tools,
@@ -178,9 +206,9 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("review", "export" | "publish") => (false, false),
         ("report", "lists") => (true, true),
         ("report", _) => (false, false),
-        ("media_manage", "plan" | "verify") => (true, true),
+        ("media_manage", "plan" | "verify" | "ingest_presets") => (true, true),
         // what is moved, or copied, is said before
-        ("media_manage", "move" | "clone") | ("project_manager", "rename" | "move" | "trash" | "restore") => (true, false),
+        ("media_manage", "move" | "clone" | "ingest") | ("project_manager", "rename" | "move" | "trash" | "restore") => (true, false),
         ("media_manage", _) => (false, false),
         ("keywords", "list" | "suggest") | ("shared_bin", "list") => (true, true),
         ("keywords", "add" | "remove" | "favourite") | ("shared_bin", "create" | "add" | "remove" | "delete") => (false, false),
@@ -221,6 +249,9 @@ pub(crate) fn strs(d: &str) -> Value {
 }
 pub(crate) fn nums(d: &str) -> Value {
     json!({"type": "array", "items": {"type": "number"}, "description": d})
+}
+pub(crate) fn ints(d: &str) -> Value {
+    json!({"type": "array", "items": {"type": "integer"}, "description": d})
 }
 pub(crate) fn free(d: &str) -> Value {
     json!({"type": "object", "description": d, "additionalProperties": true})

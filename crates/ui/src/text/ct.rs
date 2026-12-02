@@ -4,8 +4,10 @@
 use objc2_core_foundation::*;
 use objc2_core_graphics::*;
 use objc2_core_text::*;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::ptr::{NonNull, null, null_mut};
+use std::sync::Mutex;
 
 /// A concrete CTFont.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -33,9 +35,33 @@ pub struct Metrics {
     pub xh: f32,
 }
 
+type FaceKey = (Family, u32, u16, bool, bool);
+static FACES: Mutex<Vec<(FaceKey, Face)>> = Mutex::new(vec![]);
+thread_local! { static FACES_MADE: Cell<usize> = const { Cell::new(0) }; }
+/// How many fonts this thread had the system make (a fifth of a millisecond each, the first ones more).
+pub fn faces_made() -> usize {
+    FACES_MADE.get()
+}
+/// `Face::system`, one for all threads: fonts that were made ahead are there.
+pub fn face(family: Family, size: f32, weight: u16, tab: bool, colon: bool) -> Face {
+    let key = (family, size.to_bits(), weight, tab, colon);
+    let faces = || FACES.lock().unwrap_or_else(|e| e.into_inner());
+    let there = faces().iter().find(|x| x.0 == key).map(|x| x.1.clone());
+    if let Some(f) = there {
+        return f;
+    }
+    let f = Face::system(family, size, weight, tab, colon);
+    let mut v = faces();
+    // (a window asks for some dozens; what is asked for in every size is made as it was)
+    if v.len() < 128 {
+        v.push((key, f.clone()))
+    }
+    f
+}
 impl Face {
     /// `weight` is the CSS-style 100..900 value, `tab` selects tabular figures, `colon` the vertically centered time colon.
     pub fn system(family: Family, size: f32, weight: u16, tab: bool, colon: bool) -> Face {
+        FACES_MADE.set(FACES_MADE.get() + 1);
         use objc2_app_kit::{
             NSFont, NSFontWeightBlack, NSFontWeightBold, NSFontWeightHeavy, NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular,
             NSFontWeightSemibold,
@@ -125,8 +151,6 @@ pub struct RawGlyph {
     pub gid: u16,
     pub x: f32,
     pub y: f32,
-    /// UTF-16 index of the character that spawned the glyph.
-    pub idx: u32,
 }
 pub struct RawRun {
     pub font: Face,
@@ -137,18 +161,48 @@ pub struct RawLine {
     pub runs: Vec<RawRun>,
 }
 
+/// Font, language and tracking as CoreText takes them: made once, not for every text.
+struct Style {
+    font: Face,
+    tracking: f32,
+    lang: String,
+    dict: CFRetained<CFDictionary<CFString, CFType>>,
+}
+thread_local! {
+    static STYLES: RefCell<Vec<Style>> = const { RefCell::new(vec![]) };
+    static STYLES_MADE: Cell<usize> = const { Cell::new(0) };
+}
+/// How often a style was put together on this thread.
+pub fn styles_made() -> usize {
+    STYLES_MADE.get()
+}
+fn style(font: &Face, tracking: f32, lang: &str) -> CFRetained<CFDictionary<CFString, CFType>> {
+    STYLES.with_borrow_mut(|v| {
+        let same = |s: &Style| std::ptr::eq(&*s.font.0, &*font.0) && s.tracking == tracking && s.lang == lang;
+        if let Some(i) = v.iter().rposition(same) {
+            return v[i].dict.clone();
+        }
+        STYLES_MADE.set(STYLES_MADE.get() + 1);
+        // (fonts of the interface are a few dozens; pictures of letters in every size are asked for once)
+        if v.len() >= 64 {
+            v.drain(..32);
+        }
+        let (l, t) = (CFString::from_str(lang), CFNumber::new_f64(tracking as f64));
+        // SAFETY: constant attribute keys exported by CoreText.
+        let (kf, kl, kt) = unsafe { (kCTFontAttributeName, kCTLanguageAttributeName, kCTTrackingAttributeName) };
+        let (cf, cl, ct): (&CFType, &CFType, &CFType) = (font.0.as_ref(), l.as_ref(), t.as_ref());
+        let dict = if tracking != 0.0 {
+            CFDictionary::<CFString, CFType>::from_slices(&[kf, kl, kt], &[cf, cl, ct])
+        } else {
+            CFDictionary::<CFString, CFType>::from_slices(&[kf, kl], &[cf, cl])
+        };
+        v.push(Style { font: font.clone(), tracking, lang: lang.into(), dict: dict.clone() });
+        dict
+    })
+}
 fn attributed(text: &str, font: &Face, tracking: f32, lang: &str) -> CFRetained<CFAttributedString> {
     let s = CFString::from_str(text);
-    let lang = CFString::from_str(lang);
-    let track = CFNumber::new_f64(tracking as f64);
-    // SAFETY: constant attribute keys exported by CoreText.
-    let (kf, kl, kt) = unsafe { (kCTFontAttributeName, kCTLanguageAttributeName, kCTTrackingAttributeName) };
-    let (f, l, t): (&CFType, &CFType, &CFType) = (font.0.as_ref(), lang.as_ref(), track.as_ref());
-    let dict = if tracking != 0.0 {
-        CFDictionary::<CFString, CFType>::from_slices(&[kf, kl, kt], &[f, l, t])
-    } else {
-        CFDictionary::<CFString, CFType>::from_slices(&[kf, kl], &[f, l])
-    };
+    let dict = style(font, tracking, lang);
     // SAFETY: the dictionary holds exactly the value types CoreText documents for these keys.
     unsafe { CFAttributedString::new(None, Some(&s), Some(dict.as_opaque())) }.expect("CFAttributedString")
 }
@@ -173,18 +227,29 @@ pub fn shape(text: &str, font: &Face, tracking: f32, lang: &str) -> RawLine {
                 continue;
             }
             let all = CFRange { location: 0, length: 0 };
-            let mut g = vec![0u16; c];
-            let mut pos = vec![CGPoint { x: 0.0, y: 0.0 }; c];
-            let mut idx = vec![0 as CFIndex; c];
-            run.glyphs(all, NonNull::new_unchecked(g.as_mut_ptr()));
-            run.positions(all, NonNull::new_unchecked(pos.as_mut_ptr()));
-            run.string_indices(all, NonNull::new_unchecked(idx.as_mut_ptr()));
+            // (as they lie in the run, where they do)
+            let (gp, pp) = (run.glyphs_ptr(), run.positions_ptr());
+            let (mut g, mut pos) = (vec![], vec![]);
+            let g: &[u16] = if gp.is_null() {
+                g = vec![0u16; c];
+                run.glyphs(all, NonNull::new_unchecked(g.as_mut_ptr()));
+                &g
+            } else {
+                std::slice::from_raw_parts(gp, c)
+            };
+            let pos: &[CGPoint] = if pp.is_null() {
+                pos = vec![CGPoint { x: 0.0, y: 0.0 }; c];
+                run.positions(all, NonNull::new_unchecked(pos.as_mut_ptr()));
+                &pos
+            } else {
+                std::slice::from_raw_parts(pp, c)
+            };
             let attrs = run.attributes();
             let fp = attrs.value((kCTFontAttributeName as *const CFString).cast()) as *const CTFont;
             let f = if fp.is_null() { font.clone() } else { Face(CFRetained::retain(NonNull::new_unchecked(fp as *mut CTFont))) };
             out.push(RawRun {
                 font: f,
-                glyphs: (0..c).map(|k| RawGlyph { gid: g[k], x: pos[k].x as f32, y: pos[k].y as f32, idx: idx[k] as u32 }).collect(),
+                glyphs: g.iter().zip(pos).map(|(g, p)| RawGlyph { gid: *g, x: p.x as f32, y: p.y as f32 }).collect(),
             });
         }
         RawLine { width, runs: out }
@@ -538,4 +603,56 @@ pub fn native_reference(
         CGContext::flush(c);
     }
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The glyphs of a run as CoreText copies them out, for comparison.
+    fn copied(text: &str, font: &Face, tracking: f32, lang: &str) -> Vec<(u16, f32, f32)> {
+        let line = ct_line(text, font, tracking, lang);
+        // SAFETY: as in `shape`.
+        unsafe {
+            let runs = line.glyph_runs();
+            let mut out = vec![];
+            for i in 0..runs.len() {
+                let run = &*(runs.as_opaque().value_at_index(i as CFIndex) as *const CTRun);
+                let c = run.glyph_count() as usize;
+                let (mut g, mut p) = (vec![0u16; c.max(1)], vec![CGPoint { x: 0.0, y: 0.0 }; c.max(1)]);
+                let all = CFRange { location: 0, length: 0 };
+                run.glyphs(all, NonNull::new_unchecked(g.as_mut_ptr()));
+                run.positions(all, NonNull::new_unchecked(p.as_mut_ptr()));
+                out.extend((0..c).map(|k| (g[k], p[k].x as f32, p[k].y as f32)));
+            }
+            out
+        }
+    }
+    /// What a text is shaped with is put together once for a font and its tracking; the glyphs are those that CoreText copies out.
+    #[test]
+    fn a_style_is_made_once() {
+        let fonts = [
+            Face::system(Family::Ui, 12.0, 400, false, false),
+            Face::system(Family::Ui, 11.0, 600, true, true),
+            Face::system(Family::Mono, 12.0, 400, false, false),
+            Face::system(Family::Rounded, 14.0, 500, false, false),
+        ];
+        let before = styles_made();
+        for round in 0..3 {
+            for f in &fonts {
+                for tracking in [0.0, 0.4] {
+                    for text in ["AVATAR To Wo fi ffl", "敏捷的棕色狐狸 brown 狐", "01:23:45:12", "🌄 sun 🌅 é́ عربى", "i", " "]
+                    {
+                        let (a, b) = (shape(text, f, tracking, "zh-Hans"), copied(text, f, tracking, "zh-Hans"));
+                        let a: Vec<(u16, f32, f32)> = a.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.gid, g.x, g.y)).collect();
+                        assert_eq!(a, b, "{text} {tracking} {round}");
+                        assert!(!a.is_empty());
+                    }
+                }
+            }
+        }
+        assert_eq!(styles_made() - before, fonts.len() * 2);
+        // another language is another one
+        shape("x", &fonts[0], 0.0, "en");
+        assert_eq!(styles_made() - before, fonts.len() * 2 + 1);
+    }
 }

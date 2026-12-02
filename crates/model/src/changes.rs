@@ -65,10 +65,10 @@ impl Sequence {
     }
 }
 fn same_track(a: &Track, b: &Track) -> bool {
-    let Track { id, kind, name, label, locked, muted, solo, sync_lock, target, auto_select, source, height, audio, afx, fx, feed, style, language, others, clips: _ } = a;
-    (id, kind, name, label, locked, muted, solo) == (&b.id, &b.kind, &b.name, &b.label, &b.locked, &b.muted, &b.solo)
-        && (sync_lock, target, auto_select, source, height, audio, afx, feed, style, language, others)
-            == (&b.sync_lock, &b.target, &b.auto_select, &b.source, &b.height, &b.audio, &b.afx, &b.feed, &b.style, &b.language, &b.others)
+    let Track { id, kind, name, label, locked, position_lock, muted, solo, sync_lock, target, auto_select, source, height, audio, afx, fx, feed, folder, style, language, others, clips: _ } = a;
+    (id, kind, name, label, locked, position_lock, muted, solo) == (&b.id, &b.kind, &b.name, &b.label, &b.locked, &b.position_lock, &b.muted, &b.solo)
+        && (sync_lock, target, auto_select, source, height, audio, afx, feed, folder, style, language, others)
+            == (&b.sync_lock, &b.target, &b.auto_select, &b.source, &b.height, &b.audio, &b.afx, &b.feed, &b.folder, &b.style, &b.language, &b.others)
         && *fx == b.fx
 }
 
@@ -175,6 +175,7 @@ impl Project {
             sequences,
             comps,
             bins,
+            media_fields,
             active_sequence,
             stills,
             groups,
@@ -206,6 +207,8 @@ impl Project {
                 || (default_chosen, default_sample_rate, default_scaling, default_pixels, notes, folders) != (&old.default_chosen, &old.default_sample_rate, &old.default_scaling, &old.default_pixels, &old.notes, &old.folders)
                 // words of one's own stand in names and burn-ins, which are made when a job runs
                 || (vars, raw, burn, snapshots, handoffs, story) != (&old.vars, &old.raw, &old.burn, &old.snapshots, &old.handoffs, &old.story)
+                // fields of one's own: what is written in them, and how it is edited
+                || media_fields != &old.media_fields
                 // (what is under a name never changes)
                 || spaces != &old.spaces,
         }

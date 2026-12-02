@@ -3,10 +3,10 @@ use super::edit::{label_of, merge_key};
 use super::*;
 use pn_model::edit as ed;
 
-pub(super) const OPS: &[&str] = &["add", "set", "remove", "list", "next", "prev", "chapters"];
-pub(super) const DESC: &str = "Markers of the timeline and of clips (those stay on their content). op=add(at, clip?: on that clip, name?, note?, color?, dur?, keywords?, role?, title?, thumbnail?) ; set(id, at?, name?, note?, color?, dur?, keywords?, enabled?, role?, title?, thumbnail?) ; role=chapter: a chapter of the film begins there (none: no longer), with a title (default: the name) and the time of the picture that stands for it (default: its first one) ; chapters(from?, to?, min?): the chapters of a range (default: in to out, or everything) as a movie with chapters=true has them, what is wrong with them (shorter than min, default 10 s; without a title; picture in another chapter; first one behind the beginning; fewer than three) and text, the lines for a description ; without a chapter the markers with a name are the chapters ; remove(id) ; list(clip?, text?, color?) ; next, prev(at?, color?, text?): the marker before or behind a time (default the playhead), which goes there. All times are those of the timeline. A disabled marker is an outline: nothing snaps to it, nobody goes to it and it is not exported.";
+pub(super) const OPS: &[&str] = &["add", "set", "remove", "list", "next", "prev", "chapters", "annotate"];
+pub(super) const DESC: &str = "Markers of the timeline and of clips (those stay on their content). op=add(at, clip?: on that clip, name?, note?, color?, dur?, keywords?, role?, title?, thumbnail?, shapes?) ; annotate(id, shapes: [{kind: arrow|line|ellipse|rectangle|stroke, points: [[x, y], ...] parts of the frame 0 to 1 (two; a stroke has more), color?: \"#rrggbb\", width?: pixels of 1080 lines (6)}], keep?: after those that are there) draws on the picture of the marker, [] takes it away; seen in the viewer at its time, and in files with burn_annotations ; set(id, at?, name?, note?, color?, dur?, keywords?, enabled?, role?, title?, thumbnail?) ; role=chapter: a chapter of the film begins there (none: no longer), with a title (default: the name) and the time of the picture that stands for it (default: its first one) ; chapters(from?, to?, min?): the chapters of a range (default: in to out, or everything) as a movie with chapters=true has them, what is wrong with them (shorter than min, default 10 s; without a title; picture in another chapter; first one behind the beginning; fewer than three) and text, the lines for a description ; without a chapter the markers with a name are the chapters ; remove(id) ; list(clip?, text?, color?) ; next, prev(at?, color?, text?): the marker before or behind a time (default the playhead), which goes there. All times are those of the timeline. A disabled marker is an outline: nothing snaps to it, nobody goes to it and it is not exported.";
 pub(super) fn schema() -> Value {
-    obj(json!({"id": st("marker id"), "clip": st("op=add: the clip it belongs to (list: only those of this clip)."), "at": time_s(), "name": st("Name."), "note": st("Note."), "color": st("Label color."), "dur": dur_s("Length."), "keywords": strs("Keywords."), "text": st("Words in name, note or keywords."), "enabled": boolean("false hides it."), "role": en(&["chapter", "none"], "What it is for."), "title": st("Of the chapter."), "thumbnail": time_s(), "from": time_s(), "to": time_s(), "min": dur_s("Shortest chapter."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "timeline": tl_s()}))
+    obj(json!({"id": st("marker id"), "clip": st("op=add: the clip it belongs to (list: only those of this clip)."), "at": time_s(), "name": st("Name."), "note": st("Note."), "color": st("Label color."), "dur": dur_s("Length."), "keywords": strs("Keywords."), "text": st("Words in name, note or keywords."), "enabled": boolean("false hides it."), "shapes": objs("What is drawn: {kind, points, color, width}."), "keep": boolean("annotate: after what is drawn already."), "role": en(&["chapter", "none"], "What it is for."), "title": st("Of the chapter."), "thumbnail": time_s(), "from": time_s(), "to": time_s(), "min": dur_s("Shortest chapter."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "timeline": tl_s()}))
 }
 fn told(s: &Sequence, m: &ed::MarkerAt) -> Value {
     let k = m.marker;
@@ -16,6 +16,9 @@ fn told(s: &Sequence, m: &ed::MarkerAt) -> Value {
     }
     if !k.keywords.is_empty() {
         v["keywords"] = json!(k.keywords)
+    }
+    if !k.shapes.is_empty() {
+        v["shapes"] = json!(k.shapes)
     }
     if k.chapter.is_some() {
         v["chapter"] = json!({"title": k.title(), "thumbnail": time_json(s, k.thumb())})
@@ -27,6 +30,10 @@ fn told(s: &Sequence, m: &ed::MarkerAt) -> Value {
         }
     }
     v
+}
+/// What is drawn, as it can be.
+fn shapes(a: &Args) -> Result<Option<Vec<Drawing>>> {
+    super::review::shapes(a)
 }
 /// Words of a list, or of one text between commas.
 fn keywords(a: &Args) -> Option<Vec<String>> {
@@ -135,6 +142,7 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     color: color.unwrap_or(LabelColor::Blue),
                     off: a.bool("enabled") == Some(false),
                     keywords: keywords(a).unwrap_or_default(),
+                    shapes: shapes(a)?.unwrap_or_default(),
                     chapter: None,
                     others: None,
                 };
@@ -144,6 +152,18 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     None => ed::add_marker(p, seq.id, m)?,
                 };
                 json!({"id": id})
+            }
+            "annotate" => {
+                let id = a.id("id")?;
+                let x = ed::marker(&seq, id).with_context(|| format!("no marker:{id}"))?;
+                let mut m = Marker { t: x.t, ..x.marker.clone() };
+                let new = shapes(a)?.context("shapes is required: [{\"kind\": \"arrow\", \"points\": [[0.1, 0.1], [0.5, 0.5]]}], or [] for none")?;
+                if a.bool("keep") == Some(true) { m.shapes.extend(new) } else { m.shapes = new }
+                let most = pn_model::drawn::MAX_SHAPES;
+                ensure!(m.shapes.len() <= most, "a marker has at most {most} shapes, not {}", m.shapes.len());
+                let n = m.shapes.len();
+                ed::update_marker(p, seq.id, m)?;
+                json!({"shapes": n})
             }
             "set" => {
                 let id = a.id("id")?;

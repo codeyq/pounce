@@ -122,7 +122,7 @@ pub(crate) fn transition(
         "film_burn" => film_burn(c, &v, &a, &b, &course),
         "flash" => flash(c, &v, &a, &b, e),
         "pixelate" => pixelate(c, &v, &a, &b, e),
-        "morph_cut" => morph(c, &v, &a, &b, e),
+        "morph_cut" => c.overlap(|c| morph(c, &v, &a, &b, e)),
         k => {
             info.warn("fx", format!("'{k}' is not a video transition"));
             mix(c, MIX, &a, &b, [e, 0.0, 0.0], [0.0; 4])
@@ -143,7 +143,7 @@ fn mix(c: &mut Ctx, mode: i32, a: &Tex, b: &Tex, [p, soft, invert]: [f32; 3], co
 /// A colour that was chosen, as titles and generators show it: the reference white of the timeline is its white.
 pub(super) fn swatch(c: &Ctx, v: [f32; 4]) -> [f32; 4] {
     let plan = c.env.plan;
-    crate::titles::Encoding::new(plan.out, plan.project.color.paper_white, plan.peak).swatch(v)
+    crate::titles::Encoding::of(plan).swatch(v)
 }
 /// Out to the colour, a hold, and in again; the course runs once on each way. The colour is reached whatever the length is: the middle of an even
 /// number of frames lies between two of them, so it is held for a frame at least.
@@ -313,12 +313,13 @@ struct Follow {
 fn follow(c: &mut Ctx, a: &Tex, b: &Tex, t: f32, faces: Option<[[f32; 4]; 2]>) -> Result<Follow> {
     let (w, h) = (a.width(), a.height());
     let (bw, bh) = flow::base_size(w, h);
-    let mut pyramid = |t: &Tex| -> Result<Vec<Tex>> {
-        let y = flow::luma(c, t, bw, bh, [0.0, 0.0, 1.0, 1.0], [0.2126, 0.7152, 0.0722, 1.0])?;
-        flow::pyramid(c, y)
-    };
-    let (pa, pb) = (pyramid(a)?, pyramid(b)?);
-    let (ab, ba) = (flow::estimate(c, &pa, &pb, faces)?, flow::estimate(c, &pb, &pa, faces.map(|[p, q]| [q, p]))?);
+    let mut bases = vec![];
+    for t in [a, b] {
+        bases.push(flow::luma(c, t, bw, bh, [0.0, 0.0, 1.0, 1.0], [0.2126, 0.7152, 0.0722, 1.0])?)
+    }
+    let p = flow::pyramids(c, bases)?;
+    let (pa, pb) = (&p[0], &p[1]);
+    let [ab, ba] = flow::both_ways(c, pa, pb, faces)?;
     let mid = flow::at_time(c, &pa[0], &pb[0], &ab, &ba, t)?;
     let u = [[t, 0.0, w as f32, h as f32], [0.0; 4], [0.0; 4], [0.0; 4]];
     let trust = c.pass(&M, "tr_trust").ins(&[&mid, &ab, &ba, &pa[0], &pb[0]]).u(&u).at(bw, bh, Fmt::RG16Float)?;

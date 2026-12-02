@@ -306,6 +306,16 @@ pub(super) fn node(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 rotation: (v("rotation")[0] as f64).to_radians(),
             })
         }
+        // (strokes: what lies under them, as wide as their brush)
+        "paint" | "mask.paint" if !n.shapes.is_empty() => {
+            let pts: Vec<P2> = n.shapes.iter().filter(|s| !s.off).flat_map(|s| s.at(t0)).map(|p| [p.p[0] as f64, p.p[1] as f64]).collect();
+            let r = n.params.float(schema, "width", t0).max(24.0) as f64 / 2160.0;
+            let asp = s.aspect();
+            let of = |c: usize, x: f64, f: fn(f64, f64) -> f64, e: f64| pts.iter().map(|p| p[c]).fold(x, f) + e;
+            let (x0, x1) = (of(0, f64::MAX, f64::min, -r / asp), of(0, f64::MIN, f64::max, r / asp));
+            let (y0, y1) = (of(1, f64::MAX, f64::min, -r), of(1, f64::MIN, f64::max, r));
+            (!pts.is_empty()).then(|| Region::Polygon(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]))
+        }
         _ => {
             let pts: Vec<P2> = n
                 .shapes
@@ -412,8 +422,7 @@ pub(super) fn node(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
 fn outlines(e: &Effect, target: &str, t0: Time, asp: f64) -> Result<(Option<Region>, P2, WindowBase)> {
     let on: Vec<_> = e.masks.iter().filter(|m| !m.off).collect();
     ensure!(!on.is_empty(), "{target} has no outlines: mask op=add makes one");
-    let pts: Vec<P2> = on.iter().flat_map(|m| m.at(t0)).map(|p| [p.p[0] as f64, p.p[1] as f64]).collect();
-    let mid = [pts.iter().map(|p| p[0]).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64];
+    let mid = e.outlines_middle(t0).map(|m| m.map(f64::from)).with_context(|| format!("{target} has no outlines: mask op=add makes one"))?;
     let w = WindowBase::of(&Window { params: e.mask_params.clone(), ..Default::default() }, t0);
     let (co, si) = (w.rotation.to_radians().cos() * w.scale, w.rotation.to_radians().sin() * w.scale);
     let put = |p: P2| -> P2 {
@@ -520,27 +529,116 @@ pub(super) fn put_keys(p: &mut ParamSet, s: &'static pn_model::ParamSchema, id: 
             p.reset(id);
             p.set(s, id, k[0].v, None)?
         }
-        k => p.set_keys(s, id, k.to_vec())?,
+        // (all of them are found anew)
+        k => p.replace_keys(s, id, k.to_vec())?,
     }
     Ok(())
+}
+/// What has a track already, and whose: a window of a clip's grade, the outlines of an effect of a clip.
+enum Has {
+    Window(Id, Id),
+    Outlines(Id, Id),
+}
+impl Has {
+    fn of(app: &App, seq: &SequenceRef, target: &str) -> Result<Has> {
+        if let Some(w) = target.strip_prefix("window:").and_then(parse_id) {
+            let (owner, _) = super::super::color::find_window(&app.project(), seq, w)?;
+            ensure!(seq.clip(owner).is_some(), "{target} is not of a clip: what is attached goes with the picture of one");
+            return Ok(Has::Window(owner, w));
+        }
+        ensure!(target.starts_with("fx:"), "target: '{target}' has no track that something could be attached to; a window (window:5) and an effect with outlines (fx:88) can");
+        let (c, f) = super::super::graphics::fx_of(seq, target)?;
+        Ok(Has::Outlines(c, f))
+    }
+    fn clip(&self) -> Id {
+        let (Has::Window(c, _) | Has::Outlines(c, _)) = self;
+        *c
+    }
+    /// The motion that was tracked, in the frame of the timeline; where it is away (nothing was found there) it is lost.
+    fn motion(&self, s: &Shot, r: Reach, target: &str) -> Result<PlaneTrack> {
+        let key = |i: usize| s.shows[i].1;
+        let (asp, set, mid): (f64, pn_model::ParamSet, Box<dyn Fn(Time) -> P2>) = match self {
+            // a window lies in the frame
+            Has::Window(_, w) => {
+                let g = s.clip.grade.as_ref().context("the clip has no grade")?;
+                let w = g.nodes.iter().flat_map(|n| &n.windows).find(|x| x.id == *w).context("no such window")?.clone();
+                let p = w.params.clone();
+                (s.aspect(), p.clone(), Box::new(move |t| {
+                    let c = p.v2(schemas::window(), pn_model::schemas::wp::CENTER, t);
+                    [c.x as f64, c.y as f64]
+                }))
+            }
+            // outlines lie on the picture
+            Has::Outlines(_, f) => {
+                let e = s.clip.fx.iter().find(|e| e.id == *f).context("fx")?.clone();
+                let (sw, sh) = s.f.size();
+                outlines(&e, target, key(r.at), sw / sh)?;
+                let mid = move |t: Time| {
+                    let pts: Vec<[f32; 2]> = e.masks.iter().filter(|m| !m.off).flat_map(|m| m.at(t)).map(|p| p.p).collect();
+                    let k = pts.len().max(1) as f64;
+                    [pts.iter().map(|p| p[0] as f64).sum::<f64>() / k, pts.iter().map(|p| p[1] as f64).sum::<f64>() / k]
+                };
+                let set = s.clip.fx.iter().find(|e| e.id == *f).context("fx")?.mask_params.clone();
+                (sw / sh, set, Box::new(mid))
+            }
+        };
+        ensure!(["track_pos", "track_scale", "track_rotation"].iter().any(|k| set.animated(k)), "{target} follows nothing yet: motion_track(op={}, target={target}) first", if target.starts_with("fx:") { "node" } else { "run" });
+        let w = Window { params: set, ..Default::default() };
+        // where its middle is, how it is turned and how large: a map of the frame, in heights of it
+        let pose = |t: Time| {
+            let (b, m) = (WindowBase::of(&w, t), mid(t));
+            let (a, z) = (b.rotation.to_radians(), b.scale);
+            let turn = geom::similarity(z * a.cos(), z * a.sin(), [0.0; 2]);
+            (geom::compose(&geom::translation([(m[0] + b.pos[0]) * asp, m[1] + b.pos[1]]), &turn), b.pos)
+        };
+        let (from, at) = (pose(key(r.at)), |i: usize| pose(key(i)));
+        let own = matches!(self, Has::Outlines(..));
+        let on = |i: usize| if own { s.to_source(i) } else { geom::scaling(1.0, 1.0) };
+        let mut out = PlaneTrack { reference: r.at as i64, aspect: s.aspect(), center: [0.5; 2], radius: 0.1, dof: Dof::SIMILARITY, samples: vec![] };
+        for i in r.first..=r.end {
+            let (m, pos) = at(i);
+            let m = geom::compose(&geom::scaling(1.0 / asp, 1.0), &geom::compose(&geom::compose(&m, &geom::inverse(&from.0)), &geom::scaling(asp, 1.0)));
+            let m = geom::compose(&geom::inverse(&on(i)), &geom::compose(&m, &on(r.at)));
+            let away = pos.iter().any(|p| p.abs() > 2.0);
+            let status = if away { Status::Lost } else { Status::Tracked };
+            out.push(PlaneSample { frame: i as i64, matrix: m.0, status, confidence: if away { 0.0 } else { 1.0 }, inliers: 0, visible: 0, residual: 0.0 });
+        }
+        let m = mid(key(r.at));
+        out.center = geom::apply(&geom::inverse(&on(r.at)), [m[0] + from.1[0], m[1] + from.1[1]]);
+        Ok(out)
+    }
 }
 /// op=attach: the clip `follower` (a title, a graphic, a picture) moves with something in the picture of `clip`.
 pub(super) fn attach(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
-    let (clip, to) = (a.clip("clip", app, &seq)?, a.clip("follower", app, &seq)?);
+    let has = a.str("target").map(|t| Has::of(app, &seq, t)).transpose()?;
+    let clip = match &has {
+        Some(h) => {
+            let other = if a.get("clip").is_some() { Some(a.clip("clip", app, &seq)?) } else { None };
+            ensure!(other.is_none_or(|c| c == h.clip()), "{} is of clip:{}, not of the clip that is named", a.str("target").unwrap_or(""), h.clip());
+            h.clip()
+        }
+        None => a.clip("clip", app, &seq)?,
+    };
+    let to = a.clip("follower", app, &seq)?;
     let top = seq.clip(to).cloned().with_context(|| format!("no clip:{to}"))?;
     ensure!(clip != to, "a clip cannot be attached to itself");
     ensure!(seq.video.iter().any(|t| t.index_of(to).is_some()), "clip:{to} is not on a video track");
     let s = shot(app, a, &seq, clip, None)?;
     let r = reach(app, a, &s)?;
-    let region = region(a, None)?;
+    let region = if has.is_some() { Region::Full } else { region(a, None)? };
     let (scales, turns, hides) = (a.bool("scale").unwrap_or(true), a.bool("rotate").unwrap_or(true), a.bool("occlude").unwrap_or(false));
     // what is attached may stay upright and as large as it is; the thing turns and grows all the same, and is only followed when that is known
     let dof = Dof::SIMILARITY;
     let stop = Stop { c, stopped: Default::default() };
-    let t = follow(c, &s, r, &super::track::What::Region(region.clone(), dof), &stop, None)?;
-    let stopped = stop.kept(a)?;
-    let t = on_screen(&s, r, &t[0], &region);
+    let (t, stopped) = match (&has, a.str("target")) {
+        (Some(h), Some(target)) => (h.motion(&s, r, target)?, false),
+        _ => {
+            let t = follow(c, &s, r, &super::track::What::Region(region.clone(), dof), &stop, None)?;
+            let stopped = stop.kept(a)?;
+            (on_screen(&s, r, &t[0], &region), stopped)
+        }
+    };
     let (a0, b0) = found(&t)?;
     let (w, h) = (seq.width.max(1) as f64, seq.height.max(1) as f64);
     let v = schemas::clip_video();
@@ -557,7 +655,7 @@ pub(super) fn attach(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     for x in t.samples[a0..=b0].iter().filter(|x| x.status != Status::Lost) {
         // the motion near what is followed, in pixels: where its middle goes, how it turns and grows
         let m = geom::Mat3(x.matrix);
-        let c0 = region.center();
+        let c0 = t.center;
         let (p0, p1) = (px(c0), px(geom::apply(&m, c0)));
         let e = 0.02;
         let (ex, ey) = (px(geom::apply(&m, [c0[0] + e / s.aspect(), c0[1]])), px(geom::apply(&m, [c0[0], c0[1] + e])));
@@ -600,7 +698,7 @@ pub(super) fn attach(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if skip || k.is_empty() {
                 continue;
             }
-            c.video.set_keys(v, id, k.clone())?
+            c.video.replace_keys(v, id, k.clone())?
         }
         if hides && !lost.is_empty() {
             let hold = |t: Time, v: f32| Keyframe::new(t, v).with(pn_model::Interp::Hold);

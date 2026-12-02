@@ -40,16 +40,38 @@ impl Timeline {
             m = m.cmds(&["title.add", "subtitle.add"]);
         }
         m = m.cmds(&["track.add"]).sep();
-        m = m.cmds(&["track.lock", "track.sync", "track.autoSelect"]);
+        m = m.cmds(&["track.lock", "track.positionLock", "track.sync", "track.autoSelect"]);
         if k.kind != TrackKind::Subtitle {
             m = m.sub(tr("tl.destination").text, self.destination_items(s, k));
         }
         if k.kind == TrackKind::Audio {
-            m = m.cmd("audio.arm");
+            m = m.cmd("audio.arm").sub(format!("{}##track.layers", tr("tl.layers").text), self.layer_items(s, k));
         }
+        m = m.sub(format!("{}##track.folder", tr("tl.folder").text), folder_items(s, k));
         m = m.sub(format!("{}##track.display", ui.cmds.label("track.display")), self.display_items(&s.prefs, k)).cmd("track.lanes").sep();
         m = m.item("tl.reset_height", tr("tl.reset_height").text);
         m.sub(ui.cmds.label("object.label"), labels())
+    }
+    /// What can be done with the layers of a track of sound, or with it as one of them.
+    fn layer_items(&self, s: &Session, k: &Track) -> Menu {
+        let Some(q) = s.seq() else { return Menu::new() };
+        if k.feed.layer_of != 0 {
+            let on = auditions(s).contains(&(k.feed.layer_of, k.id));
+            let why = (q.mark_in.is_none() || q.mark_out.is_none()).then(|| tr("tl.layer_mark").text);
+            return Menu::new().item("tl.layer.hear", tr("tl.layer_hear").text).checked(on).item("tl.layer.promote", tr("tl.layer_promote").text).unavailable(why).sep().item("tl.layer.free", tr("tl.layer_free").text);
+        }
+        let mut m = Menu::new().item("tl.layer.new", tr("tl.layer_new").text);
+        if q.layers(k.id).next().is_some() {
+            return m.item("tl.layer.show", tr("tl.layers_show").text).checked(self.views.display(k).layers);
+        }
+        let mut to = Menu::new();
+        for t in q.audio.iter().filter(|t| t.id != k.id && t.feed.layer_of == 0) {
+            to = to.item(&format!("tl.layer.of.{}", t.id), format!("{}  {}", q.track_label(t.id), t.name));
+        }
+        if q.audio.iter().any(|t| t.id != k.id && t.feed.layer_of == 0) {
+            m = m.sub(format!("{}##track.layer_of", tr("tl.layer_of").text), to);
+        }
+        m
     }
     /// Which track of a source lands on this one.
     fn destination_items(&self, s: &Session, k: &Track) -> Menu {
@@ -66,7 +88,7 @@ impl Timeline {
         let d = self.views.display(k);
         if k.kind == TrackKind::Audio {
             let mut m = Menu::new();
-            for (id, key, v) in [("tl.wave.full", "tl.wave_full", Wave::Full), ("tl.wave.small", "tl.wave_small", Wave::Small), ("tl.wave.off", "tl.wave_off", Wave::Off)] {
+            for (id, key, v) in [("tl.wave.full", "tl.wave_full", Wave::Full), ("tl.wave.small", "tl.wave_small", Wave::Small), ("tl.wave.spectrum", "tl.wave_spectrum", Wave::Spectrum), ("tl.wave.off", "tl.wave_off", Wave::Off)] {
                 m = m.item(id, tr(key).text).checked(d.wave == v);
             }
             on_clips(m.sep().item("tl.wave.mirrored", tr("tl.wave_mirrored").text).checked(d.mirrored), prefs)
@@ -103,13 +125,13 @@ impl Timeline {
             Some(o) => {
                 let extra = match o {
                     Obj::Clip(i) => crate::menus::clip_items(ui, s, *i),
-                    Obj::Cut(..) => Menu::new().cmds(&["transition.add", "transition.toggle", "trim.extend", "trim.extendRipple", "trim.extendOpen", "clip.byNumber", "cut.join", "selection.side", "selection.av"]).sep().cmds(&["trim.head", "trim.tail"]),
+                    Obj::Cut(..) => Menu::new().cmds(&["transition.add", "transition.toggle", "trim.extend", "trim.extendRipple", "trim.extendOpen", "trim.backFive", "trim.forwardFive", "play.loopEdit", "clip.byNumber", "cut.join", "selection.side", "selection.av"]).sep().cmds(&["trim.head", "trim.tail"]),
                     Obj::Transition(..) => Menu::new()
                         .cmds(&["transition.toggle", "transition.alignStart", "transition.alignCenter", "transition.alignEnd"])
                         .sep()
                         .cmds(&["transition.fit", "transition.trim", "transition.short"])
                         .sep()
-                        .cmds(&["transition.replaceAll", "transition.makeDefault", "transition.addAll"]),
+                        .cmds(&["transition.wipe", "transition.replaceAll", "transition.makeDefault", "transition.addAll"]),
                     Obj::Track(i) => match q.track(*i) {
                         Some(k) => self.track_menu(ui, s, k, f.gap.as_ref()),
                         None => Menu::new(),
@@ -158,6 +180,27 @@ impl Timeline {
             super::head::destine(ui, s, k.id, n);
             return;
         }
+        if let (Some(v), Some(k)) = (id.strip_prefix("tl.layer."), &track) {
+            let (name, of) = (q.track_label(k.id), q.track_label(k.feed.layer_of));
+            let label = format!("{} · {name}", tr("tl.layers").text);
+            let args = match v {
+                "new" => json!({"op": "layer", "of": name, "label": label}),
+                "free" => json!({"op": "layer", "track": name, "of": "none", "label": label}),
+                "promote" => json!({"op": "promote", "layer": name, "label": label}),
+                "hear" => json!({"op": "audition", "track": of, "layer": if auditions(s).contains(&(k.feed.layer_of, k.id)) { "none".to_string() } else { name }}),
+                "show" => {
+                    let on = !self.views.display(k).layers;
+                    self.views.set_display(ui, k, |d| d.layers = on);
+                    return;
+                }
+                _ => {
+                    let Some(to) = v.strip_prefix("of.").and_then(|i| i.parse::<Id>().ok()) else { return };
+                    json!({"op": "layer", "track": name, "of": q.track_label(to), "label": label})
+                }
+            };
+            s.run(ui, "audio_record", args);
+            return;
+        }
         // the display of every selected track of the kind changes with it
         let tracks: Vec<TrackRef> = match &track {
             Some(k) => {
@@ -166,9 +209,22 @@ impl Timeline {
             }
             None => vec![],
         };
+        if let (Some(v), Some(k)) = (id.strip_prefix("tl.folder."), &track) {
+            let names: Vec<String> = tracks.iter().map(|t| q.track_label(t.id)).collect();
+            let label = format!("{} · {}", tr("tl.folder").text, names.join(", "));
+            let args = match v {
+                "new" => json!({"op": "folder", "tracks": names, "label": label}),
+                "none" => json!({"op": "folder", "tracks": names, "folder": "none", "label": label}),
+                "closed" => json!({"op": "folder", "folder": format!("folder:{}", k.folder), "closed": q.folder(k.folder).is_none_or(|f| !f.closed), "label": label}),
+                n => json!({"op": "folder", "tracks": names, "folder": format!("folder:{n}"), "label": label}),
+            };
+            s.run(ui, "track", args);
+            return;
+        }
         let wave = |v: &str| match v {
             "full" => Wave::Full,
             "small" => Wave::Small,
+            "spectrum" => Wave::Spectrum,
             _ => Wave::Off,
         };
         let pic = |v: &str| match v {
@@ -196,9 +252,9 @@ impl Timeline {
                     self.views.set_display(ui, k, |d| d.mirrored = on);
                 }
             }
-            "tl.written.durations" | "tl.written.labels" => {
+            "tl.written.durations" | "tl.written.labels" | "tl.written.roles" => {
                 let mut p = s.prefs.clone();
-                let on = if id.ends_with("labels") { &mut p.clip_labels } else { &mut p.clip_durations };
+                let on = match id { "tl.written.labels" => &mut p.clip_labels, "tl.written.roles" => &mut p.clip_roles, _ => &mut p.clip_durations };
                 *on = !*on;
                 s.set_prefs(p);
             }
@@ -226,11 +282,26 @@ impl Timeline {
         }
     }
 }
+/// Which layers the listener hears instead of their tracks.
+fn auditions(s: &Session) -> Vec<(Id, Id)> {
+    s.app.engine.sound.opened().map(|p| p.auditions()).unwrap_or_default()
+}
+fn folder_items(s: &Session, k: &Track) -> Menu {
+    let Some(q) = s.seq() else { return Menu::new() };
+    let mut m = Menu::new().item("tl.folder.new", tr("tl.folder_new").text).item("tl.folder.none", tr("tl.folder_none").text).checked(k.folder == 0);
+    for f in &q.folders {
+        m = m.item(&format!("tl.folder.{}", f.id), f.name.clone()).checked(f.id == k.folder);
+    }
+    if let Some(f) = q.folder(k.folder) {
+        m = m.sep().item("tl.folder.closed", tr("tl.folder_closed").text).checked(f.closed);
+    }
+    m
+}
 /// What stands on the clips of every track: the settings (7.9), where they are seen.
 fn on_clips(m: Menu, p: &crate::prefs::Prefs) -> Menu {
     let mut m = m.sep().section(tr("tl.written").text);
     for (i, n) in crate::prefs::CLIP_NAMES.iter().enumerate() {
         m = m.item(&format!("tl.written.{}", n.0), pick(n.1, n.2)).checked(p.clip_names as usize == i);
     }
-    m.sep().item("tl.written.durations", tr("tl.written_durations").text).checked(p.clip_durations).item("tl.written.labels", tr("tl.written_labels").text).checked(p.clip_labels)
+    m.sep().item("tl.written.durations", tr("tl.written_durations").text).checked(p.clip_durations).item("tl.written.labels", tr("tl.written_labels").text).checked(p.clip_labels).item("tl.written.roles", tr("tl.written_roles").text).checked(p.clip_roles)
 }

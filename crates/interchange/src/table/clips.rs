@@ -92,7 +92,7 @@ pub(crate) fn write(p: &Project, s: &Sequence, tabs: bool, notes: &mut Notes) ->
                 &link,
                 m.map_or("", |m| &m.name),
                 m.map_or("", |m| &m.info.reel),
-                &if c.stream > 0 { (c.stream + 1).to_string() } else { String::new() },
+                &if c.stream > 0 && c.stream != pn_model::ALL_STREAMS { (c.stream + 1).to_string() } else { String::new() },
                 if c.label == LabelColor::None { "" } else { labels::id(c.label) },
                 &c.note,
                 m.map_or("", |m| &m.path),

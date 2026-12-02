@@ -52,6 +52,30 @@ pub struct Cmd {
     /// The compute encoder that was used last, for the kernels that follow directly: an encoder of its own for each of sixty small ones costs more than
     /// they do. Its dispatches run one after the other, as those of encoders do.
     open: Option<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>>,
+    /// Kernels run beside each other (`Cmd::overlap`): what those since the last barrier use.
+    beside: Beside,
+    /// Its place among those that are begun or run (`line`).
+    turn: Option<line::Turn>,
+}
+/// Textures that are read, textures that are written, buffers that are used: addresses, each at most once or twice.
+#[derive(Default)]
+struct Beside {
+    on: bool,
+    read: Vec<usize>,
+    written: Vec<usize>,
+    bufs: Vec<usize>,
+    /// There was a kernel since the encoder began.
+    any: bool,
+    /// What the next kernel lists its own in (the memory of it is used again).
+    spare: (Vec<(usize, usize)>, Vec<usize>),
+}
+impl Beside {
+    fn fresh(&mut self) {
+        self.read.clear();
+        self.written.clear();
+        self.bufs.clear();
+        self.any = false
+    }
 }
 static BUSY_US: AtomicU64 = AtomicU64::new(0);
 /// GPU time of all command buffers of this process that have finished, in microseconds. The load is its growth per time.
@@ -129,14 +153,27 @@ impl Slice {
     }
 }
 
-struct Payload(#[allow(dead_code)] Keep, Done);
+struct Payload(#[allow(dead_code)] Keep, Done, Option<line::Turn>);
 impl Cmd {
-    pub(crate) fn new(q: &Queue, label: &str) -> Cmd {
+    pub(crate) fn new(q: &Queue, label: &str, turn: Option<line::Turn>) -> Cmd {
         let cb = q.q.commandBuffer().expect("command buffer");
+        line::begin();
         cb.setLabel(Some(&NSString::from_str(label)));
         count::add(|w| w.buffers += 1);
         let wrong = fault::any() && fault::take(&format!("gpu.{label}"));
-        Cmd { cb, pool: q.pool.clone(), keep: Keep::default(), done: vec![], chunk: None, failed: None, after: vec![], wrong, open: None }
+        Cmd {
+            cb,
+            pool: q.pool.clone(),
+            keep: Keep::default(),
+            done: vec![],
+            chunk: None,
+            failed: None,
+            after: vec![],
+            wrong,
+            open: None,
+            beside: Beside::default(),
+            turn,
+        }
     }
     /// This draws with what another command buffer draws (on this queue, handed over before): when that goes wrong, so has this.
     pub fn after(&mut self, f: &Fence) {
@@ -189,6 +226,18 @@ impl Cmd {
         if let Some(e) = self.open.take() {
             e.endEncoding()
         }
+        self.beside.fresh()
+    }
+    /// From here on kernels run beside each other and only wait for those whose results they read, or whose place they write over; `false`: one after the
+    /// other again. For work that has parts that do not depend on each other, encoded side by side: a wait is one for everything before it.
+    /// What the kernels write must be textures or whole buffers of the pool, none of them seen in two ways (a view of the other). What it was before.
+    pub fn overlap(&mut self, on: bool) -> bool {
+        let was = self.beside.on;
+        if on != was {
+            self.close();
+            self.beside.on = on
+        }
+        was
     }
     pub fn transient<T: bytemuck::Pod>(&mut self, data: &[T]) -> Slice {
         let n = std::mem::size_of_val(data).max(16);
@@ -241,14 +290,16 @@ impl Cmd {
     pub fn compute<R>(&mut self, label: &str, f: impl FnOnce(&mut ComputeEnc) -> R) -> R {
         if self.failed.is_none() && self.open.is_none() {
             count::add(|w| w.encoders += 1);
-            self.open = Some(self.cb.computeCommandEncoder().expect("compute encoder"));
+            let kind = if self.beside.on { MTLDispatchType::Concurrent } else { MTLDispatchType::Serial };
+            self.open = Some(self.cb.computeCommandEncoderWithDispatchType(kind).expect("compute encoder"));
         }
         if let Some(e) = &self.open {
             count::kernel(label);
             // (how a trace tells them apart)
             e.pushDebugGroup(&NSString::from_str(label));
         }
-        f(&mut ComputeEnc { e: self.open.clone(), cmd: self, cur: None, finished: 0, bytes: [0; 16] })
+        let (bound, bufs) = std::mem::take(&mut self.beside.spare);
+        f(&mut ComputeEnc { e: self.open.clone(), cmd: self, cur: None, finished: 0, bytes: [0; 16], bound, bufs })
     }
     fn blit(&mut self, f: impl FnOnce(&ProtocolObject<dyn MTLBlitCommandEncoder>)) {
         self.close();
@@ -300,7 +351,7 @@ impl Cmd {
             return Fence(Err(e));
         }
         let done = std::mem::take(&mut self.done);
-        let payload = Mutex::new(Some(Payload(std::mem::take(&mut self.keep), done)));
+        let payload = Mutex::new(Some(Payload(std::mem::take(&mut self.keep), done, self.turn.take())));
         let (after, wrong) = (self.after.clone(), self.wrong);
         let block = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
             // SAFETY: Metal passes a valid command buffer to its completion handler.
@@ -311,7 +362,7 @@ impl Cmd {
                 let why = cb.error().map(|e| e.localizedDescription().to_string());
                 loge!("gpu", "command buffer failed: {}", why.unwrap_or_else(|| "what it draws with failed".into()))
             }
-            if let Some(Payload(mut k, done)) = payload.lock().take() {
+            if let Some(Payload(mut k, done, _turn)) = payload.lock().take() {
                 // callbacks may finish the pictures
                 k.writing.clear();
                 let t = GpuTiming { gpu_ms: (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3, ok };
@@ -331,6 +382,7 @@ impl Drop for Cmd {
     fn drop(&mut self) {
         // (also while a panic unwinds)
         self.close();
+        line::end();
         let done = std::mem::take(&mut self.done);
         if !done.is_empty() {
             // never on this thread: callers may hold locks the callbacks take
@@ -340,6 +392,14 @@ impl Drop for Cmd {
 }
 /// Runs on a thread of Metal: a panic must not unwind into it.
 fn finish(done: Done, t: GpuTiming) {
+    struct Told;
+    impl Drop for Told {
+        fn drop(&mut self) {
+            line::end()
+        }
+    }
+    line::begin();
+    let _told = Told;
     for f in done {
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(t))).is_err() {
             loge!("gpu", "a completion callback panicked")
@@ -381,6 +441,7 @@ impl RenderEnc<'_> {
     pub fn tex(&mut self, i: usize, t: &Tex) {
         assert!(i < 128);
         self.cmd.hold_tex(t);
+        count::read(t);
         if let Some(e) = self.on() {
             // SAFETY: index bounded; the texture is kept alive by the Cmd.
             unsafe { e.setFragmentTexture_atIndex(Some(t.raw()), i) }
@@ -473,10 +534,13 @@ pub struct ComputeEnc<'c> {
     e: Option<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>>,
     cmd: &'c mut Cmd,
     cur: Option<ComputePso>,
-    /// Slots that hold a finished picture, one bit each.
+    /// Slots that hold what no kernel writes: a finished picture, one that only passes draw into. One bit each.
     finished: u128,
     /// Bytes of a pixel of what the first slots hold.
     bytes: [u8; 16],
+    /// Slots and addresses of textures, addresses of buffers, when kernels run beside each other.
+    bound: Vec<(usize, usize)>,
+    bufs: Vec<usize>,
 }
 impl Drop for ComputeEnc<'_> {
     fn drop(&mut self) {
@@ -484,6 +548,9 @@ impl Drop for ComputeEnc<'_> {
         if let (Some(e), None) = (self.e.take(), &self.cmd.failed) {
             e.popDebugGroup()
         }
+        self.bound.clear();
+        self.bufs.clear();
+        self.cmd.beside.spare = (std::mem::take(&mut self.bound), std::mem::take(&mut self.bufs))
     }
 }
 impl ComputeEnc<'_> {
@@ -503,9 +570,16 @@ impl ComputeEnc<'_> {
     pub fn tex(&mut self, i: usize, t: &Tex) {
         assert!(i < 128);
         self.cmd.hold_tex(t);
-        self.finished = self.finished & !(1 << i) | u128::from(!t.0.writable) << i;
+        self.finished = self.finished & !(1 << i) | u128::from(!t.writable()) << i;
+        if self.cur.as_ref().is_some_and(|p| p.writes >> i & 1 == 0) {
+            count::read(t)
+        }
         if let Some(b) = self.bytes.get_mut(i) {
             *b = bytes_per_pixel(t.format()) as u8
+        }
+        if self.cmd.beside.on {
+            self.bound.retain(|b| b.0 != i);
+            self.bound.push((i, Arc::as_ptr(&t.0) as usize))
         }
         if let Some(e) = self.on() {
             // SAFETY: index bounded; kept alive by the Cmd.
@@ -520,7 +594,7 @@ impl ComputeEnc<'_> {
     /// A kernel writes nothing that others may be reading as finished.
     fn check(&mut self) {
         if self.cur.as_ref().is_some_and(|p| p.writes & self.finished != 0) {
-            self.cmd.fail("a finished picture cannot be written by a kernel")
+            self.cmd.fail("a finished picture, or one that only passes draw into, cannot be written by a kernel")
         }
     }
     pub fn sampler(&mut self, i: usize, s: Samp) {
@@ -543,7 +617,29 @@ impl ComputeEnc<'_> {
         }
     }
     pub fn buf(&mut self, i: usize, b: &Buf) {
+        if self.cmd.beside.on {
+            self.bufs.push(Arc::as_ptr(&b.i) as usize)
+        }
         self.slice(i, &Slice::whole(b))
+    }
+    /// How many kernels begin when this one does not begin with those before: 1, or 0.
+    fn wait(&mut self) -> u64 {
+        let w = self.cur.as_ref().map_or(0, |p| p.writes);
+        let (true, Some(e), b) = (self.cmd.beside.on, &self.e, &mut self.cmd.beside) else { return 1 };
+        let written = |slot: usize| slot < 128 && w >> slot & 1 == 1;
+        let meets = self.bound.iter().any(|(i, t)| b.written.contains(t) || written(*i) && b.read.contains(t))
+            || self.bufs.iter().any(|x| b.bufs.contains(x));
+        let first = !b.any;
+        if meets {
+            e.memoryBarrierWithScope(MTLBarrierScope::Textures | MTLBarrierScope::Buffers);
+            b.fresh()
+        }
+        for (i, t) in &self.bound {
+            if written(*i) { b.written.push(*t) } else { b.read.push(*t) }
+        }
+        b.bufs.extend(&self.bufs);
+        b.any = true;
+        (first || meets) as u64
     }
     pub fn threadgroup_memory(&mut self, i: usize, bytes: usize) {
         assert!(i < 8);
@@ -561,8 +657,9 @@ impl ComputeEnc<'_> {
         let bytes = self.writes();
         let p = self.cur.as_ref().expect("dispatch without pipeline");
         let (tw, th) = (p.tew, (p.max / p.tew).max(1));
+        let turns = self.wait();
         if let Some(e) = self.on() {
-            count::dispatch(w, h, bytes);
+            count::dispatch(w, h, bytes, turns);
             let grid = MTLSize { width: w, height: h, depth: 1 };
             e.dispatchThreads_threadsPerThreadgroup(grid, MTLSize { width: tw, height: th, depth: 1 })
         }
@@ -570,8 +667,9 @@ impl ComputeEnc<'_> {
     pub fn dispatch_groups(&mut self, gw: usize, gh: usize, tw: usize, th: usize) {
         self.check();
         let bytes = self.writes();
+        let turns = self.wait();
         if let Some(e) = self.on() {
-            count::dispatch(gw * tw, gh * th, bytes);
+            count::dispatch(gw * tw, gh * th, bytes, turns);
             let groups = MTLSize { width: gw, height: gh, depth: 1 };
             e.dispatchThreadgroups_threadsPerThreadgroup(groups, MTLSize { width: tw, height: th, depth: 1 })
         }

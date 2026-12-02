@@ -3,7 +3,7 @@ use pn_ui::core::{Event, Headless, MouseButton};
 use pn_ui::prelude::*;
 
 fn display(id: u32, main: bool, w: f32, h: f32, scale: f32, headroom: f32) -> Display {
-    Display { id, name: format!("Display {id}"), size: vec2(w, h), scale, main, hz: 60.0, headroom }
+    Display { id, name: format!("Display {id}"), size: vec2(w, h), scale, main, hz: 60.0, headroom, now: headroom, reference: 0.0 }
 }
 fn two_displays() -> Headless {
     let mut h = Headless::new(400.0, 300.0, 2.0);

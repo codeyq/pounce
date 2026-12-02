@@ -7,6 +7,7 @@ pub mod retime;
 pub mod rhythm;
 pub mod sections;
 pub mod spectrum;
+pub mod tone;
 pub mod switch;
 pub mod sync;
 

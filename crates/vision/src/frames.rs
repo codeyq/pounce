@@ -544,21 +544,37 @@ fn encode(cmd: &mut Cmd, src: &dyn VideoSource, f: &VideoFrame, want: &Want) -> 
     cmd.keep(f.pb.clone());
     Ok(Job { index: f.index, pts: f.pts, luma, picture, pixels, concealed: f.concealed })
 }
-/// The source of a media item, with the data range the renderer uses for it: detectors and statistics see the levels that the viewer shows.
+/// The source of a media item as the renderer shows it: with the data range, the turn and the shape of the pixels that a person chose. Detectors and statistics
+/// see what the viewer shows.
 pub fn of_media(src: Arc<dyn VideoSource>, m: &MediaItem) -> Arc<dyn VideoSource> {
-    match m.full_range() {
-        Some(full) => Arc::new(Ranged { src, full }),
-        None => src,
+    let (turn, par) = (m.decode.turn % 360, m.decode.aspect());
+    let info = (turn != 0 || par.is_some()).then(|| {
+        let mut i = src.info().clone();
+        // (the file's own shape is that of the upright picture; its pixels are wide along the rows that lie in it)
+        if let Some(par) = par.filter(|p| *p > 0.0) {
+            let own = if i.par > 0.0 { i.par } else { 1.0 };
+            let wide = |n: u32| ((n as f64 * par / own).round() as u32).max(1);
+            if i.rotation % 180 == 90 { i.height = wide(i.height) } else { i.width = wide(i.width) }
+            i.par = par
+        }
+        if turn % 180 == 90 {
+            (i.width, i.height) = (i.height, i.width)
+        }
+        i.rotation = (i.rotation + turn) % 360;
+        i
+    });
+    match (m.full_range(), info) {
+        (None, None) => src,
+        (full, info) => Arc::new(Dressed { src, full, info }),
     }
 }
-struct Ranged {
+struct Dressed {
     src: Arc<dyn VideoSource>,
-    full: bool,
+    full: Option<bool>,
+    info: Option<pn_model::VideoStream>,
 }
-fn ranged(f: FrameRef, full: bool) -> FrameRef {
-    if f.color.full_range == full {
-        return f;
-    }
+fn ranged(f: FrameRef, full: Option<bool>) -> FrameRef {
+    let Some(full) = full.filter(|r| f.color.full_range != *r) else { return f };
     Arc::new(VideoFrame {
         pb: f.pb.clone(),
         index: f.index,
@@ -571,9 +587,9 @@ fn ranged(f: FrameRef, full: bool) -> FrameRef {
         concealed: f.concealed,
     })
 }
-impl VideoSource for Ranged {
+impl VideoSource for Dressed {
     fn info(&self) -> &pn_model::VideoStream {
-        self.src.info()
+        self.info.as_ref().unwrap_or_else(|| self.src.info())
     }
     fn frame_count(&self) -> i64 {
         self.src.frame_count()

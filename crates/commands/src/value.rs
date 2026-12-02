@@ -72,24 +72,7 @@ pub(crate) fn clamped() -> usize {
 }
 /// Names of the components of a vector, in order.
 pub fn components(schema: &str, d: &ParamDef) -> &'static [&'static str] {
-    match (schema, d.id) {
-        _ if d.ty.comps() < 2 => &[],
-        (_, "crop") | ("window", "softness") => &["left", "right", "top", "bottom"],
-        (_, "size" | "region_size") if d.ty == ParamType::Vec2 => &["w", "h"],
-        ("node", "qual_hue") | ("beauty", "hue") => &["center", "width", "soft"],
-        ("node", "qual_clean") => &["noise", "black", "white", "blur"],
-        ("node", "curve_mix") => &["y", "r", "g", "b"],
-        ("node", i) if i.starts_with("qual_") => &["low", "high", "soft_low", "soft_high"],
-        ("node", "hdr_ranges") => &["black", "dark", "shadow", "falloff"],
-        ("node", "hdr_ranges2") => &["light", "high", "specular", "unused"],
-        ("node", i) if i.starts_with("hdr_") => &["x", "y", "exposure", "saturation"],
-        ("node", i) if i.starts_with("mix_") || i.ends_with("_rgb") => &["r", "g", "b"],
-        ("gamut_compress", _) => &["cyan", "magenta", "yellow"],
-        _ if d.ty == ParamType::Color => &["r", "g", "b", "a"],
-        _ if d.ty == ParamType::Vec4 => &["r", "g", "b", "master"],
-        _ if d.ty == ParamType::Vec2 => &["x", "y"],
-        _ => &["x", "y", "z"],
-    }
+    pn_model::params::axis_names(schema, d)
 }
 /// The value as a list (null = stays) when it names components or is one number for a pair; otherwise as it came.
 pub fn vector(s: &ParamSchema, d: &ParamDef, v: &Value) -> Result<Value> {
@@ -119,7 +102,7 @@ pub fn vector(s: &ParamSchema, d: &ParamDef, v: &Value) -> Result<Value> {
             out["keys"] = json!(keys.collect::<Result<Vec<Value>>>()?);
             Ok(out)
         }
-        Value::Object(m) if !m.is_empty() && !m.contains_key("enabled") && !m.contains_key("link") => {
+        Value::Object(m) if !m.is_empty() && !m.contains_key("enabled") && !m.contains_key("link") && !m.contains_key("axes") => {
             let mut out = vec![Value::Null; n];
             for (k, x) in m {
                 let at = names.iter().position(|c| c == k).or((k == "y" && names.get(3) == Some(&"master")).then_some(3));
@@ -157,6 +140,7 @@ pub fn set(ps: &mut ParamSet, s: &'static ParamSchema, id: &str, v: &Value, key_
         ("ir", _, _) if s.id == pn_audio::ir::KIND => json!(crate::responses::path(v)?),
         ("audio_of", _, Some(q)) if s.id == "job" && !v.is_null() => json!(crate::sound_file::source(q, v)?),
         ("burn_track", _, Some(q)) if s.id == "job" && !v.is_null() => json!(crate::tools::burn_track(q, v)?),
+        ("matte_of", _, Some(q)) if s.id == "job" && !v.is_null() => json!(crate::sound_file::matte_of(q, v)?),
         _ => vector(s, d, v)?,
     };
     if let (true, Some(f)) = (s.id == "title" && id == "font", v.as_str()) {
@@ -184,7 +168,46 @@ pub fn set(ps: &mut ParamSet, s: &'static ParamSchema, id: &str, v: &Value, key_
             }
         }
     }
-    ps.set_json(s, id, &v, key_time)
+    ps.set_json(s, id, &v, key_time)?;
+    exactly(ps, d, &v);
+    Ok(())
+}
+/// Of a number of which 24 bits hold too little, what was given (`pn_model::exact`); of keyframes that is said, because they have none.
+fn exactly(ps: &mut ParamSet, d: &ParamDef, v: &Value) {
+    if !pn_model::exact::wide(d) {
+        return;
+    }
+    let number = |v: &Value| match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(t) => t.trim().parse().ok(),
+        _ => None,
+    };
+    // (a switch or an expression alone leaves the number as it is)
+    let given = match v {
+        Value::Object(m) => match m.get("value") {
+            None if !m.contains_key("keys") => return,
+            x => x.unwrap_or(&Value::Null),
+        },
+        x => x,
+    };
+    pn_model::exact::keep(ps, d, if ps.animated(d.id) { None } else { number(given) });
+    let keys: Vec<&Value> = match v.get("keys").and_then(Value::as_array) {
+        Some(k) => k.iter().filter_map(|k| k.get("v")).collect(),
+        None if ps.animated(d.id) => vec![v],
+        None => vec![],
+    };
+    for x in keys.into_iter().filter_map(number) {
+        let held = (x as f32) as f64;
+        if (held - x).abs() > 5e-4 {
+            warn(format!("{}: a keyframe holds {x} as {held}; without keyframes the number is exact (let the progress of it move instead)", d.id))
+        }
+    }
+}
+/// The sum or the product of a number that is kept exactly.
+pub(crate) fn changed(ps: &mut ParamSet, d: &ParamDef, was: Option<f64>, add: f64, mul: f64) {
+    if let Some(x) = was.filter(|_| pn_model::exact::wide(d) && !ps.animated(d.id)) {
+        pn_model::exact::keep(ps, d, Some((x + add) * mul))
+    }
 }
 /// Sets components that were computed. What the parameter cannot hold is told like a value that was given.
 pub(crate) fn put(ps: &mut ParamSet, s: &'static ParamSchema, id: &str, v: [f32; 4], key_time: Option<Time>) -> Result<()> {
@@ -243,6 +266,10 @@ pub(crate) fn shown(q: &Sequence, id: &str, v: Value) -> Value {
     if id == "audio_of" {
         return json!(crate::sound_file::shown(q, v.as_str().unwrap_or("")));
     }
+    if id == "matte_of" {
+        let t = v.as_str().unwrap_or("");
+        return json!(if t.is_empty() { "none".into() } else if pn_engine::export::matte_of(q, t).is_ok() { t.to_string() } else { format!("{t} (gone)") });
+    }
     if id == "burn_track" {
         return json!(crate::tools::burnt(q, v.as_str().unwrap_or("")));
     }
@@ -280,6 +307,18 @@ pub(crate) fn named(d: &ParamDef, v: &Value) -> Result<()> {
 }
 /// What a value outside of the range of a parameter becomes is said, never silent.
 fn note_range(s: &ParamSchema, d: &ParamDef, v: &Value) {
+    // of an axis, what is said of it
+    for (c, x) in v.get("axes").and_then(Value::as_array).into_iter().flatten().enumerate().take(d.ty.comps()) {
+        let list: Vec<&Value> = x.get("keys").and_then(Value::as_array).map_or(vec![x], |k| k.iter().filter_map(|k| k.get("v")).collect());
+        for n in list.into_iter().filter_map(Value::as_f64) {
+            let (mut asked, mut given) = (d.def, vec![false; d.ty.comps()]);
+            (asked[c], given[c]) = (n as f32, true);
+            note_components(s, d, &asked, &given)
+        }
+    }
+    if v.get("axes").is_some() {
+        return;
+    }
     let values: Vec<&Value> = match v.get("keys").and_then(Value::as_array) {
         Some(k) => k.iter().filter_map(|k| k.get("v")).collect(),
         None => vec![v.get("value").unwrap_or(v)],

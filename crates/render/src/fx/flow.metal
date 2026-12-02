@@ -6,7 +6,7 @@ inline float lum(texture2d<float> t, float2 p, float2 is) { return t.sample(sLin
 // Smallest zero-mean patch difference wins among candidates, then Gauss-Newton with the (constant) template Hessian. One SIMD group works on
 // one patch, every thread on two of its 64 pixels, so nothing spills to memory and even tiny levels finish quickly.
 kernel void fl_patch(texture2d<float, access::write> o [[texture(0)]], texture2d<float> A [[texture(4)]], texture2d<float> B [[texture(5)]], texture2d<float> coarse [[texture(6)]], constant FlowU& u [[buffer(0)]],
-                     uint2 g [[threadgroup_position_in_grid]], uint li [[thread_index_in_threadgroup]]) {
+                     uint2 g [[threadgroup_position_in_grid]], uint li [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
     float2 sz = tsize(A), is = 1.0f / sz, org = float2(g) * 4 - 1.5f; // centre of the first pixel of the patch
     int2 mx = int2(sz) - 1, bp = int2(g) * 4 - 2; uint2 xy = uint2((li * 2) & 7, (li * 2) >> 3); int2 q0 = bp + int2(xy), q1 = q0 + int2(1, 0);
     #define RD(p) A.read(uint2(clamp(p, int2(0), mx))).r
@@ -17,10 +17,11 @@ kernel void fl_patch(texture2d<float, access::write> o [[texture(0)]], texture2d
     float3 H = simd_sum(float3(dot(gx, gx), dot(gx, gy), dot(gy, gy))) + float3(2e-3f, 0, 2e-3f); float det = H.x * H.z - H.y * H.y;
     float2 p0 = org + float2(xy), ctr = org + 3.5f, best = float2(0); float cost = 1e9f;
     bool has = u.a.x > 0.5f; const int N = 13; int nc = has ? N + 1 : 1; float2 cis = 1.0f / tsize(coarse);
+    // the motion predicted here and around; thin things are a texel wide in the coarser level. Every thread looks up one of them for all
+    const float2 off[N] = {float2(0), float2(8, 0), float2(-8, 0), float2(0, 8), float2(0, -8), float2(2, 0), float2(-2, 0), float2(0, 2), float2(0, -2), float2(4, 0), float2(-4, 0), float2(0, 4), float2(0, -4)};
+    const float2 seen = has ? coarse.sample(sLin, (ctr + off[min(lane, uint(N - 1))]) * 0.5f * cis, level(0)).rg * 2 : float2(0);
     for (int c = 0; c < nc; c++) {
-        float2 f = float2(0);
-        // the motion predicted here and around; thin things are a texel wide in the coarser level
-        if (has && c < N) { const float2 off[N] = {float2(0), float2(8, 0), float2(-8, 0), float2(0, 8), float2(0, -8), float2(2, 0), float2(-2, 0), float2(0, 2), float2(0, -2), float2(4, 0), float2(-4, 0), float2(0, 4), float2(0, -4)}; f = coarse.sample(sLin, (ctr + off[c]) * 0.5f * cis, level(0)).rg * 2; }
+        float2 f = has && c < N ? simd_shuffle(seen, ushort(c)) : float2(0);
         float2 v = float2(lum(B, p0 + f, is), lum(B, p0 + f + float2(1, 0), is)); float m = simd_sum(v.x + v.y) / 64; float2 d = v - m - T; float e = simd_sum(dot(d, d));
         e += c == 0 ? 0.0f : 64 * 2e-6f * (c == N ? 3 : 1); // prefer the plain prediction when nothing distinguishes the candidates
         if (e < cost) { cost = e; best = f; }

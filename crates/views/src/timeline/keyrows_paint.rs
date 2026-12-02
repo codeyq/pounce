@@ -264,13 +264,14 @@ fn curve(ui: &mut Ui, cx: &Cx, r: Rect, seen: Rect, s: &Seg, d: &ParamDef, c: us
     for (i, k) in keys.iter().enumerate() {
         let kx = x(k.t);
         if kx > seen.x && kx < seen.r() {
-            if i > 0 && (keys[i - 1].interp == Interp::Hold || d.ty.discrete()) {
+            // (one of axes of its own may be held)
+            if i > 0 && (keys[i - 1].interp == Interp::Hold || keys[i - 1].gathered || d.ty.discrete()) {
                 pts.push(vec2(kx, y(s.value(d, s.zero() + k.t - Time(1))[c])));
             }
             pts.push(vec2(kx, y(s.value(d, s.zero() + k.t)[c])));
         }
         // a curve where it is one, as fine as it is seen
-        if let (true, Some(n)) = (!matches!(k.interp, Interp::Linear | Interp::Hold), keys.get(i + 1)) {
+        if let (true, Some(n)) = (k.gathered || !matches!(k.interp, Interp::Linear | Interp::Hold), keys.get(i + 1)) {
             let (a, b) = (kx.max(seen.x), x(n.t).min(seen.r()));
             if b > a && !d.ty.discrete() {
                 let n = ((b - a) / 4.0).ceil().clamp(2.0, 48.0) as usize;
@@ -732,7 +733,7 @@ pub fn heads(ui: &mut Ui, s: &mut Session, g: &Geom, seq: &Sequence, keys: &mut 
             let (some, all) = keys.rows(l.id).map_or((false, false), |x| (x.some, x.all));
             let id = ui.make_id("keyrows");
             let hit = rect(r.x - 2.0, r.y - 2.0, 22.0, 22.0);
-            let o = ui.interact(hit, id, Sense::CLICK);
+            let o = ui.interact(hit, id, Sense::PART);
             if all {
                 ui.draw.rrect(r, R3, t.bg_on);
             } else if o.hovered {
@@ -868,7 +869,7 @@ fn group_head(ui: &mut Ui, r: Rect, key: &str, title: &str, folded: bool, asks: 
     let t = ui.theme;
     let seg = format!("group.{key}");
     let id = ui.make_id(&seg);
-    let o = ui.interact(r, id, Sense::CLICK);
+    let o = ui.press_row("keyrows", r, id);
     let x = rect(r.x + 4.0, r.y, 12.0, GROUP);
     ui.draw.icon(x, if folded { "chevron_right" } else { "chevron_down" }, 10.0, if o.hovered { t.text_1 } else { t.text_3 });
     ui.draw.text_elided(rect(r.x + 18.0, r.y, r.w - 24.0, r.h), title, T10, if o.hovered { t.text_1 } else { t.text_3 }, Align::Left, Elide::End);
@@ -921,7 +922,7 @@ fn param_head(ui: &mut Ui, s: &Session, l: &Lane, r: Rect, k: &Kindred, segs: &[
         }
         let to = steps(forward);
         let id = ui.make_id(key);
-        let o = ui.interact(at, id, Sense::CLICK);
+        let o = ui.press_row("keyrows", at, id);
         let ink = match (to.is_some(), o.hovered) {
             (false, _) => t.text_4,
             (true, true) => t.text_1,
@@ -944,7 +945,7 @@ fn param_head(ui: &mut Ui, s: &Session, l: &Lane, r: Rect, k: &Kindred, segs: &[
         let on = key.is_some();
         let free = here.is_some() && !l.track.locked;
         let id = ui.make_id("key");
-        let o = ui.interact(dia, id, Sense::CLICK);
+        let o = ui.press_row("keyrows", dia, id);
         let (name, ink) = match (free, on) {
             (false, _) => ("keyframe", pro(t.text_4)),
             (true, true) => ("keyframe_filled", t.accent),
@@ -995,7 +996,7 @@ fn param_head(ui: &mut Ui, s: &Session, l: &Lane, r: Rect, k: &Kindred, segs: &[
     c.cut_l(if indent { 18.0 } else { 10.0 });
     let nr = rect(r.x, r.y, c.r() - r.x, r.h);
     let id = ui.make_id("name");
-    let o = ui.interact(nr, id, Sense::CLICK);
+    let o = ui.press_row("keyrows", nr, id);
     let ink = if subject || o.hovered { t.text_1 } else { t.text_2 };
     let label = if alone { param.clone() } else { format!("{} · {param}", k.title) };
     let short = if alone { String::new() } else { k.title.clone() };

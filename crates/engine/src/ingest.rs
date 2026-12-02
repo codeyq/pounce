@@ -3,6 +3,7 @@
 //! the report: a copy without failures is complete.
 use crate::files::{companions, volumes};
 use crate::hash::{Sum, Verify};
+use crate::recording::{Recording, Taken, recordings};
 use crate::walk::{Limits, Missed, walk};
 use parking_lot::{Condvar, Mutex};
 use pn_base::*;
@@ -112,7 +113,6 @@ pub fn plan(paths: &[String], to: &Path, name: &str) -> Result<Plan> {
     let folder = to.join(if name.is_empty() { part_of(&source_name(&first), "Media") } else { name.to_string() });
     let mut p = Plan { folder: folder.clone(), ..Default::default() };
     let mut seen = HashSet::new();
-    let mut taken = HashSet::new();
     for s in paths {
         let path = abs_path(s);
         let meta = std::fs::metadata(&path).map_err(|e| anyhow!("{}: {}", path.display(), crate::walk::why(&e)))?;
@@ -127,7 +127,7 @@ pub fn plan(paths: &[String], to: &Path, name: &str) -> Result<Plan> {
             p.missed.extend(w.missed);
             for f in w.found {
                 let to = base.join(&f.rel);
-                add(&mut p, &mut seen, &mut taken, f.path, to, f.size, f.modified);
+                add(&mut p, &mut seen, f.path, to, f.size, f.modified);
             }
             p.roots.push(path);
         } else {
@@ -136,27 +136,77 @@ pub fn plan(paths: &[String], to: &Path, name: &str) -> Result<Plan> {
             for f in std::iter::once(path).chain(side) {
                 let to = folder.join(f.file_name().unwrap_or_default());
                 match std::fs::metadata(&f) {
-                    Ok(m) => add(&mut p, &mut seen, &mut taken, f, to, m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)),
+                    Ok(m) => add(&mut p, &mut seen, f, to, m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)),
                     Err(e) => p.missed.push((f.to_string_lossy().into_owned(), crate::walk::why(&e))),
                 }
             }
         }
     }
+    apart(&mut p);
     Ok(p)
 }
-fn add(p: &mut Plan, seen: &mut HashSet<PathBuf>, taken: &mut HashSet<PathBuf>, from: PathBuf, to: PathBuf, size: u64, modified: SystemTime) {
-    if !seen.insert(from.clone()) {
-        return;
+fn add(p: &mut Plan, seen: &mut HashSet<PathBuf>, from: PathBuf, to: PathBuf, size: u64, modified: SystemTime) {
+    if seen.insert(from.clone()) {
+        p.bytes += size;
+        p.items.push(Item { from, to, size, modified });
     }
-    // two sources of the same name (C0001 of two cards) both keep their copy
-    let mut t = to.clone();
-    let mut n = 2;
-    while !taken.insert(t.clone()) {
-        t = numbered(&to, n);
-        n += 1;
+}
+/// Two sources of the same name (C0001 of two cards) both keep their copy, each with what belongs to it.
+fn apart(p: &mut Plan) {
+    let recs = recordings(&p.items, &pn_media::others);
+    let of: HashMap<usize, usize> = recs.iter().enumerate().flat_map(|(r, x)| x.all.iter().map(move |i| (*i, r))).collect();
+    let mut taken: HashMap<PathBuf, Taken> = HashMap::new();
+    let mut placed = HashSet::new();
+    for i in 0..p.items.len() {
+        let names = match of.get(&i) {
+            Some(r) if !placed.insert(*r) => continue,
+            Some(r) => {
+                let rec = &recs[*r];
+                let mut n = 1;
+                loop {
+                    let v = rec.places(&p.items, &p.folder, n);
+                    if !v.iter().any(|x| name_in(&taken, &x.1)) && theirs(&taken, rec, &v).is_empty() {
+                        break v;
+                    }
+                    n += 1;
+                }
+            }
+            None => {
+                let to = p.items[i].to.clone();
+                let free = (1..).map(|n| if n == 1 { to.clone() } else { numbered(&to, n) }).find(|t| !name_in(&taken, t));
+                vec![(i, free.unwrap_or(to))]
+            }
+        };
+        for (i, to) in names {
+            let (d, n) = parts(&to);
+            taken.entry(d).or_default().insert(&n);
+            p.items[i].to = to
+        }
     }
-    p.bytes += size;
-    p.items.push(Item { from, to: t, size, modified });
+}
+fn parts(p: &Path) -> (PathBuf, String) {
+    (p.parent().map(Path::to_path_buf).unwrap_or_default(), p.file_name().unwrap_or_default().to_string_lossy().into_owned())
+}
+fn name_in(taken: &HashMap<PathBuf, Taken>, p: &Path) -> bool {
+    let (d, n) = parts(p);
+    taken.get(&d).is_some_and(|t| t.has(&n))
+}
+/// What lies under the name that a recording would get, in each folder that it would lie in, and is not among its own files: it would be read as something of it.
+fn theirs(taken: &HashMap<PathBuf, Taken>, rec: &Recording, v: &[(usize, PathBuf)]) -> Vec<PathBuf> {
+    let Some(own) = v.iter().find(|x| x.0 == rec.own[0]) else { return vec![] };
+    let stem = file_stem(&own.1.to_string_lossy()).to_string();
+    // (its pieces have names of their own)
+    let stems: HashSet<String> = rec.own.iter().filter_map(|i| v.iter().find(|x| x.0 == *i)).map(|x| file_stem(&x.1.to_string_lossy()).to_string()).chain([stem]).collect();
+    let dirs: HashSet<PathBuf> = v.iter().map(|x| parts(&x.1).0).collect();
+    let low: HashSet<String> = v.iter().map(|x| x.1.to_string_lossy().to_lowercase()).collect();
+    let mut out: Vec<PathBuf> = vec![];
+    for d in dirs {
+        let Some(t) = taken.get(&d) else { continue };
+        for s in &stems {
+            out.extend(t.of(s).map(|n| d.join(n)).filter(|f| !low.contains(&f.to_string_lossy().to_lowercase())));
+        }
+    }
+    out
 }
 fn numbered(p: &Path, n: u32) -> PathBuf {
     let s = p.to_string_lossy();
@@ -231,11 +281,23 @@ pub(crate) fn run_after(plan: &Plan, first: &HashMap<PathBuf, (PathBuf, String)>
     let started = SystemTime::now();
     let mut shown = Instant::now();
     let mut buf = vec![0u8; CHUNK];
-    for it in plan.items.iter().filter(|_| claim.is_some()) {
+    let recs = recordings(&plan.items, &pn_media::others);
+    let of: HashMap<usize, usize> = recs.iter().enumerate().flat_map(|(r, x)| x.all.iter().map(move |i| (*i, r))).collect();
+    let mut there = There { how: if verify == Verify::Off { Verify::Xxh64 } else { verify }, ..Default::default() };
+    let mut placed: HashSet<usize> = HashSet::new();
+    let mut to: Vec<PathBuf> = plan.items.iter().map(|i| i.to.clone()).collect();
+    for (k, it) in plan.items.iter().enumerate().filter(|_| claim.is_some()) {
         if cancelled() {
             rep.cancelled = true;
             break;
         }
+        // a recording that meets another one under its name gets a number, with all that belongs to it
+        if let Some(r) = of.get(&k).filter(|r| placed.insert(**r)) {
+            for (i, x) in there.free(plan, &recs[*r], first, &mut buf, cancelled) {
+                to[i] = x
+            }
+        }
+        let it = &Item { to: to[k].clone(), ..it.clone() };
         pr.name = file_name(&it.from.to_string_lossy()).to_string();
         let mut tick = |pr: &mut Progress, n: u64, force: bool| {
             pr.done += n;
@@ -248,7 +310,7 @@ pub(crate) fn run_after(plan: &Plan, first: &HashMap<PathBuf, (PathBuf, String)>
         tick(&mut pr, 0, true);
         let before = pr.done;
         let done = |to: &Path, sum: &str, existing: bool, proven: bool, why: String| Done { from: it.from.clone(), to: to.into(), size: it.size, sum: sum.into(), existing, proven, why };
-        let r = one(it, first.get(&it.from), verify, &mut buf, &mut made, &mut |n, v| {
+        let r = one(it, first.get(&it.from), verify, there.known.remove(&it.from), &mut buf, &mut made, &mut |n, v| {
             pr.verifying = v;
             tick(&mut pr, n, false)
         }, cancelled);
@@ -266,6 +328,7 @@ pub(crate) fn run_after(plan: &Plan, first: &HashMap<PathBuf, (PathBuf, String)>
                 if !c.proven && verify != Verify::Off && rep.note.is_empty() {
                     rep.note = "this disk cannot be read past the memory of the system: the checksums agree, but they say nothing about the disk".into();
                 }
+                there.came(&c.to);
                 let to = c.to.to_string_lossy().into_owned();
                 if c.new {
                     rep.bytes += it.size;
@@ -400,11 +463,96 @@ struct Copied {
     /// The copy was read from the disk itself and agrees.
     proven: bool,
 }
-fn one(it: &Item, first: Option<&(PathBuf, String)>, verify: Verify, buf: &mut [u8], made: &mut Vec<PathBuf>, step: &mut dyn FnMut(u64, bool), cancelled: &dyn Fn() -> bool) -> Result<Copied> {
+/// What lies in the folders already, and what is known of files that would meet something there.
+#[derive(Default)]
+struct There {
+    how: Verify,
+    names: HashMap<PathBuf, Taken>,
+    /// Of originals that were held against what lies there.
+    known: HashMap<PathBuf, Known>,
+}
+#[derive(Default)]
+struct Known {
+    /// Checksum of the original.
+    sum: Option<String>,
+    /// Where it lies already, and whether that was read from the disk itself.
+    same: Option<(PathBuf, bool)>,
+}
+impl There {
+    /// The first name under which a recording lies already, or under which nothing lies that is none of it: where its files go.
+    fn free(&mut self, plan: &Plan, rec: &Recording, first: &HashMap<PathBuf, (PathBuf, String)>, buf: &mut [u8], cancelled: &dyn Fn() -> bool) -> Vec<(usize, PathBuf)> {
+        let mut n = 1;
+        loop {
+            let v = rec.places(&plan.items, &plan.folder, n);
+            if !self.meets(plan, rec, &v, first, buf, cancelled) || cancelled() {
+                return v;
+            }
+            n += 1;
+        }
+    }
+    fn meets(&mut self, plan: &Plan, rec: &Recording, v: &[(usize, PathBuf)], first: &HashMap<PathBuf, (PathBuf, String)>, buf: &mut [u8], cancelled: &dyn Fn() -> bool) -> bool {
+        // the recording itself decides: when it is the one that lies there, so is what came with it
+        let mut lies = false;
+        for (i, to) in v.iter().filter(|x| rec.own.contains(&x.0)) {
+            if std::fs::symlink_metadata(to).is_ok() {
+                if !self.same(&plan.items[*i], to, first, buf, cancelled) {
+                    return true;
+                }
+                lies = true
+            }
+        }
+        if lies {
+            return false;
+        }
+        // no recording has the name: what lies there under it must have come with this one (an earlier copy was broken off)
+        for (i, to) in v {
+            if std::fs::symlink_metadata(to).is_ok() && !self.same(&plan.items[*i], to, first, buf, cancelled) {
+                return true;
+            }
+        }
+        for d in v.iter().map(|x| parts(&x.1).0).collect::<HashSet<_>>() {
+            self.names.entry(d.clone()).or_insert_with(|| {
+                let mut t = Taken::default();
+                std::fs::read_dir(&d).into_iter().flatten().flatten().for_each(|e| drop(t.insert(&e.file_name().to_string_lossy())));
+                t
+            });
+        }
+        !theirs(&self.names, rec, v).is_empty()
+    }
+    /// What lies there is what would be copied.
+    fn same(&mut self, it: &Item, to: &Path, first: &HashMap<PathBuf, (PathBuf, String)>, buf: &mut [u8], cancelled: &dyn Fn() -> bool) -> bool {
+        if !std::fs::metadata(to).is_ok_and(|m| m.is_file() && m.len() == it.size) {
+            return false;
+        }
+        let k = self.known.entry(it.from.clone()).or_default();
+        if k.sum.is_none() {
+            k.sum = first.get(&it.from).map(|f| f.1.clone()).or_else(|| Some(read_sum(&it.from, self.how, buf, cancelled).ok()?.0));
+        }
+        match (&k.sum, read_sum(to, self.how, buf, cancelled)) {
+            (Some(a), Ok((b, proven))) if *a == b => {
+                k.same = Some((to.to_path_buf(), proven));
+                true
+            }
+            _ => false,
+        }
+    }
+    fn came(&mut self, to: &Path) {
+        let (d, n) = parts(to);
+        if let Some(t) = self.names.get_mut(&d) {
+            t.insert(&n);
+        }
+    }
+}
+fn one(it: &Item, first: Option<&(PathBuf, String)>, verify: Verify, known: Option<Known>, buf: &mut [u8], made: &mut Vec<PathBuf>, step: &mut dyn FnMut(u64, bool), cancelled: &dyn Fn() -> bool) -> Result<Copied> {
     make(it.to.parent().context("no folder")?, made)?;
     // what is there already is never replaced; when it is the same, it is the copy
     let how = if verify == Verify::Off { Verify::Xxh64 } else { verify };
-    let mut original = first.filter(|_| verify != Verify::Off).map(|f| f.1.clone());
+    let known = known.unwrap_or_default();
+    if let (Some((to, proven)), Some(sum)) = (known.same.filter(|x| x.0 == it.to), &known.sum) {
+        let sum = if verify == Verify::Off { String::new() } else { sum.clone() };
+        return Ok(Copied { to, proven: proven && verify != Verify::Off, sum, new: false });
+    }
+    let mut original = known.sum.or_else(|| first.filter(|_| verify != Verify::Off).map(|f| f.1.clone()));
     let mut to = it.to.clone();
     let mut n = 2;
     while std::fs::symlink_metadata(&to).is_ok() {
@@ -749,6 +897,97 @@ mod tests {
         let r = run(&p, Verify::Xxh64, &|x| { waited.fetch_add(x.waiting as usize, Relaxed); }, &|| waited.load(Relaxed) > 1).unwrap();
         assert!(r.cancelled && r.copied.is_empty());
         drop(held);
+    }
+    fn lies(d: &Path) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = walk(d, Limits::default(), &|_| true, &|| false).found.into_iter().filter(|f| !f.rel.to_string_lossy().ends_with("mhl")).map(|f| (f.rel.to_string_lossy().into_owned(), String::from_utf8_lossy(&std::fs::read(&f.path).unwrap()).into_owned())).collect();
+        v.sort();
+        v
+    }
+    fn card(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let d = tmp(name);
+        for (n, what) in files {
+            let f = d.join(n);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, what).unwrap();
+        }
+        d
+    }
+    /// A copy of the recordings of a card (what lies beside them comes along) into one folder.
+    fn bring(card: &Path, files: &[&str], to: &Path) -> Report {
+        let p = plan(&files.iter().map(|f| s(&card.join(f))).collect::<Vec<_>>(), to, "day").unwrap();
+        let r = run(&p, Verify::Xxh64, &|_| {}, &|| false).unwrap();
+        assert!(r.proven(), "{r:?}");
+        r
+    }
+    /// Two cards count alike. What came with a recording lies under its name and never under that of another one, whichever of them has companions, and whichever
+    /// comes first; a card that comes again finds its copies.
+    #[test]
+    fn what_belongs_to_a_recording_gets_its_number() {
+        let plain = card("ingest-card-a", &[("C0001.MOV", "A")]);
+        let with = card("ingest-card-b", &[("C0001.MOV", "B"), ("C0001M01.XML", "<b/>"), ("C0001.SRT", "1")]);
+        let other = card("ingest-card-c", &[("C0001.MOV", "CC"), ("C0001M01.XML", "<c/>")]);
+        let v = |l: &[(&str, &str)]| l.iter().map(|x| (x.0.to_string(), x.1.to_string())).collect::<Vec<_>>();
+        let b2 = [("day/C0001 2.MOV", "B"), ("day/C0001 2.SRT", "1"), ("day/C0001 2M01.XML", "<b/>")];
+        let d = tmp("ingest-cards");
+        bring(&plain, &["C0001.MOV"], &d);
+        bring(&with, &["C0001.MOV"], &d);
+        assert_eq!(lies(&d), v(&[&b2[..], &[("day/C0001.MOV", "A")]].concat()));
+        bring(&other, &["C0001.MOV"], &d);
+        let all = v(&[&b2[..], &[("day/C0001 3.MOV", "CC"), ("day/C0001 3M01.XML", "<c/>"), ("day/C0001.MOV", "A")]].concat());
+        assert_eq!(lies(&d), all);
+        // each of them again
+        for (c, n) in [(&with, 3), (&other, 2), (&plain, 1)] {
+            let r = bring(c, &["C0001.MOV"], &d);
+            assert_eq!((r.copied.len(), r.existing.len()), (0, n), "{r:?}");
+        }
+        assert_eq!(lies(&d), all);
+        // the other way round
+        let d = tmp("ingest-cards");
+        bring(&with, &["C0001.MOV"], &d);
+        bring(&plain, &["C0001.MOV"], &d);
+        assert_eq!(lies(&d), v(&[("day/C0001 2.MOV", "A"), ("day/C0001.MOV", "B"), ("day/C0001.SRT", "1"), ("day/C0001M01.XML", "<b/>")]));
+        // of two cards in one go
+        let d = tmp("ingest-cards");
+        let p = plan(&[s(&plain.join("C0001.MOV")), s(&with.join("C0001.MOV")), s(&other.join("C0001.MOV"))], &d, "day").unwrap();
+        let mut told: Vec<String> = p.items.iter().map(|i| i.to.strip_prefix(&d).unwrap().to_string_lossy().into_owned()).collect();
+        told.sort();
+        assert_eq!(told, all.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), "the plan says what becomes of it");
+        assert!(run(&p, Verify::Off, &|_| {}, &|| false).unwrap().failed.is_empty());
+        assert_eq!(lies(&d), all);
+        // the recording is not there any more, what came with it is: nobody else gets its name
+        let d = tmp("ingest-cards");
+        bring(&with, &["C0001.MOV"], &d);
+        std::fs::remove_file(d.join("day/C0001.MOV")).unwrap();
+        bring(&plain, &["C0001.MOV"], &d);
+        assert!(d.join("day/C0001 2.MOV").is_file() && !d.join("day/C0001.MOV").exists(), "{:?}", lies(&d));
+        // it itself does (a copy that was broken off goes on)
+        let r = bring(&with, &["C0001.MOV"], &d);
+        assert_eq!((r.copied.len(), r.existing.len()), (1, 2), "{r:?}");
+        // somebody wrote into what lies beside the copy: the recording is not copied once more, the other one stays and is read by nothing
+        std::fs::write(d.join("day/C0001M01.XML"), "<mine/>").unwrap();
+        let r = bring(&with, &["C0001.MOV"], &d);
+        assert_eq!((r.copied, r.existing.len()), (vec![s(&d.join("day/C0001M01 2.XML"))], 2));
+        assert!(crate::files::sidecars(&d.join("day/C0001.MOV")).iter().all(|f| !f.ends_with("C0001M01 2.XML")));
+    }
+    /// A recording of several files is read by their names: it keeps them, in a folder of its own, and none of its pieces lies behind another one's.
+    #[test]
+    fn pieces_of_another_card_are_not_taken_for_ones_own() {
+        let bytes = |n: usize| "x".repeat(n);
+        let (one, two) = (card("ingest-go-a", &[("GX010034.MP4", "A"), ("GL010034.LRV", "la")]), card("ingest-go-b", &[("GX010034.MP4", &bytes(9)), ("GX020034.MP4", &bytes(5)), ("GL010034.LRV", "lb")]));
+        let d = tmp("ingest-go");
+        let others = |f: &Path| if f == two.join("GX010034.MP4") { vec![two.join("GX020034.MP4")] } else { vec![] };
+        let files = ["GX010034.MP4", "GL010034.LRV", "GX020034.MP4"].map(|f| s(&two.join(f)));
+        let first = plan(&[s(&one.join("GX010034.MP4")), s(&one.join("GL010034.LRV"))], &d, "day").unwrap();
+        run(&first, Verify::Xxh64, &|_| {}, &|| false).unwrap();
+        let p = plan(&files, &d, "day").unwrap();
+        let r = recordings(&p.items, &others);
+        assert!(r.len() == 1 && r[0].several && r[0].own.len() == 2 && r[0].all.len() == 3, "{r:?}");
+        let mut there = There { how: Verify::Xxh64, ..Default::default() };
+        let v = there.free(&p, &r[0], &HashMap::new(), &mut vec![0; 1024], &|| false);
+        let rel: Vec<String> = v.iter().map(|x| x.1.strip_prefix(&d).unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(rel, ["day/2/GX010034.MP4", "day/2/GL010034.LRV", "day/2/GX020034.MP4"]);
+        // the later piece alone would be free, and lie behind the other card's
+        assert!(d.join("day/GX010034.MP4").is_file() && !d.join("day/GX020034.MP4").exists());
     }
     #[test]
     fn part_names_and_names_are_exclusive() {

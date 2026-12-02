@@ -69,6 +69,8 @@ pub struct Attr<'a> {
     pub reason: Option<&'a str>,
     /// Address for agents.
     pub addr: &'a str,
+    /// The command it runs.
+    pub command: &'a str,
 }
 /// Implements the common builder methods for a widget with a field `a: Attr<'a>`.
 #[macro_export]
@@ -160,7 +162,7 @@ impl Ui {
                 }
             }
             if icon_only || !sub.is_empty() || a.shortcut.is_some() {
-                self.tooltip(o, name, a.shortcut, (!sub.is_empty()).then_some(sub.as_str()));
+                self.tooltip_of(o, name, a.shortcut, (!sub.is_empty()).then_some(sub.as_str()), a.command);
             }
             // The hint line says what it is and, if it cannot be used, why (G-25, G-73).
             let why = reason.as_deref().unwrap_or(a.tip);

@@ -5,7 +5,8 @@ use pn_model::Keyframe;
 use pn_vision::camera::{CameraOptions, CameraPath};
 use pn_vision::quality::{self, QualityOptions};
 use pn_vision::reframe::ReframePath;
-use pn_vision::{faces, search, shot, text};
+use pn_vision::frames::Pixels;
+use pn_vision::{faces, palette, search, shot, text};
 use std::collections::BTreeMap;
 
 pub(crate) const OPS: [&str; 8] = ["quality", "best_frames", "shot_type", "faces", "ocr", "slate", "objects", "reframe"];
@@ -13,7 +14,7 @@ pub(crate) const OPS: [&str; 8] = ["quality", "best_frames", "shot_type", "faces
 pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let list = footage(app, a)?;
     if a.op() == "faces" {
-        return people(c, a, &list);
+        return people(app, c, a, &list);
     }
     let write = a.bool("write") == Some(true);
     let (mut out, mut found): (Vec<Value>, Vec<(Id, Facts)>) = (vec![], vec![]);
@@ -89,6 +90,31 @@ fn facts(op: &str, r: &Value) -> Facts {
             t.sort_by(f64::total_cmp);
             vec![("quality.best_frames", t.iter().map(|t| format!("{t:.3}")).collect::<Vec<_>>().join(" "))]
         }
+        // of the whole recording: the sizes that it has, the most people in a shot, the colours that cover most of it
+        "shot_type" => {
+            let shots = r["shots"].as_array().cloned().unwrap_or_default();
+            let mut sizes: Vec<String> = vec![];
+            for s in shots.iter().filter_map(|s| s["size"]["size"].as_str().or(s["size"].as_str())) {
+                if !sizes.iter().any(|x| x == s) {
+                    sizes.push(s.to_string());
+                }
+            }
+            let people = shots.iter().filter_map(|s| s["people"].as_u64()).max().unwrap_or(0);
+            // (each once, as long as it is seen in all of them together)
+            let mut colors: Vec<([f32; 3], f32)> = vec![];
+            for s in &shots {
+                let w = n(&s["end"]) - n(&s["start"]);
+                for c in s["colors"].as_array().into_iter().flatten() {
+                    colors.extend(c["color"].as_str().and_then(palette::of_hex).map(|x| (x, (n(&c["share"]) * w) as f32)));
+                }
+            }
+            let colors: Vec<String> = palette::together(&colors).iter().take(COLORS).map(|c| c.hex()).collect();
+            let mut v = vec![("shot.people", people.to_string()), ("shot.colors", colors.join(" "))];
+            if !sizes.is_empty() {
+                v.push(("shot.size", sizes.join(", ")));
+            }
+            v
+        }
         "slate" => {
             let f = [
                 ("slate.production", "production"),
@@ -141,21 +167,27 @@ fn best(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
         "eyes": q.eyes.map(r3), "aesthetics": q.aesthetics.map(r3), "flaws": q.flaws(),
     }))).collect::<Vec<_>>()}))
 }
+/// Colours of a shot, and how large the pictures are that they are taken of.
+const COLORS: usize = 5;
+const COLOR_PX: u32 = 96;
 fn kinds(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
     let (f, first, last) = (&x.f, x.first, x.last);
     let path = part.step(0.0, 0.6, |ctl| camera(f, first, last, true, ctl))?;
     let moves = shot::camera_moves(&path, f.fps());
     let mut sizes: Vec<(i64, Option<(shot::ShotSize, f32)>, usize)> = vec![];
+    // (small: the colours of a shot are those of all its pictures together)
+    let mut small: Vec<(i64, Vec<[f32; 3]>)> = vec![];
     part.step(0.6, 1.0, |ctl| {
         pn_vision::frames::read(
             &f.src,
             pn_vision::frames::Order::new(first, last).every(f.step(a, 2.0)),
-            &pn_vision::frames::Want::picture(1280, f.view()),
+            &pn_vision::frames::Want { pixels: Some((COLOR_PX, f.view())), ..pn_vision::frames::Want::picture(1280, f.view()) },
             ctl,
             |v| {
                 let p = v.picture.context("no picture")?;
                 let faces = pn_vision::apple::faces(&p, false, false)?;
                 let people: Vec<geom::Box2> = pn_vision::apple::people(&p, false)?.into_iter().map(|b| b.0).collect();
+                small.push((v.index, v.pixels.map(|x| x.px).unwrap_or_default()));
                 sizes.push((v.index, shot::shot_size(&faces, &people), faces.len().max(people.len())));
                 Ok(true)
             },
@@ -178,22 +210,44 @@ fn kinds(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
                     )
                 })
                 .collect();
-            with(f.span(a, b), json!({"size": size, "people": n.get(n.len() / 2).copied().unwrap_or(0), "camera": m}))
+            let px: Vec<[f32; 3]> = small.iter().filter(|s| s.0 >= a && s.0 <= b).flat_map(|s| s.1.iter().copied()).collect();
+            let colors: Vec<Value> = palette::dominant(&Pixels { w: px.len() as u32, h: 1, px }, COLORS).iter().map(|c| json!({"color": c.hex(), "share": r3(c.share)})).collect();
+            with(f.span(a, b), json!({"size": size, "people": n.get(n.len() / 2).copied().unwrap_or(0), "camera": m, "colors": colors}))
         })
         .collect::<Vec<_>>();
     Ok(json!({"shots": list}))
 }
 /// Everybody in all the footage at once: the same person has the same number everywhere.
-fn people(c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
+fn people(app: &App, c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
+    let names: BTreeMap<usize, String> = match a.get("names") {
+        None => BTreeMap::new(),
+        Some(v) => v
+            .as_object()
+            .context("names: {\"1\": \"Anna\"}, the number of a person as op=faces gave it, and what they are called")?
+            .iter()
+            .map(|(k, v)| Ok((k.trim().parse::<usize>().with_context(|| format!("names: '{k}' is no number of a person"))?, v.as_str().context("names: a name is a text")?.trim().replace([',', ';'], " "))))
+            .collect::<Result<_>>()?,
+    };
     let mut tracks: Vec<(usize, faces::FaceTrack)> = vec![];
     let share = shares(list.iter().map(|s| (s.last - s.first + 1) as f64 / s.f.fps()));
     for ((i, Stretch { f, first, last, .. }), (from, to)) in list.iter().enumerate().zip(share) {
         let part = Part { c, what: format!("faces in {}", f.media.name), from, to };
-        let t = part.run(|ctl| faces::analyze(&f.src, f.media.info.fingerprint, *first, *last, f.step(a, 6.0), f.view(), &[], ctl))?;
+        let t = part.run(|ctl| faces::analyze(&f.src, f.media.pictured(), *first, *last, f.step(a, 6.0), f.view(), &[], ctl))?;
         tracks.extend(t.into_iter().map(|t| (i, t)));
     }
     let who = faces::group(&tracks.iter().map(|t| t.1.clone()).collect::<Vec<_>>(), &Default::default());
     let mut by: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+    let count = who.iter().max().map_or(0, |n| n + 1);
+    if let Some(n) = names.keys().find(|n| **n == 0 || **n > count) {
+        bail!("names: there is no person {n}; {}", if count == 0 { "nobody was found".to_string() } else { format!("there are 1 to {count}") })
+    }
+    // who is in which recording, by name
+    let mut seen: BTreeMap<Id, std::collections::BTreeSet<String>> = BTreeMap::new();
+    for ((i, _), p) in tracks.iter().zip(&who) {
+        if let Some(n) = names.get(&(p + 1)).filter(|n| !n.is_empty()) {
+            seen.entry(list[*i].f.media.id).or_default().insert(n.clone());
+        }
+    }
     for ((i, t), p) in tracks.iter().zip(who) {
         let f = &list[*i].f;
         let eyes: Vec<f32> = t.samples.iter().filter_map(|s| s.eyes).collect();
@@ -206,8 +260,40 @@ fn people(c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
             }),
         ));
     }
-    let people: Vec<Value> = by.into_iter().map(|(p, t)| json!({"person": p + 1, "tracks": t})).collect();
-    Ok(json!({"people": people, "note": "grouping by person is a suggestion: look at the best frames before relying on it"}).into())
+    let people: Vec<Value> = by
+        .into_iter()
+        .map(|(p, t)| {
+            let mut o = json!({"person": p + 1, "tracks": t});
+            if let Some(n) = names.get(&(p + 1)) {
+                o["name"] = json!(n)
+            }
+            o
+        })
+        .collect();
+    let o = json!({"people": people, "note": "grouping by person is a suggestion: look at the best frames before relying on it"});
+    if a.get("names").is_none() {
+        return Ok(o.into());
+    }
+    // names are of the recordings: searches and smart bins find them (person:Anna). Who has no name any more is not found under the old one
+    let media: std::collections::BTreeSet<Id> = list.iter().map(|s| s.f.media.id).collect();
+    let mut left = bound::Left::default();
+    let r = app.mutate(a, "Name people", |p| {
+        let mut n = 0;
+        for id in &media {
+            let name = list.iter().find(|s| s.f.media.id == *id).map_or("", |s| s.f.media.name.as_str());
+            let Some(m) = left.media(p, *id, name) else { continue };
+            match seen.get(id) {
+                Some(v) => drop(m.info.meta.insert("faces.people".into(), v.iter().cloned().collect::<Vec<_>>().join(", "))),
+                None => drop(m.info.meta.remove("faces.people")),
+            }
+            n += 1
+        }
+        left.some(n)
+    });
+    let (_, info) = bound::kept(r, || format!("The names are not kept with the media; what was found is: {o}"))?;
+    let mut o = with(info, o);
+    left.say(&mut o);
+    Ok(o.into())
 }
 fn languages(a: &Args) -> Vec<String> {
     let v = a.strings("languages");
@@ -241,7 +327,7 @@ fn slate(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
 fn things(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
     let (f, first, last) = (&x.f, x.first, x.last);
     let step = f.step(a, 2.0);
-    let v = part.run(|ctl| search::index(&f.src, f.media.info.fingerprint, first, last, step, f.view(), true, ctl))?;
+    let v = part.run(|ctl| search::index(&f.src, f.media.pictured(), first, last, step, f.view(), true, ctl))?;
     // samples that agree follow each other
     let mut spans: BTreeMap<String, Vec<(i64, i64, f32)>> = BTreeMap::new();
     for e in &v {

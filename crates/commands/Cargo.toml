@@ -26,6 +26,8 @@ regex-syntax.workspace = true
 [dev-dependencies]
 half.workspace = true
 pn-image.workspace = true
+# pictures as they are coded (b_through)
+pn-demux.workspace = true
 # sounds that are made here
 pn-testgen.workspace = true
 # the argument rules of both sides are compared (src/check.rs)

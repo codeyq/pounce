@@ -19,7 +19,7 @@ const AT: std::ops::Range<i64> = 165..195;
 const SECS: f64 = 5.0;
 
 /// What the product does before its first window, awaited: milliseconds. Only once per process.
-fn warmed() -> &'static Result<f64> {
+pub fn warmed() -> &'static Result<f64> {
     static W: OnceLock<Result<f64>> = OnceLock::new();
     W.get_or_init(|| {
         pn_media::warm_up();

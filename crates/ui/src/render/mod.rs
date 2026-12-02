@@ -56,6 +56,10 @@ impl Shader {
     pub fn check(&self) -> Result<()> {
         self.pso(fmt::RGBA8).map(|_| ())
     }
+    /// The same ahead of the first use, for a window of this format.
+    pub fn warm(&self, f: Fmt) -> Result<()> {
+        self.pso(f).map(drop)
+    }
     fn pso(&self, f: Fmt) -> Result<RenderPso> {
         let lib = gpu().compile(&self.label, &self.src)?;
         gpu().render_pipeline(&lib, &PipelineDesc { vs: "ui_quad_vs", fs: &self.fs, color: &[f], blend: self.blend, constants: &[] })
@@ -110,6 +114,7 @@ pub fn ahead() {
         }
     });
     *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    crate::text::ahead();
 }
 impl Renderer {
     pub fn new() -> Result<Renderer> {

@@ -212,7 +212,7 @@ impl<'x> Reader<'_, 'x, '_> {
             self.imp.notes.approximated("smoothed speed changes: read as straight pieces", &c.name);
         }
         let mut points: Vec<RemapPoint> =
-            m.points.iter().map(|p| RemapPoint { t: c.key_origin + (p.0 - start), src: src(p.1), interp: Interp::Linear }).collect();
+            m.points.iter().map(|p| RemapPoint { t: c.key_origin + (p.0 - start), src: src(p.1), interp: Interp::Linear, ..Default::default() }).collect();
         // a jump within a flick is a held value
         for i in (1..points.len().saturating_sub(1)).rev() {
             if points[i + 1].t - points[i].t <= Time(2) && points[i].src == points[i - 1].src {

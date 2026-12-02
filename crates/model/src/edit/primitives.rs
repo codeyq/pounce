@@ -9,6 +9,7 @@ use std::sync::Arc;
 // ------------------------------------------------------------------ clip primitives (content stays put)
 /// Moves the head by d (> 0 trims); tail, content and keyframes stay where they are.
 pub(crate) fn trim_head(c: &mut Clip, d: Time, src: &Src) {
+    let was = (c.key_origin, c.dur);
     // the part of a fade stays on its content, a whole one at its edge
     if c.fade_in_part.before.0 > 0 {
         let whole = c.fade_in + c.fade_in_part.before;
@@ -24,9 +25,11 @@ pub(crate) fn trim_head(c: &mut Clip, d: Time, src: &Src) {
         c.src_in = src.settle(c.src_in + scale_up(d, c.speed), c).max(Time::ZERO);
     }
     refresh_src_in(c);
+    super::keys_go::go(c, was.0, was.1);
 }
 /// Moves the tail by d (> 0 extends); head, content and keyframes stay where they are.
 pub(crate) fn trim_tail(c: &mut Clip, d: Time, src: &Src) {
+    let was = (c.key_origin, c.dur);
     if c.fade_out_part.after.0 > 0 {
         let whole = c.fade_out + c.fade_out_part.after;
         let x = &mut c.fade_out_part;
@@ -39,6 +42,7 @@ pub(crate) fn trim_tail(c: &mut Clip, d: Time, src: &Src) {
         c.src_in = src.settle(c.src_in - scale_up(d, c.speed), c).max(Time::ZERO);
     }
     refresh_src_in(c);
+    super::keys_go::go(c, was.0, was.1);
 }
 /// `src_in` is the smallest source time used, also under a speed ramp.
 pub(crate) fn refresh_src_in(c: &mut Clip) {
@@ -116,14 +120,19 @@ pub(crate) fn lives(t: &Track, c: &Clip) -> bool {
             ClipKind::Title => t.kind == TrackKind::Video || animated(&c.gen_params) || animated(&t.style),
             ClipKind::Generator => ["countdown", "timer"].contains(&&*c.generator),
             ClipKind::Comp => true,
-            _ => c.fx.iter().any(|f| f.comp != 0),
+            _ => false,
         }
+        // (what an effect draws may come with the clip and leave with it, whatever the clip is)
+        || c.fx.iter().any(|f| f.comp != 0)
         || crate::links::linked(c)
 }
 /// Cuts d off its beginning: the rest shows on what it showed (a trim on purpose, `trim_head`, has the fade at its new edge).
 pub(crate) fn cut_head(c: &mut Clip, d: Time, lives: bool, src: &Src) {
     let (fades, life) = (c.fades_behind(c.start + d), c.life.before + d);
+    // (so do its keyframes, whatever they do with a trim)
+    let go = std::mem::take(&mut c.keys_go);
     trim_head(c, d, src);
+    c.keys_go = go;
     c.set_fades(fades);
     if lives {
         c.life.before = life
@@ -132,7 +141,9 @@ pub(crate) fn cut_head(c: &mut Clip, d: Time, lives: bool, src: &Src) {
 /// The same for its end.
 pub(crate) fn cut_tail(c: &mut Clip, d: Time, lives: bool, src: &Src) {
     let (fades, life) = (c.fades_before(c.end() - d), c.life.after + d);
+    let go = std::mem::take(&mut c.keys_go);
     trim_tail(c, -d, src);
+    c.keys_go = go;
     c.set_fades(fades);
     if lives {
         c.life.after = life
@@ -142,10 +153,14 @@ impl Ed<'_> {
     // -------------------------------------------------------------- placing and clearing
     /// Inserts into free space.
     pub fn put(&mut self, tr: Tr, c: Clip) -> Id {
+        self.put_ref(tr, Arc::new(c))
+    }
+    /// The same for one that is as it was on another track.
+    pub fn put_ref(&mut self, tr: Tr, c: ClipRef) -> Id {
         let (id, t) = (c.id, self.tm(tr));
         let i = t.clips.partition_point(|x| x.start < c.start);
         debug_assert!(t.clips.get(i).is_none_or(|n| n.start >= c.end()) && (i == 0 || t.clips[i - 1].end() <= c.start), "put over a clip");
-        t.clips.insert(i, Arc::new(c));
+        t.clips.insert(i, c);
         id
     }
     /// Removes clips (indices valid before the call) and returns them in the given order.
@@ -153,7 +168,7 @@ impl Ed<'_> {
         let mut out: Vec<(Tr, Clip)> = Vec::with_capacity(sel.len());
         for s in sel {
             let c = self.s.list(s.tr.0)[s.tr.1].clips[s.i].clone();
-            self.note_thinned(c.link);
+            self.note_gone(s.tr, c.link);
             out.push((s.tr, Arc::unwrap_or_clone(c)));
         }
         let mut gone: HashMap<Tr, HashSet<Id>> = HashMap::new();
@@ -164,6 +179,13 @@ impl Ed<'_> {
             self.tm(tr).clips.retain(|c| !ids.contains(&c.id));
         }
         out
+    }
+    /// A clip with this link went from a track.
+    fn note_gone(&mut self, tr: Tr, link: Id) {
+        self.note_thinned(link);
+        if tr.0 != TrackKind::Subtitle {
+            self.lost.insert(link);
+        }
     }
     pub fn note_thinned(&mut self, link: Id) {
         if link != 0 {
@@ -187,7 +209,7 @@ impl Ed<'_> {
         cut_head(&mut r, t - start, lives, &src);
         (l.tail, r.head) = (None, None);
         let id = r.id;
-        self.cuts.push(Cut { link: r.link, a: t, b: t });
+        self.cuts.push(Cut { link: r.link, a: t, b: t, text: tr.0 == TrackKind::Subtitle });
         let t = self.tm(tr);
         t.clips[i] = Arc::new(l);
         t.clips.insert(i + 1, Arc::new(r));
@@ -226,7 +248,7 @@ impl Ed<'_> {
                 break;
             } else {
                 let link = c.link;
-                self.note_thinned(link);
+                self.note_gone(tr, link);
                 gone += 1;
             }
         }

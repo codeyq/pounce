@@ -234,7 +234,7 @@ fn the_second_pass_at_real_speed_is_kept() {
     std::thread::sleep(Duration::from_secs(3));
     pb.set_loop(true);
     pb.play(1.0);
-    let (t, mut last, mut passes, mut kept, mut seen) = (Instant::now(), -1, 0, [0usize; 4], [0usize; 4]);
+    let (t, mut last, mut passes, mut kept, mut seen, mut drawn) = (Instant::now(), -1, 0, [0usize; 4], [0usize; 4], vec![]);
     while passes < 4 && t.elapsed() < Duration::from_secs(30) {
         if let Some(f) = pb.current().filter(|f| f.frame != last && f.complete) {
             if f.frame < last {
@@ -244,14 +244,73 @@ fn the_second_pass_at_real_speed_is_kept() {
             if passes < 4 {
                 seen[passes] += 1;
                 kept[passes] += usize::from(f.kept == Some(From::Memory));
+                if passes == 1 && f.kept.is_none() {
+                    drawn.push(f.frame)
+                }
             }
         }
         std::thread::sleep(Duration::from_micros(500));
     }
     pb.pause();
-    println!("pictures seen in each pass {seen:?}, of them from memory {kept:?}");
+    println!("pictures seen in each pass {seen:?}, of them from memory {kept:?}; drawn in the second {drawn:?}");
     assert!(seen[1] >= 49 && kept[1] == seen[1], "second pass: {} of {}", kept[1], seen[1]);
     e.shutdown(false);
+}
+/// `play-perf-mode`, on a quiet Mac: a timeline of 24p that the GPU cannot draw in time holds its rate all the same, with fewer pixels, as the viewer asks
+/// the player for them (`Adaptive`).
+#[test]
+#[ignore = "measures time: a quiet Mac"]
+fn an_overloaded_timeline_of_24p_holds_its_rate() {
+    let _one = ONE.lock();
+    let Some(f) = footage(3840, 2160, "24", "hevc10") else { return };
+    // (so many nodes that a picture takes longer than a frame, whatever this Mac is)
+    let mut nodes = 48;
+    loop {
+        let e = engine(&f, 3840, 2160, nodes);
+        let pb = &e.playback;
+        let full = ViewSettings { w: 3840, h: 2160, ..ViewSettings::default() };
+        pb.set_view(full.clone());
+        pb.seek(Time::ZERO, false);
+        shown(pb, 0, Instant::now());
+        // the specialised shader is there
+        std::thread::sleep(Duration::from_secs(6));
+        pb.play(1.0);
+        let (t, mut load, mut last, mut d) = (Instant::now(), pn_engine::adaptive::Adaptive::default(), None, 1);
+        let (mut whole, mut held, mut gone) = (vec![], vec![], 0);
+        while t.elapsed() < Duration::from_secs(16) {
+            let now = t.elapsed().as_secs_f64();
+            if let Some(f) = pb.current().filter(|f| Some(f.serial) != last) {
+                last = Some(f.serial);
+                if d == 1 && now > 1.0 {
+                    whole.push(pb.stats().gpu_ms as f64)
+                }
+                if now >= 11.0 {
+                    held.push(now)
+                }
+            }
+            let st = pb.stats();
+            let want = load.look(now, st.shown, st.dropped, 24.0);
+            if want != d {
+                d = want;
+                pb.set_view(ViewSettings { w: 3840 / d, h: 2160 / d, ..full.clone() });
+            }
+            gone = st.dropped;
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        pb.pause();
+        whole.sort_by(f64::total_cmp);
+        let (cost, fps) = (whole.get(whole.len() / 2).copied().unwrap_or(0.0), held.len().saturating_sub(1) as f64 / (held.last().unwrap_or(&1.0) - held.first().unwrap_or(&0.0)).max(1.0));
+        println!("{nodes} nodes: the GPU {cost:.1} ms a picture at full size, {:?} reached; 1/{d} in the end, {fps:.1} of 24 pictures a second; {gone} dropped", load.reached());
+        e.shutdown(false);
+        if d == 1 && nodes < 400 {
+            // not overloaded
+            nodes *= 2;
+            continue;
+        }
+        assert!(d > 1 && gone > 0 && load.reached().is_some(), "nothing was too much for it");
+        assert!(fps >= 23.9, "{fps:.2}");
+        break;
+    }
 }
 /// `play-proxy-res`, on a quiet Mac: in a quarter of the size a picture takes the GPU half the time at most (4K, a grade of eight nodes, at real speed).
 #[test]

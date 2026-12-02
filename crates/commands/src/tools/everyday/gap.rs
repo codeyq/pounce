@@ -84,7 +84,10 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let v = named(app, a, &seq)?;
             let spec = super::super::edit::spec(app, a.get("source").context("fill needs source: \"media:7\" or {\"media\": \"media:7\", \"in\": \"2s\"}")?, &seq)?;
             let speed = a.str("how") == Some("speed");
-            let (r, info) = edited(app, a, &seq, "Fill gap", "", |p| ed::fill_gap(p, sid, &v, &spec, speed))?;
+            let (r, info) = edited(app, a, &seq, "Fill gap", "", |p| {
+                let spec = super::super::graphics::filled(p, &spec)?;
+                ed::fill_gap(p, sid, &v, &spec, speed)
+            })?;
             with(info, json!({"video": r.video.iter().map(|i| cid(*i)).collect::<Vec<_>>(), "audio": r.audio.iter().map(|i| cid(*i)).collect::<Vec<_>>(), "start": time_json(&seq, r.start), "end": time_json(&seq, r.end)}))
         }
         "copy" => {

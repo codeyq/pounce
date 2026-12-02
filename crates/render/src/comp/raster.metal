@@ -17,7 +17,7 @@ inline float seg_band(float2 p, constant float4* s, bool in, float expand) { // 
 }
 inline float brush(float2 p, constant float4* s) { // a round brush along a piece of line: radius and softness at both ends
     float2 a = s[0].xy, e = s[0].zw - a, v = p - a; float k = saturate(dot(v, e) / max(dot(e, e), 1e-12f)); float2 f = mix(s[1].xy, s[1].zw, k); float d = f.x - length(v - e * k);
-    if (f.y <= 1) return saturate(d + 0.5f); float x = saturate(d / f.y); return x * x * (3 - 2 * x);
+    if (f.y <= 1) return saturate(d + 0.5f) - saturate(d + 0.5f - 2 * f.x); /* (thinner than a pixel: as much of it as it is) */ float x = saturate(d / f.y); return x * x * (3 - 2 * x);
 }
 kernel void cv_raster(texture2d<float, access::write> o [[texture(0)]], constant RasterU& u [[buffer(0)]], constant uint4* tiles [[buffer(3)]], constant uint4* parts [[buffer(4)]], constant float4* lines [[buffer(5)]], constant float4* near [[buffer(6)]], uint2 g [[thread_position_in_grid]]) {
     uint4 t = tiles[(g.y / u.tile) * u.cols + g.x / u.tile]; bool soft = u.flags & 2; float cover = 0; float2 p = float2(g);

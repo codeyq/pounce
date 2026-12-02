@@ -1,6 +1,6 @@
 //! Still images through ImageIO, with pixel data read in its native precision; DPX and EXR writing is our own.
 use super::cf::*;
-use super::{dpx, exr, icc};
+use super::{cineon, dpx, exr, icc};
 use crate::*;
 use half::f16;
 use objc2_core_foundation::*;
@@ -239,6 +239,9 @@ impl Picture {
         let f = super::track::File::open(path)?;
         ensure!(f.len > 0, "the file is empty");
         let head = f.read(0, f.len.min(1 << 16) as usize)?;
+        if cineon::is_cineon(head.bytes()) {
+            return Ok(Picture::of(cineon::read(&std::fs::read(path)?)?, Depth::U16));
+        }
         if dpx::is_dpx(head.bytes()) {
             return Ok(Picture::of(dpx::read(&std::fs::read(path)?)?, Depth::U16));
         }
@@ -684,6 +687,28 @@ fn plain_facts(path: &Path, part: u16) -> Result<Facts> {
     let f = super::track::File::open(path)?;
     ensure!(f.len > 0, "the file is empty");
     let head = f.read(0, f.len.min(1 << 16) as usize)?;
+    if cineon::is_cineon(head.bytes()) {
+        let i = cineon::info(head.bytes())?;
+        let mut meta = std::collections::BTreeMap::new();
+        for (k, v) in [("date", &i.date), ("device", &i.device), ("slate", &i.slate)] {
+            if !v.is_empty() {
+                meta.insert(k.to_string(), v.clone());
+            }
+        }
+        let (w, h) = i.way.shown(i.w, i.h);
+        return Ok(Facts {
+            w,
+            h,
+            bits: 10,
+            alpha: false,
+            kind: "Cineon".into(),
+            space: cineon::SPACE.into(),
+            reason: "Cineon files hold film log".into(),
+            rate: (i.rate > 0.).then(|| FrameRate::from_f64(i.rate as f64)).flatten(),
+            meta,
+            raw: false,
+        });
+    }
     if dpx::is_dpx(head.bytes()) {
         let i = dpx::info(head.bytes())?;
         let space = dpx::color_space(&i);
@@ -692,13 +717,19 @@ fn plain_facts(path: &Path, part: u16) -> Result<Facts> {
         if let Some(t) = i.timecode.and_then(|v| super::stamp::of_digits(v, rate)) {
             meta.insert("timecode".to_string(), t);
         }
+        for (k, v) in [("encoder", &i.creator), ("date", &i.date), ("device", &i.device), ("slate", &i.slate)] {
+            if !v.is_empty() {
+                meta.insert(k.to_string(), v.clone());
+            }
+        }
+        let (w, h) = i.way.shown(i.w, i.h);
         return Ok(Facts {
-            w: i.w,
-            h: i.h,
+            w,
+            h,
             bits: i.bits,
             alpha: i.components == 4,
             kind: "DPX".into(),
-            space: space.into(),
+            space,
             reason: format!("DPX transfer characteristic {}", i.transfer),
             rate,
             meta,
@@ -885,7 +916,10 @@ pub fn encode_as(img: &Image, f: ImageFormat, quality: f32, alpha: bool) -> Resu
     let _p = perf::scope("media.encode_image");
     let alpha = alpha || img.px.iter().any(|p| p[3] < 1.0);
     let (uti, bits, alpha) = match f {
-        ImageFormat::Dpx10 => return dpx::write10(img),
+        ImageFormat::Dpx10 => return dpx::write(img, 10),
+        ImageFormat::Dpx12 => return dpx::write(img, 12),
+        ImageFormat::Dpx16 => return dpx::write(img, 16),
+        ImageFormat::Cineon => return cineon::write(img),
         ImageFormat::Exr => return exr::write(img, alpha, Default::default()),
         ImageFormat::Png8 => ("public.png", 8, alpha),
         ImageFormat::Png16 => ("public.png", 16, alpha),

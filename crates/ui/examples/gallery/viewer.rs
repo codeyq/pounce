@@ -22,6 +22,7 @@ pub struct Page {
     rect: BoxGeom,
     pin: [Vec2; 4],
     path: Vec<PathPoint>,
+    path_soft: [f32; 2],
     grad: GradientGeom,
     track: TrackGeom,
     wipe: WipeGeom,
@@ -36,13 +37,14 @@ impl Default for Page {
             .collect();
         path = (0..path.len()).map(|i| smooth_point(&path, i)).collect();
         Page {
-            title: BoxGeom { center: c(1000.0, 1640.0), size: c(1300.0, 320.0), rotation: -4.0, anchor: c(1000.0, 1640.0), soft: [0.0; 4] },
+            title: BoxGeom { center: c(1000.0, 1640.0), size: c(1300.0, 320.0), rotation: -4.0, anchor: c(1000.0, 1640.0), ..Default::default() },
             window: BoxGeom {
                 center: c(2600.0, 860.0),
                 size: c(760.0, 760.0),
                 rotation: 12.0,
                 anchor: c(2600.0, 860.0),
                 soft: [0.18, 0.3, 0.0, 0.0],
+                ..Default::default()
             },
             rect: BoxGeom {
                 center: c(1150.0, 700.0),
@@ -50,12 +52,14 @@ impl Default for Page {
                 rotation: 0.0,
                 anchor: c(1150.0, 700.0),
                 soft: [0.1, 0.1, 0.2, 0.05],
+                ..Default::default()
             },
             pin: [c(300.0, 300.0), c(900.0, 360.0), c(860.0, 780.0), c(260.0, 700.0)],
             path,
+            path_soft: [60.0, 90.0],
             grad: GradientGeom { center: c(1920.0, 420.0), rotation: 8.0, soft: 240.0 },
             track: TrackGeom { center: c(1500.0, 1150.0), inner: c(90.0, 90.0), outer: c(190.0, 170.0) },
-            wipe: WipeGeom { pos: c(0.5, 0.5), angle: 0.0 },
+            wipe: WipeGeom { pos: c(0.5, 0.5), angle: 0.0, soft: 0.06 },
             which: 0,
         }
     }
@@ -131,11 +135,12 @@ impl Page {
                                 }
                             }
                             4 => {
-                                let o = g.path(ui, "path", &self.path, true, sel, &|i| Obj::Vertex(i as u32), &l);
+                                let o = g.path_with(ui, "path", &self.path, true, sel, &|i| Obj::Vertex(i as u32), &l, &PathOpts { soft: Some(self.path_soft), turns: true });
                                 hit = o.clicked;
                                 for act in o.acts {
                                     match act {
                                         PathAct::Set { pts, .. } | PathAct::Moved { pts, .. } => self.path = pts,
+                                        PathAct::Soft { soft, .. } => self.path_soft = soft,
                                     }
                                 }
                             }

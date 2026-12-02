@@ -186,7 +186,7 @@ fn param(p: &Project, seq: &Sequence, t: &Target, id: &str, time: Time) -> Optio
                     format!("scaling of timeline:{}", seq.id)
                 } else if a.measured {
                     let of = if a.stale { "of what the clip showed before its last edits: fx(op=measure) looks again" } else { "where the effect stands (fx op=measure)" };
-                    format!("0.75 x {:.2}: what is bright in the clip, {of}", a.value / pn_model::found_light::SHARE)
+                    format!("0.75 x {:.2}: what is bright in the clip, {of}; light of less than {} of white counts less, the darker the less", a.value / pn_model::found_light::SHARE, pn_model::found_light::DIM)
                 } else if a.headroom > 1.0 {
                     format!(
                         "{} x {:.2}: the clip holds light up to {:.1} x white",

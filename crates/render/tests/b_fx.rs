@@ -1017,7 +1017,11 @@ fn every_effect_stays_in_its_outline() {
             "lut" => json!({"path": "builtin:teal_orange"}),
             "matte_tools" => json!({"low": 0.1, "high": 0.4, "gamma": 2.0, "invert": true}),
             "chromatic_correction" => json!({"red": 12, "blue": -12}),
+            "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
+            "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1]}),
             "flicker_removal" | "gamut_compress" | "background_fill" => continue,
+            // what lies outside of its outlines is what it takes away (b_clip_masks.rs)
+            "mask" => continue,
             _ => json!({}),
         };
         let e = effect(s.id, v);

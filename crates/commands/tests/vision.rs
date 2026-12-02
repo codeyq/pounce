@@ -649,3 +649,19 @@ fn a_flat_thing_gives_its_corners() {
     assert!(path.len() == 5 && path[0]["points"] == json!([[0.4, 0.5], [0.6, 0.5], [0.6, 0.7], [0.4, 0.7]]), "{o}");
     assert!(r.try_call("motion_track", json!({"op": "point", "clip": format!("clip:{}", r.clip), "points": []})).is_err());
 }
+/// What is measured in pictures is kept under the recording as a person turned it (`MediaItem::pictured`): under the recording alone it would be shown over a picture
+/// that lies another way. Nobody names such a file by anything else.
+#[test]
+fn what_vision_keeps_is_of_the_picture_as_it_lies() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files: Vec<std::path::PathBuf> = ["commands/src/tools/vision.rs", "render/src/mattes.rs", "render/src/steady.rs", "render/src/identity.rs", "story/src/facts.rs"].map(|f| root.join(f)).to_vec();
+    for d in ["commands/src/tools/vision", "vision/src", "vision/src/mask", "vision/src/stabilize"] {
+        files.extend(std::fs::read_dir(root.join(d)).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rs")));
+    }
+    assert!(files.len() > 25, "{}", files.len());
+    for f in files {
+        let t = std::fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        let code = t.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+        assert!(!code.contains("info.fingerprint"), "{}: media.pictured() is the key of what is measured in pictures", f.display());
+    }
+}

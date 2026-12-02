@@ -178,7 +178,7 @@ impl Walk<'_> {
     fn plan(&mut self, p: &Plan) {
         // project: what layers and needs say of it, and its colour settings
         // what stands over a multicam timeline is in its layers: their grade and the time of it
-        let Plan { project: _, seq, t, opts, out, working, drt, peak, items, needs, wishes, over: _ } = p;
+        let Plan { project: _, seq, t, opts, out, working, drt, peak, ends: _ /* of the settings and the output */, items, texts: _ /* which items there are */, needs, wishes, over: _ } = p;
         let Sequence {
             id: _,
             name: _,
@@ -194,6 +194,7 @@ impl Walk<'_> {
             angle_sound: _,
             sound_angle: _,
             off: _,
+            decompose: _,
             video: _,
             audio: _,
             subs: _, // with titles
@@ -205,13 +206,19 @@ impl Walk<'_> {
             sound_out: _,
             grade,
             fx: _, // with the layers they are on
+            sizing,
             master: _,
             master_fx: _,
             master_muted: _,
             main_format: _,
             automation_follows: _,
+            position_lock: _,
+            markers_stay: _,
+            guides: _,
             buses: _,
             vcas: _,
+            linked: _,
+            folders: _,
             script: _,
             notes: _,
             scaling,
@@ -235,22 +242,23 @@ impl Walk<'_> {
             raw,
             proxy: _, // which files are needed
             optimised: _,
-            decode: _, // needs
+            decode, // needs, and how the mosaic of a sensor is read
             transparent,
             only,
             bypass_fx,
             bypass_comps,
             key,
+            roi,
             hide_subtitles: _, // which items there are
             subtitles_of: _,   // the same
             hide_watermark: _, // the same
             output: _,         // out
             peak_nits: _,      // peak
         } = opts;
-        if only.is_some() || key.is_some() {
+        if only.is_some() || key.is_some() || roi.is_some() {
             self.no = Some(Unkeyed::Passing)
         }
-        let flags = *bypass_grades as u64 | (*raw as u64) << 1 | (*transparent as u64) << 2 | (*bypass_fx as u64) << 3 | (*bypass_comps as u64) << 4 | (*scaling as u64) << 5;
+        let flags = *bypass_grades as u64 | (*raw as u64) << 1 | (*transparent as u64) << 2 | (*bypass_fx as u64) << 3 | (*bypass_comps as u64) << 4 | (*scaling as u64) << 5 | (if *quality == Quality::Draft { *decode as u64 } else { 1 }) << 8;
         [*w as u64, *h as u64, *quality as u64, flags, *drt as u64, peak.to_bits() as u64].into_iter().for_each(|v| self.num(v));
         self.space(*out);
         self.space(*working);
@@ -262,6 +270,18 @@ impl Walk<'_> {
                 // what depends on the time in it counts from the start of the timeline
                 self.time(*t);
                 self.grade(g, *t, around);
+            }
+        }
+        // (a picture that is not sized is called what it was)
+        if !sizing.is_empty() {
+            let mut part = Part::default();
+            still(self.out, sizing, &mut part);
+            if self.moment {
+                moving(self.out, sizing, *t, around)
+            }
+            self.part(&part);
+            if part.moving {
+                self.time(*t)
             }
         }
         self.num(needs.len() as u64);
@@ -320,7 +340,7 @@ impl Walk<'_> {
         }
     }
     fn layer(&mut self, p: &Plan, l: &Layer, around: Time) {
-        let Layer { clip, media, stand_in: _ /* Need::path */, content, seq_t, local_t, opacity, blend, grade, graded, pipeline, src_space, near, woven, echoes, stages, comps, notes: _ /* warnings */, sharp: _ /* Plan::wishes */ } = l;
+        let Layer { clip, media, stand_in: _ /* Need::path */, content, seq_t, local_t, opacity, blend, grade, graded, pipeline, src_space, near, woven, echoes, stages, comps, notes: _ /* warnings */, sharp: _ /* Plan::wishes */, mattes } = l;
         let k = parts().clips.get(clip, clip_part);
         self.part(&k);
         if k.moving && self.moment {
@@ -349,6 +369,10 @@ impl Walk<'_> {
                     self.file(&steady::place(s, m, clip.stream))
                 }
             }
+        }
+        let deep = |f: &Effect| crate::fx::wants_depth(f, clip.local_time(*seq_t));
+        if clip.fx.iter().any(deep) || grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| n.kind == NodeType::Fx && deep(&Effect { params: n.params.clone(), ..Effect::new(0, &n.fx) }))) {
+            self.outline(p, l, &pn_vision::mask::depth())
         }
         match grade {
             None => self.num(0),
@@ -438,6 +462,11 @@ impl Walk<'_> {
             self.num(*k as i64 as u64);
             self.layer(p, e, around);
         }
+        // (a picture without any is called what it was)
+        for (n, m) in mattes {
+            self.num(grade.as_ref().and_then(|g| g.nodes.iter().position(|x| x.id == *n)).map_or(0, |i| i as u64 + 1));
+            self.layer(p, m, around);
+        }
         match stages {
             None => self.num(0),
             Some(Stages { node, convert, out }) => {
@@ -525,7 +554,7 @@ impl Walk<'_> {
         // pieces that hold the frame, or its neighbours where the media has no even rate
         let f = rate.to_frame(n.t) + n.step as i64;
         for o in pn_vision::mask::pieces(o, f - pn_vision::mask::PIECE, f + pn_vision::mask::PIECE) {
-            self.file(&pn_vision::mask::file(m.info.fingerprint, stream, &o))
+            self.file(&pn_vision::mask::file(m.pictured(), stream, &o))
         }
     }
 }
@@ -556,6 +585,9 @@ fn clip_part(c: &Clip) -> Part {
         label: _,
         flags: _, // marks for people
         note: _,
+        role: _,    // which clips a picture of some roles has
+        keys_go: _, // where keyframes go when the clip is edited
+        keys_from: _, // and where they came from
         // where it is and what it shows there is evaluated: needs, opacity, local time
         start: _,
         dur: _,
@@ -565,6 +597,7 @@ fn clip_part(c: &Clip) -> Part {
         freeze: _,
         preserve_pitch: _,
         retime,
+        flow,
         remap: _,
         key_origin: _,
         video,
@@ -596,11 +629,16 @@ fn clip_part(c: &Clip) -> Part {
         takes: _,
         shared: _, // its grade is that of the clip
         take: _, // what is in use is the clip itself
+        conform_lock: _,
     } = c;
     let (mut b, mut part) = (vec![], Part::default());
     canon::write(&mut b, kind);
     num(&mut b, *stream as u64);
     canon::write(&mut b, retime);
+    if *flow != Flow::default() {
+        text(&mut b, "flow");
+        canon::write(&mut b, flow);
+    }
     text(&mut b, generator);
     canon::write(&mut b, stabilization);
     still(&mut b, video, &mut part);
@@ -622,7 +660,7 @@ fn grade_part(g: &Grade) -> Part {
     num(&mut b, *output);
     num(&mut b, nodes.len() as u64);
     for n in nodes {
-        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx } = n;
+        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx, strokes, shapes, warp, shared: _, shared_at: _, locked: _ } = n;
         num(&mut b, *id);
         canon::write(&mut b, kind);
         num(&mut b, *enabled as u64);
@@ -630,19 +668,31 @@ fn grade_part(g: &Grade) -> Part {
         num(&mut b, *key_in);
         still(&mut b, params, &mut part);
         canon::write(&mut b, curves);
+        // (what a node without them was called it is called)
+        if !shapes.is_empty() || !warp.is_empty() {
+            canon::write(&mut b, shapes);
+            canon::write(&mut b, warp);
+        }
         text(&mut b, lut);
         part.files.extend(path_of(lut));
         num(&mut b, lut_mix.to_bits() as u64);
         text(&mut b, fx);
+        canon::write(&mut b, strokes);
         num(&mut b, windows.len() as u64);
         for w in windows {
-            let Window { id: _, kind, name: _, disabled, invert, op, params, points, outline, raw } = w;
+            let Window { id: _, kind, name: _, disabled, invert, op, params, points, shapes, outline, paint, raw } = w;
+            if !shapes.is_empty() {
+                canon::write(&mut b, shapes)
+            }
             canon::write(&mut b, kind);
             num(&mut b, *disabled as u64 | (*invert as u64) << 1);
             canon::write(&mut b, op);
             still(&mut b, params, &mut part);
             canon::write(&mut b, points);
             canon::write(&mut b, outline);
+            if !paint.is_empty() {
+                canon::write(&mut b, paint)
+            }
             canon::write(&mut b, raw);
             part.outlines.extend(outline.clone());
         }
@@ -717,7 +767,7 @@ fn still(b: &mut Vec<u8>, s: &ParamSet, part: &mut Part) {
 fn values(b: &mut Vec<u8>, s: &ParamSet, part: &mut Part) {
     num(b, s.iter().count() as u64);
     for p in s.iter() {
-        let ParamValue { id, comps, v, keys, around, text: t } = p;
+        let ParamValue { id, comps, v, keys, around, text: t, axes } = p;
         text(b, id);
         num(b, *comps as u64 | (s.is_off(id) as u64) << 8);
         canon::write(b, t);
@@ -727,6 +777,13 @@ fn values(b: &mut Vec<u8>, s: &ParamSet, part: &mut Part) {
                 num(b, u64::MAX);
                 num(b, (around.before as u64) << 8 | around.after as u64);
                 part.moving = true;
+                // axes of their own: what stands still of them, the others where they move
+                for (c, l) in axes.iter().flat_map(|a| a.iter().enumerate()) {
+                    num(b, u64::MAX - 1);
+                    if l.is_empty() {
+                        num(b, v[c].to_bits() as u64)
+                    }
+                }
             }
         }
     }
@@ -738,39 +795,55 @@ fn whole(b: &mut Vec<u8>, s: &ParamSet, part: &mut Part) {
     values(b, s, part);
     for p in s.iter() {
         let Some(k) = &p.keys else { continue };
-        num(b, k.len() as u64);
-        k.iter().for_each(|k| keyframe(b, k));
+        for k in lists(p, k) {
+            num(b, k.len() as u64);
+            k.iter().for_each(|k| keyframe(b, k));
+        }
+    }
+}
+/// The lists of keyframes that decide what it is: that of the whole, or those of its axes.
+fn lists<'a>(p: &'a ParamValue, whole: &'a [Keyframe]) -> Vec<&'a [Keyframe]> {
+    match &p.axes {
+        Some(a) => a.iter().map(Vec::as_slice).collect(),
+        None => vec![whole],
     }
 }
 /// The keyframes that decide what parameters are from `t - around` to `t + around`.
 fn moving(b: &mut Vec<u8>, s: &ParamSet, t: Time, around: Time) {
     for p in s.iter() {
         let Some(k) = p.keys.as_ref().filter(|k| !k.is_empty()) else { continue };
-        let (lo, hi) = (t - around, t + around);
-        let outside = k.first().is_some_and(|x| lo < x.t) && p.around.before != Again::Stay || k.last().is_some_and(|x| hi > x.t) && p.around.after != Again::Stay;
-        if outside {
-            // (what is repeated comes from all of them)
-            num(b, t.0 as u64);
-            k.iter().for_each(|x| keyframe(b, x));
-            continue;
+        match &p.axes {
+            None => moving_list(b, k, p.around, t, around),
+            Some(a) => a.iter().filter(|l| !l.is_empty()).for_each(|l| moving_list(b, l, p.around, t, around)),
         }
-        let before = k[..k.partition_point(|x| x.t <= lo)].iter().rev().find(|x| !x.off);
-        let after = k[k.partition_point(|x| x.t <= hi)..].iter().find(|x| !x.off);
-        let inside = k[k.partition_point(|x| x.t <= lo)..k.partition_point(|x| x.t <= hi)].iter().filter(|x| !x.off);
-        let mut n = 0;
-        for x in before.into_iter().chain(inside).chain(after) {
-            keyframe(b, x);
-            n += 1;
-        }
-        if n == 0 {
-            // all are disabled: the first stands for the value
-            keyframe(b, &k[0])
-        }
-        num(b, n);
     }
 }
+fn moving_list(b: &mut Vec<u8>, k: &[Keyframe], again: pn_model::Around, t: Time, around: Time) {
+    let (lo, hi) = (t - around, t + around);
+    let outside = k.first().is_some_and(|x| lo < x.t) && again.before != Again::Stay || k.last().is_some_and(|x| hi > x.t) && again.after != Again::Stay;
+    if outside {
+        // (what is repeated comes from all of them)
+        num(b, t.0 as u64);
+        k.iter().for_each(|x| keyframe(b, x));
+        return;
+    }
+    let before = k[..k.partition_point(|x| x.t <= lo)].iter().rev().find(|x| !x.off);
+    let after = k[k.partition_point(|x| x.t <= hi)..].iter().find(|x| !x.off);
+    let inside = k[k.partition_point(|x| x.t <= lo)..k.partition_point(|x| x.t <= hi)].iter().filter(|x| !x.off);
+    let mut n = 0;
+    for x in before.into_iter().chain(inside).chain(after) {
+        keyframe(b, x);
+        n += 1;
+    }
+    if n == 0 {
+        // all are disabled: the first stands for the value
+        keyframe(b, &k[0])
+    }
+    num(b, n);
+}
 fn keyframe(b: &mut Vec<u8>, k: &Keyframe) {
-    let Keyframe { t, v, interp, ease, off, h } = k;
+    // (whether it is a look at axes says nothing about the picture)
+    let Keyframe { t, v, interp, ease, off, h, gathered: _ } = k;
     num(b, t.0 as u64);
     v.iter().chain(ease).chain(h.as_flattened()).for_each(|x| num(b, x.to_bits() as u64));
     num(b, (*interp as u64) << 1 | *off as u64);

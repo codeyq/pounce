@@ -3,6 +3,8 @@ mod common;
 use common::*;
 use pn_base::*;
 use pn_gpu::count;
+use pn_gpu::fourcc;
+use pn_media::{FrameColor, Layout, PixelBuffer, VideoFrame};
 use pn_model::*;
 use pn_render::*;
 use serde_json::json;
@@ -140,6 +142,7 @@ fn an_effect_ends_in_the_frame() {
         ("chroma_key", json!({})),
         ("chroma_key", json!({"light_wrap": 40})),
         ("directional_blur", json!({})),
+        ("noise_reduction", json!({"frames": 0})),
     ] {
         let (p, s) = of(kind, v);
         let w = counted(&p, &s, Time::SECOND);
@@ -152,6 +155,10 @@ fn an_effect_ends_in_the_frame() {
     let (p, s) = of("glow", json!({}));
     let w = counted(&p, &s, Time::SECOND);
     assert!(w.kernels <= 15, "{w:?}");
+    // the neighbours of a temporal effect are pictures of their own
+    let (p, s) = of("noise_reduction", json!({}));
+    let w = counted(&p, &s, Time::SECOND);
+    assert_eq!((w.passes, w.stored), (3, 3 * px() * 8), "{w:?}");
     // not where it is mixed with what it was made of
     let (p, s) = of("invert", json!({"mix": 50}));
     assert_eq!(counted(&p, &s, Time::SECOND).passes, 2);
@@ -159,7 +166,7 @@ fn an_effect_ends_in_the_frame() {
 /// Kernels that follow each other are put into one encoder; only a pass or a copy between them begins another one.
 #[test]
 fn kernels_share_an_encoder() {
-    for (kind, most) in [("noise_reduction", 3), ("chroma_key", 1), ("glow", 1), ("border", 1), ("film_look", 1), ("beauty", 1)] {
+    for (kind, most) in [("noise_reduction", 1), ("chroma_key", 1), ("glow", 1), ("border", 1), ("film_look", 1), ("beauty", 1)] {
         let mut setup = Setup::new(W, H);
         setup.clip.fx = vec![effect(kind, json!({}))];
         let (p, s) = setup.build();
@@ -171,9 +178,38 @@ fn kernels_share_an_encoder() {
     let w = counted(&p, &s, Time::SECOND * 2);
     assert!(w.kernels > 20 && w.encoders == 1, "{w:?}");
 }
+/// Motion to several frames is looked for side by side: a step of all of them, then the next. Noise is measured beside the smaller pictures.
+#[test]
+fn independent_kernels_run_beside_each_other() {
+    let of = |v: serde_json::Value| {
+        let mut setup = Setup::new(W, H);
+        setup.clip.fx = vec![effect("noise_reduction", v)];
+        let (p, s) = setup.build();
+        counted(&p, &s, Time::SECOND)
+    };
+    let (none, one, three) = (of(json!({"frames": 0})), of(json!({"frames": 1})), of(json!({"frames": 3})));
+    println!("{none:?}\n{one:?}\n{three:?}");
+    // noise beside the smaller picture, its level, two steps of the reduction
+    assert_eq!((none.kernels, none.turns), (5, 4), "{none:?}");
+    // two neighbours, six: more kernels, not more waiting (one after the other: as many as kernels)
+    assert!(three.kernels > 2 * one.kernels && one.kernels > 45, "{one:?} {three:?}");
+    assert!(one.turns == three.turns && one.turns < one.kernels / 2 + 3, "{one:?} {three:?}");
+    let (p, s) = cut(transition("morph_cut"), 1.0);
+    let w = counted(&p, &s, Time::SECOND * 2);
+        assert!(w.turns <= 60, "{w:?}");
+    // two blurs, or a blur and a measurement, of one picture
+    for kind in ["glow", "halation", "film_look", "soft_focus", "tilt_shift", "beauty", "diffusion", "old_film"] {
+        let mut setup = Setup::new(W, H);
+        setup.clip.fx = vec![effect(kind, json!({}))];
+        let (p, s) = setup.build();
+        let w = counted(&p, &s, Time::SECOND);
+        assert!(w.turns < w.kernels, "{kind}: {w:?}");
+    }
+}
 /// What ends in the frame is, bit for bit, what would be drawn into it.
 #[test]
 fn it_is_the_same_picture() {
+    deep();
     let same = |p: &ProjectRef, s: &SequenceRef, t: Time, what: &str, least: f32| {
         for transparent in [false, true] {
             let o = RenderOpts { transparent, ..opts(W, H) };
@@ -310,4 +346,127 @@ fn matched_grain_is_measured_small() {
     let (a, b) = (of(0.0), of(100.0));
     println!("{a:?}\n{b:?}");
     assert!(b.kernels - a.kernels <= 6 && b.written - a.written < px() * 8 / 2 && b.passes >= a.passes, "{a:?} {b:?}");
+}
+/// A picture of a camera at this size, 4:2:0 in 10 bits (an even grey).
+fn recorded(w: u32, h: u32) -> pn_media::FrameRef {
+    let mut pb = PixelBuffer::new(w, h, fourcc(b"x420")).unwrap();
+    for plane in 0..2 {
+        let v = (if plane == 0 { 400u16 } else { 512 } << 6).to_le_bytes();
+        pb.map_write(plane, |d, _| d.chunks_exact_mut(2).for_each(|t| t.copy_from_slice(&v))).unwrap()
+    }
+    let pb = pb.freeze();
+    let planes = (0..2).map(|i| pb.texture(i, PixelBuffer::plane_format(pb.format(), i).unwrap()).unwrap()).collect();
+    let layout = Layout::BiPlanar { chroma_w: 2, chroma_h: 2, bits: 10 };
+    let (dur, color) = (FrameRate::new(24, 1).frame_dur(), FrameColor { matrix: 1, full_range: false, ..Default::default() });
+    Arc::new(VideoFrame { pb, index: 0, pts: Time::ZERO, dur, crop: [0.0, 0.0, w as f32, h as f32], layout, color, planes, concealed: false })
+}
+fn graded(w: u32, h: u32) -> (ProjectRef, SequenceRef) {
+    let mut s = Setup::new(w, h);
+    let node = |id: Id| {
+        let mut n = Node { id, inputs: vec![id - 1], ..Default::default() };
+        n.params.set(n.schema(), "exposure", [0.2, 0.0, 0.0, 0.0], None).unwrap();
+        n
+    };
+    s.clip.grade = Some(Arc::new(Grade { output: 4, nodes: (1..=4).map(node).collect(), ..Default::default() }));
+    s.build()
+}
+/// What a frame of a 4K60 delivery costs between the decoder's buffer and the encoder's: one draw, one kernel. The picture between them (66.4 MB) is written
+/// and read once; nothing is copied.
+#[test]
+fn a_delivered_frame() {
+    let (w, h) = (3840u32, 2160u32);
+    let (p, s) = graded(w, h);
+    let f = recorded(w, h);
+    let o = RenderOpts { quality: Quality::High, ..opts(w, h) };
+    let q = &pn_gpu::gpu().main;
+    let mut seen = (count::Work::default(), vec![]);
+    for _ in 0..2 {
+        let plan = Plan::build(&p, &s, Time::SECOND, &o);
+        let pb = PixelBuffer::new(w, h, fourcc(b"x420")).unwrap();
+        let tex = plan.target(q, pn_gpu::fmt::RGBA16F);
+        let before = count::work();
+        let mut cmd = q.cmd("export");
+        let f = f.clone();
+        let (_, steps) = count::steps(|| {
+            let info = Renderer::global().render(&mut cmd, &plan, &move |_: &Need| Some(f.clone()), &tex, q).unwrap();
+            assert!(info.complete, "{:?}", info.warnings);
+            to_pixel_buffer(&mut cmd, &tex, &pb, 1, Levels::Video, 1).unwrap()
+        });
+        seen = (count::work() - before, steps);
+        cmd.commit().wait().unwrap();
+    }
+    let (n, steps) = seen;
+    let px = (w * h) as u64;
+    steps.iter().for_each(|s| println!("{} {:?} given {} bytes", s.label, s.size, s.read));
+    assert_eq!((n.passes, n.draws, n.kernels, n.copies, n.turns, n.loaded, n.stored), (1, 1, 1, 0, 1, 0, px * 8), "{n:?}");
+    // the decoder's planes (and the tables of the grade); the picture between
+    let given: Vec<u64> = steps.iter().map(|s| s.read).collect();
+    assert!(given[0] >= px * 3 && given[0] < px * 3 + (4 << 20) && given[1] == px * 8, "{given:?}");
+}
+/// 8K in a 4K viewer: one draw, from the planes themselves; nothing the size of the recording is written.
+#[test]
+fn a_frame_of_8k_in_a_viewer() {
+    let (w, h) = (3840u32, 2160u32);
+    let (p, s) = graded(7680, 4320);
+    let f = recorded(7680, 4320);
+    let q = &pn_gpu::gpu().main;
+    let mut seen = (count::Work::default(), vec![]);
+    for (format, bytes) in [(pn_gpu::fmt::RGBA16F, 8), (pn_gpu::fmt::BGR10A2, 4)] {
+        for _ in 0..2 {
+            let plan = Plan::build(&p, &s, Time::SECOND, &RenderOpts { live: true, quality: Quality::Normal, ..opts(w, h) });
+            let tex = plan.target(q, format);
+            assert!(!tex.writable(), "it is only drawn into");
+            let before = count::work();
+            let mut cmd = q.cmd("viewer");
+            let f = f.clone();
+            let (_, steps) = count::steps(|| {
+                let info = Renderer::global().render(&mut cmd, &plan, &move |_: &Need| Some(f.clone()), &tex, q).unwrap();
+                assert!(info.complete, "{:?}", info.warnings)
+            });
+            seen = (count::work() - before, steps);
+            cmd.commit().wait().unwrap();
+        }
+        let (n, steps) = &seen;
+        steps.iter().for_each(|s| println!("{} {:?} given {} bytes", s.label, s.size, s.read));
+        assert_eq!((n.passes, n.draws, n.kernels, n.copies, n.loaded, n.stored), (1, 1, 0, 0, 0, (w * h) as u64 * bytes), "{n:?}");
+        let planes = 7680 * 4320 * 3u64;
+        assert!(steps[0].read >= planes && steps[0].read < planes + (4 << 20), "{}", steps[0].read);
+    }
+}
+/// Pictures of layers are drawn and then read: the GPU keeps them compressed. What a kernel may end in is not.
+#[test]
+fn what_a_frame_is_drawn_into() {
+    let q = &pn_gpu::gpu().main;
+    let of = |p: &ProjectRef, s: &SequenceRef| Plan::build(p, s, Time::SECOND * 2, &opts(W, H)).target(q, pn_gpu::fmt::RGBA16F).writable();
+    let (p, s) = graded(W, H);
+    assert!(!of(&p, &s));
+    let mut setup = Setup::new(W, H);
+    setup.clip.fx = vec![effect("invert", json!({}))];
+    let (p, s) = setup.build();
+    assert!(of(&p, &s));
+    let (p, s) = cut(transition("cross_dissolve"), 1.0);
+    assert!(of(&p, &s));
+    // under something else nothing ends in the frame
+    assert!(!of(&p, &under_nothing(&s, 900)));
+}
+/// What a Gaussian is at borders that are repeated or wrapped round costs, by the kernels and the bytes of one at mirrored borders (which has nothing beyond them):
+/// clamped ones the same kernels and a few lines more of every level; wrapped ones one kernel for the neighbours of the picture, and one more where the levels
+/// are not whole texels any more.
+#[test]
+fn borders_of_a_gaussian_cost_what_they_need() {
+    // radius, kernels of a mirrored one, what a wrapped one has more (360 lines are 45 after three times the half)
+    for (radius, kernels, more) in [(20.0, 2, 1), (60.0, 5, 1), (120.0, 6, 1), (240.0, 7, 2), (480.0, 8, 2)] {
+        let of = |edge: &str| {
+            let mut setup = Setup::new(W, H);
+            setup.clip.fx = vec![effect("gaussian_blur", json!({"radius": radius, "edge": edge}))];
+            let (p, s) = setup.build();
+            counted(&p, &s, Time::SECOND)
+        };
+        let [mirror, clamp, wrap] = ["mirror", "clamp", "wrap"].map(of);
+        println!("radius {radius}: mirror {} kernels, {:.2} MB; clamp {}, {:.2} MB; wrap {}, {:.2} MB", mirror.kernels, mirror.written as f64 / 1e6, clamp.kernels, clamp.written as f64 / 1e6, wrap.kernels, wrap.written as f64 / 1e6);
+        assert_eq!((mirror.kernels, clamp.kernels, wrap.kernels), (kernels, kernels, kernels + more), "{radius}");
+        assert_eq!((clamp.passes, wrap.passes, clamp.copies + wrap.copies), (mirror.passes, mirror.passes, mirror.copies * 2));
+        assert!(clamp.written as f64 <= mirror.written as f64 * 1.02, "{radius}: {clamp:?} and {mirror:?}");
+        assert!(wrap.written <= mirror.written + px() * 8 * 12 / 10, "{radius}: {wrap:?} and {mirror:?}");
+    }
 }

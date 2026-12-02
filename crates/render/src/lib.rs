@@ -6,6 +6,7 @@ pub mod alpha;
 pub mod comp;
 pub mod automatic;
 mod compose;
+pub mod ends;
 pub mod fx;
 pub mod grade;
 pub mod grade_cache;
@@ -20,17 +21,21 @@ pub mod mattes;
 pub mod optimised;
 pub mod output;
 pub mod plan;
+pub mod recorded;
 mod resample;
 pub mod scopes;
 mod shape;
+pub mod sizing;
+pub mod slice;
 mod stages;
 pub mod steady;
 pub mod text_ffi;
 pub mod titles;
 mod titles_area;
 pub mod uniforms;
+pub mod warp;
 pub mod viewer;
-mod zones;
+pub mod zones;
 
 pub use compose::Renderer;
 /// Files with the masks of an outline over source frames `first..=last` of a media item.
@@ -49,6 +54,7 @@ use pn_media::{FrameRef, Layout};
 use pn_model::schemas::{self, cv};
 use pn_model::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::{Arc, OnceLock};
 
 /// Supplies decoded frames. None = not available (layer is skipped and the result is flagged incomplete).
@@ -68,6 +74,9 @@ pub struct RenderInfo {
     pub passes: u32,
     /// Pictures of nodes that were kept from before (`node_cache`).
     pub kept: u32,
+    /// Pictures of nodes of compositions that came from disk, and those that were made for it.
+    pub from_disk: u32,
+    pub nodes_made: u32,
     /// All node programs were drawn by specialised shaders (there was at least one).
     pub jit: bool,
     /// Node programs drawn by the interpreter while their shaders are being made.
@@ -103,28 +112,69 @@ pub(crate) struct Env<'a> {
     pub below: Option<&'a Tex>,
 }
 
-/// Compiles shaders on a background thread, so that the first picture, scope, title or effect does not wait for them. Call once at start.
+/// Compiles shaders on a background thread, so that the first picture, scope, title or effect does not wait for them. Call once at start. What a window
+/// shows as soon as there is a project comes first, as urgent as the window itself; the rest is for what somebody may do later.
 pub fn warm() {
-    sys::spawn("pounce.warm", sys::Qos::UserInitiated, warm_here);
+    (0..AHEAD.len()).for_each(|k| drop(AHEAD[k].compare_exchange(0, 1, AcqRel, Acquire)));
+    sys::spawn("pounce.warm", sys::Qos::UserInteractive, || {
+        warm_shown();
+        sys::set_thread_qos(sys::Qos::UserInitiated);
+        warm_rest()
+    });
 }
 /// The same on this thread (tests).
 #[doc(hidden)]
 pub fn warm_here() {
+    warm_shown();
+    warm_rest()
+}
+/// What a window shows as soon as there is a project: on the thread that calls (`warm` makes it as well, and waits for nobody).
+pub fn warm_shown() {
+    for (k, (what, step)) in SHOWN.into_iter().enumerate() {
+        let _ = AHEAD[k].compare_exchange(0, 1, AcqRel, Acquire);
+        std::thread::sleep(std::time::Duration::from_millis(SLOWER.load(Acquire)));
+        if let Err(e) = step() {
+            loge!("render", "compiling shaders of {what} ahead: {e:#}")
+        }
+        AHEAD[k].store(2, Release)
+    }
+}
+fn warm_rest() {
     for (what, step) in WARM {
         if let Err(e) = step() {
             loge!("render", "compiling shaders of {what} ahead: {e:#}")
         }
     }
 }
-const WINDOWS: [Fmt; 3] = [fmt::RGBA16F, fmt::BGR10A2, fmt::RGBA8];
+/// What is drawn on the thread of the interface.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Made {
+    Viewer,
+    Scopes,
+}
+/// Its shaders are being made by `warm`: whoever draws a window leaves it out for that moment and does not make them once more meanwhile. False when nobody
+/// makes them: then they are made where they are used.
+pub fn preparing(what: Made) -> bool {
+    AHEAD[what as usize].load(Acquire) == 1
+}
+/// Milliseconds that each takes longer (tests: the system has most shaders from another time, and a window is never faster than that).
+#[doc(hidden)]
+pub static SLOWER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 0: nobody makes it, 1: it is being made, 2: it is there.
+static AHEAD: [std::sync::atomic::AtomicU8; 2] = [const { std::sync::atomic::AtomicU8::new(0) }; 2];
+const WINDOWS: [Fmt; 3] = [fmt::BGR10A2, fmt::RGBA16F, fmt::RGBA8];
 type Step = fn() -> Result<()>;
-const WARM: [(&str, Step); 6] = [
-    ("layers", || Renderer::global().warm()),
+/// In the order of `Made`.
+const SHOWN: [(&str, Step); 2] = [
     ("viewer", || WINDOWS.into_iter().try_for_each(viewer::warm)),
     ("scopes", || WINDOWS.into_iter().try_for_each(scopes::warm)),
+];
+const WARM: [(&str, Step); 5] = [
+    ("layers", || Renderer::global().warm()),
     ("titles", titles::warm),
     ("effects", fx::warm),
     ("first uses", fx::first::warm),
+    ("delivery", output::warm),
 ];
 
 /// `Clip::generator` of a watermark that lies on a timeline.
@@ -134,7 +184,7 @@ pub const WATERMARK: &str = "watermark";
 mod tests {
     #[test]
     fn everything_compiles_ahead() {
-        for (what, step) in super::WARM {
+        for (what, step) in super::SHOWN.into_iter().chain(super::WARM) {
             step().unwrap_or_else(|e| panic!("{what}: {e:#}"))
         }
     }

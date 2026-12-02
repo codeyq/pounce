@@ -1084,12 +1084,14 @@ const READ: &[&str] = &[
     "frame_save",
     "frame_sheet",
     "scope_read",
+    "conform",
     "frame_compare",
     "grade",
     "still",
     "media_analyze",
     "motion_track",
     "stabilize",
+    "lens",
     "mask",
     "render",
     "still_export",
@@ -1107,6 +1109,7 @@ const DO_NOT: &[&str] = &[
     "color_manage",
     "lut",
     "grade_node",
+    "sizing",
     "grade_version",
     "grade_group",
     "media_proxy",
@@ -1195,7 +1198,7 @@ const DO_NOT: &[&str] = &[
     "timeline_index",
     "review",
     "macro",
-    "conform",
+    "vfx",
     "bin_file",
     "diagnostics",
     "help",
@@ -1360,6 +1363,7 @@ fn numbers_of_no_picture() {
         }
         refused("media_analyze", json!({"op": "split_at_cuts", "clips": [gone]}));
         refused("stabilize", json!({"op": "analyze", "clips": [gone]}));
+        refused("lens", json!({"op": "analyze", "clips": [gone]}));
         refused("mask", json!({"op": "object", "clip": gone}));
         refused("motion_track", json!({"op": "point", "clip": gone, "points": [[0.5, 0.5]]}));
         // what the next milestones read
@@ -1376,6 +1380,17 @@ fn numbers_of_no_picture() {
         let x = v["findings"].as_array().unwrap().iter().find(|x| x["what"] == "no_picture").unwrap_or_else(|| panic!("{v}"));
         assert!(v["pass"] == false && x["clips"][0] == gone.as_str() && x.to_string().contains(word), "{v}");
         assert!(v["findings"].as_array().unwrap().iter().all(|x| x["what"] == "no_picture" || !x["clips"].to_string().contains(&gone)), "no numbers of it: {v}");
+        // flashes are not judged where there is nothing to see, and a cut is not compared there
+        let says = |v: &Value| {
+            let t = v["no_picture"][0]["text"].as_str().unwrap_or_default().to_string();
+            assert!(t.contains(word) || t.contains("permission") || t.contains("not mounted"), "{v}");
+        };
+        let v = call(&app, "qc", json!({"op": "flash", "to": "10f"}));
+        assert!(v["pass"] == false && v["no_picture"][0]["frames"] == 10 && v["passages"].as_array().unwrap().is_empty(), "{v}");
+        says(&v);
+        let v = call(&app, "conform", json!({"op": "compare", "path": o.join("stays.mp4"), "to": "10f"}));
+        assert!(v["same"] == false && v["no_picture"][0]["frames"] == 10 && v["rows"].as_array().unwrap().is_empty(), "{v}");
+        says(&v);
         let v = call(&app, "frame_get", json!({"op": "clip", "clip": gone}));
         assert_eq!(v["not_whole"][0]["no_picture"][0]["fault"].as_str(), Some(word), "{v}");
         // before a render, without and with looking at pictures

@@ -97,17 +97,25 @@ pub(crate) struct MasterMeters {
     /// The pairs of a bed behind the first one, whose levels are in `first`.
     first: Levels,
     more: Vec<(Levels, TruePeakMeter)>,
+    /// The main output is mono.
+    one: bool,
 }
 impl MasterMeters {
     /// For a main output of that many channels: what was measured of another one is forgotten.
     pub fn set_channels(&mut self, channels: usize, rate: f64) {
         let pairs = channels.div_ceil(2);
-        if pairs == self.more.len() + 1 {
+        if (pairs, channels == 1) == (self.more.len() + 1, self.one) {
             return;
         }
+        self.one = channels == 1;
         self.first = Levels::new(rate);
         self.more = (1..pairs).map(|_| (Levels::new(rate), TruePeakMeter::default())).collect();
-        self.loud = if pairs > 1 { Loudness::new(rate, &crate::loudness::weights(2 * pairs)) } else { Loudness::stereo(rate) };
+        self.loud = match channels {
+            // one channel is one loudspeaker, although both sides have it
+            1 => Loudness::mono(rate),
+            2 => Loudness::stereo(rate),
+            _ => Loudness::new(rate, &crate::loudness::weights(2 * pairs)),
+        };
         self.reset();
     }
     pub fn new(rate: f64) -> Self {
@@ -121,6 +129,7 @@ impl MasterMeters {
             loud: Loudness::stereo(rate),
             first: Levels::new(rate),
             more: vec![],
+            one: false,
         }
     }
     pub fn reset(&mut self) {

@@ -201,7 +201,7 @@ pub(crate) fn film_look(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     }
     let bloom = p.pct("bloom");
     if bloom > 0.0 {
-        let level = light::Level { threshold: 0.55, scale: c.white(), limit: 0.45 };
+        let level = light::Level { threshold: 0.55, scale: c.white(), limit: 0.45, dim: 0.0 };
         let b = light::Bloom { level, knee: 0.6, radius: 90.0 * c.px, intensity: bloom * 0.9, tint: [1.0; 4], saturation: 0.0, blend: 1 };
         cur = light::bloom(c, &cur, &b)?
     }

@@ -99,6 +99,17 @@ pub(crate) struct Xf {
     /// auto, bilinear, bicubic, nearest
     pub filter: i32,
 }
+/// A kernel that looks around itself (`nodes.metal`), or the program of a custom node.
+#[derive(Clone, Debug)]
+pub(crate) struct Kern {
+    pub name: &'static str,
+    pub lits: Vec<i32>,
+    /// How far around itself it looks, px; None: anywhere in its pictures.
+    pub reach: Option<f64>,
+    /// Its picture is the frame and goes on beyond its edges.
+    pub frame: bool,
+    pub code: Option<Arc<Result<pn_model::pixel_code::Program, pn_model::pixel_code::Problem>>>,
+}
 #[derive(Clone)]
 pub(crate) enum Op {
     Empty,
@@ -121,6 +132,9 @@ pub(crate) enum Op {
     Wand(super::keyer::Wand),
     Fx(Arc<Effect>, Time),
     Grade(Arc<Grade>, Time),
+    Kern(Arc<Kern>),
+    /// A mask of what was picked in the Cryptomatte of a file.
+    Crypto(Arc<super::crypto::Pick>),
 }
 /// How far a screen key and what fills holes look around themselves (px of a 1080-line frame).
 const KEY_REACH: f64 = 64.0;
@@ -204,6 +218,22 @@ impl Op {
                     h.extend(t.0.to_le_bytes())
                 }
             }
+            Op::Kern(k) => {
+                let Kern { name, lits, reach, frame, code } = &**k;
+                h.extend([14, *frame as u8, reach.is_some() as u8]);
+                text(h, name);
+                lits.iter().for_each(|l| h.extend(l.to_le_bytes()));
+                put(h, &[reach.unwrap_or(0.0)]);
+                if let Some(Ok(p)) = code.as_deref() {
+                    text(h, &p.msl())
+                }
+            }
+            Op::Crypto(p) => {
+                h.push(15);
+                if moment {
+                    text(h, &p.text())
+                }
+            }
             Op::Grade(g, t) => {
                 h.push(12);
                 h.extend((g.nodes.len() as u64).to_le_bytes());
@@ -268,16 +298,28 @@ impl Op {
                 h.push(11);
                 h.extend(f.kind.as_bytes());
                 h.extend(serde_json::to_string(&f.params).unwrap_or_default().as_bytes());
-                let moves =
-                    schemas::video_fx(&f.kind).is_none_or(|s| s.flags & schemas::fx_flags::ANIMATES != 0) || f.params.any_animated();
+                let moves = crate::fx::animates(f) || f.params.any_animated();
                 if moves {
                     h.extend(t.0.to_le_bytes())
                 }
             }
+            Op::Kern(k) => {
+                h.extend([14, k.frame as u8]);
+                h.extend(k.name.as_bytes());
+                k.lits.iter().for_each(|l| h.extend(l.to_le_bytes()));
+                put(h, &[k.reach.unwrap_or(-1.0)]);
+                if let Some(Ok(p)) = k.code.as_deref() {
+                    h.extend(p.msl().as_bytes())
+                }
+            }
+            Op::Crypto(p) => {
+                h.push(15);
+                h.extend(p.text().as_bytes())
+            }
             Op::Grade(g, t) => {
                 h.push(12);
                 h.extend(serde_json::to_string(&**g).unwrap_or_default().as_bytes());
-                if g.nodes.iter().any(|n| n.params.any_animated()) {
+                if g.nodes.iter().any(|n| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated())) {
                     h.extend(t.0.to_le_bytes())
                 }
             }
@@ -301,6 +343,8 @@ pub(crate) struct Source {
     pub layer: Arc<Layer>,
     /// Through its output stage (pictures for a display), else in the scene light of its node space.
     pub shown: bool,
+    /// The numbers that are stored, whatever they mean.
+    pub data: bool,
     /// What is done to it: scale about the frame, as a homography of frame pixels; kept in the clip of the layer.
     pub placed: Option<Mat3>,
     pub hash: Option<u64>,
@@ -378,13 +422,13 @@ impl Ir {
         let [x0, y0, x1, y1] = a.0.map(|v| v / 16.0);
         Area::new(x0.floor() * 16.0, y0.floor() * 16.0, x1.ceil() * 16.0, y1.ceil() * 16.0)
     }
-    /// The region wanted of every value, for `out` over `frame`. None: not needed.
-    pub fn regions(&self, out: Vid, frame: Area, margin: f64) -> Vec<Option<Area>> {
+    /// The region wanted of every value, for a part of `out` over `frame`. None: not needed.
+    pub fn regions(&self, out: Vid, frame: Area, part: Area, margin: f64) -> Vec<Option<Area>> {
         let mut want: Vec<Option<Area>> = vec![None; self.vals.len()];
         // beyond this nothing is kept, however far a transform looks
         let (w, h) = (frame.0[2], frame.0[3]);
         let limit = Area::new(-w, -h, w * 2.0, h * 2.0);
-        want[out] = Some(frame.cut(&self.vals[out].rod));
+        want[out] = Some(part.cut(&self.vals[out].rod));
         for v in (0..=out).rev() {
             let Some(r) = want[v] else { continue };
             let x = &self.vals[v];
@@ -401,6 +445,10 @@ impl Ir {
                         a.grown(3.0, 3.0)
                     }
                     Op::Blur(sx, sy) => r.grown((*sx as f64 * 4.0).ceil() + 2.0, (*sy as f64 * 4.0).ceil() + 2.0),
+                    Op::Kern(k) => match k.reach {
+                        Some(x) => r.grown(x, x),
+                        None => self.vals[*i].rod,
+                    },
                     Op::Grow(g) => r.grown(g.abs() as f64 + 2.0, g.abs() as f64 + 2.0),
                     op if op.whole() => self.drawn(v, r, frame),
                     _ => r,

@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod angles;
 pub mod background;
 pub mod burnin;
+pub mod drawn;
 pub mod cache;
 pub mod carry;
 pub mod chosen;
@@ -22,6 +23,8 @@ pub mod frames;
 pub mod hash;
 pub mod import;
 pub mod ingest;
+pub mod ingest_presets;
+pub mod recording;
 pub mod job;
 pub mod job_log;
 mod kept_ahead;
@@ -43,16 +46,19 @@ mod rank;
 pub mod reached;
 pub mod relink;
 pub mod render_presets;
+pub mod scenes;
 pub mod review;
 mod shown;
 pub mod sound;
 pub mod sounds;
+pub mod speakers;
 pub mod subtitles;
 pub mod takes;
 pub mod thumbs;
 pub mod library;
 pub mod variables;
 pub mod versions;
+pub mod watched;
 pub mod spaces;
 pub mod walk;
 
@@ -102,6 +108,8 @@ pub struct Engine {
     /// Everything that works in the background.
     pub background: Arc<background::Background>,
     pub luts: luts::Luts,
+    /// Folders whose new files are imported.
+    pub watched: watched::Watched,
 }
 /// A rendered picture, for whoever reads something from it.
 pub struct Picture {
@@ -140,10 +148,12 @@ pub(crate) fn whole(p: &Project, lacks: &[frames::FrameFault], complete: bool) -
     bail!("no picture: '{name}' (clip:{}) is {}: {}{more}", f.clip, f.fault.word(), f.text)
 }
 impl Drop for Engine {
-    /// The thread of a player that rests looks up once a minute, and has the player and the pictures it keeps ready until then: it ends now.
+    /// The thread of a player that rests looks up once a minute, and has the player and the pictures it keeps ready until then: it ends now. So do the threads of
+    /// the cache, whatever they are at.
     fn drop(&mut self) {
         self.playback.shutdown();
         self.source.shutdown();
+        self.cache.leave();
     }
 }
 impl Engine {
@@ -190,6 +200,7 @@ impl Engine {
             cache,
             background,
             luts: luts::Luts::default(),
+            watched: watched::Watched::default(),
             doc,
             frames,
         });

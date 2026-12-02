@@ -6,14 +6,16 @@ use crate::session::Session;
 use pn_base::Time;
 use pn_model::{Keyframe, schemas};
 use pn_model::params::num;
-use pn_ui::i18n::Entry;
-use pn_ui::prelude::{CmdPhase, PARAM_KEYS_TYPE, ParamAct, ParamSource, Ui, tr};
+use pn_ui::i18n::{Entry, trf};
+use pn_ui::prelude::{CmdPhase, PARAM_KEYS_TYPE, ParamAct, ParamSource, Toast, ToastKind, Ui, tr};
 use serde_json::{Value, json};
 
 pub const STRINGS: &[Entry] = &[
     ("keyverb.no_key", "No keyframe is selected", "没有选中关键帧"),
     ("keyverb.no_param", "Choose a parameter first", "先选择一个参数"),
     ("keyverb.not_animatable", "This parameter cannot be animated", "此参数不能设关键帧"),
+    ("keyverb.no_axes", "It is one number, or follows a path: it has no axes", "它是单个数值，或沿路径运动，没有可分离的轴"),
+    ("keyverb.straight", "{n} stretches went differently on their axes and are straight now", "{n} 段各轴走法不同，现为直线"),
     ("keyverb.nothing", "There is nothing on the clipboard that fits", "剪贴板上没有合适的内容"),
 ];
 /// Interpolation commands, for menus.
@@ -45,7 +47,7 @@ fn selected(s: &Session) -> Vec<Sel> {
             None => (a.to_string(), None),
         };
         let Some((own, table, param)) = s.param_at(&addr) else { continue };
-        let Some(key) = s.table_ref(&own, table).and_then(|r| r.set.keys(&param).and_then(|k| k.iter().find(|k| k.t == *t).copied())) else { continue };
+        let Some(key) = s.table_ref(&own, table).and_then(|r| r.set.keys_of(r.schema, &param).and_then(|k| k.iter().find(|k| k.t == *t).copied())) else { continue };
         let off = s.clip_of(&own).map_or(Time::ZERO, |c| c.start - c.key_origin);
         v.push(Sel { target: s.table_addr(&own, table), addr, param, comp, t: *t, off, key, obj: o.clone() });
     }
@@ -64,13 +66,22 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         }
     }
     let again = parameters(s);
+    ui.cmds.enable("keyframe.reverse", any);
     for (id, how) in AGAIN {
         ui.cmds.enable(id, any);
         ui.cmds.set_on(id, !again.is_empty() && again.iter().all(|p| repeats(s, p) == Some(how)));
     }
+    let axes = vectors(s);
+    ui.cmds.enable("keyframe.separate", if any.is_err() { any } else if axes.is_empty() { Err(tr("keyverb.no_axes").text) } else { Ok(()) });
+    ui.cmds.set_on("keyframe.separate", !axes.is_empty() && axes.iter().all(|a| a.3));
     // one parameter alone, as long as it is wanted
     ui.cmds.enable("keyframe.only", if s.keys_only.is_some() { Ok(()) } else { any });
     ui.cmds.set_on("keyframe.only", s.keys_only.is_some());
+    // the editor as a table: it is shown by it
+    let panel = crate::layout::PanelId::Keyframes;
+    ui.cmds.enable("keyframe.sheet", match crate::layout::reason(s.page, panel) { Some(why) => Err(why), None => Ok(()) });
+    let table = s.keys_sheet && crate::layout::shown(ui, s.page, panel);
+    ui.cmds.set_on("keyframe.sheet", table);
     // the rows stand in the timeline
     let here = if s.seq().is_none() { Err(tr("reason.no_timeline").text) } else if crate::layout::shown(ui, s.page, crate::layout::PanelId::Timeline) { Ok(()) } else { Err(tr("reason.no_timeline_here").text) };
     ui.cmds.enable("keyframe.rows", here);
@@ -107,6 +118,16 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             ui.choose_subject(&list[k]);
         }
         "keyframe.set" => set(s, ui, lead),
+        "keyframe.separate" => separate(s, ui),
+        "keyframe.reverse" => reverse(s, ui),
+        "keyframe.sheet" => {
+            let panel = crate::layout::PanelId::Keyframes;
+            s.keys_sheet = !(s.keys_sheet && crate::layout::shown(ui, s.page, panel));
+            if s.keys_sheet {
+                crate::layout::show(ui, s.page, panel)
+            }
+            ui.relayout();
+        }
         "keyframe.only" => {
             s.keys_only = match &s.keys_only {
                 Some(_) => None,
@@ -140,7 +161,7 @@ fn set(s: &mut Session, ui: &mut Ui, lead: Option<Obj>) {
         ui.set_hint(tr("keyverb.no_param").text);
         return;
     };
-    if let Some(c) = a.strip_suffix(".remap").and_then(|c| c.strip_prefix("clip:")).and_then(|i| i.parse().ok()).and_then(|i| s.seq()?.clip(i).cloned()) {
+    if let Some(c) = a.strip_suffix(".remap").or(a.strip_suffix(".pace")).and_then(|c| c.strip_prefix("clip:")).and_then(|i| i.parse().ok()).and_then(|i| s.seq()?.clip(i).cloned()) {
         return ramp_point(s, ui, &c);
     }
     match s.param(&a) {
@@ -185,12 +206,12 @@ pub fn stretch(s: &Session) -> Option<(pn_base::Id, Time, Time, bool)> {
     if let Some(k) = meant(s).first() {
         let (o, t, param) = s.param_at(&k.addr)?;
         let clip = s.clip_of(&o).filter(|c| s.is_video(c.id))?;
-        let next = s.table_ref(&o, t)?.set.keys(&param)?.iter().map(|x| x.t).find(|x| *x > k.t)?;
+        let next = s.table_ref(&o, t).and_then(|r| r.set.keys_of(r.schema, &param))?.iter().map(|x| x.t).find(|x| *x > k.t)?;
         return Some((clip.id, k.t, next, false));
     }
     s.sub.iter().find_map(|o| {
         let Obj::Key(a, t) = o else { return None };
-        let id = a.strip_suffix(".remap")?.strip_prefix("clip:")?.parse().ok()?;
+        let id = a.strip_suffix(".remap").or(a.strip_suffix(".pace"))?.strip_prefix("clip:")?.parse().ok()?;
         let c = s.clip_ref(id).filter(|c| s.is_video(c.id))?;
         Some((id, *t, c.remap.iter().map(|p| p.t).find(|x| x > t)?, true))
     })
@@ -204,7 +225,7 @@ fn meant(s: &Session) -> Vec<Sel> {
         if let Some(((o, t, param), addr)) = a {
             if let Some(r) = s.table_ref(&o, t) {
                 let tol = Time(s.rate().frame_dur().0 / 2);
-                let k = r.set.keys(&param).and_then(|k| k.iter().rev().find(|k| k.t <= r.t + tol).copied());
+                let k = r.set.keys_of(r.schema, &param).and_then(|k| k.iter().rev().find(|k| k.t <= r.t + tol).copied());
                 if let Some(key) = k {
                     let off = s.clip_of(&o).map_or(Time::ZERO, |c| c.start - c.key_origin);
                     keys.push(Sel { target: s.table_addr(&o, t), obj: Obj::Key(addr.as_str().into(), key.t), addr, param, comp: None, t: key.t, off, key });
@@ -216,7 +237,7 @@ fn meant(s: &Session) -> Vec<Sel> {
 }
 fn interp(s: &mut Session, ui: &mut Ui, id: &str) {
     let keys = meant(s);
-    let ramps: Vec<Obj> = s.sub.iter().filter(|o| matches!(o, Obj::Key(a, _) if a.ends_with(".remap"))).cloned().collect();
+    let ramps: Vec<Obj> = s.sub.iter().filter(|o| matches!(o, Obj::Key(a, _) if is_ramp(a))).cloned().collect();
     if keys.is_empty() && ramps.is_empty() {
         ui.set_hint(tr("keyverb.no_key").text);
         return;
@@ -260,7 +281,7 @@ fn interp(s: &mut Session, ui: &mut Ui, id: &str) {
     let label = ui.cmds.label(id);
     edit(s, ui, &label, &keys, one);
     for o in ramps {
-        ramp_interp(s, ui, &label, &o, kind);
+        ramp_interp(s, ui, &label, &o, kind, ease);
     }
 }
 /// The parameters of the keys that are chosen, or of the one that is worked on: (address, target, parameter).
@@ -280,10 +301,41 @@ fn parameters(s: &Session) -> Vec<(String, String, String)> {
     }
     let of = |a: &str| {
         let (own, table, id) = s.param_at(a)?;
-        s.table_ref(&own, table)?.set.keys(&id)?;
+        s.table_ref(&own, table).and_then(|r| r.set.keys_of(r.schema, &id))?;
         Some((a.to_string(), s.table_addr(&own, table), id))
     };
     names.into_iter().filter_map(of).collect()
+}
+/// Vectors among the parameters that are meant, axes as what they are of: (address of the whole, target, parameter, its axes have keyframes of their own).
+fn vectors(s: &Session) -> Vec<(String, String, String, bool)> {
+    let mut v: Vec<(String, String, String, bool)> = vec![];
+    for (a, target, id) in parameters(s) {
+        let Some(r) = s.param_at(&a).and_then(|(own, table, _)| s.table_ref(&own, table)) else { continue };
+        let Some(d) = r.schema.def(&id).or_else(|| pn_model::params::axis_of(r.schema, &id).map(|(i, _)| &r.schema.defs[i])) else { continue };
+        let path = r.set.keys(d.id).is_some_and(|k| k.iter().any(|k| k.interp == pn_model::Interp::Path));
+        if d.ty.comps() > 1 && !path && !v.iter().any(|x| x.1 == target && x.2 == d.id) {
+            v.push((format!("{target}.{}", d.id), target, d.id.to_string(), r.set.split(d.id)))
+        }
+    }
+    v
+}
+/// Every axis gets keyframes of its own; once more all have one list again.
+fn separate(s: &mut Session, ui: &mut Ui) {
+    let list = vectors(s);
+    let Some(first) = list.first() else {
+        ui.set_hint(tr("keyverb.no_axes").text);
+        return;
+    };
+    let op = if list.iter().all(|a| a.3) { "join" } else { "separate" };
+    let label = format!("{} · {}", ui.cmds.label("keyframe.separate"), crate::params::title_of(&first.0, s.seq().map(|q| &**q)));
+    let ops: Vec<Value> = list.iter().filter(|a| a.3 == (op == "join")).map(|a| json!({"tool": "keyframe", "args": {"op": op, "target": a.1, "param": a.2}})).collect();
+    let Some(o) = s.run(ui, "batch", json!({"ops": ops, "label": label})) else { return };
+    // what was chosen of an axis is of the whole now
+    s.sub.set(vec![Obj::Param(first.0.as_str().into())]);
+    let n: u64 = o.json["results"].as_array().into_iter().flatten().filter_map(|r| r["straight"].as_u64()).sum();
+    if n > 0 {
+        s.toast(ui, Toast::new(ToastKind::Info, trf("keyverb.straight", &[("n", &n.to_string())])))
+    }
 }
 /// What the parameter at an address does outside of its keyframes, where that is the same on both sides.
 fn repeats(s: &Session, p: &(String, String, String)) -> Option<&'static str> {
@@ -308,6 +360,25 @@ fn again(s: &mut Session, ui: &mut Ui, id: &str) {
     let label = format!("{} · {}", ui.cmds.label(id), crate::params::title_of(&list[0].0, s.seq().map(|q| &**q)));
     let ops: Vec<Value> = list.iter().map(|p| json!({"tool": "keyframe", "args": {"op": "loop", "target": p.1, "param": p.2, "mode": mode}})).collect();
     s.run(ui, "batch", json!({"ops": ops, "label": label}));
+}
+/// What lies between the first and the last of the chosen keyframes backwards; without keyframes all of the chosen parameter.
+fn reverse(s: &mut Session, ui: &mut Ui) {
+    let keys = selected(s);
+    let label = ui.cmds.label("keyframe.reverse");
+    if keys.len() > 1 {
+        let edits: Vec<Value> = keys.iter().map(|k| json!({"target": k.target, "param": k.param, "at": (k.t + k.off).secs()})).collect();
+        let name = crate::params::title_of(&keys[0].addr, s.seq().map(|q| &**q));
+        s.run(ui, "keyframe", json!({"op": "reverse", "edits": edits, "label": format!("{label} · {name}")}));
+        return;
+    }
+    let list = parameters(s);
+    if list.is_empty() {
+        ui.set_hint(tr("keyverb.no_key").text);
+        return;
+    }
+    let name = crate::params::title_of(&list[0].0, s.seq().map(|q| &**q));
+    let ops: Vec<Value> = list.iter().map(|p| json!({"tool": "keyframe", "args": {"op": "reverse", "target": p.1, "param": p.2}})).collect();
+    s.run(ui, "batch", json!({"ops": ops, "label": format!("{label} · {name}")}));
 }
 /// The clip whose parameter repeats, from its start to its end in its own time.
 pub fn whole(s: &Session) -> Option<(pn_base::Id, Time, Time)> {
@@ -335,7 +406,7 @@ fn add_point(s: &mut Session, ui: &mut Ui, c: &pn_model::Clip, at: Time) -> bool
     if pts.len() < 2 {
         let (a, b) = c.source_range();
         let (first, last) = if c.reverse { (b, a) } else { (a, b) };
-        pts = [(c.key_origin, first), (c.key_origin + c.dur, last)].map(|(t, src)| RemapPoint { t, src, interp: Interp::Linear }).to_vec();
+        pts = [(c.key_origin, first), (c.key_origin + c.dur, last)].map(|(t, src)| RemapPoint { t, src, interp: Interp::Linear, ..Default::default() }).to_vec();
     }
     let frame = s.rate().frame_dur();
     if c.freeze || !c.contains(at) || pts.iter().any(|p| (p.t - t).abs() < frame) {
@@ -344,19 +415,35 @@ fn add_point(s: &mut Session, ui: &mut Ui, c: &pn_model::Clip, at: Time) -> bool
     let i = pts.partition_point(|p| p.t < t);
     // it runs on as the stretch did that it divides
     let interp = if i == 0 { Interp::Linear } else { pts[i - 1].interp };
-    pts.insert(i, RemapPoint { t, src: c.source_time(at), interp });
-    let v: Vec<Value> = pts.iter().map(|p| json!({"t": p.t.secs(), "src": p.src.secs(), "interp": p.interp})).collect();
+    pts.insert(i, RemapPoint { t, src: c.source_time(at), interp, ..Default::default() });
+    let v: Vec<Value> = pts.iter().map(crate::keyframes::point).collect();
     let label = format!("{} · {}", tr("keys.add_point"), c.name);
     if s.run(ui, "speed", json!({"op": "points", "clip": format!("clip:{}", c.id), "points": v, "ripple": false, "label": label})).is_some() {
         select(s, vec![Obj::Key(format!("clip:{}.remap", c.id).as_str().into(), t)]);
     }
     true
 }
-fn ramp_interp(s: &mut Session, ui: &mut Ui, label: &str, o: &Obj, kind: &str) {
+/// The address is of the frames or of the speeds of a ramp.
+fn is_ramp(addr: &str) -> bool {
+    addr.ends_with(".remap") || addr.ends_with(".pace")
+}
+fn ramp_interp(s: &mut Session, ui: &mut Ui, label: &str, o: &Obj, kind: &str, ease: Option<[f32; 4]>) {
     let Obj::Key(a, t) = o else { return };
     let Some(i) = a.strip_prefix("clip:").and_then(|x| x.split('.').next()?.parse().ok()) else { return };
     let Some(c) = s.seq().and_then(|q| q.clip(i)).cloned() else { return };
-    let pts: Vec<Value> = c.remap.iter().map(|p| json!({"t": p.t.secs(), "src": p.src.secs(), "interp": if p.t == *t { json!(kind) } else { json!(p.interp) }})).collect();
+    if kind == "spline" {
+        // a free curve of a ramp: its speed has no corner there
+        let at = c.start + (*t - c.key_origin);
+        s.run(ui, "speed", json!({"op": "smooth", "clip": format!("clip:{i}"), "at": at.secs(), "label": label}));
+        return;
+    }
+    let interp = match kind {
+        "hold" => pn_model::Interp::Hold,
+        "bezier" => pn_model::Interp::Bezier,
+        _ => pn_model::Interp::Linear,
+    };
+    let of = |p: &pn_model::RemapPoint| if p.t == *t { pn_model::RemapPoint { interp, ease: ease.unwrap_or(p.ease), ..*p } } else { *p };
+    let pts: Vec<Value> = c.remap.iter().map(|p| crate::keyframes::point(&of(p))).collect();
     s.run(ui, "speed", json!({"op": "points", "clip": format!("clip:{i}"), "points": pts, "ripple": false, "label": label}));
 }
 /// One edit per keyframe of the model, as one step.
@@ -392,11 +479,11 @@ fn select(s: &mut Session, v: Vec<Obj>) {
 fn key_verb(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
     let keys = selected(s);
     let label = ui.cmds.label(id);
-    let ramp = s.sub.iter().find(|o| matches!(o, Obj::Key(a, _) if a.ends_with(".remap"))).cloned();
+    let ramp = s.sub.iter().find(|o| matches!(o, Obj::Key(a, _) if is_ramp(a))).cloned();
     if let (true, Some(Obj::Key(a, t))) = (matches!(id, "object.remove" | "object.removeClose"), ramp) {
         // a point of the speed ramp
         if let Some(c) = a.strip_prefix("clip:").and_then(|x| x.split('.').next()?.parse().ok()).and_then(|i| s.seq()?.clip(i).cloned()) {
-            let pts: Vec<Value> = c.remap.iter().filter(|p| p.t != t).map(|p| json!({"t": p.t.secs(), "src": p.src.secs(), "interp": p.interp})).collect();
+            let pts: Vec<Value> = c.remap.iter().filter(|p| p.t != t).map(crate::keyframes::point).collect();
             let args = if pts.len() < 2 { json!({"op": "reset", "clips": [format!("clip:{}", c.id)], "label": label}) } else { json!({"op": "points", "clip": format!("clip:{}", c.id), "points": pts, "ripple": false, "label": label}) };
             s.run(ui, "speed", args);
         }
@@ -496,7 +583,7 @@ fn key_obj(k: &Sel, t: Time) -> Obj {
 fn key_at(s: &Session, k: &Sel, t: Time) -> bool {
     let tol = Time(s.rate().frame_dur().0 / 2);
     let Some((o, table, id)) = s.param_at(&k.addr) else { return false };
-    s.table_ref(&o, table).and_then(|r| r.set.keys(&id).map(|v| v.iter().any(|x| (x.t + k.off - t).abs() < tol))).unwrap_or(false)
+    s.table_ref(&o, table).and_then(|r| r.set.keys_of(r.schema, &id).map(|v| v.iter().any(|x| (x.t + k.off - t).abs() < tol))).unwrap_or(false)
 }
 /// Copied keyframes, from the pasteboard.
 fn copied(ui: &mut Ui) -> Value {
@@ -545,17 +632,39 @@ fn paste_onto(s: &mut Session, ui: &mut Ui, label: &str, keys: &[Sel]) {
 fn copy(s: &Session, ui: &mut Ui, keys: &[Sel]) {
     let first = keys.iter().map(|k| k.t + k.off).min().unwrap_or_default();
     let mut lanes: Vec<(String, usize, Vec<Value>)> = vec![];
+    // of the whole of a vector whose axes have their own: what they have there
+    let mut axes: Vec<(String, String, Vec<Value>)> = vec![];
     for k in keys {
-        let n = s.param_at(&k.addr).and_then(|(o, t, id)| s.table_ref(&o, t).and_then(|r| r.schema.def(&id))).map_or(1, |d| d.ty.comps());
-        let v: Vec<Value> = k.key.v[..n].iter().map(|x| num(*x)).collect();
-        let e = json!({"t": (k.t + k.off - first).secs(), "v": v, "interp": k.key.interp, "ease": k.key.ease.map(num), "enabled": !k.key.off});
+        let at = s.param_at(&k.addr);
+        let r = at.as_ref().and_then(|(o, t, _)| s.table_ref(o, *t));
+        let i = r.as_ref().zip(at.as_ref()).and_then(|(r, at)| r.schema.find(&at.2));
+        let n = r.as_ref().zip(i).map_or(1, |(r, i)| r.schema.defs[i].ty.comps());
+        let one = |key: &Keyframe, n: usize| json!({"t": (k.t + k.off - first).secs(), "v": key.v[..n].iter().map(|x| num(*x)).collect::<Vec<Value>>(), "interp": key.interp, "ease": key.ease.map(num), "enabled": !key.off});
+        let e = one(&k.key, n);
         match lanes.iter_mut().find(|l| l.0 == k.addr) {
-            Some(l) if l.2.iter().any(|x| x["t"] == e["t"]) => {}
+            Some(l) if l.2.iter().any(|x| x["t"] == e["t"]) => continue,
             Some(l) => l.2.push(e),
             None => lanes.push((k.addr.clone(), n, vec![e])),
         }
+        let Some((r, i)) = r.zip(i).filter(|_| k.key.gathered) else { continue };
+        for (c, l) in r.set.axes(r.schema.defs[i].id).into_iter().flat_map(|a| a.iter().enumerate()) {
+            let Some(own) = l.iter().find(|x| x.t == k.t) else { continue };
+            let id = pn_model::params::axis_schema(r.schema, i, c).defs[0].id;
+            match axes.iter_mut().find(|x| x.0 == k.addr && x.1 == id) {
+                Some(x) => x.2.push(one(own, 1)),
+                None => axes.push((k.addr.clone(), id.into(), vec![one(own, 1)])),
+            }
+        }
     }
-    let lanes: Vec<Value> = lanes.into_iter().map(|(a, _, k)| json!({"param": a, "keys": k})).collect();
+    let lane = |(a, _, k): (String, usize, Vec<Value>)| {
+        let own: Vec<Value> = axes.iter().filter(|x| x.0 == a).map(|x| json!({"param": x.1, "keys": x.2})).collect();
+        let mut l = json!({"param": a, "keys": k});
+        if !own.is_empty() {
+            l["axes"] = json!(own)
+        }
+        l
+    };
+    let lanes: Vec<Value> = lanes.into_iter().map(lane).collect();
     let text = json!({"pounce": "keyframes", "lanes": lanes}).to_string();
     ui.plat.set_clipboard(&[(PARAM_KEYS_TYPE, text.clone().into_bytes())], Some(&text));
 }
@@ -569,7 +678,10 @@ fn here(s: &Session, addr: &str) -> Option<String> {
         Obj::Node(..) | Obj::Window(..) => s.same_part(&o, &c)?,
         _ => o,
     };
-    s.table_ref(&o, t)?.schema.find(&id)?;
+    let r = s.table_ref(&o, t)?;
+    // (an axis, where the axes have their own)
+    let axis = || pn_model::params::axis_of(r.schema, &id).filter(|x| r.set.split(r.schema.defs[x.0].id));
+    r.schema.find(&id).or_else(|| axis().map(|x| x.0))?;
     Some(format!("{}.{id}", s.table_addr(&o, t)))
 }
 fn paste(s: &mut Session, ui: &mut Ui) {
@@ -582,7 +694,13 @@ fn paste(s: &mut Session, ui: &mut Ui) {
         let Some((o, t, id)) = s.param_at(&a) else { continue };
         let target = s.table_addr(&o, t);
         let off = s.clip_of(&o).map_or(Time::ZERO, |c| c.start - c.key_origin);
-        for k in l["keys"].as_array().into_iter().flatten() {
+        // every axis its own, where it has its own here too
+        let split = s.table_ref(&o, t).is_some_and(|r| r.set.split(&id));
+        let own: Vec<(String, &Value)> = match l["axes"].as_array().filter(|_| split) {
+            Some(a) => a.iter().flat_map(|x| x["keys"].as_array().into_iter().flatten().map(|k| (x["param"].as_str().unwrap_or(&id).to_string(), k))).collect(),
+            None => l["keys"].as_array().into_iter().flatten().map(|k| (id.clone(), k)).collect(),
+        };
+        for (id, k) in own {
             let t = at + Time::from_secs(k["t"].as_f64().unwrap_or(0.0));
             let val = match k["v"].as_array() {
                 Some(c) if c.len() == 1 => c[0].clone(),
@@ -640,7 +758,7 @@ fn group_verb(s: &mut Session, ui: &mut Ui, id: &str, a: &str) -> bool {
     let Some((head, group)) = a.rsplit_once('.') else { return false };
     let Some(o) = s.object_at(head) else { return false };
     use crate::params::Table;
-    for t in [Table::Main, Table::Audio, Table::Content, Table::Own] {
+    for t in [Table::Main, Table::Audio, Table::Content, Table::Own, Table::Sizing] {
         let Some(mut p) = Params::table(s, std::slice::from_ref(&o), t, |_| true) else { continue };
         if !p.groups().contains(&group) {
             continue;

@@ -362,17 +362,22 @@ impl<'a> Split<'a> {
             if o.drag_started {
                 *ui.state::<f32>(start) = size[k];
             }
-            if o.dragging && o.button == MouseButton::Left {
+            let pulled = ui.edge(id, g) * sign;
+            if o.dragging && o.button == MouseButton::Left || pulled != 0.0 {
                 let d = if self.horizontal { o.total.x } else { o.total.y };
                 let p = &self.panes[k];
-                let mut want = *ui.state::<f32>(start) + d * sign;
+                let mut want = if pulled != 0.0 { size[k] + pulled } else { *ui.state::<f32>(start) + d * sign };
                 let f = formula(p);
-                if grammar::stepped(ui.input.mods) {
+                if grammar::stepped(ui.input.mods) && pulled == 0.0 {
                     // Formula size, halves, thirds.
                     let targets = [f, room * 0.5, room / 3.0, room * 2.0 / 3.0, p.min, p.max.min(room)];
                     want = targets.into_iter().min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs())).unwrap_or(want).round();
                 }
-                let collapse = p.rail.is_some() && want < p.min * 0.5;
+                let collapse = match pulled {
+                    0.0 => p.rail.is_some() && want < p.min * 0.5,
+                    // by keys: from the smallest size on, and back with one step
+                    d => p.rail.is_some() && d < 0.0 && (collapsed[k] || size[k] <= p.min + 0.5),
+                };
                 if p.rail.is_some() && collapse != collapsed[k] {
                     Self::set_collapsed(ui, self.key, k, collapse);
                 }

@@ -1,6 +1,6 @@
 //! Edges that are trimmed as one. Each edge moves once, and one amount holds for all: the most that the tightest of them can give.
 use super::primitives::{trim_head, trim_tail};
-use super::ripple::Step;
+use super::ripple::{Closed, Step};
 use super::source::SLOP;
 use super::transaction::{Ed, Tr, tx};
 use super::trim::Edge;
@@ -74,6 +74,10 @@ struct Set {
 impl Set {
     fn against(&self, head: bool) -> bool {
         head != self.flip
+    }
+    /// Whether it is a caption that goes along with its clip: none of its track was named, and it is not captions alone that are trimmed.
+    fn along(&self, tr: Tr) -> bool {
+        tr.0 == TrackKind::Subtitle && !self.led.iter().any(|x| x.0 == tr) && self.all().any(|(x, _)| x.0.0 != TrackKind::Subtitle)
     }
     /// Every edge, and whether it goes against the amount.
     fn all(&self) -> impl Iterator<Item = (Edge, bool)> {
@@ -169,7 +173,8 @@ impl Ed<'_> {
             c.1[!x.2 as usize] = if against { -1 } else { 1 };
             c.2[!x.2 as usize] = n >= set.moving.len();
         }
-        for ((.., i), (tr, [a, b], rippled)) in &clips {
+        // (a caption that goes along with its clip limits nothing: G-97 h)
+        for ((.., i), (tr, [a, b], rippled)) in clips.iter().filter(|x| !set.along(x.1.0)) {
             let c = self.c(*tr, *i);
             let (h, t) = self.src(*tr, c).room(c, SLOP);
             for way in [1, -1] {
@@ -207,14 +212,15 @@ impl Ed<'_> {
     fn move_set(&mut self, set: &Set, over: bool, d: Time) -> Result<()> {
         // from here on by their ids: what is cut off and what ripples changes the places
         let moving: Vec<(Id, bool, Time)> = set.moving.iter().map(|x| (self.c(x.0, x.1).id, x.2, self.edge_at(*x))).collect();
+        let along: Vec<Id> = set.moving.iter().filter(|x| set.along(x.0)).map(|x| self.c(x.0, x.1).id).collect();
         let g = if set.flip { -d } else { d };
         // what rolls makes room before time closes, and takes of it after it has opened
         if g.0 < 0 {
-            self.move_edges_of(moving, over, d)?;
+            self.move_edges_of(moving, over, d, &along)?;
             self.ripple_set(set, g)
         } else {
             self.ripple_set(set, g)?;
-            self.move_edges_of(moving, over, d)
+            self.move_edges_of(moving, over, d, &along)
         }
     }
     /// Opens (or closes, g < 0) the steps of the set.
@@ -225,12 +231,19 @@ impl Ed<'_> {
         // a ripple needs the unlocked tracks of everyone who is linked to what moves
         self.check_locked_partners(set.steps.iter().flatten().map(|x| (x.0, x.1)))?;
         let (mut steps, mut edges) = (vec![], vec![]);
+        let mut closed: Vec<Closed> = vec![];
         for s in &set.steps {
+            // captions lose what is closed, also those that begin or end with their clip
+            let s: Vec<Edge> = s.iter().filter(|x| g.0 > 0 || !set.along(x.0)).copied().collect();
+            for head in [true, false].into_iter().filter(|_| g.0 < 0) {
+                let of: Vec<Edge> = s.iter().filter(|x| x.2 == head).copied().collect();
+                closed.extend(self.closed_at(&of, -g));
+            }
             let heads = s.iter().all(|x| x.2);
             // what closes behind a head lies behind where it is then
             let behind = |head: bool| if head && g.0 < 0 { -g } else { Time::ZERO };
             let own = s.iter().map(|x| (x.0, self.edge_at(*x))).collect();
-            steps.push(Step { at: self.step_at(s) + behind(heads), d: self.whole(g), own });
+            steps.push(Step { at: self.step_at(&s) + behind(heads), d: self.whole(g), own });
             edges.extend(s.iter().map(|x| (self.c(x.0, x.1).id, x.2)));
         }
         steps.sort_by_key(|s| s.at);
@@ -238,6 +251,8 @@ impl Ed<'_> {
         if g.0 < 0 {
             self.stood = set.steps.iter().flatten().filter(|x| x.2).map(|x| (self.c(x.0, x.1).id, self.edge_at(*x))).collect();
             shape(self)?;
+            let ranges: Vec<(Time, Time)> = steps.iter().filter(|s| s.own.iter().any(|o| o.0.0 != TrackKind::Subtitle)).map(|s| (s.at + s.d, s.at)).collect();
+            self.close_captions(&closed, &ranges, &steps, &[], 0)?;
         }
         self.ripple(&steps)?;
         self.stood.clear();
@@ -249,7 +264,7 @@ impl Ed<'_> {
         }
         Ok(())
     }
-    fn move_edges_of(&mut self, mut moving: Vec<(Id, bool, Time)>, over: bool, d: Time) -> Result<()> {
+    fn move_edges_of(&mut self, mut moving: Vec<(Id, bool, Time)>, over: bool, d: Time, along: &[Id]) -> Result<()> {
         // in front first, and of a cut the side that makes room: what covers finds what went along already out of its way
         moving.sort_by_key(|(_, head, at)| (*at, *head));
         if d.0 > 0 {
@@ -258,6 +273,11 @@ impl Ed<'_> {
         for (id, head, _) in moving {
             let (tr, i) = self.find(id)?;
             let at = self.edge_at((tr, i, head));
+            // a caption that has no room stays
+            let (lo, hi) = self.reach((tr, i, head), over);
+            if along.contains(&id) && (d < lo || d > hi) {
+                continue;
+            }
             if over && head == (d.0 < 0) {
                 let (a, b) = if head { ((at + d).max(Time::ZERO), at) } else { (at, at + d) };
                 self.carve(tr, a, b);

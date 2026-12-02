@@ -118,7 +118,8 @@ fn bits(set: &ExportSettings) -> u32 {
         Kind::Animation => 8,
         _ => match set.image_format {
             ImageFormat::Png8 | ImageFormat::Jpeg | ImageFormat::Tiff8 => 8,
-            ImageFormat::Heic | ImageFormat::Dpx10 => 10,
+            ImageFormat::Heic | ImageFormat::Dpx10 | ImageFormat::Cineon => 10,
+            ImageFormat::Dpx12 => 12,
             _ => 16,
         },
     }

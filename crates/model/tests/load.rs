@@ -60,7 +60,7 @@ impl Full {
         x.video.add_key(schemas::clip_video(), "opacity", Keyframe::new(f(1), 10.0)).unwrap();
         x.video.add_key(schemas::clip_video(), "opacity", Keyframe::new(f(9), 90.0)).unwrap();
         x.video.set(schemas::clip_video(), "position", [4.0, 5.0, 0.0, 0.0], None).unwrap();
-        p.clip_mut(s, b.0).unwrap().remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear }, RemapPoint { t: f(200), src: f(100), interp: Interp::Linear }];
+        p.clip_mut(s, b.0).unwrap().remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(200), src: f(100), interp: Interp::Linear, ..Default::default() }];
         Arc::make_mut(&mut p.seq_mut(s).unwrap().audio[0]).afx.push(Effect::new(afx, "reverb"));
         // nobody chose its rate: kept, whatever is in it
         p.seq_mut(inner).unwrap().auto = true;
@@ -88,7 +88,7 @@ impl Full {
             CompNode { id: load, kind: "timeline".into(), sequence: inner, ..CompNode::new(load, "timeline") },
             CompNode { inputs: vec![load], ..CompNode::new(dim, "fx.gaussian_blur") },
         ];
-        let published = vec![Published { id: "soft".into(), name: "Soft".into(), node: dim, param: "radius".into() }];
+        let published = vec![Published { id: "soft".into(), name: "Soft".into(), node: dim, param: "radius".into(), ..Default::default() }];
         p.add_comp(Comp { id: graph, name: "graph".into(), nodes, output: dim, published, ..Default::default() });
         p.clip_mut(s, b.0).unwrap().fx.push(Effect { comp: graph, ..Effect::new(e, "comp") });
         g.ok();
@@ -241,6 +241,8 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     case!("timeline.markers", "marker 'one': length was", |v, x| x.tl(v)["markers"][0]["dur"] = json!(i64::MAX), |p, x| p.sequences[&x.s].markers[0].dur.0 == i64::MAX / 4);
     // tracks
     case!("timeline.comments", "comments stood at impossible times", |v, x| x.tl(v)["comments"][0]["t"] = json!(-5), |p, x| p.sequences[&x.s].comments[0].t == Time::ZERO && p.sequences[&x.s].comments[0].text == "darker");
+    case!("timeline.guides", "guides that lie far outside", |v, x| x.tl(v)["guides"] = json!([{"upright": true, "at": 0.25}, {"at": 1e9}]), |p, x| p.sequences[&x.s].guides.len() == 1 && p.sequences[&x.s].guides[0].at == 0.25);
+    case!("project.fields", "fields of one's own without a name", |v, _x| v["media_fields"] = json!([{"name": "unit"}, {"name": " "}, {"name": "unit", "kind": "number"}]), |p, _x| p.media_fields.len() == 1 && p.media_fields[0].name == "unit");
     case!("timeline.mixer", "1 connections of its mixer", |v, x| { let id = x.tl(v)["buses"][0]["id"].clone(); x.tl(v)["buses"][0]["feed"] = json!({"out": id}) }, |p, x| p.sequences[&x.s].buses[0].feed.out == 0 && p.sequences[&x.s].audio[0].feed.out != 0);
     case!("timeline.mixer", "1 connections of its mixer were impossible", |v, x| x.track(v, "audio")["feed"]["out"] = json!(777), |p, x| p.sequences[&x.s].audio[0].feed.out == 0 && p.sequences[&x.s].audio[0].feed.sends.len() == 1);
     case!("track.count", "1001 tracks", |v, x| { let t = json!({"kind": "video"}); let l = x.tl(v)["video"].as_array_mut().unwrap(); while l.len() < 1001 { l.push(t.clone()) } }, |_p, _x| true);
@@ -271,6 +273,7 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     case!("clip.transition", "place of its transition was 9", |v, x| x.clip(v, 1)["head"]["align"] = json!(9.0), |p, x| p.sequences[&x.s].video[0].clips[1].head.as_ref().unwrap().align == 1.0);
     case!("clip.transition", "did not fit, they are shorter", |v, x| x.clip(v, 1)["head"]["dur"] = json!(f(9000).0), |p, x| p.sequences[&x.s].video[0].clips[1].head.as_ref().unwrap().dur <= f(200));
     case!("clip.markers", "time was", |v, x| x.clip(v, 0)["markers"][0]["t"] = json!(i64::MAX), |p, x| clip(p, x.a).unwrap().markers[0].t.0 == i64::MAX / 4);
+    case!("marker.shapes", "shapes that cannot be drawn", |v, x| x.at(v, x.s)["markers"][0]["shapes"] = json!([{"kind": "line", "points": [[0.1, 0.1], [0.2, 0.2]]}, {"kind": "line", "points": [[0.5, 0.5]]}]), |p, x| p.sequences[&x.s].markers[0].shapes.len() == 1);
     case!("clip.chapters", "it was a chapter", |v, x| x.clip(v, 0)["markers"][0]["chapter"] = json!({"title": "x"}), |p, x| clip(p, x.a).unwrap().markers[0].chapter.is_none());
     case!("timeline.markers", "picture was", |v, x| x.at(v, x.s)["markers"][0]["chapter"] = json!({"thumb": i64::MIN}), |p, x| p.sequences[&x.s].markers[0].chapter.as_ref().unwrap().thumb.0 == -(i64::MAX / 4));
     case!("clip.media", "media 555 is not in the file", |v, x| x.clip(v, 0)["media"] = json!(555), |p, x| { let c = clip(p, x.a).unwrap(); p.media[&c.media].offline && p.media[&c.media].name == "clip1.mov" });

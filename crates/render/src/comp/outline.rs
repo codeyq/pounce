@@ -40,6 +40,12 @@ fn flatten(a: P, h1: P, h2: P, b: P, tol: f64, out: &mut Vec<(P, f64)>) {
         out.push((if i == n { b } else { cubic(a, h1, h2, b, t) }, t))
     }
 }
+/// Points of a cubic without its first.
+pub(crate) fn curve(a: P, h1: P, h2: P, b: P, tol: f64) -> impl Iterator<Item = P> {
+    let mut out = vec![];
+    flatten(a, h1, h2, b, tol, &mut out);
+    out.into_iter().map(|x| x.0)
+}
 /// An outline in frame pixels. `map`: its points -> frame pixels; `k`: px per px@1080.
 pub(crate) fn line(points: &[VPoint], open: bool, map: &dyn Fn(P) -> P, k: f64, tol: f64) -> Line {
     let n = points.len();

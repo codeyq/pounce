@@ -82,6 +82,185 @@ fn nine_seconds_of_ten_are_right() {
     }
     assert!(named.0 as f64 >= named.1 as f64 * 0.9, "{named:?}");
 }
+/// Voices of this Mac, spoken into a file (nothing is heard): as many as there are, each in its own language. None where there are no voices.
+fn voices(n: usize, what: &str, text: &dyn Fn(usize, &str) -> String) -> Vec<Vec<f32>> {
+    let list = std::process::Command::new("say").args(["-v", "?"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    // (voices that sing or ring are none)
+    let odd = ["Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Wobble", "Good News", "Jester", "Organ", "Superstar", "Trinoids", "Whisper", "Zarvox", "Fred", "Junior", "Kathy", "Ralph"];
+    let all: Vec<(String, String)> = list
+        .lines()
+        .filter_map(|l| {
+            let (left, own) = l.split_once('#')?;
+            let (name, _) = left.trim_end().rsplit_once(char::is_whitespace)?;
+            Some((name.trim().to_string(), own.trim().to_string()))
+        })
+        .filter(|v| !odd.contains(&v.0.as_str()) && !v.0.is_empty())
+        .collect();
+    let mut names: Vec<(String, String)> = vec![];
+    for v in all {
+        if !names.iter().any(|n| n.0 == v.0) {
+            names.push(v)
+        }
+    }
+    let step = (names.len() / n.max(1)).max(1);
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/heard");
+    let _ = std::fs::create_dir_all(&dir);
+    let picked: Vec<&(String, String)> = names.iter().step_by(step).take(n).collect();
+    let mut out = vec![];
+    for (k, (name, own)) in picked.into_iter().enumerate() {
+        let f = dir.join(format!("{what}-{k}.wav"));
+        if !f.is_file() {
+            let tmp = dir.join(format!("{what}-{k}-{}.wav", std::process::id()));
+            let ok = std::process::Command::new("say").args(["-v", name, "--data-format=LEI16@48000", "-o"]).arg(&tmp).arg(text(k, own)).status().is_ok_and(|s| s.success());
+            if !ok || std::fs::rename(&tmp, &f).is_err() {
+                continue;
+            }
+        }
+        let Ok(a) = pn_media::open_audio(&f, 0, SR as u32) else { continue };
+        let n = a.frames() as usize;
+        if a.wait_ready(a.frames()).is_err() {
+            continue;
+        }
+        let mut x = vec![0.0; n * a.channels() as usize];
+        a.read(0, &mut x);
+        let ch = a.channels() as usize;
+        out.push(x.chunks(ch).map(|c| c.iter().sum::<f32>() / ch as f32).collect());
+    }
+    out
+}
+/// A hall: what is said in it comes back from its walls, duller each time.
+fn hall(dry: &[f32], secs: f32, wet: f32, seed: u64) -> Vec<f32> {
+    let mut r = Rng(seed);
+    let n = dry.len();
+    let mut out: Vec<f32> = dry.to_vec();
+    let taps: Vec<(usize, f32)> = (0..420)
+        .map(|_| {
+            let t = 0.012 + (secs - 0.012) * r.f();
+            ((t * SR as f32) as usize, (r.f() - 0.5) * 2.0 * wet * (-6.9 * t / secs).exp())
+        })
+        .collect();
+    let mut low = 0.0f32;
+    let dull: Vec<f32> = dry.iter().map(|x| { low += 0.22 * (x - low); low }).collect();
+    for (d, g) in taps {
+        for i in d..n {
+            out[i] += dull[i - d] * g;
+        }
+    }
+    out
+}
+fn loud(mut x: Vec<f32>, rms: f32) -> Vec<f32> {
+    let e = (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt();
+    x.iter_mut().for_each(|v| *v = (*v * rms / e.max(1e-6)).clamp(-1.0, 1.0));
+    x.iter().flat_map(|v| [*v, *v]).collect()
+}
+/// Many of them at once, each from its own time on and again, at its own distance.
+fn together(v: &[Vec<f32>], secs: f32, layers: usize, seed: u64) -> Vec<f32> {
+    let mut r = Rng(seed);
+    let n = (secs * SR as f32) as usize;
+    let mut out = vec![0.0; n];
+    for l in 0..layers {
+        let x = &v[l % v.len()];
+        let gain = 0.25 + 0.75 * r.f();
+        // (somebody who speaks a little faster or slower is somebody else)
+        let k = 0.9 + 0.2 * r.f();
+        let len = (x.len() as f32 / k) as usize;
+        let mut at = -((r.f() * len as f32) as i64);
+        while at < n as i64 {
+            for i in 0..len {
+                let o = at + i as i64;
+                if o >= 0 && (o as usize) < n {
+                    let p = i as f32 * k;
+                    let j = p as usize;
+                    let a = x.get(j).copied().unwrap_or(0.0);
+                    let b = x.get(j + 1).copied().unwrap_or(0.0);
+                    out[o as usize] += gain * (a + (b - a) * p.fract());
+                }
+            }
+            at += len as i64 + (r.f() * 0.8 * SR as f32) as i64;
+        }
+    }
+    out
+}
+/// Crowds: many who talk or call at once, near, in a room, in a hall; from voices of this Mac, in their languages. None of it is anybody's recording. (Applause and
+/// laughter cannot be made: they are among the recordings of this Mac.) And what is none: one voice, also in a room and with noise behind it, and two in turn.
+#[test]
+fn crowds_are_crowds() {
+    let talk = voices(28, "talk", &|_, own| format!("{own} {own}"));
+    let cry = voices(24, "cry", &|k, _| ["Yeah! Woo! Yeah!", "Hooray! Bravo! Yeah!", "Woohoo! Yes! Yes!", "Oh yeah! Woo!", "Bravo! Bravo! Woo!"][k % 5].into());
+    if talk.len() < 16 || cry.len() < 12 {
+        println!("no voices here");
+        return;
+    }
+    let secs = 10.0;
+    let mut r = Rng(9);
+    let noise = |x: &[f32], db: f32, r: &mut Rng| -> Vec<f32> {
+        let e = (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt() * 10f32.powf(-db / 20.0);
+        x.iter().map(|v| v + r.noise() * 1.7 * e).collect()
+    };
+    let mut list: Vec<(&str, Kind, Vec<f32>)> = vec![];
+    for (name, layers, room, wet) in [("a dozen who talk", 14, 0.0, 0.0), ("a room full of people", 24, 0.5, 0.35), ("a foyer", 40, 0.5, 0.35), ("a crowd", 60, 0.0, 0.0)] {
+        let x = together(&talk, secs, layers, layers as u64 + 40);
+        list.push((name, Kind::Crowd, loud(if room > 0.0 { hall(&x, room, wet, 3) } else { x }, 0.08)));
+    }
+    list.push(("a crowd that calls", Kind::Crowd, loud(together(&cry, secs, 24, 5), 0.12)));
+    list.push(("many who call", Kind::Crowd, loud(together(&cry, secs, 40, 6), 0.12)));
+    for (k, x) in talk.iter().enumerate().step_by(5) {
+        let x = together(std::slice::from_ref(x), secs, 1, k as u64);
+        list.push(("one", Kind::Speech, loud(x.clone(), 0.08)));
+        list.push(("one in a room", Kind::Speech, loud(hall(&x, 0.5, 0.35, 3), 0.08)));
+        list.push(("one, and noise", Kind::Speech, loud(noise(&x, 12.0, &mut r), 0.08)));
+    }
+    // two who speak in turn, two seconds each
+    let (a, b) = (together(&talk[1..2], secs, 1, 1), together(&talk[6..7], secs, 1, 2));
+    let turn: Vec<f32> = a.iter().zip(&b).enumerate().map(|(i, (a, b))| if (i / (2 * SR)) % 2 == 0 { *a } else { *b }).collect();
+    list.push(("two in turn", Kind::Speech, loud(turn, 0.08)));
+    let mut per: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+    for (name, kind, x) in list {
+        let t = MemAsset::new(SR as u32, 2, x);
+        let secs = t.frames() as f64 / SR as f64;
+        let v = heard::listen(&t, 0.0, secs, &|_| true).unwrap();
+        let all = v.iter().filter(|p| p.kind != Kind::Silence).map(|p| p.to - p.from).sum::<f64>();
+        println!("{name:>26} {:8} {:5.1} of {all:5.1} s  {}", kind.id(), of(&v, kind), heard::told(&v));
+        let e = per.entry(kind.id()).or_default();
+        (e.0, e.1) = (e.0 + of(&v, kind), e.1 + all);
+    }
+    println!("{per:?}");
+    for (k, (r, a)) in &per {
+        assert!(*a > 30.0 && r / a >= 0.9, "{k}: {r:.1} of {a:.1} s");
+    }
+}
+/// What tells one voice from many: somebody who speaks rests and rings, a crowd does neither.
+#[test]
+fn one_voice_is_not_many() {
+    // pulses of one pitch with pauses between words, and forty of them, each with its own pitch and its own times
+    let one = |hz: f32, seed: u64| -> Vec<f32> {
+        let mut r = Rng(seed);
+        let (mut x, mut on, mut left, mut phase) = (vec![], true, 0usize, 0.0f32);
+        for _ in 0..SR * 4 {
+            if left == 0 {
+                on = !on;
+                left = (SR as f32 * if on { 0.12 + 0.2 * r.f() } else { 0.05 + 0.25 * r.f() }) as usize;
+            }
+            left -= 1;
+            phase = (phase + hz / SR as f32).fract();
+            x.push(if on { (1..12).map(|k| (std::f32::consts::TAU * phase * k as f32).sin() / k as f32).sum::<f32>() * 0.1 } else { 0.0 });
+        }
+        x
+    };
+    let (spread, pitched) = heard::voices(&one(140.0, 1), SR as u32);
+    assert!(spread > 0.6 && pitched > 0.6, "{spread} {pitched}");
+    let mut all = vec![0f32; SR * 4];
+    for k in 0..40u64 {
+        one(90.0 + 7.3 * k as f32, k + 2).iter().zip(&mut all).for_each(|(a, b)| *b += a);
+    }
+    let (spread, pitched) = heard::voices(&all, SR as u32);
+    assert!((0.11..0.42).contains(&spread) && pitched < 0.12, "{spread} {pitched}");
+    // the noise of a fan is nobody either: it does not move
+    let mut r = Rng(3);
+    let (spread, _) = heard::voices(&(0..SR * 4).map(|_| r.noise() * 0.1).collect::<Vec<_>>(), SR as u32);
+    assert!(spread < 0.1, "{spread}");
+    assert_eq!(heard::voices(&vec![0.0; SR], SR as u32), (9.0, 1.0), "nothing is nobody");
+}
 /// Real recordings, where this Mac has some: the sounds that iMovie comes with, and voices of the system. (They are not ours: nothing of them is kept.)
 #[test]
 fn recordings_of_this_mac() {
@@ -262,4 +441,50 @@ fn it_is_kept_and_found() {
     std::fs::remove_file(k.d.join("water.wav")).unwrap();
     let e = k.call("media_analyze", json!({"op": "sound", "ids": ["media:7", "media:8"]})).unwrap_err();
     assert!(e.contains("water.wav' is offline"), "before anything is listened to: {e}");
+}
+
+/// (the judge's) Crowds and voices that the numbers were not chosen on: other people, other numbers of them, other small rooms; one who speaks in a room,
+/// with a quieter second person behind. (In larger rooms that are made, of 0.6 s and more, the classifier of the system hears music and noises: crowds and single voices
+/// alike. Only recordings can say what it does there.)
+#[test]
+fn crowds_of_other_people_in_other_rooms() {
+    let talk = voices(60, "judge7", &|_, own| format!("{own} {own} {own}"));
+    if talk.len() < 24 {
+        println!("no voices here");
+        return;
+    }
+    // every second of them
+    let (even, odd): (Vec<_>, Vec<_>) = talk.iter().cloned().enumerate().partition(|x| x.0 % 2 == 0);
+    let (even, odd): (Vec<Vec<f32>>, Vec<Vec<f32>>) = (even.into_iter().map(|x| x.1).collect(), odd.into_iter().map(|x| x.1).collect());
+    let secs = 10.0;
+    let mut list: Vec<(String, Kind, Vec<f32>)> = vec![];
+    for (who, v) in [("even", &even), ("odd", &odd)] {
+        for (layers, t, wet) in [(12, 0.0, 0.0), (20, 0.25, 0.2), (32, 0.3, 0.25), (60, 0.0, 0.0)] {
+            let x = together(v, secs, layers, layers as u64 * 7 + 1);
+            list.push((format!("{layers} {who} in {t}"), Kind::Crowd, loud(if t > 0.0 { hall(&x, t, wet, 11) } else { x }, 0.05)));
+        }
+        for (k, x) in v.iter().enumerate().step_by(4) {
+            let x = together(std::slice::from_ref(x), secs, 1, k as u64 + 100);
+            let quiet = together(std::slice::from_ref(&v[(k + 5) % v.len()]), secs, 1, k as u64 + 200);
+            let two: Vec<f32> = x.iter().zip(&quiet).map(|(a, b)| a + 0.2 * b).collect();
+            list.push((format!("one {who}"), Kind::Speech, loud(x.clone(), 0.05)));
+            list.push((format!("one {who} in a room"), Kind::Speech, loud(hall(&x, 0.3, 0.25, 5), 0.08)));
+            list.push((format!("one {who}, another behind"), Kind::Speech, loud(two, 0.08)));
+        }
+    }
+    let mut per: BTreeMap<&str, (f64, f64, f64)> = BTreeMap::new();
+    for (name, kind, x) in list {
+        let t = MemAsset::new(SR as u32, 2, x);
+        let secs = t.frames() as f64 / SR as f64;
+        let v = heard::listen(&t, 0.0, secs, &|_| true).unwrap();
+        let all = v.iter().filter(|p| p.kind != Kind::Silence).map(|p| p.to - p.from).sum::<f64>();
+        println!("{name:>30} {:8} {:5.1} of {all:5.1} s  {}", kind.id(), of(&v, kind), heard::told(&v));
+        let e = per.entry(kind.id()).or_default();
+        (e.0, e.1) = (e.0 + of(&v, kind), e.1 + all);
+        e.2 += of(&v, if kind == Kind::Crowd { Kind::Speech } else { Kind::Crowd });
+    }
+    println!("{per:?}");
+    for (k, (r, a, _)) in &per {
+        assert!(*a > 30.0 && r / a >= 0.9, "{k}: {r:.1} of {a:.1} s");
+    }
 }

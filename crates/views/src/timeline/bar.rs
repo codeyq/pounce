@@ -72,7 +72,7 @@ fn button(ui: &mut Ui, id: &str, r: Rect) {
     if o.clicked {
         ui.run(id);
     }
-    ui.tooltip(&o, &name, key, st.reason.as_deref().or((!help.is_empty()).then_some(help)));
+    ui.tooltip_of(&o, &name, key, st.reason.as_deref().or((!help.is_empty()).then_some(help)), id);
     ui.node(wid, id, r, Role::Button, &name, |n| n.command = id.into());
     if st.reason.is_some() {
         ui.pop_reason();

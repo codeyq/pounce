@@ -418,6 +418,8 @@ fn read(d: &Path, out: &mut Listing, alone: bool) {
         out.entries.push(Entry { path: path.to_string_lossy().into(), name: name.into(), kind, size: if md.is_dir() { 0 } else { md.len() }, modified, mark: pn_media::mark_of(&md) as i64 });
     }
 }
+/// Endings of what cameras write beside a clip.
+pub const BESIDE: &[&str] = &["xml", "lrf", "lrv", "srt", "thm", "xmp", "bim", "ppn", "cdl", "aae"];
 /// Files a camera writes beside a clip (metadata, low resolution copy, subtitles): they travel with it. And what kept them from being found.
 pub fn companions(clip: &Path) -> (Vec<std::path::PathBuf>, Vec<Missed>) {
     let (Some(dir), Some(stem)) = (clip.parent(), clip.file_stem().map(|s| s.to_string_lossy().into_owned())) else { return (vec![], vec![]) };
@@ -441,7 +443,7 @@ pub fn companions(clip: &Path) -> (Vec<std::path::PathBuf>, Vec<Missed>) {
                 }
                 let name = e.file_name().to_string_lossy().into_owned();
                 let ext = file_ext(&name);
-                let side = matches!(ext.as_str(), "xml" | "lrf" | "lrv" | "srt" | "thm" | "xmp" | "bim" | "ppn" | "cdl" | "aae");
+                let side = BESIDE.contains(&ext.as_str());
                 let s = file_stem(&name);
                 // Sony: C0001.MP4 + C0001M01.XML
                 let own = s == stem || s.strip_prefix(&stem).is_some_and(|r| r.len() == 3 && r.starts_with('M') && r[1..].bytes().all(|b| b.is_ascii_digit()));

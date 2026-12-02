@@ -500,7 +500,8 @@ fn gaussians() -> Vec<(String, &'static str, (f64, usize, usize), (f64, usize, u
             let pic = if what == "smooth" { picture(clear, edge) } else { hard(clear) };
             let f = frame_rgba(&pic);
             let codes = Light(pic.px.iter().map(|c| { let a = c[3] as f64; [c[0] as f64 * a, c[1] as f64 * a, c[2] as f64 * a, a] }).collect());
-            for (radius, axis) in [(12.0, "both"), (30.0, "horizontal"), (30.0, "vertical"), (60.0, "both"), (90.0, "both"), (120.0, "both")] {
+            // (from 200 px on the levels are of half a texel more than whole ones: 180 lines are 22.5 of them)
+            for (radius, axis) in [(12.0, "both"), (30.0, "horizontal"), (30.0, "vertical"), (60.0, "both"), (90.0, "both"), (120.0, "both"), (200.0, "vertical"), (260.0, "both")] {
                 let preview = (i + (radius as usize / 30)) % 2 == 1;
                 let got = {
                     let mut s = Setup::new(W as u32, H as u32);
@@ -563,7 +564,6 @@ fn a_gaussian_is_its_kernel() {
 }
 /// fx-blur-basic, "edge modes": up to borders that are repeated (clamp) or wrapped round as well.
 #[test]
-#[ignore = "red on f013177d: a Gaussian is up to 30 levels off at wrapped borders, and at clamped ones from a radius of 60 px on (fx-blur-basic)"]
 fn a_gaussian_is_its_kernel_at_every_border() {
     let cases = gaussians();
     for c in &cases {

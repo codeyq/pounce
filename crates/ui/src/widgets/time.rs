@@ -549,6 +549,12 @@ impl Overview<'_> {
                 let (a, b) = (if left && d > 0.0 { a.max(0.0) } else { a }, if left { b.min(len * 1.1) } else if d < 0.0 { b.min(len) } else { b });
                 if left { moved(ui, (a + d).min(b - 8.0), b) } else { moved(ui, a, (b + d).max(a + 8.0)) }
             }
+            let pulled = ui.edge(hid, hr) as f64 / k;
+            if pulled != 0.0 {
+                // (from the end that is seen)
+                let (a, b) = (self.view.x, self.view.x + vis);
+                if left { moved(ui, (a.max(0.0) + pulled).min(b - 8.0), b.min(len * 1.1)) } else { moved(ui, a, (b.min(len) + pulled).max(a + 8.0)) }
+            }
             ui.node(hid, key, hr, Role::Splitter, tr("ui.visible_range").text, |n| {
                 n.hit(hr.inset2(-3.0, 0.0));
                 n.min_hit = 11.0;

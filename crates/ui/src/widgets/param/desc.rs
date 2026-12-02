@@ -320,6 +320,8 @@ pub struct ParamVal<'a> {
     pub ratio: bool,
     /// What an automatic value is at the moment.
     pub result: Option<[f32; 4]>,
+    /// The number, where `v` holds too little of it.
+    pub exact: Option<f64>,
 }
 impl<'a> ParamVal<'a> {
     pub fn new(v: [f32; 4]) -> Self {
@@ -349,6 +351,8 @@ pub enum ParamAct {
         s: String,
         phase: EditPhase,
     },
+    /// A typed number of which 24 bits hold too little.
+    Exact(f64),
     /// Text that began with "=": a live expression (G-43).
     Expr(String),
     /// To the default; an animated parameter gets the default at the playhead (G-31).

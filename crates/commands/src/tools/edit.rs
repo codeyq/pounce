@@ -4,24 +4,24 @@ use pn_model::edit as ed;
 use pn_model::edit::{PlaceMode, SourceSpec};
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "timeline", title: "Timelines", zh: "时间线", core: true, ro: false, destr: true, idem: false, ops: &["create", "from_media", "activate", "rename", "duplicate", "delete", "set_range", "clear_range", "settings"],
-            desc: "op=create(name, rate?, size? [w,h], video_tracks?, audio_tracks?, values?: as op=settings, start_timecode among them) and activate it; from_media(media:[ids], name) builds a timeline with all clips appended, rate/size from the first video; activate/rename/duplicate/delete(timeline); set_range(in, out, sound_in?, sound_out?: marks of the sound where they are others) marks, one or several, \"\" clears one; clear_range ; settings(values?: what this timeline has of its own: rate, size, scaling (of pictures of another shape: fit|fill|stretch|none, for clips whose fit is not set), output (colour space) and peak_nits, sample_rate, loudness_lufs and true_peak (what its meters aim at), start_timecode, drop_frame; null = the project's) sets them and returns all of them.",
-            schema: || obj(json!({"timeline": tl_s(), "name": st("Name."), "rate": st("Frame rate."), "size": nums("[width,height]"), "video_tracks": int("Default 2."), "audio_tracks": int("Default 2."), "media": strs("Media ids in order."), "in": time_s(), "out": time_s(), "sound_in": time_s(), "sound_out": time_s(), "values": free("op=settings.")})), run: timeline }.into(),
+        D { name: "timeline", title: "Timelines", zh: "时间线", core: true, ro: false, destr: true, idem: false, ops: &["create", "from_media", "activate", "rename", "duplicate", "delete", "set_range", "clear_range", "settings", "cleanup", "merge", "guides"],
+            desc: "op=create(name, rate?, size? [w,h], video_tracks?, audio_tracks?, values?: as op=settings, start_timecode among them) and activate it; from_media(media:[ids], name) builds a timeline with all clips appended, rate/size from the first video; activate/rename/duplicate/delete(timeline); set_range(in, out, sound_in?, sound_out?: marks of the sound where they are others) marks, one or several, \"\" clears one; clear_range ; settings(values?: what this timeline has of its own: rate, size, scaling (of pictures of another shape: fit|fill|stretch|none, for clips whose fit is not set), output (colour space) and peak_nits, sample_rate, loudness_lufs and true_peak (what its meters aim at), start_timecode, drop_frame; null = the project's) sets them and returns all of them ; cleanup(arrange?: lowest (every clip onto the lowest track that it can have), compact (tracks come together where one has room for all of the next one), by_type (pictures, titles and graphics, adjustments on tracks of their own); clips?: only these; remove_empty=true: tracks with nothing on them and nothing set on them go) puts the tracks of pictures in order: what is seen stays the same at every time ; merge(from: another timeline, or a state of this one (timeline:3@snapshot:<name>, @rev:12, @/path/to.pounce), changes?: `key` of rows of timeline_compare(a=this one, b=from) or a row's parts, none: all) takes differences over: all of them, and this timeline is as that one. ; guides(guides: [{upright, at (a part of the frame), color?, locked?}]; all of them, [] = none; without it they are told): lines of one's own in the viewer.",
+            schema: || obj(json!({"timeline": tl_s(), "guides": json!({"description": "op=guides.", "type": "array", "items": {"type": "object", "properties": {"upright": {"type": "boolean"}, "at": {"type": "number"}, "color": {"type": "string"}, "locked": {"type": "boolean"}}, "additionalProperties": false}}), "name": st("Name."), "rate": st("Frame rate."), "size": nums("[width,height]"), "video_tracks": int("Default 2."), "audio_tracks": int("Default 2."), "media": strs("Media ids in order."), "in": time_s(), "out": time_s(), "sound_in": time_s(), "sound_out": time_s(), "values": free("op=settings."), "arrange": en(&["lowest", "compact", "by_type"], "cleanup."), "remove_empty": boolean("cleanup (default true)."), "clips": clips_s(), "from": st("merge: timeline:4, or timeline:3@<state>."), "changes": strs("merge: keys (+clip:4, clip:7, clip:7.place).")})), run: timeline }.into(),
         D { name: "timeline_get", title: "Read timeline", zh: "读取时间线", core: true, ro: true, destr: false, idem: true, ops: &[],
             desc: "Tracks, clips, transitions, markers of a timeline. Filter with from/to, tracks, clips. format=compact (default: one line per clip: id, frame range [start..end), timecode, name, source seconds, flags) or full (all properties) or summary (one line per track, for large timelines). events=gaps lists the gaps of the video tracks, or of tracks when given; events=cuts the edit points (with tracks: of those); events=source the shots of the video tracks in the order they were recorded. Every track shows its name and, when they are not the usual ones, locked, muted, solo, sync_lock, target, volume, label.",
             schema: || obj(json!({"timeline": tl_s(), "from": time_s(), "to": time_s(), "tracks": strs("V1, A2..."), "clips": clips_s(), "format": en(&["compact", "full", "summary"], "Detail level."), "events": en(&["gaps", "cuts", "source"], "Extra lists."), "limit": int("Max clips (default 300)."), "max_tokens": int("Answer no longer than this; left_out says what is missing.")})), run: timeline_get }.into(),
         D { name: "place", title: "Place media on the timeline", zh: "放置素材", core: true, ro: false, destr: false, idem: false, ops: &[],
-            desc: "Three/four-point editing. source: {media:\"media:7\", in, out, duration, video:true, audio:true, speed, sound_streams:[1]} or {kind:title|generator|adjustment|compound|multicam, preset, generator, timeline, duration}. in/out are source times (seconds, or frames of the source: \"60f\" of 120 fps media is half a second); duration is the exact length on the timeline (frames of the timeline), instead of out: what is placed is cut there whatever the source rate. mode: append (default), insert (ripples all tracks with sync lock; ripple_tracks chooses), overwrite, on_top, replace (clip under at), fit_to_fill (needs fill duration), ripple_overwrite, nearest_insert (inserts at the cut nearest to at, default the playhead, of the tracks that the source goes to; nothing is split; target_cut says where). Several sources may be given in sources (placed one after another). range: {in?, out?, sound_in?, sound_out?} of the timeline with the marks of the source: any three decide, an out without an in is met (back-timed), at is the playhead where no mark is; four that do not agree are refused unless four_point says what becomes of them (fit, or which one is ignored). sound_streams: which streams of its sound (all but an ambisonic one that lies beside others). sound_in, sound_out of source and range: the sound has its own ends and stays in sync. Returns {video:[clip ids], audio:[clip ids], start, end} (several sources: placed:[...]), so a batch refers to the new picture clip as $0.video.0.",
-            schema: || obj(json!({"source": json!({"description": "What to place: \"media:7\" or an object.", "anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": true}]}), "sources": json!({"type": "array", "description": "Several sources in order.", "items": {"anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": true}]}}), "mode": en(&["append", "insert", "overwrite", "on_top", "replace", "fit_to_fill", "ripple_overwrite", "nearest_insert"], "Edit mode."), "at": time_s(), "track": st("Target video track (V1...)."), "audio_track": st("Target audio track (A1...)."), "fill": dur_s("fit_to_fill duration."), "range": super::points::range_s(), "four_point": en(super::points::FOUR, "What becomes of four points that do not agree."), "new_tracks": boolean("false: refused where a track would have to be made (default true: it is made)."), "linked": boolean("false: an insert cuts and opens its own tracks alone, not those of the linked partners of what it falls into."), "ripple_tracks": crate::ripple::arg(), "timeline": tl_s()})), run: place }.into(),
-        D { name: "edit", title: "Edit clips", zh: "剪辑操作", core: true, ro: false, destr: true, idem: false, ops: &["split", "delete", "ripple_delete", "lift", "extract", "move", "copy", "duplicate", "paste", "cut", "join", "enable", "disable", "link", "unlink", "rename", "label", "close_gap", "close_all_gaps", "insert_gap", "swap", "freeze", "nudge", "paste_attributes", "remove_attributes"],
-            desc: "op=split(at, tracks? | clips?) ; delete/ripple_delete(clips, ripple_tracks?); lift/extract(from,to,tracks?): what is taken out is on the clipboard, paste at from puts it back (mode=overwrite after a lift, insert after an extract) ; move(clips, dt? | to?, dtrack?, mode=overwrite|insert) ; duplicate(clips, dt, dtrack?) ; copy/cut(clips) to the clipboard, paste(at, mode=overwrite|insert, dtrack) ; join(clips:[left]) through edits ; enable/disable(clips, linked?) ; link/unlink ; rename(name) ; label(value: a label color) ; close_gap(track, at) ; close_all_gaps(track?) ; insert_gap(at, dur) ; swap(clips:[a,b]) exchanges two neighbours with what is linked to them ; freeze(clips:[c], at, dur) inserts a freeze frame ; nudge(clips, dt) ; paste_attributes(clips, what?, keyframes?) puts attributes of the copied clip onto clips ; remove_attributes(clips, what, keyframes?) takes them away. keyframes: with, only, without. linked=false edits only the named clips (lift, extract without tracks: each track by itself); without it an edit that would change a linked clip on a locked track is refused. Where nothing of a timeline that others show would be left it is refused without force=true. A range of time instead of clips: from, to, tracks (none: all that are not locked; named ones are taken by themselves), for split (cuts it out, its clips are in the answer: \"$0.clips\" in a batch is what speed or an effect is put on), delete, ripple_delete, copy, cut, move(dt), nudge, duplicate, enable, disable, unlink, rename, label, paste_attributes, remove_attributes: as a split at both ends and the operation on what lies between.",
-            schema: || obj(json!({"clips": clips_s(), "at": time_s(), "from": time_s(), "to": time_s(), "tracks": strs("V1, A1..."), "track": st("Track."), "dt": dur_s("Time offset, may be negative."), "dtrack": int("Track offset (+1 = up)."), "mode": en(&["overwrite", "insert"], "Move/paste mode."), "dur": dur_s("Duration."), "name": st("Name."), "label": st("Undo label; for op=label the label color via value."), "value": st("Label color (orange, blue, ...)."), "linked": boolean("Include linked audio/video (default true)."), "what": json!({"type": "array", "items": {"type": "string", "enum": super::attributes::NAMES}, "description": "paste_attributes, remove_attributes: which (default all but speed, fades, input)."}), "keyframes": en(&["with", "only", "without"], "Attributes: with their keyframes (default), the keyframes alone, or values without."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "ripple_tracks": crate::ripple::arg(), "force": force_s(), "timeline": tl_s()})), run: edit }.into(),
+            desc: "Three/four-point editing. source: {media:\"media:7\", in, out, duration, video:true, audio:true, speed, sound_streams:[1]} or {kind:title|generator|adjustment|compound|multicam, preset, generator (also a shape or callout: shape/star, callout.arrow; or a template of the library: template:Name), timeline, duration}. in/out are source times (seconds, or frames of the source: \"60f\" of 120 fps media is half a second); duration is the exact length on the timeline (frames of the timeline), instead of out: what is placed is cut there whatever the source rate. mode: append (default), insert (ripples all tracks with sync lock; ripple_tracks chooses), overwrite, on_top, replace (clip under at), fit_to_fill (needs fill duration), ripple_overwrite, nearest_insert (inserts at the cut nearest to at, default the playhead, of the tracks that the source goes to; nothing is split; target_cut says where). Several sources may be given in sources (placed one after another). range: {in?, out?, sound_in?, sound_out?} of the timeline with the marks of the source: any three decide, an out without an in is met (back-timed), at is the playhead where no mark is; four that do not agree are refused unless four_point says what becomes of them (fit, or which one is ignored). sound_streams: which streams of its sound (all but an ambisonic one that lies beside others). decompose=true of a timeline: its clips in the place of one clip that shows it (not given: what the timeline says, its parameter decompose). sound_in, sound_out of source and range: the sound has its own ends and stays in sync. Returns {video:[clip ids], audio:[clip ids], start, end} (several sources: placed:[...]), so a batch refers to the new picture clip as $0.video.0. mode=timecode_overlay(source): over what was recorded at the same time, by timecode, on the first free track above (picture alone; source.audio=true with its sound) ; mode=synced_angle(angle: media:7, at?, duration?): a recording that was running then, from there on (media_sync op=angles lists them) ; mode=close_up(at?, clip?, scale=1.6, duration?, point?): no source; the shot that is seen at `at` once more on a free track above it, closer, framed on its largest face (its middle comes to [0.5, 0.42] of the frame; nothing outside of the picture is shown), from there to its end.",
+            schema: || obj(json!({"source": json!({"description": "What to place: \"media:7\" or an object.", "anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": true}]}), "sources": json!({"type": "array", "description": "Several sources in order.", "items": {"anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": true}]}}), "mode": en(&["append", "insert", "overwrite", "on_top", "replace", "fit_to_fill", "ripple_overwrite", "nearest_insert", "close_up", "timecode_overlay", "synced_angle"], "Edit mode."), "angle": st("synced_angle: a recording (media:7)."), "clip": st("close_up: the shot (default: what is seen at at). replace: what is replaced. Else: where it begins."), "scale": num("close_up: how much closer (default 1.6)."), "duration": dur_s("close_up: how long (default: to its end)."), "point": nums("close_up: what it is framed on, parts of the frame [x, y], instead of a face."), "at": time_s(), "track": st("Target video track (V1...)."), "audio_track": st("Target audio track (A1...)."), "fill": dur_s("fit_to_fill duration."), "range": super::points::range_s(), "four_point": en(super::points::FOUR, "What becomes of four points that do not agree."), "new_tracks": boolean("false: refused where a track would have to be made (default true: it is made)."), "linked": boolean("false: an insert cuts and opens its own tracks alone, not those of the linked partners of what it falls into."), "ripple_tracks": crate::ripple::arg(), "timeline": tl_s()})), run: place }.into(),
+        D { name: "edit", title: "Edit clips", zh: "剪辑操作", core: true, ro: false, destr: true, idem: false, ops: &["split", "delete", "ripple_delete", "lift", "extract", "move", "copy", "duplicate", "paste", "cut", "join", "enable", "disable", "link", "unlink", "rename", "label", "close_gap", "close_all_gaps", "insert_gap", "swap", "freeze", "nudge", "paste_attributes", "remove_attributes", "set"],
+            desc: "op=split(at, tracks? | clips?) ; delete/ripple_delete(clips, ripple_tracks?); lift/extract(from,to,tracks?): what is taken out is on the clipboard, paste at from puts it back (mode=overwrite after a lift, insert after an extract) ; move(clips, dt? | to?, dtrack?, mode=overwrite|insert) ; duplicate(clips, dt, dtrack?) ; copy/cut(clips) to the clipboard, paste(at, mode=overwrite|insert, dtrack) ; join(clips:[left]) through edits ; enable/disable(clips, linked?) ; link/unlink ; rename(name) ; label(value: a label color) ; close_gap(track, at) ; close_all_gaps(track?) ; insert_gap(at, dur) ; swap(clips:[a,b]) exchanges two neighbours with what is linked to them ; freeze(clips:[c], at, dur) inserts a freeze frame ; nudge(clips, dt) ; paste_attributes(clips, what?, keyframes?) puts attributes of the copied clip onto clips ; remove_attributes(clips, what, keyframes?) takes them away ; set(clips, role: dialogue, music, sfx, ambience, broll, titles, a name of one's own, or none) what clips are for: selector role:music, colour, job setting roles, stems. keyframes: with, only, without. linked=false edits only the named clips (lift, extract without tracks: each track by itself); without it an edit that would change a linked clip on a locked track is refused. Where nothing of a timeline that others show would be left it is refused without force=true. A range of time instead of clips: from, to, tracks (none: all that are not locked; named ones are taken by themselves), for split (cuts it out, its clips are in the answer: \"$0.clips\" in a batch is what speed or an effect is put on), delete, ripple_delete, copy, cut, move(dt), nudge, duplicate, enable, disable, unlink, rename, label, paste_attributes, remove_attributes: as a split at both ends and the operation on what lies between.",
+            schema: || obj(json!({"clips": clips_s(), "at": time_s(), "from": time_s(), "to": time_s(), "tracks": strs("V1, A1..."), "track": st("Track."), "dt": dur_s("Time offset, may be negative."), "dtrack": int("Track offset (+1 = up)."), "mode": en(&["overwrite", "insert"], "Move/paste mode."), "dur": dur_s("Duration."), "name": st("Name."), "label": st("Undo label; for op=label the label color via value."), "value": st("Label color (orange, blue, ...)."), "linked": boolean("Include linked audio/video (default true)."), "role": st("set: the role."), "what": json!({"type": "array", "items": {"type": "string", "enum": super::attributes::NAMES}, "description": "paste_attributes, remove_attributes: which (default all but speed, fades, input)."}), "keyframes": en(&["with", "only", "without"], "Attributes: with their keyframes (default), the keyframes alone, or values without."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "ripple_tracks": crate::ripple::arg(), "force": force_s(), "timeline": tl_s()})), run: edit }.into(),
         D { name: "trim", title: "Trim", zh: "修剪", core: true, ro: false, destr: false, idem: false, ops: &["resize", "ripple", "roll", "slip", "slide", "to_playhead", "extend", "set_source", "dynamic"],
-            desc: "op=resize/ripple(clip, edge=head|tail, or edits, delta | to; a ripple moves what begins behind the edit on every track with sync lock, all by the same amount; what spans the edit there, such as music, is never cut: see ripple_tracks) ; roll(clip or edits, delta | to: moves the cut at the clip's head, or between clip and next when edge=tail) ; edits:[{clip, edge}] several edges as one, each once, by the most that all can give: a cut named on both sides rolls; in a ripple heads go against tails (all open or all close), several at one time open it once ; slip(clip, delta) content later ; slide(clip, delta) ; to_playhead(clips, edge, at?, ripple?) ; extend(clip+edge or edits, to? (the playhead), mode=roll|ripple|resize) edits to one place, each as far as it can: edits:[{requested_f, applied_f}] ; set_source(clip, in, out): the part of its media that the clip shows, in times of the media (seconds, or \"36f\" of it). The clip keeps its start, speed and direction (a reversed one begins at out); its length becomes (out - in) / speed and what begins behind it moves with its end (a ripple). Linked partners go along by the same amounts. All of it or a refusal with what there is; in and out that are not given stay ; dynamic(clip+edge or edits:[{clip, edge}], mode=ripple|roll|resize, to | delta | rate and seconds) edges moved while they play: by the same amount, the most all of them can give. Returns the applied delta (clamped by media handles and neighbours). overwrite=true lets resize cover the neighbour instead of stopping at it.",
-            schema: || obj(json!({"clip": st("Clip id or selector matching one clip."), "clips": clips_s(), "edge": en(&["head", "tail"], "Which edge."), "delta": dur_s("Signed amount, + = later."), "to": time_s(), "at": time_s(), "in": st("First media time."), "out": st("Media time of the end."), "ripple": boolean("Ripple later clips."), "overwrite": boolean("op=resize: cover the neighbour."), "edits": objs("Several edges: {clip, edge}."), "mode": en(&["ripple", "roll", "resize"], "dynamic (default ripple), extend (default roll)."), "rate": num("op=dynamic: playing speed, negative = backwards."), "seconds": num("op=dynamic: how long it played."), "pass": st("Calls with the same word join into one undo step."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "linked": boolean("Include linked clips (default true)."), "ripple_tracks": crate::ripple::arg(), "timeline": tl_s()})), run: trim }.into(),
-        D { name: "track", title: "Tracks", zh: "轨道", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "move", "set", "duplicate", "target"],
-            desc: "op=add(kind=video|audio|subtitle, name?, index?) ; remove(track) ; move(track, index), `labels` say what tracks were and are called ; duplicate(track | tracks) with its clips, beside it ; set(track, values:{name, locked, muted, solo, sync_lock, target, auto_select, height, label}; track=master: muted). auto_select: paste, marks and navigation look at the track. target(track, source: V1|A1|A2...|none): the track of a source that lands there; as soon as one is given, tracks of sources without a destination are not placed.",
-            schema: || obj(json!({"track": st("V1/A1/S1 or id."), "tracks": strs("duplicate: several; what ducks under one of them ducks under its copy."), "kind": en(&["video", "audio", "subtitle"], "Kind."), "name": st("Name."), "index": int("Position (0 = bottom)."), "values": free("Properties."), "source": st("op=target: V1, A1, A2 …, none."), "timeline": tl_s()})), run: track }.into(),
+            desc: "op=resize/ripple(clip, edge=head|tail, or edits, delta | to; a ripple moves what begins behind the edit on every track with sync lock, all by the same amount; what spans the edit there, such as music, is never cut: see ripple_tracks) ; roll(clip or edits, delta | to: moves the cut at the clip's head, or between clip and next when edge=tail) ; edits:[{clip, edge}] several edges as one, each once, by the most that all can give: a cut named on both sides rolls; in a ripple heads go against tails (all open or all close), several at one time open it once ; slip(clip, delta) content later ; slide(clip, delta) ; to_playhead(clips, edge, at?, ripple?) ; extend(clip+edge or edits, to? (the playhead), mode=roll|ripple|resize) edits to one place, each as far as it can: edits:[{requested_f, applied_f}] ; set_source(clip, in, out): the part of its media that the clip shows, in times of the media (seconds, or \"36f\" of it). The clip keeps its start, speed and direction (a reversed one begins at out); its length becomes (out - in) / speed and what begins behind it moves with its end (a ripple). Linked partners go along by the same amounts. All of it or a refusal with what there is; in and out that are not given stay ; dynamic(clip+edge or edits:[{clip, edge}], mode=ripple|roll|resize, to | delta | rate and seconds) edges moved while they play: by the same amount, the most all of them can give. Returns the applied delta (clamped by media handles and neighbours). keep_sync=true (ripple, to_playhead with ripple, extend and dynamic with mode=ripple; one edit, or those that lie at one time): every track stays in sync with every other one: what spans the edit on another track loses what is closed, or is cut and padded with what is opened (kept_in_sync in the result), and a locked track with something behind it stops the edit. overwrite=true lets resize cover the neighbour instead of stopping at it.",
+            schema: || obj(json!({"clip": st("Clip id or selector matching one clip."), "clips": clips_s(), "edge": en(&["head", "tail"], "Which edge."), "delta": dur_s("Signed amount, + = later."), "to": time_s(), "at": time_s(), "in": st("First media time."), "out": st("Media time of the end."), "ripple": boolean("Ripple later clips."), "overwrite": boolean("op=resize: cover the neighbour."), "edits": objs("Several edges: {clip, edge}."), "mode": en(&["ripple", "roll", "resize"], "dynamic (default ripple), extend (default roll)."), "rate": num("op=dynamic: playing speed, negative = backwards."), "seconds": num("op=dynamic: how long it played."), "pass": st("Calls with the same word join into one undo step."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "linked": boolean("Include linked clips (default true)."), "keep_sync": boolean("A ripple: no track loses sync, by trimming or padding what spans the edit."), "ripple_tracks": crate::ripple::arg(), "timeline": tl_s()})), run: trim }.into(),
+        D { name: "track", title: "Tracks", zh: "轨道", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "move", "set", "duplicate", "target", "folder"],
+            desc: "op=add(kind=video|audio|subtitle, name?, index?) ; remove(track) ; move(track, index), `labels` say what tracks were and are called ; duplicate(track | tracks) with its clips, beside it ; set(track, values:{name, locked, position_lock, muted, solo, sync_lock, target, auto_select, height, label}; track=master: muted). position_lock: its clips stay where they are (no move, trim or delete; grades, effects, levels go on; of all tracks: param_set timeline:<id>). auto_select: paste, marks and navigation look at the track. target(track, source: V1|A1|A2...|none): the track of a source that lands there; as soon as one is given, tracks of sources without a destination are not placed. folder(tracks?, folder?=folder:12|name|none, name?, closed?) puts tracks into a new folder, into that one, or (none) out of theirs; a closed one shows its tracks as thin lanes; it is gone with its last track; alone it changes the folder.",
+            schema: || obj(json!({"track": st("V1/A1/S1 or id."), "tracks": strs("duplicate, folder: several; what ducks under one of them ducks under its copy."), "folder": st("folder: folder:12, its name, or none."), "closed": boolean("folder: its tracks are thin lanes."), "kind": en(&["video", "audio", "subtitle"], "Kind."), "name": st("Name."), "index": int("Position (0 = bottom)."), "values": free("Properties."), "source": st("op=target: V1, A1, A2 …, none."), "timeline": tl_s()})), run: track }.into(),
         D { name: "marker", title: "Markers", zh: "标记", core: false, ro: false, destr: true, idem: false, ops: super::markers::OPS, desc: super::markers::DESC, schema: super::markers::schema, run: super::markers::run }.into(),
         D { name: "speed", title: "Speed and retiming", zh: "变速", core: false, ro: false, destr: false, idem: true, ops: everyday::retime::OPS, desc: everyday::retime::DESC, schema: everyday::retime::schema, run: everyday::retime::run }.into(),
         D { name: "compound", title: "Compound and multicam", zh: "复合与多机位", core: false, ro: false, destr: false, idem: false, ops: &["create", "decompose", "multicam", "switch", "split"],
@@ -70,7 +70,7 @@ fn in_range(app: &App, a: &Args, s: &Sequence) -> Result<Out> {
     ensure!(t > f, "'to' must be after 'from'");
     let on = a.tracks("tracks", s)?;
     let (mut out, mut clips) = (vec![], vec![]);
-    for k in s.tracks().filter(|k| if on.is_empty() { !k.locked } else { on.contains(&k.id) }) {
+    for k in s.tracks().filter(|k| if on.is_empty() { !s.fixed(k) } else { on.contains(&k.id) }) {
         for c in k.clips.iter().filter(|c| c.start < t && c.end() > f) {
             clips.push(cid(c.id));
             let mut l = json!({"clip": line(s, k, c), "track": s.track_label(k.id), "from": time_json(s, c.start.max(f)), "to": time_json(s, c.end().min(t))});
@@ -179,6 +179,39 @@ fn settings(app: &App, c: &Ctx, a: &Args, s: &Sequence) -> Result<Out> {
     o["own"] = json!(own);
     Ok(o.into())
 }
+/// The tracks of pictures put in order; what is seen stays the same.
+fn cleanup(app: &App, a: &Args, s: &SequenceRef) -> Result<Out> {
+    let arrange = a.str("arrange").map_or(Some(ed::Arrange::Stay), ed::Arrange::parse).context("arrange is lowest, compact or by_type")?;
+    let clips = if a.get("clips").is_some() { a.need_clips("clips", app, s)? } else { vec![] };
+    let clips: Vec<Id> = clips.into_iter().filter(|c| s.find(*c).is_none_or(|f| f.0.kind == TrackKind::Video)).collect();
+    ensure!(a.get("clips").is_none() || !clips.is_empty(), "none of these clips is a picture: tracks of pictures are put in order");
+    ensure!(clips.is_empty() || arrange != ed::Arrange::Stay, "arrange is required with clips: lowest, compact or by_type");
+    let what = ed::Cleanup { arrange, remove_empty: a.bool("remove_empty").unwrap_or(true), clips: &clips };
+    let (o, info) = app.mutate(a, "Clean up tracks", |p| ed::clean_up(p, s.id, &what))?;
+    let p = app.project();
+    let now = p.seq(s.id).unwrap_or(s);
+    let label = |id: &Id| now.track_label(*id);
+    Ok(with(info, json!({"moved": o.moved.iter().map(|c| cid(*c)).collect::<Vec<_>>(), "made": o.made.iter().map(label).collect::<Vec<_>>(), "removed": o.removed.iter().map(|r| &r.1).collect::<Vec<_>>(), "kept_empty": o.kept.iter().map(label).collect::<Vec<_>>()})).into())
+}
+/// Lines of one's own to lay things on.
+fn guides(app: &App, a: &Args, s: &SequenceRef) -> Result<Out> {
+    let Some(v) = a.get("guides") else { return Ok(json!({"guides": s.guides}).into()) };
+    let mut v = v.clone();
+    for (n, g) in v.as_array_mut().into_iter().flatten().enumerate() {
+        *g = crate::check::members(&format!("guides[{n}]"), json!({"upright": {"type": "boolean"}, "at": {"type": "number"}, "color": {"type": "string"}, "locked": {"type": "boolean"}}), g)?;
+    }
+    let list: Vec<pn_model::drawn::Guide> = serde_json::from_value(v).map_err(|e| anyhow!("guides cannot be read: {e}; e.g. [{{\"upright\": true, \"at\": 0.25}}] (at: a part of the frame)"))?;
+    if let Some(g) = list.iter().find(|g| !g.sound()) {
+        bail!("a guide is at {}: a part of the frame, -1 to 2", g.at)
+    }
+    let most = pn_model::drawn::MAX_GUIDES;
+    ensure!(list.len() <= most, "a timeline has at most {most} guides, not {}", list.len());
+    let (_, info) = app.mutate(a, "Guides", |p| {
+        p.seq_mut(s.id)?.guides = list.clone();
+        Ok(())
+    })?;
+    Ok(with(info, json!({"guides": list})).into())
+}
 /// The settings that a new timeline is made with.
 fn begin_with(app: &App, p: &mut Project, id: Id, a: &Args) -> Result<()> {
     use super::objects;
@@ -217,6 +250,15 @@ fn timeline(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     if op == "settings" {
         let s = cur.context("there is no timeline yet")?;
         return settings(app, c, a, &s);
+    }
+    if op == "guides" {
+        return guides(app, a, &cur.context("there is no timeline yet")?);
+    }
+    if op == "cleanup" {
+        return cleanup(app, a, &cur.context("there is no timeline yet")?);
+    }
+    if op == "merge" {
+        return super::everyday::versus::merge(app, a, &cur.context("there is no timeline yet")?);
     }
     // None: stays as it is; an empty string clears one end
     let mark = |k: &str, s: &Sequence| -> Result<Option<Option<Time>>> {
@@ -475,7 +517,7 @@ fn timeline_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         if !t.name.is_empty() && t.name != label {
             o["name"] = json!(t.name)
         }
-        for (k, v) in [("locked", t.locked), ("muted", t.muted), ("solo", t.solo)] {
+        for (k, v) in [("locked", t.locked), ("position_lock", t.position_lock), ("muted", t.muted), ("solo", t.solo)] {
             if v {
                 o[k] = json!(true)
             }
@@ -487,6 +529,12 @@ fn timeline_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         if t.source != 0 {
             o["source"] = json!(super::patch::name(t.kind, t.source))
+        }
+        if let Some(f) = s.folder(t.folder) {
+            o["folder"] = json!(f.name)
+        }
+        if t.feed.layer_of != 0 {
+            o["layer_of"] = json!(s.track_label(t.feed.layer_of))
         }
         if t.kind == TrackKind::Audio && !t.audio.is_empty() {
             let v = t.audio.to_view(schemas::track_audio(), None);
@@ -504,6 +552,9 @@ fn timeline_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         out_tracks.push(o);
     }
     let mut o = json!({"timeline": format!("timeline:{}", s.id), "name": s.name, "rate": s.rate, "size": [s.width, s.height], "frames": s.frame_count(), "duration": time_json(&s, s.duration()), "playhead": time_json(&s, app.playhead(&s)), "rev": app.engine.doc.revision(), "tracks": out_tracks});
+    if s.position_lock {
+        o["position_lock"] = json!(true)
+    }
     if let Some(x) = s.pixels {
         (o["size"], o["pixel_aspect"], o["seen"]) = (json!(s.stored()), json!(x.name()), json!([s.width, s.height]))
     }
@@ -521,11 +572,18 @@ fn timeline_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let marks = ed::markers(&s);
     if !marks.is_empty() {
         let one = |m: &ed::MarkerAt| {
-            let mut v = json!({"id": m.marker.id, "at": tc(&s, m.t), "s": m.t.secs(), "name": m.marker.name, "note": m.marker.note});
+            // (made as large as it becomes: there are hundreds)
+            let mut v = serde_json::Map::with_capacity(6);
+            let mut put = |k: &str, x: Value| v.insert(k.into(), x);
+            put("id", m.marker.id.into());
+            put("at", tc(&s, m.t).into());
+            put("s", json!(m.t.secs()));
+            put("name", m.marker.name.as_str().into());
+            put("note", m.marker.note.as_str().into());
             if let Some(c) = m.clip {
-                v["clip"] = json!(cid(c.id))
+                put("clip", cid(c.id).into());
             }
-            v
+            Value::Object(v)
         };
         o["markers"] = json!(marks.iter().map(one).collect::<Vec<_>>())
     }
@@ -582,7 +640,7 @@ pub(super) fn spec(app: &App, v: &Value, seq: &Sequence) -> Result<SourceSpec> {
     let props = json!({
         "media": id, "in": time, "out": time, "duration": time, "dur": time, "video": on, "audio": on, "speed": {"type": "number", "minimum": slow, "maximum": fast},
         "kind": {"type": "string", "enum": ["media", "title", "generator", "adjustment", "compound", "timeline", "multicam", "comp"]},
-        "sound_in": time, "sound_out": time, "preset": text, "generator": text, "timeline": id, "comp": id, "stream": {"type": "integer", "minimum": 0, "maximum": 1000}, "sound_streams": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}}, "name": text, "text": text, "params": {"type": "object"}
+        "sound_in": time, "sound_out": time, "preset": text, "generator": text, "timeline": id, "comp": id, "stream": {"type": "integer", "minimum": 0, "maximum": 1000}, "sound_streams": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}}, "decompose": on, "name": text, "text": text, "params": {"type": "object"}
     });
     let a = Args::new(crate::check::members("source", props, a.raw())?)?;
     let p = app.project();
@@ -606,11 +664,12 @@ pub(super) fn spec(app: &App, v: &Value, seq: &Sequence) -> Result<SourceSpec> {
         k => bail!("unknown source kind '{k}'"),
     };
     // what a kind has no use for is not left out without a word
-    for (k, kinds) in [("text", "title"), ("preset", "title"), ("params", "title or generator"), ("generator", "generator"), ("media", "media"), ("stream", "media"), ("sound_streams", "media"), ("in", ""), ("out", "")] {
+    for (k, kinds) in [("text", "title"), ("preset", "title"), ("params", "title or generator"), ("generator", "generator"), ("media", "media"), ("stream", "media"), ("sound_streams", "media"), ("decompose", "timeline"), ("in", ""), ("out", "")] {
         let used = match s.kind {
             ClipKind::Title => "title",
             ClipKind::Generator => "generator",
             ClipKind::Media => "media",
+            ClipKind::Compound => "timeline",
             _ => "other",
         };
         ensure!(a.get(k).is_none() || kinds.is_empty() || kinds.contains(used), "source.{k} is for a {kinds}, not for kind={}", a.str("kind").unwrap_or("media"));
@@ -654,17 +713,20 @@ pub(super) fn spec(app: &App, v: &Value, seq: &Sequence) -> Result<SourceSpec> {
                 (s.sound_in, s.sound_out) = (m.sound_in, m.sound_out)
             }
         }
-        ClipKind::Compound | ClipKind::Multicam => s.sequence = a.id("timeline")?,
+        ClipKind::Compound | ClipKind::Multicam => (s.sequence, s.decompose) = (a.id("timeline")?, a.bool("decompose")),
         ClipKind::Generator => {
             s.generator = a.need("generator")?.into();
             if let Some(o) = super::library::own_of("generator", &s.generator)? {
                 s.generator = o.base
             }
+            if let Some(kind) = super::graphics::as_source(&s.generator)? {
+                s.kind = kind
+            }
             ensure!(
-                schemas::generator(&s.generator).is_some(),
+                s.kind != ClipKind::Generator || schemas::generator(&s.generator).is_some(),
                 "unknown generator '{}'. Available: {}",
                 s.generator,
-                schemas::GENERATORS.iter().map(|g| g.id).collect::<Vec<_>>().join(", ")
+                schemas::GENERATORS.iter().map(|g| g.id).chain(pn_model::graphics::GRAPHICS.iter().map(|g| g.id)).collect::<Vec<_>>().join(", ")
             )
         }
         ClipKind::Title => {
@@ -736,6 +798,41 @@ fn follow_footage(p: &mut Project, sid: Id, srcs: &[Value]) -> Result<()> {
     Ok(())
 }
 fn place(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+    match a.str("mode") {
+        Some("close_up") => return super::closeup::run(app, a),
+        Some("timecode_overlay") => return super::by_code::run(app, a),
+        Some("synced_angle") => return super::by_code::angle(app, a),
+        _ => {}
+    }
+    ensure!(a.get("angle").is_none(), "angle is for mode=synced_angle");
+    for k in ["scale", "duration", "point"] {
+        ensure!(a.get(k).is_none(), "{k} is for mode=close_up")
+    }
+    // a clip says where: it begins there, and what replaces it goes to its track
+    if a.get("clip").is_some() {
+        ensure!(!matches!(a.str("mode").unwrap_or("append"), "append" | "ripple_overwrite"), "clip says where it goes, and {} has a place of its own: leave clip out", a.str("mode").unwrap_or("append"));
+    }
+    let named = match a.get("clip").filter(|_| a.get("at").is_none() && a.get("range").is_none()) {
+        None => {
+            ensure!(a.get("clip").is_none(), "clip and at (or range) both say where it goes: give one of them");
+            None
+        }
+        Some(_) => {
+            let s = app.seq(a)?;
+            let id = a.clip("clip", app, &s)?;
+            let (t, _, c) = s.find(id).context("clip")?;
+            let mut v = a.raw().clone();
+            let f = s.rate.to_frame_round(c.start);
+            v["at"] = json!(if s.rate.from_frame(f) == c.start { format!("{f}f") } else { format!("{:.9}s", c.start.secs()) });
+            if a.str("mode") == Some("replace") && a.get("track").is_none() && a.get("audio_track").is_none() {
+                ensure!(t.kind != TrackKind::Subtitle, "'{}' is a caption: nothing is placed on its track", c.name);
+                v[if t.kind == TrackKind::Audio { "audio_track" } else { "track" }] = json!(s.track_label(t.id));
+            }
+            v.as_object_mut().map(|o| o.remove("clip"));
+            Some(Args { within_rehearsal: a.within_rehearsal, ..Args::new(v)? })
+        }
+    };
+    let a = named.as_ref().unwrap_or(a);
     let mut srcs: Vec<Value> = a.list("sources");
     if let Some(s) = a.get("source") {
         srcs.insert(0, s.clone())
@@ -802,13 +899,19 @@ fn place(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         let mut out = vec![];
         let mut seen = false;
         for (s, raw, exact) in &specs {
+            let own = super::graphics::made(p, s)?;
+            let graphic = s.kind == ClipKind::Comp && !s.generator.is_empty();
+            let given = s;
+            let s = &*own;
             let r = match range {
                 Some((r, four)) => ed::following_links(a.bool("linked").unwrap_or(true), || ed::place_range(p, seq.id, s, mode, at.unwrap_or_else(|| app.playhead(&seq)), r, four, vt, at_))?,
                 None => ed::following_links(a.bool("linked").unwrap_or(true), || ed::place(p, seq.id, s, mode, t, vt, at_, exact.or(fill)))?,
             };
             for id in r.video.iter() {
+                super::graphics::dress(p, seq.id, *id, given)?;
                 let (kind, name, schema) = match s.kind {
                     ClipKind::Title => ("title", &raw["preset"], schemas::title()),
+                    ClipKind::Comp if graphic => ("generator", &raw["generator"], p.comp(s.comp).context("comp")?.published_schema()),
                     ClipKind::Generator => match schemas::generator(&s.generator) {
                         Some(sc) => ("generator", &raw["generator"], sc),
                         None => continue,
@@ -817,7 +920,7 @@ fn place(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 };
                 let c = p.clip_mut(seq.id, *id)?;
                 // a preset of one's own, then what the call gives
-                let own = super::library::own_of(kind, name.as_str().unwrap_or(""))?;
+                let own = if given.generator.contains(':') { None } else { super::library::own_of(kind, name.as_str().unwrap_or(""))? };
                 for (k, v) in own.iter().flat_map(|o| &o.values) {
                     crate::value::set(&mut c.gen_params, schema, k, v, None, None)?
                 }
@@ -849,6 +952,16 @@ fn place(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         o["target_cut"] = t
     }
     Ok(o.into())
+}
+/// How many clips the clipboard holds; captions that lie beside their clips are not among them, and it is said.
+fn held(payload: &Value, of: usize) -> usize {
+    let n = payload["clips"].as_array().map_or(0, Vec::len);
+    match of - n.min(of) {
+        0 => {}
+        1 => crate::value::warn("one caption lies beside the clip that it is linked to and is not copied with it".into()),
+        k => crate::value::warn(format!("{k} captions lie beside the clips that they are linked to and are not copied with them")),
+    }
+    n
 }
 /// Operations that a range of time may be named for, instead of clips.
 const RANGED: &[&str] = &["split", "delete", "ripple_delete", "cut", "copy", "move", "nudge", "duplicate", "enable", "disable", "unlink", "rename", "label", "paste_attributes", "remove_attributes"];
@@ -907,17 +1020,20 @@ fn edit(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         need(&v)?;
         let s = q.seq(sid).cloned().context("no timeline")?;
         let all = if linked { ed::expand_linked(&s, &v) } else { v };
-        app.set_clipboard(ed::copy_clips(&q, sid, &all)?);
-        return Ok(json!({"copied": all.len()}).into());
+        let pl = ed::copy_clips(&q, sid, &all)?;
+        let n = held(&pl, all.len());
+        app.set_clipboard(pl);
+        return Ok(json!({"copied": n}).into());
     }
     if matches!(op, "copy" | "cut") && !ranged {
         need(&clips)?;
         // picture and sound go together, as in every other edit
         let all = if linked { ed::expand_linked(&seq, &clips) } else { clips.clone() };
         let pl = ed::copy_clips(&app.project(), sid, &all)?;
+        let n = held(&pl, all.len());
         if op == "copy" {
             app.set_clipboard(pl);
-            return Ok(json!({"copied": all.len()}).into());
+            return Ok(json!({"copied": n}).into());
         }
         cut = Some(pl)
     }
@@ -928,7 +1044,7 @@ fn edit(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     };
     if matches!(op, "lift" | "extract") && !linked && tracks.is_empty() {
         // the tracks that can be edited, each by itself
-        tracks = seq.tracks().filter(|t| !t.locked).map(|t| t.id).collect();
+        tracks = seq.tracks().filter(|t| !seq.fixed(t)).map(|t| t.id).collect();
     }
     let track = a.track("track", &seq)?;
     let clipboard = app.clipboard();
@@ -972,7 +1088,9 @@ fn edit(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 need()?;
                 if op == "cut" && ranged {
                     let all = if linked { ed::expand_linked(&seq, &clips) } else { clips.clone() };
-                    cut = Some(ed::copy_clips(p, sid, &all)?)
+                    let pl = ed::copy_clips(p, sid, &all)?;
+                    held(&pl, all.len());
+                    cut = Some(pl)
                 }
                 ed::remove_clips(p, sid, &clips, false, linked)?;
                 Value::Null
@@ -1118,6 +1236,14 @@ fn edit(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 Value::Null
             }
+            "set" => {
+                need()?;
+                let role = pn_model::roles::parse(a.need("role")?)?;
+                for c in &clips {
+                    p.clip_mut(sid, *c)?.role = role.clone()
+                }
+                json!({"role": if role.is_empty() { "none" } else { role.as_str() }})
+            }
             "label" => {
                 need()?;
                 // `label` names the undo step everywhere; a colour in it is meant as one here
@@ -1211,6 +1337,10 @@ fn trim(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     if op == "to_playhead" {
         let cl = a.need_clips("clips", app, &seq)?;
         let t = a.time("at", app, &seq)?.unwrap_or(app.playhead(&seq));
+        if a.bool("keep_sync") == Some(true) {
+            let (kept, i) = app.mutate(a, "Trim to playhead", |p| ed::trim_to_in_sync(p, sid, &cl, t, head, linked))?;
+            return Ok(with(i, json!({"kept_in_sync": kept_in_sync(&seq, &kept)})).into());
+        }
         let (_, i) = app.mutate(a, "Trim to playhead", |p| ed::trim_to_with(p, sid, &cl, t, head, a.bool("ripple").unwrap_or(false), linked))?;
         return Ok(i.into());
     }
@@ -1226,11 +1356,18 @@ fn trim(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         _ => bail!("{op} needs delta or to"),
     };
     let key = merge_key(a, &format!("trim:{op}:{id}"));
+    // what went along with a ripple that keeps sync: track, clip, padded (above 0) or trimmed
+    let mut kept: Vec<ed::KeptInSync> = vec![];
     let (applied, info) = app.mutate_key(a, &format!("Trim: {op}"), &key, |p| {
         let (t, i, _) = seq.find(id).unwrap();
         Ok(match op {
             "resize" if a.bool("overwrite") == Some(true) => ed::trim_set(p, sid, &[(id, head)], ed::TrimBy::Over, delta, linked)?.by,
             "resize" => ed::trim(p, sid, id, head, delta, false, linked)?,
+            "ripple" if a.bool("keep_sync") == Some(true) => {
+                let (by, told) = ed::trim_in_sync(p, sid, id, head, delta, linked)?;
+                kept = told;
+                by
+            }
             "ripple" => ed::trim(p, sid, id, head, delta, true, linked)?,
             "roll" => {
                 let (l, r) = if head {
@@ -1254,11 +1391,19 @@ fn trim(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     }
     let (want, got) = (seq.rate.to_frame_round(delta), seq.rate.to_frame_round(applied));
     let mut o = json!({"requested_f": want, "applied_f": got, "clamped": want != got});
+    if a.bool("keep_sync") == Some(true) {
+        o["kept_in_sync"] = kept_in_sync(&seq, &kept)
+    }
     if want != got {
         let longer = (want < 0) == head;
         o["stopped_by"] = json!(if matches!(op, "resize" | "ripple") { stopper(app, &seq, id, head, longer, op == "ripple", a.bool("overwrite") == Some(true), linked) } else { "the media or a neighbour ends there".into() })
     }
     Ok(with(info, o).into())
+}
+/// What was padded or trimmed on the other tracks, so that they stay in sync.
+pub(super) fn kept_in_sync(seq: &Sequence, kept: &[ed::KeptInSync]) -> Value {
+    let one = |(t, c, by): &ed::KeptInSync| json!({"track": seq.track_label(*t), "clip": cid(*c), if by.0 > 0 { "padded_f" } else { "trimmed_f" }: seq.rate.to_frame_round(by.abs())});
+    kept.iter().map(one).collect()
 }
 /// The part of its media that a clip is to show: what is not given stays.
 fn source_range(p: &Project, seq: &Sequence, c: &Clip, a: &Args) -> Result<(Time, Time)> {
@@ -1377,6 +1522,7 @@ fn track(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 super::patch::set(p, sid, id, a.need("source")?)?;
                 json!({"destinations": super::patch::list(p.seq(sid).context("timeline")?)})
             }
+            "folder" => super::folders::put(p, &seq, a)?,
             _ if a.str("track") == Some("master") => {
                 for (k, v) in a.get("values").and_then(|v| v.as_object()).context("values is required")? {
                     match k.as_str() {
@@ -1406,6 +1552,7 @@ fn track(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         "name" => t.name = v.as_str().context("name")?.into(),
                         "muted" | "hidden" => t.muted = b()?,
                         "solo" => t.solo = b()?,
+                        "position_lock" => t.position_lock = b()?,
                         "sync_lock" => t.sync_lock = b()?,
                         "target" => t.target = b()?,
                         "auto_select" => t.auto_select = b()?,
@@ -1429,24 +1576,8 @@ fn track(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     })?;
     Ok(with(info, r).into())
 }
-/// Locks a track or opens it, whoever asks (`track op=set`, `param_set`).
-pub(super) fn lock_track(p: &mut Project, sid: Id, track: Id, on: bool) -> Result<()> {
-    p.track_mut(sid, track)?.locked = on;
-    unlink_widows(p, sid)
-}
-/// A clip on a locked track keeps its link when its partners go; once the track is open again the link means nothing.
-pub(super) fn unlink_widows(p: &mut Project, sid: Id) -> Result<()> {
-    let s = p.seq(sid).context("timeline")?;
-    let mut n: std::collections::HashMap<Id, u32> = Default::default();
-    s.tracks().flat_map(|t| &t.clips).filter(|c| c.link != 0).for_each(|c| *n.entry(c.link).or_default() += 1);
-    let alone: Vec<Id> = s.tracks().filter(|t| !t.locked).flat_map(|t| &t.clips).filter(|c| n.get(&c.link) == Some(&1)).map(|c| c.id).collect();
-    for t in if alone.is_empty() { vec![] } else { p.seq_mut(sid)?.tracks_mut().collect() } {
-        for c in std::sync::Arc::make_mut(t).clips.iter_mut().filter(|c| alone.contains(&c.id)) {
-            std::sync::Arc::make_mut(c).link = 0
-        }
-    }
-    Ok(())
-}
+/// (`track op=set`, `param_set`, variants of a story)
+pub(super) use pn_model::edit::{lock_track, unlink_widows};
 pub(super) fn speed(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
     let sid = seq.id;
@@ -1488,11 +1619,15 @@ pub(super) fn speed(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         .map(|v| {
                             let most = limits::TIMELINE.secs();
                             let time = json!({"type": "number", "minimum": -most, "maximum": most});
-                            let v = crate::check::members("points", json!({"t": time, "src": time, "interp": {"type": "string", "enum": ["linear", "hold", "bezier"]}}), v)?;
+                            let v = crate::check::members("points", json!({"t": time, "src": time, "interp": {"type": "string", "enum": ["linear", "hold", "bezier"]}, "ease": {"type": "array", "items": {"type": "number", "minimum": 0.0, "maximum": 1.0}, "minItems": 4, "maxItems": 4}}), v)?;
                             Ok(RemapPoint {
                                 t: Time::from_secs(v["t"].as_f64().context("points need t (seconds)")?),
                                 src: Time::from_secs(v["src"].as_f64().context("points need src (seconds)")?),
                                 interp: if v["interp"].is_null() { Interp::default() } else { serde_json::from_value(v["interp"].clone()).context("points: interp must be linear|hold|bezier")? },
+                                ease: match v["ease"].as_array().map(|e| e.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect::<Vec<_>>()) {
+                                    Some(e) => e.try_into().ok().context("points: ease is four numbers from 0 to 1: x1, y1, x2, y2")?,
+                                    None => pn_model::EASE_DEFAULT,
+                                },
                             })
                         })
                         .collect::<Result<Vec<_>>>()?;
@@ -1504,10 +1639,19 @@ pub(super) fn speed(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 "quality" => {
                     crate::applies::check(p, &seq, &super::params::Target::Clip(*id), "retime")?;
-                    p.clip_mut(sid, *id)?.retime = match a.need("mode")? {
-                        "blend" => RetimeMode::Blend,
-                        "optical_flow" => RetimeMode::OpticalFlow,
-                        _ => RetimeMode::Nearest,
+                    let c = p.clip_mut(sid, *id)?;
+                    if let Some(m) = a.str("mode") {
+                        c.retime = match m {
+                            "blend" => RetimeMode::Blend,
+                            "optical_flow" => RetimeMode::OpticalFlow,
+                            _ => RetimeMode::Nearest,
+                        }
+                    }
+                    if let Some(r) = a.str("flow_range") {
+                        c.flow.range = serde_json::from_value(json!(r))?
+                    }
+                    if let Some(q) = a.str("flow_quality") {
+                        c.flow.quality = serde_json::from_value(json!(q))?
                     }
                 }
                 _ => {
@@ -1529,7 +1673,7 @@ pub(super) fn set_points(p: &mut Project, sid: Id, id: Id, pts: Vec<RemapPoint>,
         s.audio.iter().flat_map(|t| &t.clips).filter(|c| c.link == link && c.id != id).map(|c| (c.id, c.start - c.key_origin - base, if c.media == media { 0 } else { c.media })).collect()
     });
     let was = p.seq(sid).cloned();
-    ed::set_remap_len(p, sid, id, pts.clone(), ripple, len)?;
+    ed::set_remap_with(p, sid, id, pts.clone(), ripple, len, with_sound)?;
     for (sound, shift, other) in &sounds {
         let (sound, shift, other) = (*sound, *shift, *other);
         // the ramp is written in the time of the clip and its media: it fits sound that shares both

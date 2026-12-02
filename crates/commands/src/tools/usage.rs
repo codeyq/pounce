@@ -17,8 +17,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "The dictionary of keywords is the same for every project. op=list: the dictionary, favourites, and how often each is used here ; suggest(text) completions, favourites and used ones first ; add(names), remove(names) to and from the dictionary ; favourite(names, on=true) ; rename(name, to) in the project and the dictionary ; apply(ids, names, off?: names to take away) ; rate(ids, rating?: 0..5, -1 rejects, good?) stars and the good take. Search: key:sea rating:>=4 good:yes; a smart bin shows every match.",
             schema: || obj(json!({"text": st("Beginning of a word."), "names": strs("Keywords."), "off": strs("Keywords to take away."), "name": st("Keyword."), "to": st("New name."), "on": boolean("Favourite or not."), "ids": strs("media ids"), "rating": int("-1..5"), "good": boolean("Good take.")})), run: keywords }.into(),
         D { name: "shared_bin", title: "Shared bins", zh: "共享素材箱", core: false, ro: false, destr: false, idem: true, ops: &["list", "create", "add", "use", "remove", "delete"],
-            desc: "Bins that every project sees (music, logos, plates): they remember media with everything that is known about them, the files stay where they are. op=list(bin?, text?) ; create(bin) ; add(bin, ids) items of this project ; use(bin, items?: names or numbers) puts them into the open project, with the same metadata; what is there already is used again ; remove(bin, items) takes items out ; delete(bin).",
-            schema: || obj(json!({"bin": st("Name of the shared bin."), "ids": strs("media ids"), "items": strs("Names, or numbers from op=list."), "text": st("Search.")})), run: shared }.into(),
+            desc: "Bins that every project sees (music, logos, LUTs, templates): they remember media with everything that is known about them, and LUTs and presets by their keys (as in library: lut:<path>, lut:builtin:<id>, own:<n>, title:<preset>, fx:<effect> ...); the files stay where they are. op=list(bin?, text?) ; create(bin) ; add(bin, ids?, keys?) items of this project, LUTs and presets ; use(bin, items?: names or numbers) puts media into the open project, with the same metadata; what is there already is used again; a LUT is in the list of LUTs then and a preset in the library, also one that was removed: the answer has their keys, for lut op=apply (lut: what follows \"lut:\"), fx, title, transition, place ; remove(bin, items) takes items out ; delete(bin).",
+            schema: || obj(json!({"bin": st("Name of the shared bin."), "ids": strs("media ids"), "keys": strs("add: LUTs and presets, by their keys in library."), "items": strs("Names, or numbers from op=list."), "text": st("Search.")})), run: shared }.into(),
     ]
 }
 fn ids_or_all(p: &Project, a: &Args) -> Result<Vec<Id>> {
@@ -383,6 +383,101 @@ struct Shared {
     /// Of every one of `synced`, in their order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sounds: Vec<String>,
+    /// No media: a LUT or a preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept: Option<Kept>,
+}
+/// A LUT or a preset in a shared bin, with everything the library knows about it.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Kept {
+    key: String,
+    /// A preset of one's own, as it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own: Option<pn_engine::library::Own>,
+    /// Its name and strength there.
+    item: pn_engine::library::Item,
+    /// What the file of a LUT held.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<u64>,
+}
+impl Kept {
+    /// A key of the library, with its name.
+    fn of(app: &App, key: &str) -> Result<(Kept, String)> {
+        let s = pn_engine::library::shelf();
+        let mut k = Kept { key: key.into(), item: s.item(key).cloned().unwrap_or_default(), ..Default::default() };
+        let name = match key.strip_prefix("lut:") {
+            Some(b) if b.starts_with("builtin:") => {
+                let l = pn_color::looks::builtin(&b["builtin:".len()..]).with_context(|| format!("there is no built-in look {}", &b["builtin:".len()..]))?;
+                l.title
+            }
+            Some(path) => {
+                // (one that the library or the project names already)
+                let p = app.project();
+                let known = pn_engine::luts::files(&p, true).contains(path) || super::color::lut_files(app).iter().any(|f| f.to_string_lossy() == path);
+                ensure!(known, "{path} is no LUT of the library or of this project: lut op=import brings it there");
+                k.content = Some(pn_engine::luts::content(path).with_context(|| format!("the file of the LUT is missing: {path}"))?);
+                file_stem(path).to_string()
+            }
+            None => match s.own(key) {
+                Some(o) if o.delivered.is_none() => {
+                    k.own = Some(o.clone());
+                    o.name.clone()
+                }
+                _ => super::library::delivered(key)?.2,
+            },
+        };
+        let name = if k.item.name.is_empty() { name } else { k.item.name.clone() };
+        Ok((k, name))
+    }
+    fn kind(&self) -> &'static str {
+        if self.key.starts_with("lut:") { "lut" } else { "preset" }
+    }
+    fn file(&self) -> Option<&str> {
+        self.key.strip_prefix("lut:").filter(|f| !f.starts_with("builtin:"))
+    }
+    fn there(&self) -> bool {
+        self.file().is_none_or(|f| std::path::Path::new(f).exists())
+    }
+    /// It is in the lists that every project has; its key there.
+    fn bring(&self) -> Result<String> {
+        if let Some(f) = self.file() {
+            ensure!(self.there(), "the file of the LUT is missing: {f}");
+            if super::library::in_library(std::path::Path::new(f)) {
+                return Ok(self.key.clone());
+            }
+            let now = pn_engine::luts::content(f);
+            if self.content.is_some() && now != self.content {
+                crate::value::warn(format!("{f} holds something else than when it came into the shared bin"))
+            }
+            // the same file is there from before
+            let dir = support_dir().join("LUTs");
+            let had = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).find(|x| x.is_file() && pn_engine::luts::content(&x.to_string_lossy()) == now && now.is_some());
+            let to = match had {
+                Some(x) => x,
+                None => super::library::copy_lut(f, None)?,
+            };
+            let key = format!("lut:{}", to.to_string_lossy());
+            if self.item != Default::default() {
+                pn_engine::library::edit(|s| {
+                    s.items.entry(key.clone()).or_insert_with(|| self.item.clone());
+                    Ok(())
+                })?
+            }
+            return Ok(key);
+        }
+        let Some(o) = &self.own else { return Ok(self.key.clone()) };
+        let s = pn_engine::library::shelf();
+        let same = |x: &pn_engine::library::Own| (&x.kind, &x.base, &x.values, &x.parts, &x.name) == (&o.kind, &o.base, &o.values, &o.parts, &o.name);
+        if let Some(x) = s.own.iter().find(|x| same(x)) {
+            return Ok(x.key());
+        }
+        pn_engine::library::edit(|s| {
+            let key = s.add(&o.kind, &o.base, &o.name, o.values.clone())?;
+            s.own_mut(&key)?.parts = o.parts.clone();
+            Ok(key)
+        })
+    }
 }
 impl std::ops::Deref for Shared {
     type Target = MediaItem;
@@ -397,7 +492,7 @@ impl Shared {
         item.synced.retain(|s| p.media.contains_key(&s.media));
         let sounds = item.synced.iter().map(|s| p.media[&s.media].path.clone()).collect();
         item.synced.iter_mut().for_each(|s| s.media = 0);
-        Shared { item, sounds }
+        Shared { item, sounds, kept: None }
     }
 }
 type Shelf = BTreeMap<String, Vec<Shared>>;
@@ -431,7 +526,10 @@ fn shared(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "list" => {
             let s = shelf()?;
             let q = pn_engine::query::Query::parse(a.str("text").unwrap_or(""));
-            let one = |v: &[Shared]| v.iter().enumerate().filter(|(_, m)| q.matches(m, &Default::default())).map(|(i, m)| json!({"number": i + 1, "name": m.name, "path": m.path, "there": std::path::Path::new(&m.path).exists(), "duration_s": packages::round(needs::length(m)), "keywords": m.keywords, "rating": m.rating})).collect::<Vec<_>>();
+            let one = |v: &[Shared]| v.iter().enumerate().filter(|(_, m)| q.matches(m, &Default::default())).map(|(i, m)| match &m.kept {
+                Some(k) => json!({"number": i + 1, "name": m.name, "kind": k.kind(), "key": k.key, "there": k.there(), "about": k.item, "preset": k.own}),
+                None => json!({"number": i + 1, "name": m.name, "path": m.path, "there": std::path::Path::new(&m.path).exists(), "duration_s": packages::round(needs::length(m)), "keywords": m.keywords, "rating": m.rating}),
+            }).collect::<Vec<_>>();
             match a.str("bin") {
                 Some(b) => json!({"bin": b, "items": one(s.get(b).with_context(|| no_bin(&s, b))?)}),
                 None if q.is_empty() => json!({"bins": s.iter().map(|(k, v)| json!({"bin": k, "items": v.len()})).collect::<Vec<_>>()}),
@@ -449,16 +547,28 @@ fn shared(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "add" => {
             let b = a.need("bin")?.to_string();
-            let ids = ids_or_all(&p, a)?;
-            ensure!(!ids.is_empty(), "'ids' is required (media:7, ...)");
+            let keys = a.strings("keys").iter().map(|k| Kept::of(app, k)).collect::<Result<Vec<_>>>()?;
+            let ids = if keys.is_empty() || a.get("ids").is_some() { ids_or_all(&p, a)? } else { vec![] };
+            ensure!(!ids.is_empty() || !keys.is_empty(), "'ids' is required (media:7, ...), or keys of the library");
             let n = shelve(|s| {
                 let known = no_bin(s, &b);
                 let v = s.get_mut(&b).context(known)?;
                 let mut n = 0;
                 for i in &ids {
                     let m = Shared::of(&p, &p.media[i]);
-                    match v.iter().position(|x| x.path == m.path && x.limit == m.limit && x.name == m.name) {
+                    match v.iter().position(|x| x.kept.is_none() && x.path == m.path && x.limit == m.limit && x.name == m.name) {
                         Some(k) => v[k] = m,
+                        None => {
+                            v.push(m);
+                            n += 1
+                        }
+                    }
+                }
+                for (k, name) in keys.clone() {
+                    let at = v.iter().position(|x| x.kept.as_ref().is_some_and(|x| x.key == k.key));
+                    let m = Shared { item: MediaItem { name, path: k.file().unwrap_or("").into(), ..Default::default() }, sounds: vec![], kept: Some(k) };
+                    match at {
+                        Some(i) => v[i] = m,
                         None => {
                             v.push(m);
                             n += 1
@@ -467,7 +577,7 @@ fn shared(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 Ok(n)
             })?;
-            json!({"bin": b, "added": n, "updated": ids.len() - n})
+            json!({"bin": b, "added": n, "updated": ids.len() + keys.len() - n})
         }
         "use" => {
             let b = a.need("bin")?;
@@ -475,6 +585,15 @@ fn shared(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let v = s.get(b).with_context(|| no_bin(&s, b))?;
             let pick: Vec<Shared> = chosen(v, &a.strings("items"))?.into_iter().map(|i| v[i].clone()).collect();
             ensure!(!pick.is_empty(), "the shared bin '{b}' is empty");
+            let (pick, kept): (Vec<Shared>, Vec<Shared>) = pick.into_iter().partition(|m| m.kept.is_none());
+            // all of them are there before anything is done
+            if let Some(m) = kept.iter().find(|m| m.kept.as_ref().is_some_and(|k| !k.there())) {
+                bail!("the file of the LUT is missing: {}", m.path)
+            }
+            let keys = if a.bool("dry_run") == Some(true) { vec![] } else { kept.iter().filter_map(|m| m.kept.as_ref()).map(Kept::bring).collect::<Result<Vec<_>>>()? };
+            if pick.is_empty() {
+                return Ok(json!({"keys": keys}).into());
+            }
             let (ids, info) = app.mutate(a, &format!("From {b}"), |p| {
                 let bin = match p.bins.iter().find(|x| x.name == b && x.parent == 0 && !x.trash && x.query.is_empty()) {
                     Some(x) => x.id,
@@ -515,7 +634,8 @@ fn shared(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 Ok(out)
             })?;
-            with(info, json!({"added": ids.iter().filter(|x| x.1).map(|x| mid(x.0)).collect::<Vec<_>>(), "there_already": ids.iter().filter(|x| !x.1).map(|x| mid(x.0)).collect::<Vec<_>>()}))
+            let o = with(info, json!({"added": ids.iter().filter(|x| x.1).map(|x| mid(x.0)).collect::<Vec<_>>(), "there_already": ids.iter().filter(|x| !x.1).map(|x| mid(x.0)).collect::<Vec<_>>()}));
+            if keys.is_empty() { o } else { with(o, json!({"keys": keys})) }
         }
         "remove" => {
             let b = a.need("bin")?.to_string();

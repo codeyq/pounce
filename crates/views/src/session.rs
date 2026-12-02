@@ -34,7 +34,11 @@ impl Page {
 pub struct Toggles {
     pub snap: bool,
     pub linked: bool,
+    /// A ripple pads or trims the other tracks, so that nothing behind it goes out of sync.
+    pub keep_sync: bool,
     pub skim: bool,
+    /// The playheads of the source and of the timeline go together.
+    pub gang: bool,
     pub looping: bool,
     pub proxy: bool,
     pub beside: bool,
@@ -48,7 +52,7 @@ pub struct Toggles {
 }
 impl Default for Toggles {
     fn default() -> Self {
-        Toggles { snap: true, linked: true, skim: false, looping: false, proxy: false, beside: false, compare: false, bypass: false, key: false, automation: false, pan: false }
+        Toggles { snap: true, linked: true, keep_sync: false, skim: false, gang: false, looping: false, proxy: false, beside: false, compare: false, bypass: false, key: false, automation: false, pan: false }
     }
 }
 /// Viewer overlays, shown as badges in its header.
@@ -67,10 +71,19 @@ pub struct Overlays {
     pub limits: bool,
     pub controls: bool,
     pub data: bool,
+    /// What is drawn on markers.
+    pub annotations: bool,
+    /// A window of its own with the timecode.
+    pub timecode: bool,
+    /// Rulers and guides of one's own, each of one viewer.
+    pub rulers: bool,
+    pub source_rulers: bool,
+    pub own_guides: bool,
+    pub source_own_guides: bool,
 }
 impl Default for Overlays {
     fn default() -> Self {
-        Overlays { safe: false, guides: false, source_safe: false, source_guides: false, false_color: false, peaking: false, zebra: false, gamut: false, limits: false, controls: true, data: false }
+        Overlays { safe: false, guides: false, source_safe: false, source_guides: false, false_color: false, peaking: false, zebra: false, gamut: false, limits: false, controls: true, data: false, annotations: true, timecode: false, rulers: false, source_rulers: false, own_guides: true, source_own_guides: false }
     }
 }
 impl Overlays {
@@ -83,6 +96,18 @@ impl Overlays {
     }
     pub fn safe_on(&self, axis: Axis) -> bool {
         if axis == Axis::Source { self.source_safe } else { self.safe }
+    }
+    pub fn rulers_of(&mut self, axis: Axis) -> &mut bool {
+        if axis == Axis::Source { &mut self.source_rulers } else { &mut self.rulers }
+    }
+    pub fn rulers_on(&self, axis: Axis) -> bool {
+        if axis == Axis::Source { self.source_rulers } else { self.rulers }
+    }
+    pub fn own_guides_of(&mut self, axis: Axis) -> &mut bool {
+        if axis == Axis::Source { &mut self.source_own_guides } else { &mut self.own_guides }
+    }
+    pub fn own_guides_on(&self, axis: Axis) -> bool {
+        if axis == Axis::Source { self.source_own_guides } else { self.own_guides }
     }
     pub fn guides_on(&self, axis: Axis) -> bool {
         if axis == Axis::Source { self.source_guides } else { self.guides }
@@ -142,6 +167,14 @@ pub struct TrimView {
     pub pictures: Vec<TrimPicture>,
     /// Signed change in frames.
     pub delta: i64,
+    /// The edit whose pictures these are: the trim editor is under them.
+    pub edit: Option<TrimEdit>,
+}
+/// The clips on both sides of an edit of a video track.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrimEdit {
+    pub left: Option<Id>,
+    pub right: Option<Id>,
 }
 /// What drives transport and marks (G-03 d, G-08).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -356,8 +389,8 @@ pub struct Session {
     pub lut_files: crate::lut_files::State,
     /// The parameter whose keyframes alone are shown (`keyframe.only`), by its id.
     pub keys_only: Option<Arc<str>>,
-    /// Tracks armed for recording.
-    pub armed: Vec<Id>,
+    /// The keyframe editor is a table.
+    pub keys_sheet: bool,
     /// Time under the skimmer (6.3): the viewer shows this frame with the badge; commands never use it (G-08).
     pub skim: Option<Time>,
     /// Frames of the trim display while an edge is dragged.
@@ -398,6 +431,8 @@ pub struct Session {
     back: Vec<Time>,
     forward: Vec<Time>,
     gesture: Option<String>,
+    /// A move that is being recorded: what was set, and when.
+    pub(crate) trace: Vec<(Time, serde_json::Map<String, Value>)>,
     /// What the edits of the open gesture switch on, and why it was refused.
     waking: Vec<crate::awake::Switch>,
     refusal: Option<String>,
@@ -430,6 +465,10 @@ pub struct Session {
     pressed: Option<(Id, Page)>,
     last_t: Time,
     last_skim: Option<Time>,
+    /// What is painted over the timeline from the source (`toggle.paintOverlay`).
+    pub painting: Option<crate::verbs::cutting::Painting>,
+    /// Where the two playheads were, and how far the source is behind the timeline (`toggle.gang`).
+    pub(crate) ganged: Option<((Time, Time), Time)>,
     last_sel: Vec<Obj>,
     index: std::cell::RefCell<ClipIndex>,
     picked: std::cell::RefCell<std::rc::Rc<Picked>>,
@@ -490,7 +529,7 @@ impl Session {
             suggested: Default::default(),
             lut_files: Default::default(),
             keys_only: None,
-            armed: vec![],
+            keys_sheet: false,
             skim: None,
             trim: None,
             pick: Default::default(),
@@ -515,6 +554,7 @@ impl Session {
             back: vec![],
             forward: vec![],
             gesture: None,
+            trace: vec![],
             waking: vec![],
             refusal: None,
             drag_from: (0, 0),
@@ -531,6 +571,8 @@ impl Session {
             pressed: None,
             last_t: Time::ZERO,
             last_skim: None,
+            ganged: None,
+            painting: None,
             last_sel: vec![],
             index: Default::default(),
             picked: Default::default(),
@@ -1245,7 +1287,7 @@ impl Session {
             return;
         }
         self.last_t = self.f.t;
-        if self.held || self.sel.iter().next().is_some_and(|o| o.kind() != Kind::Clip) {
+        if self.held || !self.prefs.timeline_selection || self.sel.iter().next().is_some_and(|o| o.kind() != Kind::Clip) {
             return;
         }
         let Some(s) = self.f.seq.clone() else { return };
@@ -1751,7 +1793,7 @@ impl Session {
             self.undone = Some("the person at this Mac decides about this setting: `prefs set` asks them".into());
         }
         if p.surround != self.prefs.surround {
-            self.viewer.surround = [Surround::Black, Surround::Dim, Surround::Grey10, Surround::Grey18][(p.surround as usize).min(3)];
+            self.viewer.surround = [Surround::Black, Surround::Dim, Surround::Grey10, Surround::Grey18, Surround::Checker][(p.surround as usize).min(4)];
         }
         if p.resolution != self.prefs.resolution {
             self.viewer.resolution = Resolution::ALL[(p.resolution as usize).min(3)];
@@ -1779,7 +1821,7 @@ impl Session {
     /// Settings as they would look: nothing is kept, nothing but what is seen takes effect.
     pub fn show_prefs(&mut self, p: crate::prefs::Prefs) {
         use crate::viewer::state::Surround;
-        self.viewer.surround = [Surround::Black, Surround::Dim, Surround::Grey10, Surround::Grey18][(p.surround as usize).min(3)];
+        self.viewer.surround = [Surround::Black, Surround::Dim, Surround::Grey10, Surround::Grey18, Surround::Checker][(p.surround as usize).min(4)];
         self.prefs = p;
     }
     /// A command did not run: why, in words for people (G-85). What cannot be said better is in the log.

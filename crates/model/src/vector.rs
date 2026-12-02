@@ -64,7 +64,12 @@ pub struct VState {
     #[serde(skip_serializing_if = "dflt")]
     pub interp: Interp,
     pub points: Vec<VPoint>,
+    /// How much wider (px@1080; below 0: narrower) than its points the outline is.
+    #[serde(skip_serializing_if = "dflt")]
+    pub expand: f32,
 }
+/// The most of `VState::expand`, px@1080.
+pub const EXPAND: f32 = 4000.0;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VShape {
@@ -100,6 +105,31 @@ impl VShape {
     pub fn animated(&self) -> bool {
         self.states.len() > 1
     }
+    /// Its states at other times (`mirror`: the other way round).
+    pub fn retime(&mut self, map: impl Fn(Time) -> Time, mirror: bool) {
+        let was = std::mem::take(&mut self.states);
+        if !mirror {
+            self.states = was.into_iter().map(|s| VState { t: map(s.t), ..s }).collect();
+        } else {
+            for (i, s) in was.iter().enumerate().rev() {
+                let (t, before) = (map(s.t), i.checked_sub(1).map(|k| &was[k]));
+                match before {
+                    // what was held until here is shown from here on; up to here what came after it
+                    Some(b) if b.interp == Interp::Hold => {
+                        self.states.push(VState { t: t - Time(1), interp: Interp::Hold, ..s.clone() });
+                        self.states.push(VState { t, interp: Interp::Hold, ..b.clone() });
+                    }
+                    b => self.states.push(VState { t, interp: b.map_or(s.interp, |b| b.interp), ..s.clone() }),
+                }
+            }
+        }
+        self.states.dedup_by(|b, a| b.t <= a.t);
+    }
+    /// Still, as it is at a time.
+    pub fn hold(&mut self, t: Time) {
+        let (points, expand) = (self.at(t), self.expand_at(t));
+        self.states = vec![VState { t, points, expand, ..Default::default() }];
+    }
     /// The outline at a time.
     pub fn at(&self, t: Time) -> Vec<VPoint> {
         let s = &self.states;
@@ -117,17 +147,48 @@ impl VShape {
             }
         }
     }
+    /// How much wider it is than its points at a time, px@1080.
+    pub fn expand_at(&self, t: Time) -> f32 {
+        let s = &self.states;
+        let i = s.partition_point(|x| x.t <= t);
+        match (i.checked_sub(1).map(|i| &s[i]), s.get(i)) {
+            (None, None) => 0.0,
+            (Some(x), None) | (None, Some(x)) => x.expand,
+            (Some(a), Some(_)) if a.interp == Interp::Hold => a.expand,
+            (Some(a), Some(b)) => {
+                let mut k = (t.0 - a.t.0) as f64 as f32 / (b.t.0 - a.t.0).max(1) as f64 as f32;
+                if a.interp != Interp::Linear {
+                    k = bezier_ease(EASE_DEFAULT[0], EASE_DEFAULT[1], EASE_DEFAULT[2], EASE_DEFAULT[3], k)
+                }
+                a.expand + (b.expand - a.expand) * k
+            }
+        }
+    }
+    /// It is wider by `by` px@1080: at all times, with `key` (or when its states are keyed) at `t`.
+    pub fn set_expand(&mut self, t: Time, by: f32, key: bool) {
+        if !key && !self.animated() {
+            self.states.iter_mut().for_each(|s| s.expand = by);
+            return;
+        }
+        let points = self.at(t);
+        self.set_at(t, points, true);
+        if let Ok(i) = self.states.binary_search_by_key(&t, |s| s.t) {
+            self.states[i].expand = by
+        }
+    }
     /// The outline at `t` becomes `points`; a still one without `key` is replaced, an animated one gets a state there.
     pub fn set_at(&mut self, t: Time, points: Vec<VPoint>, key: bool) {
         if !key && !self.animated() {
-            self.states = vec![VState { t: self.states.first().map_or(Time::ZERO, |s| s.t), points, ..Default::default() }];
+            let (at, expand) = self.states.first().map_or((Time::ZERO, 0.0), |s| (s.t, s.expand));
+            self.states = vec![VState { t: at, points, expand, ..Default::default() }];
             return;
         }
+        let expand = self.expand_at(t);
         match self.states.binary_search_by_key(&t, |s| s.t) {
             Ok(i) => self.states[i].points = points,
             Err(i) => {
                 let interp = i.checked_sub(1).map_or(Interp::Linear, |j| self.states[j].interp);
-                self.states.insert(i, VState { t, interp, points })
+                self.states.insert(i, VState { t, interp, points, expand })
             }
         }
     }
@@ -153,6 +214,9 @@ impl VShape {
         if !self.states.iter().flat_map(|s| &s.points).all(VPoint::finite) {
             return Some("a point of an outline is not a number, too far away, or has a negative feather".into());
         }
+        if !self.states.iter().all(|s| s.expand.is_finite() && s.expand.abs() <= EXPAND) {
+            return Some(format!("an outline is at most {EXPAND} px wider or narrower than its points"));
+        }
         (!(self.opacity.is_finite() && (0.0..=1.0).contains(&self.opacity))).then(|| "the opacity of an outline is 0 to 1".into())
     }
     /// Keeps what can be drawn. None: nothing.
@@ -162,7 +226,8 @@ impl VShape {
         self.states.truncate(MAX_STATES);
         for s in &mut self.states {
             s.points.retain(VPoint::finite);
-            s.points.truncate(MAX_POINTS)
+            s.points.truncate(MAX_POINTS);
+            s.expand = if s.expand.is_finite() { s.expand.clamp(-EXPAND, EXPAND) } else { 0.0 };
         }
         let n = self.states.first()?.points.len();
         self.states.retain(|s| s.points.len() == n);

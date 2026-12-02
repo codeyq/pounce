@@ -63,7 +63,8 @@ fn a_change_is_done_exactly() {
     let r = Rig::new();
     let s = schemas::node();
     let mut tested = 0;
-    for d in s.defs.iter().filter(|d| d.ty.comps() > 0 && !d.ty.discrete()) {
+    // (the number of a kept curve is none of its values)
+    for d in s.defs.iter().filter(|d| d.ty.comps() > 0 && !d.ty.discrete() && d.id != pn_model::shapes::CURVES) {
         let n = d.ty.comps();
         let at = |share: f32, c: usize| {
             let (lo, hi) = (d.smin.max(d.min), d.smax.min(d.max));

@@ -19,6 +19,7 @@ pub mod persist;
 pub mod platform;
 pub mod popup;
 pub mod select;
+pub mod speak;
 pub mod surface;
 pub mod value;
 pub mod window;
@@ -35,7 +36,7 @@ pub use interact::{Response, Sense};
 pub use layout::{Place, RectExt, Track, tracks};
 pub use persist::Persist;
 pub use platform::{Alert, Cursor, FrameOut, FrameStats, HeadlessPlatform, ImeState, OpenPanel, PanelChoice, Platform, SavePanel, Ticket, Waker};
-pub use popup::{PopupOpts, Side, Toast, ToastKind};
+pub use popup::{Demo, DemoBox, DemoKind, PopupOpts, Side, Toast, ToastKind};
 pub use surface::Surface;
 pub use select::{ItemEvent, ItemOut, Items, ItemsMove, ItemsOpts, Selection};
 pub use window::{Display, WindowId, WindowKind, WindowOpts, WindowOut, WindowView};
@@ -55,8 +56,12 @@ pub struct UiOpts {
     pub theme: ThemeOpts,
     /// Interface scale, 0.9 .. 1.5.
     pub scale: f32,
+    /// How large letters are beside all else: 1 as they are designed. `scale` times this is how large they stand on the display (density, 8.3).
+    pub letters: f32,
     /// None = follow the system.
     pub reduced_motion: Option<bool>,
+    /// Increased contrast (8.1); None: as the system says.
+    pub contrast: Option<bool>,
     /// Tab reaches every control. None = follow the system.
     pub full_keyboard: Option<bool>,
     /// Suppress tooltips (playback).
@@ -64,7 +69,7 @@ pub struct UiOpts {
 }
 impl Default for UiOpts {
     fn default() -> Self {
-        UiOpts { theme: ThemeOpts::default(), scale: 1.0, reduced_motion: None, full_keyboard: None, quiet: false }
+        UiOpts { theme: ThemeOpts::default(), scale: 1.0, letters: 1.0, reduced_motion: None, contrast: None, full_keyboard: None, quiet: false }
     }
 }
 
@@ -108,12 +113,27 @@ pub(crate) struct Mem {
     pub composing: bool,
     pub focusables: Vec<focus::Focusable>,
     pub areas: Vec<focus::Area>,
+    /// Those of the pass before.
+    pub focusables_prev: Vec<focus::Focusable>,
+    pub areas_prev: Vec<focus::Area>,
+    /// What had the keyboard went away: the stops of Tab that there were, with what was in each, and which of them that was in.
+    pub went: Option<(Vec<Vec<Id>>, usize)>,
     /// What had the keyboard in a group when it was left.
     pub roved: KeyMap<Id, Id>,
+    /// The collection that has the keyboard, as long as it has the focus.
+    pub list_keys: Id,
+    /// The value or edge that has the keyboard, as long as it has the focus.
+    pub value_keys: Id,
+    /// What takes the verbs itself, as long as it has the focus.
+    pub verb_keys: Id,
+    /// Where the subject was drawn in this pass.
+    pub subject_at: Option<Rect>,
     /// What the keyboard has just come to by a key and has not been built since.
     pub moved_to: Id,
     /// What has the keyboard is a part of this parameter.
     pub part: Option<String>,
+    /// … of the pass before.
+    pub part_was: Option<String>,
     /// What Space or Return has pressed in this pass.
     pub pressed_by_key: Id,
     focus_claimed: bool,
@@ -148,7 +168,8 @@ pub(crate) struct Mem {
     pub given: Option<crate::widgets::typed::Given>,
     pub given_no: u64,
     pub caret_end: Id,
-    pub show_field: Id,
+    /// A field that opened again comes into view and stays there, up to this pass.
+    pub show_field: (Id, u64),
     /// What a field said below itself last.
     pub why: String,
     /// Who does what, and what came of the gestures of agents.
@@ -226,6 +247,8 @@ pub struct Subject(pub String);
 
 /// The UI context.
 pub struct Ui {
+    /// What commands do, shown in their tooltips.
+    pub demos: Option<fn(&str) -> Option<&'static Demo>>,
     /// Painting. Coordinates are points.
     pub draw: Painter,
     pub input: Input,
@@ -280,6 +303,7 @@ impl Ui {
         let mut cmds = Commands::default();
         cmds.register(grammar::CMDS);
         Ui {
+            demos: None,
             draw: Painter::new(),
             input: Input::default(),
             theme: Theme::get(ThemeOpts::default()),
@@ -312,10 +336,18 @@ impl Ui {
                 text_focus_next: false,
                 composing: false,
                 focusables: vec![],
+                focusables_prev: vec![],
+                areas_prev: vec![],
+                went: None,
                 areas: vec![],
                 roved: Default::default(),
+                list_keys: Id::NONE,
+                value_keys: Id::NONE,
+                verb_keys: Id::NONE,
+                subject_at: None,
                 moved_to: Id::NONE,
                 part: None,
+                part_was: None,
                 pressed_by_key: Id::NONE,
                 focus_claimed: false,
                 focus_seen: false,
@@ -340,7 +372,7 @@ impl Ui {
                 given: None,
                 given_no: 0,
                 caret_end: Id::NONE,
-                show_field: Id::NONE,
+                show_field: (Id::NONE, 0),
                 why: String::new(),
                 doer: Default::default(),
                 typing_was: Id::NONE,
@@ -424,7 +456,7 @@ impl Ui {
         // After a pause an animation starts with this frame, it has not been running since the last one.
         let dt = if self.m.moving { dt } else { dt.min(1.0 / 60.0) };
         self.plat.poll();
-        let contrast = self.opts.theme.contrast || self.plat.increased_contrast();
+        let contrast = self.increased_contrast();
         let theme = Theme::get(ThemeOpts { inactive: self.opts.theme.inactive || !self.input.window_focused, contrast, ..self.opts.theme });
         if !std::ptr::eq(theme, self.theme) {
             self.theme = theme;
@@ -432,6 +464,12 @@ impl Ui {
         }
         self.out = FrameOut::default();
         let s = self.opts.scale.clamp(0.5, 3.0);
+        if let Some(up) = self.m.ask.step.take() {
+            // (once it has the keyboard: whose verb it is is known then)
+            self.settle_pass(f);
+            self.step_now(up);
+        }
+        let events = self.asked_by_key(events, s);
         let events = self.one_pointer(events);
         // One discrete event per pass; continuous events are merged. Nobody's events share a pass with somebody else's.
         let mut batches: Vec<(u32, Vec<Event>)> = vec![(0, vec![])];
@@ -493,9 +531,12 @@ impl Ui {
         std::mem::swap(&mut self.m.layers, &mut self.m.layers_prev);
         self.m.hits.clear();
         self.m.layers.clear();
+        std::mem::swap(&mut self.m.focusables, &mut self.m.focusables_prev);
+        std::mem::swap(&mut self.m.areas, &mut self.m.areas_prev);
         self.m.focusables.clear();
+        self.m.subject_at = None;
         self.m.areas.clear();
-        self.m.part = None;
+        self.m.part_was = self.m.part.take();
         self.m.pressed_by_key = Id::NONE;
         self.areas.clear();
         self.m.nodes.clear();
@@ -529,6 +570,7 @@ impl Ui {
         self.out.repaint = false;
         self.out.repaint_after = None;
         let scale = self.backing * self.opts.scale.clamp(0.5, 3.0);
+        self.draw.text.set_letters(self.opts.letters);
         self.draw.begin(self.size, scale, self.p3, first);
         self.draw.enabled = record;
         self.ids.clear();
@@ -568,6 +610,7 @@ impl Ui {
         self.finish_windows();
         self.end_editing();
         self.m.tree = Tree { nodes: std::mem::take(&mut self.m.nodes) };
+        self.m.tree.name_lists();
         if self.frame_no.is_multiple_of(64) && first {
             let old = self.frame_no.saturating_sub(8);
             self.m.anims.retain(|_, a| a.1 >= old);
@@ -604,6 +647,9 @@ impl Ui {
     /// Run another pass before anything is shown (after changing state that earlier widgets already used).
     pub fn relayout(&mut self) {
         self.relayout = true
+    }
+    pub fn increased_contrast(&self) -> bool {
+        self.opts.theme.contrast || self.opts.contrast.unwrap_or_else(|| self.plat.increased_contrast())
     }
     pub fn reduced_motion(&self) -> bool {
         self.opts.reduced_motion.unwrap_or_else(|| self.plat.reduced_motion())
@@ -977,6 +1023,13 @@ impl Ui {
             if !self.m.marked.contains(p) {
                 self.m.marked.push(*p);
             }
+        }
+    }
+    /// Where the subject is drawn: its menu opens there when a key asks for it (G-24).
+    pub fn subject_at(&mut self, r: Rect) {
+        let v = r.intersect(&self.draw.clip_rect());
+        if !v.is_empty() {
+            self.m.subject_at = Some(v);
         }
     }
     /// Did this panel show the subject in the previous pass?

@@ -19,6 +19,11 @@ impl Stems {
             match &what {
                 What::Bus(b) => alone::solo(&mut one, alone::Of::Bus(*b)),
                 What::Tracks(t) => alone::solo_all(&mut one, t),
+                What::Role(r) => {
+                    one = pn_model::roles::only(p, seq, std::slice::from_ref(r));
+                    (one.master, one.master_muted) = (ParamSet::default(), false);
+                    one.master_fx.clear();
+                }
             }
             let one = Arc::new(one);
             let mut proj = (**p).clone();
@@ -44,6 +49,8 @@ impl Stems {
 enum What {
     Tracks(Vec<Id>),
     Bus(Id),
+    /// What its clips are for; `roles::OTHER`: for nothing that is said.
+    Role(String),
 }
 /// The streams beside the mix: name, language of its own, what is in it. Names are given once.
 fn parts(seq: &Sequence, how: Streams) -> Vec<(String, String, What)> {
@@ -58,15 +65,12 @@ fn parts(seq: &Sequence, how: Streams) -> Vec<(String, String, What)> {
             seq.buses.iter().filter(|b| !b.muted && (!solo || b.solo)).map(one).collect()
         }
         Streams::Roles | Streams::MainAndRoles => {
-            let role = |t: &Track| pn_model::mixing::role(&t.name).unwrap_or("other");
-            pn_model::mixing::ROLES
-                .into_iter()
-                .chain(["other"])
-                .filter_map(|r| {
-                    let of: Vec<Id> = heard.iter().filter(|(_, t)| role(t) == r).map(|(_, t)| t.id).collect();
-                    (!of.is_empty()).then(|| (r.to_string(), String::new(), What::Tracks(of)))
-                })
-                .collect()
+            use pn_model::roles;
+            let tracks = || heard.iter().map(|(_, t)| *t);
+            let other = tracks().any(|t| t.clips.iter().any(|c| c.enabled && roles::of(t, c).is_empty()));
+            let some = |r: &str| tracks().any(|t| t.clips.iter().any(|c| c.enabled && roles::same(roles::of(t, c), r)));
+            let used = roles::used_on(tracks()).into_iter().map(|x| x.0).filter(|r| some(r));
+            used.chain(other.then(|| roles::OTHER.to_string())).map(|r| (r.clone(), String::new(), What::Role(r))).collect()
         }
     };
     let mut taken = std::collections::HashSet::new();

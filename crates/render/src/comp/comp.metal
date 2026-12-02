@@ -61,7 +61,9 @@ inline float4 mix_seen(float4 a, float4 b, float t) { // colours mixed about as 
     float al = mix(a.a, b.a, t); if (al <= 1e-6f) return float4(0); float3 c = sroot(straight(a)), d = sroot(straight(b)); if (a.a <= 1e-5f) c = d; if (b.a <= 1e-5f) d = c; c = mix(c, d, t); return float4(c * c * c * al, al);
 }
 inline float4 px_gradient(constant float4* u, float2 p, int type) {
-    float2 d = u[2].zw - u[2].xy; float t = type == 0 ? dot(p - u[2].xy, d) / max(dot(d, d), 1e-6f) : length(p - u[2].xy) / max(length(d), 1e-3f); return mix_seen(u[0], u[1], saturate(t));
+    float2 d = u[2].zw - u[2].xy, v = p - u[2].xy; float n = max(dot(d, d), 1e-6f), along = dot(v, d) / n, off = (d.x * v.y - d.y * v.x) / n, t; // along it, and across it, in lengths of it
+    switch (type) { case 0: t = along; break; case 1: t = length(v) / max(length(d), 1e-3f); break; case 2: t = atan2(off, along) * 0.15915494f; t -= floor(t); break; default: t = abs(along) + abs(off); }
+    return mix_seen(u[0], u[1], saturate(t));
 }
 inline uint3 cpcg3(uint3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v; }
 inline float3 cgrad(int3 p) { uint3 h = cpcg3(uint3(p)); return float3(h >> 8) * (2.0f / 16777216.0f) - 1; }

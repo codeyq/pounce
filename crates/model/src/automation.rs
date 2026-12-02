@@ -180,8 +180,90 @@ pub fn clear(p: &mut ParamSet, s: &ParamSchema, id: &str, a: Time, b: Time) -> R
         p.clear_keys(s, id, a);
         return Ok(n);
     }
-    p.set_keys(s, id, old.iter().filter(|k| k.t < a || k.t >= b).copied().collect())?;
+    // (an axis that has all of its keyframes there stands still at what it has at the beginning)
+    let whole = p.find(id).cloned();
+    p.change_keys(s, id, |c, l| {
+        let left: Vec<Keyframe> = l.iter().filter(|k| k.t < a || k.t >= b).copied().collect();
+        let at = |c: usize| whole.as_ref().map_or(0.0, |v| v.at(a, false)[c]);
+        Ok(match c {
+            Some(c) if left.is_empty() => vec![Keyframe::new(a, at(c))],
+            _ => left,
+        })
+    })?;
     Ok(n)
+}
+
+/// A number over time, taken out of its parameter: keyframes, or one value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Curve {
+    pub keys: Vec<Keyframe>,
+    pub v: f32,
+}
+impl Curve {
+    /// None: its keyframes repeat, which no list of them says.
+    pub fn of(p: &ParamSet, s: &ParamSchema, id: &str) -> Option<Curve> {
+        let keys: Vec<Keyframe> = p.keys(id).filter(|_| !p.is_off(id)).map(|k| k.iter().filter(|k| !k.off).copied().collect()).unwrap_or_default();
+        (keys.is_empty() || p.around(id).stays()).then(|| Curve { v: p.float(s, id, Time::ZERO), keys })
+    }
+    pub fn at(&self, t: Time) -> f32 {
+        if self.keys.is_empty() { self.v } else { eval_keys(&self.keys, t, false)[0] }
+    }
+    /// Lowest and highest value of its keyframes.
+    pub fn range(&self) -> [f32; 2] {
+        match self.keys.is_empty() {
+            true => [self.v; 2],
+            false => self.keys.iter().fold([f32::MAX, f32::MIN], |r, k| [r[0].min(k.v[0]), r[1].max(k.v[0])]),
+        }
+    }
+    /// Becomes the value of a parameter; what is outside of its limits is brought into them.
+    pub fn put(mut self, p: &mut ParamSet, s: &ParamSchema, d: &ParamDef) -> Result<()> {
+        if self.keys.is_empty() {
+            p.reset(d.id);
+            return p.set_f(s, d.id, self.v.clamp(d.min, d.max));
+        }
+        self.keys.iter_mut().for_each(|k| k.v[0] = k.v[0].clamp(d.min, d.max));
+        p.set_keys(s, d.id, self.keys)
+    }
+}
+/// What `f` makes of several curves at every time, as keyframes. `straight`: straight pieces make straight pieces, which are exact; other ones are within 0.02.
+pub fn combine(of: &[&Curve], straight: bool, f: impl Fn(&[f32]) -> f32) -> Curve {
+    let at = |t: Time| f(&of.iter().map(|c| c.at(t)).collect::<Vec<_>>());
+    let mut times: Vec<Time> = of.iter().flat_map(|c| c.keys.iter().map(|k| k.t)).collect();
+    times.sort_unstable();
+    times.dedup();
+    let Some(first) = times.first() else { return Curve { keys: vec![], v: at(Time::ZERO) } };
+    let mut keys: Vec<Keyframe> = vec![];
+    let key = |t: Time| Keyframe::new(t, at(t));
+    for w in times.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        // the piece of every curve here
+        let piece = |c: &Curve| c.keys.iter().rev().find(|k| k.t <= a).copied().filter(|k| c.keys.iter().any(|n| n.t > a) && k.t <= a);
+        let pieces: Vec<Keyframe> = of.iter().filter_map(|c| piece(c)).collect();
+        let moves = pieces.iter().any(|k| k.interp != Interp::Hold);
+        let jumps = pieces.iter().any(|k| k.interp == Interp::Hold);
+        if !moves {
+            keys.push(key(a).with(Interp::Hold));
+            continue;
+        }
+        let end = if jumps { b - Time(1) } else { b };
+        if straight && !pieces.iter().any(curved) || end <= a {
+            keys.push(key(a));
+        } else {
+            let n = ((end - a).0 / (FLICKS / 100)).clamp(2, 4000);
+            let pts: Move = (0..=n).map(|i| a + Time(mul_div_floor((end - a).0, i, n))).map(|t| (t, at(t))).collect();
+            let pts = thin(&pts, 0.02);
+            keys.extend(pts[..pts.len() - 1].iter().map(|x| Keyframe::new(x.0, x.1)));
+        }
+        if jumps && end > a {
+            keys.push(key(end).with(Interp::Hold));
+        }
+    }
+    keys.push(key(times[times.len() - 1]));
+    let same = keys.iter().all(|k| k.v[0] == keys[0].v[0]);
+    match same {
+        true => Curve { keys: vec![], v: at(*first) },
+        false => Curve { keys, v: at(*first) },
+    }
 }
 
 #[cfg(test)]

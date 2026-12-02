@@ -19,6 +19,8 @@ const PARTS: &[(&str, bool)] = &[("", true), ("audio", true), ("spool", true), (
     ("previews", true), ("optimised", false), ("transcripts", false), ("story", false),
     // kept pictures lie in folders of their own in it and are cleared by name in their own place (engine/cache/store.rs)
     ("pictures", false),
+    // pictures of nodes of compositions that are kept (render/comp/disk.rs)
+    ("nodes", true),
     // older steps of what is open now (model/past.rs): they go with it, and what a process that died has left is swept by the next one
     ("undo", false)];
 
@@ -46,6 +48,7 @@ pub fn made(part: &str, name: &str) -> bool {
         "masks" => keyed(".pnmask"),
         // a measurement, and a camera that was solved from it
         "stabilize" => keyed(".pnstab") || name.strip_suffix(".pnstab").and_then(|n| n.rsplit_once('.')).is_some_and(|(m, k)| hex(k) && made(part, &format!("{m}.pnstab")) && m.len() < 40),
+        "nodes" => hex(head) && rest == ".pnnode",
         "previews" => name.strip_prefix("preview-").and_then(|r| r.strip_suffix(".mp4")).is_some_and(hex),
         // of a recording, in a language, by a recogniser; sound that a recogniser was given
         "transcripts" => {

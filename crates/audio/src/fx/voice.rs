@@ -2,7 +2,7 @@
 //! model, in the helper process); else a spectral method of our own, which is good against steady noise and weaker against music and other
 //! voices. Which one runs is said by `method`.
 use super::basic::blend;
-use super::spectral::{DenoiseParams, Denoiser};
+use super::spectral::{DECAY, DEPTH, DenoiseParams, Denoiser};
 use super::{Fx, FxCtx, Par};
 use crate::au::fx::PluginFx;
 use crate::dsp::biquad::{Biquad, highpass, lowpass};
@@ -94,7 +94,7 @@ impl Fx for Spectral {
         let [amount, room] = &self.p;
         let dry = std::mem::replace(&mut self.dry[self.at], *b);
         self.at = (self.at + 1) % self.dry.len();
-        self.nr.process(b, &DenoiseParams { amount: 30.0, bias: 0.0, smoothing: 0.3, wide: 0.0, learned: false, steady: false, room: room.frac(c.p) });
+        self.nr.process(b, &DenoiseParams { amount: 30.0, bias: 0.0, smoothing: 0.3, wide: 0.0, learned: false, steady: false, room: room.frac(c.p), decay: DECAY, depth: DEPTH, tail: 0.0 });
         // between words what is left of the noise is turned down
         let mut k = *b;
         self.side.iter_mut().for_each(|f| f.process(&mut k));

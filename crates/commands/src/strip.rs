@@ -42,7 +42,7 @@ fn does(n: &Node) -> bool {
         || !n.windows.is_empty()
         || n.key_in != 0
         || !n.lut.is_empty()
-        || n.curves != Curves::default()
+        || n.bends()
         || moving
         || s.defs.iter().any(|d| (group.contains(&d.group) || d.id == "qual_on") && set(d))
 }

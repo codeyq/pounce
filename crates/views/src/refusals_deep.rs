@@ -15,7 +15,50 @@ pub(crate) const REFUSED: &[Line] = &[
     ("not a kept picture", "A kept picture is damaged: it is made again", "缓存的画面已损坏，将重新生成"),
     ("another picture", "A kept picture is damaged: it is made again", "缓存的画面已损坏，将重新生成"),
     ("cut short", "It is cut short", "内容不完整"),
+    // movies whose pictures are taken over or replaced
+    ("frames {} to {} were encoded as {} pictures that cannot be taken over", "Frames {0} to {1} were encoded and cannot be joined: render without copying what is untouched", "第 {0} 至 {1} 帧已编码但无法拼接，请关闭直通后重新渲染"),
+    ("frames {} to {} were encoded and cannot be taken over", "Frames {0} to {1} were encoded and cannot be joined: render without copying what is untouched", "第 {0} 至 {1} 帧已编码但无法拼接，请关闭直通后重新渲染"),
+    ("{} has {} pictures: {} of the range do not lie in it from picture {} on", "{0} has {1} pictures: the {2} of the range do not fit from picture {3} on", "{0} 有 {1} 幅画面，从第 {3} 幅起放不下范围内的 {2} 幅"),
+    ("the first picture is a number from 0", "The first picture is a number from 0", "首幅画面的编号从 0 开始"),
+    ("a table is cut off", "The movie is damaged", "影片已损坏"),
+    ("a box is cut off", "The movie is damaged", "影片已损坏"),
+    ("the tables of the movie do not agree", "The movie is damaged", "影片已损坏"),
+    ("the movie has no table of its pictures", "The movie is damaged", "影片已损坏"),
+    ("the movie header has no {}", "The movie is damaged", "影片已损坏"),
+    ("no sample entry", "The movie is damaged", "影片已损坏"),
+    ("a picture is not seen", "The movie is damaged", "影片已损坏"),
+    ("{} has no movie header", "{0} is damaged", "{0} 已损坏"),
+    ("the pictures of {} are not found in its movie header", "{0} is damaged", "{0} 已损坏"),
+    ("{} is no MOV or MP4 ({})", "{0} is no MOV or MP4", "{0} 不是 MOV 或 MP4"),
+    ("{} has no pictures", "{0} has no pictures", "{0} 没有画面"),
+    ("the pictures of {} need one another: only a movie whose pictures stand alone (ProRes, or all intra) takes others in their place", "The pictures of {0} need one another: only ProRes and movies of intra frames can be patched", "{0} 的画面相互依赖，只有 ProRes 或全帧内编码的影片可以局部替换"),
+    ("pictures {} to {} do not lie in {}, which has {}", "Pictures {0} to {1} are not in {2}, which has {3}", "{2} 只有 {3} 幅画面，没有第 {0} 至 {1} 幅"),
+    ("the new pictures need one another", "The new pictures need one another: choose intra frames", "新画面相互依赖，请选择全帧内编码"),
+    ("{} holds {}, the new pictures are {}", "{0} holds {1}, the new pictures are {2}", "{0} 为 {1}，新画面为 {2}"),
+    ("{} has {} × {} pixels, the new pictures {} × {}", "{0} has {1} × {2} pixels, the new pictures {3} × {4}", "{0} 为 {1} × {2} 像素，新画面为 {3} × {4}"),
+    ("the new pictures have another sampling, scanning, colour or alpha than those of {}", "The new pictures are coded otherwise than those of {0}", "新画面的采样、扫描、色彩或 Alpha 与 {0} 不同"),
+    ("the new pictures have other colours, depth or sampling than those of {}", "The new pictures have other colours, depth or sampling than those of {0}", "新画面的色彩、位深或采样与 {0} 不同"),
+    ("{} is made of fragments, whose headers lie between the pictures: make a file of one piece of it first", "{0} is made of fragments and cannot be patched", "{0} 由片段组成，无法局部替换"),
+    ("its pictures are turned, cropped, of fields or of two eyes", "Its pictures are turned, cropped, interlaced or stereoscopic", "画面被旋转、裁切，或为隔行、立体画面"),
+    ("its coding changes inside of it", "Its coding changes inside of it", "中途改变了编码"),
+    ("its pictures lie in it in another form than in a MOV or MP4", "Its pictures are stored otherwise than in a MOV or MP4", "画面的存放方式与 MOV、MP4 不同"),
+    ("it has alpha", "It has alpha", "带有 Alpha"),
+    ("its pictures come at irregular times", "Its frame rate varies", "帧率不固定"),
+    ("frames {} to {} are no whole groups of pictures", "Frames {0} to {1} are no whole groups of pictures", "第 {0} 至 {1} 帧不是完整的画面组"),
+    ("{} of {} bits {} is not written by Pounce", "{0} of {1} bits, {2}, is not written by Pounce", "Pounce 不写入 {1} 位 {2} 的 {0}"),
     // packages, archives, copies
+    ("the translation of macOS gave {} texts for {}", "macOS translated {0} texts of {1}", "macOS 只翻译了 {1} 条中的 {0} 条"),
+    ("the translation of macOS does not answer", "The translation of macOS does not answer", "macOS 翻译没有响应"),
+    ("macOS does not translate this: {}", "macOS does not translate this: {0}", "macOS 无法翻译：{0}"),
+    ("the translation from {} to {} is not installed. System Settings › General › Language & Region › Translation Languages loads it (Pounce downloads nothing by itself)", "The languages are not on this Mac: System Settings, Language & Region, Translation Languages loads them", "本机没有这两种语言的翻译：可在“系统设置 › 语言与地区 › 翻译语言”中下载"),
+    ("macOS does not translate from {} to {}", "macOS does not translate from {0} to {1}", "macOS 不支持从 {0} 翻译到 {1}"),
+    ("there is no translation here (it needs macOS 26 and the application)", "There is no translation here: it needs macOS 26", "此处没有翻译：需要 macOS 26"),
+    ("nowhere to copy to", "Choose where to copy to", "请选择拷贝位置"),
+    ("{} is no checksum list (MHL 1.1)", "{0} is no checksum list", "{0} 不是校验列表"),
+    ("{} lists no file", "{0} lists no file", "{0} 中没有文件"),
+    ("{} and {} are one place; a second copy needs a folder, better a disk, of its own", "{0} and {1} are one place: a second copy needs a folder of its own", "{0} 和 {1} 是同一位置，第二份拷贝需要另一个文件夹"),
+    ("the first copy {} is not what the original was any more", "The first copy {0} is not what the original was any more", "第一份拷贝 {0} 已与原文件不同"),
+    ("no pictures", "It has no pictures", "没有画面"),
     ("{} has {} channels; up to {} are written", "{0} has {1} channels: up to {2} can be written", "{0} 有 {1} 个声道，最多可写 {2} 个"),
     ("the copy of {} differs from it (xxHash64 {}, copy {})", "The copy of {0} differs from it", "{0} 的拷贝与原文件不同"),
     ("{} is no archive", "{0} is no archive of a project", "{0} 不是项目归档"),
@@ -37,12 +80,6 @@ pub(crate) const REFUSED: &[Line] = &[
     ("{}; it was not changed", "The list of contents was not changed: {0}", "内容清单没有改动：{0}"),
     ("{}: {}; nothing was restored", "{0} is damaged: nothing was restored", "{0} 已损坏，没有恢复任何内容"),
     ("'{}' cannot be read; nothing was restored", "{0} cannot be read: nothing was restored", "无法读取 {0}，没有恢复任何内容"),
-    ("nowhere to copy to", "Choose a folder to copy to", "请选择拷贝到的文件夹"),
-    ("{} is no checksum list (MHL 1.1)", "{0} is no list of checksums", "{0} 不是校验清单"),
-    ("{} lists no file", "{0} lists no file", "{0} 没有列出任何文件"),
-    ("{} and {} are one place; a second copy needs a folder, better a disk, of its own", "{0} and {1} are the same place: a second copy needs a folder of its own", "{0} 和 {1} 是同一位置，第二份拷贝需要独立的文件夹"),
-    ("the first copy {} is not what the original was any more", "The first copy {0} is no longer what the original was", "第一份拷贝 {0} 已与原文件不同"),
-    ("no pictures", "There are no pictures in it", "其中没有画面"),
     ("a package needs a folder", "Choose a folder for the package", "请为项目包选择文件夹"),
     ("choose a folder in a folder", "Choose another folder", "请选择其他文件夹"),
     ("'{}' is missing from the package", "{0} is missing from the package", "项目包中缺少 {0}"),
@@ -189,10 +226,14 @@ pub(crate) const REFUSED: &[Line] = &[
     ("AVI without streams", "The AVI file holds no streams", "AVI 文件中没有流"),
     ("no streams", "The file holds no streams", "文件中没有流"),
     ("no frame rate", "The file has no frame rate", "文件没有帧率"),
-    ("interlaced Motion-JPEG is not supported", "Interlaced Motion JPEG is not supported", "不支持隔行 Motion JPEG"),
+    ("interlaced Motion-JPEG with one field in a chunk is not supported", "Motion JPEG whose fields are stored one by one is not supported", "不支持逐场单独存储的隔行 Motion JPEG"),
     ("H.264 with B-frames in AVI has no display order; rewrap it as MP4 or MKV", "H.264 with B-frames in AVI has no display order: rewrap it as MP4 or MKV", "AVI 中带 B 帧的 H.264 没有显示顺序，请重新封装为 MP4 或 MKV"),
     ("bad picture size {}x{}", "The picture size {0} x {1} cannot be used", "画面尺寸 {0} x {1} 不可用"),
     ("codec '{}' in AVI is not supported", "The codec {0} in AVI is not supported", "不支持 AVI 中的编码 {0}"),
+    ("RGB of {} bits with the masks {}, {} and {} in AVI is not supported", "RGB of {0} bits laid out as {1}, {2} and {3} in AVI is not supported", "不支持 AVI 中按 {1}、{2}、{3} 排列的 {0} 位 RGB"),
+    ("RGB of {} bits whose palette changes in AVI is not supported", "RGB of {0} bits whose palette changes in the movie is not supported in AVI", "不支持 AVI 中调色板中途改变的 {0} 位 RGB"),
+    ("RGB of {} bits without a palette in AVI is not supported", "RGB of {0} bits without a palette in AVI is not supported", "不支持 AVI 中没有调色板的 {0} 位 RGB"),
+    ("RGB of {} bits in AVI is not supported", "RGB of {0} bits in AVI is not supported", "不支持 AVI 中的 {0} 位 RGB"),
     ("audio format 0x{} in AVI is not supported", "The audio format {0} in AVI is not supported", "不支持 AVI 中的音频格式 {0}"),
     ("not a JPEG picture", "It is not a JPEG picture", "不是 JPEG 图片"),
     ("MPEG-4 stream without a configuration", "The MPEG-4 stream has no configuration", "MPEG-4 流缺少配置"),
@@ -226,7 +267,17 @@ pub(crate) const REFUSED: &[Line] = &[
     ("DPX size {}x{} is out of range", "A DPX picture of {0} x {1} is out of range", "DPX 画面尺寸 {0} x {1} 超出范围"),
     ("unsupported DPX bit depth {} (8, 10, 12 and 16 are supported)", "DPX of {0} bits is not supported", "不支持 {0} 位 DPX"),
     ("run-length encoded DPX is not supported", "Run-length encoded DPX is not supported", "不支持行程编码的 DPX"),
-    ("packed {}-bit DPX is not supported (only filled to 32/16-bit words)", "Packed DPX of {0} bits is not supported", "不支持紧凑打包的 {0} 位 DPX"),
+    ("DPX packing {} is not known", "This packing of DPX is not known", "不认识这种 DPX 打包方式"),
+    ("DPX elements of several depths are not supported", "DPX whose colours have several depths is not supported", "不支持各颜色位深不同的 DPX"),
+    ("DPX of {} bits is not written", "DPX of {0} bits is not written", "不写入 {0} 位 DPX"),
+    ("not a Cineon file", "It is not a Cineon file", "不是 Cineon 文件"),
+    ("Cineon files of {} channels are not supported", "Cineon files of {0} channels are not supported", "不支持 {0} 个通道的 Cineon 文件"),
+    ("Cineon size {}x{} is out of range", "A Cineon picture of {0} x {1} is out of range", "Cineon 画面尺寸 {0} x {1} 超出范围"),
+    ("Cineon files whose channels are not all of 10 bits and one size are not supported", "Cineon files whose channels differ, or have no 10 bits, are not supported", "不支持各通道不一致或不是 10 位的 Cineon 文件"),
+    ("Cineon files of this packing are not supported", "This packing of Cineon files is not supported", "不支持这种打包方式的 Cineon 文件"),
+    ("Cineon file too large", "The picture is too large for Cineon", "画面对 Cineon 来说太大"),
+    ("Cineon file is truncated ({} of {} bytes)", "The Cineon file is cut short", "Cineon 文件不完整"),
+    ("Cineon files hold film log: choose the color space cineon for them, or DPX, which says its space", "Cineon files hold film log: choose the color space Cineon Film Log for them, or DPX, which says its space", "Cineon 文件只存胶片 Log：请为其选择色彩空间 Cineon Film Log，或改用会注明色彩空间的 DPX"),
     ("DPX file is truncated ({} of {} bytes)", "The DPX file is cut short", "DPX 文件不完整"),
     ("unsupported DPX image element (descriptor {})", "This kind of DPX is not supported", "不支持这种 DPX"),
     ("DPX too large", "The picture is too large for DPX", "画面对 DPX 来说太大"),
@@ -243,6 +294,10 @@ pub(crate) const REFUSED: &[Line] = &[
     ("no colour space", "The colour space is not available", "色彩空间不可用"),
     ("no linear Rec.2020 colour space", "The colour space is not available", "色彩空间不可用"),
     ("{} is not a readable image", "{0} is not a picture that can be read", "{0} 不是可读取的图片"),
+    ("there are no two fields", "The picture has no two fields", "画面没有两场"),
+    ("its fields have another size", "The fields of the picture have another size", "画面两场的尺寸不符"),
+    ("a picture of {} by {}", "A picture of {0} x {1} cannot be made", "无法生成 {0} x {1} 的画面"),
+    ("{} bytes instead of {}", "The picture is not whole: it has {0} bytes instead of {1}", "画面不完整：{0} 字节，应为 {1} 字节"),
     ("the buffer has other planes", "The picture could not be made", "画面无法生成"),
     ("the buffer is too small", "The picture could not be made", "画面无法生成"),
     ("the RAW data cannot be decoded", "The RAW data cannot be decoded", "RAW 数据无法解码"),
@@ -378,6 +433,11 @@ pub(crate) const REFUSED: &[Line] = &[
     ("no built-in LUT '{}'", "There is no built-in LUT {0}", "没有内置 LUT {0}"),
     ("the mask covers frames {} to {}, not {}; make it for the longer clip (mask op=object)", "The mask covers frames {0} to {1}: make it again for the longer clip", "蒙版覆盖第 {0} 到 {1} 帧，请为较长的片段重新生成"),
     ("the mask has to be made again (mask op=object)", "The mask has to be made again", "需要重新生成蒙版"),
+    ("no frame could be read", "No frame could be read", "无法读取任何一帧"),
+    ("how near things are has not been guessed yet (mask op=make)", "How near things are has not been guessed yet: Guess the depth, in the effect", "尚未估算远近：请在特效中点“估算深度”"),
+    ("depth: it is guessed of a recording; what is shown here is none", "Depth is guessed of a recording, and here there is none", "深度由拍摄的素材估算，这里不是素材"),
+    ("depth: {}", "Depth: {0}", "深度：{0}"),
+    ("{}: other moments are for an effect of the clip; a node has none", "{0} shows other moments of a clip: put it on the clip, not into a node", "{0} 显示片段的其他时刻：请放在片段上，而不是节点中"),
     ("a mask belongs to the picture of a clip; there is none here", "A mask belongs to the picture of a clip, and there is none here", "蒙版属于片段的画面，这里没有"),
     ("no subject was chosen", "No subject was chosen", "没有选择主体"),
     ("not visible", "It is not visible", "不可见"),
@@ -551,6 +611,15 @@ pub(crate) const REFUSED: &[Line] = &[
     ("WAV file without data chunk", "The file is damaged", "文件已损坏"),
     ("no MPEG audio frames found", "No sound was found in it", "其中没有找到声音"),
     ("compressed QuickTime movie headers are not supported", "QuickTime movies with compressed headers are not supported", "不支持压缩头的 QuickTime 影片"),
+    ("{} is too large to be the sets of loudspeakers", "The file of loudspeakers is too large", "音箱组文件太大"),
+    ("{} does not hold sets of loudspeakers", "The file of loudspeakers cannot be read", "无法读取音箱组文件"),
+    ("no track is named or armed", "Arm a track first", "请先将轨道设为录音准备"),
+    ("track {} is named twice", "{0} is named twice", "{0} 出现了两次"),
+    ("{} is a layer: a loop is recorded for the track that it belongs to", "{0} is a layer: arm the track that it belongs to", "{0} 是叠层：请准备其所属轨道"),
+    ("a loop is recorded between the marks of the timeline: set in and out (timeline op=set_range) and leave at and until out", "Set in and out first", "请先设定入点和出点"),
+    ("the marked range is shorter than half a second", "The marked range is shorter than half a second", "标记范围短于半秒"),
+    ("the recording ended before a pass was a quarter of a second long; it is kept as {}", "The recording ended too soon", "录音过早结束"),
+    ("the input has {} channels: there is no channel {} for {}", "The input has {0} channels: there is no channel {1} for {2}", "输入只有 {0} 个声道：{2} 没有第 {1} 声道"),
     ("read past end of file", "The file is cut short", "文件不完整"),
     ("short read of {} bytes at {}", "The file is cut short", "文件不完整"),
     ("Matroska file with more than {} elements", "The file is too large", "文件太大"),
@@ -602,6 +671,11 @@ pub(crate) const REFUSED: &[Line] = &[
     ("${{}: there is no '{}'", "There is no {1}", "没有 {1}"),
     ("there is nothing said to cut from: no transcript and no speech was found", "Nothing is said in it: no speech was found", "没有找到说话内容"),
     ("nothing that is said is worth keeping", "Nothing that is said is worth keeping", "没有值得保留的说话内容"),
+    ("{} holds no Cryptomatte", "{0} holds no Cryptomatte", "{0} 中没有 Cryptomatte"),
+    ("{} is no OpenEXR file: Cryptomatte is kept in those", "{0} is no OpenEXR file", "{0} 不是 OpenEXR 文件"),
+    ("{}: the layers of its Cryptomatte are not there", "The layers of the Cryptomatte of {0} are missing", "{0} 缺少 Cryptomatte 图层"),
+    ("a rank does not fit into a tile", "A rank cannot be made on this Mac", "此 Mac 无法生成排序"),
+    ("a program that is not sound", "The program of the node is not sound", "节点的程序有误"),
     // pictures in files
     ("an animation needs a size", "An animation needs a size", "动画需要尺寸"),
     ("a PNG chunk ends at 4 GB", "The file would be larger than 4 GB", "文件将超过 4 GB"),
@@ -624,6 +698,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("{}x{} is larger than the 16384 pixels per side the GPU supports", "{0} x {1} is larger than the 16384 pixels a side that can be shown", "{0} x {1} 超过每边 16384 像素的上限"),
     ("{} has no size", "{0} has no size", "{0} 没有尺寸"),
     ("the plug-in of fx:{} is not open: it opens when the timeline that it is on is played", "The plug-in is not open: it opens when its timeline is played", "插件没有打开：播放所在的时间线时才会打开"),
+    ("the plug-in of fx:{} is still being opened: ask again when it is open", "The plug-in is still being opened", "插件仍在打开"),
     ("this sound has two channels", "This kind of sound file has two channels", "这种声音文件只有两个声道"),
     ("{} interleaved channels need a multiple of {} samples", "The sound is cut short", "声音内容不完整"),
     ("standard output cannot be taken", "The helper for Audio Units failed", "Audio Unit 辅助程序出错"),
@@ -687,7 +762,7 @@ mod tests {
         crate::strings::register();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let (mut missing, mut known) = (vec![], std::collections::BTreeMap::<&str, usize>::new());
-        for layer in ["engine", "media", "audio", "render", "interchange", "speech", "vision", "demux", "story", "image"] {
+        for layer in ["engine", "media", "audio", "render", "interchange", "speech", "vision", "demux", "story", "image", "color"] {
             let mut files: Vec<_> = walk(&root.join(layer).join("src"));
             files.sort();
             for f in files {
@@ -718,39 +793,9 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "{} sentences without words:\n{}", missing.len(), missing.join("\n"));
-        for (layer, least) in [("engine", 150), ("media", 120), ("audio", 40), ("render", 20), ("interchange", 80), ("vision", 40), ("demux", 30), ("story", 15)] {
+        for (layer, least) in [("engine", 150), ("media", 120), ("audio", 40), ("render", 20), ("interchange", 80), ("vision", 40), ("demux", 30), ("story", 15), ("color", 90)] {
             assert!(known.get(layer).is_some_and(|n| *n > least), "the test reads the sources: {known:?}");
         }
-    }
-    /// ui-l10n, "every error": what the colour layer refuses with (LUTs, CDL and CLF files, definitions of spaces: files that a person brings along) has words in
-    /// both languages as well. The sweep above reads ten crates and not this one.
-    #[test]
-    #[ignore = "red on f013177d: refusals of LUT, CDL and CLF files have no words (ui-l10n)"]
-    fn refusals_of_colour_files_have_words() {
-        crate::strings::register();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let (mut missing, mut all) = (vec![], 0);
-        for f in walk(&root.join("color").join("src")) {
-            let name = f.strip_prefix(&root).unwrap().display().to_string();
-            let src = std::fs::read_to_string(&f).unwrap();
-            for s in sentences_of(&src, &["ensure!(", "bail!(", "anyhow!(", ".context(", ".with_context(", "Err(", "map_err(", "ok_or(", "ok_or_else("]) {
-                if !s.replace('X', "").chars().any(char::is_alphabetic) {
-                    continue;
-                }
-                all += 1;
-                let [zh, en] = [Lang::Zh, Lang::En].map(|l| {
-                    set_thread_lang(Some(l));
-                    let w = said::error(&s);
-                    set_thread_lang(None);
-                    w
-                });
-                let han = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
-                if !zh.as_deref().is_some_and(han) || en.is_none() {
-                    missing.push(format!("{name}: {s}"))
-                }
-            }
-        }
-        assert!(missing.is_empty(), "{} of {all} sentences without words:\n{}", missing.len(), missing.join("\n"));
     }
     fn walk(d: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut out = vec![];

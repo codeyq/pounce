@@ -28,6 +28,34 @@ fn sizes() -> Result<()> {
     for linear in 0..2 {
         transitions::M.ahead("tr_cells", &[linear, 0], None)?
     }
+    // (effects that go by the depth of a recording have none of it here)
+    for kernel in ["dp_pair", "dp_line", "dp_guided", "dp_at", "dp_prep", "dp_prep_half", "dp_comp", "dp_haze"] {
+        depth::M.ahead(kernel, &[], None)?
+    }
+    for mode in 0..2 {
+        depth::M.ahead("dp_show", &[mode], None)?;
+        depth::M.ahead("dp_coc", &[mode], None)?
+    }
+    depth::M.ahead("dp_gather", &[0, blur::Edge::Mirror as i32], None)?;
+    light::M.ahead("li_rays", &[0], None)?;
+    // (nor are there other moments of a clip)
+    for mode in 0..4 {
+        time::M.ahead("tm_add", &[mode], None)?
+    }
+    for mode in 0..5 {
+        time::M.ahead("tm_map", &[mode], None)?
+    }
+    for mode in 0..2 {
+        time::M.ahead("tm_displace", &[mode], None)?
+    }
+    for kernel in ["tm_begin", "tm_end", "tm_dim"] {
+        time::M.ahead(kernel, &[], None)?
+    }
+    // (a long way of a shutter is seen by what is larger than these pictures)
+    distort::M.ahead("ds_proj", &[2, blur::Edge::Mirror as i32], None)?;
+    for over in [None, Some(false), Some(true)] {
+        distort::M.ahead("ds_proj", &[3, blur::Edge::Mirror as i32], over)?
+    }
     // (a key whose matte is softened has a picture of it)
     matte::M.ahead("mk_matte", &[], None)?;
     for over in [false, true] {
@@ -64,6 +92,10 @@ pub(crate) fn warm() -> Result<()> {
             cmd.commit().wait()?;
         }
     }
+    // a map that is shown
+    let mut cmd = q.cmd("first use");
+    Renderer::global().as_mask(&mut cmd, &env, crate::compose::Picture { tex: a.clone(), shown: false }, &mut RenderInfo::default())?;
+    cmd.commit().wait()?;
     for s in schemas::VIDEO_FX {
         let mut f = Effect::new(1, s.id);
         if let Some((_, id, v)) = TOUCHED.iter().find(|t| t.0 == s.id) {

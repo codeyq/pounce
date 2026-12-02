@@ -82,17 +82,28 @@ impl Renderer {
         let _p = perf::scope("render.encode");
         let env = Env { plan, frames, q, below: None };
         let mut info = RenderInfo { complete: true, ..Default::default() };
-        let timeline = plan
-            .seq
-            .grade
-            .as_ref()
-            .filter(|_| grades_on(plan) && plan.opts.key.is_none_or(|k| k.0 == 0))
-            .map(|g| Layer { grade: Some(g.clone()), ..Layer::flat(plan) });
+        let timeline = of_timeline(plan);
         let staged = timeline.as_ref().is_some_and(|l| self.staged(plan, l));
         // a run of draws shares one pass; adjustment layers that look at their surroundings cut it
         let mut clear = Some(if plan.opts.transparent { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] });
         let mut run: Vec<LayerDraw> = vec![];
-        for it in &plan.items {
+        let sized = sizing::output_of(&plan.seq, plan.t).filter(|_| plan.opts.only.is_none() || plan.opts.key.is_some());
+        // the subtitles on a picture that is sized, when the timeline has a grade: they have it too
+        let mut texts: Option<Tex> = None;
+        for (i, it) in plan.items.iter().enumerate() {
+            if let (Some(o), true) = (&sized, i == plan.texts) {
+                self.finish(cmd, &env, timeline.as_ref().filter(|_| !staged), &mut run, target, &mut clear, &mut info)?;
+                if let Some(l) = timeline.as_ref().filter(|_| staged) {
+                    self.adjust(cmd, &env, l, target, &mut info)?
+                }
+                self.sized(cmd, &env, o, target, &mut info)?;
+                if timeline.is_some() {
+                    texts = Some(q.drawn(target.width(), target.height(), fmt::RGBA16F));
+                    clear = Some([0.0; 4]);
+                }
+            }
+            let whole = target;
+            let target = texts.as_ref().unwrap_or(whole);
             // layers that mix in their background get a copy of what has been composited so far
             let mut below = None;
             let wanted = match it {
@@ -106,13 +117,13 @@ impl Renderer {
                 below = Some(fx::plain(c))
             } else if wanted {
                 flush(cmd, &mut run, target, &mut clear, &mut info);
-                let t = q.texture(target.width(), target.height(), target.format());
+                let t = q.drawn(target.width(), target.height(), target.format());
                 cmd.copy(target, &t);
                 below = Some(t);
             }
             let env = Env { below: below.as_ref(), ..env };
             // all that the frame shows: no picture of its own then that is drawn into the frame
-            let alone = plan.items.len() == 1 && timeline.is_none() && target.format() == fmt::RGBA16F && target.writable();
+            let alone = plan.items.len() == 1 && timeline.is_none() && sized.is_none() && target.format() == fmt::RGBA16F && target.writable();
             let alone = alone && (target.width(), target.height()) == (plan.opts.w, plan.opts.h);
             let frame = alone.then(|| (target.clone(), !plan.opts.transparent));
             let d = match it {
@@ -142,15 +153,31 @@ impl Renderer {
                 Some(d) => run.extend(self.encoded(plan, d, target, &mut info)?),
             }
         }
-        if let Some(l) = timeline.as_ref().filter(|_| !staged) {
-            let mut c = self.compile(plan, l, &mut info);
-            self.mattes(cmd, &env, l, &Prepared::dst(plan), &mut c, &mut info)?;
-            let program = Program::Fused(c);
-            run.extend(self.layer_draw(plan, l, &Prepared::dst(plan), program, target, (1.0, 0), &mut info)?)
+        if let Some(t) = &texts {
+            // their picture with the grade of the timeline, on the one that has it
+            flush(cmd, &mut run, t, &mut clear, &mut info);
+            if let Some(l) = &timeline {
+                let p = Prepared::picture(plan, t.clone());
+                let program = self.program(cmd, &env, l, &p, &mut info)?;
+                let d = self.layer_draw(plan, l, &p, program, target, (1.0, 0), &mut info)?;
+                cmd.render("subtitles", &[Target::keep(target)], |e| d.iter().for_each(|d| d.encode(e)));
+                info.passes += 1;
+            }
+        } else if sized.is_some() && plan.texts < plan.items.len() {
+            // subtitles alone were left
+            flush(cmd, &mut run, target, &mut clear, &mut info);
+        } else {
+            self.finish(cmd, &env, timeline.as_ref().filter(|_| !staged), &mut run, target, &mut clear, &mut info)?;
+            if let Some(l) = timeline.as_ref().filter(|_| staged) {
+                self.adjust(cmd, &env, l, target, &mut info)?
+            }
+            if let Some(o) = &sized {
+                self.sized(cmd, &env, o, target, &mut info)?
+            }
         }
-        flush(cmd, &mut run, target, &mut clear, &mut info);
-        if let Some(l) = timeline.as_ref().filter(|_| staged) {
-            self.adjust(cmd, &env, l, target, &mut info)?
+        if plan.ends.is_some() {
+            ends::draw(cmd, plan, target)?;
+            info.passes += 1
         }
         for n in &plan.needs {
             let f = frames.frame(n);
@@ -164,6 +191,64 @@ impl Renderer {
         info.layers = plan.items.len() as u32;
         info.jit &= info.interpreted == 0;
         Ok(info)
+    }
+    /// What has accumulated, with the grade of the timeline where that is one draw more.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(&self, cmd: &mut Cmd, env: &Env, grade: Option<&Layer>, run: &mut Vec<LayerDraw>, target: &Tex, clear: &mut Option<[f64; 4]>, info: &mut RenderInfo) -> Result<()> {
+        if let Some(l) = grade {
+            let (plan, dst) = (env.plan, Prepared::dst(env.plan));
+            let mut c = self.compile(plan, l, info);
+            self.mattes(cmd, env, l, &dst, &mut c, info)?;
+            run.extend(self.layer_draw(plan, l, &dst, Program::Fused(c), target, (1.0, 0), info)?)
+        }
+        flush(cmd, run, target, clear, info);
+        Ok(())
+    }
+    /// A finished picture with the transform of a clip, alone in the frame.
+    fn placed(&self, cmd: &mut Cmd, env: &Env, moved: &Clip, pic: &Tex, target: &Tex, info: &mut RenderInfo) -> Result<()> {
+        let plan = env.plan;
+        let l = Layer { clip: Arc::new(moved.clone()), ..Layer::flat(plan) };
+        let p = self.resampled(cmd, env, &l, Prepared::picture(plan, pic.clone()), info)?;
+        let d = self.layer_draw(plan, &l, &p, Program::none(), target, (1.0, 0), info)?;
+        let empty = if plan.opts.transparent { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] };
+        cmd.render("output sizing", &[Target::clear(target, empty)], |e| d.iter().for_each(|d| d.encode(e)));
+        info.passes += 1;
+        Ok(())
+    }
+    /// The same without a timeline around it.
+    pub(crate) fn place(&self, cmd: &mut Cmd, plan: &Plan, clip: &Clip, pic: &Tex, target: &Tex, q: &Queue) -> Result<()> {
+        let none = |_: &Need| None;
+        let env = Env { plan, frames: &none, q, below: None };
+        self.placed(cmd, &env, clip, pic, target, &mut RenderInfo { complete: true, ..Default::default() })
+    }
+    /// The output sizing of the timeline: the finished picture where it is moved to, and what of the frame is blank.
+    fn sized(&self, cmd: &mut Cmd, env: &Env, o: &sizing::Output, target: &Tex, info: &mut RenderInfo) -> Result<()> {
+        let plan = env.plan;
+        let (w, h) = (target.width(), target.height());
+        if o.moves {
+            let tmp = env.q.drawn(w, h, target.format());
+            cmd.copy(target, &tmp);
+            self.placed(cmd, env, &o.clip, &tmp, target, info)?;
+        }
+        // black, also where there would be nothing
+        let (fw, fh) = (plan.seq.width.max(1) as f32, plan.seq.height.max(1) as f32);
+        let [l, r, t, b] = o.blank;
+        let bars = [(0.0, 0.0, l, fh), (fw - r, 0.0, r, fh), (0.0, 0.0, fw, t), (0.0, fh - b, fw, b)];
+        let mut draws = vec![];
+        for (x, y, bw, bh) in bars.into_iter().filter(|b| b.2 > 0.0 && b.3 > 0.0) {
+            let mut c = Clip::default();
+            let s = schemas::clip_video();
+            c.video.set_f(s, "fit", 3.0)?;
+            c.video.set(s, "position", [x + bw * 0.5 - fw * 0.5, y + bh * 0.5 - fh * 0.5, 0.0, 0.0], None)?;
+            let l = Layer { clip: Arc::new(c), ..Layer::flat(plan) };
+            let black = Prepared::rgba(fx::plain([0.0, 0.0, 0.0, 1.0]), true, true, bw as f64, bh as f64);
+            draws.extend(self.layer_draw(plan, &l, &black, Program::none(), target, (1.0, 0), info)?)
+        }
+        if !draws.is_empty() {
+            cmd.render("blanking", &[Target::keep(target)], |e| draws.iter().for_each(|d| d.encode(e)));
+            info.passes += 1;
+        }
+        Ok(())
     }
     /// Runs the passes a layer needs before compositing.
     /// `frame`: what the layer is drawn into and whether that is opaque, when there is nothing else in it. The picture is that texture then, where the
@@ -228,7 +313,10 @@ impl Renderer {
         info: &mut RenderInfo,
     ) -> Result<Tex> {
         info.passes += 1;
-        fx::transition(cmd, env, tr, progress, fx::Sides { a: pics[0].as_ref(), b: pics[1].as_ref(), matte, seed }, frame, info)
+        let was = cmd.overlap(true);
+        let out = fx::transition(cmd, env, tr, progress, fx::Sides { a: pics[0].as_ref(), b: pics[1].as_ref(), matte, seed }, frame, info);
+        cmd.overlap(was);
+        out
     }
     /// A transition from or to an adjustment clip. What such a clip shows is the picture below it, so each side is all there is so far with that
     /// side's clip on it (or nothing but what is below), and the result replaces the picture.
@@ -242,11 +330,11 @@ impl Renderer {
         info: &mut RenderInfo,
     ) -> Result<()> {
         let (plan, flat) = (env.plan, Layer::flat(env.plan));
-        let below = env.q.texture(target.width(), target.height(), target.format());
+        let below = env.q.drawn(target.width(), target.height(), target.format());
         cmd.copy(target, &below);
         let mut pics = [None, None];
         for (l, pic) in sides.into_iter().zip(&mut pics) {
-            let t = env.q.texture(target.width(), target.height(), fmt::RGBA16F);
+            let t = env.q.drawn(target.width(), target.height(), fmt::RGBA16F);
             let base = self.layer_draw(plan, &flat, &Prepared::picture(plan, below.clone()), Program::none(), &t, (1.0, 0), info)?;
             cmd.render("transition side", &[Target::clear(&t, [0.0; 4])], |e| base.iter().for_each(|d| d.encode(e)));
             info.passes += 1;
@@ -274,12 +362,12 @@ impl Renderer {
     fn adjust(&self, cmd: &mut Cmd, env: &Env, l: &Layer, target: &Tex, info: &mut RenderInfo) -> Result<()> {
         let plan = env.plan;
         let (w, h) = (target.width(), target.height());
-        let tmp = env.q.texture(w, h, target.format());
+        let tmp = env.q.drawn(w, h, target.format());
         cmd.copy(target, &tmp);
         let moved = if layer::elsewhere(plan, l, w, h) { Some(self.moved(cmd, env, l, &tmp, info)?) } else { None };
         let below = moved.as_ref().map_or(tmp, |m| m.0.clone());
         let clip = Arc::new(Clip { fx: l.clip.fx.clone(), id: l.clip.id, ..Clip::default() });
-        let flat = Layer { clip, seq_t: l.seq_t, local_t: l.local_t, grade: l.grade.clone(), graded: l.graded, comps: l.comps.clone(), ..Layer::flat(plan) };
+        let flat = Layer { clip, seq_t: l.seq_t, local_t: l.local_t, grade: l.grade.clone(), graded: l.graded, comps: l.comps.clone(), mattes: l.mattes.clone(), ..Layer::flat(plan) };
         let tex = match self.painted_below(cmd, env, &flat, &below, info)? {
             Some(t) => t,
             None => self.stacked(cmd, env, &flat, Prepared::picture(plan, below), usize::MAX, info)?.tex,
@@ -300,10 +388,10 @@ impl Renderer {
         let plan = env.plan;
         let clip = Arc::new(Clip { fx: vec![], grade: None, ..Clip::clone(&l.clip) });
         let rest = Layer { clip, seq_t: l.seq_t, local_t: l.local_t, ..Layer::flat(plan) };
-        let white = env.q.texture(below.width(), below.height(), fmt::RGBA16F);
+        let white = env.q.drawn(below.width(), below.height(), fmt::RGBA16F);
         cmd.render("adjustment", &[Target::clear(&white, [1.0; 4])], |_| {});
         let mut one = |from: &Tex| -> Result<Tex> {
-            let t = env.q.texture(below.width(), below.height(), fmt::RGBA16F);
+            let t = env.q.drawn(below.width(), below.height(), fmt::RGBA16F);
             let p = self.resampled(cmd, env, &rest, Prepared::picture(plan, from.clone()), info)?;
             let d = self.layer_draw(plan, &rest, &p, Program::none(), &t, (1.0, 0), info)?;
             cmd.render("adjustment", &[Target::clear(&t, [0.0; 4])], |e| d.iter().for_each(|d| d.encode(e)));
@@ -370,11 +458,7 @@ impl Renderer {
         };
         light.iter().for_each(|f| run(cmd, &mut pic.tex, f.1, st.node));
         if light.iter().any(|f| fx::shows_mask(f.1, l.local_t)) {
-            // a mask is shown as it is
-            let grey = space("rec709");
-            let out = if plan.out == grey { OutStage::None } else { OutStage::Convert };
-            let mask = Layer { src_space: grey, stages: Some(Stages { node: grey, convert: false, out }), ..Layer::flat(plan) };
-            pic = self.show(cmd, env, mask, pic, info)?
+            pic = self.as_mask(cmd, env, pic, info)?
         }
         if !paint.is_empty() {
             pic = self.show(cmd, env, Layer::unshown(plan, l), pic, info)?;
@@ -387,13 +471,20 @@ impl Renderer {
         }
         Ok(pic)
     }
+    /// A mask is shown as it is.
+    pub(crate) fn as_mask(&self, cmd: &mut Cmd, env: &Env, pic: Picture, info: &mut RenderInfo) -> Result<Picture> {
+        let grey = space("rec709");
+        let out = if env.plan.out == grey { OutStage::None } else { OutStage::Convert };
+        let mask = Layer { src_space: grey, stages: Some(Stages { node: grey, convert: false, out }), ..Layer::flat(env.plan) };
+        self.show(cmd, env, mask, pic, info)
+    }
     /// Through the output stage (`rest`) unless it has been.
     pub(crate) fn show(&self, cmd: &mut Cmd, env: &Env, rest: Layer, pic: Picture, info: &mut RenderInfo) -> Result<Picture> {
         if pic.shown {
             return Ok(pic);
         }
         let plan = env.plan;
-        let tex = env.q.texture(plan.opts.w, plan.opts.h, fmt::RGBA16F);
+        let tex = env.q.drawn(plan.opts.w, plan.opts.h, fmt::RGBA16F);
         let d = self.layer_draw(plan, &rest, &Prepared::picture(plan, pic.tex), Program::none(), &tex, (1.0, 0), info)?;
         cmd.render("output stage", &[Target::clear(&tex, [0.0; 4])], |e| d.iter().for_each(|d| d.encode(e)));
         info.passes += 1;
@@ -424,7 +515,7 @@ impl Renderer {
     fn layer_texture(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: Prepared, shown: bool, info: &mut RenderInfo) -> Result<Tex> {
         let plan = env.plan;
         let program = self.program(cmd, env, l, &p, info)?;
-        let tex = env.q.texture(plan.opts.w, plan.opts.h, fmt::RGBA16F);
+        let tex = env.q.drawn(plan.opts.w, plan.opts.h, fmt::RGBA16F);
         let d = match self.setup(plan, l, &p, tex.width(), tex.height()) {
             Some(mut set) => {
                 if !shown {
@@ -453,7 +544,7 @@ impl Renderer {
             Content::Title => titles::render(cmd, q, l, plan, self.lies_flat(plan, l))?,
             Content::Generator => Prepared::picture(plan, fx::generator(cmd, env, l, info)?),
             Content::Nested(p) => {
-                let tex = q.texture(p.opts.w, p.opts.h, fmt::RGBA16F);
+                let tex = p.target(q, fmt::RGBA16F);
                 let mut sub = self.render(cmd, p, env.frames, &tex, q)?;
                 info.complete &= sub.complete;
                 info.passes += sub.passes;
@@ -471,11 +562,11 @@ impl Renderer {
     /// A picture of the whole frame is drawn pixel on pixel, so that the parts of it where there is nothing need not be drawn at all.
     fn lies_flat(&self, plan: &Plan, l: &Layer) -> bool {
         let (s, v, t) = (schemas::clip_video(), &l.clip.video, l.local_t);
-        let moved = layer::elsewhere(plan, l, plan.opts.w, plan.opts.h) || v.get(s, cv::CROP, t) != [0.0; 4];
+        let moved = layer::elsewhere(plan, l, plan.opts.w, plan.opts.h) || v.get(s, cv::CROP, t) != [0.0; 4] || sizing::Sizing::input(&l.clip, t).is_some();
         // (a stencil cuts where there is nothing of it, a grade of several passes looks around)
         !moved && v.i(s, cv::FILTER, t) == 0 && l.blend < STENCIL && !self.staged(plan, l)
     }
-    fn prepare_frame(
+    pub(crate) fn prepare_frame(
         &self,
         cmd: &mut Cmd,
         env: &Env,
@@ -614,6 +705,15 @@ impl Renderer {
         info.warnings.append(&mut c.warnings);
         c
     }
+}
+/// What is drawn over everything with the grade of the timeline.
+pub(crate) fn of_timeline(plan: &Plan) -> Option<Layer> {
+    plan
+        .seq
+        .grade
+        .as_ref()
+        .filter(|_| grades_on(plan) && plan.opts.key.is_none_or(|k| k.0 == 0))
+        .map(|g| Layer { grade: Some(g.clone()), ..Layer::flat(plan) })
 }
 fn grades_on(plan: &Plan) -> bool {
     !plan.opts.bypass_grades && !plan.opts.raw

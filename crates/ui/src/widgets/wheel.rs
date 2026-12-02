@@ -5,6 +5,7 @@ use crate::core::grammar;
 use crate::core::value::{DragSpec, quantize};
 use crate::core::{EditPhase, Key, Mods, RectExt, Scale, Sense};
 use crate::render::{Align, BoxStyle, Shader};
+use pn_gpu::Fmt;
 use crate::theme::*;
 use pn_base::{Rect, Vec2, rect, vec2};
 use std::sync::{Arc, OnceLock};
@@ -32,6 +33,11 @@ struct U {
 fn shader() -> &'static Arc<Shader> {
     static S: OnceLock<Arc<Shader>> = OnceLock::new();
     S.get_or_init(|| Shader::new("wheel_fs", WHEEL))
+}
+/// Shaders of widgets that few panels have, ahead of their first use in a window of this format.
+pub fn warm(f: Fmt) -> pn_base::Result<()> {
+    shader().warm(f)?;
+    super::color_pick::field_shader().warm(f)
 }
 /// Hue axes a careful or stepped puck runs along (degrees, vectorscope orientation): R Ye G Cy B Mg.
 pub const HUE_AXES: [f32; 6] = [102.9, 174.8, 229.7, 282.9, 354.8, 49.7];

@@ -1,6 +1,6 @@
 // Colour effects on straight code values.
-kernel void cl_xform(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant XformU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
-    float4 s = t.read(g); o.write(shown(s.a > 1e-5f ? float4(xform(u, s.rgb / s.a) * s.a, s.a) : s), g);
+kernel void cl_xform(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant XformU& u [[buffer(0)]], constant float* tables [[buffer(2)]], uint2 g [[thread_position_in_grid]]) {
+    float4 s = t.read(g); o.write(shown(s.a > 1e-5f ? float4(xform(u, s.rgb / s.a, tables, u.drt.mode == 3) * s.a, s.a) : s), g);
 }
 constant int FC_INTERP [[function_constant(0)]]; // 0 tetrahedral, 1 trilinear
 inline float3 lut3_trilinear(texture3d<float> t, float3 v) {

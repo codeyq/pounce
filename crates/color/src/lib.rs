@@ -1,7 +1,10 @@
 //! Color science: transfer functions, gamuts, color-space registry, LUTs, CDL, curves, display rendering transform, looks.
 //! f64 reference implementations here are mirrored by `color.metal`; GPU/CPU agreement is tested in pn-render.
 #![forbid(unsafe_code)]
+pub mod aces2;
+pub mod aces_outputs;
 pub mod cdl;
+pub mod chart;
 pub mod clf;
 pub mod curve;
 pub mod dither;
@@ -9,6 +12,7 @@ pub mod drt;
 pub mod film;
 pub mod looks;
 pub mod lut;
+pub mod lut_fit;
 pub mod lut_text;
 pub mod matrix;
 pub mod own;

@@ -788,6 +788,13 @@ fn video_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
         (v.coded_w, v.coded_h) = (0, 0);
     }
     codec::peek_video(&mut v, &mut t.codec, &mut t.atoms, &mut t.framing, &head, first.map_or(0, |f| f.1));
+    // what kind of DV it is the pictures say; which field comes first they do where nothing else does
+    if let Some(x) = codec::dv_header(&head).filter(|_| t.codec == "dv") {
+        t.fourcc = x.fourcc;
+        (v.coded_w, v.coded_h) = (x.w, x.h);
+        v.interlaced = x.fields.is_some();
+        v.top_field_first = if d.u8(0x3212) == 0 { x.fields == Some(true) } else { v.top_field_first && v.interlaced };
+    }
     if let Some(full) = rgb.filter(|_| t.codec == "dnxhd") {
         v.tags.full_range = full
     }

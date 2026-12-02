@@ -90,6 +90,8 @@ pub struct Transcripts {
     named: Option<(String, bool)>,
     /// The paragraph that is carried, and the word in front of which it would be put down.
     carried: Option<(Range<usize>, Option<usize>)>,
+    /// Where the words lie that were carried by keys: they are chosen when the words are read anew.
+    moved: Option<Range<usize>>,
     edit: Option<(Range<usize>, String, bool)>,
     fillers: Option<(u64, bool, Arc<Vec<Range<usize>>>)>,
     /// What is found; whether the words are only about those that were asked for.
@@ -99,6 +101,8 @@ pub struct Transcripts {
     went: bool,
     /// Word that was shown to be under the playhead.
     followed: Option<usize>,
+    /// The word that a key has gone to: it comes into view.
+    gone_to: Option<usize>,
 }
 /// The language that recordings are listened to in: found out, or one of those on this Mac.
 fn language(ui: &mut Ui, r: Rect) {
@@ -170,7 +174,12 @@ impl Transcripts {
         let (words, key, media) = (x.words.clone(), x.key, x.media);
         if self.chosen_of != key {
             self.clear();
-            self.chosen_of = key
+            self.chosen_of = key;
+            if let Some(r) = self.moved.take().filter(|r| r.end <= words.len()) {
+                self.anchor = Some(r.start);
+                self.go(ui, s, &words, media, r.start);
+                self.chosen = vec![r]
+            }
         }
         let here = matches!(s.sel.lead, Some(Obj::Clip(c)) if self.chosen.iter().any(|r| words[r.start].clip == c));
         if media == 0 && !self.chosen.is_empty() && (!here || s.chosen_by_hand()) {
@@ -506,7 +515,7 @@ impl Transcripts {
         };
         self.followed = here;
         let line_of = |i: usize| lines.iter().position(|l| matches!(l, Line::Words(r, _) if r.contains(&i)));
-        let reveal = wanted.and_then(line_of);
+        let reveal = std::mem::take(&mut self.gone_to).or(wanted).and_then(line_of);
         let in_hit: HashSet<usize> = hits.iter().flat_map(|r| r.clone()).collect();
         let off: HashSet<usize> = self.fillers.iter().flat_map(|f| f.2.iter().cloned()).flatten().collect();
         let chosen: HashSet<usize> = self.picked().into_iter().flatten().collect();
@@ -635,7 +644,48 @@ impl Transcripts {
                 self.clear()
             }
         }
-        let mods = ui.input.mods;
+        let mut mods = ui.input.mods;
+        // by keys: the words are one stop, the arrows go from word to word
+        let stop = ui.id_of("text");
+        if !words.is_empty() {
+            ui.list_stop(stop, view);
+        }
+        if ui.list_with_keys() == Some(stop) && editing.is_none() {
+            const KEYS: [(&str, i64, bool); 6] = [("selection.prev", -1, false), ("selection.next", 1, false), ("selection.first", i64::MIN, false), ("selection.last", i64::MAX, false), ("selection.extendPrev", -1, true), ("selection.extendNext", 1, true)];
+            for (id, by, more) in KEYS {
+                if !ui.command(id) {
+                    continue;
+                }
+                let last = words.len() as i64 - 1;
+                // from where it stands: the end that is not the anchor
+                let from = self.chosen.last().map(|r| if self.anchor == Some(r.start) { r.end as i64 - 1 } else { r.start as i64 });
+                let to = match (by, from) {
+                    (i64::MIN, _) => 0,
+                    (i64::MAX, _) => last,
+                    (_, Some(f)) => (f + by).clamp(0, last),
+                    // nothing is chosen: the word at the playhead, else the first
+                    (_, None) => here.map_or(0, |h| h as i64),
+                };
+                press = Some(to as usize);
+                self.gone_to = press;
+                mods = if more { Mods::SHIFT } else { Mods::NONE };
+            }
+            // `[` and `]` carry what is chosen (one word: its paragraph, as its head carries it) to the next boundary of a paragraph before and behind it
+            let unit = self.chosen.last().filter(|_| media == 0).and_then(|r| if r.len() > 1 { Some(r.clone()) } else { names.iter().map(|n| &n.0).find(|n| n.contains(&r.start)).cloned() });
+            if let Some(unit) = unit {
+                let by = ui.list_nudged(stop);
+                let back = names.iter().map(|n| n.0.start).filter(|x| *x < unit.start).max();
+                let to = if by < 0.0 { back } else { names.iter().map(|n| n.0.end).filter(|x| *x > unit.end).min() };
+                if let (true, Some(to)) = (by != 0.0, to) {
+                    let before = if to >= words.len() { json!("end") } else { json!(to) };
+                    let start = if by < 0.0 { to } else { to - unit.len() };
+                    self.moved = Some(start..start + unit.len());
+                    if s.run(ui, "transcript", json!({"op": "move", "words": [unit.start, unit.end - 1], "before": before, "label": tr("transcript.move").text})).is_none() {
+                        self.moved = None
+                    }
+                }
+            }
+        }
         if let Some(i) = press {
             let new = match self.anchor.filter(|_| mods.shift()) {
                 Some(a) => a.min(i)..a.max(i) + 1,

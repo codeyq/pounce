@@ -12,7 +12,8 @@ use crate::watch::Step;
 use pn_base::*;
 use serde_json::Value;
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+use crate::ids::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 mod judge;
@@ -44,6 +45,7 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("project.color", Repaired, "display peak and reference white are 1 to 10,000 nits, mixes 0 to 1"),
     ("color.own", Repaired, "a project carries each colour space of one's own once, with its definition"),
     ("color.id", Kept, "colour spaces and display transforms are known; one that is not stays, named, with a stand-in that is named too"),
+    ("project.fields", Repaired, "fields of one's own have names, each its own"),
     ("project.active", Repaired, "one of the timelines is the open one"),
     ("bin.place", Repaired, "bins lie in each other without circles; what is in a bin that is not there lies outside"),
     ("media.key", Repaired, "media is filed under its own id"),
@@ -64,6 +66,7 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("timeline.lost", Repaired, "what clips are linked to is in the file"),
     ("timeline.markers", Repaired, "markers are in order and at possible times"),
     ("timeline.comments", Repaired, "comments are at possible times and their drawings can be drawn"),
+    ("timeline.guides", Repaired, "guides lie in the frame or near it"),
     ("timeline.mixer", Repaired, "tracks and buses go to buses and groups that are there, and no bus feeds itself"),
     ("track.count", Refused, "at most 1,000 tracks of a kind"),
     ("track.kind", Repaired, "a track is of the kind of its list"),
@@ -81,6 +84,7 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("clip.fades", Repaired, "fades fit into their clip"),
     ("clip.transition", Repaired, "transitions fit between their clips"),
     ("clip.markers", Repaired, "markers are at possible times"),
+    ("marker.shapes", Repaired, "what is drawn on a marker can be drawn"),
     ("clip.chapters", Repaired, "chapters are markers of timelines"),
     ("clip.media", Repaired, "the media of a clip is in the project"),
     ("clip.timeline", Repaired, "the timeline of a compound or multicam clip is in the project"),
@@ -328,7 +332,7 @@ pub(crate) fn twice(text: &str, file: &Value, notes: &mut Notes) {
             }
         }
         fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             while let Some(k) = a.next_key::<String>()? {
                 self.path.push(Step::Key(k.clone()));
                 if seen.contains(&k) && self.out.len() < 10_000 {
@@ -615,34 +619,6 @@ fn differences(a: &Project, b: &Project) -> Vec<String> {
     out
 }
 
-/// Ids are many and short: one multiplication, with a secret of this process, so that no file can aim at it.
-#[derive(Clone)]
-struct Quick(u64);
-impl Default for Quick {
-    fn default() -> Quick {
-        use std::hash::BuildHasher;
-        Quick(std::hash::RandomState::new().hash_one(1u64))
-    }
-}
-impl std::hash::BuildHasher for Quick {
-    type Hasher = QuickHasher;
-    fn build_hasher(&self) -> QuickHasher {
-        QuickHasher(self.0)
-    }
-}
-struct QuickHasher(u64);
-impl std::hash::Hasher for QuickHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        self.0 = hash64(bytes, self.0);
-    }
-    fn write_u64(&mut self, x: u64) {
-        let m = (x ^ self.0) as u128 * 0x9e37_79b9_7f4a_7c15u128;
-        self.0 = (m as u64) ^ (m >> 64) as u64;
-    }
-}
 /// A clip that cannot lie where it was, and whether it has a place at all.
 struct Displaced {
     c: Clip,
@@ -651,7 +627,7 @@ struct Displaced {
 struct Load<'n> {
     n: &'n mut Notes,
     known: bool,
-    used: HashSet<Id, Quick>,
+    used: HashSet<Id>,
     next: Id,
     /// Objects that got another id, where others refer to them.
     media: HashMap<Id, Id>,
@@ -794,13 +770,13 @@ impl<'n> Load<'n> {
         Ok(Load {
             n,
             known,
-            used: HashSet::with_hasher(Quick::default()),
+            used: HashSet::default(),
             next,
-            media: HashMap::new(),
-            timelines: HashMap::new(),
-            comps: HashMap::new(),
-            groups: HashSet::new(),
-            bins: HashSet::new(),
+            media: HashMap::default(),
+            timelines: HashMap::default(),
+            comps: HashMap::default(),
+            groups: HashSet::default(),
+            bins: HashSet::default(),
         })
     }
     fn run(&mut self, p: &mut Project) -> Result<()> {
@@ -855,6 +831,9 @@ impl<'n> Load<'n> {
 
     // -------------------------------------------------------------- project
     fn project(&mut self, p: &mut Project) {
+        if !crate::drawn::fields_sound(p) && self.n.fix("project.fields", || "fields of one's own without a name, or of one name, were left out".into()) {
+            crate::drawn::mend_fields(p);
+        }
         let who = || "the project".to_string();
         if !p.uuid.is_empty()
             && !crate::doc::safe_uuid(&p.uuid)
@@ -905,7 +884,7 @@ impl<'n> Load<'n> {
             c.contrast = 1.0;
         }
         clamp(self.n, "project.color", &mut c.contrast, limits::CONTRAST.into(), &who, "contrast");
-        for s in [&mut c.working, &mut c.output, &mut c.drt] {
+        for s in [&mut c.working, &mut c.output, &mut c.drt, &mut c.gamut_limit, &mut c.white, &mut c.sdr_to_hdr, &mut c.hdr_to_sdr] {
             cut(self.n, s, NAME, &who, "colour space");
         }
         pipeline(self.n, &mut c.defaults, &who);
@@ -1011,6 +990,7 @@ impl<'n> Load<'n> {
             }
             clamp_time(self.n, "timeline.markers", &mut x.time, -MAX_T, MAX_T, &who, "time");
             self.grade(&mut x.grade, false, &who);
+            self.params(&mut x.sizing, Some(schemas::reference_sizing()), &who);
         }
         for j in &mut p.queue {
             let name = short(&j.name);
@@ -1044,10 +1024,17 @@ impl<'n> Load<'n> {
         for x in &mut c.published {
             cut(self.n, &mut x.id, NAME, who, "published parameter");
             cut(self.n, &mut x.name, NAME, who, "published parameter");
+            cut(self.n, &mut x.name_zh, NAME, who, "published parameter");
+        }
+        if let Some(t) = &mut c.template {
+            let t = Arc::make_mut(t);
+            cut(self.n, &mut t.id, NAME, who, "template");
+            cut(self.n, &mut t.name, NAME, who, "template");
         }
         for t in [&mut c.duration, &mut c.intro, &mut c.outro] {
             clamp_time(self.n, "comp", t, Time::ZERO, MAX_T, who, "length");
         }
+        clamp_time(self.n, "comp", &mut c.start, -MAX_T, MAX_T, who, "start");
         let wrong = crate::comp::comp_errors(c, MAX_ID);
         if !wrong.is_empty()
             && self.n.fix("comp", || {
@@ -1210,6 +1197,12 @@ impl<'n> Load<'n> {
             cut(self.n, &mut v.name, NAME, &|| format!("a group of {}", who()), "name");
             self.params(&mut v.params, Some(schemas::vca()), who);
         }
+        for f in &mut s.folders {
+            cut(self.n, &mut f.name, NAME, &|| format!("a folder of {}", who()), "name");
+        }
+        for l in &mut s.linked {
+            cut(self.n, &mut l.name, NAME, &|| format!("a link of strips of {}", who()), "name");
+        }
         for t in s.audio.iter_mut().filter(|t| !t.feed.sends.is_empty()).map(Arc::make_mut) {
             t.feed.sends.iter_mut().for_each(|x| self.params(&mut x.params, Some(schemas::send()), who));
         }
@@ -1286,10 +1279,14 @@ impl<'n> Load<'n> {
         {
             mend_comments(s);
         }
+        if !crate::drawn::guides_sound(s) && self.n.fix("timeline.guides", || format!("{}: guides that lie far outside were left out", who())) {
+            crate::drawn::mend_guides(s);
+        }
         if let Some(g) = &mut s.grade {
             self.grade(g, false, who);
         }
         self.params(&mut s.master, Some(schemas::track_audio()), who);
+        self.params(&mut s.sizing, Some(schemas::output_sizing()), who);
         self.effects(&mut s.master_fx, schemas::audio_fx, who);
         self.effects(&mut s.fx, schemas::video_fx, who);
     }
@@ -1308,6 +1305,10 @@ impl<'n> Load<'n> {
         if let Some(c) = &mut m.chapter {
             cut(self.n, &mut c.title, NAME, &me, "title");
             clamp_time(self.n, rule, &mut c.thumb, -MAX_T, MAX_T, &me, "picture");
+        }
+        if !crate::drawn::shapes_sound(m) && self.n.fix("marker.shapes", || format!("{}: shapes that cannot be drawn were left out", me())) {
+            m.shapes.retain(|x| x.problem().is_none());
+            m.shapes.truncate(crate::drawn::MAX_SHAPES);
         }
         if rule == "clip.markers" && m.chapter.is_some() && self.n.fix("clip.chapters", || format!("{}: it was a chapter, which markers of clips are not", me())) {
             m.chapter = None;
@@ -1431,6 +1432,7 @@ impl<'n> Load<'n> {
         if let Some(q) = self.timelines.get(&c.sequence) {
             c.sequence = *q;
         }
+        self.repaired(c);
         for id in [&mut c.comp].into_iter().chain(c.fx.iter_mut().map(|f| &mut f.comp)) {
             if let Some(n) = self.comps.get(id) {
                 *id = *n
@@ -1473,6 +1475,9 @@ impl<'n> Load<'n> {
             c.remap.retain(|p| !odd(p));
             c.remap.sort_by_key(|p| p.t);
             c.remap.dedup_by_key(|p| p.t);
+        }
+        if c.remap.iter().any(|p| !p.ease_sound()) && self.n.fix("clip.ramp", || format!("{}: curves of its speed ramp were impossible, they are the usual ones", me())) {
+            c.remap.iter_mut().filter(|p| !p.ease_sound()).for_each(|p| p.ease = crate::EASE_DEFAULT);
         }
         for t in [&mut c.head, &mut c.tail] {
             let Some(x) = t else { continue };
@@ -1612,8 +1617,8 @@ impl<'n> Load<'n> {
         let g = Arc::make_mut(g);
         cut(self.n, &mut g.name, NAME, who, "grade's name");
         pipeline(self.n, &mut g.pipeline, who);
-        let mut here: HashSet<Id> = HashSet::with_capacity(g.nodes.len());
-        let mut renamed: HashMap<Id, Id> = HashMap::new();
+        let mut here: HashSet<Id> = HashSet::with_capacity_and_hasher(g.nodes.len(), Default::default());
+        let mut renamed: HashMap<Id, Id> = HashMap::default();
         for n in &mut g.nodes {
             let old = n.id;
             self.part(|| format!("node {old}"));
@@ -1639,7 +1644,7 @@ impl<'n> Load<'n> {
                 }
                 n.id = id;
             }
-            let mut windows: HashSet<Id> = HashSet::new();
+            let mut windows: HashSet<Id> = HashSet::default();
             for w in &mut n.windows {
                 let mut id = w.id;
                 if own {
@@ -1662,17 +1667,34 @@ impl<'n> Load<'n> {
             let [x, y] = &mut n.pos;
             clamp(self.n, "grade.values", x, limits::GRAPH.into(), &me, "place in the graph");
             clamp(self.n, "grade.values", y, limits::GRAPH.into(), &me, "place in the graph");
-            for k in CURVE_KINDS {
-                let c = n.curves.get_mut(k);
-                if c.iter().flatten().any(|x| !POINTS.contains(x))
-                    && self.n.fix("grade.values", || format!("{}: points of a curve were impossible", me()))
-                {
-                    c.iter_mut().flatten().for_each(|x| *x = if x.is_finite() { x.clamp(limits::POINT[0], limits::POINT[1]) } else { 0.0 });
+            if n.warp.iter().any(|w| !w.from.iter().chain(&w.to).all(|x| (-4.0..=4.0).contains(x)) || !(0.0..=4.0).contains(&w.range))
+                && self.n.fix("grade.values", || format!("{}: points of its warp were impossible", me()))
+            {
+                for w in &mut n.warp {
+                    w.from.iter_mut().chain(&mut w.to).for_each(|x| *x = if x.is_finite() { x.clamp(-4.0, 4.0) } else { 0.0 });
+                    w.range = if w.range.is_finite() { w.range.clamp(0.0, 4.0) } else { 0.25 }
                 }
-                if c.windows(2).any(|w| w[0][0] > w[1][0])
-                    && self.n.fix("grade.values", || format!("{}: points of a curve were not in order", me()))
-                {
-                    c.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            }
+            if n.warp.len() > MAX_WARP && self.n.fix("grade.values", || format!("{}: its warp had {} points, it has {MAX_WARP}", me(), n.warp.len())) {
+                n.warp.truncate(MAX_WARP)
+            }
+            if n.shapes.len() > crate::shapes::MOST && self.n.fix("grade.values", || format!("{}: more curves than keys can be", me())) {
+                n.shapes.truncate(crate::shapes::MOST)
+            }
+            let Node { curves, shapes, .. } = &mut *n;
+            for of in std::iter::once(curves).chain(shapes) {
+                for k in CURVE_KINDS {
+                    let c = of.get_mut(k);
+                    if c.iter().flatten().any(|x| !POINTS.contains(x))
+                        && self.n.fix("grade.values", || format!("{}: points of a curve were impossible", me()))
+                    {
+                        c.iter_mut().flatten().for_each(|x| *x = if x.is_finite() { x.clamp(limits::POINT[0], limits::POINT[1]) } else { 0.0 });
+                    }
+                    if c.windows(2).any(|w| w[0][0] > w[1][0])
+                        && self.n.fix("grade.values", || format!("{}: points of a curve were not in order", me()))
+                    {
+                        c.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                    }
                 }
             }
             let s = n.schema();
@@ -1755,10 +1777,21 @@ impl<'n> Load<'n> {
         if w.kind == WindowType::Unknown {
             return;
         }
-        if w.points.iter().flatten().any(|x| !POINTS.contains(x))
+        let Window { points, shapes, .. } = &mut *w;
+        if points.iter().chain(shapes.iter().flatten()).flatten().any(|x| !POINTS.contains(x))
             && self.n.fix("grade.values", || format!("{}: its outline was impossible", me()))
         {
-            w.points.iter_mut().flatten().for_each(|x| *x = if x.is_finite() { x.clamp(limits::POINT[0], limits::POINT[1]) } else { 0.0 });
+            points.iter_mut().chain(shapes.iter_mut().flatten()).flatten().for_each(|x| *x = if x.is_finite() { x.clamp(limits::POINT[0], limits::POINT[1]) } else { 0.0 });
+        }
+        if w.shapes.len() > crate::shapes::MOST && self.n.fix("grade.values", || format!("{}: more outlines than keys can be", me())) {
+            w.shapes.truncate(crate::shapes::MOST)
+        }
+        let bad = |s: &Arc<MaskStroke>| {
+            !(0.0..=4.0).contains(&s.radius) || !(0.0..=1.0).contains(&s.soft) || s.points.len() > MaskStroke::POINTS || s.points.iter().flatten().any(|x| !POINTS.contains(x)) || s.first > s.last || !(0..=COUNT).contains(&s.frame) || !(0..=COUNT).contains(&s.first) || !(0..=COUNT).contains(&s.last)
+        };
+        if (w.paint.len() > MaskStroke::MOST || w.paint.iter().any(bad)) && self.n.fix("grade.values", || format!("{}: strokes over its mask were impossible", me())) {
+            w.paint.retain(|s| !bad(s));
+            w.paint.truncate(MaskStroke::MOST)
         }
         if let Some(o) = &mut w.outline {
             let odd = !(0..=COUNT).contains(&o.first)
@@ -1869,6 +1902,13 @@ impl<'n> Load<'n> {
             }
         }
     }
+    /// The recordings whose samples were made anew got another id.
+    fn repaired(&self, c: &mut Clip) {
+        if crate::samples::has(&c.afx) && !(self.media.is_empty() && self.timelines.is_empty()) {
+            let to = |map: &HashMap<Id, Id>, i: Id| Some(map.get(&i).copied().unwrap_or(i));
+            crate::samples::renamed(&mut c.afx, &mut |i| to(&self.media, i), &mut |i| to(&self.timelines, i));
+        }
+    }
     /// What else names media and timelines that got another id: takes, sounds beside pictures, what media were rendered from, compositions,
     /// timelines that follow others.
     fn elsewhere(&mut self, p: &mut Project) {
@@ -1902,6 +1942,7 @@ impl<'n> Load<'n> {
                 let c = Arc::make_mut(c);
                 to(&self.media, &mut c.media);
                 to(&self.timelines, &mut c.sequence);
+                self.repaired(c);
                 clip(c);
             }
         }
@@ -1921,6 +1962,7 @@ impl<'n> Load<'n> {
                     for c in v.made.values_mut().map(Arc::make_mut) {
                         to(&self.media, &mut c.media);
                         to(&self.timelines, &mut c.sequence);
+                        self.repaired(c);
                         clip(c);
                     }
                     (k, v)
@@ -2053,9 +2095,9 @@ impl<'n> Load<'n> {
     }
     /// A link belongs to one timeline and joins at least two clips (on a locked track one may be left alone: nothing changes there).
     fn links(&mut self, p: &mut Project) {
-        let mut home: HashMap<Id, Id> = HashMap::new();
+        let mut home: HashMap<Id, Id> = HashMap::default();
         for (q, s) in &mut p.sequences {
-            let mut n: HashMap<Id, usize> = HashMap::new();
+            let mut n: HashMap<Id, usize> = HashMap::default();
             s.tracks().flat_map(|t| &t.clips).for_each(|c| *n.entry(c.link).or_default() += 1);
             n.remove(&0);
             let mut to: BTreeMap<Id, Id> = BTreeMap::new();
@@ -2177,7 +2219,7 @@ fn near_size(w: u32, h: u32, default: (u32, u32)) -> (u32, u32) {
 }
 /// What a project carries of colour spaces: each once, of a size that a definition has.
 fn own_spaces(n: &mut Notes, v: &mut Vec<crate::own_spaces::OwnSpace>) {
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let sound = crate::own_spaces::sound;
     let odd: Vec<String> = v.iter().filter(|s| !sound(s) || !seen.insert(s.id.clone())).map(|s| short(&s.id)).collect();
     if !odd.is_empty() && n.fix("color.own", || format!("the project: {} colour spaces that it carried were none or stood there twice: {}", odd.len(), odd.iter().take(SHOW).cloned().collect::<Vec<_>>().join(", "))) {
@@ -2326,7 +2368,7 @@ pub(crate) fn depth_note(p: &Project) -> Option<String> {
 }
 /// How many timelines lie in each other below each one; none contains itself.
 fn depths(p: &Project) -> HashMap<Id, usize> {
-    let mut depth: HashMap<Id, usize> = HashMap::new();
+    let mut depth: HashMap<Id, usize> = HashMap::default();
     for root in p.sequences.keys() {
         let mut stack = vec![(*root, false)];
         while let Some((id, done)) = stack.pop() {

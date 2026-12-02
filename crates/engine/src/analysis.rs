@@ -10,9 +10,19 @@ const GW: u32 = 64;
 const GH: u32 = 36;
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Cut {
+    /// The first picture of the next scene; of a dissolve the middle of it.
     pub frame: i64,
     pub t: f64,
     pub score: f32,
+    /// "cut" or "dissolve".
+    pub kind: &'static str,
+    /// Of a dissolve: where it begins and ends, and its frames.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<i64>,
 }
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Shot {
@@ -230,7 +240,7 @@ fn difference(a: &[[f32; 4]], b: &[[f32; 4]]) -> f32 {
     let dh: f32 = ha.iter().zip(&hb).map(|(x, y)| (x - y).abs()).sum::<f32>() / 6.0;
     dy / n + 0.5 * dc / n + 0.35 * dh
 }
-/// Hard cuts with an adaptive threshold. sensitivity 0..1 (0.5 default).
+/// Hard cuts and dissolves. sensitivity 0..1 (0.5 default).
 pub fn scene_cuts(
     fs: &Arc<FrameServer>,
     p: &Project,
@@ -243,25 +253,19 @@ pub fn scene_cuts(
     Ok(find_cuts(&t, sensitivity))
 }
 fn find_cuts(t: &Tiny, sensitivity: f32) -> Vec<Cut> {
-    let d: Vec<f32> = t.frames.windows(2).map(|w| difference(&w[0], &w[1])).collect();
-    let k = 6.0 - 4.0 * sensitivity.clamp(0.0, 1.0);
-    let floor = 0.11 - 0.08 * sensitivity.clamp(0.0, 1.0);
-    let mut out: Vec<Cut> = vec![];
-    for i in 0..d.len() {
-        let (a, b) = (i.saturating_sub(8), (i + 9).min(d.len()));
-        let near: Vec<f32> = (a..b).filter(|j| *j != i).map(|j| d[j]).collect();
-        let mean = if near.is_empty() { 0.0 } else { near.iter().sum::<f32>() / near.len() as f32 };
-        let is_max = (i.saturating_sub(3)..(i + 4).min(d.len())).all(|j| d[j] <= d[i]);
-        if is_max && d[i] > floor && d[i] > k * mean.max(0.004) {
-            // a flash returns to the same picture two or three frames later
-            let flash = (2..=4).any(|s| i + s < t.frames.len() && difference(&t.frames[i], &t.frames[i + s]) < d[i] * 0.25);
-            if !flash {
-                let f = (i as i64 + 1) * t.step;
-                out.push(Cut { frame: f, t: t.rate.from_frame(f).secs(), score: d[i] / (k * mean.max(0.004)) })
-            }
-        }
-    }
-    out
+    let at = |f: usize| t.rate.from_frame(f as i64 * t.step).secs();
+    crate::scenes::find(&t.frames, sensitivity)
+        .into_iter()
+        .map(|f| Cut {
+            frame: f.frame as i64 * t.step,
+            t: at(f.frame),
+            score: f.score,
+            kind: if f.span.is_some() { "dissolve" } else { "cut" },
+            from: f.span.map(|s| at(s.0)),
+            to: f.span.map(|s| at(s.1)),
+            frames: f.span.map(|s| (s.1 - s.0) as i64 * t.step),
+        })
+        .collect()
 }
 /// Split a source into shots and rate them (exposure, sharpness, stability) — rough-cut material for agents.
 pub fn shots(

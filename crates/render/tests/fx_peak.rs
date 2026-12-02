@@ -10,7 +10,9 @@ use serde_json::json;
 const W: usize = 480;
 const H: usize = 270;
 /// Effects that say that they add light or contrast, and how: the picture's own peak is no limit to them. In HDR they add no more than in SDR.
-const ADDS: [(&str, &str); 19] = [
+const ADDS: [(&str, &str); 21] = [
+    ("haze", "light of the air"),
+    ("detail_recovery", "as much overshoot at edges as is allowed"),
     ("glow", "light of the bright parts"),
     ("halation", "light of the bright parts"),
     ("light_rays", "light of the bright parts"),
@@ -32,7 +34,7 @@ const ADDS: [(&str, &str); 19] = [
     ("color_compress", "a colour as bright as it was: its strongest channel may be stronger"),
 ];
 /// Effects that paint in a colour, invert or put levels: up to white, or to the next level.
-const PAINTS: [&str; 8] = ["border", "edge_detect", "invert", "tint", "drop_shadow", "split_tone", "threshold", "bevel"];
+const PAINTS: [&str; 15] = ["depth", "emboss", "pencil", "watercolor", "abstraction", "halftone", "dither", "border", "edge_detect", "invert", "tint", "drop_shadow", "split_tone", "threshold", "bevel"];
 /// Resampling in between pixels overshoots (cubic, as everywhere). camera_shake: single pixels beside tiny lamps up to x1.58 in HDR; its 99.9th percentile up to
 /// x1.14 in HDR and x1.07 in SDR on the scenes of `fx_outputs`, which limits it to x1.15 on snow, night and sunset. Listed, not mended.
 const RESAMPLED: [&str; 2] = ["chromatic_aberration", "camera_shake"];
@@ -72,6 +74,7 @@ fn drawn(space: &str, pic: &Pic, fx: Option<pn_model::Effect>) -> Pic {
 }
 #[test]
 fn peaks() {
+    deep();
     let mut bad = vec![];
     // what SDR does is the measure of those that add light
     let mut sdr: std::collections::HashMap<(bool, &str), f32> = Default::default();

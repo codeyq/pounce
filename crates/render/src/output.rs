@@ -52,16 +52,7 @@ pub fn to_pixel_buffer(cmd: &mut Cmd, src: &Tex, dst: &NewPixelBuffer, matrix: u
         a: [cw, ch, if cw == 1 { 1 } else { 0 }, dither_seed],
         noise: [lx, ly, qx, qy],
     };
-    static LIB: OnceLock<Lib> = OnceLock::new();
-    let lib = match LIB.get() {
-        Some(l) => l,
-        None => {
-            let src = format!("#include <metal_stdlib>\nusing namespace metal;\n{}{}", dither::msl(), include_str!("shaders/output.metal"));
-            let l = gpu().compile("output", &src)?;
-            LIB.get_or_init(|| l)
-        }
-    };
-    let pso = gpu().compute_pipeline(lib, "rgb_to_yuv", &[])?;
+    let pso = encoder_kernel()?;
     cmd.compute("rgb_to_yuv", |e| {
         e.pipeline(&pso);
         e.tex(0, src);
@@ -71,6 +62,22 @@ pub fn to_pixel_buffer(cmd: &mut Cmd, src: &Tex, dst: &NewPixelBuffer, matrix: u
         e.dispatch(c.width() as usize, c.height() as usize)
     });
     Ok(())
+}
+fn encoder_kernel() -> Result<ComputePso> {
+    static LIB: OnceLock<Lib> = OnceLock::new();
+    let lib = match LIB.get() {
+        Some(l) => l,
+        None => {
+            let src = format!("#include <metal_stdlib>\nusing namespace metal;\n{}{}", dither::msl(), include_str!("shaders/output.metal"));
+            let l = gpu().compile("output", &src)?;
+            LIB.get_or_init(|| l)
+        }
+    };
+    gpu().compute_pipeline(lib, "rgb_to_yuv", &[])
+}
+/// Makes what `to_pixel_buffer` needs of the compiler, ahead of the first picture of a file.
+pub fn warm() -> Result<()> {
+    encoder_kernel().map(drop)
 }
 /// Blocking readback of a composite to f32 RGBA.
 pub fn read_image(q: &Queue, src: &Tex, color_space: &str) -> Result<Image> {

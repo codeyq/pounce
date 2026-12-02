@@ -2,7 +2,7 @@
 //! it: sound goes over the first channel. Window and sound are the same instance, so what its window shows is what is heard.
 use super::wire;
 use parking_lot::Mutex;
-use pn_base::{Context, Id, Result};
+use pn_base::{Context, Id, Result, ensure};
 use std::collections::HashMap;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -33,6 +33,8 @@ pub struct Said {
 #[derive(Default)]
 struct Book {
     open: HashMap<Id, Weak<Control>>,
+    /// Instances that were let go of before their plug-in was open.
+    failed: HashMap<Id, u32>,
     said: Vec<Said>,
     wake: Option<Box<dyn Fn() + Send>>,
 }
@@ -44,15 +46,20 @@ pub(super) struct Control {
     effect: Id,
     kind: String,
     to: Mutex<UnixStream>,
+    /// The plug-in is open. (The channel is there before: the helper starts, and the plug-in in it may take its time.)
+    open: AtomicBool,
     shown: AtomicBool,
     /// It has no window.
     without: AtomicBool,
 }
 impl Control {
+    pub fn opened(&self) {
+        self.open.store(true, Release)
+    }
     /// The channel of the instance that plays this effect; what the helper says on it is kept for `take`.
     pub fn start(effect: Id, kind: &str, s: UnixStream) -> Result<Arc<Control>> {
         let mut from = s.try_clone()?;
-        let c = Arc::new(Control { effect, kind: kind.into(), to: Mutex::new(s), shown: AtomicBool::new(false), without: AtomicBool::new(false) });
+        let c = Arc::new(Control { effect, kind: kind.into(), to: Mutex::new(s), open: AtomicBool::new(false), shown: AtomicBool::new(false), without: AtomicBool::new(false) });
         book().lock().open.insert(effect, Arc::downgrade(&c));
         let me = Arc::downgrade(&c);
         let kind = kind.to_string();
@@ -90,6 +97,9 @@ impl Drop for Control {
         if b.open.get(&self.effect).is_some_and(|w| w.strong_count() == 0) {
             b.open.remove(&self.effect);
         }
+        if !self.open.load(Acquire) {
+            *b.failed.entry(self.effect).or_default() += 1
+        }
         drop(b);
         if self.shown.swap(false, AcqRel) {
             tell(self.effect, &self.kind, Say::Gone);
@@ -120,11 +130,21 @@ fn control(effect: Id) -> Result<Arc<Control>> {
 }
 /// The plug-in of an effect is open and can show its window.
 pub fn ready(effect: Id) -> bool {
-    control(effect).is_ok()
+    control(effect).is_ok_and(|c| c.open.load(Acquire))
 }
-/// Opens the window of a plug-in (it says `Shown`), or brings it to the front.
+/// It is being opened: its helper runs, and the plug-in is not there yet.
+pub fn opening(effect: Id) -> bool {
+    control(effect).is_ok_and(|c| !c.open.load(Acquire))
+}
+/// How often it was begun to be opened and was not.
+pub fn failures(effect: Id) -> u32 {
+    book().lock().failed.get(&effect).copied().unwrap_or(0)
+}
+/// Opens the window of a plug-in (it says `Shown`), or brings it to the front. One that is still being opened is not asked: its helper has nothing that could have
+/// a window, and would say that there is none.
 pub fn show(effect: Id) -> Result<()> {
     let c = control(effect)?;
+    ensure!(c.open.load(Acquire), "the plug-in of fx:{effect} is still being opened: ask again when it is open");
     c.without.store(false, Release);
     c.send(wire::SHOW, &[])
 }

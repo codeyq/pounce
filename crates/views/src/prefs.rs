@@ -34,6 +34,8 @@ pub struct Prefs {
     /// 0 system, 1 中文, 2 English.
     pub language: u8,
     pub ui_scale: f32,
+    /// How much stands on the display: 0 usual, 1 compact.
+    pub density: u8,
     /// 0 black, 1 dim, 2 10 %, 3 18 %.
     pub surround: u8,
     /// 0 off, 1 on the Color page, 2 always.
@@ -44,6 +46,25 @@ pub struct Prefs {
     pub button_names: bool,
     /// Clip heads take the colour of their label.
     pub clip_labels: bool,
+    /// Clip heads take the colour of their role.
+    pub clip_roles: bool,
+    /// The playhead stays in the middle, the timeline goes under it.
+    pub timeline_fixed_playhead: bool,
+    /// Placing the playhead chooses the clip under it.
+    pub timeline_selection: bool,
+    /// Zooming goes about 0 the pointer, 1 the playhead.
+    pub timeline_zoom: u8,
+    /// Scrolling goes 0 along and across at once, 1 along or across.
+    pub timeline_scroll: u8,
+    /// Shots that are long, short, jump cuts or shown twice are marked on the timeline.
+    pub timeline_pace: bool,
+    /// Longer than this (seconds) is long, shorter than this (frames) is short.
+    pub timeline_pace_long: f32,
+    pub timeline_pace_short: f32,
+    /// So many seconds before and behind the playhead are shaded on the timeline; 0 = none.
+    pub timeline_shadow: f32,
+    /// Playing stops where a frame was dropped.
+    pub viewer_stop_on_drop: bool,
     /// What stands on clips: 0 their name, 1 that of their file, 2 nothing.
     pub clip_names: u8,
     /// How long they are, behind it.
@@ -111,12 +132,23 @@ impl Default for Prefs {
         Prefs {
             language: 0,
             ui_scale: 1.0,
+            density: 0,
             surround: 1,
             neutral_accent: 0,
             contrast: 0,
             reduce_motion: 0,
             button_names: false,
             clip_labels: false,
+            clip_roles: false,
+            timeline_fixed_playhead: false,
+            timeline_selection: true,
+            timeline_zoom: 0,
+            timeline_scroll: 0,
+            timeline_pace: false,
+            timeline_pace_long: 10.0,
+            timeline_pace_short: 8.0,
+            timeline_shadow: 0.0,
+            viewer_stop_on_drop: false,
             clip_names: 0,
             clip_durations: false,
             resolution: 0,
@@ -279,12 +311,13 @@ pub const DEFS: &[Def] = &[
             },
         ),
     ),
+    choice("density", "Density", "密度", "appearance", &[("usual", "Usual", "标准"), ("compact", "Compact", "紧凑")], num!(density, u8)),
     choice(
         "surround",
         "Viewer surround",
         "查看器底色",
         "appearance",
-        &[("black", "Black", "黑"), ("dim", "Dim", "微暗"), ("10", "10 %", "10 %"), ("18", "18 %", "18 %")],
+        &[("black", "Black", "黑"), ("dim", "Dim", "微暗"), ("10", "10 %", "10 %"), ("18", "18 %", "18 %"), ("checker", "Checker", "棋盘格")],
         num!(surround, u8),
     ),
     choice(
@@ -318,6 +351,16 @@ pub const DEFS: &[Def] = &[
     choice("clip_names", "Names on clips", "片段上的名称", "appearance", CLIP_NAMES, num!(clip_names, u8)),
     def("clip_durations", "Durations on clips", "片段上的时长", "appearance", ParamKind::Bool, flag!(clip_durations)),
     def("clip_labels", "Colour clips by label", "按标签着色", "appearance", ParamKind::Bool, flag!(clip_labels)),
+    def("clip_roles", "Colour clips by role", "按角色着色", "appearance", ParamKind::Bool, flag!(clip_roles)),
+    def("timeline_fixed_playhead", "Playhead stays in the middle", "播放头固定在中间", "timeline", ParamKind::Bool, flag!(timeline_fixed_playhead)),
+    def("timeline_selection", "Selection follows the playhead", "选择跟随播放头", "timeline", ParamKind::Bool, flag!(timeline_selection)),
+    choice("timeline_zoom", "Zoom about", "缩放中心", "timeline", &[("pointer", "Pointer", "指针"), ("playhead", "Playhead", "播放头")], num!(timeline_zoom, u8)),
+    choice("timeline_scroll", "Scrolling", "滚动", "timeline", &[("both", "Along and across", "双向同时"), ("one", "One way at a time", "单向")], num!(timeline_scroll, u8)),
+    def("timeline_pace", "Mark the pace", "标出节奏", "timeline", ParamKind::Bool, flag!(timeline_pace)),
+    number("timeline_pace_long", "Long shots, from", "长镜头起点", "timeline", (0.5, 600.0), "s", float!(timeline_pace_long)),
+    number("timeline_pace_short", "Short shots, below", "短镜头上限", "timeline", (1.0, 100.0), "f", float!(timeline_pace_short)),
+    number("timeline_shadow", "Shadow of the playhead", "播放头阴影", "timeline", (0.0, 30.0), "s", float!(timeline_shadow)),
+    def("viewer_stop_on_drop", "Stop on a dropped frame", "丢帧时停止", "playback", ParamKind::Bool, flag!(viewer_stop_on_drop)),
     choice(
         "resolution",
         "Playback resolution",
@@ -408,6 +451,7 @@ pub const DEFS: &[Def] = &[
 ];
 const GROUPS: &[Entry] = &[
     ("appearance", "Appearance", "外观"),
+    ("timeline", "Timeline", "时间线"),
     ("playback", "Playback", "播放"),
     ("storage", "Cache and saving", "缓存与存储"),
     ("agent", "Agent", "智能体"),
@@ -427,7 +471,9 @@ fn scale_index(s: f32) -> usize {
     (0..SCALES.len()).min_by(|a, b| (SCALES[*a] - s).abs().total_cmp(&(SCALES[*b] - s).abs())).unwrap_or(1)
 }
 pub fn find(id: &str) -> Option<&'static Def> {
-    DEFS.iter().find(|d| d.id == id)
+    // (a group may stand before the name: timeline.zoom)
+    let grouped = |d: &Def| id.split_once('.').is_some_and(|(g, n)| d.id.strip_prefix(g).and_then(|r| r.strip_prefix('_')) == Some(n));
+    DEFS.iter().find(|d| d.id == id).or_else(|| DEFS.iter().find(|d| grouped(d)))
 }
 impl Def {
     pub fn name(&self) -> &'static str {
@@ -630,7 +676,7 @@ impl Prefs {
         [None, Some(Lang::Zh), Some(Lang::En)][(self.language as usize).min(2)]
     }
     pub fn surround(&self, t: &Theme) -> Color {
-        [t.bg_black, t.bg_surround, t.surround_10, t.surround_18][(self.surround as usize).min(3)]
+        [t.bg_black, t.bg_surround, t.surround_10, t.surround_18, t.checker_0][(self.surround as usize).min(4)]
     }
     /// Make the interface look as the settings say; true when something changed. `real`: the application, which follows the system's language
     /// when none is chosen.
@@ -640,20 +686,26 @@ impl Prefs {
             pn_ui::i18n::set_lang(l);
         }
         ui.opts.theme.neutral = self.neutral_accent == 2 || (self.neutral_accent == 1 && page == Page::Color);
-        ui.opts.theme.contrast = match self.contrast {
-            0 => ui.plat.increased_contrast(),
-            x => x == 1,
+        ui.opts.contrast = match self.contrast {
+            0 => None,
+            x => Some(x == 1),
         };
         ui.opts.reduced_motion = match self.reduce_motion {
             0 => None,
             x => Some(x == 1),
         };
-        ui.opts.scale = self.ui_scale;
+        // compact: what is around the letters is smaller, the letters are as large as they were
+        ui.opts.scale = self.ui_scale * self.around();
+        ui.opts.letters = 1.0 / self.around();
         let changed = before != (ui.opts, pn_ui::i18n::lang());
         if changed {
             ui.relayout();
         }
         changed
+    }
+    /// How large rows, controls and what is between them are beside the interface size (density).
+    pub fn around(&self) -> f32 {
+        if self.density == 1 { 0.9 } else { 1.0 }
     }
     /// What sound is played and recorded with, but for the device itself (they know when nothing changes).
     /// Which restore points stay is the Mac's.
@@ -989,7 +1041,7 @@ impl ParamSource for Rows {
 /// Largest interface size for a window (8.3).
 pub fn max_scale(ui: &Ui) -> f32 {
     let (s, k) = (ui.size(), ui.opts.scale);
-    ((s.x * k) / 1180.0).min((s.y * k) / 720.0)
+    ((s.x * k) / 1180.0).min((s.y * k) / 720.0) * ui.opts.letters
 }
 /// Memory for frames when the person has not said how much.
 fn auto_memory() -> u64 {
@@ -1002,6 +1054,7 @@ pub fn body(ui: &mut Ui, s: &mut Session) {
     let find = s.win.prefs_find.clone();
     ui.scope("app", |ui| {
         about(ui, s);
+        crate::guide::section(ui, s);
         crate::settings_presets::section(ui, s);
         PropertyGrid::new("settings").filter(&find).show(ui, &mut rows);
         for (i, a) in std::mem::take(&mut rows.acts) {
@@ -1010,6 +1063,10 @@ pub fn body(ui: &mut Ui, s: &mut Session) {
         privacy(ui);
         crate::recipes::section(ui, s);
         crate::keyboard::section(ui, s);
+        crate::ingest_presets::section(ui, s);
+        crate::workspaces::section(ui, s);
+        crate::macros::section(ui, s);
+        crate::manual::section(ui, s);
     });
 }
 /// What the network sees of Pounce: nothing. The hosts are those of the list that the buttons have their pages from.

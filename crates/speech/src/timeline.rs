@@ -477,9 +477,9 @@ pub(crate) mod tests {
             let c = p.clip_mut(id, a).unwrap();
             (c.speed, c.start, c.dur) = (1.0, Time::ZERO, ms(2000));
             c.remap = vec![
-                RemapPoint { t: ms(0), src: ms(0), interp: Interp::Linear },
-                RemapPoint { t: ms(1000), src: ms(3000), interp: Interp::Linear },
-                RemapPoint { t: ms(2000), src: ms(4000), interp: Interp::Linear },
+                RemapPoint { t: ms(0), src: ms(0), interp: Interp::Linear, ..Default::default() },
+                RemapPoint { t: ms(1000), src: ms(3000), interp: Interp::Linear, ..Default::default() },
+                RemapPoint { t: ms(2000), src: ms(4000), interp: Interp::Linear, ..Default::default() },
             ]
         }
         let w = said(&p, p.seq(id).unwrap(), true);

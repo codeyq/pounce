@@ -211,9 +211,10 @@ struct Inner {
     review: Option<Review>,
     /// Where the last playing began, and how it did.
     begun: Option<Begun>,
-    /// How often the end of the loop was passed since the last jump, and the frame seen last.
+    /// How often the end of the loop was passed since the last jump, and the frame seen last, and when the clock was read that said so.
     laps: i64,
     seen: i64,
+    seen_at: Instant,
     quit: bool,
 }
 #[derive(Clone, Copy)]
@@ -379,6 +380,8 @@ pub struct Playback {
     kept_ahead: Mutex<KeptAhead>,
     /// Somebody who was told of a picture panicked.
     hurt: AtomicBool,
+    /// Where a loop was begun, whose picture stands there already (which jump, frame).
+    head: Mutex<Option<(u64, i64)>>,
     /// The timeline in the frame of the job that is looked at.
     framing: Ranked<{ rank::FRAMING }, Option<Framed>>,
     /// The timeline whose grade ends at a node, as long as both are the same.
@@ -504,6 +507,7 @@ impl Playback {
                 begun: None,
                 laps: 0,
                 seen: 0,
+                seen_at: Instant::now(),
                 quit: false,
             }),
             live: ArcSwap::from_pointee(Live { playing: false, t: Time::ZERO, speed: 1.0, rate: FrameRate::default(), lap: None, anchor_t: Time::ZERO, anchor: Instant::now() }),
@@ -530,6 +534,7 @@ impl Playback {
             failed: Ranked::new(None),
             kept_ahead: Mutex::default(),
             hurt: false.into(),
+            head: Mutex::new(None),
             framing: Ranked::new(None),
             ended: Mutex::default(),
             still: Ranked::default(),
@@ -744,6 +749,11 @@ impl Playback {
     fn master(&self) -> Option<Time> {
         self.master_clock().and_then(|c| c.position())
     }
+    /// The same, and when it was asked: of two threads the one that asked first may come second to what is made of it.
+    fn read(&self) -> (Option<Time>, Instant) {
+        let at = Instant::now();
+        (self.master(), at)
+    }
     fn master_clock(&self) -> Option<Arc<dyn MasterClock>> {
         self.clock.load().as_ref().map(|c| c.0.clone())
     }
@@ -759,21 +769,28 @@ impl Playback {
         let _g = self.m.lock();
         self.dirty.fetch_add(1, AcqRel);
     }
-    /// `now` while playing, with the running number that tells the passes of a loop apart.
-    fn here(g: &mut Inner, raw: Option<Time>) -> Here {
+    /// `now` while playing, with the running number that tells the passes of a loop apart. `at`: when the clock was read.
+    fn here(g: &mut Inner, (raw, at): (Option<Time>, Instant)) -> Here {
         let raw = g.live().clock(raw);
         let f = g.rate.to_frame(g.lap.map_or(raw, |l| l.wrap(raw, g.rate, g.st.speed)));
         let dir = if g.st.speed >= 0.0 { 1 } else { -1 };
         if let Some(l) = g.lap {
-            let on = dir * (g.rate.to_frame(raw) - f);
+            let on = dir * (g.rate.to_frame(raw) - f) / l.len();
             let back = dir * (g.seen - f);
-            if on > 0 {
-                g.laps = on / l.len()
+            // read before what was seen last, by a thread that was held up: what lies behind the end of it is of the pass before, and is no news
+            if at < g.seen_at {
+                let before = i64::from(-2 * back >= l.len());
+                return Here { f, u: f + dir * (g.laps - before).max(0) * l.len() };
+            }
+            // a clock that runs on past the end counts its passes since it began. One that comes back to the beginning may be read a moment past the end as well,
+            // and knows of one pass: that is not how many there were
+            if on > g.laps {
+                g.laps = on
             } else if back > 0 && 2 * back >= l.len() {
                 g.laps += 1
             }
         }
-        g.seen = f;
+        (g.seen, g.seen_at) = (f, at);
         Here { f, u: f + dir * g.laps * g.lap.map_or(0, Lap::len) }
     }
     /// The stretch that is played: a range, the marks or the whole timeline when looping, else up to the end.
@@ -798,7 +815,7 @@ impl Playback {
         g.st.t = t;
         g.anchor_t = t;
         g.anchor = Instant::now();
-        g.seen = g.rate.to_frame(t);
+        (g.seen, g.seen_at) = (g.rate.to_frame(t), g.anchor);
         g.laps = 0;
         self.jump.fetch_add(1, AcqRel);
         self.dirty.fetch_add(1, AcqRel);
@@ -1225,9 +1242,9 @@ impl Playback {
         let jump = self.jump.load(Acquire);
         let live = **self.live.load();
         let due = live.playing.then(|| {
-            let raw = self.master();
+            let read = self.read();
             // only a loop counts its passes with the transport held
-            let u = if live.lap.is_some() { Self::here(&mut self.m.lock(), raw).u } else { live.rate.to_frame(live.clock(raw)) };
+            let u = if live.lap.is_some() { Self::here(&mut self.m.lock(), read).u } else { live.rate.to_frame(live.clock(read.0)) };
             (if live.speed >= 0.0 { 1 } else { -1 }, u)
         });
         if let Some((dir, u)) = due {
@@ -1443,8 +1460,9 @@ impl Playback {
         }
         let lookup = self.reader.lookup(&set);
         let q = &gpu().main;
-        let tex = q.texture(view.w, view.h, view.fmt);
-        let mut cmd = q.cmd("viewer");
+        let tex = plan.target(q, view.fmt);
+        // (a player that is over does not stand in line for the GPU)
+        let mut cmd = q.cmd_unless("viewer", &|| self.over.load(Acquire))?;
         let info = match Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q) {
             Ok(i) => i,
             Err(e) => {
@@ -1517,13 +1535,13 @@ impl Playback {
         tests::between(self);
         let rev = self.doc.revision();
         let p = self.project();
-        let raw = self.master();
+        let read = self.read();
         let (st, view, here, range, peek, lap, known) = {
             let mut g = self.m.lock();
             if g.quit {
                 return false;
             }
-            let here = g.st.playing.then(|| Self::here(&mut g, raw));
+            let here = g.st.playing.then(|| Self::here(&mut g, read));
             (g.st.clone(), g.view.clone(), here, g.range, g.peek, g.lap, (g.played, g.rate))
         };
         let Some(seq) = self.seq_of(&p, &st) else {
@@ -1534,7 +1552,7 @@ impl Playback {
         };
         if let Some(here) = here {
             if st.review {
-                self.review(&seq, raw)
+                self.review(&seq, read.0)
             }
             let dir: i64 = if st.speed >= 0.0 { 1 } else { -1 };
             let (lo, hi) = Self::stretch(&seq, &st, range);
@@ -1569,17 +1587,16 @@ impl Playback {
             let next = match last {
                 Some(l) => l + dir * mult,
                 None => {
-                    here.u
-                        + if self
-                            .cur
-                            .load()
-                            .as_ref()
-                            .is_some_and(|c| (c.seq, c.frame, c.t) == (seq.id, here.f, seq.rate.from_frame(here.f)))
-                        {
-                            dir * mult
-                        } else {
-                            0
-                        }
+                    let there = self
+                        .cur
+                        .load()
+                        .as_ref()
+                        .is_some_and(|c| (c.seq, c.frame, c.t) == (seq.id, here.f, seq.rate.from_frame(here.f)));
+                    if there && lap.is_some() && self.tally.lock().last(jump).is_none() {
+                        // a loop comes back to it, as it plays and not as it stood still: it is drawn when there is time
+                        *self.head.lock() = Some((jump, here.f))
+                    }
+                    here.u + if there { dir * mult } else { 0 }
                 }
             };
             let next = if dir > 0 { next.max(here.u) } else { next.min(here.u) };
@@ -1589,8 +1606,17 @@ impl Playback {
             let next = given.map_or(next, |g| if dir > 0 { next.max(g + mult) } else { next.min(g - mult) });
             let f = frame(next);
             let past = f < 0 || (lap.is_none() && ((dir > 0 && f >= hi.max(1)) || (dir < 0 && f < lo)));
-            if past || self.queue.lock().len() >= AHEAD || self.in_flight.load(Acquire) >= 3 {
-                self.wait(dirty, 2);
+            let (full, flying) = (self.queue.lock().len() >= AHEAD, self.in_flight.load(Acquire));
+            if past || full || flying >= 3 {
+                let mut head = None;
+                if lap.is_some() {
+                    head = self.head.lock().take_if(|h| full && flying < 3 || h.0 != jump).filter(|h| h.0 == jump)
+                }
+                match head.filter(|_| self.cache.load().is_some()) {
+                    // (it goes into memory and nowhere else)
+                    Some((_, f)) => drop(self.render(&p, &seq, f, &view, true, rev, &|| self.jump.load(Acquire) != jump)),
+                    None => self.wait(dirty, 2),
+                }
                 return true;
             }
             self.wanted(&seq, &view, f, false);
@@ -1789,6 +1815,41 @@ impl Playback {
 mod tests {
     use super::*;
     /// Tried again in its size, then smaller, less and less often; the whole size again when all was well for a while; said once in a while.
+    /// The running number of a frame in a loop, whoever asks for it and however the clock answers: it goes on past the end, it comes back, it is read a moment
+    /// past the end of every other pass, and a thread that asked before the end of a pass comes second to one that asked behind it.
+    #[test]
+    fn the_passes_of_a_loop_are_counted() {
+        let r = FrameRate::new(60, 1);
+        const LEN: i64 = 320;
+        for dir in [1i64, -1] {
+            for comes_back in [false, true] {
+                let pb = Playback::new(Arc::new(Document::default()), Arc::new(FrameServer::default()));
+                let mut g = pb.m.lock();
+                let lap = Lap { lo: 0, hi: LEN };
+                (g.lap, g.rate, g.st.playing, g.st.speed) = (Some(lap), r, true, dir as f64);
+                let mut at = Instant::now();
+                let first = if dir > 0 { 0 } else { LEN - 1 };
+                (g.seen, g.seen_at, g.laps) = (first, at, 0);
+                for n in 0..LEN * 70 {
+                    at += Duration::from_millis(16);
+                    let u = first + dir * n;
+                    let f = lap.frame(u, dir);
+                    // the middle of a frame that is counted from the beginning, or of the pass
+                    let time = |x: i64| Some(r.from_frame(x) + r.frame_dur() / 2);
+                    let pass = n / LEN;
+                    let edge = n % LEN == 0 && pass > 0;
+                    // (a clock that is read past the end knows of that one pass)
+                    let read = if !comes_back { time(u) } else if edge && pass % 2 == 1 { time(f + dir * LEN) } else { time(f) };
+                    let h = Playback::here(&mut g, (read, at));
+                    assert_eq!((h.f, h.u), (f, u), "{dir} {comes_back}: frame {n}");
+                    if comes_back && edge {
+                        let held_up = Playback::here(&mut g, (time(lap.frame(u - dir, dir)), at - Duration::from_millis(5)));
+                        assert_eq!(held_up.u, u - dir, "{dir}: what a thread that was held up says of pass {pass}");
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn errors_of_the_gpu_are_tried_again_less_often_and_smaller() {
         let t0 = Instant::now();

@@ -212,3 +212,29 @@ fn a_question_marks_nothing_as_gone() {
     d.refresh_media(Looked::Glance);
     assert!(d.snapshot().media[&id].offline);
 }
+/// What an agent's looks know already is not learned again and again; what is new is, every time.
+#[test]
+fn a_look_learns_what_is_new() {
+    let (d, eyes, id, f) = rig("new");
+    let most = Duration::from_secs(20);
+    for _ in 0..3 {
+        for _ in 0..3 {
+            d.refresh_soon(Looked::Glance, most);
+            assert_eq!(secs(&d, id), 10);
+        }
+        eyes.now.lock().insert(f.clone(), other(4));
+        d.refresh_soon(Looked::Glance, most);
+        assert_eq!(secs(&d, id), 4);
+        d.refresh_soon(Looked::Glance, most);
+        assert_eq!(secs(&d, id), 4);
+        eyes.now.lock().clear();
+        d.refresh_soon(Looked::Glance, most);
+        assert_eq!(secs(&d, id), 10);
+        // an item that an edit made is asked for itself
+        d.edit("rate", "", |p| Ok(p.media_mut(id)?.rating += 1)).unwrap();
+    }
+    assert!(d.undo());
+    eyes.now.lock().insert(f.clone(), other(6));
+    d.refresh_soon(Looked::Glance, most);
+    assert_eq!(secs(&d, id), 6);
+}

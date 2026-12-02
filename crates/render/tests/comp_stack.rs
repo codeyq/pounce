@@ -395,6 +395,7 @@ fn nodes_keep_their_domain_or_say_so() {
             "fx.luma_key" => json!({"low": 0.5}),
             // (its dither lies on the pixels)
             "fx.deband" => json!({"grain": 0, "strength": 100}),
+            "filter.grain" => json!({"amount": 0}),
             "grade" => json!({"exposure": 0.8, "contrast": 1.2, "blur": 8, "sharpen": 60, "qual_on": true, "qual_hue": [0.1, 0.3, 0.05]}),
             "blur" | "glow" | "shadow" => json!({"radius": 40}),
             "edge" => json!({"amount": 100}),
@@ -422,6 +423,11 @@ fn nodes_keep_their_domain_or_say_so() {
         if let Some(k) = node {
             let n = add(&mut p, k, set(k));
             connect_comp_nodes(&mut p, g, last, n, 0).unwrap();
+            // (how much of it where: everywhere)
+            if k == "filter.vari_blur" {
+                let m = add(&mut p, "mask.rect", json!({"size": [4, 4]}));
+                connect_comp_nodes(&mut p, g, m, n, 1).unwrap()
+            }
             last = n
         }
         if at != [0.5, 0.5] {
@@ -435,7 +441,7 @@ fn nodes_keep_their_domain_or_say_so() {
     };
     let plain = pic(None, [0.5, 0.5]);
     // what moves the picture, or is made of other times, is none of it
-    let moves = ["transform", "corner_pin", "stabilize", "stabilise", "perspective", "crop", "letterbox", "tiles", "distort", "displace", "mirror", "kaleidoscope", "warp", "lens"];
+    let moves = ["transform", "corner_pin", "stabilize", "stabilise", "perspective", "crop", "letterbox", "tiles", "distort", "displace", "mirror", "kaleidoscope", "warp", "lens", "warp.polar", "shape.halftone"];
     let (mut said, mut kept, mut acting, mut of_frame) = (vec![], vec![], 0, vec![]);
     for k in comp_kinds::all() {
         let i = kind(&k).unwrap();

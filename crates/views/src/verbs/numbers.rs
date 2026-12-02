@@ -174,7 +174,8 @@ impl Number {
                     How::Ripple => "ripple",
                     _ => "resize",
                 };
-                vec![("trim", json!({"op": op, "edits": edits, "delta": frames(by), "linked": linked}))]
+                let a = json!({"op": op, "edits": edits, "delta": frames(by), "linked": linked});
+                vec![("trim", crate::timeline::in_sync(s, a, way == How::Ripple))]
             }
         })
     }

@@ -5,8 +5,12 @@ use pn_model::*;
 use std::sync::Arc;
 
 /// Parameters that move a clip's picture in the frame.
-const MOVES: &[&str] = &["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "distort", "stab_strength", "stab_zoom"];
+const MOVES: &[&str] = &["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "distort", "stab_strength", "stab_zoom", "input_position", "input_zoom", "input_rotation", "input_pitch", "input_yaw", "input_flip_h", "input_flip_v"];
 
+/// What may be another one of a track: how many clips lie before it as they did, and the clips that are not the same ones any more.
+fn parts<'a>(old: &'a Track, new: &'a Track) -> (usize, &'a [ClipRef], &'a [ClipRef]) {
+    if crate::keyed::whole() { (0, &old.clips, &new.clips) } else { pn_model::clips_apart(&old.clips, &new.clips) }
+}
 /// Transitions that an edit left with too little media, where there was enough before; one sentence per edge (at most eight).
 pub(crate) fn held(before: &Project, after: &Project) -> Vec<String> {
     let mut out = vec![];
@@ -18,15 +22,13 @@ pub(crate) fn held(before: &Project, after: &Project) -> Vec<String> {
         let Some(was) = before.sequences.get(id).filter(|w| !Arc::ptr_eq(w, s)) else { continue };
         for t in s.video.iter().chain(&s.audio) {
             let Some(old) = was.track(t.id).filter(|w| !Arc::ptr_eq(w, t)) else { continue };
-            let mut at: Option<std::collections::HashMap<pn_base::Id, usize>> = None;
-            for i in (1..t.clips.len()).filter(|i| t.clips[*i].head.is_some()) {
-                let same = |k: usize| old.clips.get(k).is_some_and(|o| Arc::ptr_eq(o, &t.clips[k]));
-                if same(i) && same(i - 1) {
-                    continue;
-                }
+            let (from, gone, new) = parts(old, t);
+            // (the first one after what changed has another neighbour)
+            for i in (from.max(1)..(from + new.len() + 1).min(t.clips.len())).filter(|i| t.clips[*i].head.is_some()) {
+                let c = &t.clips[i];
+                let k = if i < from + new.len() { gone.iter().position(|o| o.id == c.id).map(|k| from + k) } else { Some(from + gone.len()) };
                 // one that is new, or that had too little already, was told where it was set
-                let at = at.get_or_insert_with(|| old.clips.iter().enumerate().map(|(k, c)| (c.id, k)).collect());
-                let Some(k) = at.get(&t.clips[i].id).copied().filter(|k| old.clips[*k].head == t.clips[i].head) else { continue };
+                let Some(k) = k.filter(|k| old.clips[*k].head == c.head) else { continue };
                 let had = pn_model::edit::held_edges(before, was, old, k);
                 if had.is_empty() {
                     out.extend(pn_model::edit::held_edges(after, s, t, i))
@@ -49,8 +51,9 @@ pub(crate) fn fades(before: &Project, after: &Project) -> Vec<String> {
         let f = |t: pn_base::Time| s.rate.to_frame_round(t);
         for t in s.tracks() {
             let Some(old) = was.track(t.id).filter(|w| !Arc::ptr_eq(w, t)) else { continue };
-            let had: std::collections::HashMap<pn_base::Id, &pn_model::ClipRef> = old.clips.iter().filter(|c| c.fade_in.0 > 0 || c.fade_out.0 > 0).map(|c| (c.id, c)).collect();
-            for (c, o) in t.clips.iter().filter_map(|c| Some((c, *had.get(&c.id)?))).filter(|(c, o)| c.dur < o.dur) {
+            let (_, was, now) = parts(old, t);
+            let had: std::collections::HashMap<pn_base::Id, &pn_model::ClipRef> = was.iter().filter(|c| c.fade_in.0 > 0 || c.fade_out.0 > 0).map(|c| (c.id, c)).collect();
+            for (c, o) in now.iter().filter_map(|c| Some((c, *had.get(&c.id)?))).filter(|(c, o)| c.dur < o.dur) {
                 for (what, a, b, part) in [("fade-in", o.fade_in, c.fade_in_run().1, o.fade_in_part), ("fade-out", o.fade_out, c.fade_out_run().1, o.fade_out_part)] {
                     // (of one that a cut fell into the part says how much)
                     if b < a && part == Default::default() {
@@ -76,9 +79,10 @@ pub(crate) fn shortened(before: &Project, after: &Project) -> Vec<String> {
         let f = |t: pn_base::Time| s.rate.to_frame_round(t);
         for t in s.video.iter().chain(&s.audio) {
             let Some(old) = was.track(t.id).filter(|w| !Arc::ptr_eq(w, t)) else { continue };
-            let had: std::collections::HashMap<pn_base::Id, &pn_model::ClipRef> = old.clips.iter().filter(|c| c.head.is_some() || c.tail.is_some()).map(|c| (c.id, c)).collect();
+            let (_, was, now) = parts(old, t);
+            let had: std::collections::HashMap<pn_base::Id, &pn_model::ClipRef> = was.iter().filter(|c| c.head.is_some() || c.tail.is_some()).map(|c| (c.id, c)).collect();
             let mut said = vec![];
-            for (c, o) in t.clips.iter().filter_map(|c| Some((c, *had.get(&c.id)?))) {
+            for (c, o) in now.iter().filter_map(|c| Some((c, *had.get(&c.id)?))) {
                 for (edge, a, b) in [("head", &o.head, &c.head), ("tail", &o.tail, &c.tail)] {
                     if let (Some(a), Some(b)) = (a, b) {
                         if b.dur < a.dur && a.kind == b.kind {
@@ -88,7 +92,7 @@ pub(crate) fn shortened(before: &Project, after: &Project) -> Vec<String> {
                 }
             }
             // one that was asked for: nothing else of the track is another
-            let asked = || t.clips.len() == old.clips.len() && t.clips.iter().zip(&old.clips).all(|(a, b)| Arc::ptr_eq(a, b) || bare(a) == bare(b));
+            let asked = || now.len() == was.len() && now.iter().zip(was).all(|(a, b)| Arc::ptr_eq(a, b) || bare(a) == bare(b));
             if !said.is_empty() && !asked() {
                 out.extend(said)
             }
@@ -122,14 +126,14 @@ pub(crate) fn left_behind(before: &Project, after: &Project) -> Vec<String> {
             if !all && was.track(t.id).is_some_and(|w| Arc::ptr_eq(w, t)) {
                 continue;
             }
-            let old_t = was.track(t.id);
-            for (i, c) in t.clips.iter().enumerate() {
+            // one that is the same object moved nothing
+            let new = match was.track(t.id) {
+                Some(old) if !all => parts(old, t).2,
+                _ => &t.clips,
+            };
+            for c in new {
                 // few clips have windows: those are looked for
                 if c.grade.is_none() && c.group == 0 {
-                    continue;
-                }
-                // one that is the same object, where it was, moved nothing
-                if !all && !crate::keyed::whole() && old_t.is_some_and(|o| o.clips.get(i).is_some_and(|x| Arc::ptr_eq(x, c))) {
                     continue;
                 }
                 let now = windows(after, c);
@@ -315,5 +319,85 @@ mod tests {
             found += a.len();
         }
         assert!(found > 20, "the edits move pictures under windows: {found}");
+    }
+    /// `kit` with transitions and fades, and the same after some edit that nobody meant: clips go, come, change places, and have less than they had.
+    fn lively(n: usize) -> Project {
+        let mut p = crate::keyed::tests::kit(n);
+        let r = FrameRate::new(25, 1);
+        let sid = p.active_sequence;
+        let s = Arc::make_mut(p.sequences.get_mut(&sid).unwrap());
+        for t in s.video.iter_mut().chain(&mut s.audio) {
+            let sound = t.kind == TrackKind::Audio;
+            for (i, c) in Arc::make_mut(t).clips.iter_mut().enumerate() {
+                let c = Arc::make_mut(c);
+                if i % 3 == 1 {
+                    c.head = Some(Transition { kind: if sound { "audio_fade" } else { "cross_dissolve" }.into(), dur: r.from_frame(20), ..Default::default() })
+                }
+                if i % 2 == 0 {
+                    (c.fade_in, c.fade_out) = (r.from_frame(12), r.from_frame(8))
+                }
+            }
+        }
+        p
+    }
+    fn lessened(p: &Project, seed: u64) -> Project {
+        let mut q = crate::keyed::tests::muddled(p, seed);
+        let mut x = seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1;
+        let mut rnd = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n.max(1) as u64) as usize
+        };
+        let (r, sid) = (FrameRate::new(25, 1), q.active_sequence);
+        let s = Arc::make_mut(q.sequences.get_mut(&sid).unwrap());
+        for _ in 0..rnd(4) {
+            let t = Arc::make_mut(if rnd(3) == 0 { &mut s.audio[0] } else { &mut s.video[0] });
+            let k = rnd(t.clips.len());
+            let c = Arc::make_mut(&mut t.clips[k]);
+            match rnd(4) {
+                0 => c.src_in = Time::ZERO,
+                // nothing behind it: the transition into the next one has too little
+                3 => c.src_in = Time::SECOND * 58,
+                1 => (c.dur, c.fade_in, c.fade_out) = (r.from_frame(5), c.fade_in.min(r.from_frame(3)), c.fade_out.min(r.from_frame(2))),
+                _ => c.head.iter_mut().for_each(|h| h.dur = r.from_frame(6)),
+            }
+        }
+        q
+    }
+    /// The same of transitions without media, of fades without room and of transitions that became shorter.
+    #[test]
+    fn what_edges_lost_is_the_same() {
+        use crate::keyed::tests::twice;
+        let p = lively(40);
+        let mut found = [0; 3];
+        for seed in 0..900 {
+            let q = lessened(&p, seed);
+            for (n, f) in found.iter_mut().zip([super::held, super::fades, super::shortened]) {
+                let (a, b) = twice(|| f(&p, &q));
+                assert_eq!(a, b, "{seed}");
+                *n += a.len();
+            }
+        }
+        assert!(found.iter().all(|n| *n > 20), "{found:?}");
+    }
+    /// One clip of five thousand: of the others none is gone through, wherever it lies.
+    #[test]
+    fn one_change_is_looked_at_alone() {
+        let p = lively(2_500);
+        for (k, most) in [(0, 60), (1_250, 60), (2_499, 60)] {
+            let mut q = p.clone();
+            let sid = q.active_sequence;
+            let t = Arc::make_mut(&mut Arc::make_mut(q.sequences.get_mut(&sid).unwrap()).video[0]);
+            Arc::make_mut(&mut t.clips[k]).video.set_f(schemas::clip_video(), "opacity", 40.0).unwrap();
+            let before = pn_model::searched();
+            for f in [super::held, super::fades, super::shortened, super::left_behind] {
+                f(&p, &q);
+            }
+            let mut r = q.clone();
+            pn_model::edit::spread_nodes(&p, &mut r, true).unwrap();
+            assert!(pn_model::searched() - before < most, "{k}: {}", pn_model::searched() - before);
+            assert!(r == q);
+        }
     }
 }

@@ -41,6 +41,12 @@ fn active(id: &str) -> Value {
         "matte_tools" => json!({"grow": -6, "blur": 6, "despill": 50}),
         "color_compress" => json!({"hue": 80, "saturation": 40}),
         "glitch" => json!({"mosh": 40}),
+        "light_rays" => json!({"shimmer": 40}),
+        "haze" => json!({"turbulence": 50, "speed": 1}),
+        "focus" => json!({"by": "distance", "distance": 0.1}),
+        "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
+        // (an edge of a light sky over nothing is mixed as codes are, and weighs more the larger a pixel is: here nothing is bare)
+        "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1], "left_a": [0.06, 0.33], "edge": "mirror"}),
         _ => json!({}),
     }
 }
@@ -55,6 +61,7 @@ fn stage(id: &str) -> Scene {
     match id {
         "glow" | "halation" | "light_rays" | "lens_blur" | "luma_key" | "diffusion" => Scene::Night,
         "chroma_key" => Scene::Green,
+        "haze" | "pin_warp" | "curve_warp" => Scene::Vista,
         "noise_reduction" => Scene::Noisy,
         "lens_distortion" | "corner_pin" | "warp" | "vignette" | "deband" | "dehaze" | "sky_gradient" => Scene::Vista,
         _ => Scene::Portrait,
@@ -103,9 +110,23 @@ fn neutral(id: &str) -> Option<Value> {
         "chroma_key" => json!({"view": "source"}),
         "luma_key" => json!({"low": 0, "high": 1, "low_soft": 0, "high_soft": 0}),
         "shape_mask" => json!({"shape": "rectangle", "size": [4, 4], "feather": 0}),
+        // (without outlines nothing is outside of them)
+        "mask" => json!({}),
+        "vector_blur" => json!({"shutter": 0}),
         "border" => json!({"width": 0}),
+        "depth" => json!({"view": "matte"}),
+        "focus" => json!({"deep": 100, "by": "distance", "distance": 0.5}),
+        "haze" => json!({"density": 0}),
+        "emboss" => json!({"mode": "color", "strength": 0}),
+        "prism" => json!({"distance": 0}),
+        "dither" => json!({"strength": 0}),
+        "echo" => json!({"decay": 0}),
+        "stop_motion" => json!({"hold": 1}),
+        "smear" | "time_displace" => json!({"frames": 1}),
+        "pin_warp" | "curve_warp" => json!({}),
+        "detail_recovery" | "motion_deblur" => json!({"amount": 0}),
         // these always change the picture
-        "edge_detect" | "posterize" | "mirror" | "invert" | "kaleidoscope" | "threshold" | "jpeg_damage" => return None,
+        "edge_detect" | "posterize" | "mirror" | "invert" | "kaleidoscope" | "threshold" | "jpeg_damage" | "pencil" | "watercolor" | "abstraction" | "halftone" => return None,
         _ => panic!("no neutral settings for {id}"),
     })
 }
@@ -148,6 +169,7 @@ fn sane(what: &str, p: &Pic) {
 #[test]
 fn any_size_any_setting() {
     let o = |w, h, q| RenderOpts { transparent: true, quality: q, ..RenderOpts::new(w, h) };
+    deep();
     for s in schemas::VIDEO_FX {
         let mut r = Rng(hash64(s.id.as_bytes(), 1) as u32);
         let mut sets = vec![active(s.id), settings(s, |lo, _, _, _| lo), settings(s, |_, hi, _, _| hi)];
@@ -172,6 +194,7 @@ fn any_size_any_setting() {
 }
 #[test]
 fn neutral_settings_change_nothing() {
+    deep();
     let (w, h) = (480, 270);
     for s in schemas::VIDEO_FX {
         let sc = stage(s.id);
@@ -202,6 +225,7 @@ fn half_mix_is_the_mean() {
 }
 #[test]
 fn the_same_frame_every_time() {
+    deep();
     let (w, h) = (320, 180);
     for s in schemas::VIDEO_FX {
         let fx = || vec![effect(s.id, active(s.id))];
@@ -217,6 +241,7 @@ fn the_same_frame_every_time() {
 /// POUNCE_FULL=1 (4K against 1080p) everything has to match.
 #[test]
 fn previews_match_the_final_size() {
+    deep();
     // sizes whose halves, thirds and quarters are whole
     let full = std::env::var_os("POUNCE_FULL").is_some();
     let (w, h) = if full { (3840u32, 2160) } else { (1152, 648) };
@@ -282,6 +307,11 @@ fn previews_match_the_final_size() {
                         35.5
                     }
                 }
+                // lines of hatching and dots of a few pixels: each is drawn thinner or weaker than a pixel of a preview can be, never at another place. (A
+                // pattern that does not shrink with the preview, planted, is seen: pencil 17 and 19 dB at three quarters and a half, halftone 10, dither 12)
+                "pencil" => 25.5,
+                "halftone" => 19.5,
+                "dither" => 18.5,
                 // two tones: what the final divides into finer parts is one or the other here
                 "threshold" => {
                     if full {
@@ -385,6 +415,37 @@ fn sheet(name: &str, cols: usize, tiles: &[(Scene, &str, Value)]) {
 #[ignore = "contact sheets"]
 fn sheets() {
     use Scene::*;
+    deep();
+    sheet(
+        "fx_depth",
+        2,
+        &[
+            (Portrait, "depth", json!({})),
+            (Vista, "depth", json!({"view": "matte", "far": 0.5, "soft": 0.2})),
+            (Portrait, "focus", json!({"by": "distance", "distance": 0.1, "aperture": 1.4})),
+            (Portrait, "focus", json!({"by": "distance", "distance": 1.0, "aperture": 1.4, "blades": 6, "curvature": 0})),
+            (Night, "focus", json!({"by": "distance", "distance": 0.3, "aperture": 1.0, "boost": 80, "threshold": 0.5})),
+            (Vista, "haze", json!({"density": 150, "halo": 60})),
+            (Vista, "haze", json!({"density": 120, "height": 0.3, "falloff": 40, "turbulence": 80})),
+            (Vista, "haze", json!({"density": 80, "light": [0.72, 0.36], "scatter": 100, "rays": 100})),
+        ],
+    );
+    sheet(
+        "fx_art",
+        2,
+        &[
+            (Vista, "pencil", json!({})),
+            (Portrait, "pencil", json!({"shade": 100, "spacing": 12})),
+            (Vista, "watercolor", json!({})),
+            (Portrait, "watercolor", json!({"radius": 20, "edges": 80, "wet": 60, "paper": 80})),
+            (Vista, "abstraction", json!({})),
+            (Vista, "halftone", json!({"size": 14, "mode": "cmyk"})),
+            (Vista, "dither", json!({"levels": 3, "size": 6})),
+            (Vista, "emboss", json!({"mode": "color", "strength": 200})),
+            (Vista, "curve_warp", json!({"top_a": [0.33, 0.2], "top_b": [0.66, 0.2], "left_a": [0.15, 0.33]})),
+            (Vista, "pin_warp", json!({"to1": [0.35, 0.2], "to4": [0.6, 0.8]})),
+        ],
+    );
     let film = |i: i32| (Vista, "film_look", json!({"stock": i, "grain": 0, "halation": 0}));
     sheet(
         "film_look",

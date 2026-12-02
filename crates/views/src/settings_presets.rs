@@ -235,7 +235,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
             }
             let x = b.cut_r(22.0);
             let bid = ui.make_id((key, i));
-            let bo = ui.interact(x, bid, Sense::CLICK);
+            let bo = ui.interact(x, bid, Sense::PART);
             let label = trf(tip, &[("name", &p.name)]);
             ui.draw.icon(x, icon, 14.0, if bo.hovered { t.text_1 } else { t.promote_if(t.text_3, lit) });
             ui.tooltip(&bo, &label, None, None);

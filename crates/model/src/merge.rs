@@ -27,7 +27,7 @@ fn move_new_ids(p: &mut Project, from: Id, by: Id) {
     });
     p.next_id += by;
 }
-type Up<'a> = &'a dyn Fn(&mut Id);
+pub(crate) type Up<'a> = &'a dyn Fn(&mut Id);
 /// The same object when nothing changed.
 fn changed<T: Clone + PartialEq>(x: &mut Arc<T>, f: impl FnOnce(&mut T)) {
     let mut n = T::clone(x);
@@ -64,10 +64,14 @@ fn map_grade(g: &mut Arc<Grade>, up: Up) {
             n.inputs.iter_mut().for_each(up);
             map_links(&mut n.params, up);
             n.windows.iter_mut().for_each(|w| up(&mut w.id));
+            if let Some(mut m) = crate::mattes::matte(n) {
+                up(&mut m);
+                crate::mattes::set_matte(n, Some(m))
+            }
         }
     })
 }
-fn map_comp(c: &mut CompRef, up: Up) {
+pub(crate) fn map_comp(c: &mut CompRef, up: Up) {
     changed(c, |c| {
         up(&mut c.id);
         up(&mut c.bin);
@@ -80,8 +84,15 @@ fn map_comp(c: &mut CompRef, up: Up) {
             n.inputs.iter_mut().for_each(up);
             map_links(&mut n.params, up);
             n.shapes.iter_mut().for_each(|s| changed(s, |s| up(&mut s.id)));
+            up(&mut n.instance);
+            for v in &mut n.versions {
+                let v = Arc::make_mut(v);
+                map_links(&mut v.params, up);
+                v.shapes.iter_mut().for_each(|s| changed(s, |s| up(&mut s.id)))
+            }
             n.inner.iter_mut().for_each(|g| map_comp(g, up));
         }
+        c.marks.iter_mut().for_each(|m| up(&mut m.id));
         for n in c.made.iter_mut().flat_map(|m| Arc::make_mut(m)) {
             up(&mut n.id);
             up(&mut n.media);
@@ -131,7 +142,7 @@ fn map_effect(e: &mut Effect, up: Up) {
     map_links(&mut e.params, up);
     e.masks.iter_mut().for_each(|m| changed(m, |m| up(&mut m.id)))
 }
-fn map_clip(c: &mut ClipRef, up: Up) {
+pub(crate) fn map_clip(c: &mut ClipRef, up: Up) {
     changed(c, |c| {
         for id in [&mut c.id, &mut c.link, &mut c.media, &mut c.sequence, &mut c.group, &mut c.comp, &mut c.off_with] {
             up(id);
@@ -143,7 +154,14 @@ fn map_clip(c: &mut ClipRef, up: Up) {
         map_links(&mut c.video, up);
         map_links(&mut c.gen_params, up);
         c.fx.iter_mut().chain(&mut c.afx).for_each(|e| map_effect(e, up));
-        crate::transition::map_pictures(c, &mut |mut i| {
+        if crate::samples::has(&c.afx) {
+            let to = |mut i: Id| {
+                up(&mut i);
+                Some(i)
+            };
+            crate::samples::renamed(&mut c.afx, &mut |i| to(i), &mut |i| to(i));
+        }
+        crate::transition::map_driven(c, &mut |mut i| {
             up(&mut i);
             Some(i)
         });
@@ -154,6 +172,7 @@ fn map_clip(c: &mut ClipRef, up: Up) {
 fn map_feed(f: &mut crate::Feed, up: Up) {
     up(&mut f.out);
     up(&mut f.vca);
+    up(&mut f.layer_of);
     for s in &mut f.sends {
         up(&mut s.id);
         up(&mut s.bus);
@@ -171,7 +190,7 @@ fn map_duck(p: &mut ParamSet, up: Up) {
 }
 fn map_ids(p: &mut Project, up: Up) {
     let fresh = p.up_to_date();
-    for mut m in std::mem::take(&mut p.media).into_values() {
+    for mut m in std::mem::take(&mut p.media).into_inner().into_values() {
         changed(&mut m, |m| {
             up(&mut m.id);
             up(&mut m.bin);
@@ -204,33 +223,7 @@ fn map_ids(p: &mut Project, up: Up) {
         up(&mut j.sequence);
     }
     for mut s in std::mem::take(&mut p.sequences).into_values() {
-        changed(&mut s, |s| {
-            up(&mut s.id);
-            up(&mut s.bin);
-            s.markers.iter_mut().for_each(|m| up(&mut m.id));
-            s.grade.iter_mut().for_each(|g| map_grade(g, up));
-            s.master_fx.iter_mut().for_each(|e| up(&mut e.id));
-            s.fx.iter_mut().for_each(|e| map_effect(e, up));
-            for b in &mut s.buses {
-                changed(b, |b| {
-                    up(&mut b.id);
-                    map_duck(&mut b.audio, up);
-                    b.afx.iter_mut().for_each(|e| up(&mut e.id));
-                    map_feed(&mut b.feed, up);
-                })
-            }
-            s.vcas.iter_mut().for_each(|v| up(&mut v.id));
-            for t in s.tracks_mut() {
-                changed(t, |t| {
-                    up(&mut t.id);
-                    map_duck(&mut t.audio, up);
-                    t.afx.iter_mut().for_each(|e| up(&mut e.id));
-                    t.fx.iter_mut().for_each(|e| map_effect(e, up));
-                    map_feed(&mut t.feed, up);
-                    t.clips.iter_mut().for_each(|c| map_clip(c, up));
-                })
-            }
-        });
+        changed(&mut s, |s| map_sequence(s, up));
         p.sequences.insert(s.id, s);
     }
     let new = |mut id: Id| {
@@ -267,6 +260,42 @@ pub fn redirect_media(p: &mut Project, to: &BTreeMap<Id, Id>) {
     changed(&mut p.story, |s| s.variants.values_mut().flat_map(|v| v.made.values_mut()).for_each(|c| map_clip(c, &up)));
     p.renew(&fresh);
 }
+fn map_sequence(s: &mut Sequence, up: Up) {
+    up(&mut s.id);
+    up(&mut s.bin);
+    s.markers.iter_mut().for_each(|m| up(&mut m.id));
+    s.grade.iter_mut().for_each(|g| map_grade(g, up));
+    s.master_fx.iter_mut().for_each(|e| up(&mut e.id));
+    s.fx.iter_mut().for_each(|e| map_effect(e, up));
+    for b in &mut s.buses {
+        changed(b, |b| {
+            up(&mut b.id);
+            map_duck(&mut b.audio, up);
+            b.afx.iter_mut().for_each(|e| up(&mut e.id));
+            map_feed(&mut b.feed, up);
+        })
+    }
+    s.vcas.iter_mut().for_each(|v| {
+        up(&mut v.id);
+        up(&mut v.vca);
+    });
+    s.folders.iter_mut().for_each(|f| up(&mut f.id));
+    s.linked.iter_mut().for_each(|l| {
+        up(&mut l.id);
+        l.members.iter_mut().for_each(up);
+    });
+    for t in s.tracks_mut() {
+        changed(t, |t| {
+            up(&mut t.id);
+            map_duck(&mut t.audio, up);
+            t.afx.iter_mut().for_each(|e| up(&mut e.id));
+            t.fx.iter_mut().for_each(|e| map_effect(e, up));
+            map_feed(&mut t.feed, up);
+            up(&mut t.folder);
+            t.clips.iter_mut().for_each(|c| map_clip(c, up));
+        })
+    }
+}
 fn map_variant(mut v: Variant, up: Up) -> Variant {
     let new = |mut id: Id| {
         up(&mut id);
@@ -279,6 +308,9 @@ fn map_variant(mut v: Variant, up: Up) -> Variant {
         Some((id, n)) => id.parse().map(|i| format!("{}.{n}", new(i))).unwrap_or(k),
         None => k.parse().map(|i| new(i).to_string()).unwrap_or(k),
     };
+    if let Some(s) = &mut v.laid {
+        changed(s, |s| map_sequence(s, up))
+    }
     v.made = v.made.into_iter().map(|(k, mut c)| {
         map_clip(&mut c, up);
         (key(k), c)
@@ -290,7 +322,7 @@ fn same_file(a: &MediaItem, b: &MediaItem) -> bool {
     a.path == b.path || a.info.fingerprint != 0 && a.info.fingerprint == b.info.fingerprint && a.info.file_size == b.info.file_size
 }
 /// Two items that stand for each other: the same file, judged and used the same way.
-fn alike(a: &MediaItem, b: &MediaItem) -> bool {
+pub(crate) fn alike(a: &MediaItem, b: &MediaItem) -> bool {
     same_file(a, b)
         && (a.limit, a.range_override, a.exposure, a.channel_mode, &a.channel_order) == (b.limit, b.range_override, b.exposure, b.channel_mode, &b.channel_order)
         && a.color_space_override == b.color_space_override
@@ -330,9 +362,14 @@ pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
         }
         p.bins.push(b);
     }
+    for f in std::mem::take(&mut other.media_fields) {
+        if crate::drawn::field(p, &f.name).is_none() {
+            p.media_fields.push(f)
+        }
+    }
     let mut same: BTreeMap<Id, Id> = BTreeMap::new();
     let mut heard = 0;
-    for m in other.media.into_values() {
+    for m in other.media.into_inner().into_values() {
         if let Some(x) = p.media.values_mut().find(|x| alike(x, &m)) {
             same.insert(m.id, x.id);
             out.media_shared += 1;
@@ -471,6 +508,11 @@ pub fn come_home(ours: &mut Project, base: &Project, mut theirs: Project) -> Ret
     for b in &theirs.bins {
         if !ours.bins.iter().any(|x| x.id == b.id) {
             ours.bins.push(b.clone());
+        }
+    }
+    for f in &theirs.media_fields {
+        if crate::drawn::field(ours, &f.name).is_none() {
+            ours.media_fields.push(f.clone())
         }
     }
     for g in &theirs.groups {

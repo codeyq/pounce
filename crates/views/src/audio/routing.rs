@@ -18,6 +18,18 @@ pub const STRINGS: &[Entry] = &[
     ("route.no_sends", "No sends", "没有发送"),
     ("route.to", "Send to {n}", "发送到 {n}"),
     ("route.group_level", "Group fader", "编组推子"),
+    ("route.group_in", "Group lies in", "上级编组"),
+    ("route.group_mute", "Group heard", "编组可听"),
+    ("route.group_solo", "Group solo", "编组独奏"),
+    ("route.coalesce", "Put into its faders", "并入成员推子"),
+    ("route.linked", "Linked controls", "联动控件"),
+    ("route.new_link", "Link the selected strips", "联动所选通道"),
+    ("route.need_two", "Select two strips or more", "请选择两条以上的通道"),
+    ("route.auto_mute", "Automated mute", "自动化静音"),
+    ("route.linked_on", "Linked now", "当前联动"),
+    ("route.linked_what", "What is linked", "联动的控件"),
+    ("route.leave_link", "Take this strip out", "移出此通道"),
+    ("route.gone_link", "Remove the link", "取消联动"),
     ("route.fed_by", "Fed by", "来源"),
     ("route.nothing", "nothing", "无"),
 ];
@@ -38,11 +50,18 @@ fn plain_row(ui: &mut Ui, p: &mut Params, id: &'static str) {
     }
 }
 /// The same for one whose choices are objects of the project: name, menu, reset and address of a row, `pick` is its control.
-fn named_row(ui: &mut Ui, p: &mut Params, id: &'static str, mut pick: impl FnMut(&mut Ui, Rect)) {
+fn named_row(ui: &mut Ui, p: &mut Params, id: &'static str, pick: impl FnMut(&mut Ui, Rect)) {
+    named_as(ui, p, id, "", pick)
+}
+/// With other words than its own.
+fn named_as(ui: &mut Ui, p: &mut Params, id: &'static str, name: &'static str, mut pick: impl FnMut(&mut Ui, Rect)) {
     let Some(i) = p.index(id) else { return };
     let acts = {
         // (whatever it is in the model, here it is a list)
-        let (d, v) = (ParamDesc { kind: ParamKind::Choice, ..p.desc(i) }, p.value(i));
+        let (mut d, v) = (ParamDesc { kind: ParamKind::Choice, ..p.desc(i) }, p.value(i));
+        if !name.is_empty() {
+            d.name = name;
+        }
         let r = ui.alloc_fill(dim::ROW);
         ui.param_frame(r, &d, &v, |ui, _| {
             let r = crate::inspector::grid::named(ui, r, d.name);
@@ -137,6 +156,7 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     if let Some(p) = own {
         p.apply(ui, s);
     }
+    links(ui, s, &q, id, &addr);
     for x in &f.sends {
         send(ui, s, &q, x, &addr);
     }
@@ -206,7 +226,116 @@ fn group(ui: &mut Ui, s: &mut Session, q: &Sequence, own: &mut Params, f: &Feed,
         }
         ui.pop_scope();
         p.apply(ui, s);
+        // the group is an object of its own: heard, alone, in another one
+        ui.push_scope("group");
+        if let Some(mut p) = Params::own(s, &[Obj::Group(f.vca)], |d| matches!(d.id, "enabled" | "solo" | "group")) {
+            p.with_ui(ui);
+            for (id, name) in [("enabled", "route.group_mute"), ("solo", "route.group_solo")] {
+                let Some(i) = p.index(id) else { continue };
+                let acts = {
+                    let (mut d, v) = (p.desc(i), p.value(i));
+                    d.name = tr(name).text;
+                    ui.param_row(&d, &v)
+                };
+                for a in acts {
+                    p.push(id, a);
+                }
+            }
+            // those that it is not above
+            let mut over = vec![(String::new(), tr("route.no_group").text.to_string())];
+            over.extend(q.vcas.iter().filter(|v| q.groups(v.id).all(|x| x.id != f.vca)).map(|v| (format!("group:{}", v.id), v.name.clone())));
+            let items: Vec<Choice> = over.iter().map(|(v, n)| Choice::new(v, n)).collect();
+            let cur = q.vca(f.vca).filter(|v| v.vca != 0).map(|v| format!("group:{}", v.vca)).unwrap_or_default();
+            let mut k = over.iter().position(|n| n.0 == cur).unwrap_or(0);
+            let was = k;
+            if over.len() > 1 {
+                named_as(ui, &mut p, "group", tr("route.group_in").text, |ui, r| drop(Dropdown::new(Caption::keyed("value", tr("route.group_in").text), &items).at(r).show(ui, &mut k)));
+            }
+            p.apply(ui, s);
+            if k != was {
+                s.run(ui, "param_set", json!({"target": format!("group:{}", f.vca), "values": {"group": over[k].0}}));
+            }
+        }
+        let mut r = ui.alloc_fill(28.0).inset2(10.0, 3.0);
+        let b = r.cut_r(150.0);
+        if Button::new(tr("route.coalesce").text).at(b).show(ui).clicked {
+            s.run(ui, "audio_bus", json!({"op": "coalesce", "group": format!("group:{}", f.vca), "label": tr("route.coalesce").text}));
+        }
+        ui.pop_scope();
     }
+}
+/// Parameters of a strip and words that can be linked, with their names.
+fn linkable() -> Vec<(&'static str, &'static str)> {
+    let t = schemas::track_audio();
+    let name = |id: &str| t.def(id).map_or("", |d| pn_ui::i18n::pick(d.en, d.zh));
+    vec![
+        ("volume", name("volume")),
+        ("pan", name("pan")),
+        ("width", name("width")),
+        ("muted", tr("audio.mute").text),
+        ("mute", tr("route.auto_mute").text),
+        ("solo", tr("audio.solo").text),
+        ("automation", tr("audio.mode").text),
+        ("eq", tr("audio.eq").text),
+        ("gate", tr("audio.gate").text),
+        ("compressor", tr("audio.compressor").text),
+        ("limiter", tr("audio.limiter").text),
+        ("duck", tr("audio.ducking").text),
+    ]
+}
+/// Links of a strip: which controls move with those of others.
+fn links(ui: &mut Ui, s: &mut Session, q: &Sequence, id: Id, addr: &str) {
+    let mine: Vec<Linked> = q.linked.iter().filter(|l| l.members.contains(&id)).cloned().collect();
+    let chosen: Vec<String> = s.sel.iter().filter(|o| strip_id(o).is_some_and(|i| i != 0)).map(|o| s.addr(o)).collect();
+    let r = row(ui, tr("route.linked").text);
+    let words = if mine.is_empty() { tr("route.no_group").text.to_string() } else { mine.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ") };
+    let press = Button::new(&words).at(r).show(ui);
+    let picked = ui.menu_button(&press, || {
+        let mut m = Menu::new().item("new", tr("route.new_link").text).unavailable((chosen.len() < 2).then(|| tr("route.need_two").text));
+        for l in &q.linked {
+            if !mine.iter().any(|x| x.id == l.id) {
+                m = m.item(&format!("join:{}", l.id), l.name.clone());
+            }
+        }
+        for l in &mine {
+            m = m.section(l.name.clone()).item(&format!("on:{}", l.id), tr("route.linked_on").text).checked(!l.off);
+            let mut what = Menu::new();
+            for (w, n) in linkable() {
+                what = what.item(&format!("what:{}:{w}", l.id), n).checked(l.params.iter().any(|p| p == w));
+            }
+            m = m.sub(format!("{}##what", tr("route.linked_what").text), what).item(&format!("leave:{}", l.id), tr("route.leave_link").text).item(&format!("gone:{}", l.id), tr("route.gone_link").text);
+        }
+        m
+    });
+    let Some(x) = picked else { return };
+    let link = |x: &str| format!("link:{x}");
+    let label = tr("route.linked").text;
+    let args = match x.split_once(':') {
+        None => json!({"op": "link", "sources": chosen, "label": label}),
+        Some(("join", l)) => json!({"op": "link", "link": link(l), "sources": [addr], "label": label}),
+        Some(("on", l)) => {
+            let on = mine.iter().any(|m| m.id.to_string() == l && m.off);
+            json!({"op": "link", "link": link(l), "on": on, "label": label})
+        }
+        Some(("leave", l)) => json!({"op": "unlink", "link": link(l), "sources": [addr], "label": label}),
+        Some(("gone", l)) => json!({"op": "unlink", "link": link(l), "label": label}),
+        Some((_, rest)) => {
+            let (l, w) = rest.split_once(':').unwrap_or((rest, ""));
+            let Some(m) = mine.iter().find(|m| m.id.to_string() == l) else { return };
+            let mut v = m.params.clone();
+            match v.iter().position(|p| p == w) {
+                Some(i) => drop(v.remove(i)),
+                None => v.push(w.into()),
+            }
+            if v.is_empty() {
+                // a link of nothing is none
+                json!({"op": "unlink", "link": link(l), "label": label})
+            } else {
+                json!({"op": "link", "link": link(l), "params": v, "label": label})
+            }
+        }
+    };
+    s.run(ui, "audio_bus", args);
 }
 fn send(ui: &mut Ui, s: &mut Session, q: &Sequence, x: &SendTo, addr: &str) {
     let t = ui.theme;

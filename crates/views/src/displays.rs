@@ -121,7 +121,9 @@ pub fn restore(ui: &Ui, s: &mut Session) {
 // -------------------------------------------------------------------- commands and menu
 pub fn update(ui: &mut Ui, s: &mut Session) {
     let now = ui.plat.displays();
-    if now != s.win.displays {
+    // (how bright a display can be at the moment changes by itself)
+    let same = now.len() == s.win.displays.len() && now.iter().zip(&s.win.displays).all(|(a, b)| Display { now: 0.0, ..a.clone() } == Display { now: 0.0, ..b.clone() });
+    if !same {
         // a picture on a display that was unplugged is gone; it returns with the display
         for d in std::mem::take(&mut s.win.displays) {
             if !now.iter().any(|x| key(x) == key(&d)) && feed_on(ui, &d) {

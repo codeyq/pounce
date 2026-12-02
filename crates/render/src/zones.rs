@@ -73,6 +73,41 @@ pub fn rising(steps: &mut [Step]) {
     }
     widen(steps, hi)
 }
+/// Zones that share every tone between them (`hdr_space` perceptual): six of them between five limits, each limit a smooth step; what a step takes from one
+/// zone the next one has, so that their weights are one together.
+pub struct Shared {
+    /// Where black, dark, shadow, light and highlight end.
+    pub limits: [f32; 5],
+    pub half: f32,
+}
+impl Shared {
+    /// Of the limits of the wheels: upper ones of the three dark zones, lower ones of the three light zones. Shadow and light meet in the middle between theirs;
+    /// a limit that lies under the one before it lies at it.
+    pub fn new(dark: [f32; 4], light: [f32; 4]) -> Shared {
+        let mut l = [dark[0], dark[1], 0.5 * (dark[2] + light[0]), light[1], light[2]];
+        (1..5).for_each(|i| l[i] = l[i].max(l[i - 1]));
+        Shared { limits: l, half: dark[3].max(0.05) }
+    }
+    /// Weights of black, dark, shadow, light, highlight, specular.
+    pub fn weights(&self, x: f32) -> [f32; 6] {
+        let s = self.limits.map(|at| Step { at, half: self.half, amount: [0.0; 3] }.weight(x));
+        [1.0 - s[0], s[0] - s[1], s[1] - s[2], s[2] - s[3], s[3] - s[4], s[4]]
+    }
+    /// `N` entries of what the zones do: exposure in stops, which tones keep their order under, and three numbers that are mixed by the weights.
+    pub fn bake(&self, exposure: [f32; 6], other: [[f32; 3]; 6]) -> Vec<f32> {
+        let mut steps: Vec<Step> = (0..5).map(|i| Step { at: self.limits[i], half: self.half, amount: [exposure[i + 1] - exposure[i]; 3] }).collect();
+        rising(&mut steps);
+        (0..N)
+            .flat_map(|i| {
+                let x = FIRST + SPAN * i as f32 / (N - 1) as f32;
+                let w = self.weights(x);
+                let e = exposure[0] + steps.iter().map(|s| s.amount[0] * s.weight(x)).sum::<f32>();
+                let o: [f32; 3] = std::array::from_fn(|k| (0..6).map(|z| w[z] * other[z][k]).sum());
+                [e, o[0], o[1], o[2]]
+            })
+            .collect()
+    }
+}
 /// Exposure zones over luminance.
 #[derive(Clone, Debug, Default)]
 pub struct Zones {

@@ -43,7 +43,7 @@ fn side(app: &App, seq: &SequenceRef, s: &str) -> Result<Side> {
         let f = std::path::Path::new(&x.image_path);
         ensure!(f.exists(), "no picture: the one of still:{id} '{}' is missing: there is no file {}", x.name, f.display());
         // as `still` renders them
-        return Ok(Side::Picture(pn_media::load_image(f)?, Quality::Normal));
+        return Ok(Side::Picture(pn_render::sizing::reference_image(pn_media::load_image(f)?, &x.sizing, (seq.width, seq.height))?, Quality::Normal));
     }
     // a file; of a movie a time may follow: "/x/film.mov@12.5"
     let (path, at) = match s.rsplit_once('@') {

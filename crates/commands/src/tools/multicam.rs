@@ -6,12 +6,13 @@ use pn_model::edit as ed;
 use pn_model::edit::{Angle, MulticamSpec, Recording, Switch};
 use std::sync::Arc;
 
+const SOUNDS: &[&str] = &["locked", "follow", "mix", "tracks", "adaptive"];
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "multicam", title: "Multicam", zh: "多机位", core: false, ro: false, destr: false, idem: false,
             ops: &["create", "auto_group", "info", "set", "add_angle", "remove_angle", "resync", "switch", "auto_switch", "audio", "grade", "flatten", "join"],
-            desc: "op=create(media, method: see media_sync, offsets?, name?, names=camera|file|reel|number, angles?:[{name, media:[..]}], sound=locked|follow|mix, sound_angle?, place?=true) puts recordings on one clock and makes a multicam timeline; recordings of one camera that do not overlap share an angle; what does not match is left out and named ; auto_group(media? default all, by=overlap|camera|scene|folder|bin, min=2) finds which recordings belong together by timecode or recording date and makes a multicam clip of each group (dry_run lists the groups) ; info(timeline|clip) angles with names, recordings, drift, users ; set(timeline|clip, angle, name?, enabled?, shift? seconds, to? place) ; add_angle(timeline|clip, media, method, name?) ; remove_angle(timeline|clip, angle) ; resync(timeline|clip, method) measures again and moves the angles ; switch(clip, angle, at=playhead, cut=true, av=auto|video|audio|both) or switch(clip, cuts:[{at, angle}]) as one step: from each time on the angle is shown up to the next cut there; av=auto: the sound follows when the multicam clip says so ; auto_switch(clip, rules:{min_shot 2, max_shot 12, reaction 2.5, lead 0.2, opening 0, wide:[angles]}, from?, to?) shows who speaks, by the levels of the angles' sound; dry_run returns the cuts ; audio(clip|clips, mode=locked|follow|mix, angle?) ; grade(clips, per=over|replace|angle) how their own grade meets that of their angle: over (default) is made on the angle as it is graded, replace stands in its place (and starts as a copy of it), angle sets the own grade aside; both are kept ; flatten(clips) replaces them by the recordings they show ; join(timeline?, clip) removes cuts between the same angle. Angles count from 0, or are named.",
-            schema: || obj(json!({"media": strs("media ids"), "angles": objs("Angles by hand: {name, media:[ids]}."), "method": en(METHODS, "How recordings are put on one clock (default auto)."), "offsets": nums("method=offset: seconds, in the order of media."), "marker": st("method=marker: the name of the marker that counts."), "distances": nums("Metres from each microphone to the event."), "reference": st("Media whose clock counts."), "max_offset": num("Largest offset searched, seconds."), "least": num("Least confidence (default 0.5)."), "names": en(&["camera", "file", "reel", "number"], "What angles are called."), "name": st("Name."), "sound": en(&["locked", "follow", "mix"], "What is heard (default locked)."), "sound_angle": any("The angle that is heard."), "place": boolean("Append it to the active timeline."), "bin": st("Bin for the originals (made when missing)."), "by": en(&["overlap", "camera", "scene", "folder", "bin"], "auto_group: what keeps groups apart besides time."), "min": int("auto_group: least number of angles."), "timeline": st("Multicam timeline (info, set, ...); for clips: the timeline they are on."), "multicam": st("Multicam timeline."), "clip": st("Multicam clip."), "clips": clips_s(), "angle": any("Angle from 0, or its name."), "enabled": boolean("In the grid and the mix."), "shift": num("Seconds, positive = later."), "to": any("set: new place of the angle; auto_switch: end time."), "from": time_s(), "at": time_s(), "cut": boolean("false: the whole clip changes."), "cuts": objs("{at, angle}"), "av": en(&["auto", "video", "audio", "both"], "What changes."), "pass": st("Presses with the same word join into one undo step (live switching)."), "rules": free("Rules of auto_switch."), "mode": en(&["locked", "follow", "mix"], "Sound."), "per": en(&["over", "replace", "angle"], "Grade.")})), run }.into(),
+            desc: "op=create(media, method: see media_sync, offsets?, name?, names=camera|file|reel|number, angles?:[{name, media:[..]}], sound=locked|follow|mix|tracks|adaptive, sound_angle?, place?=true) puts recordings on one clock and makes a multicam timeline; recordings of one camera that do not overlap share an angle; what does not match is left out and named ; auto_group(media? default all, by=overlap|camera|scene|folder|bin, min=2) finds which recordings belong together by timecode or recording date and makes a multicam clip of each group (dry_run lists the groups) ; info(timeline|clip) angles with names, recordings, drift, users ; set(timeline|clip, angle, name?, enabled?, shift? seconds, to? place) ; add_angle(timeline|clip, media, method, name?) ; remove_angle(timeline|clip, angle) ; resync(timeline|clip, method) measures again and moves the angles ; switch(clip, angle, at=playhead, cut=true, av=auto|video|audio|both) or switch(clip, cuts:[{at, angle}]) as one step: from each time on the angle is shown up to the next cut there; av=auto: the sound follows when the multicam clip says so ; auto_switch(clip, rules:{min_shot 2, max_shot 12, reaction 2.5, lead 0.2, opening 0, wide:[angles], lips true}, from?, to?) shows who speaks, by the levels of the angles' sound and (lips) by the mouths in their pictures: where a picture shows one face, the mouth that moves speaks when the microphones do not tell, and one that rests does not; of a picture with no face, several, or one that is turned away the sound alone decides, and that is said (lips in the result); dry_run returns the cuts ; audio(clip|clips, mode, angle?): locked is one angle all the time (the reference, angle), follow the angle that is seen, mix all of them together, tracks one angle with every track that it recorded on a track of its own, adaptive one angle with all recorded channels as the channels of one sound (on a track of 3 or more channels each stays by itself) ; grade(clips, per=over|replace|angle) how their own grade meets that of their angle: over (default) is made on the angle as it is graded, replace stands in its place (and starts as a copy of it), angle sets the own grade aside; both are kept ; flatten(clips) replaces them by the recordings they show ; join(timeline?, clip) removes cuts between the same angle. Angles count from 0, or are named.",
+            schema: || obj(json!({"media": strs("media ids"), "angles": objs("Angles by hand: {name, media:[ids]}."), "method": en(METHODS, "How recordings are put on one clock (default auto)."), "offsets": nums("method=offset: seconds, in the order of media."), "marker": st("method=marker: the name of the marker that counts."), "distances": nums("Metres from each microphone to the event."), "reference": st("Media whose clock counts."), "max_offset": num("Largest offset searched, seconds."), "least": num("Least confidence (default 0.5)."), "names": en(&["camera", "file", "reel", "number"], "What angles are called."), "name": st("Name."), "sound": en(SOUNDS, "What is heard (default locked)."), "sound_angle": any("The angle that is heard."), "place": boolean("Append it to the active timeline."), "bin": st("Bin for the originals (made when missing)."), "by": en(&["overlap", "camera", "scene", "folder", "bin"], "auto_group: what keeps groups apart besides time."), "min": int("auto_group: least number of angles."), "timeline": st("Multicam timeline (info, set, ...); for clips: the timeline they are on."), "multicam": st("Multicam timeline."), "clip": st("Multicam clip."), "clips": clips_s(), "angle": any("Angle from 0, or its name."), "enabled": boolean("In the grid and the mix."), "shift": num("Seconds, positive = later."), "to": any("set: new place of the angle; auto_switch: end time."), "from": time_s(), "at": time_s(), "cut": boolean("false: the whole clip changes."), "cuts": objs("{at, angle}"), "av": en(&["auto", "video", "audio", "both"], "What changes."), "pass": st("Presses with the same word join into one undo step (live switching)."), "rules": free("Rules of auto_switch."), "mode": en(SOUNDS, "Sound."), "per": en(&["over", "replace", "angle"], "Grade.")})), run }.into(),
     ]
 }
 fn any(d: &str) -> Value {
@@ -55,6 +56,8 @@ fn sound_mode(s: Option<&str>) -> AngleSound {
     match s {
         Some("follow") => AngleSound::Follow,
         Some("mix") => AngleSound::Mix,
+        Some("tracks") => AngleSound::Tracks,
+        Some("adaptive") => AngleSound::Adaptive,
         _ => AngleSound::Locked,
     }
 }
@@ -165,7 +168,7 @@ fn describe(p: &Project, s: &Sequence) -> Value {
                 o
             };
             let users = ed::angle_users(p, s.id, i).len();
-            json!({"angle": i, "name": ed::angle_name(s, i), "enabled": !s.list(TrackKind::Video).get(i).or(s.audio.get(i)).is_some_and(|t| t.muted), "picture": !v.is_empty(), "sound": !snd.is_empty(), "recordings": if v.is_empty() { &snd } else { &v }.iter().map(one).collect::<Vec<_>>(), "shown_by": users})
+            json!({"angle": i, "name": ed::angle_name(s, i), "enabled": !s.list(TrackKind::Video).get(i).or(s.audio.get(i)).is_some_and(|t| t.muted), "picture": !v.is_empty(), "sound": !snd.is_empty(), "sound_tracks": ed::recorded_tracks(p, s, i), "recordings": if v.is_empty() { &snd } else { &v }.iter().map(one).collect::<Vec<_>>(), "shown_by": users})
         })
         .collect();
     let sound = serde_json::to_value(s.angle_sound).unwrap_or(Value::Null);
@@ -559,7 +562,7 @@ fn audio(app: &App, a: &Args) -> Result<Out> {
             (s, Some((seq, c)))
         }
     };
-    let mode = sound_mode(Some(a.str("mode").or(a.str("sound")).context("mode is required: locked, follow or mix")?));
+    let mode = sound_mode(Some(a.str("mode").or(a.str("sound")).context("mode is required: locked, follow, mix, tracks or adaptive")?));
     let angle = a.get("angle").map(|v| angle_of(v, &s)).transpose()?.map(|i| i as u32);
     let (seq, clips) = match &on {
         None => (0, vec![]),
@@ -586,7 +589,7 @@ fn auto_switch(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 let l = w.as_array().cloned().unwrap_or(vec![w]);
                 v["wide"] = json!(l.iter().map(|x| angle_of(x, &s)).collect::<Result<Vec<_>>>()?);
             }
-            serde_json::from_value(v).context("rules: min_shot, max_shot, reaction, lead, opening (seconds) and wide (angles)")?
+            serde_json::from_value(v).context("rules: min_shot, max_shot, reaction, lead, opening (seconds), wide (angles) and lips (true: mouths are looked at)")?
         }
     };
     for (n, v, hi) in [("min_shot", rules.min_shot, 60.0), ("max_shot", rules.max_shot, 600.0), ("reaction", rules.reaction, 60.0), ("lead", rules.lead, 5.0), ("opening", rules.opening, 60.0)] {
@@ -618,7 +621,8 @@ fn auto_switch(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let mut whose: Vec<usize> = vec![];
     for (i, track) in s.audio.iter().enumerate() {
         ensure!(!(c.cancelled)(), "cancelled");
-        (c.progress)(i as f64 / s.audio.len().max(1) as f64, &format!("listening to {}", ed::angle_name(&s, i)));
+        let listening = if rules.lips { 0.2 } else { 1.0 };
+        (c.progress)(listening * i as f64 / s.audio.len().max(1) as f64, &format!("listening to {}", ed::angle_name(&s, i)));
         let mut mix = vec![-200.0f32; n];
         for x in track.clips.iter().filter(|x| x.kind == ClipKind::Media) {
             let Some(m) = p.media_item(x.media).filter(|m| m.info.has_audio()) else { continue };
@@ -637,7 +641,7 @@ fn auto_switch(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             whose.push(i);
         }
     }
-    ensure!(lv.len() > 1, "switching by voice needs the sound of at least two angles: '{}' has {}", s.name, lv.len());
+    ensure!(!lv.is_empty(), "switching by voice needs sound: no angle of '{}' has any", s.name);
     // an angle without a picture (a recorder) is heard, not shown
     let pictured = |i: usize| s.video.get(i).is_some_and(|t| !t.clips.is_empty() && !t.muted);
     let mut voices: Vec<switch::Voice> = switch::speakers(&lv)
@@ -648,6 +652,20 @@ fn auto_switch(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             v => v,
         })
         .collect();
+    let mut seen = Value::Null;
+    let mut said: Vec<String> = vec![];
+    let mut faces = 0;
+    if rules.lips {
+        let heard = switch::speech(&lv);
+        let l = mouths(&p, c, &s, inner0, &heard, &pictured)?;
+        faces = l.iter().filter(|x| x.motion.iter().any(Option::is_some)).count();
+        said = l.iter().filter_map(|x| x.why.as_ref().map(|w| format!("angle {} '{}': {w}; its sound alone decides", x.angle, ed::angle_name(&s, x.angle)))).collect();
+        seen = l.iter().map(|x| json!({"angle": x.angle, "name": ed::angle_name(&s, x.angle), "seen_s": (x.seen * 10.0).round() / 10.0, "speaks_s": (x.motion.iter().zip(&heard).filter(|(m, h)| **h && m.is_some_and(|m| m > switch::MOVES)).count() as f64 * switch::STEP * 10.0).round() / 10.0, "not_told": x.why})).collect();
+        let mut of: Vec<Vec<Option<f32>>> = vec![vec![None; n]; angles];
+        l.into_iter().for_each(|x| of[x.angle] = x.motion);
+        voices = switch::with_lips(&voices, &heard, &of);
+    }
+    ensure!(lv.len() > 1 || faces > 0, "switching by voice needs the sound of at least two angles, or faces that can be seen: '{}' has the sound of {}{}", s.name, lv.len(), said.iter().map(|x| format!("; {x}")).collect::<String>());
     // nobody named a wide shot: one whose microphone (almost) never had a voice of its own shows the room
     if a.get("rules").and_then(|r| r.get("wide")).is_none() {
         let spoken = |i: usize| voices.iter().filter(|v| **v == switch::Voice::One(i)).count();
@@ -693,5 +711,70 @@ fn auto_switch(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         ed::join_angles(p, seq.id, s.id)?;
         Ok(n)
     })?;
-    Ok(with(info, json!({"cuts": show, "voices": heard, "wide": rules.wide, "changed": changed})).into())
+    let mut o = with(info, json!({"cuts": show, "voices": heard, "wide": rules.wide, "changed": changed}));
+    if !seen.is_null() {
+        o["lips"] = seen
+    }
+    said.into_iter().for_each(|w| warn(&mut o, Some(w)));
+    Ok(o.into())
+}
+/// The mouth of the one face that the picture of an angle shows.
+struct Mouth {
+    angle: usize,
+    /// How much it moves at every step; None: it cannot be told.
+    motion: Vec<Option<f32>>,
+    /// Seconds in which one face was seen.
+    seen: f64,
+    /// Why nothing can be told of it.
+    why: Option<String>,
+}
+/// Looks at the pictures of the angles where somebody speaks.
+fn mouths(p: &ProjectRef, c: &Ctx, s: &Sequence, inner0: Time, heard: &[bool], pictured: &dyn Fn(usize) -> bool) -> Result<Vec<Mouth>> {
+    use pn_vision::lips::{Seen, WINDOW, motion};
+    let n = heard.len();
+    // stretches of speech, with what is looked at around them
+    let mut parts: Vec<(f64, f64)> = vec![];
+    for k in (0..n).filter(|k| heard[*k]) {
+        let (a, b) = ((k as f64 * switch::STEP - WINDOW).max(0.0), (k + 1) as f64 * switch::STEP + WINDOW);
+        match parts.last_mut() {
+            Some(x) if a <= x.1 => x.1 = b,
+            _ => parts.push((a, b)),
+        }
+    }
+    let list: Vec<usize> = (0..s.video.len()).filter(|i| pictured(*i)).collect();
+    let mut out = vec![];
+    for (done, angle) in list.iter().enumerate() {
+        let share = 0.8 / list.len() as f64;
+        let name = ed::angle_name(s, *angle);
+        let (mut all, mut why): (Vec<(f64, Seen)>, Option<String>) = (vec![], None);
+        for x in s.video[*angle].clips.iter().filter(|x| x.kind == ClipKind::Media) {
+            ensure!(!(c.cancelled)(), "cancelled");
+            let (from, to) = (x.start.secs() - inner0.secs(), x.end().secs() - inner0.secs());
+            let own: Vec<(f64, f64)> = parts.iter().map(|q| (q.0.max(from), q.1.min(to))).filter(|q| q.1 > q.0).collect();
+            let source = |t: f64| (inner0.secs() + t - x.start.secs()) * x.speed + x.src_in.secs();
+            let Some(m) = p.media_item(x.media).filter(|_| !own.is_empty()) else { continue };
+            let spans: Vec<(Time, Time)> = own.iter().map(|q| (Time::from_secs(source(q.0)), Time::from_secs(source(q.1)))).collect();
+            let ctl = pn_vision::frames::Ctl { progress: &|f| (c.progress)(0.2 + share * (done as f64 + f), &format!("looking at {name}")), cancelled: &|| (c.cancelled)() };
+            match super::vision::lips::seen(m, x.stream, &spans, &ctl) {
+                Ok(v) => all.extend(v.into_iter().map(|(t, w)| ((t - x.src_in.secs()) / x.speed + x.start.secs() - inner0.secs(), w))),
+                Err(e) => {
+                    ensure!(!(c.cancelled)(), "cancelled");
+                    why = Some(format!("its picture cannot be looked at ({e:#})"))
+                }
+            }
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let v: Vec<Option<f32>> = (0..n).map(|k| if heard[k] { motion(&all, (k as f64 + 0.5) * switch::STEP) } else { None }).collect();
+        let count = |f: &dyn Fn(&Seen) -> bool| all.iter().filter(|x| f(&x.1)).count();
+        let told = v.iter().flatten().count();
+        let speaks = heard.iter().filter(|h| **h).count();
+        if why.is_none() && told * 2 < speaks {
+            let (none, several, unclear) = (count(&|x| *x == Seen::Nobody), count(&|x| *x == Seen::Several), count(&|x| *x == Seen::Unclear));
+            let most = none.max(several).max(unclear);
+            why = Some(if all.is_empty() { "it has no picture where somebody speaks" } else if most == several { "its picture shows several faces that cannot be told apart" } else if most == unclear { "its face is turned away or too small to tell" } else { "its picture shows no face" }.to_string());
+        }
+        let step = if all.len() > 1 { parts.iter().map(|q| q.1 - q.0).sum::<f64>() / all.len() as f64 } else { 0.0 };
+        out.push(Mouth { angle: *angle, motion: v, seen: count(&|x| matches!(x, Seen::One(_))) as f64 * step, why });
+    }
+    Ok(out)
 }

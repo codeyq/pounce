@@ -11,6 +11,7 @@
 //! | Camera motion, stabilization | [`camera::analyze`], [`stabilize::analyze`], [`stabilize::Stabilization::transform`] |
 //! | Faces, people | [`faces::analyze`], [`faces::group`], [`faces::find`] |
 //! | Masks | [`mask::segment`], [`mask::MaskTrack::texture`] |
+//! | How near everything is, guessed | [`depth::guess`] |
 //! | Reframe to another aspect | [`reframe::sight`], [`reframe::ReframePath::plan`], [`reframe::ReframePath::keys`] |
 //! | What a reframing holds | [`framed::held`], [`framed::only`] |
 //! | Similar pictures, duplicates, labels | [`search::index`], [`search::find`], [`search::duplicates`] |
@@ -33,6 +34,7 @@
 pub mod apple;
 pub mod camera;
 pub mod cloud;
+pub mod depth;
 pub mod faces;
 mod fit;
 pub mod framed;
@@ -40,10 +42,13 @@ pub mod frames;
 pub mod geom;
 pub mod image;
 pub mod keys;
+pub mod lens;
+pub mod lips;
 mod klt;
 pub mod mask;
 pub mod object;
 pub mod palette;
+pub mod screens;
 mod path;
 pub mod point;
 pub mod quality;
@@ -57,3 +62,4 @@ pub mod stats;
 pub mod synth;
 pub mod text;
 pub mod track;
+pub mod writing;

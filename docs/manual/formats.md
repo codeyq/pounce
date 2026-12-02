@@ -20,19 +20,24 @@ So check the first clip of your camera: Input colour space in the Inspector says
 | DJI Mini 4 Pro | 4K to 60 and 100, FHD to 200, vertical 2.7K; H.265, H.264 | D-Log M (approximation), HLG, normal |
 | iPhone and other ProRes cameras | 1080p to 4K 120; ProRes and H.265 | Apple Log, Apple Log 2, HLG, Dolby Vision 8.4 (its base layer), variable rates |
 
-DJI's low-resolution copies (LRF) and the copies of other cameras beside the files are found and used as proxies when they hold the same frames. Recordings in pieces (GoPro chapters, DJI pieces of 4 GB, AVCHD, P2) are one item.
+DJI's low-resolution copies (LRF) and the copies of other cameras beside the files are found and used as proxies when they hold the same frames. Recordings in pieces (GoPro chapters, DJI pieces of 4 GB, AVCHD, P2) are one item. Where a maker has a name for a kind of recording (XAVC S, XAVC Intra, XDCAM HD422, XF-AVC, AVC-Intra and others), the Inspector shows it.
+
+Recordings that the camera made upright, upside down or mirrored are shown as they were meant, at the size they have then. Rotation of an item turns it further ([Media](media.md)).
 
 ## Reading
 
 | | |
 |---|---|
-| H.264 | 8 bit 4:2:0, 10 bit 4:2:0 and 4:2:2 |
+| H.264 | 8 bit 4:2:0, 10 bit 4:2:0 and 4:2:2; interlaced too, AVC-Intra 50, 100 and 200, XAVC Intra and Long, XF-AVC among them. Interlaced 10 bit and 4:2:2 are decoded by Pounce on the processor: create proxies if they do not play smoothly |
 | H.265 | 8 and 10 bit 4:2:0, 10 bit 4:2:2 and 4:4:4, alpha; 12 bit in software |
 | ProRes | all kinds, with alpha |
 | ProRes RAW, RAW HQ | developed by Pounce, with exposure, temperature, tint, highlights; measured with generated files, not yet with recordings |
-| AV1, VP9, MPEG-2, MPEG-4 Simple Profile, Motion JPEG | 8 and 10 bit where the codec has it |
-| DNxHD, DNxHR | by Pounce; without alpha |
-| Photographs | JPEG, PNG, TIFF, HEIC, EXR, DPX, camera RAW (NEF, ARW, DNG and what else macOS develops), PSD and PSB, SVG, PDF |
+| AV1, VP9, MPEG-4 Simple Profile, Motion JPEG | 8 and 10 bit where the codec has it |
+| MPEG-2 | 4:2:0 and 4:2:2: XDCAM and XDCAM HD422, HDV, program and transport streams |
+| DV | DV, DVCPRO, DVCPRO 50; DVCPRO HD where macOS has a decoder |
+| Uncompressed | MOV: v210, 2vuy, yuvs. AVI: v210, UYVY, YUY2, I420, YV12, RGB (1 to 32 bit) |
+| DNxHD, DNxHR | 4:2:2, 4:4:4 and RGB, 8 to 12 bit, by Pounce, with alpha (alpha inside the rows was tried with generated files only) |
+| Photographs | JPEG, PNG, TIFF, HEIC, EXR, DPX (8 to 16 bit), Cineon, camera RAW (NEF, ARW, DNG and what else macOS develops), PSD and PSB, SVG, PDF |
 | Sequences | numbered pictures as stills or as one clip; up to ten missing numbers are named |
 | Animations | GIF, APNG, WebP |
 | Sound | AAC, PCM 16 to 32 bit float, ALAC, MP3, FLAC, Opus, AC-3; 8 to 192 kHz, mono to 7.1 |
@@ -61,9 +66,10 @@ What plays in real time depends on the Mac. On a Mac with M4 Pro 4K60 with grade
 | Nikon N-RAW (NEV) and R3D NE | The same. Use H.265, ProRes or N-Log recordings of the camera |
 | RED R3D | The same |
 | ARRIRAW, Canon Cinema RAW Light, X-OCN, other cinema RAW | Not done |
-| CineForm, DVCPRO HD, XDCAM HD422, AVC-Intra 100 | No decoder in Pounce; Apple's Pro Video Formats or a media extension may add one |
+| DNxHR 4:2:0, Motion JPEG B, RLE and Y800 in AVI | Not done; named when they are opened |
+| CineForm, DVCPRO HD | No decoder in Pounce; Apple's Pro Video Formats or a media extension may add one |
 | MPEG-4 with B-frames, quarter-pel motion or MPEG quantisation (DivX, Xvid) | No decoder; refused when it is opened, with the reason |
-| JPEG 2000, FFV1, Cineon, deep EXR, DTS | Not done |
+| JPEG 2000, FFV1, deep EXR, DTS | Not done |
 | Encrypted or protected media | Not done |
 
 A media extension of macOS that decodes one of these codecs may work, when it is installed and switched on; that has not been tried with the RAW formats.

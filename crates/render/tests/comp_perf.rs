@@ -128,17 +128,129 @@ fn single_nodes_at_uhd() {
     eprintln!("loader alone: {base:.2} ms");
     for kind in comp_kinds::all() {
         let k = comp_kinds::kind(&kind).unwrap();
-        if k.out == comp_kinds::PortType::Mask || k.ports.is_empty() {
+        if k.out != comp_kinds::PortType::Image || k.ports.is_empty() {
             continue;
         }
         let ms = cost(&|p, g, l| {
             let n = add(p, g, &kind, json!({}));
             let m = add(p, g, "mask.ellipse", json!({"softness": 80}));
             for (i, d) in k.ports.iter().enumerate().filter(|x| x.1.id != "mask") {
-                connect_comp_nodes(p, g, if d.ty == comp_kinds::PortType::Mask { m } else { l }, n, i).unwrap()
+                let from = match d.ty {
+                    comp_kinds::PortType::Mask => m,
+                    comp_kinds::PortType::Shape => add(p, g, "shape.star", json!({})),
+                    _ => l,
+                };
+                connect_comp_nodes(p, g, from, n, i).unwrap()
             }
             n
         });
         eprintln!("{kind}: + {:.2} ms", ms - base);
     }
+}
+
+/// What the newer nodes may cost over a loader at UHD, each as it is used. (`tools/perf/quiet`; the numbers are about twice what was measured on the
+/// machine they were set on.)
+#[test]
+#[ignore]
+fn newer_nodes_stay_in_their_budget() {
+    let a = scene_frame(Scene::Vista, W as usize, H as usize);
+    let frames = move |_: &Need| Some(a.clone());
+    let made = |f: &dyn Fn(&mut Project, Id, Id) -> Id| {
+        let (p, s) = Setup::space(W, H, "slog3-sgamut3cine").build();
+        let mut p = Project::clone(&p);
+        let clip = s.video[0].clips[0].id;
+        let (_, g) = comp_of_clips(&mut p, s.id, &[clip], "").unwrap();
+        let l = p.comp(g).unwrap().nodes[0].id;
+        let o = f(&mut p, g, l);
+        connect_comp_nodes(&mut p, g, o, 0, 0).unwrap();
+        (Arc::new(p), s)
+    };
+    let ms = |(p, s): &(ProjectRef, SequenceRef), i: i64| {
+        let o = RenderOpts { exact: true, ..RenderOpts::new(W, H) };
+        gpu_ms(&Plan::build(p, p.seq(s.id).unwrap(), Time::SECOND + s.rate.from_frame(i), &o), &frames, 1)
+    };
+    let alone_ = made(&|_, _, l| l);
+    // interleaved with the loader alone, other moments each time; the least of each: what else the GPU does only adds to it
+    let cost = |f: &dyn Fn(&mut Project, Id, Id) -> Id| -> f64 {
+        let x = made(f);
+        let v: Vec<(f64, f64)> = (0..20).map(|i| (ms(&x, i), ms(&alone_, i))).skip(4).collect();
+        let least = |f: fn(&(f64, f64)) -> f64| v.iter().map(f).fold(f64::MAX, f64::min);
+        least(|x| x.0) - least(|x| x.1)
+    };
+    let behind = |kind: &'static str, v: Value| move |p: &mut Project, g: Id, l: Id| {
+        let n = add(p, g, kind, v.clone());
+        wire(p, g, l, n, comp_kinds::kind(kind).unwrap().ports[0].id);
+        n
+    };
+    let alone = |kind: &'static str, v: Value| move |p: &mut Project, g: Id, _: Id| add(p, g, kind, v.clone());
+    let second = |kind: &'static str, port: &'static str, v: Value| move |p: &mut Project, g: Id, l: Id| {
+        let n = add(p, g, kind, v.clone());
+        wire(p, g, l, n, "image");
+        wire(p, g, l, n, port);
+        n
+    };
+    let custom = |code: &'static str| move |p: &mut Project, g: Id, l: Id| {
+        let mut params = ParamSet::default();
+        params.set_text("code", code);
+        let n = add_comp_node(p, g, &NewNode { kind: "custom".into(), params, ..Default::default() }).unwrap();
+        wire(p, g, l, n, "a");
+        n
+    };
+    type Make = Box<dyn Fn(&mut Project, Id, Id) -> Id>;
+    let list: Vec<(&str, f64, Make)> = vec![
+        ("defocus 30", 24.0, Box::new(behind("filter.defocus", json!({"radius": 30})))),
+        ("defocus 200", 24.0, Box::new(behind("filter.defocus", json!({"radius": 200})))),
+        ("vector blur", 6.0, Box::new(second("filter.vector_blur", "vectors", json!({})))),
+        ("convolve 5 x 5", 8.0, Box::new(behind("filter.convolve", json!({"matrix": "1 4 6 4 1; 4 16 24 16 4; 6 24 36 24 6; 4 16 24 16 4; 1 4 6 4 1"})))),
+        ("median 1", 20.0, Box::new(behind("filter.rank", json!({"radius": 1})))),
+        ("rank 4", 320.0, Box::new(behind("filter.rank", json!({"radius": 4})))),
+        ("rank 8", 320.0, Box::new(behind("filter.rank", json!({"radius": 8})))),
+        ("grow 10", 16.0, Box::new(behind("filter.grow", json!({"radius": 10})))),
+        ("bump", 4.0, Box::new(behind("filter.bump", json!({})))),
+        ("grain", 8.0, Box::new(behind("filter.grain", json!({})))),
+        ("background", 2.0, Box::new(alone("gen.background", json!({"type": "corners"})))),
+        ("plasma", 3.0, Box::new(alone("gen.plasma", json!({})))),
+        ("fractal", 8.0, Box::new(alone("gen.fractal", json!({})))),
+        ("sky", 4.0, Box::new(alone("gen.sky", json!({})))),
+        ("pattern", 3.0, Box::new(alone("shape.pattern", json!({"type": "hexagons"})))),
+        ("halftone", 6.0, Box::new(behind("shape.halftone", json!({})))),
+        ("replicate 3 x 3", 6.0, Box::new(behind("shape.replicate", json!({})))),
+        ("replicate 32 x 32", 90.0, Box::new(behind("shape.replicate", json!({"columns": 32, "rows": 32, "spacing": [60, 34], "scale": 0.03})))),
+        ("displace", 4.0, Box::new(second("warp.displace", "map", json!({})))),
+        ("lens", 4.0, Box::new(behind("warp.lens", json!({"k1": 0.1})))),
+        ("lens back", 8.0, Box::new(behind("warp.lens", json!({"k1": 0.1, "mode": "distort"})))),
+        ("polar", 4.0, Box::new(behind("warp.polar", json!({})))),
+        ("grid 4 x 4", 16.0, Box::new(|p, g, l| {
+            let n = add(p, g, "warp.grid", json!({"columns": 4, "rows": 4}));
+            wire(p, g, l, n, "image");
+            mutate_comp(p, g, |p, c| {
+                let v = (0..25).map(|i| vector::VPoint::corner((i % 5) as f32 / 4.0 + if i % 3 == 0 { 0.02 } else { 0.0 }, (i / 5) as f32 / 4.0)).collect();
+                c.find_mut(n).unwrap().shapes = vec![Arc::new(vector::VShape { open: true, ..vector::VShape::new(p.new_id(), v) })];
+                Ok(())
+            })
+            .unwrap();
+            n
+        })),
+        ("expression", 2.0, Box::new(custom("a * 0.5"))),
+        ("35 readings", 8.0, Box::new(custom("let s = vec4(0, 0, 0, 0); for i in -3..3 { for j in -2..2 { s += near(a, i, j); } } out = s / 35;"))),
+        ("shapes, 200 of them", 8.0, Box::new(|p, g, l| {
+            let s = add(p, g, "shape.star", json!({"size": [60, 60]}));
+            let d = add(p, g, "shape.grid", json!({"columns": 20, "rows": 10, "spacing": [90, 90]}));
+            wire(p, g, s, d, "shape");
+            let r = add(p, g, "shape.render", json!({}));
+            wire(p, g, d, r, "shape");
+            wire(p, g, l, r, "below");
+            r
+        })),
+        ("depth and relight", 3.0, Box::new(second("channel.relight", "normals", json!({})))),
+    ];
+    let mut over = vec![];
+    for (name, budget, f) in &list {
+        let ms = cost(&**f);
+        eprintln!("{name}: + {ms:.2} ms of {budget}");
+        if ms > *budget {
+            over.push(format!("{name}: {ms:.2} ms, {budget} are its budget"))
+        }
+    }
+    assert!(over.is_empty(), "{}", over.join("\n"));
 }

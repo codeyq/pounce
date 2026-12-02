@@ -172,6 +172,24 @@ fn edit(r: &Rig, clip: usize, scale: f32) {
         .unwrap();
 }
 
+/// Where pictures are kept is asked of the disk once a second, whatever is edited: a drag changes the project 120 times a second and each of its pictures
+/// asks for the store. Another folder is another place at once.
+#[test]
+fn an_edit_does_not_ask_where_pictures_are_kept() {
+    let r = rig("where", Mode::Off);
+    r.cache.store();
+    let (before, t) = (r.cache.looked(), Instant::now());
+    for k in 0..300 {
+        edit(&r, 0, 20.0 + k as f32 * 0.1);
+        r.cache.store();
+    }
+    let n = r.cache.looked() - before;
+    assert!(n <= t.elapsed().as_secs() + 1, "300 edits asked {n} times in {:.1} s", t.elapsed().as_secs_f64());
+    let before = r.cache.looked();
+    r.doc.edit("folder", "", |p| Ok(p.folders.cache = "elsewhere".into())).unwrap();
+    r.cache.store();
+    assert_eq!(r.cache.looked(), before + 1);
+}
 /// play-frame-cache: the second pass of a loop is not drawn at all, and every bit is the same.
 #[test]
 fn the_second_pass_of_a_loop_comes_from_memory() {

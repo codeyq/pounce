@@ -151,6 +151,7 @@ impl Ui {
         let subject = self.subject() == addr;
         if subject {
             self.mark_subject();
+            self.subject_at(r);
             self.m.subject_kind = Some((self.pass_no(), d.kind));
         }
         let row = self.interact(r, id, Sense::CLICK | Sense::DRAG);
@@ -525,7 +526,7 @@ impl Ui {
         let align = if narrow { Align::Right } else { Align::Left };
         // in a strip "0" and "0.0" side by side read as two kinds of numbers
         let least = d.fmt().decimals.min(1);
-        let cfg = NumCfg { lit: c.subject, align, pad: 2.0, least, ..NumCfg::of(d, v) };
+        let cfg = NumCfg { lit: c.subject, align, pad: 2.0, least, names: !v.addr.is_empty(), ..NumCfg::of(d, v) };
         let nid = self.id_of("value");
         // (digits at the left may use the free space at the right end)
         let nw = if narrow { b.w } else { (b.w + STRIP_PAD - 2.0).min(62.0) };
@@ -561,7 +562,7 @@ impl Ui {
             self.draw.slit(vec2(lr.x - 5.0, head.cy()), 2.5, 10.0, t.accent, None);
         }
         let nr = b.cut_b(18.0);
-        let cfg = NumCfg { align: Align::Center, font: if look == ParamLook::Knob { N10 } else { N11 }, ..NumCfg::of(d, v) };
+        let cfg = NumCfg { align: Align::Center, font: if look == ParamLook::Knob { N10 } else { N11 }, names: !v.addr.is_empty(), ..NumCfg::of(d, v) };
         let eid = self.id_of("slider");
         let er = if look == ParamLook::Knob { b.centered(26.0f32.min(b.w), 26.0f32.min(b.h)) } else { b };
         let e = if look == ParamLook::Knob { self.knob(eid, er, v.v[0], &cfg) } else { self.fader(eid, er, v.v[0], &cfg) };
@@ -627,7 +628,7 @@ impl Ui {
     #[allow(clippy::too_many_arguments)]
     fn param_body(&mut self, body: Rect, d: &ParamDesc, v: &ParamVal, editor: bool, num: f32, unit: f32, c: &mut ParamCtx) {
         let row = body.top_strip(dim::ROW.min(body.h));
-        let cfg = NumCfg { lit: c.subject, unit_col: unit, ..NumCfg::of(d, v) };
+        let cfg = NumCfg { lit: c.subject, unit_col: unit, names: !v.addr.is_empty(), ..NumCfg::of(d, v) };
         match d.kind {
             ParamKind::Int if d.stars => self.stars(row, d, v, c),
             ParamKind::Float | ParamKind::Int | ParamKind::Angle => {
@@ -1131,6 +1132,7 @@ impl Ui {
             _ if v.mixed => "—".into(),
             _ if d.is_auto(v) => v.result.map_or(tr("ui.auto").text.into(), |r| format!("{} {}", tr("ui.auto").text, d.fmt().full(r[c]))),
             _ if v.source == Source::Auto => format!("{} {}", tr("ui.auto").text, d.fmt().full(o.v)),
+            _ if v.exact.is_some() && o.v == v.v[c] => v.exact.map(super::number::digits).unwrap_or_default(),
             _ => d.fmt().full(o.v),
         };
         let key = if d.kind.comps() > 1 { d.comp_names.get(c).copied().unwrap_or("value") } else { "value" };
@@ -1158,6 +1160,10 @@ impl Ui {
         if o.expr {
             let s = self.number_text(id);
             acts.push(ParamAct::Expr(s));
+            return;
+        }
+        if let Some(x) = o.exact {
+            acts.push(ParamAct::Exact(x));
             return;
         }
         emit(acts, d, v, o, c);
@@ -1304,6 +1310,10 @@ impl ParamCtx {
         if ui.has_focus(o.id) {
             self.keys = Some(comp);
         }
+    }
+    /// A handle that is drawn elsewhere shows that component: the keys of the parameter are for it.
+    pub fn part_keys(&mut self, ui: &Ui, o: &Response, comp: usize) {
+        self.part(ui, o, comp)
     }
     /// The name of the parameter: chooses it, opens it, carries its value with ⌥.
     pub fn take_name(&mut self, ui: &mut Ui, o: &Response) {

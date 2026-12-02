@@ -56,8 +56,14 @@ fn window(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     ensure!(k.problem.is_empty(), "{} cannot be used: {}", k.component.name, k.problem);
     let wait = |secs: u32, is: &dyn Fn() -> bool| (0..secs * 50).any(|_| { let y = is() || (c.cancelled)(); if !y { std::thread::sleep(std::time::Duration::from_millis(20)) } y }) && is();
     if !control::ready(id) {
+        let was = control::failures(id);
         ensure!(app.engine.sound.open_units(&p, &seq), "there is no audio output");
-        ensure!(wait(8, &|| control::ready(id)), "{} of fx:{id} is not open: one on a clip is open while the clip plays; stop what plays in another timeline", k.component.name);
+        // its helper is there at once; the plug-in in it takes as long as it takes, up to what it is given to open
+        wait(8, &|| control::ready(id) || control::opening(id) || control::failures(id) > was);
+        wait(au::OPEN.as_secs() as u32, &|| !control::opening(id));
+        ensure!(!control::opening(id), "{} of fx:{id} is still being opened; ask again when it is", k.component.name);
+        ensure!(control::ready(id) || control::failures(id) == 0, "{} of fx:{id} could not be opened; op=look says more", k.component.name);
+        ensure!(control::ready(id), "{} of fx:{id} is not open: one on a clip is open while the clip plays; stop what plays in another timeline", k.component.name);
     }
     control::show(id)?;
     let said = wait(8, &|| control::shown(id) || control::without(id));

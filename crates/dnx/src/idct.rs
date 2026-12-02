@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! The inverse transform, bit by bit the integer one that every ffmpeg based tool uses for this codec ("simple idct"): 16-bit rows, then columns, all
 //! sums modulo 2^32. Loops run over eight rows (or columns) at once so that the compiler turns lanes into vectors.
 

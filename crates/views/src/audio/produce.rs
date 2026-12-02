@@ -14,9 +14,22 @@ pub const STRINGS: &[Entry] = &[
     ("produce.bounce", "Bounce in place", "原位并轨"),
     ("produce.beats", "Mark beats", "标记节拍"),
     ("produce.bars", "Mark bars", "标记小节"),
+    ("produce.by_speaker", "Part by speaker", "按说话人分轨"),
+    ("produce.by_shot", "Part by shots", "按镜头分到两轨"),
     ("produce.fit", "Fit music to the in and out marks", "音乐适配到入出点长度"),
     ("produce.fit1", "Fit music, another cut", "音乐适配:另一种剪法"),
     ("produce.fit2", "Fit music, a third cut", "音乐适配:第三种剪法"),
+    ("produce.match", "Match to the last chosen clip", "匹配到最后所选片段"),
+    ("produce.two_clips", "Select the clips and then the one they should sound like", "先选要改的片段，最后选参考片段"),
+    ("produce.zero", "Edges to zero crossings", "边缘移到过零点"),
+    ("produce.fades", "Fades at every end, 10 ms", "每个端点淡化 10 毫秒"),
+    ("produce.samples", "Repair the marked samples", "修复标记范围的采样点"),
+    ("produce.warp", "Warp markers", "变形标记"),
+    ("produce.warp_add", "Add at the playhead", "在播放头处添加"),
+    ("produce.warp_move", "Move the nearest to the playhead", "将最近的移到播放头"),
+    ("produce.warp_clear", "Remove all", "全部移除"),
+    ("produce.warp_none", "The clip has no warp marker", "此片段没有变形标记"),
+    ("produce.warp_out", "Put the playhead on the clip", "将播放头放到片段上"),
     ("produce.one_clip", "Select one clip", "请选择一个片段"),
     ("produce.no_marks", "Set an in and an out mark first", "先设置入点和出点"),
     ("produce.bounce_strip", "Bounce to a new track", "并轨到新轨道"),
@@ -35,12 +48,40 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
     let o = Button::new(Caption::keyed("process", tr("produce.title").text)).at(r).show(ui);
     let marks = s.seq().and_then(|q| Some((q.mark_in?, q.mark_out?))).filter(|m| m.1 > m.0);
     let one = clips.len() == 1;
+    let here = s.f.t;
+    let sole = clips.first().filter(|_| one);
+    let marks_of = |c: &ClipRef| pn_model::edit::warp::markers(c);
+    let warps = || {
+        let out = sole.is_some_and(|c| here <= c.start || here >= c.end()).then(|| tr("produce.warp_out").text);
+        let none = sole.is_some_and(|c| marks_of(c).is_empty()).then(|| tr("produce.warp_none").text);
+        let alone = (!one).then(|| tr("produce.one_clip").text);
+        Menu::new()
+            .item("warp_add", tr("produce.warp_add").text)
+            .unavailable(alone.or(out))
+            .item("warp_move", tr("produce.warp_move").text)
+            .unavailable(alone.or(none).or(out))
+            .sep()
+            .item("warp_clear", tr("produce.warp_clear").text)
+            .unavailable(alone.or(none))
+    };
     let menu = || {
         let mut m = Menu::new();
         for k in ["dialogue", "music", "sfx", "ambience"] {
             m = m.item(k, tr(["produce.dialogue", "produce.music", "produce.sfx", "produce.ambience"][["dialogue", "music", "sfx", "ambience"].iter().position(|x| *x == k).unwrap_or(0)]).text);
         }
-        m = m.sep().item("isolate", tr("produce.isolate").text).item("bounce", tr("produce.bounce").text).sep();
+        m = m.sep().item("isolate", tr("produce.isolate").text).item("bounce", tr("produce.bounce").text);
+        m = m.item("match", tr("produce.match").text);
+        if addrs.len() < 2 {
+            m = m.unavailable(Some(tr("produce.two_clips").text));
+        }
+        m = m.sep().item("fades", tr("produce.fades").text).item("zero", tr("produce.zero").text).item("samples", tr("produce.samples").text);
+        if !one {
+            m = m.unavailable(Some(tr("produce.one_clip").text));
+        } else if marks.is_none() {
+            m = m.unavailable(Some(tr("produce.no_marks").text));
+        }
+        m = m.sub(format!("{}##warp", tr("produce.warp").text), warps()).sep();
+        m = m.item("by_speaker", tr("produce.by_speaker").text).item("by_shot", tr("produce.by_shot").text).sep();
         m = m.item("beats", tr("produce.beats").text).item("bars", tr("produce.bars").text);
         for (id, key) in FITS {
             m = m.item(id, tr(key).text);
@@ -63,6 +104,33 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
             crate::verbs::media::background(s, ui, &label, "denoise", "fx", json!({"op": "add", "clips": addrs, "type": "voice_isolation", "domain": "audio", "label": label}));
         }
         "bounce" => go(s, ui, "produce.bounce", "waveform", "audio_process", json!({"op": "bounce", "clips": addrs})),
+        "by_speaker" => go(s, ui, "produce.by_speaker", "split", "audio_process", json!({"op": "checkerboard", "clips": addrs, "by": "speaker"})),
+        "by_shot" => go(s, ui, "produce.by_shot", "split", "audio_process", json!({"op": "checkerboard", "clips": addrs, "by": "shot"})),
+        "match" => {
+            if let Some((to, from)) = addrs.split_last() {
+                go(s, ui, "produce.match", "waveform", "audio_process", json!({"op": "match", "clips": from, "ref": to}))
+            }
+        }
+        "fades" => go(s, ui, "produce.fades", "fade", "fade", json!({"op": "batch", "clips": addrs, "in": "10ms", "out": "10ms"})),
+        "zero" => go(s, ui, "produce.zero", "waveform", "audio_process", json!({"op": "zero_crossing", "clips": addrs})),
+        "samples" => {
+            if let Some((a, b)) = marks {
+                go(s, ui, "produce.samples", "waveform", "audio_process", json!({"op": "repair_samples", "clips": addrs, "from": a.secs(), "to": b.secs()}))
+            }
+        }
+        "warp_add" | "warp_move" | "warp_clear" => {
+            let Some(addr) = addrs.first() else { return };
+            let near = sole.and_then(|c| marks_of(c).iter().map(|m| m.0).min_by_key(|t| (t.0 - here.0).abs()));
+            let mut args = json!({"op": &x["warp_".len()..], "target": addr, "param": "warp", "at": here.secs(), "label": tr("produce.warp").text});
+            if let ("warp_move", Some(t)) = (x.as_str(), near) {
+                args["at"] = json!(t.secs());
+                args["to"] = json!(here.secs());
+            }
+            if x == "warp_clear" {
+                args.as_object_mut().map(|o| o.remove("at"));
+            }
+            s.run(ui, "keyframe", args);
+        }
         "beats" => go(s, ui, "produce.beats", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "beat"})),
         "bars" => go(s, ui, "produce.bars", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "bar"})),
         f if let Some(way) = FITS.iter().position(|x| x.0 == f) => {

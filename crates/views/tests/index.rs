@@ -439,3 +439,53 @@ fn subtitles_are_searched_replaced_and_spelled_by_hand() {
     r.run("click spell");
     assert_eq!(remarks(&mut r), 0);
 }
+/// edit-index, the list of tracks: every track in the order of the timeline; hidden and shown, muted and heard, moved up and down by its buttons, each as the
+/// command does, in one step; found by its name, chosen by a click, and at the ends of its kind it says why it goes no further.
+#[test]
+fn tracks_are_shown_hidden_and_put_in_order() {
+    let mut r = Rig::new();
+    for (kind, name) in [("video", "Titles"), ("video", "Logos"), ("audio", "Voice"), ("audio", "Music"), ("subtitle", "字幕")] {
+        r.s.app.call(&pn_commands::Ctx::none(), "track", serde_json::json!({"op": "add", "kind": kind, "name": name})).unwrap();
+    }
+    r.run("wait 0.1\nclick show/tracks\nwait 0.1");
+    let rows = |r: &Rig| r.h.tree().nodes.iter().filter(|n| n.path.contains("tracklist") && n.path.ends_with("/row")).map(|n| (n.label.to_string(), n.value.to_string(), n.path.to_string())).collect::<Vec<_>>();
+    let names = |r: &Rig| rows(r).into_iter().map(|x| x.0).collect::<Vec<_>>();
+    let seq = |r: &Rig| r.s.app.engine.doc.snapshot().active().unwrap().clone();
+    let want: Vec<String> = { let q = seq(&r); q.video.iter().rev().chain(&q.audio).chain(&q.subs).map(|t| q.track_label(t.id)).collect() };
+    assert!(want.iter().any(|l| l == "S1"));
+    assert_eq!(names(&r), want, "{}", r.h.dump());
+    let of = |r: &Rig, label: &str| rows(r).into_iter().find(|x| x.0 == label).unwrap().2.trim_end_matches("/row").to_string();
+    let steps = |r: &Rig| r.s.app.engine.doc.position().0;
+    // hidden and shown, muted and heard
+    for label in ["V2", "A1", "S1"] {
+        let on = |r: &Rig| { let q = seq(r); let t = q.tracks().find(|t| q.track_label(t.id) == label).unwrap().clone(); t.muted };
+        let n = steps(&r);
+        r.run(&format!("click {}/shown\nwait 0.1", of(&r, label)));
+        assert!(on(&r) && steps(&r) == n + 1, "{label}: {}", r.h.dump());
+        assert_eq!(rows(&r).into_iter().find(|x| x.0 == label).unwrap().1, "off");
+        r.run(&format!("click {}/shown\nwait 0.1", of(&r, label)));
+        assert!(!on(&r) && steps(&r) == n + 2, "{label}");
+    }
+    // up and down on the screen
+    let order = |r: &Rig| { let q = seq(r); q.video.iter().rev().chain(&q.audio).map(|t| t.name.clone()).collect::<Vec<_>>() };
+    let before = order(&r);
+    let at = before.iter().position(|x| x == "Titles").unwrap();
+    r.run(&format!("click {}/up\nwait 0.1", of(&r, "V2")));
+    let mut want = before.clone();
+    want.swap(at, at - 1);
+    assert_eq!(order(&r), want);
+    r.run(&format!("click {}/down\nwait 0.1", of(&r, "A1")));
+    let at = want.iter().position(|x| x == &before[3]).unwrap();
+    want.swap(at, at + 1);
+    assert_eq!(order(&r), want);
+    // at the end of its kind it stays
+    let n = steps(&r);
+    r.run(&format!("click {}/up\nwait 0.1", of(&r, "V3")));
+    assert_eq!((order(&r), steps(&r)), (want, n));
+    // a click chooses it, the search finds it
+    r.run(&format!("click {}\nwait 0.1", rows(&r)[0].2));
+    let top = seq(&r).video.last().unwrap().id;
+    assert!(r.s.sel.contains(&Obj::Track(top)) || r.s.sub.contains(&Obj::Track(top)));
+    r.run("click search\ntype Music\nwait 0.3");
+    assert_eq!(names(&r).len(), 1, "{:?}", names(&r));
+}

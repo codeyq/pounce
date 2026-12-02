@@ -45,7 +45,7 @@ pub const STRINGS: &[Entry] = &[
     ("param.clear_of_subtitles", "clear of subtitles", "避让字幕"),
     ("param.in_safe_area", "in the safe area", "安全区内"),
     ("param.of_light_before", "measured before the last edits ({n} × white): measure the light again", "在最近的修改之前测量（白的 {n} 倍）：请重新测量亮度"),
-    ("param.of_light", "measured: what is bright in the clip here is {n} × white, 0.75 of it", "已测量：片段此处的亮部为白的 {n} 倍，取其 0.75"),
+    ("param.of_light", "measured: what is bright in the clip here is {n} × white, 0.75 of it; what is darker than 0.2 × white counts less", "已测量：片段此处的亮部为白的 {n} 倍，取其 0.75；低于白的 0.2 倍的光按暗度减弱"),
     ("param.of_headroom", "the clip holds light up to {n} × white: {d} of what is bright in it", "片段最亮到 {n} 倍白：其中亮的部分的 {d}"),
     ("param.to_left", "{n} left", "左移 {n}"),
     ("param.to_right", "{n} right", "右移 {n}"),
@@ -72,6 +72,8 @@ pub enum Table {
     Content,
     /// Name, label, speed, settings: what the object itself has.
     Own,
+    /// Output sizing of a timeline, reference sizing of a still.
+    Sizing,
 }
 pub(crate) fn empty() -> &'static ParamSet {
     static E: OnceLock<ParamSet> = OnceLock::new();
@@ -167,6 +169,11 @@ impl Session {
     pub fn table_ref(&self, o: &Obj, t: Table) -> Option<ParamRef<'_>> {
         match t {
             Table::Own => None,
+            Table::Sizing => match o {
+                Obj::Timeline(i) => self.f.p.seq(*i).map(|q| ParamRef { schema: schemas::output_sizing(), set: &q.sizing, t: self.f.t }),
+                Obj::Still(i) => self.f.p.stills.iter().find(|x| x.id == *i).map(|x| ParamRef { schema: schemas::reference_sizing(), set: &x.sizing, t: Time::ZERO }),
+                _ => None,
+            },
             Table::Content => {
                 let Obj::Clip(i) = o else { return None };
                 let c = self.clip_ref(*i)?;
@@ -198,7 +205,9 @@ impl Session {
         let (head, param, _) = split_param(addr.split('@').next().unwrap_or(addr));
         let param = param?;
         let o = self.object_at(&head)?;
-        let has = |t: Table| self.table_ref(&o, t).is_some_and(|r| r.schema.find(&param).is_some());
+        // (an axis is there as long as the axes have keyframes of their own)
+        let axis = |r: &ParamRef| pn_model::params::axis_of(r.schema, &param).is_some_and(|(i, _)| r.set.split(r.schema.defs[i].id));
+        let has = |t: Table| self.table_ref(&o, t).is_some_and(|r| r.schema.find(&param).is_some() || axis(&r));
         let t = match &o {
             Obj::Job(_) => schemas::job().find(&param).map(|_| Table::Main),
             Obj::Clip(i) => {
@@ -206,7 +215,7 @@ impl Session {
                 let order = if head.starts_with("clip:") { [if sound { Table::Audio } else { Table::Main }, if sound { Table::Main } else { Table::Audio }] } else { [Table::Content; 2] };
                 order.into_iter().find(|t| has(*t))
             }
-            _ => has(Table::Main).then_some(Table::Main),
+            _ => [Table::Main, Table::Sizing].into_iter().find(|t| has(*t)),
         };
         let t = t.or_else(|| target_of(&o).and_then(|t| own::table(&t)).filter(|s| s.find(&param).is_some()).map(|_| Table::Own))?;
         Some((o, t, param))
@@ -320,7 +329,7 @@ pub fn title_of(addr: &str, seq: Option<&Sequence>) -> String {
         }
         _ => vec![],
     };
-    let def = all.iter().find_map(|s| s.def(&p));
+    let def = all.iter().find_map(|s| s.def(&p)).or_else(|| all.iter().find_map(|s| pn_model::params::axis_of(s, &p).map(|(i, c)| &pn_model::params::axis_schema(s, i, c).defs[0])));
     match (def, comp) {
         (Some(d), Some(c)) => {
             let names = look::looks(all.iter().find(|s| s.def(&p).is_some()).copied().unwrap_or(schemas::node()));
@@ -376,6 +385,7 @@ struct Row {
     pick: bool,
     /// Shown values.
     v: [f32; 4],
+    exact: Option<f64>,
     text: Option<Arc<str>>,
     mixed: bool,
     lo: f32,
@@ -422,6 +432,8 @@ pub fn is_group_switch(d: &ParamDef) -> bool {
 /// Evaluated value of one object.
 struct Eval {
     v: [f32; 4],
+    /// The number, where `v` holds too little of it (`pn_model::exact`).
+    exact: Option<f64>,
     text: Option<Arc<str>>,
     off: bool,
     auto: bool,
@@ -430,7 +442,7 @@ struct Eval {
 }
 impl Eval {
     fn unset(d: &ParamDef) -> Eval {
-        Eval { v: d.def, text: None, off: false, auto: false, key: Default::default() }
+        Eval { v: d.def, exact: None, text: None, off: false, auto: false, key: Default::default() }
     }
     fn of(p: &ParamValue, r: &ParamRef, i: usize, tol: Time) -> Eval {
         let d = &r.schema.defs[i];
@@ -448,7 +460,7 @@ impl Eval {
             true => p.at(r.t, d.ty.discrete()),
             false => r.set.get(r.schema, i, r.t),
         };
-        Eval { v, text: p.text.clone(), off, auto: false, key }
+        Eval { v, exact: pn_model::exact::number(r.set, d), text: p.text.clone(), off, auto: false, key }
     }
 }
 /// The values of all objects of a row in one: what they share and how far they spread.
@@ -476,7 +488,7 @@ impl Fold {
     fn add(&mut self, d: &ParamDef, e: &Eval, inside: bool) {
         let n = d.ty.comps();
         self.seen += 1;
-        self.mixed |= e.v[..n] != self.first.v[..n] || (d.ty == ParamType::Str && e.text != self.first.text);
+        self.mixed |= e.v[..n] != self.first.v[..n] || e.exact != self.first.exact || (d.ty == ParamType::Str && e.text != self.first.text);
         self.lo = self.lo.min(e.v[0]);
         self.hi = self.hi.max(e.v[0]);
         self.some |= e.key.0;
@@ -615,7 +627,7 @@ impl Params {
                 ParamType::Str => first.text.as_deref().is_some_and(|t| !t.is_empty()),
                 _ => first.v[..n] != d.def[..n],
             };
-            rows.push(Row { def: d, desc, k: l.k, pick, v, text: first.text, mixed, lo: lo * l.k, hi: hi * l.k, key, prev, next, off, auto: first.auto, modified, outside, def_text: None, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
+            rows.push(Row { def: d, desc, k: l.k, pick, v, exact: first.exact.map(|x| x * l.k as f64), text: first.text, mixed, lo: lo * l.k, hi: hi * l.k, key, prev, next, off, auto: first.auto, modified, outside, def_text: None, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
         }
         let mut p = Params { schema, owners: Rc::new(owners), table, name: name.into(), rows, acts: vec![], reason: None, enables: vec![], ratio: true, moving: false };
         p.find_enables();
@@ -672,6 +684,9 @@ impl Params {
         let name = objs.first().map(|o| s.name(o)).unwrap_or_default();
         let name = if owners.len() > 1 { format!("{name} + {}", owners.len() - 1) } else { name };
         let frame = s.rate().frame_dur();
+        // (the number of a kept shape is shown where it has keys alone)
+        let shaped: Vec<&'static str> = [pn_model::shapes::CURVES, pn_model::shapes::POINTS].into_iter().filter(|i| refs.iter().any(|r| r.set.animated(i))).collect();
+        let keep = |d: &ParamDef| (d.group != "shapes" || shaped.contains(&d.id)) && keep(d);
         let mut p = Params::build(&name, owners, refs, table, frame, &keep)?;
         if let Some(j) = jobs.iter().flatten().next() {
             let of_job = Automatic::of(s, j);
@@ -967,7 +982,7 @@ impl Params {
             r.v = [at as f32, 0.0, 0.0, 0.0];
         }
         let job = self.owners.iter().find_map(|o| if let Some(Obj::Job(id)) = o.obj.as_ref() { s.job(*id) } else { None });
-        for r in self.rows.iter_mut().filter(|r| r.pick && matches!(look::pick_at(schema, r.def.id), look::Pick::SoundOf | look::Pick::BurnOf)) {
+        for r in self.rows.iter_mut().filter(|r| r.pick && matches!(look::pick_at(schema, r.def.id), look::Pick::SoundOf | look::Pick::BurnOf | look::Pick::MatteOf)) {
             let of = job.map(|j| j.sequence).filter(|i| *i != 0).or(s.seq().map(|q| q.id)).unwrap_or(0);
             let (c, at) = look::list(look::pick_at(schema, r.def.id), r.text.as_deref().unwrap_or(""), &of.to_string(), Some(s));
             r.desc.choices = c;
@@ -982,6 +997,14 @@ impl Params {
         let parallel = |o: &Owner| matches!(&o.obj, Some(Obj::Node(k, n)) if s.node(*k, *n).is_some_and(|x| x.kind == NodeType::Parallel));
         if self.owners.iter().any(parallel) {
             self.without_effect(&["blend"], tr("nodes.no_blend").text);
+        }
+        let shape = |o: &Owner| matches!(&o.obj, Some(Obj::Window(k, n, w)) if s.node(*k, *n).and_then(|x| x.windows.iter().find(|x| x.id == *w)).is_some_and(|x| x.kind != pn_model::WindowType::Matte));
+        if self.schema.id == "window" && self.owners.iter().any(shape) {
+            self.without_effect(&["matte_clean", "matte_grow", "matte_inout", "matte_clip"], tr("desk.of_outlines").text);
+        }
+        let layer = |o: &Owner| matches!(&o.obj, Some(Obj::Node(k, n)) if s.node(*k, *n).is_some_and(|x| x.kind == NodeType::Layer));
+        if self.owners.iter().any(layer) {
+            self.without_effect(&["join"], tr("nodes.no_join").text);
         }
         let keyless = |o: &Owner| matches!(&o.obj, Some(Obj::Node(k, n)) if s.node(*k, *n).is_some_and(|x| x.kind == NodeType::Corrector && x.key_in == 0));
         if self.owners.iter().any(keyless) {
@@ -1209,6 +1232,7 @@ impl Params {
                 }
                 s.toast(ui, Toast::new(ToastKind::Warn, tr("said.needs_name").text));
             }
+            ParamAct::Exact(x) => self.commit(ui, s, EditPhase::Once, &label, i, json!(x / r.k as f64)),
             ParamAct::Reset => {
                 let l = verb(ui, "object.reset");
                 // an animated automatic value goes back to what is found, at the playhead
@@ -1351,14 +1375,25 @@ impl Params {
         let r = &self.rows[i];
         let Some(o) = self.owners.first() else { return };
         let Some(k) = o.obj.as_ref().and_then(|x| s.table_ref(x, self.table)).and_then(|t| t.set.keys(r.def.id).cloned()).filter(|k| !k.is_empty()) else { return };
-        let keys: Vec<Value> = k
-            .iter()
-            .map(|k| {
-                let v: Vec<Value> = k.v[..r.def.ty.comps()].iter().map(|x| num(x * r.k)).collect();
-                json!({"t": (k.t - o.origin).secs(), "v": v, "interp": k.interp, "ease": k.ease, "enabled": !k.off})
-            })
-            .collect();
-        let text = json!({"pounce": "keyframes", "param": self.addr(i), "unit": r.desc.unit, "keys": keys}).to_string();
+        let list = |k: &[Keyframe], n: usize| -> Vec<Value> {
+            let one = |k: &Keyframe| {
+                let of = |v: &[f32; 4]| v[..n].iter().map(|x| num(x * r.k)).collect::<Vec<Value>>();
+                let mut x = json!({"t": (k.t - o.origin).secs(), "v": of(&k.v), "interp": k.interp, "ease": k.ease, "enabled": !k.off});
+                if k.interp.is_free() {
+                    x["handles"] = json!(k.h.each_ref().map(of))
+                }
+                x
+            };
+            k.iter().map(one).collect()
+        };
+        let mut all = json!({"pounce": "keyframes", "param": self.addr(i), "unit": r.desc.unit, "keys": list(&k, r.def.ty.comps())});
+        // axes that have keyframes of their own, each with its own, or the number at which it stands
+        if let Some(p) = o.obj.as_ref().and_then(|x| s.table_ref(x, self.table)).and_then(|t| t.set.find(r.def.id).cloned())
+            && let Some(a) = &p.axes
+        {
+            all["axes"] = a.iter().enumerate().map(|(c, l)| if l.is_empty() { num(p.v[c] * r.k) } else { json!(list(l, 1)) }).collect()
+        }
+        let text = all.to_string();
         let raw = r.v[..r.def.ty.comps().max(1)].iter().map(f32::to_string).collect::<Vec<_>>().join(" ");
         ui.plat.set_clipboard(&[(PARAM_TYPE, raw.into_bytes()), (pn_ui::prelude::PARAM_KEYS_TYPE, text.clone().into_bytes())], Some(&text));
     }
@@ -1376,18 +1411,36 @@ impl Params {
             .owners
             .iter()
             .map(|o| {
-                let list: Vec<Value> = keys
-                    .iter()
-                    .map(|k| {
-                        let x: Vec<Value> = k["v"].as_array().into_iter().flatten().map(|x| num(x.as_f64().unwrap_or(0.0) as f32 / r.k)).collect();
+                let of = |v: &Value| -> Vec<Value> { v.as_array().into_iter().flatten().map(|x| num(x.as_f64().unwrap_or(0.0) as f32 / r.k)).collect() };
+                let list = |keys: &[Value], n: usize| -> Vec<Value> {
+                    let one = |k: &Value| {
+                        let x = of(&k["v"]);
                         let mut o = json!({"t": o.origin.secs() + k["t"].as_f64().unwrap_or(0.0), "v": if n == 1 { x[0].clone() } else { Value::Array(x) }, "interp": k["interp"], "enabled": k["enabled"]});
-                        if k["interp"] == "bezier" {
-                            o["ease"] = k["ease"].clone();
+                        match k["interp"].as_str() {
+                            Some("bezier") => o["ease"] = k["ease"].clone(),
+                            Some("spline" | "path") if k["handles"].is_array() => {
+                                (o["ease"], o["handles"]) = (k["ease"].clone(), k["handles"].as_array().into_iter().flatten().map(|h| Value::Array(of(h))).collect())
+                            }
+                            // (the side of a course is its first handle)
+                            Some(i @ ("bounce" | "elastic" | "spring")) => {
+                                let side = ["out", "in", "in_out"][(k["ease"][0].as_f64().unwrap_or(0.0).round() as usize).min(2)];
+                                o["preset"] = json!(format!("{i}_{side}"))
+                            }
+                            _ => {}
                         }
                         o
-                    })
-                    .collect();
-                json!({"tool": "param_set", "args": {"target": o.addr(), "values": {r.def.id: {"keys": list}}}})
+                    };
+                    keys.iter().map(one).collect()
+                };
+                let axes = v["axes"].as_array().filter(|a| n > 1 && a.len() == n).map(|a| a.iter().map(|x| match x.as_array() {
+                    Some(l) => json!({"keys": list(l, 1)}),
+                    None => num(x.as_f64().unwrap_or(0.0) as f32 / r.k),
+                }).collect::<Vec<Value>>());
+                let value = match axes {
+                    Some(a) => json!({"axes": a}),
+                    None => json!({"keys": list(&keys, n)}),
+                };
+                json!({"tool": "param_set", "args": {"target": o.addr(), "values": {r.def.id: value}}})
             })
             .collect();
         let label = format!("{} · {label}", ui.cmds.label("object.paste"));
@@ -1461,6 +1514,7 @@ impl ParamSource for Params {
                 None => Source::Own,
             },
             result: None,
+            exact: r.exact.filter(|_| !r.mixed && !r.off),
             off: r.off,
             reason: self.reason.as_deref().or(out).or(r.reason),
             addr: self.addr(i),
@@ -1556,10 +1610,51 @@ fn tag_name(p: look::Pick, n: u16) -> &'static str {
 impl Session {
     /// A change of values: a step of a drag or a complete edit. While it plays, controls of the mixer may be written as automation.
     pub fn set(&mut self, ui: &mut Ui, phase: EditPhase, label: &str, tool: &str, args: Value) {
-        if tool == "param_set" && self.ride(ui, phase, label, &args) {
+        if tool == "param_set" && (self.ride(ui, phase, label, &args) || self.record(ui, phase, label, &args)) {
             return;
         }
         self.set_now(ui, phase, label, tool, args)
+    }
+    /// A hand on a control while it plays, in the mode for automatic keyframes: what was seen becomes keyframes (key-auto).
+    fn record(&mut self, ui: &mut Ui, phase: EditPhase, label: &str, args: &Value) -> bool {
+        let begins = phase.starts() && phase != EditPhase::Once;
+        if begins {
+            self.trace.clear();
+        }
+        if begins && !(self.app.auto_key() && self.f.playing && args["at"] == "playhead") || !begins && self.trace.is_empty() {
+            return false;
+        }
+        if phase == EditPhase::Cancel {
+            self.trace.clear();
+            return false;
+        }
+        let targets: Vec<&str> = args["target"].as_str().into_iter().chain(args["targets"].as_array().into_iter().flatten().filter_map(Value::as_str)).collect();
+        let Some(values) = args["values"].as_object().filter(|v| !v.is_empty() && !targets.is_empty() && !v.values().any(|v| v.is_object() || v.is_null() || v.is_string())) else {
+            self.trace.clear();
+            return false;
+        };
+        let t = self.f.t;
+        match self.trace.last().cloned() {
+            // playing around, or a jump back: what is seen last counts
+            Some(l) if t < l.0 => self.trace.retain(|x| x.0 < t),
+            // a hand that held still: it did until now
+            Some(l) if t > l.0 + self.rate().frame_dur() => self.trace.push((t - self.rate().frame_dur(), l.1)),
+            _ => (),
+        }
+        self.trace.push((t, values.clone()));
+        let ops: Vec<Value> = targets
+            .iter()
+            .flat_map(|a| values.keys().map(move |k| (a, k)))
+            .map(|(a, k)| {
+                let points: Vec<Value> = self.trace.iter().filter_map(|(t, v)| Some(json!([t.secs(), v.get(k)?]))).collect();
+                json!({"tool": "keyframe", "args": {"op": "record", "target": a, "param": k, "points": points}})
+            })
+            .collect();
+        self.set_now(ui, phase, label, "batch", json!({"ops": ops}));
+        if phase.finishes() {
+            self.trace.clear()
+        }
+        true
     }
     pub(crate) fn set_now(&mut self, ui: &mut Ui, phase: EditPhase, label: &str, tool: &str, mut args: Value) {
         // the clips it is about; what else moves with them is said (G-97 f)
@@ -1601,7 +1696,7 @@ impl Session {
         for a in addrs {
             let Some((o, t, p)) = self.param_at(&format!("{a}.{param}")) else { continue };
             let Some(r) = self.table_ref(&o, t) else { continue };
-            let Some(k) = r.set.keys(&p) else { continue };
+            let Some(k) = r.set.keys_of(r.schema, &p) else { continue };
             let hit = if next { k.iter().find(|k| k.t > r.t + tol) } else { k.iter().rev().find(|k| k.t < r.t - tol) };
             if let Some(d) = hit.map(|k| k.t - r.t) {
                 best = Some(best.map_or(d, |b| if next { b.min(d) } else { b.max(d) }));

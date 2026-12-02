@@ -75,6 +75,16 @@ fn params(s: &mut Suite) {
         Ok(())
     });
 }
+/// Nothing is given back any more on other threads (what rows before this one held).
+fn settled() {
+    for _ in 0..200 {
+        let b = crate::alloc::live_bytes();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if crate::alloc::live_bytes() == b {
+            return;
+        }
+    }
+}
 fn files(s: &mut Suite) {
     for (id, n) in [("5k", 5_000usize), ("50k", 50_000)] {
         s.add(Weight::Cpu, format!("model.save.{id}"), format!("project of {n} clips to JSON bytes"), move |c| {
@@ -87,6 +97,13 @@ fn files(s: &mut Suite) {
         if n == 5_000 {
             s.key()
         }
+        s.add(Weight::Cpu, format!("model.journal.{id}"), format!("unsaved work of {n} clips as it is kept after an edit"), move |c| {
+            let p = scene::project(n);
+            let about = serde_json::json!({"session": "bench"});
+            c.param("bytes", serialize::journal_bytes(&about, &p)?.len());
+            c.cpu(|| serialize::journal_bytes(&about, &p).map(|s| s.len()));
+            Ok(())
+        });
         s.add(Weight::Cpu, format!("model.load.{id}"), format!("project of {n} clips from JSON bytes (media offline)"), move |c| {
             // a sound file: the scene gives the same node ids to several clips, which opening puts right
             let text = serialize::project_bytes(&scene::project(n), None)?;
@@ -276,6 +293,7 @@ fn edits(s: &mut Suite) {
     for (id, clips) in [("2k", 2_000), ("20k", 20_000)] {
         s.add(Weight::Cpu, format!("model.memory.{id}"), format!("what a project of {clips} clips holds in memory once it is open"), move |c| {
             let text = serialize::project_bytes(&scene::project(clips), None)?;
+            settled();
             let b0 = crate::alloc::live_bytes();
             let p = serialize::project_from_str(&text, None)?;
             let held = (crate::alloc::live_bytes() - b0) as f64;
@@ -290,6 +308,7 @@ fn edits(s: &mut Suite) {
     s.add(Weight::Cpu, "model.history.memory", "memory of 500 undo steps on 5,000 clips", |c| {
         let d = Document::new(scene::project(5_000));
         let (seq, clip) = scene::middle(&d.snapshot());
+        settled();
         let b0 = crate::alloc::live_bytes();
         for k in 0..499 {
             d.edit("rename", "", |p| {

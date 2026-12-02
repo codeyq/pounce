@@ -532,3 +532,52 @@ fn a_low_pass_takes_the_noise_out_of_the_traces() {
     let r = measure(&gpu().main, &big, &AnalyzeOpts::default()).unwrap();
     assert!(s.luma.std < r.luma.std * 0.35, "{} {}", s.luma.std, r.luma.std);
 }
+/// scope-cie: the triangles of the diagrams and their white lie where the gamuts have them (0.002), the one of the picture is drawn heavier.
+#[test]
+fn cie_triangles_and_white_are_those_of_the_gamuts() {
+    const XY: [(&str, [[f32; 2]; 3]); 3] = [("rec709", [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]]), ("display-p3", [[0.68, 0.32], [0.265, 0.69], [0.15, 0.06]]), ("rec2020", [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]])];
+    for (id, _) in XY {
+        for (k, uv) in [(Scope::Cie1931, false), (Scope::Cie1976, true)] {
+            let (w, h) = (700.0, 600.0);
+            let g = graticule(k, &ScopeStyle::default(), space(id), &rendering(100.0), w, h);
+            let v = CieView::new(uv, w, h);
+            let of = |p: [f32; 2]| if uv { let d = -2.0 * p[0] + 12.0 * p[1] + 3.0; [4.0 * p[0] / d, 9.0 * p[1] / d] } else { p };
+            // plot places -> units of the diagram
+            let unit = |p: [f32; 2]| [v.x0 + p[0] * w * v.per_px, v.y0 + (1.0 - p[1]) * h * v.per_px];
+            let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.002;
+            for (other, corners) in XY {
+                let path = g.paths.iter().find(|p| p.closed && p.pts.len() == 3 && corners.iter().all(|c| p.pts.iter().any(|q| near(unit(*q), of(*c)))));
+                let path = path.unwrap_or_else(|| panic!("{id} {k:?}: no triangle of {other}"));
+                assert_eq!(path.level == Level::Strong, other == id, "{id} {other}");
+            }
+            let cross: Vec<_> = g.marks.iter().filter(|m| m.kind == MarkKind::Cross).collect();
+            assert!(cross.len() == 1 && near(unit(cross[0].at), of([0.3127, 0.3290])), "{id}: {cross:?}");
+        }
+    }
+}
+/// Colours outside of the gamut that was chosen are red, those inside are not; without one none is.
+#[test]
+fn colours_outside_of_a_gamut_are_red_on_the_cie_diagram() {
+    let size = 500u32;
+    let red = |c: [f32; 3], id: &str, gamut: Option<Gamut>, k: Scope| {
+        let a = run(&source(tex16(32, 32, |_, _| c), id), &[k], &AnalyzeOpts::default());
+        let i = picture_of(&a, k, &ScopeStyle { gamut, ..Default::default() }, size, size);
+        let p = i.px.iter().fold([0.0f32; 4], |m, p| if p[0] + p[1] + p[2] > m[0] + m[1] + m[2] { *p } else { m });
+        assert!(p[0] + p[1] + p[2] > 0.2, "there is a trace: {p:?}");
+        p[0] > 3.0 * p[1].max(p[2])
+    };
+    for k in [Scope::Cie1931, Scope::Cie1976] {
+        for (c, id, gamut, want) in [
+            ([0.0, 0.7, 0.0], "rec2020", Some(Gamut::Rec709), true),
+            ([0.0, 0.7, 0.0], "rec2020", Some(Gamut::P3D65), true),
+            ([0.0, 0.7, 0.0], "rec2020", None, false),
+            ([0.0, 0.7, 0.0], "display-p3", Some(Gamut::P3D65), false),
+            ([0.0, 0.7, 0.0], "display-p3", Some(Gamut::Rec709), true),
+            ([0.0, 0.0, 0.7], "rec2020", Some(Gamut::P3D65), true),
+            ([0.5, 0.5, 0.5], "rec2020", Some(Gamut::Rec709), false),
+            ([0.45, 0.6, 0.4], "rec2020", Some(Gamut::Rec709), false),
+        ] {
+            assert_eq!(red(c, id, gamut, k), want, "{c:?} {id} {gamut:?} {k:?}");
+        }
+    }
+}

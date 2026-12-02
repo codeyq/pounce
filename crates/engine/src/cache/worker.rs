@@ -9,7 +9,6 @@ use pn_media::Priority;
 #[derive(Default)]
 pub(super) struct Work {
     /// Something has changed: look again.
-    pub asked: bool,
     /// When the project was edited last.
     pub edited: Option<Instant>,
     /// When the playhead was moved last.
@@ -59,7 +58,7 @@ impl Made {
     }
 }
 pub(super) fn spawn(c: &Arc<Cache>) {
-    let me = Arc::downgrade(c);
+    let (me, bell) = (Arc::downgrade(c), c.work_bell.clone());
     sys::spawn("pounce.cache", sys::Qos::Utility, move || {
         let mut w = Worker::default();
         while let Some(c) = me.upgrade() {
@@ -75,12 +74,9 @@ pub(super) fn spawn(c: &Arc<Cache>) {
                 w.seen = None;
             }
             let wait = go.unwrap_or(Duration::from_secs(1));
+            drop(c);
             if !wait.is_zero() {
-                let mut g = c.work.lock();
-                if !g.asked {
-                    c.work_cv.wait_for(&mut g, wait);
-                }
-                g.asked = false;
+                bell.wait(wait)
             }
         }
         if let Some(t) = w.task.take() {
@@ -357,7 +353,7 @@ impl Cache {
             if flying.len() >= MEASURING {
                 land(flying.pop_front())
             }
-            let tex = q.texture(o.w, o.h, fmt::RGBA16F);
+            let tex = pl.target(q, fmt::RGBA16F);
             let mut cmd = q.cmd("cache measure");
             Renderer::global().render(&mut cmd, pl, &reader.lookup(&set), &tex, q).ok()?;
             flying.push_back((cmd.commit(), set));
@@ -486,7 +482,7 @@ impl Cache {
 pub(super) fn same(reader: &crate::frames::Reader, plan: &Plan, kept: &Packed) -> Result<bool> {
     let set = reader.collect(plan);
     let q = &gpu().background;
-    let tex = q.texture(plan.opts.w, plan.opts.h, fmt::RGBA16F);
+    let tex = plan.target(q, fmt::RGBA16F);
     let mut cmd = q.cmd("cache verify");
     let info = Renderer::global().render(&mut cmd, plan, &reader.lookup(&set), &tex, q)?;
     cmd.commit().wait()?;
@@ -582,7 +578,7 @@ impl<'a> Press<'a> {
             return Err(NotMade::Never(x.text.clone()));
         }
         let q = &gpu().background;
-        let tex = q.texture(self.o.w, self.o.h, fmt::RGBA16F);
+        let tex = plan.target(q, fmt::RGBA16F);
         let mut cmd = q.cmd("cache");
         let info = Renderer::global().render(&mut cmd, &plan, &self.reader.lookup(&set), &tex, q).map_err(never)?;
         if !info.final_() {

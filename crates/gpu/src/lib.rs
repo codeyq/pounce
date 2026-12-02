@@ -9,6 +9,8 @@
 mod cmd;
 pub mod count;
 mod display;
+mod line;
+mod once;
 mod pixbuf;
 mod pool;
 mod surface;
@@ -68,6 +70,8 @@ pub struct Gpu {
     libs: Mutex<HashMap<u64, Lib>>,
     render_psos: Mutex<HashMap<u64, RenderPso>>,
     compute_psos: Mutex<HashMap<u64, ComputePso>>,
+    /// Libraries, pipelines and kernels that some thread makes right now.
+    making: [once::Once; 3],
     samplers: [Retained<ProtocolObject<dyn MTLSamplerState>>; 3],
     pub(crate) tex_cache: pixbuf::TexCache,
 }
@@ -160,6 +164,7 @@ impl Gpu {
             libs: Mutex::default(),
             render_psos: Mutex::default(),
             compute_psos: Mutex::default(),
+            making: Default::default(),
             samplers: [sampler(true, false)?, sampler(false, false)?, sampler(true, true)?],
             tex_cache: pixbuf::TexCache::new(&device)?,
             device,
@@ -175,12 +180,12 @@ impl Gpu {
         self.device.currentAllocatedSize() as u64
     }
     /// Free pooled resources unused for this long (seconds) and surfaces that are no longer mapped. Happens by itself every second; 0 under
-    /// memory pressure. Returns whether something idle is left.
+    /// memory pressure. Returns whether there will be something to look at again.
     pub fn trim(&self, idle: f32) -> bool {
         self.tex_cache.flush();
         self.main.pool.trim(idle);
         self.background.pool.trim(idle);
-        self.main.pool_bytes() + self.background.pool_bytes() > 0
+        self.main.pool_bytes() + self.background.pool_bytes() > 0 || self.tex_cache.stale()
     }
     pub(crate) fn sampler(&self, s: Samp) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.samplers[s as usize]
@@ -200,11 +205,10 @@ impl Gpu {
     /// Compile MSL at run time; identical source is compiled once per process (the OS also caches across launches).
     pub fn compile(&self, label: &str, src: &str) -> Result<Lib> {
         let hash = hash64(src.as_bytes(), 0);
-        if let Some(l) = self.libs.lock().get(&hash) {
-            return Ok(l.clone());
-        }
+        self.making[0].get(hash, || self.libs.lock().get(&hash).cloned(), || making(label), || self.compile_now(label, src, hash))
+    }
+    fn compile_now(&self, label: &str, src: &str, hash: u64) -> Result<Lib> {
         let _p = perf::scope("gpu.compile_library");
-        making();
         let o = MTLCompileOptions::new();
         #[allow(deprecated)]
         o.setFastMathEnabled(true);
@@ -248,11 +252,10 @@ impl Gpu {
         for (i, c) in d.constants {
             h = hash64(&((*i as u64) << 48 ^ c.bits()).to_le_bytes(), h)
         }
-        if let Some(p) = self.render_psos.lock().get(&h) {
-            return Ok(p.clone());
-        }
+        self.making[1].get(h, || self.render_psos.lock().get(&h).cloned(), || making(d.fs), || self.render_pipeline_now(lib, d, h))
+    }
+    fn render_pipeline_now(&self, lib: &Lib, d: &PipelineDesc, h: u64) -> Result<RenderPso> {
         let _p = perf::scope("gpu.pipeline");
-        making();
         let desc = MTLRenderPipelineDescriptor::new();
         desc.setLabel(Some(&NSString::from_str(d.fs)));
         desc.setVertexFunction(Some(&*self.function(lib, d.vs, &[])?));
@@ -289,11 +292,10 @@ impl Gpu {
         for (i, c) in consts {
             h = hash64(&((*i as u64) << 48 ^ c.bits()).to_le_bytes(), h)
         }
-        if let Some(p) = self.compute_psos.lock().get(&h) {
-            return Ok(p.clone());
-        }
+        self.making[2].get(h, || self.compute_psos.lock().get(&h).cloned(), || making(name), || self.compute_pipeline_now(lib, name, consts, h))
+    }
+    fn compute_pipeline_now(&self, lib: &Lib, name: &str, consts: &[(u32, Const)], h: u64) -> Result<ComputePso> {
         let _p = perf::scope("gpu.pipeline");
-        making();
         let f = self.function(lib, name, consts)?;
         let mut info = None;
         // SAFETY: a kernel of this library; the reflection is only read below.
@@ -308,15 +310,20 @@ impl Gpu {
     }
 }
 thread_local! {
-    static MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MADE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-fn making() {
-    MADE.with(|m| m.set(m.get() + 1))
+fn making(what: &str) {
+    MADE.with_borrow_mut(|m| m.push(what.into()))
 }
 /// How many libraries and pipelines the calling thread made so far, that is: waited for (tests: the first use of something makes none).
 #[doc(hidden)]
 pub fn made_here() -> u64 {
-    MADE.with(|m| m.get())
+    MADE.with_borrow(|m| m.len() as u64)
+}
+/// The names of all but the first `from` of them.
+#[doc(hidden)]
+pub fn made_here_since(from: u64) -> Vec<String> {
+    MADE.with_borrow(|m| m.get(from as usize..).unwrap_or(&[]).to_vec())
 }
 /// The texture slots of a binding that the shader writes.
 fn written_slots(b: &ProtocolObject<dyn MTLBinding>) -> u128 {
@@ -359,15 +366,22 @@ impl Drop for Hold {
 pub struct Queue {
     pub(crate) q: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pub(crate) pool: Arc<Pool>,
+    pub(crate) line: Arc<line::Line>,
 }
 impl Queue {
     fn new(d: &Device, label: &str, cap: u64) -> Result<Queue> {
         let q = d.newCommandQueue().context("command queue")?;
         q.setLabel(Some(&NSString::from_str(label)));
-        Ok(Queue { q, pool: Arc::new(Pool::new(d.clone(), cap)?) })
+        Ok(Queue { q, pool: Arc::new(Pool::new(d.clone(), cap)?), line: Arc::default() })
     }
     pub fn cmd(&self, label: &str) -> Cmd {
-        Cmd::new(self, label)
+        let turn = if line::inside() { None } else { self.line.turn(None) };
+        Cmd::new(self, label, turn)
+    }
+    /// The same for who may lose interest while others keep the GPU busy. None: `stop` says so.
+    pub fn cmd_unless(&self, label: &str, stop: &dyn Fn() -> bool) -> Option<Cmd> {
+        let turn = if line::inside() { None } else { Some(self.line.turn(Some(stop))?) };
+        Some(Cmd::new(self, label, turn))
     }
     /// A GPU that is slow (tests): what is committed from now on does not begin until the hold is dropped.
     #[doc(hidden)]
@@ -381,6 +395,10 @@ impl Queue {
     /// Pooled private GPU texture.
     pub fn texture(&self, w: u32, h: u32, f: Fmt) -> Tex {
         Pool::texture(&self.pool, &TexDesc { w, h, fmt: f, ..Default::default() })
+    }
+    /// The same for a picture that only passes draw into (`TexDesc::drawn`).
+    pub fn drawn(&self, w: u32, h: u32, f: Fmt) -> Tex {
+        Pool::texture(&self.pool, &TexDesc { w, h, fmt: f, drawn: true, ..Default::default() })
     }
     pub fn texture_desc(&self, d: &TexDesc) -> Tex {
         Pool::texture(&self.pool, d)

@@ -122,6 +122,8 @@ fn settings(p: &mut Project, s: Id) {
     p.draft = RenderJob { name: "next".into(), ..Default::default() };
     p.raw = Develop { exposure: -50, ..Default::default() };
     p.burn = [("burn_top".to_string(), "{clip}".to_string())].into();
+    (p.color.gamut_limit, p.color.white, p.color.sdr_to_hdr, p.color.hdr_to_sdr, p.color.gamut_compress) = ("p3".into(), "d60".into(), "expand".into(), "bt2408".into(), true);
+    (p.color.viewer_lut, p.color.feed_lut, p.color.scopes_lut) = ("/l/a.cube".into(), "/l/b.cube".into(), "/l/c.cube".into());
     let (parent, id) = (p.bins[0].id, p.new_id());
     p.bins.push(Bin { id, parent, name: "smart".into(), query: "x".into(), trash: true, off: true, order: 4, ..Default::default() });
     let m = p.media_mut(*p.media.keys().next().unwrap()).unwrap();
@@ -137,6 +139,7 @@ fn settings(p: &mut Project, s: Id) {
     let develop = Develop { space: RawSpace::Slog3, gamut: pn_model::decode::RawGamut::Ap1, exposure: 50, iso: 800, kelvin: 5600, tint: -5, clip_highlights: true, noise: Some(20), sharpness: Some(30), lens: Some(false), reduce: 2, demosaic: pn_model::decode::Demosaic::Fine };
     let m = p.media_mut(*p.media.keys().next().unwrap()).unwrap();
     m.decode = Decode { pictures: Pictures::Auto, numbered: Numbered::Run, rate: Some(R24), alpha: AlphaMode::Straight, par: 13_333, long_side: 4000, part: 2, turn: 90, start_tc: Some(90_000), conform: Some(R24), raw: develop, deinterlace: pn_model::decode::Deinterlace::Blend, field_order: pn_model::decode::FieldOrder::Top, pulldown: 3 };
+    p.stills[0].sizing.set(schemas::reference_sizing(), "zoom", [1.2, 1.2, 0.0, 0.0], None).unwrap();
     (p.stills[0].album, p.stills[0].source_clip, p.stills[0].frame) = ("a".into(), p.sequences[&s].video[0].clips[0].id, (640, 480));
     // a timeline of its own, so that tests find the other one as it was made
     let t = new_sequence(p, "settings", R24, 640, 480, 2, 1).unwrap();
@@ -154,13 +157,13 @@ fn settings(p: &mut Project, s: Id) {
     let mut grade = default_grade(p);
     let (n, w, e, a, x) = (p.new_id(), p.new_id(), p.new_id(), p.new_id(), p.new_id());
     let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512 };
-    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), ..Default::default() };
+    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })], ..Default::default() };
     let line = || vec![[0.0, 0.1], [1.0, 0.9]];
     let curves = Curves { y: line(), r: line(), g: line(), b: line(), hue_hue: line(), hue_sat: line(), hue_lum: line(), lum_sat: line(), sat_sat: line(), sat_lum: line() };
-    grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), ..Default::default() });
+    grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: true, colors: vec![[0.1, 0.2, 0.3]] }], shared: "n".into(), shared_at: Time(7), locked: true, warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }], ..Default::default() });
     (grade.output, grade.pipeline) = (n, look);
     let version = Arc::new(default_grade(p));
-    let ids: Vec<Id> = (0..5).map(|_| p.new_id()).collect();
+    let ids: Vec<Id> = (0..8).map(|_| p.new_id()).collect();
     let set = |t: &'static ParamSchema, v: f32| {
         let mut x = ParamSet::default();
         x.set(t, if t.find("level").is_some() { "level" } else { "volume" }, [v; 4], None).unwrap();
@@ -190,7 +193,8 @@ fn settings(p: &mut Project, s: Id) {
     let c = Arc::make_mut(&mut Arc::make_mut(&mut q.audio[0]).clips[0]);
     c.audio.set(schemas::clip_audio(), "volume", [-6.0; 4], None).unwrap();
     c.afx.push(Effect::new(a, "eq"));
-    c.remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear }, RemapPoint { t: f(100), src: f(90), interp: Interp::Hold }];
+    c.flow = Flow { range: FlowRange::Large, quality: FlowQuality::Best };
+    c.remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Bezier, ease: [0.3, 0.1, 0.7, 0.9] }, RemapPoint { t: f(100), src: f(90), interp: Interp::Hold, ..Default::default() }];
     let (bus, out, group, send, e) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
     let feed = Feed { out: bus, sends: vec![SendTo { id: send, bus: out, params: set(schemas::send(), -3.0) }], vca: group, format: ChannelFormat::Mono, auto: AutoMode::Touch, ..Default::default() };
     q.buses = vec![
@@ -201,6 +205,7 @@ fn settings(p: &mut Project, s: Id) {
     q.script = "[00:00:05:00] text".into();
     q.notes = "second cut".into();
     q.pixels = (pn_model::pixels::Pixels { columns: 0, num: 4, den: 3 }).mended(q.width);
+    q.sizing.set(schemas::output_sizing(), "zoom", [1.2, 1.2, 0.0, 0.0], None).unwrap();
     (q.scaling, q.output, q.peak_nits, q.loudness, q.true_peak) = (1, "pq".into(), Some(600.0), Some(-16.0), Some(-2.0));
     let of = q.audio[0].id;
     pn_model::duck::set_source(&mut Arc::make_mut(&mut q.audio[0]).audio, Some(of));
@@ -210,11 +215,17 @@ fn settings(p: &mut Project, s: Id) {
     }
     pn_model::duck::set_source(&mut Arc::make_mut(&mut q.buses[0]).audio, Some(of));
     Arc::make_mut(&mut q.audio[0]).feed = feed;
+    let (link, folder, layer) = (ids[5], ids[6], ids[7]);
+    q.linked = vec![pn_model::Linked { id: link, name: "pair".into(), off: true, members: vec![of, bus], params: vec!["volume".into(), "eq".into()], still: 3 }];
+    q.folders = vec![pn_model::mixing::Folder { id: folder, name: "speech".into(), label: LabelColor::Teal, closed: true }];
+    Arc::make_mut(&mut q.audio[0]).folder = folder;
+    q.audio.push(Arc::new(Track { id: layer, kind: TrackKind::Audio, name: "take 2".into(), feed: Feed { layer_of: of, ..Default::default() }, folder, ..Default::default() }));
     let made = q.video[0].clips[0].clone();
-    let follows = Variant { master: t, size: [1080, 1920], secs: 15.0, language: "en".into(), reframe: true, tracks: [(q.video[0].id, q.video[1].id)].into(), made: [(made.id.to_string(), made.clone()), (format!("{}.1", made.id), made)].into(), seen: 0 };
+    let follows = Variant { master: t, size: [1080, 1920], secs: 15.0, language: "en".into(), reframe: true, tracks: [(q.video[0].id, q.video[1].id)].into(), made: [(made.id.to_string(), made.clone()), (format!("{}.1", made.id), made)].into(), laid: Some(Arc::new(Sequence { markers: vec![], ..(*q).clone() })), seen: 0 };
     (q.angle_sound, q.sound_angle) = (AngleSound::Follow, 1);
     let c = Arc::make_mut(&mut Arc::make_mut(&mut q.video[0]).clips[0]);
-    (c.angle_grade, c.grade_off, c.take) = (AngleGrade::Replace, true, 1);
+    (c.angle_grade, c.grade_off, c.take, c.conform_lock) = (AngleGrade::Replace, true, 1, true);
+    c.role = "dialogue".into();
     let other = Take { media: c.media, sequence: s, stream: 1, angle: 1, name: "b".into(), src_in: f(5), dur: f(50), key_origin: f(1), speed: 2.0, reverse: true, freeze: true, rating: 4, note: "n".into(), ..Default::default() };
     c.takes = vec![other, Take { media: c.media, name: c.name.clone(), dur: c.dur, ..Default::default() }];
     let before = q.video[0].clips[0].clone();
@@ -229,6 +240,17 @@ fn settings(p: &mut Project, s: Id) {
     let m = p.media_mut(m).unwrap();
     (m.original, m.synced) = (Some(before), vec![sound]);
     compositions(p, t, s);
+    let q = p.seq_mut(s).unwrap();
+    (q.position_lock, q.markers_stay) = (true, true);
+    q.guides = vec![drawn::Guide { upright: true, at: 0.25, color: LabelColor::Green, locked: true }];
+    if let Some(m) = q.markers.first_mut() {
+        m.shapes = vec![records::Drawing { kind: records::DrawingKind::Arrow, points: vec![[0.1, 0.2], [0.3, 0.4]], color: "#0080ff".into(), width: 9.0 }];
+    }
+    let c = Arc::make_mut(&mut Arc::make_mut(&mut q.video[0]).clips[0]);
+    (c.keys_go, c.keys_from) = (KeysGo::Edges, Some(Arc::new(KeysFrom { base: Time(1 << 30), len: c.dur, shared: true, go: KeysGo::Edges, keys: vec![(Time(5), Time(7), false)] })));
+    p.media_fields = vec![drawn::FieldDef { name: "Shoot day".into(), kind: drawn::FieldKind::Choice, choices: vec!["1".into(), "2".into()] }];
+    let q = p.seq_mut(s).unwrap();
+    Arc::make_mut(&mut q.video[1]).position_lock = true;
     p.renew(&[s]);
 }
 /// Two compositions with a group, outlines that move, letters of their own, and expressions that name one of everything.
@@ -237,7 +259,7 @@ fn compositions(p: &mut Project, s: Id, t: Id) {
     let run = TextRun { from: 1, to: 3, font: "Arial".into(), weight: Some(700.0), italic: Some(true), size: Some(1.5), color: Some([1.0, 0.0, 0.0, 1.0]), ..Default::default() };
     let outline = |id: Id| {
         let corners = |d: f32| [[0.1, 0.1], [0.9, 0.1], [0.5, 0.8]].map(|c: [f32; 2]| VPoint { feather: [1.0, 2.0], ..VPoint::corner(c[0] + d, c[1]) }).to_vec();
-        let states = vec![VState { t: f(0), interp: Interp::Hold, points: corners(0.0) }, VState { t: f(9), interp: Interp::Bezier, points: corners(0.1) }];
+        let states = vec![VState { t: f(0), interp: Interp::Hold, points: corners(0.0), expand: 2.0 }, VState { t: f(9), interp: Interp::Bezier, points: corners(0.1), expand: -3.0 }];
         Arc::new(VShape { id, name: "o".into(), off: true, open: true, op: ShapeOp::Subtract, invert: true, opacity: 0.5, states })
     };
     let new = |kind: &str| NewNode { kind: kind.into(), ..Default::default() };
@@ -266,7 +288,22 @@ fn compositions(p: &mut Project, s: Id, t: Id) {
     })
     .unwrap();
     let group = group_comp_nodes(p, comp, &[light], "group").unwrap();
-    publish(p, comp, merge, "opacity", "how much").unwrap();
+    instance_comp_node(p, comp, mask, None).unwrap();
+    add_node_version(p, comp, mask, "second").unwrap();
+    set_mark(p, comp, 0, &comp::GraphNote { kind: comp::GraphNoteKind::Underlay, text: "sky".into(), rect: [0.0, 0.0, 300.0, 200.0], color: "blue".into(), ..Default::default() }).unwrap();
+    let how = publish(p, comp, merge, "opacity", "how much").unwrap();
+    set_published(p, comp, 0, &how, &PublishedAs { page: Some("Look".into()), range: Some(Some([0.0, 50.0])), ..Default::default() }).unwrap();
+    mutate_comp(p, comp, |_, c| {
+        c.find_mut(merge).unwrap().keep = true;
+        Ok(())
+    })
+    .unwrap();
+    mutate_comp(p, comp, |_, c| {
+        c.published[0].name_zh = "多少".into();
+        c.template = Some(Arc::new(comp::FromTemplate { id: "5-a".into(), name: "Card".into(), version: 3 }));
+        Ok(())
+    })
+    .unwrap();
     // a clip that is one, an effect that is one, a title with letters of their own
     let end = p.seq(s).unwrap().duration();
     let spec = SourceSpec { kind: ClipKind::Comp, comp, want_video: true, src_out: Some(f(50)), ..Default::default() };
@@ -296,6 +333,7 @@ fn compositions(p: &mut Project, s: Id, t: Id) {
     assert!(p.comp(comp).unwrap().find(group).unwrap().inner.is_some());
     // (nothing is placed after this)
     Arc::make_mut(&mut p.seq_mut(s).unwrap().video[1]).source = 2;
+    p.seq_mut(s).unwrap().decompose = true;
 }
 /// What `rich` does not have.
 const ABSENT: [&str; 0] = [];
@@ -388,12 +426,14 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("timeline", "multicam", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "angle_sound", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "sound_angle", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "decompose", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "off", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "master_muted", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "main_format", "a format that a main output cannot have is stereo: `ChannelFormat::pairs`"),
     ("timeline", "automation_follows", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "script", "no rule: every value of its type is one that a file may hold"),
     ("track", "kind", "tracks stay in their list; `validate` refuses what is not there"),
+    ("track", "folder", "a folder that is not there: `validate` refuses it"),
     ("track", "label", "no rule: every value of its type is one that a file may hold"),
     ("track", "locked", "no rule: every value of its type is one that a file may hold"),
     ("track", "muted", "no rule: every value of its type is one that a file may hold"),
@@ -401,6 +441,9 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("track", "sync_lock", "no rule: every value of its type is one that a file may hold"),
     ("track", "target", "no rule: every value of its type is one that a file may hold"),
     ("clip", "off_with", "no rule: every value of its type is one that a file may hold"),
+    ("track", "position_lock", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "markers_stay", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "position_lock", "no rule: every value of its type is one that a file may hold"),
     ("track", "auto_select", "no rule: every value of its type is one that a file may hold"),
     ("track", "source", "no rule: every value of its type is one that a file may hold"),
     ("clip", "link", "`validate` refuses what is not there (and links of one timeline)"),
@@ -413,6 +456,7 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("clip", "life", "its place: `placed` looks at it at every edit that changes a clip"),
     ("clip", "stream", "no rule: every value of its type is one that a file may hold"),
     ("clip", "angle_grade", "no rule: every value of its type is one that a file may hold"),
+    ("clip", "conform_lock", "no rule: every value of its type is one that a file may hold"),
     ("clip", "grade_off", "no rule: every value of its type is one that a file may hold"),
     ("clip", "enabled", "no rule: every value of its type is one that a file may hold"),
     ("clip", "label", "no rule: every value of its type is one that a file may hold"),
@@ -421,8 +465,12 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("clip", "freeze", "no rule: every value of its type is one that a file may hold"),
     ("clip", "preserve_pitch", "no rule: every value of its type is one that a file may hold"),
     ("clip", "retime", "no rule: every value of its type is one that a file may hold"),
+    ("clip", "flow", "no rule: every value of its type is one that a file may hold"),
     ("clip", "channel_mode", "no rule: every value of its type is one that a file may hold"),
     ("clip", "channel_order", "no rule: a place may name any channel; one that the source does not have is silent"),
+    ("clip", "role", "no rule: every value of its type is one that a file may hold"),
+    ("clip", "keys_go", "no rule: every value of its type is one that a file may hold"),
+    ("clip", "keys_from", "what is impossible is repaired and told (keys_go.rs); every length that it can be is one that a file may hold"),
     ("clip", "words", "no rule: every value of its type is one that a file may hold"),
     ("clip", "burn", "no rule: every value of its type is one that a file may hold"),
 ];
@@ -514,7 +562,7 @@ fn every_animated_value_survives() {
     let c = g.p.clip_mut(s, v).unwrap();
     for d in schemas::clip_video().defs {
         let whole = |x: f32| if d.ty.discrete() { x.ceil() } else { x };
-        let k = |n: i64, x: f32| Keyframe { t: f(n), v: [whole(x), 0.7, 0.1, 9.0], interp: if n == 0 { Interp::Linear } else { Interp::Bezier }, ease: [0.1, 0.2, 0.3, 0.4], off: n == 5, h: [[0.0; 4]; 2] };
+        let k = |n: i64, x: f32| Keyframe { t: f(n), v: [whole(x), 0.7, 0.1, 9.0], interp: if n == 0 { Interp::Linear } else { Interp::Bezier }, ease: [0.1, 0.2, 0.3, 0.4], off: n == 5, h: [[0.0; 4]; 2], gathered: false };
         c.video.add_key(schemas::clip_video(), d.id, k(0, 0.25)).unwrap();
         c.video.add_key(schemas::clip_video(), d.id, k(5, 0.1)).unwrap();
         c.video.set_keys(schemas::clip_video(), d.id, vec![k(7, 0.3), k(3, 1.0 / 3.0)]).unwrap();
@@ -564,7 +612,7 @@ const DAMAGE: &[Damage] = &[
     ("bad effect id", |p, s| clip_at(p, s, 0).fx = vec![Effect::new(0, "glow"), Effect::new(0, "glow")]),
     ("bad transition", |p, s| clip_at(p, s, 0).head = Some(Transition { align: f32::NAN, ..Default::default() })),
     ("transition longer", |p, s| clip_at(p, s, 0).tail = Some(Transition { dur: Time::SECOND * 900, ..Default::default() })),
-    ("unsorted speed ramp", |p, s| clip_at(p, s, 0).remap = vec![RemapPoint { t: Time(5), src: Time(0), interp: Interp::Linear }, RemapPoint { t: Time(1), src: Time(0), interp: Interp::Linear }]),
+    ("unsorted speed ramp", |p, s| clip_at(p, s, 0).remap = vec![RemapPoint { t: Time(5), src: Time(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: Time(1), src: Time(0), interp: Interp::Linear, ..Default::default() }]),
     ("is used by", |p, s| { let id = clip_at(p, s, 0).id; clip_at(p, s, 1).id = id }),
     ("is used by", |p, s| { let id = p.seq_mut(s).unwrap().video[0].id; p.seq_mut(s).unwrap().markers[0].id = id }),
     ("not below next_id", |p, _| p.next_id = 2),

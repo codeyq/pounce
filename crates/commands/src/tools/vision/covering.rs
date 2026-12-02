@@ -14,6 +14,14 @@ pub(super) struct Path {
     pub sure: f32,
     /// Readings that are what is looked for by themselves.
     pub full: usize,
+    /// Readings that are no guess (of screens: what is none by its look alone is a guess).
+    pub known: usize,
+}
+/// The "text" of a screen: it has none, and is told from another one by its place alone.
+pub(super) const SCREEN: &str = "\u{25ad}";
+/// A screen as a line, for `paths`.
+pub(super) fn screen(x: &pn_vision::screens::Screen) -> TextLine {
+    TextLine { text: SCREEN.into(), confidence: x.confidence, bounds: x.bounds, quad: x.quad }
 }
 fn alnum(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_uppercase).collect()
@@ -38,6 +46,10 @@ pub(super) fn speed(at: &[(i64, Box2)], end: bool) -> [f32; 2] {
     [step(0), step(1)]
 }
 impl Path {
+    /// Of a screen: it is one, not only something that may be one. (A sheet of paper that looks like one for a moment is none.)
+    pub fn is_screen(&self) -> bool {
+        self.known >= 2.max(self.at.len() / 4) || self.known == self.at.len()
+    }
     fn expected(&self, f: i64) -> Box2 {
         let end = f > self.at[0].0;
         let x = if end { self.at[self.at.len() - 1] } else { self.at[0] };
@@ -56,6 +68,10 @@ impl Path {
         let part = its.chars().count() >= 2 && (mine.contains(&its) || its.contains(&mine));
         let tall = (0.45..2.2).contains(&(l.bounds.h / b.h.max(1e-4)));
         let here = d < b.w.max(l.bounds.w) * 0.8;
+        if self.text == SCREEN {
+            let wide = (0.45..2.2).contains(&(l.bounds.w / b.w.max(1e-4)));
+            return (tall && wide && (here && d < 0.2 || l.bounds.iou(&b) > 0.2)).then_some(d);
+        }
         let ok = if full { alike > 0.5 && d < 0.25 || here } else { tall && here && (part || alike > 0.3 || l.bounds.iou(&b) > 0.3) };
         ok.then_some(d - 0.1 * alike)
     }
@@ -73,6 +89,7 @@ pub(super) fn paths(fps: f64, lines: &[(i64, Vec<TextLine>)], is: impl Fn(&TextL
         let l = &ls[k];
         if f > o.at[0].0 { o.at.push((f, l.bounds)) } else { o.at.insert(0, (f, l.bounds)) }
         o.full += whole as usize;
+        o.known += (l.confidence >= pn_vision::screens::SURE) as usize;
         // the longest that was read says what it is
         if whole && l.confidence >= o.sure {
             o.sure = l.confidence;
@@ -89,7 +106,7 @@ pub(super) fn paths(fps: f64, lines: &[(i64, Vec<TextLine>)], is: impl Fn(&TextL
         for (k, l) in ls.iter().enumerate() {
             if !used[j][k] && is(l) {
                 used[j][k] = true;
-                open.push(Path { at: vec![(*f, l.bounds)], text: l.text.clone(), sure: l.confidence, full: 1 });
+                open.push(Path { at: vec![(*f, l.bounds)], text: l.text.clone(), sure: l.confidence, full: 1, known: (l.confidence >= pn_vision::screens::SURE) as usize });
             }
         }
     }
@@ -251,9 +268,39 @@ fn spread(v: impl Iterator<Item = f32> + Clone) -> f32 {
     let m = v.clone().sum::<f32>() / n;
     (v.map(|x| (x - m) * (x - m)).sum::<f32>() / n).sqrt()
 }
+impl Pair {
+    /// The same without what is large and soft: a page is hidden when its letters are.
+    pub fn fine(&self) -> Pair {
+        let high = |v: &[f32]| -> Vec<f32> {
+            const R: usize = 4;
+            // sums over squares
+            let (w, h) = (self.w, self.h);
+            let mut sum = vec![0.0f64; (w + 1) * (h + 1)];
+            for y in 0..h {
+                let mut row = 0.0;
+                for x in 0..w {
+                    row += v[y * w + x] as f64;
+                    sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
+                }
+            }
+            (0..w * h)
+                .map(|k| {
+                    let (x, y) = (k % w, k / w);
+                    let (x0, x1, y0, y1) = (x.saturating_sub(R), (x + R + 1).min(w), y.saturating_sub(R), (y + R + 1).min(h));
+                    let at = |x: usize, y: usize| sum[y * (w + 1) + x];
+                    let mean = (at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0)) / ((x1 - x0) * (y1 - y0)) as f64;
+                    v[k] - mean as f32
+                })
+                .collect()
+        };
+        Pair { w: self.w, h: self.h, plain: high(&self.plain), shown: high(&self.shown) }
+    }
+}
 /// What is judged: how much there is to see of it, how it looked where it was read last, how fast it is by frame.
 pub(super) struct Subject<'a> {
     pub plate: bool,
+    /// It is judged by what is fine in it: the pair without what is soft.
+    pub fine: Option<&'a Pair>,
     pub floor: f32,
     pub look: &'a [f32],
     pub speed: [f32; 2],
@@ -271,10 +318,14 @@ impl Pair {
     /// found by how it looks, or nobody knows.
     pub fn judge(&self, x: &Subject, b: &Box2, aspect: f32, seen: bool, far: i64) -> Verdict {
         let shows = |b: &Box2| {
+            if let Some(fine) = x.fine {
+                // (six by four parts, of which two that show something are not chance)
+                return fine.open(b, 6, 4, x.floor).1 >= 2;
+            }
             let (nx, ny, least) = if x.plate { (((b.w * aspect / b.h.max(1e-4)) / 0.7).round().clamp(2.0, 24.0) as usize, 1, 1) } else { (3, 3, 2) };
             self.open(b, nx, ny, x.floor).1 >= least
         };
-        let inner = |b: &Box2| if x.plate { *b } else { b.scaled(0.7) };
+        let inner = |b: &Box2| if x.plate { *b } else if x.fine.is_some() { b.scaled(0.85) } else { b.scaled(0.7) };
         let mut at = *b;
         if !seen {
             let reach = [x.speed[0] * far as f32 + 0.25 * b.w, x.speed[1] * far as f32 + 0.4 * b.h];
@@ -450,7 +501,7 @@ mod tests {
         let b = Box2::new(0.3, 0.35, 0.25, 0.3);
         let was = pair(Some(0.3), 0, None);
         let look = was.look(&b);
-        let x = Subject { plate: true, floor: 0.35 * was.contrast(&b), look: &look, speed: [0.03, 0.0] };
+        let x = Subject { plate: true, fine: None, floor: 0.35 * was.contrast(&b), look: &look, speed: [0.03, 0.0] };
         let judge = |p: &Pair, seen: bool| p.judge(&x, &b, 640.0 / 120.0, seen, 2);
         // read: covered, shown, shown in part, a cover beside it
         assert_eq!(judge(&pair(Some(0.3), 0, Some((0.25, 0.6))), true), Verdict::Covered);

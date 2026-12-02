@@ -167,14 +167,6 @@ fn checked(x: &Preset) -> Result<()> {
     ensure!(pn_color::find_space(&x.color.working).is_some(), "the preset names a working space that is not known: {}", x.color.working);
     Ok(())
 }
-/// The home folder has no name in a file for others.
-fn tilde(s: &str) -> String {
-    let h = home_dir().to_string_lossy().into_owned();
-    match s.strip_prefix(&h) {
-        Some(r) if h.len() > 1 && r.starts_with('/') => format!("~{r}"),
-        _ => s.to_string(),
-    }
-}
 fn in_preset(mut x: Preset, f: &dyn Fn(&str) -> String) -> Preset {
     for l in x.camera_rules.iter_mut().map(|r| &mut r.pipeline).chain([&mut x.color.defaults]) {
         (l.lut, l.look) = (f(&l.lut), f(&l.look));
@@ -260,7 +252,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             ensure!(f.is_file(), "there is no template '{t}'");
             let to = crate::files::target(a, crate::files::PROJECT)?;
             let mut q = pn_model::serialize::load_project(&f)?;
-            rename(&mut q, |_, s| Some(tilde(s)));
+            // (the home folder has no name in a file for others)
+            rename(&mut q, |_, s| Some(with_tilde(s)));
             crate::files::put(app, a, &to, pn_model::serialize::project_bytes(&q, None)?.as_bytes())?;
             json!({"exported": to})
         }
@@ -329,7 +322,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let n = name()?;
             let x = known(&shelf()?, &n)?.clone();
             let to = crate::files::target(a, crate::files::JSON)?;
-            crate::files::put(app, a, &to, serde_json::to_string_pretty(&json!({"format": "pounce-project-preset", "version": 1, "name": n, "settings": in_preset(x, &tilde)}))?.as_bytes())?;
+            crate::files::put(app, a, &to, serde_json::to_string_pretty(&json!({"format": "pounce-project-preset", "version": 1, "name": n, "settings": in_preset(x, &with_tilde)}))?.as_bytes())?;
             json!({"exported": to})
         }
         _ => {

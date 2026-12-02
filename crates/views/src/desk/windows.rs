@@ -12,10 +12,12 @@ pub struct State {
     /// The four softness values move together.
     pub linked: bool,
     renaming: Option<(u64, String, bool)>,
+    /// What is to be outlined, by its name.
+    wanted: String,
 }
 impl Default for State {
     fn default() -> Self {
-        State { linked: true, renaming: None }
+        State { linked: true, renaming: None, wanted: String::new() }
     }
 }
 pub const KINDS: [(&str, &str, &str); 5] = [
@@ -26,11 +28,11 @@ pub const KINDS: [(&str, &str, &str); 5] = [
     ("window.gradient", "gradient", "window_gradient"),
 ];
 fn outlines() -> Menu {
-    Menu::new().cmd("window.person").cmd("window.object").cmd("window.pick").sep().cmd("window.remake")
+    Menu::new().cmd("window.person").cmd("window.object").cmd("window.depth").cmd("window.pick").sep().cmd("window.paint").cmd("window.erase").cmd("window.clearPaint").sep().cmd("window.remake")
 }
 /// Every kind that can be added.
 pub fn menu() -> Menu {
-    KINDS.iter().fold(Menu::new(), |m, k| m.cmd(k.0)).sep().cmd("window.person").cmd("window.object").cmd("window.pick").sep().cmd("window.remake")
+    KINDS.iter().fold(Menu::new(), |m, k| m.cmd(k.0)).sep().cmd("window.person").cmd("window.object").cmd("window.depth").cmd("window.pick").sep().cmd("window.remake")
 }
 pub fn icon(k: WindowType) -> &'static str {
     match k {
@@ -119,6 +121,15 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, nodes: &[Obj], area: Re
             ui.menu_button(&o, menu);
         }
     });
+    // Outline by name.
+    let row = list.cut_t(22.0);
+    list.cut_t(4.0);
+    let why = ui.cmds.reason("window.object").map(str::to_string);
+    let f = TextField::new(tr("vision.by_name")).placeholder(tr("vision.name_hint").text).unavailable(why.as_deref()).at(row.mid_strip(dim::CTL)).show(ui, &mut d.wanted);
+    if f.ended && !f.cancelled && !d.wanted.trim().is_empty() && why.is_none() {
+        let t = std::mem::take(&mut d.wanted);
+        crate::verbs::vision::outline_named(s, ui, t.trim());
+    }
     if windows.is_empty() {
         EmptyState { icon: "window_circle", text: tr("desk.no_windows").text, hint: "", cmds: &[] }.show(ui, list);
     } else {
@@ -253,7 +264,7 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, nodes: &[Obj], area: Re
         if let Some(o) = subject.first().cloned() {
             let (name, addr) = (s.name(&o), s.addr(&o));
             let avail = |c: &str| crate::verbs::grade::part_available(c);
-            let m = crate::kinds::menu(ui, s, &o, &name, &addr, &avail, Menu::new().cmds(&["track.both", "track.forward", "track.backward", "track.clear"]).sep().cmd("window.convert"));
+            let m = crate::kinds::menu(ui, s, &o, &name, &addr, &avail, Menu::new().cmds(&["track.both", "track.forward", "track.backward", "track.features", "track.clear"]).sep().cmds(&["window.convert", "window.key"]).sep().cmds(&["window.paint", "window.erase", "window.clearPaint"]));
             if let Some(c) = ui.context_menu_at(mid, || m) {
                 crate::verbs::grade::part_verb(s, ui, &c);
             }
@@ -272,7 +283,7 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, nodes: &[Obj], area: Re
         Obj::Window(_, _, w) => windows.iter().find(|x| x.id == *w).map(|w| w.kind).unwrap_or_default(),
         _ => WindowType::Circle,
     };
-    let Some(mut p) = Params::of(s, &subject, false, |d| d.group == "window") else { return };
+    let Some(mut p) = Params::of(s, &subject, false, |d| d.group == "window" || d.group == "matte") else { return };
     ScrollArea::vertical("params").show(ui, params, |ui| {
         ui.gap(0.0);
         let free = matches!(kind, WindowType::Polygon | WindowType::Bezier | WindowType::Matte | WindowType::Unknown);
@@ -316,8 +327,50 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, nodes: &[Obj], area: Re
         }
         let r = ui.alloc_fill(dim::ROW);
         show(ui, &mut p, r, "opacity", ParamLook::Row, None);
+        if kind == WindowType::Matte {
+            finesse(ui, &mut p);
+            painting(ui);
+        }
     });
     p.apply(ui, s);
+}
+/// What is done to the mask of an outline, in the order in which it is done (as with the key of a qualifier).
+fn finesse(ui: &mut Ui, p: &mut Params) {
+    for (i, name, hi) in [(0, "desk.q_denoise", 100.0), (1, "desk.q_black", 1.0), (2, "desk.q_white", 1.0)] {
+        let r = ui.alloc_fill(dim::ROW);
+        component(ui, p, r, "matte_clean", &[i], tr(name).text, Some((0.0, hi)), ParamLook::Row);
+    }
+    let r = ui.alloc_fill(dim::ROW);
+    show(ui, p, r, "matte_grow", ParamLook::Row, None);
+    let r = ui.alloc_fill(dim::ROW);
+    component(ui, p, r, "matte_clean", &[3], tr("desk.q_blur").text, Some((0.0, 50.0)), ParamLook::Row);
+    let r = ui.alloc_fill(dim::ROW);
+    show(ui, p, r, "matte_inout", ParamLook::Row, None);
+    for (i, name) in [(0, "desk.q_clip_low"), (1, "desk.q_clip_high")] {
+        let r = ui.alloc_fill(dim::ROW);
+        component(ui, p, r, "matte_clip", &[i], tr(name).text, Some((0.0, 1.0)), ParamLook::Row);
+    }
+}
+/// The brush over the mask: its width, and what a stroke is for.
+fn painting(ui: &mut Ui) {
+    let r = ui.alloc_fill(dim::ROW + 4.0);
+    ui.row_in(r.inset2(dim::PAD, 2.0), |ui| {
+        ui.gap(4.0);
+        for c in ["window.paint", "window.erase", "window.clearPaint"] {
+            IconButton::cmd(c).small().show(ui);
+        }
+    });
+    const SIZES: [(f32, &str); 5] = [(0.005, "0.5 %"), (0.01, "1 %"), (0.02, "2 %"), (0.04, "4 %"), (0.08, "8 %")];
+    let (size, soft, all) = super::pick::brush_of(ui);
+    let mut r = ui.alloc_fill(dim::ROW).inset2(dim::PAD, 0.0);
+    let mut at = SIZES.iter().position(|x| (x.0 - size).abs() < 1e-4).unwrap_or(2);
+    let sizes: Vec<Choice> = SIZES.iter().map(|x| Choice::new(x.1, x.1)).collect();
+    Dropdown::new(super::cap("vision.brush"), &sizes).at(r.cut_l(72.0)).show(ui, &mut at);
+    r.cut_l(6.0);
+    let mut whole = all as usize;
+    let span = [Choice::new("frame", tr("desk.this_frame").text), Choice::new("clip", tr("desk.whole_clip").text)];
+    Dropdown::new(super::cap("vision.brush_for"), &span).at(r.cut_l(r.w.min(110.0))).show(ui, &mut whole);
+    super::pick::set_brush(ui, (SIZES[at.min(4)].0, soft, whole == 1));
 }
 fn tr_or(k: &'static str) -> &'static str {
     tr(k).text

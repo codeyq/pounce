@@ -101,6 +101,7 @@ impl ParamSource for Page {
             why: "",
             ratio: D[i].id == "scale",
             result: None,
+            exact: None,
         }
     }
     fn act(&mut self, i: usize, act: ParamAct) {

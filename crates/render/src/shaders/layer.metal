@@ -25,8 +25,17 @@ struct OpU { uint4 a; };  // x: type | node<<8, y: src regs (8 bit each), z: dst
 enum { F_BALANCE = 1u, F_LGG = 2u, F_OFFSET = 4u, F_LOG = 8u, F_HDR = 16u, F_CONTRAST = 32u, F_SAT = 64u, F_HUE = 128u, F_BOOST = 256u, F_RECOV = 512u, F_MIXER = 1024u,
        F_CURVE_Y = 2048u, F_CURVE_RGB = 4096u, F_HUECURVES = 8192u, F_LUT = 16384u, F_QUAL = 32768u, F_WIN = 65536u, F_SOFTCLIP = 131072u, F_LUMMIX = 262144u, F_KEYIN = 524288u,
        F_EXTQ = 1048576u /* qualifier comes from a register */, F_EXTK = 2097152u /* finished key comes from a register */, F_RAWQ = 4194304u /* key-only op: unclean qualifier, nothing else */, F_KEYSRC = 8388608u /* qualifier reads its own input */,
-       F_TONE = 16777216u /* the node space is a log of its own: limits of tone are codes of `tone_code` */, F_GAMMA = 33554432u /* with F_LGG: a gamma that is not 1 */ };
+       F_TONE = 16777216u /* the node space is a log of its own: limits of tone are codes of `tone_code` */, F_GAMMA = 33554432u /* with F_LGG: a gamma that is not 1 */, F_WARP = 67108864u /* colours taken to others: n.spare */, F_SLICE = 134217728u /* vectors of hue: n.mixer[3].x */ };
 
+// What a node has, as a program knows it that is compiled for its nodes (grade::shape): what it has not is left out of the code. S_ASK: the node is asked
+// (the interpreter). Curves of hue, channels, tables of zones; from S_KEY the kind of the key (2 bits), from S_JOIN how keys become one (3), from S_WINS what
+// the windows are (3): 0 anything, 1 one circle, 2 one rectangle, 3 one gradient, 4 several of these; none of them tilted; from S_FIRST where they stand
+// (5), 31: the node is asked (what is read at a place that is known costs a program nothing). S_OPEN: the key is used as it is found.
+enum { S_HH = 1u, S_HS = 2u, S_HL = 4u, S_LS = 8u, S_SS = 16u, S_SL = 32u, S_R = 64u, S_G = 128u, S_B = 256u, S_ZONES = 512u, S_PERCEPTUAL = 1024u, S_KEY = 11u, S_JOIN = 13u, S_WINS = 16u, S_FIRST = 19u, S_OPEN = 16777216u, S_ASK = 2147483648u };
+inline bool has(uint S, uint bit, bool asked) { return (S & S_ASK) ? asked : (S & bit) != 0; }
+inline uint key_kind(uint S, constant NodeU& n) { return (S & S_ASK) ? uint(n.lutInfo.w) : (S >> S_KEY) & 3u; }
+inline uint wins_are(uint S) { return (S & S_ASK) ? 0u : (S >> S_WINS) & 7u; }
+inline uint wins_from(uint S, constant NodeU& n) { return (S & S_ASK) || ((S >> S_FIRST) & 31u) == 31u ? n.win.x : (S >> S_FIRST) & 31u; }
 struct LayerU {
     float3x3 dst2src;         // output pixel -> layer uv (homogeneous)
     float4 srcRect;           // crop rect in luma texture uv (x, y, w, h)
@@ -50,7 +59,8 @@ struct LayerU {
     float3x3 lutToOut;        // linear LUT output gamut -> linear output gamut (inverse rendering: linear display gamut)
     float3x3 fromDisplay;     // inverse rendering: linear display gamut -> linear output gamut
     float3x3 lookIn, lookOut; // looks on HDR outputs: light of the output (1 = 203 nits) <-> linear Rec.709, 1 = paper white
-    float4 stay, staySoft;    // a crop that stays in the frame: l, t, r, b in output pixels; width of its soft edge in x
+    float4 stay, staySoft;    // a crop that stays in the frame: l, t, r, b in output pixels; width of its soft edge in x; y: pixels of the picture per pixel of the frame that it is sized in (0: it is not)
+    float3x3 apToNode;        // with FC_BITS & 131072: linear AP1 -> linear node gamut (srcToNode goes to AP1)
 };
 enum { SRC_YUV = 0, SRC_YUVA = 1, SRC_RGBA = 2, SRC_BAYER = 3, SRC_DST = 4, SRC_NODE = 5, SRC_SNAP = 6 /* processed copy of the target */, SRC_MOVED = 7 /* the same, moved: t1 is what was moved, t2 how much of every point it covers */ };
 enum { OUT_NONE = 0, OUT_DRT = 1, OUT_LUT = 2, OUT_CONVERT = 3 };
@@ -71,6 +81,8 @@ inline float3 key_color(constant LayerU& u, float3 c, uint tfk) {
     l = l * 1.6f; l = l / (l + 0.8f) * 1.35f;
     return pow(saturate(l), 0.4545f);
 }
+// its hue and saturation. A black that is one by a step of 8 bits has none, whatever its channels differ by (the last bit of a float is as saturated as a colour)
+inline float3 key_hsv(float3 kc) { float3 h = rgb2hsv(kc); h.y *= sm(1.0f / 255.0f, 2.0f / 255.0f, h.z); return h; }
 // pictures a program reads: node images by pixel, masks of windows (frame-sized)
 #ifdef EXT_OPS
 typedef array<texture2d<float>, 8> Imgs;
@@ -81,8 +93,8 @@ typedef array<texture2d<float>, 4> Mattes;
 #define IMG_PARAM
 #define IMG_ARG
 #endif
-inline float window_mask(constant WinU& w, float2 uv, constant float2* pts IMG_PARAM) {
-    if (w.a.z >> 1) { // tilted: back to where it is flat (WinU::a.z: 1 = inverted, from 2 on: where its matrix stands among the points)
+inline float window_mask(constant WinU& w, float2 uv, constant float2* pts, uint are IMG_PARAM) {
+    if (are == 0 && (w.a.z >> 1)) { // tilted: back to where it is flat (WinU::a.z: 1 = inverted, from 2 on: where its matrix stands among the points)
         constant float2* h = pts + ((w.a.z >> 1) - 1); float3 p = float3(uv, 1); float z = dot(float3(h[3], h[4].x), p);
         if (z <= 1e-4f) return w.a.z & 1 ? w.r.z : 0.0f; // past its horizon
         uv = float2(dot(float3(h[0], h[1].x), p), dot(float3(h[1].y, h[2]), p)) / z;
@@ -90,7 +102,7 @@ inline float window_mask(constant WinU& w, float2 uv, constant float2* pts IMG_P
     float asp = w.r.w; float2 q = (uv - w.c.xy) * float2(asp, 1);
     q = float2(q.x * w.r.x + q.y * w.r.y, -q.x * w.r.y + q.y * w.r.x);
     float m = 0;
-    switch (w.a.x) {
+    switch (are == 0 || are == 4 ? w.a.x : are == 1 ? 0u : are == 2 ? 1u : 4u) {
         case 0: { float2 p = q / max(w.c.zw * float2(asp, 1), 1e-5f); float d = length(p); m = 1.0f - sm(1.0f - w.soft.x, 1.0f + w.soft.y, d); break; }
         case 1: { float2 p = q / max(w.c.zw * float2(asp, 1), 1e-5f); float4 e = float4(-p.x, p.x, -p.y, p.y) - 1.0f; float4 s = max(w.soft, 1e-4f); float4 k = 1.0f - smoothstep(-s, s, e); m = k.x * k.y * k.z * k.w; break; }
         case 4: { float s = max(w.soft.x + w.soft.y, 1e-4f); m = 1.0f - sm(-s, s, q.y); break; }
@@ -98,6 +110,7 @@ inline float window_mask(constant WinU& w, float2 uv, constant float2* pts IMG_P
         case 5: m = mattes[w.b.y & 3].sample(sLin, uv).r; break;
 #endif
         default: { // polygon (bezier is flattened on the CPU): signed distance in aspect-corrected space, in the space of the outline (shape.rs)
+            if (are != 0) break;
             constant float2* s = pts + w.a.w; uint n = w.b.x, dim = w.b.w; float d = 1e9f;
             float2 f = uv * float2(asp, 1) - w.soft.zw, p = float2(f.x * w.r.x + f.y * w.r.y, f.y * w.r.x - f.x * w.r.y), g = (p - w.c.xy) * w.c.zw;
             if (!(all(g >= 0) && all(g < float(dim)))) break;
@@ -118,35 +131,122 @@ inline float window_mask(constant WinU& w, float2 uv, constant float2* pts IMG_P
 }
 
 // qualifier matte of a colour as the viewer sees it (kc, hsv), after clean black / clean white
-inline float node_qual(float3 kc, float3 hsv, constant NodeU& n, bool clean) {
-    float q = 1; uint m = uint(n.lutInfo.w);
+// a colour as it is seen in the axes of a key space (grade::key_axes)
+inline float3 key_axes(float3 c, float3 hsv, int sp) {
+    if (sp == 1) { float y = dot(c, LUMA); return float3(0.5f * y, (c.b - y) / 1.8556f, (c.r - y) / 1.5748f); }
+    if (sp == 2) {
+        float3 l = pow(max(c, 0.0f), 2.2f);
+        l = pow(max(float3(dot(float3(0.4122214708f, 0.5363325363f, 0.0514459929f), l), dot(float3(0.2119034982f, 0.6806995451f, 0.1073969566f), l), dot(float3(0.0883024619f, 0.2817188376f, 0.6299787005f), l)), 0.0f), 1.0f / 3.0f);
+        return float3(0.5f * dot(l, float3(0.2104542553f, 0.7936177850f, -0.0040720468f)), 2.5f * dot(l, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), 2.5f * dot(l, float3(0.0259040371f, 0.7827717662f, -0.8086757660f)));
+    }
+    if (sp == 3) { float a = hsv.x * PI2; return float3(0.5f * hsv.y * cos(a), 0.5f * hsv.y * sin(a), 0.5f * hsv.z); }
+    return c;
+}
+// the key by volume: around the nearest of the colours that are in it, and not where one that was taken out is nearer
+inline float volume_key(float3 kc, float3 hsv, constant NodeU& n, constant float* cv) {
+    int na = int(n.qualHue.y), ns = int(n.qualHue.z); if (na == 0) return 0;
+    constant packed_float3* p = reinterpret_cast<constant packed_float3*>(cv + int(n.qualHue.x)); float3 x = key_axes(kc, hsv, int(n.qualHue.w)); float da = 1e9f, ds = 1e9f;
+    for (int i = 0; i < na; i++) { float3 d = x - float3(p[i]); da = min(da, dot(d, d)); }
+    for (int i = 0; i < ns; i++) { float3 d = x - float3(p[na + i]); ds = min(ds, dot(d, d)); }
+    da = sqrt(da); float k = 1.0f - sm(n.qualSat.x, n.qualSat.x + n.qualSat.y + 1e-4f, da);
+    if (ns > 0) { float w = 0.5f * n.qualSat.y + 1e-4f; k *= sm(-w, w, sqrt(ds) - da); }
+    return k;
+}
+inline float node_qual(float3 kc, float3 hsv, constant NodeU& n, uint S, constant float* cv, bool clean) {
+    float q = 1; uint m = key_kind(S, n);
     if (m == 0) { float d = abs(fract(hsv.x - n.qualHue.x + 0.5f) - 0.5f), hw = n.qualHue.y * 0.5f; q = (hw >= 0.499f ? 1.0f : 1.0f - sm(hw, hw + n.qualHue.z + 1e-4f, d)) * band(hsv.y, n.qualSat) * band(dot(kc, LUMA), n.qualLum); if (hw < 0.499f) q *= sm(0.0f, 0.03f, hsv.y); }
+    else if (m == 3) q = volume_key(kc, hsv, n, cv);
     else if (m == 1) q = band(kc.r, n.qualR) * band(kc.g, n.qualG) * band(kc.b, n.qualB);
     else q = band(dot(kc, LUMA), n.qualLum);
     return clean ? saturate((q - n.qualClean.y) / max(n.qualClean.z - n.qualClean.y, 1e-3f)) : q;
 }
-inline float node_windows(float2 uv, constant NodeU& n, constant WinU* wins, constant float2* pts IMG_PARAM) {
-    float a = wins[n.win.x].a.y == 0 ? 0.0f : 1.0f;
-    for (uint i = 0; i < n.win.y; i++) { constant WinU& w = wins[n.win.x + i]; float m = window_mask(w, uv, pts IMG_ARG); a = w.a.y == 0 ? max(a, m) : w.a.y == 1 ? a * (1 - m) : a * m; }
+inline float node_windows(float2 uv, constant NodeU& n, uint S, constant WinU* wins, constant float2* pts IMG_PARAM) {
+    uint are = wins_are(S), count = are >= 1 && are <= 3 ? 1u : n.win.y, from = wins_from(S, n);
+    float a = wins[from].a.y == 0 ? 0.0f : 1.0f;
+    for (uint i = 0; i < count; i++) { constant WinU& w = wins[from + i]; float m = window_mask(w, uv, pts, are IMG_ARG); a = w.a.y == 0 ? max(a, m) : w.a.y == 1 ? a * (1 - m) : a * m; }
     return a;
 }
 // the node's own key (1 without a qualifier and windows) and the one that is connected: 1 add, 2 subtract, 3 the larger, 4 the smaller; else their product
 inline float key_join(float own, float in, int how) {
     switch (how) { case 1: return saturate(own + in); case 2: return saturate(own - in); case 3: return max(own, in); case 4: return min(own, in); default: return own * in; }
 }
+// the wheels in the hue plane of Oklab (grade::perceptual_wheels): a table of stops, colour and saturation over the tones, and the matrices behind it
+inline float3 hdr_perceptual(float3 l, constant NodeU& n, constant float* cv) {
+    constant packed_float4* z = reinterpret_cast<constant packed_float4*>(cv + n.curveC.z); constant float* m = cv + n.curveC.z + 4096;
+    float st = log2(max(dot(l, float3(m[18], m[19], m[20])), 1e-7f) / 0.18f);
+    float p = clamp((st + 21.0f) * (1023.0f / 40.0f), 0.0f, 1023.0f); int i = min(int(p), 1022); float4 e = mix(float4(z[i]), float4(z[i + 1]), p - float(i));
+    l *= exp2(e.x + n.hdrGlobal.x);
+    float3 c = float3(dot(float3(m[0], m[1], m[2]), l), dot(float3(m[3], m[4], m[5]), l), dot(float3(m[6], m[7], m[8]), l)); c = sign(c) * pow(abs(c), 1.0f / 3.0f);
+    float L = dot(c, float3(0.2104542553f, 0.7936177850f, -0.0040720468f));
+    float2 ab = float2(dot(c, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), dot(c, float3(0.0259040371f, 0.7827717662f, -0.8086757660f)));
+    ab = (ab + L * (e.yz + n.hdrGlobal.yz)) * (e.w * n.hdrGlobal.w);
+    c = float3(L + 0.3963377774f * ab.x + 0.2158037573f * ab.y, L - 0.1055613458f * ab.x - 0.0638541728f * ab.y, L - 0.0894841775f * ab.x - 1.2914855480f * ab.y); c = c * c * c;
+    return float3(dot(float3(m[9], m[10], m[11]), c), dot(float3(m[12], m[13], m[14]), c), dot(float3(m[15], m[16], m[17]), c));
+}
+// a field of 65 by 65 displacements over -1 to 1 (warp::Field), through its vertices
+inline float2 warp_at(constant float* t, float2 p) {
+    float2 q = clamp((p * 0.5f + 0.5f) * 64.0f, 0.0f, 64.0f); int2 b = min(int2(q), 63); float2 f = q - float2(b), f2 = f * f, f3 = f2 * f;
+    float2 w0 = -0.5f * f3 + f2 - 0.5f * f, w1 = 1.5f * f3 - 2.5f * f2 + 1, w2 = -1.5f * f3 + 2 * f2 + 0.5f * f, w3 = 0.5f * f3 - 0.5f * f2; float2 o = float2(0);
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) { int2 v = clamp(b + int2(i - 1, j - 1), 0, 64); constant float* d = t + (v.y * 65 + v.x) * 2; o += float2(d[0], d[1]) * ((i == 0 ? w0.x : i == 1 ? w1.x : i == 2 ? w2.x : w3.x) * (j == 0 ? w0.y : j == 1 ? w1.y : j == 2 ? w2.y : w3.y)); }
+    return o;
+}
+// points that are finer than that: how many, then place, 1 / range and displacement of each (warp.rs `bump`)
+inline float2 warp_near(constant float* t, float2 p) {
+    float2 o = float2(0); int n = int(t[0]); t += 1;
+    for (int i = 0; i < n; i++, t += 5) { float r = length(p - float2(t[0], t[1])) * t[2]; if (r < 1) { float k = 1 - r; k *= k; o += float2(t[3], t[4]) * (k * k * (4 * r + 1)); } }
+    return o;
+}
+// warp.rs: light of the node through its planes of colours; the hue plane of Oklab by shares of the lightness (0.8 is saturation 1), lightness up to 1.5
+inline float3 color_warp(float3 l, constant NodeU& n, constant float* cv) {
+    constant float* m = cv + int(n.spare.x); int which = int(n.spare.y);
+    float3 c = float3(dot(float3(m[0], m[1], m[2]), l), dot(float3(m[3], m[4], m[5]), l), dot(float3(m[6], m[7], m[8]), l)); c = sign(c) * pow(abs(c), 1.0f / 3.0f);
+    float L = dot(c, float3(0.2104542553f, 0.7936177850f, -0.0040720468f)); if (L <= 1e-3f) return l;
+    float2 r = float2(dot(c, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), dot(c, float3(0.0259040371f, 0.7827717662f, -0.8086757660f))) / (0.8f * L);
+    constant float* t = m + 18;
+    if (which & 5) {
+        float2 d = float2(0);
+        if (which & 1) { d = warp_at(t, r); t += 65 * 65 * 2; }
+        if (which & 4) { d += warp_near(t, r); t += 1 + 5 * int(t[0]); }
+        r += d;
+    }
+    if (which & 10) {
+        float2 q = float2(dot(r, n.spare.zw), L * (2.0f / 1.5f) - 1), d = float2(0);
+        if (which & 2) { d = warp_at(t, q); t += 65 * 65 * 2; }
+        if (which & 8) d += warp_near(t, q);
+        r += n.spare.zw * d.x; L = max(L + d.y * 0.75f, 0.0f);
+    }
+    float2 ab = r * (0.8f * L);
+    c = float3(L + 0.3963377774f * ab.x + 0.2158037573f * ab.y, L - 0.1055613458f * ab.x - 0.0638541728f * ab.y, L - 0.0894841775f * ab.x - 1.2914855480f * ab.y); c = c * c * c;
+    return float3(dot(float3(m[9], m[10], m[11]), c), dot(float3(m[12], m[13], m[14]), c), dot(float3(m[15], m[16], m[17]), c));
+}
+// slice.rs: light of the node by seven vectors of hue, in a subtractive model: hue turns, what the dyes hold back of the darker channels grows or shrinks, and the whole gets denser
+inline float3 color_slice(float3 l, constant float* m) {
+    float3 c = float3(dot(float3(m[0], m[1], m[2]), l), dot(float3(m[3], m[4], m[5]), l), dot(float3(m[6], m[7], m[8]), l)); c = sign(c) * pow(abs(c), 1.0f / 3.0f);
+    float L = dot(c, float3(0.2104542553f, 0.7936177850f, -0.0040720468f)); if (L <= 1e-3f) return l;
+    float2 ab = float2(dot(c, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), dot(c, float3(0.0259040371f, 0.7827717662f, -0.8086757660f)));
+    float g = smoothstep(0.02f, 0.12f, length(ab) / (0.8f * L)); if (g <= 0.0f) return l;
+    float h = atan2(ab.y, ab.x) * (180.0f / M_PI_F); if (h < 0) h += 360.0f; h = min(h, 359.999f); int i = int(h); constant float* t = m + 18 + i * 3; float f = h - float(i);
+    float3 v = mix(float3(t[0], t[1], t[2]), float3(t[3], t[4], t[5]), f) * g;
+    float a = v.z * (M_PI_F / 180.0f), cs = cos(a), sn = sin(a); ab = float2(ab.x * cs - ab.y * sn, ab.x * sn + ab.y * cs);
+    c = float3(L + 0.3963377774f * ab.x + 0.2158037573f * ab.y, L - 0.1055613458f * ab.x - 0.0638541728f * ab.y, L - 0.0894841775f * ab.x - 1.2914855480f * ab.y); c = c * c * c;
+    if (v.z != 0) l = float3(dot(float3(m[9], m[10], m[11]), c), dot(float3(m[12], m[13], m[14]), c), dot(float3(m[15], m[16], m[17]), c));
+    float3 d = -log2(max(l, 1e-6f)); float least = min3(d.x, d.y, d.z);
+    return exp2(-(least + v.x + (d - least) * (1.0f + v.y)));
+}
 // one corrector node: `in` is graded, the result is mixed over `orig` by the key (qualifier looks at `ks`)
-inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyMul, float2 uv, constant LayerU& u, constant NodeU& n, uint F, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {
+inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyMul, float2 uv, constant LayerU& u, constant NodeU& n, uint F, uint S, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {
     float3 c = in.rgb, kc = float3(0), hsv = float3(0);
-    if (F & (F_QUAL | F_HUECURVES | F_BOOST)) { kc = key_color(u, c, tfk); hsv = rgb2hsv(kc); }
+    if (F & (F_QUAL | F_HUECURVES | F_BOOST)) { kc = key_color(u, c, tfk); hsv = key_hsv(kc); }
     if (F & (F_BALANCE | F_HDR | F_RECOV)) {
         float3 l = tf_decode(tfk, u.nodeTf.k, c);
         if (F & F_BALANCE) l = (n.bal * float4(l, 0)).rgb;
         if (F & (F_HDR | F_RECOV)) {
             float Y = max(dot(l, LUMA), 1e-7f), st = log2(Y / 0.18f);
             float3 g = float3(0); float s = 1;
-            if (F & F_HDR) {
+            if ((F & F_HDR) && has(S, S_PERCEPTUAL, n.logRange.w > 0)) l = hdr_perceptual(l, n, cv);
+            else if (F & F_HDR) {
                 g = n.hdrGlobal.rgb; s = n.hdrGlobal.w;
-                if (n.curveC.z >= 0) { // zones::{FIRST, SPAN, N}
+                if (has(S, S_ZONES, n.curveC.z >= 0)) { // zones::{FIRST, SPAN, N}
                     constant packed_float4* z = reinterpret_cast<constant packed_float4*>(cv + n.curveC.z);
                     float p = clamp((st + 21.0f) * (1023.0f / 40.0f), 0.0f, 1023.0f); int i = min(int(p), 1022); float4 e = mix(float4(z[i]), float4(z[i + 1]), p - float(i));
                     g += e.rgb; s *= e.w;
@@ -169,18 +269,20 @@ inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyM
         c += wS * n.logSh.rgb + wM * n.logMid.rgb + wH * n.logHi.rgb;
     }
     if (F & F_CURVE_Y) { float y = dot(c, LUMA); c += curve1(cv + n.curveA.x, y) - y; }
-    if (F & F_CURVE_RGB) { if (n.curveA.y >= 0) c.r = curve1(cv + n.curveA.y, c.r); if (n.curveA.z >= 0) c.g = curve1(cv + n.curveA.z, c.g); if (n.curveA.w >= 0) c.b = curve1(cv + n.curveA.w, c.b); }
+    if (F & F_CURVE_RGB) { if (has(S, S_R, n.curveA.y >= 0)) c.r = curve1(cv + n.curveA.y, c.r); if (has(S, S_G, n.curveA.z >= 0)) c.g = curve1(cv + n.curveA.z, c.g); if (has(S, S_B, n.curveA.w >= 0)) c.b = curve1(cv + n.curveA.w, c.b); }
     if (F & F_HUECURVES) {
         float h = hsv.x, s = hsv.y, l = dot(kc, LUMA), cw = sm(0.02f, 0.2f, s); float dh = 0, ks = 1, dl = 0;
-        if (n.curveB.x >= 0) dh += (curve_wrap(cv + n.curveB.x, h) - 0.5f) * (PI2 / 3.0f) * cw; // the canvas spans ±60° (ui-spec C-30)
-        if (n.curveB.y >= 0) ks *= mix(1.0f, curve_wrap(cv + n.curveB.y, h) * 2.0f, cw);
-        if (n.curveB.z >= 0) dl += (curve_wrap(cv + n.curveB.z, h) - 0.5f) * 0.5f * cw;
-        if (n.curveB.w >= 0) ks *= curve_clamp(cv + n.curveB.w, l) * 2.0f;
-        if (n.curveC.x >= 0) ks *= curve_clamp(cv + n.curveC.x, s) * 2.0f;
-        if (n.curveC.y >= 0) dl += (curve_clamp(cv + n.curveC.y, s) - 0.5f) * 0.5f;
-        if (dh != 0) c = hue_rotate(c, cos(dh), sin(dh));
+        if (has(S, S_HH, n.curveB.x >= 0)) dh += (curve_wrap(cv + n.curveB.x, h) - 0.5f) * (PI2 / 3.0f) * cw; // the canvas spans ±60° (ui-spec C-30)
+        if (has(S, S_HS, n.curveB.y >= 0)) ks *= mix(1.0f, curve_wrap(cv + n.curveB.y, h) * 2.0f, cw);
+        if (has(S, S_HL, n.curveB.z >= 0)) dl += (curve_wrap(cv + n.curveB.z, h) - 0.5f) * 0.5f * cw;
+        if (has(S, S_LS, n.curveB.w >= 0)) ks *= curve_clamp(cv + n.curveB.w, l) * 2.0f;
+        if (has(S, S_SS, n.curveC.x >= 0)) ks *= curve_clamp(cv + n.curveC.x, s) * 2.0f;
+        if (has(S, S_SL, n.curveC.y >= 0)) dl += (curve_clamp(cv + n.curveC.y, s) - 0.5f) * 0.5f;
+        if (has(S, S_HH, true) && dh != 0) c = hue_rotate(c, cos(dh), sin(dh));
         float y = dot(c, LUMA); c = y + (c - y) * ks + dl;
     }
+    if (F & F_WARP) c = tf_encode(tfk, u.nodeTf.k, color_warp(tf_decode(tfk, u.nodeTf.k, c), n, cv));
+    if (F & F_SLICE) c = tf_encode(tfk, u.nodeTf.k, color_slice(tf_decode(tfk, u.nodeTf.k, c), cv + int(n.mixer[3].x)));
     if (F & (F_SAT | F_BOOST)) { float y = dot(c, LUMA), k = (F & F_SAT) ? n.tone.z : 1.0f; if (F & F_BOOST) k *= 1.0f + n.tone.w * (1.0f - sm(0.05f, 0.65f, hsv.y)); c = y + (c - y) * k; }
     if (F & F_HUE) c = hue_rotate(c, n.hueRot.x, n.hueRot.y);
     if (F & F_SOFTCLIP) {
@@ -189,20 +291,22 @@ inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyM
         if (lo > 0) { float t = lo * 0.25f; v = select(v, t * exp((v - t) / t), v < t); }
         c = (F & F_TONE) ? select(c, tf_encode(tfk, u.nodeTf.k, tone_light(v)), v != was) : v;
     }
+    if ((F & F_QUAL) && key_kind(S, n) == 3 && n.qualLum.w > 0) { float y = dot(c, LUMA); c -= n.qualLum.xyz * (max(dot(c - y, n.qualLum.xyz), 0.0f) * n.qualLum.w); }   // despill: what lies in the direction of the key's colour goes
     if (F & F_LUT) c = mix(c, lut3(luts[uint(n.lutInfo.x)], c), n.lutInfo.y);
     // far beyond any picture, but still a number in every space: long chains of extreme nodes must not end in NaN
     float lim = tfk == TF_LINEAR ? 60000.0f : 4.0f; c = clamp(c, -lim, lim);
-    int how = (F & F_KEYIN) ? n.curveC.w : 0; float k = how > 0 ? 1.0f : keyMul;
+    int how = (F & F_KEYIN) ? ((S & S_ASK) ? n.curveC.w : int((S >> S_JOIN) & 7u)) : 0; float k = how > 0 ? 1.0f : keyMul;
     if (F & F_EXTK) k = ext;
     else {
         if (F & F_QUAL) {
             float q;
             if (F & F_EXTQ) q = ext;
-            else { if (F & F_KEYSRC) { kc = key_color(u, ks.rgb, tfk); hsv = rgb2hsv(kc); } q = node_qual(kc, hsv, n, true); }
+            else { if (F & F_KEYSRC) { kc = key_color(u, ks.rgb, tfk); hsv = key_hsv(kc); } q = node_qual(kc, hsv, n, S, cv, true); }
             k *= n.win.z ? 1.0f - q : q;
         }
-        if (F & F_WIN) k *= node_windows(uv, n, wins, pts IMG_ARG);
+        if (F & F_WIN) k *= node_windows(uv, n, S, wins, pts IMG_ARG);
         if (how > 0) k = key_join(k, keyMul, how);
+        if (S & S_OPEN) { if (!(F & (F_QUAL | F_WIN | F_KEYIN))) return float4(c, 1); k = saturate(k); return float4(mix(orig.rgb, c, k), k); }
         k = saturate(k * n.key.x + n.key.y); if (n.key.z > 0) k = 1 - k;
     }
     return float4(mix(orig.rgb, c, k * n.key.w), k);
@@ -210,18 +314,19 @@ inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyM
 #ifdef EXT_OPS
 //@@XFORM@@
 #endif
-inline float4 run_op(uint4 a, thread float4* r, float2 uv, constant LayerU& u, constant NodeU* nodes, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {
+inline float4 run_op(uint4 a, uint S, thread float4* r, float2 uv, constant LayerU& u, constant NodeU* nodes, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {
     uint type = a.x & 255, ni = a.x >> 8, n = (a.z >> 16) & 255, bl = a.z >> 24; constant NodeU& N = nodes[ni];
     float4 s0 = r[a.y & 15];
     switch (type) {
-        case 0: { float km = (a.w & F_KEYIN) ? r[(a.z >> 8) & 15].w : 1.0f; return corrector(s0, s0, s0, 0, km, uv, u, N, a.w, tfk, wins, pts, cv, luts IMG_ARG); }
+        case 0: { float km = (a.w & F_KEYIN) ? r[(a.z >> 8) & 15].w : 1.0f; return corrector(s0, s0, s0, 0, km, uv, u, N, a.w, S, tfk, wins, pts, cv, luts IMG_ARG); }
         case 1: { float3 s = s0.rgb; for (uint i = 1; i < n; i++) s += r[(a.y >> (8 * i)) & 15].rgb; return float4(mix(s0.rgb, s / float(n), N.key.w), 1); }   // parallel
         case 2: { float3 s = s0.rgb; for (uint i = 1; i < n; i++) { float4 x = r[(a.y >> (8 * i)) & 15]; float3 m = bl == 0 ? x.rgb : blend_rgb(bl, s, x.rgb); s = mix(s, m, x.w * N.key.w); } return float4(s, 1); }   // layer
         case 3: return float4(s0.r, r[(a.y >> 8) & 15].g, r[(a.y >> 16) & 15].b, 1);   // combiner
 #ifdef EXT_OPS
-        case 4: return float4(xform(*reinterpret_cast<constant XformU*>(&N), s0.rgb), 1);
+        case 4: return float4(xform(*reinterpret_cast<constant XformU*>(&N), s0.rgb, cv, false), 1);
+        case 14: return float4(xform(*reinterpret_cast<constant XformU*>(&N), s0.rgb, cv, true), 1);   // a transform by ACES 2.0
         case 5: {
-            float km = (a.w & F_KEYIN) ? r[(a.z >> 8) & 15].w : 1.0f; float4 m = r[(a.y >> 8) & 15], o = corrector(s0, m, r[(a.y >> 16) & 15], r[(a.y >> 24) & 15].w, km, uv, u, N, a.w | F_KEYSRC, tfk, wins, pts, cv, luts IMG_ARG);
+            float km = (a.w & F_KEYIN) ? r[(a.z >> 8) & 15].w : 1.0f; float4 m = r[(a.y >> 8) & 15], o = corrector(s0, m, r[(a.y >> 16) & 15], r[(a.y >> 24) & 15].w, km, uv, u, N, a.w | F_KEYSRC, S, tfk, wins, pts, cv, luts IMG_ARG);
             if (bl == 0) return o;
             // an effect that decides how much of the picture there is (a key, a corner pin) does so where it works: elsewhere all of it is there
             float k = o.w * N.key.w, c = mix(1.0f, s0.w, k); return float4(c > 1e-5f ? mix(m.rgb, s0.rgb * s0.w, k) / c : m.rgb, c);
@@ -229,14 +334,22 @@ inline float4 run_op(uint4 a, thread float4* r, float2 uv, constant LayerU& u, c
         case 6: { float4 c = imgs[a.w & 7].read(px); return (a.w & 8) ? float4(c.rgb, 1) : (a.w & 16) ? c.xxxx : c; }
         case 9: { float4 s = s0; for (uint i = 1; i < n; i++) s += r[(a.y >> (8 * i)) & 15]; return s; }                                  // sum (mixers with many inputs)
         case 10: return float4(mix(s0.rgb, r[(a.y >> 8) & 15].rgb / float(a.w), N.key.w), 1);                                           // parallel of a sum
+        case 11: return float4(s0.rgb + (r[(a.y >> 8) & 15].rgb - s0.rgb * float(a.w)) * N.key.w, 1);                                   // what the branches change, added to where they begin
         case 7: return float4(float3(s0[a.w & 3]), s0.w);
+        case 13: return float4(s0.rgb, s0.w * r[(a.y >> 8) & 15].w);   // two keys together
+        case 16: { float4 was = r[(a.y >> 8) & 15]; return float4((a.w & 1) ? s0.r : was.r, (a.w & 2) ? s0.g : was.g, (a.w & 4) ? s0.b : was.b, s0.w); }   // some channels of it
+        case 17: return float4(s0.rgb, r[(a.y >> 8) & 15].w);   // a picture with the key of another
+        case 12: { // a node whose picture is sized (what came out, what went in, the sized picture): where it keys and has no picture it is black, and has no key
+            float3 under = r[(a.y >> 8) & 15].rgb; float cov = r[(a.y >> 16) & 15].w, k = s0.w * N.key.w; under *= 1 - k;
+            return float4(under + (s0.rgb - under) * cov + tf_encode(tfk, u.nodeTf.k, float3(0)) * (k * (1 - cov)), s0.w * cov);
+        }
         case 8: { // key only: the raw qualifier (F_RAWQ), or the finished key of a node
             float3 kc = key_color(u, r[(a.y >> 16) & 15].rgb, tfk); float q = 1;
-            if (a.w & F_QUAL) q = (a.w & F_EXTQ) ? r[(a.y >> 24) & 15].w : node_qual(kc, rgb2hsv(kc), N, !(a.w & F_RAWQ));
+            if (a.w & F_QUAL) q = (a.w & F_EXTQ) ? r[(a.y >> 24) & 15].w : node_qual(kc, key_hsv(kc), N, S, cv, !(a.w & F_RAWQ));
             if (a.w & F_RAWQ) return float4(s0.rgb, q);
-            float in = (a.w & F_KEYIN) ? r[(a.z >> 8) & 15].w : 1.0f; int how = (a.w & F_KEYIN) ? N.curveC.w : 0; float k = how > 0 ? 1.0f : in;
+            float in = (a.w & F_KEYIN) ? r[(a.z >> 8) & 15].w : 1.0f; int how = (a.w & F_KEYIN) ? ((S & S_ASK) ? N.curveC.w : int((S >> S_JOIN) & 7u)) : 0; float k = how > 0 ? 1.0f : in;
             if (a.w & F_QUAL) k *= N.win.z ? 1.0f - q : q;
-            if (a.w & F_WIN) k *= node_windows(uv, N, wins, pts IMG_ARG);
+            if (a.w & F_WIN) k *= node_windows(uv, N, S, wins, pts IMG_ARG);
             if (how > 0) k = key_join(k, in, how);
             k = saturate(k * N.key.x + N.key.y); if (N.key.z > 0) k = 1 - k;
             return float4(s0.rgb, k);
@@ -249,7 +362,7 @@ inline float4 run_op(uint4 a, thread float4* r, float2 uv, constant LayerU& u, c
 #ifndef JIT_GRADE
 inline float4 grade_program(thread float4* r, float2 uv, constant LayerU& u, constant NodeU* nodes, constant OpU* ops, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {
     uint n = u.flags.w; float4 o = r[0];
-    for (uint i = 0; i < n; i++) { o = run_op(ops[i].a, r, uv, u, nodes, tfk, wins, pts, cv, luts IMG_ARG); r[ops[i].a.z & 15] = o; }
+    for (uint i = 0; i < n; i++) { o = run_op(ops[i].a, S_ASK, r, uv, u, nodes, tfk, wins, pts, cv, luts IMG_ARG); r[ops[i].a.z & 15] = o; }
     return o;
 }
 #endif
@@ -385,7 +498,7 @@ constant uint FC_TAPS [[function_constant(1)]];
 constant uint FC_OUT [[function_constant(2)]];
 constant uint FC_BLEND [[function_constant(3)]];
 constant uint FC_NODE_TF [[function_constant(5)]];
-constant uint FC_BITS [[function_constant(6)]];   // 1 convert source to node space, 2 has look, 4 has nodes, 8 identity transform, 32 lut output conversion, 64 blend with a second frame, 128 transform motion blur, 256 lens distortion, 512 coverage stored with the node image, 1024 graph output carries alpha, 2048 stabilised, 4096 display light into a scene-referred output, 8192 look on an HDR output, 16384 half float target
+constant uint FC_BITS [[function_constant(6)]];   // 1 convert source to node space, 2 has look, 4 has nodes, 8 identity transform, 32 lut output conversion, 64 blend with a second frame, 128 transform motion blur, 256 lens distortion, 512 coverage stored with the node image, 1024 graph output carries alpha, 2048 stabilised, 4096 display light into a scene-referred output, 8192 look on an HDR output, 16384 half float target, 32768 crop that stays, 65536 rendering by ACES 2.0, 131072 light compressed into AP1
 
 // Looks are made for SDR pictures: on HDR outputs they see the display light up to paper white in Rec.709 gamma 2.4. What is brighter keeps its
 // ratio to that, what is outside Rec.709 its distance.
@@ -402,7 +515,7 @@ inline float3 layer_point(float3 h, constant LayerU& u) {
 inline float3 layer_uv(float2 p, float3x3 m, constant LayerU& u) { return layer_point(m * float3(p, 1), u); }
 // point of a stabilised picture -> point of its source frame (rolling shutter: one homography per source row)
 inline float2 steady_uv(float2 uv, constant float3x3* rows, uint n) {
-    float3 p = float3(uv, 1), q = rows[n / 2] * p; float2 s = q.xy / q.z;
+    float3 p = float3(uv, 1), q = rows[n / 2] * p; if (q.z <= 0) return float2(-9); float2 s = q.xy / q.z;
     if (n > 1) { float r = saturate(s.y) * float(n - 1); uint i = min(uint(r), n - 2); float3 a = rows[i] * p, b = rows[i + 1] * p; s = mix(a.xy / a.z, b.xy / b.z, r - float(i)); }
     return s;
 }
@@ -412,7 +525,7 @@ inline float layer_cover(float3 uv, float2 g, constant LayerU& u, constant float
     float2 lo = (uv.xy - u.crop.xy) / soft + 0.5f, hi = (u.crop.zw - uv.xy) / soft + 0.5f;
     if (uv.z <= 0) return 0;
     float a = saturate(lo.x) * saturate(lo.y) * saturate(hi.x) * saturate(hi.y);
-    if (FC_BITS & 2048) { float2 s = steady_uv(uv.xy, rows, u.flags.x), l = s / g + 0.5f, h = (1.0f - s) / g + 0.5f; a *= saturate(l.x) * saturate(l.y) * saturate(h.x) * saturate(h.y); }
+    if (FC_BITS & 2048) { if (u.staySoft.y > 0) g *= u.staySoft.y; float2 s = steady_uv(uv.xy, rows, u.flags.x), l = s / g + 0.5f, h = (1.0f - s) / g + 0.5f; a *= saturate(l.x) * saturate(l.y) * saturate(h.x) * saturate(h.y); }
     return a;
 }
 inline float dither_ign(float2 p) { return fract(52.9829189f * fract(dot(p, float2(0.06711056f, 0.00583715f)))); }
@@ -447,15 +560,19 @@ inline float4 source_blurred(float2 p, constant LayerU& u, constant float3x3* pa
     return float4(tf_encode(FC_SRC_TF, u.srcTf.k, acc.rgb / acc.a), acc.a / float(n));
 }
 inline float3 to_node(float3 v, constant LayerU& u) {
-    if (FC_BITS & 1) { float3 l = u.srcToNode * (tf_decode(FC_SRC_TF, u.srcTf.k, v) * u.misc.x); v = tf_encode(FC_NODE_TF, u.nodeTf.k, l); }
+    if (FC_BITS & 1) { float3 l = u.srcToNode * (tf_decode(FC_SRC_TF, u.srcTf.k, v) * u.misc.x); if (FC_BITS & 131072) l = u.apToNode * gamut_compress_13(l); v = tf_encode(FC_NODE_TF, u.nodeTf.k, l); }
     return v;
 }
+
+// light rendered for the display, and the way back
+inline float3 rendered(constant LayerU& u, constant float* aces, float3 l) { return FC_BITS & 65536 ? aces2_apply(u.drt, aces, l) : drt_apply(u.drt, l); }
+inline float3 unrendered(constant LayerU& u, constant float* aces, float3 l) { return FC_BITS & 65536 ? u.fromDisplay * aces2_unrender(u.drt, aces, saturate(l)) : drt_inverse(u.drt, u.fromDisplay, l); }
 
 struct FOut { float4 c [[color(0)]]; };
 // the target would cut half floats off (white 0.9995, an eighth of a 10-bit code too dark everywhere); this rounds them
 inline float4 stored(float4 v) { return FC_BITS & 16384 ? float4(half4(clamp(v, -65504.0f, 65504.0f))) : v; }
 fragment FOut layer_fs(VOut in [[stage_in]], float4 dst [[color(0)]], constant LayerU& u [[buffer(0)]], constant NodeU* nodes [[buffer(1)]], constant WinU* wins [[buffer(2)]],
-                       constant float2* pts [[buffer(3)]], constant float* cv [[buffer(4)]], constant OpU* ops [[buffer(5)]], constant float3x3* path [[buffer(6)]], constant float3x3* steady [[buffer(7)]], constant float2* reduce [[buffer(8)]],
+                       constant float2* pts [[buffer(3)]], constant float* cv [[buffer(4)]], constant OpU* ops [[buffer(5)]], constant float3x3* path [[buffer(6)]], constant float3x3* steady [[buffer(7)]], constant float2* reduce [[buffer(8)]], constant float* aces [[buffer(9)]],
                        texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]], texture2d<float> t2 [[texture(2)]], texture3d<float> camLut [[texture(3)]], texture3d<float> lookLut [[texture(4)]],
                        texture2d<float> t3 [[texture(5)]], texture2d<float> t4 [[texture(6)]], texture2d<float> t5 [[texture(7)]],
                        array<texture3d<float>, 8> luts [[texture(8)]]
@@ -494,20 +611,20 @@ fragment FOut layer_fs(VOut in [[stage_in]], float4 dst [[color(0)]], constant L
         float4 o = grade_program(r, fuv, u, nodes, ops, FC_NODE_TF, wins, pts, cv, luts IMG_ARG); v = o.rgb;
         if (FC_BITS & 1024) a *= o.w;
     }
-    if (FC_OUT == OUT_DRT) v = drt_apply(u.drt, tf_decode(FC_NODE_TF, u.nodeTf.k, v));
+    if (FC_OUT == OUT_DRT) v = rendered(u, aces, tf_decode(FC_NODE_TF, u.nodeTf.k, v));
     else if (FC_OUT == OUT_LUT) {
         float3 o = lut3(camLut, v);
-        if (FC_BITS & 32) { o = u.lutToOut * tf_decode(u.outTf.kind, u.outTf.k, o); if (FC_BITS & 4096) o = drt_inverse(u.drt, u.fromDisplay, o); else if (u.outTf.kind == TF_HLG) o = hlg_light(o, u.drt.luma.xyz); o = display_code(u.drt, o); }
+        if (FC_BITS & 32) { o = u.lutToOut * tf_decode(u.outTf.kind, u.outTf.k, o); if (FC_BITS & 4096) o = unrendered(u, aces, o); else if (u.outTf.kind == TF_HLG) o = hlg_light(o, u.drt.luma.xyz); o = display_code(u.drt, o); }
         if (u.misc.w < 1.0f) { // less of the LUT is more of the managed picture
             float3 l = tf_decode(FC_NODE_TF, u.nodeTf.k, v);
             bool inverse = (FC_BITS & 4096) && u.drt.light == LIGHT_DISPLAY;
-            o = mix(inverse ? tf_encode(u.drt.outTf.kind, u.drt.outTf.k, drt_inverse(u.drt, u.fromDisplay, u.drt.toDisplay * l)) : drt_apply(u.drt, l), o, u.misc.w);
+            o = mix(inverse ? tf_encode(u.drt.outTf.kind, u.drt.outTf.k, unrendered(u, aces, u.drt.toDisplay * l)) : rendered(u, aces, l), o, u.misc.w);
         }
         v = o;
     }
     else if (FC_OUT == OUT_CONVERT) {
         float3 l = tf_decode(FC_NODE_TF, u.nodeTf.k, v);
-        v = FC_BITS & 4096 ? tf_encode(u.drt.outTf.kind, u.drt.outTf.k, drt_inverse(u.drt, u.fromDisplay, u.drt.toDisplay * l)) : drt_convert(u.drt, l);
+        v = FC_BITS & 4096 ? tf_encode(u.drt.outTf.kind, u.drt.outTf.k, unrendered(u, aces, u.drt.toDisplay * l)) : drt_convert(u.drt, l);
     }
     if (FC_BITS & 2) v = FC_BITS & 8192 ? look_hdr(v, u, lookLut) : mix(v, lut3(lookLut, v), u.layerSize.w);
     if (FC_BITS & 32768) { const float s = max(u.staySoft.x, 1.0f); const float2 lo = (in.pos.xy - u.stay.xy) / s + 0.5f, hi = (u.stay.zw - in.pos.xy) / s + 0.5f; a *= saturate(lo.x) * saturate(lo.y) * saturate(hi.x) * saturate(hi.y); }

@@ -11,7 +11,7 @@ pub const VIDEO_EXT: &[&str] = &[
 ];
 pub const AUDIO_EXT: &[&str] = &["wav", "aif", "aiff", "mp3", "m4a", "aac", "flac", "caf", "ogg", "opus", "bwf"];
 pub const IMAGE_EXT: &[&str] =
-    &["png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "exr", "dpx", "gif", "apng", "webp", "bmp", "psd", "psb", "svg", "avif", "jp2", "jxl", "tga", "hif", "dng", "nef", "nrw", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl"];
+    &["png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "exr", "dpx", "cin", "gif", "apng", "webp", "bmp", "psd", "psb", "svg", "avif", "jp2", "jxl", "tga", "hif", "dng", "nef", "nrw", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl"];
 /// Documents that are pictures when somebody asks for them: not everything that lies in a folder of footage.
 pub const PAGE_EXT: &[&str] = &["pdf", "ai"];
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -79,7 +79,7 @@ pub fn expand_all(paths: &[String], cancelled: &dyn Fn() -> bool) -> (Vec<PathBu
 }
 /// The same with every name of every file, and what the file is.
 #[allow(clippy::type_complexity)]
-fn names(paths: &[String], cancelled: &dyn Fn() -> bool) -> (Vec<(PathBuf, Option<(u64, u64)>)>, Vec<Missed>, Vec<(String, &'static str)>) {
+pub(crate) fn names(paths: &[String], cancelled: &dyn Fn() -> bool) -> (Vec<(PathBuf, Option<(u64, u64)>)>, Vec<Missed>, Vec<(String, &'static str)>) {
     use std::os::unix::fs::MetadataExt;
     let (mut out, mut missed) = (vec![], vec![]);
     let skipped = std::cell::RefCell::new(vec![]);
@@ -159,10 +159,13 @@ pub struct Watch<'a> {
     pub dry: bool,
     /// The project that it is for (`Document::opened`); None = whichever is open at the end.
     pub opened: Option<u64>,
+    /// What else is done with what came, in the same step of the history.
+    pub then: Option<&'a Then<'a>>,
 }
+pub type Then<'a> = dyn Fn(&mut Project, &[Id]) -> Result<()> + 'a;
 impl Watch<'_> {
     pub fn none() -> Watch<'static> {
-        Watch { progress: &|_, _, _| {}, cancelled: &|| false, dry: false, opened: None }
+        Watch { progress: &|_, _, _| {}, cancelled: &|| false, dry: false, opened: None, then: None }
     }
 }
 /// Items by the path they are known under (of a sequence that of its first picture), whether they are sequences, and which part of the file they are.
@@ -380,6 +383,9 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
             None => true,
         });
         let ids = add(p, std::mem::take(&mut items).into_iter().map(|(f, _, m)| (f, m)).collect(), &levels);
+        if let Some(then) = w.then {
+            then(p, &ids)?
+        }
         change = Some((before, Arc::new(p.clone())));
         Ok(ids)
     };

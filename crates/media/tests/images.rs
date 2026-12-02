@@ -65,7 +65,7 @@ fn lossless_round_trips() {
     save_image(&p, &img, ImageFormat::Dpx10, 1.0).unwrap();
     let r = load_image(&p).unwrap();
     assert!(max_diff(&img, &r, false) <= 0.5 / 1023. + 1e-6);
-    assert_eq!(r.color_space, "rec709");
+    assert_eq!(r.color_space, img.color_space);
     std::fs::remove_file(&p).unwrap();
 }
 /// A gradient that 8 bits cannot hold is dithered (no bands, right means), and a picture of 8 bits stays what it is.

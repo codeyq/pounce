@@ -8,7 +8,7 @@ pub(super) static M: Module = Module::new("fx.spatial", &[include_str!("spatial.
 pub(crate) fn denoise(c: &mut Ctx, s: &Spatial, input: &Tex, near: &[(i32, Tex)]) -> Result<Tex> {
     let mut t = input.clone();
     if s.temporal() && !near.is_empty() {
-        t = nr::temporal(c, &t, near, s.nr_t_luma / 100.0, s.nr_t_chroma / 100.0, s.nr_motion / 100.0)?
+        t = nr::temporal(c, &t, near, s.nr_t_luma / 100.0, s.nr_t_chroma / 100.0, s.nr_motion / 100.0, false)?
     }
     if s.spatial_nr() {
         let n = nr::Spatial { luma: s.nr_luma / 100.0, chroma: s.nr_chroma / 100.0, radius: s.nr_radius, mode: s.nr_mode, blend: s.nr_blend / 100.0, alpha: false };
@@ -150,6 +150,14 @@ impl Finesse {
         let (c, l) = (n.params.get(s, np::QUAL_CLEAN, t), n.params.get(s, np::QUAL_CLIP, t));
         Finesse { denoise: c[0], black: c[1], white: c[2], grow: n.params.f(s, np::QUAL_GROW, t), blur: c[3], inout: n.params.f(s, np::QUAL_INOUT, t), clip: [l[0], l[1]] }
     }
+    /// Of an outline; None: nothing is to be done.
+    pub fn of_outline(p: &pn_model::ParamSet, t: Time) -> Option<Finesse> {
+        use pn_model::schemas::{self, wp};
+        let s = schemas::window();
+        let (c, l) = (p.get(s, wp::MATTE_CLEAN, t), p.get(s, wp::MATTE_CLIP, t));
+        let f = Finesse { denoise: c[0], black: c[1], white: c[2], grow: p.f(s, wp::MATTE_GROW, t), blur: c[3], inout: p.f(s, wp::MATTE_INOUT, t), clip: [l[0], l[1]] };
+        (f.spatial() || f.black > 0.0 || f.white < 1.0).then_some(f)
+    }
     /// It looks beyond the pixel, or comes after something that does (clean black and white alone are done with the qualifier).
     pub fn spatial(&self) -> bool {
         self.denoise > 0.0 || self.blur > 0.0 || self.grow != 0.0 || self.inout != 0.0 || self.clipped()
@@ -196,4 +204,18 @@ pub(crate) fn key_blur(c: &mut Ctx, input: &Tex, radius: f32) -> Result<Tex> {
 fn pick(c: &mut Ctx, t: &Tex) -> Result<Tex> {
     let channel = if t.format() == fmt::R16F { 0.0f32 } else { 1.0 };
     c.pass(&M, "sp_matte_pick").ins(&[t]).u(&[[channel, 0.0, 0.0, 0.0]]).at(t.width(), t.height(), fmt::R16F)
+}
+/// A picture where its sizing takes it, with what it covers of the frame in its alpha; or a key, which is not there outside.
+pub(crate) fn sized(c: &mut Ctx, x: &crate::sizing::Sizing, t: &Tex, weights: Option<&Tex>, key: bool) -> Result<Tex> {
+    let (w, h) = (t.width() as f64, t.height() as f64);
+    let (fw, fh) = (c.env.plan.seq.width.max(1) as f64, c.env.plan.seq.height.max(1) as f64);
+    // (far away: nothing of it is seen)
+    let m = x.back(fw, fh).unwrap_or(Mat3([0., 0., -9., 0., 0., -9., 0., 0., 1.]));
+    let m = Mat3::diag(w, h, 1.0).mul(&m).mul(&Mat3::diag(1.0 / w, 1.0 / h, 1.0));
+    if key {
+        return distort::projective(c, t, &[m], blur::Edge::Transparent, false);
+    }
+    let pre = premultiply(c, t, weights)?;
+    let o = distort::projective(c, &pre, &[m], blur::Edge::Transparent, false)?;
+    unpremultiply(c, &o, None)
 }

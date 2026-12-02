@@ -250,8 +250,16 @@ impl Inner {
                 return Pick::Submit(j);
             }
         }
-        if let Some(p) = self.pick_request(st, cursors, Priority::Interactive) {
-            return p;
+        // the group that somebody looks about in, and the looks, take turns; a look that it comes to sooner by itself has only to wait for it
+        if (st.turn.is_multiple_of(2) || self.look_by_group(st, cursors))
+            && let Some(j) = self.pick_about(st, cursors, false)
+        {
+            return Pick::Submit(j);
+        }
+        match self.pick_request(st, cursors, Priority::Interactive) {
+            Some(Pick::Wait) => return self.pick_about(st, cursors, false).map_or(Pick::Wait, Pick::Submit),
+            Some(p) => return p,
+            None => {}
         }
         if let Some(p) = self.pick_stream(st, cursors) {
             return p;
@@ -261,6 +269,9 @@ impl Inner {
         }
         if let Some(p) = self.pick_request(st, cursors, Priority::Background) {
             return p;
+        }
+        if let Some(j) = self.pick_about(st, cursors, true) {
+            return Pick::Submit(j);
         }
         self.pick_before(st, cursors).unwrap_or(Pick::Wait)
     }
@@ -326,6 +337,15 @@ impl Inner {
                 blocked = true;
                 continue;
             }
+            if prio == Priority::Interactive && self.group_comes_to(st, cursors, start, s) {
+                // (it is looked at, like any other)
+                if st.last_target.0 != frame {
+                    st.last_target = (frame, 0);
+                    st.about.looked(start, frame, Instant::now())
+                }
+                blocked = true;
+                continue;
+            }
             let cur = self.choose(st, cursors, s, start, None, prio != Priority::Interactive);
             if self.barred(&cursors[cur], start, s) {
                 let clock = st.clock;
@@ -344,6 +364,7 @@ impl Inner {
                 let back = if st.last_target.0 > frame { st.last_target.0 - frame } else { 0 };
                 st.last_target = (frame, back);
                 if prio == Priority::Interactive {
+                    st.about.looked(start, frame, Instant::now());
                     st.before = (back == 0 || back > 48).then(|| Before { frame, since: Instant::now(), part: None, turns: 0 })
                 }
             }
@@ -365,7 +386,7 @@ impl Inner {
         b.1 == self.ended.load(Relaxed) && (self.ending.load(Relaxed) >= ENDING || b.2 == exec::done())
     }
     /// A cursor cannot go on towards a sample because decoders have to end first.
-    fn barred(&self, c: &Cursor, start: u32, s: u32) -> bool {
+    pub(super) fn barred(&self, c: &Cursor, start: u32, s: u32) -> bool {
         let Some(p) = c.barred else { return false };
         let there = if self.t.intra() { self.t.run_of(s) != c.run } else { c.valid && c.pos == p && (start..=s).contains(&p) };
         there && (self.ending.load(Relaxed) >= ENDING || !exec::room())
@@ -474,6 +495,31 @@ impl Inner {
         }
         blocked.then_some(Pick::Wait)
     }
+    pub(super) fn another(&self, st: &mut State, cursors: &mut Vec<Cursor>, background: bool) -> usize {
+        st.cursor_seq += 1;
+        cursors.push(Cursor {
+            id: st.cursor_seq,
+            dec: None,
+            run: 0,
+            fd: self.t.runs[0].fd.clone(),
+            sets: self.t.runs[0].bits.sets.clone(),
+            pos: 0,
+            valid: false,
+            skip: None,
+            reset: false,
+            owner: None,
+            background,
+            about: false,
+            used: Instant::now(),
+            advised: 0,
+            barred: None,
+            decoder: 0,
+            plan: None,
+            holes: vec![],
+            thinned: false,
+        });
+        cursors.len() - 1
+    }
     /// Cursor for decoding sample `s` whose GOP starts at `start`.
     fn choose(&self, st: &mut State, cursors: &mut Vec<Cursor>, s: u32, start: u32, stream: Option<u64>, background: bool) -> usize {
         let intra = self.t.intra();
@@ -482,9 +528,9 @@ impl Inner {
         let mut best: Option<(bool, u64, Instant, usize)> = None;
         for (k, c) in cursors.iter().enumerate() {
             let own = stream.is_some() && c.owner == stream;
-            let free = !active(c, st) && c.background == background;
+            let free = !active(c, st) && !c.about && c.background == background;
             // another stream's cursor may be used when it is about to pass here anyway
-            let ride = !intra && cont(c) && s - c.pos <= 12;
+            let ride = !intra && !c.about && cont(c) && s - c.pos <= 12;
             if !own && !free && !ride {
                 continue;
             }
@@ -502,7 +548,7 @@ impl Inner {
             }
         }
         let own = cursors.iter().position(|c| stream.is_some() && c.owner == stream);
-        let free = cursors.iter().filter(|c| !active(c, st) && c.background == background).count();
+        let free = cursors.iter().filter(|c| !active(c, st) && !c.about && c.background == background).count();
         let k = match (best, own) {
             (Some((false, _, _, k)), _) => k,
             (_, Some(k)) => k,
@@ -512,32 +558,9 @@ impl Inner {
             {
                 k
             }
-            _ if cursors.len() < MAX_CURSORS => {
-                st.cursor_seq += 1;
-                cursors.push(Cursor {
-                    id: st.cursor_seq,
-                    dec: None,
-                    run: 0,
-                    fd: self.t.runs[0].fd.clone(),
-                    sets: self.t.runs[0].bits.sets.clone(),
-                    pos: 0,
-                    valid: false,
-                    skip: None,
-                    reset: false,
-                    owner: None,
-                    background,
-                    used: Instant::now(),
-                    advised: 0,
-                    barred: None,
-                    decoder: 0,
-                    plan: None,
-                    holes: vec![],
-                    thinned: false,
-                });
-                cursors.len() - 1
-            }
+            _ if cursors.len() < MAX_CURSORS => self.another(st, cursors, background),
             // every cursor belongs to a running stream: share the least recently used one
-            _ => cursors.iter().enumerate().min_by_key(|(_, c)| c.used).map_or(0, |x| x.0),
+            _ => cursors.iter().enumerate().min_by_key(|(_, c)| (c.about, c.used)).map_or(0, |x| x.0),
         };
         let now_active = active(&cursors[k], st);
         let c = &mut cursors[k];

@@ -333,12 +333,18 @@ fn node(
                     }
                     o
                 });
-                if o.drag_started {
+                let pulled = ui.edge(id, g);
+                if o.drag_started || pulled != 0.0 {
                     *ui.state::<(f32, f32)>(id) = (kids[i].0, kids[i + 1].0);
                 }
-                if o.dragging {
+                if o.dragging || pulled != 0.0 {
                     let (a, b) = *ui.state::<(f32, f32)>(id);
-                    let d = if horizontal { o.total.x } else { o.total.y } / total * sum;
+                    let d = match pulled {
+                        0.0 if horizontal => o.total.x,
+                        0.0 => o.total.y,
+                        d => d,
+                    } / total
+                        * sum;
                     let min = (120.0 / total * sum).min((a + b) * 0.45);
                     let d = d.clamp(min - a, b - min);
                     kids[i].0 = a + d;

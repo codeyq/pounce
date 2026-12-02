@@ -2,6 +2,7 @@
 //! takes, and its drags.
 use pn_commands::{App, Ctx, Out};
 use pn_engine::Engine;
+use pn_ui::core::{Event, Phase};
 use pn_ui::prelude::*;
 use pn_views::session::Page;
 use pn_views::shell::Shell;
@@ -52,8 +53,29 @@ impl Rig {
         let Rig { sh, h, .. } = self;
         h.settle(2.0, &mut |ui: &mut Ui| sh.ui(ui));
     }
+    /// Scrolls the panel until a widget of it is seen whole (the settings are longer than any window).
+    fn reveal(&mut self, path: &str) {
+        for _ in 0..300 {
+            let nodes = self.h.tree().nodes.clone();
+            let Some(n) = nodes.iter().find(|n| n.path == path) else { return };
+            if n.visible.h > n.rect.h - 1.0 {
+                return;
+            }
+            // (over something of the panel that is seen)
+            let root: String = path.split('/').take(4).collect::<Vec<_>>().join("/");
+            let Some(c) = nodes.iter().filter(|m| m.path.starts_with(&root) && m.visible.h > 12.0).map(|m| m.visible.center()).nth(2) else { return };
+            self.h.event(Event::MouseMove { pos: c, delta: vec2(0.0, 0.0) });
+            self.h.event(Event::Scroll { pos: c, delta: vec2(0.0, if n.rect.y < c.y { 160.0 } else { -160.0 }), precise: true, phase: Phase::Changed });
+            self.step();
+        }
+    }
     #[track_caller]
     fn run(&mut self, script: &str) {
+        for l in script.lines() {
+            if let Some(p) = l.strip_prefix("click ") {
+                self.reveal(p.split_whitespace().next().unwrap_or(p))
+            }
+        }
         let Rig { sh, h, .. } = self;
         if let Err(e) = h.run(script, &mut |ui: &mut Ui| sh.ui(ui)) {
             panic!("{script}: {e:#}");
@@ -636,6 +658,156 @@ fn selection_and_playhead_are_events() {
     let (v, _) = after(&r, n, "playhead");
     assert!(v.iter().any(|e| e["at"]["f"] == 50 && e["by"] == "agent:test"), "{v:?}");
 }
+/// The manual in the window: searched as it is typed, in the language of the interface, a page is read in place, and words that are nowhere say so. (ui-help)
+#[test]
+fn the_manual_is_searched_in_the_window() {
+    for (lang, words, id, has) in [(Lang::En, "trim", "command:trim", "ripple"), (Lang::Zh, "辉光", "effect:glow", "阈值")] {
+        let mut r = Rig::sized(Some(lang), 3600.0, 3000.0);
+        r.h.ui.run("app.manual");
+        r.settle();
+        r.run("scroll edit/inspector/body/scroll 0 -9000");
+        let field = r.h.tree().nodes.iter().find(|n| n.path.ends_with("manual-search")).map(|n| n.path.clone()).unwrap_or_else(|| panic!("no field\n{}", r.h.dump()));
+        r.run(&format!("click {field}\ntype {words}"));
+        r.settle();
+        r.run("scroll edit/inspector/body/scroll 0 -9000");
+        let row = r.h.tree().nodes.iter().find(|n| n.role == Role::Row && n.path.contains(&format!("manual.{id}"))).map(|n| n.path.clone()).unwrap_or_else(|| panic!("no page\n{}", r.h.dump()));
+        r.run(&format!("click {row}"));
+        let text = r.h.tree().nodes.iter().find(|n| n.path.contains(&format!("manual-text.{id}"))).map(|n| n.label.clone()).unwrap_or_default();
+        assert!(text.to_lowercase().contains(has) && text.len() > 60, "{text}");
+        r.run(&format!("click {field}\nkey cmd+a\ntype zzzzqqq"));
+        assert!(r.h.tree().nodes.iter().any(|n| n.path.ends_with("manual-none")));
+    }
+}
+/// A layout of the panels is kept by name, loaded over another one, reset, loaded again and removed, and each comes back with one press; it is the same after
+/// a restart (the settings of the window written and read). (ui-workspaces)
+#[test]
+fn layouts_are_kept_by_name() {
+    let mut r = Rig::sized(Some(Lang::En), 1728.0, 1117.0);
+    let place = |r: &Rig| -> Vec<(String, [i32; 4])> { let mut v: Vec<(String, [i32; 4])> = r.h.tree().nodes.iter().filter(|n| n.role == Role::Panel && !n.visible.is_empty()).map(|n| (n.path.clone(), [n.rect.x as i32, n.rect.y as i32, n.rect.w as i32, n.rect.h as i32])).collect(); v.sort(); v };
+    let usual = place(&r);
+    // the browser goes, the mixer comes, a splitter is pulled
+    r.run("command panel.mixer");
+    r.run("command panel.browser");
+    let mine = place(&r);
+    assert_ne!(usual, mine);
+    let keep = |r: &mut Rig, name: &str| {
+        r.h.ui.run("workspace.save");
+        r.settle();
+        r.run("scroll edit/inspector/body/scroll 0 -9000");
+        let f = r.h.tree().nodes.iter().find(|n| n.path.ends_with("workspace-name")).map(|n| n.path.clone()).unwrap_or_else(|| panic!("no field\n{}", r.h.dump()));
+        r.run(&format!("click {f}\ntype {name}\nkey enter"));
+        r.settle();
+    };
+    keep(&mut r, "Mix");
+    let mine = place(&r);
+    assert_eq!(pn_views::workspaces::names(&r.h.ui), ["Mix"]);
+    r.run("command layout.reset");
+    r.settle();
+    assert_ne!(place(&r), mine);
+    let before = place(&r);
+    let Rig { sh, h, .. } = &mut r;
+    assert!(pn_views::workspaces::load(&mut sh.s, &mut h.ui, "Mix"));
+    r.settle();
+    assert_eq!(place(&r), mine);
+    r.h.ui.run("workspace.back");
+    r.settle();
+    assert_eq!(place(&r), before, "what was there before comes back");
+    // written and read again, as at the next start
+    let text = r.h.ui.persist.save();
+    r.h.ui.persist = pn_ui::core::Persist::load(&text);
+    assert_eq!(pn_views::workspaces::names(&r.h.ui), ["Mix"]);
+    let Rig { sh, h, .. } = &mut r;
+    assert!(pn_views::workspaces::load(&mut sh.s, &mut h.ui, "Mix") && !pn_views::workspaces::load(&mut sh.s, &mut h.ui, "None"));
+    r.settle();
+    assert_eq!(place(&r), mine);
+}
+/// A macro is recorded with a switch, named where it is kept, has a command of its own at once, runs by the key that this command was given, as one step, with
+/// the same result as by hand; its command says whose it is, and is unavailable with a reason when it has none. Removed, its command is free. (script-macro)
+#[test]
+fn a_macro_is_recorded_and_runs_by_a_key() {
+    let mut r = Rig::sized(Some(Lang::En), 3600.0, 3000.0);
+    let markers = |r: &Rig| r.sh.s.app.engine.doc.snapshot().active().map_or(0, |q| q.markers.len());
+    assert!(r.h.ui.cmds.reason("macro.run1").is_some_and(|w| w.contains("No macro")));
+    r.h.ui.run("macro.record");
+    r.until("it is recording", |r| r.sh.s.win.macros.recording);
+    r.until("that is said", |r| r.said().iter().any(|t| t.contains("being recorded")));
+    let before = markers(&r);
+    r.person("marker", json!({"op": "add", "at": "7f", "name": "one"})).unwrap();
+    r.person("marker", json!({"op": "add", "at": "9f", "name": "two"})).unwrap();
+    r.h.ui.run("macro.record");
+    r.settle();
+    r.run("scroll edit/inspector/body/scroll 0 -9000");
+    let field = r.h.tree().nodes.iter().find(|n| n.path.ends_with("macro-name")).map(|n| n.path.clone()).unwrap_or_else(|| panic!("no field\n{}", r.h.dump()));
+    r.run(&format!("click {field}\ntype Two marks\nkey enter"));
+    r.until("it is kept", |r| !r.sh.s.win.macros.recording && pn_views::macros::slot(&r.h.ui, 0).as_deref() == Some("Two marks"));
+    r.settle();
+    assert_eq!((r.h.ui.cmds.label("macro.run1"), r.h.ui.cmds.reason("macro.run1")), ("Run Two marks".into(), None));
+    // the key of a person
+    r.person("prefs", json!({"op": "keymap_set", "values": {"macro.run1": "ctrl+alt+cmd+m"}})).unwrap();
+    r.settle();
+    let steps = r.sh.s.app.engine.doc.history().len();
+    r.run("key ctrl+alt+cmd+m");
+    r.until("it ran", |r| markers(r) >= before + 3 || r.sh.s.app.engine.doc.history().len() > steps);
+    r.settle();
+    assert_eq!(r.sh.s.app.engine.doc.history().len(), steps + 1, "one step");
+    r.run("scroll edit/inspector/body/scroll 0 -9000");
+    let gone = r.h.tree().nodes.iter().find(|n| n.label == "Remove Two marks").map(|n| n.path.clone()).unwrap();
+    r.run(&format!("click {gone}"));
+    r.until("its command is free", |r| pn_views::macros::slot(&r.h.ui, 0).is_none());
+    r.settle();
+    assert!(r.h.ui.cmds.reason("macro.run1").is_some());
+}
+/// Presets of an ingest are kept, changed and removed in the Inspector of the application; what is typed counts at once, what cannot be is refused and said,
+/// and a preset that was removed comes back with one press. Rules that an agent gave it stay. (media-ingest)
+#[test]
+fn ingest_presets_are_kept_in_the_window() {
+    let mut r = Rig::sized(Some(Lang::En), 3600.0, 3000.0);
+    let kept = |n: &str| pn_engine::ingest_presets::get(n).ok().map(|p| serde_json::Value::Object(p.values));
+    r.h.ui.run("media.ingestPresets");
+    r.settle();
+    let field = |r: &Rig, key: &str| r.h.tree().nodes.iter().find(|n| n.path.ends_with(key) && n.path.contains("app/")).map(|n| n.path.clone()).unwrap_or_else(|| panic!("no {key}\n{}", r.h.dump()));
+    let into_view = |r: &mut Rig, p: &str| {
+        for _ in 0..20 {
+            if r.h.tree().nodes.iter().any(|n| n.path == p && n.visible.h > n.rect.h - 1.0) {
+                return;
+            }
+            r.run("scroll edit/inspector/body/scroll 0 -120");
+        }
+    };
+    let p = field(&r, "ingest-name");
+    r.run(&format!("click {p}\ntype Night shoot\nkey enter"));
+    r.until("the preset", |_| kept("Night shoot").is_some());
+    assert_eq!(kept("Night shoot").unwrap()["verify"], "xxh64");
+    // with a rule of an agent
+    r.agent("media_manage", json!({"op": "ingest_save", "name": "Night shoot", "overwrite": true, "values": {"rules": [{"text": "kind:audio", "values": {"notes": "wild"}}], "proxy": {"height": 720}}})).unwrap();
+    pn_engine::ingest_presets::look_again();
+    r.until("its values", |r| r.h.tree().nodes.iter().any(|n| n.path.ends_with("rename")));
+    for (key, text) in [("/rename", "N_{counter}"), ("/bin", "Rushes/{date}"), ("/name", "{card}"), ("/keywords", "night, exterior"), ("/scene", "7")] {
+        let p = field(&r, &format!("Night shoot{key}"));
+        into_view(&mut r, &p);
+        r.run(&format!("click {p}\ntype {text}\nkey enter"));
+        r.settle();
+        std::thread::sleep(Duration::from_millis(50));
+        pn_engine::ingest_presets::look_again();
+        r.settle();
+    }
+    let want = json!({"rules": [{"text": "kind:audio", "values": {"notes": "wild"}}], "proxy": {"height": 720}, "rename": "N_{counter}", "bin": "Rushes/{date}", "name": "{card}", "values": {"keywords": ["night", "exterior"], "meta": {"scene": "7"}}});
+    r.until("all of it", |_| kept("Night shoot").as_ref() == Some(&want));
+    // what cannot be is said, and nothing is changed
+    r.run("scroll edit/inspector/body/scroll 0 400");
+    let p = field(&r, "Night shoot/rename");
+    into_view(&mut r, &p);
+    r.run(&format!("click {p}\nkey cmd+a\ntype {{what}}\nkey enter"));
+    r.until("why not", |r| r.said().iter().any(|t| t.contains("There is no word")));
+    assert_eq!(kept("Night shoot"), Some(want.clone()));
+    let p = r.h.tree().nodes.iter().find(|n| n.label == "Remove Night shoot").map(|n| n.path.clone()).unwrap();
+    into_view(&mut r, &p);
+    r.run(&format!("click {p}"));
+    r.until("it is gone", |_| kept("Night shoot").is_none());
+    r.until("it is said", |r| r.said().iter().any(|t| t.contains("Night shoot removed")));
+    r.h.ui.run("ingest.back");
+    r.until("it is back", |_| kept("Night shoot") == Some(want.clone()));
+}
 // ------------------------------------------------------------------ mcp-recipes
 /// The list of recipes in the application's Inspector: where each comes from and whether a person has reviewed it on this Mac; what one does is read there,
 /// step by step, and found good with a button, which is the person's word for exactly that text. The hand of an agent does not press it, and what came in its
@@ -672,6 +844,7 @@ fn recipes_are_reviewed_in_the_window() {
     // in the hand of an agent it does nothing
     r.sh.s.agent.set_rights(1);
     let p = button(&r, "It is good").unwrap();
+    r.reveal(&p);
     let o = r.agent("ui_control", json!({"op": "act", "path": p}));
     r.settle();
     assert!(r.person("recipe", json!({"op": "get", "id": "of_film"})).unwrap().json["reviewed"] == false, "{:?}", o.map(|o| o.json));

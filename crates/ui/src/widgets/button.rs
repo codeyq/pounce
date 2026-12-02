@@ -112,6 +112,7 @@ impl<'a> Button<'a> {
             }
             a.reason = a.reason.or(reason.as_deref());
             a.shortcut = a.shortcut.or(ui.cmds.shortcut(c));
+            a.command = c;
             if a.tip.is_empty() {
                 a.tip = desc;
             }
@@ -188,7 +189,6 @@ impl<'a> Button<'a> {
         ui.end_ctl(&a, &o, self.cap.key, called, if on { Role::Toggle } else { Role::Button }, false, |n| {
             n.flag(Flags::CHECKED, on).hit(hit).command = cmd.unwrap_or("").into();
             if kind == ButtonKind::Primary {
-                n.value = "primary".into();
                 n.flag(Flags::PRIMARY, true);
             }
         });
@@ -285,6 +285,7 @@ impl<'a> IconButton<'a> {
             }
             a.reason = a.reason.or(reason.as_deref());
             a.shortcut = a.shortcut.or(ui.cmds.shortcut(c));
+            a.command = c;
             if a.tip.is_empty() {
                 a.tip = desc;
             }

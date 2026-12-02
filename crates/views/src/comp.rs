@@ -7,7 +7,7 @@ use crate::verbs::grade as verbs;
 use pn_base::*;
 use pn_engine::thumbs::Prio;
 use pn_gpu::Tex;
-use pn_model::comp::{Comp, CompNode, CompRef};
+use pn_model::comp::{Comp, CompNode, CompRef, GraphNoteKind};
 use pn_model::comp_kinds::{self, PortType};
 use pn_model::edit as ed;
 use pn_model::*;
@@ -36,6 +36,20 @@ pub const STRINGS: &[Entry] = &[
     ("comp.up", "Leave the group", "离开编组"),
     ("comp.users", "Shared by {n} clips", "由 {n} 个片段共用"),
     ("comp.nodes_n", "{n} nodes", "{n} 个节点"),
+    ("comp.macros", "Macros", "宏"),
+    ("comp.scripts", "Own nodes", "自制节点"),
+    ("comp.instance", "Make instance", "创建实例"),
+    ("comp.independent", "Make independent", "取消实例"),
+    ("comp.versions", "Versions", "版本"),
+    ("comp.version", "Version {n}", "版本 {n}"),
+    ("comp.version_new", "New version", "新建版本"),
+    ("comp.version_remove", "Remove this version", "移除此版本"),
+    ("comp.keep", "Keep on disk", "保留到磁盘"),
+    ("comp.view1", "Show in viewer 1", "在查看器 1 中显示"),
+    ("comp.view2", "Show in viewer 2", "在查看器 2 中显示"),
+    ("comp.save_macro", "Save as macro", "存为宏"),
+    ("comp.save_script", "Save as own node", "存为自制节点"),
+    ("comp.saved", "Saved: {name}", "已存储：{name}"),
 ];
 /// The composition that is shown, and the clip that uses it.
 #[derive(Clone)]
@@ -114,7 +128,11 @@ fn mask_port(n: &CompNode) -> Option<usize> {
 /// Nodes with one picture are cards with a key; those with several show a row for each.
 fn mixes(n: &CompNode) -> bool {
     let mask = mask_port(n).is_some() as usize;
-    inputs(n) > 1 + mask
+    inputs(n) > 1 + mask || router(n)
+}
+/// A place where a wire goes through.
+fn router(n: &CompNode) -> bool {
+    n.info().is_some_and(|k| k.is(comp_kinds::flags::ROUTER))
 }
 /// Port of the card for a port of the node.
 fn card_port(n: &CompNode, i: usize) -> u8 {
@@ -163,6 +181,15 @@ fn glyphs(n: &CompNode) -> Vec<(&'static str, bool)> {
     if n.drop_zone {
         v.push(("media", false));
     }
+    if n.instance != 0 {
+        v.push(("duplicate", false));
+    }
+    if n.versions.len() > 1 {
+        v.push(("versions", false));
+    }
+    if n.kind == "custom" && !n.params.text("code").is_empty() {
+        v.push(("curves", false));
+    }
     if n.params.any_animated() || n.shapes.iter().any(|s| s.animated()) {
         v.push(("keyframe_filled", true));
     }
@@ -194,9 +221,38 @@ fn kinds_menu() -> Menu {
     }
     for (c, ids) in cats {
         let sub = ids.iter().fold(Menu::new(), |s, id| s.item(&format!("add:{id}"), kind_name(id)));
-        m = m.sub(crate::params::group_name(c), sub);
+        // (their places do not depend on the language)
+        m = m.sub(format!("{}##{c}", crate::params::group_name(c)), sub);
+    }
+    let (macros, scripts) = library();
+    for (key, list, pre) in [("macros", macros, "macro:"), ("own", scripts, "script:")] {
+        if !list.is_empty() {
+            let sub = list.iter().fold(Menu::new(), |s, n| s.item(&format!("{pre}{n}"), n.clone()));
+            m = m.sub(format!("{}##{key}", tr(if key == "macros" { "comp.macros" } else { "comp.scripts" }).text), sub)
+        }
     }
     m
+}
+/// Saved groups and custom nodes of this person, by name. Read when a menu is made.
+fn library() -> (Vec<String>, Vec<String>) {
+    let of = |dir: &str, ext: &str| {
+        let mut v: Vec<String> = std::fs::read_dir(support_dir().join(dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|f| f.path())
+            .filter(|p| p.extension().is_some_and(|e| e == ext))
+            .filter_map(|p| Some(p.file_stem()?.to_str()?.to_string()))
+            .collect();
+        v.sort();
+        v.truncate(200);
+        v
+    };
+    (of("Macros", "pouncemacro"), of("Nodes", "pouncenode"))
+}
+/// What stands beside the nodes of a graph.
+fn marks_menu() -> Menu {
+    Menu::new().item("mark.note", tr("marks.note").text).item("mark.underlay", tr("marks.underlay").text).item("mark.bookmark", tr("marks.bookmark").text)
 }
 #[derive(Clone, Copy)]
 struct Seen {
@@ -218,6 +274,9 @@ pub struct CompGraph {
     thumbs: HashMap<(Id, Id), (u64, Tex)>,
     place: Option<Place>,
     rename: Option<(Id, String, bool)>,
+    marks: std::cell::RefCell<crate::comp_marks::Marks>,
+    /// Part of the graph that is gone to.
+    go: Option<[f32; 4]>,
 }
 impl CompGraph {
     pub fn menu() -> Menu {
@@ -380,6 +439,10 @@ impl CompGraph {
             entry.view.fit(area, all, &NavOpts { min: (LEAST, LEAST), max: (1.0, 1.0), pad: 24.0, ..Default::default() });
             entry.fitted = Some((all, area));
         }
+        if let Some([x, y, w, h]) = self.go.take() {
+            entry.view.fit(area, rect(x, y, w, h), &NavOpts { min: (0.4, 0.4), max: (2.0, 2.0), pad: 0.0, ..Default::default() });
+            (entry.auto, entry.fitted) = (false, None);
+        }
         let mut view = entry.view;
         // ---- the graph: a connection is tried on a copy of the project, so that what is refused says why
         let mut sel = s.sub.clone();
@@ -394,7 +457,11 @@ impl CompGraph {
             let mut q = Project::clone(&p);
             ed::connect_comp_nodes(&mut q, comp.id, from, to, port).map_err(|e| format!("{e:#}"))
         };
-        let out = NodeGraph::new("graph", &wires).minimap().validate(&can).show(ui, area, &nodes, &mut view, &mut sel);
+        let acts = std::cell::RefCell::new(vec![]);
+        let marks = &self.marks;
+        let behind = |ui: &mut Ui, area: Rect, v: &View| crate::comp_marks::draw(ui, area, v, g, &at, &mut marks.borrow_mut(), &mut acts.borrow_mut());
+        let out = NodeGraph::new("graph", &wires).minimap().validate(&can).behind(&behind).show(ui, area, &nodes, &mut view, &mut sel);
+        let acts = acts.into_inner();
         if let Some(e) = self.views.get_mut(&key) {
             if out.nav.changed {
                 (e.auto, e.fitted) = (out.nav.fitted, None);
@@ -410,6 +477,10 @@ impl CompGraph {
             s.remember_path();
         } else {
             s.sub.lead = sel.lead.filter(|o| *o != out_key);
+        }
+        if let Some(go) = crate::comp_marks::act(ui, s, &comp, group, g, &mut self.marks.borrow_mut(), acts) {
+            self.go = Some(go);
+            ui.repaint();
         }
         self.label_field(ui, s, area, &view, &comp, g, &at);
         self.drops(ui, s, area, &view, &comp, group);
@@ -503,9 +574,36 @@ impl CompGraph {
         }
         // ---- menus
         if ui.popup_open(aid) {
-            if let Some(x) = ui.context_menu_at(aid, kinds_menu) {
+            let books: Vec<(Id, String, [f32; 4])> = g.marks.iter().filter(|m| m.kind == GraphNoteKind::Bookmark).map(|m| (m.id, m.text.clone(), m.rect)).collect();
+            let menu = || {
+                let m = kinds_menu().sep();
+                let m = marks_menu().items.into_iter().fold(m, |mut m, i| { m.items.push(i); m });
+                books.iter().fold(m.sep(), |m, b| m.item(&format!("go:{}", b.0), if b.1.is_empty() { tr("marks.bookmark").text.to_string() } else { b.1.clone() }).icon("marker"))
+            };
+            if let Some(x) = ui.context_menu_at(aid, menu) {
                 let p = self.place.take();
-                self.add(ui, s, &x, p);
+                if let Some(b) = x.strip_prefix("go:").and_then(|i| books.iter().find(|b| b.0.to_string() == i)) {
+                    self.go = Some(b.2)
+                } else if let Some(k) = x.strip_prefix("mark.") {
+                    let at = p.map_or(vec2(0.0, 0.0), |p| p.at);
+                    let seen = [view.x as f32, view.y as f32, area.w / view.zx as f32, area.h / view.zy as f32];
+                    let chosen: Vec<Rect> = s.sub.iter().filter_map(|o| if let Obj::CompNode(x, n) = o { (*x == c).then(|| g.node(*n)).flatten() } else { None }).map(|n| { let (p, z) = (at_of(&pos, n.id), size(n)); rect(p.x, p.y, z.x, z.y) }).collect();
+                    let around = chosen.into_iter().reduce(|a, b| a.union(&b)).map(|r| [r.x - 16.0, r.y - 40.0, r.w + 32.0, r.h + 56.0]);
+                    let place = match k {
+                        "bookmark" => seen,
+                        "underlay" => around.unwrap_or([at.x, at.y, 320.0, 220.0]),
+                        _ => [at.x, at.y, 200.0, 96.0],
+                    };
+                    let mut a = json!({"op": "annotate", "comp": c, "note": k, "rect": place, "label": label(tr(crate::comp_marks::key(k)).text)});
+                    if group != 0 {
+                        a["group"] = json!(group)
+                    }
+                    if let Some(m) = s.run(ui, "comp", a).and_then(|o| o.json["mark"].as_u64()) {
+                        self.marks.borrow_mut().edit(m)
+                    }
+                } else {
+                    self.add(ui, s, &x, p);
+                }
             }
         }
         if ui.popup_open(mid) {
@@ -514,7 +612,28 @@ impl CompGraph {
                 let (name, addr) = (node_name(n), format!("comp:{c}/{}", n.id));
                 let is_group = n.inner.is_some();
                 let extra = Menu::new().sub(tr("nodes.add").text, kinds_menu()).item("group", tr("comp.group").text);
-                let extra = if is_group { extra.item("ungroup", tr("comp.ungroup").text) } else { extra };
+                let mut extra = if is_group { extra.item("ungroup", tr("comp.ungroup").text).item("save_macro", tr("comp.save_macro").text) } else { extra };
+                extra = extra.sep().item("view.1", tr("comp.view1").text).item("view.2", tr("comp.view2").text);
+                extra = extra.item("keep", tr("comp.keep").text).checked(n.keep);
+                if !is_group {
+                    let mut v = Menu::new();
+                    for i in 0..n.versions.len().max(1) {
+                        let given = n.versions.get(i).map_or("", |v| v.name.as_str());
+                        let name = trf("comp.version", &[("n", &(i + 1).to_string())]);
+                        v = v.item(&format!("version.{}", i + 1), if given.is_empty() { name } else { format!("{name} {given}") }).checked(i == n.version as usize);
+                    }
+                    v = v.sep().item("version_new", tr("comp.version_new").text);
+                    if n.versions.len() > 1 {
+                        v = v.item("version_remove", tr("comp.version_remove").text)
+                    }
+                    extra = extra.sub(format!("{}##versions", tr("comp.versions").text), v).item("instance", tr("comp.instance").text);
+                    if n.instance != 0 {
+                        extra = extra.item("independent", tr("comp.independent").text)
+                    }
+                }
+                if n.kind == "custom" {
+                    extra = extra.item("save_script", tr("comp.save_script").text)
+                }
                 let m = crate::kinds::menu(ui, s, &Obj::CompNode(c, n.id), &name, &addr, &verbs::part_available, extra);
                 if let Some(x) = ui.context_menu_at(mid, move || m) {
                     match x.as_str() {
@@ -525,13 +644,37 @@ impl CompGraph {
                             s.run(ui, "comp", json!({"op": "ungroup", "comp": c, "node": n.id, "label": label(tr("comp.ungroup").text)}));
                         }
                         x if x.starts_with("object.") => verbs::part_verb(s, ui, x),
+                        x if node_choice(ui, s, &comp, n, &chosen, x) => {}
                         x => self.add(ui, s, x, None),
                     }
                 }
             }
         }
+        self.lit(ui, s)
     }
-    /// What a node makes, as a picture: the composition with that node as its output.
+    /// A node, a macro, a version that is lit in a menu of the graph: what it would be (G-81).
+    fn lit(&mut self, ui: &mut Ui, s: &mut Session) {
+        let Some(k) = ui.menu_lit().map(str::to_string) else { return };
+        let Some(shown) = s.target_comp() else { return };
+        let c = shown.comp.id;
+        if let Some(v) = k.strip_prefix("version.").and_then(|v| v.parse::<u32>().ok()) {
+            let Some(n) = chosen_node(s, c) else { return };
+            let name = trf("comp.version", &[("n", &v.to_string())]);
+            s.hover_preview(ui, &name, &k, "comp", json!({"op": "version_choose", "comp": c, "node": n, "number": v}));
+            return;
+        }
+        if !["add:", "macro:", "script:"].iter().any(|p| k.starts_with(p)) {
+            return;
+        }
+        let name = match k.split_once(':') {
+            Some(("add", id)) => kind_name(id),
+            Some((_, n)) => n.to_string(),
+            None => return,
+        };
+        let place = self.place;
+        s.hover_command(ui, &name, &k, |s, ui| self.add(ui, s, &k, place), |_, _, _| None);
+    }
+    /// The composition with that node as its output.
     fn thumb(&mut self, s: &Session, shown: &Shown, n: &CompNode, t: Time, h: u32) -> Option<Tex> {
         let key = (shown.comp.id, n.id);
         let what = stamp::comp(s, &shown.comp);
@@ -543,24 +686,7 @@ impl CompGraph {
         }
         let (p, seq, owner, node, comp, fx) = (s.f.p.clone(), s.seq()?.clone(), shown.clip.id, n.id, shown.comp.id, shown.fx);
         let made = s.app.engine.thumbs.draft(st, h, Prio::Visible, move || {
-            let mut q = Project::clone(&p);
-            let path = q.comp(comp).and_then(|c| c.path_to(node)).context("no node")?;
-            let c = q.comp_mut(comp)?;
-            c.output = path.first().copied().unwrap_or(node);
-            for (i, g) in path.iter().enumerate() {
-                let inner = c.graph_mut(*g).context("no group")?;
-                inner.output = path.get(i + 1).copied().unwrap_or(node)
-            }
-            // the clip alone, whole and opaque, up to this composition
-            let x = q.seq_mut(seq.id)?.clip_mut(owner).context("no clip")?;
-            x.enabled = true;
-            (x.head, x.tail) = (None, None);
-            x.set_fade_in(Time::ZERO);
-            x.set_fade_out(Time::ZERO);
-            x.video = Default::default();
-            let keep = fx.and_then(|f| x.fx.iter().position(|e| e.id == f)).map_or(0, |i| i + 1);
-            x.fx.truncate(keep);
-            let q = Arc::new(q);
+            let q = Arc::new(ed::at_comp_node(&p, seq.id, owner, fx, comp, node)?);
             let s = q.seq(seq.id).context("no timeline")?.clone();
             Ok((q, s, t, Some(owner)))
         });
@@ -634,14 +760,42 @@ impl CompGraph {
     }
     /// Adds what the menu says: behind the chosen node, or at a place with the wire that was dropped there.
     fn add(&mut self, ui: &mut Ui, s: &mut Session, what: &str, place: Option<Place>) {
-        let (Some(kind), Some(shown)) = (what.strip_prefix("add:"), s.target_comp()) else { return };
+        let Some(shown) = s.target_comp() else { return };
         let (c, group) = (shown.comp.id, self.group_of(&shown.comp));
+        if let Some(name) = what.strip_prefix("macro:") {
+            let mut a = json!({"op": "macro_add", "comp": c, "name": name, "label": format!("{name} · {}", shown.comp.name)});
+            if group != 0 {
+                a["group"] = json!(group)
+            }
+            if let Some(p) = place {
+                a["pos"] = json!([(p.at.x - CARD.x * 0.5).round(), (p.at.y - CARD.y * 0.5).round()])
+            }
+            if let Some(id) = s.run(ui, "comp", a).and_then(|o| o.json["node"].as_str()?.rsplit('/').next()?.parse().ok()) {
+                s.set_sub(Obj::CompNode(c, id))
+            }
+            return;
+        }
+        let script = what.strip_prefix("script:");
+        let Some(kind) = script.map(|_| "custom").or_else(|| what.strip_prefix("add:")) else { return };
         let g = if group == 0 { &*shown.comp } else { shown.comp.find(group).and_then(|n| n.inner.as_deref()).unwrap_or(&shown.comp) };
         let Some(k) = comp_kinds::kind(kind) else { return };
         let label = format!("{} · {}", kind_name(kind), shown.comp.name);
         let mut a = json!({"op": "add", "comp": c, "kind": kind});
+        // the mattes of the file of the chosen loader, else of the first one that loads such a file
+        if kind == "channel.crypto" {
+            let exr = |m: Id| s.f.p.media.get(&m).is_some_and(|m| m.path.to_ascii_lowercase().ends_with(".exr"));
+            let all = shown.comp.all_nodes();
+            let of = |n: &&CompNode| n.kind == "media" && exr(n.media);
+            let n = chosen_node(s, c).and_then(|id| all.iter().copied().find(|n| n.id == id)).filter(of).or_else(|| all.iter().copied().find(of));
+            if let Some(n) = n {
+                a["media"] = json!(format!("media:{}", n.media))
+            }
+        }
         if group != 0 {
             a["group"] = json!(group);
+        }
+        if let Some(n) = script {
+            a["script"] = json!(n)
         }
         let mut ops = vec![];
         match place {
@@ -651,8 +805,13 @@ impl CompGraph {
                 match p.from {
                     // a wire from an output: to the first port that takes it
                     Some((n, true, port)) if n != 0 => {
-                        let mask = port == KEY_PORT || g.node(n).is_some_and(|x| x.out() == PortType::Mask);
-                        let to = if mask { k.mask_port().or_else(|| (0..k.ports.len()).find(|i| k.ports[*i].ty == PortType::Mask)) } else { (0..k.ports.len()).find(|i| k.ports[*i].ty == PortType::Image) };
+                        let made = if port == KEY_PORT { PortType::Mask } else { g.node(n).map_or(PortType::Image, CompNode::out) };
+                        let of = |t: PortType| (0..k.ports.len()).find(|i| k.ports[*i].ty == t);
+                        let to = match made {
+                            PortType::Mask => k.mask_port().or_else(|| of(PortType::Mask)),
+                            PortType::Shape => of(PortType::Shape).or_else(|| k.mask_port()),
+                            t => of(t),
+                        };
                         if let Some(i) = to {
                             ops.push(json!({"tool": "comp", "args": {"op": "connect", "comp": c, "from": n, "to": "$0.node", "port": i}}));
                         }
@@ -668,8 +827,8 @@ impl CompGraph {
             }
             None => {
                 let chosen = s.sub.iter().filter_map(|o| if let Obj::CompNode(x, n) = o { (*x == c && g.node(*n).is_some()).then_some(*n) } else { None }).last();
-                let takes = k.ports.first().is_some_and(|p| p.ty == PortType::Image);
-                if let Some(n) = chosen.or((g.output != 0).then_some(g.output)).filter(|_| takes) {
+                let takes = |n: Id| k.ports.first().is_some_and(|p| Some(p.ty) == g.node(n).map(CompNode::out));
+                if let Some(n) = chosen.or((g.output != 0).then_some(g.output)).filter(|n| takes(*n)) {
                     a["after"] = json!(n);
                 }
                 ops.push(json!({"tool": "comp", "args": a}));
@@ -682,6 +841,61 @@ impl CompGraph {
             s.set_sub(Obj::CompNode(c, id));
         }
     }
+}
+fn at_of(pos: &HashMap<Id, Vec2>, id: Id) -> Vec2 {
+    pos.get(&id).copied().unwrap_or_default()
+}
+/// The node of a composition that is chosen last.
+fn chosen_node(s: &Session, c: Id) -> Option<Id> {
+    s.sub.iter().filter_map(|o| if let Obj::CompNode(x, n) = o { (*x == c).then_some(*n) } else { None }).last()
+}
+/// What the menu of a node offers beside the verbs. False: not one of these.
+fn node_choice(ui: &mut Ui, s: &mut Session, comp: &Comp, n: &CompNode, chosen: &[Id], x: &str) -> bool {
+    let c = comp.id;
+    let name = node_name(n);
+    let label = |what: &str| format!("{what} · {name}");
+    let select = |s: &mut Session, o: Option<pn_commands::Out>| {
+        if let Some(id) = o.and_then(|o| o.json["node"].as_str()?.rsplit('/').next()?.parse().ok()) {
+            s.set_sub(Obj::CompNode(c, id))
+        }
+    };
+    match x {
+        "view.1" | "view.2" => s.viewer.show_node(if x == "view.1" { 0 } else { 1 }, (c, n.id)),
+        "keep" => {
+            s.run(ui, "comp", json!({"op": "cache", "comp": c, "nodes": chosen, "on": !n.keep, "label": label(tr("comp.keep").text)}));
+        }
+        "instance" => {
+            let o = s.run(ui, "comp", json!({"op": "instance", "comp": c, "node": n.id, "label": label(tr("comp.instance").text)}));
+            select(s, o)
+        }
+        "independent" => {
+            s.run(ui, "comp", json!({"op": "independent", "comp": c, "nodes": [n.id], "label": label(tr("comp.independent").text)}));
+        }
+        "version_new" => {
+            s.run(ui, "comp", json!({"op": "version_add", "comp": c, "node": n.id, "label": label(tr("comp.version_new").text)}));
+        }
+        "version_remove" => {
+            s.run(ui, "comp", json!({"op": "version_remove", "comp": c, "node": n.id, "number": n.version + 1, "label": label(tr("comp.version_remove").text)}));
+        }
+        "save_macro" | "save_script" => {
+            let op = if x == "save_macro" { "macro_save" } else { "script_save" };
+            // one of that name is left as it is
+            let (macros, scripts) = library();
+            let there = if x == "save_macro" { macros } else { scripts };
+            let name = (1..).map(|i| if i == 1 { name.clone() } else { format!("{name} {i}") }).find(|n| !there.contains(n)).unwrap_or(name);
+            if s.run(ui, "comp", json!({"op": op, "comp": c, "node": n.id, "name": name})).is_some() {
+                ui.set_hint(&trf("comp.saved", &[("name", &name)]))
+            }
+        }
+        _ => match x.strip_prefix("version.").and_then(|v| v.parse::<u32>().ok()) {
+            Some(v) => {
+                let what = trf("comp.version", &[("n", &v.to_string())]);
+                s.run(ui, "comp", json!({"op": "version_choose", "comp": c, "node": n.id, "number": v, "label": label(&what)}));
+            }
+            None => return false,
+        },
+    }
+    true
 }
 // ------------------------------------------------------------------ verbs
 /// Verbs (GT-3) of nodes of compositions. False: not a matter of them.
@@ -796,7 +1010,13 @@ pub fn inspector(g: &mut crate::inspector::grid::Grid, ui: &mut Ui, s: &mut Sess
             Some(p) => p.groups().into_iter().map(|x| (x.to_string(), if named { p.of_group(x) } else { g.rows(p, x, &[]) })).filter(|x| !x.1.is_empty()).collect(),
             None => vec![],
         };
-        if rows.is_empty() && !named {
+        // (a program has a field of its own below)
+        let custom = node.kind == "custom";
+        let rows: Vec<(String, Vec<usize>)> = match (custom, &p) {
+            (true, Some(p)) => rows.into_iter().map(|(x, r)| (x, r.into_iter().filter(|i| p.def(*i).id != pn_model::pixel_code::CODE).collect::<Vec<_>>())).filter(|x| !x.1.is_empty()).collect(),
+            _ => rows,
+        };
+        if rows.is_empty() && !named && !custom {
             continue;
         }
         ui.push_scope(("comp", n));
@@ -832,6 +1052,12 @@ pub fn inspector(g: &mut crate::inspector::grid::Grid, ui: &mut Ui, s: &mut Sess
         ui.pop_scope();
         if let Some(p) = p {
             p.apply(ui, s);
+        }
+        if node.inner.is_some() {
+            crate::comp_macro::show(g, ui, s, c, n);
+        }
+        if custom {
+            crate::comp_code::show(g, ui, s, c, n);
         }
     }
 }

@@ -428,7 +428,7 @@ fn the_fastest_clips() {
         let points = [(0.0, 0.0), (1.0, 1.0), (1.5, 6.0), (2.0, 40.0), (3.0, 140.0), (3.5, 180.0), (4.0, 185.0), (6.0, 187.0)];
         r.edit(c, |c| {
             c.preserve_pitch = preserve;
-            c.remap = points.iter().map(|p| RemapPoint { t: at(p.0), src: at(p.1), interp: Interp::Linear }).collect();
+            c.remap = points.iter().map(|p| RemapPoint { t: at(p.0), src: at(p.1), interp: Interp::Linear, ..Default::default() }).collect();
         });
         let y = left(&r.render(0, 48000 * 6));
         assert!(y.iter().all(|s| s.is_finite()) && peak(&y) < 0.7, "{preserve}: {}", peak(&y));

@@ -67,6 +67,30 @@ pub struct Drops {
 fn target(seq: &Sequence, k: TrackKind) -> Option<usize> {
     seq.list(k).iter().position(|t| t.target && !t.locked)
 }
+/// What `place` is given for something that becomes clips; None: it becomes none, or is a file that is not in the project yet.
+pub(crate) fn arg_of(s: &Session, o: &Obj) -> Option<Value> {
+    Some(match o {
+        Obj::Media(id) => s.f.p.media.get(id).map(|_| json!({"media": format!("media:{id}")}))?,
+        Obj::Timeline(id) => s.f.p.seq(*id).map(|_| json!({"kind": "compound", "timeline": format!("timeline:{id}")}))?,
+        Obj::Preset(x) => {
+            let (base, values) = crate::browser::apply::resolve(x);
+            let (k, id) = base.split_once(':')?;
+            let mut arg = match k {
+                "title" => json!({"kind": "title", "preset": id}),
+                "generator" if id == "adjustment" => json!({"kind": "adjustment"}),
+                "generator" => json!({"kind": "generator", "generator": id}),
+                "adjustment" => json!({"kind": "adjustment"}),
+                _ => return None,
+            };
+            arg["name"] = json!(crate::browser::apply::preset_title(&base));
+            if !values.is_empty() {
+                arg["params"] = Value::Object(values);
+            }
+            arg
+        }
+        _ => return None,
+    })
+}
 impl Drops {
     pub fn base(&self) -> Option<SequenceRef> {
         self.live.as_ref().filter(|l| l.inserts() && l.result.is_some()).map(|l| l.base.clone())
@@ -87,28 +111,13 @@ impl Drops {
         Some(match o {
             Obj::Media(id) => {
                 let m = p.media.get(id)?;
-                Source { arg: Some(json!({"media": format!("media:{id}")})), path: None, name: m.name.clone(), dur: marked(m), video: m.info.has_video(), audio: m.info.heard().len() }
+                Source { arg: arg_of(s, o), path: None, name: m.name.clone(), dur: marked(m), video: m.info.has_video(), audio: m.info.heard().len() }
             }
             Obj::Timeline(id) => {
                 let q = p.seq(*id)?;
-                Source { arg: Some(json!({"kind": "compound", "timeline": format!("timeline:{id}")})), path: None, name: q.name.clone(), dur: q.duration(), video: true, audio: q.audio.iter().any(|t| !t.clips.is_empty()) as usize }
+                Source { arg: arg_of(s, o), path: None, name: q.name.clone(), dur: q.duration(), video: true, audio: q.audio.iter().any(|t| !t.clips.is_empty()) as usize }
             }
-            Obj::Preset(x) => {
-                let (base, values) = crate::browser::apply::resolve(x);
-                let (k, id) = base.split_once(':')?;
-                let mut arg = match k {
-                    "title" => json!({"kind": "title", "preset": id}),
-                    "generator" if id == "adjustment" => json!({"kind": "adjustment"}),
-                    "generator" => json!({"kind": "generator", "generator": id}),
-                    "adjustment" => json!({"kind": "adjustment"}),
-                    _ => return None,
-                };
-                arg["name"] = json!(crate::browser::apply::preset_title(&base));
-                if !values.is_empty() {
-                    arg["params"] = Value::Object(values);
-                }
-                Source { arg: Some(arg), path: None, name: s.name(o), dur: Time::SECOND * 5, video: true, audio: 0 }
-            }
+            Obj::Preset(_) => Source { arg: Some(arg_of(s, o)?), path: None, name: s.name(o), dur: Time::SECOND * 5, video: true, audio: 0 },
             Obj::File(f) => self.file(ui, PathBuf::from(&**f)),
             _ => return None,
         })

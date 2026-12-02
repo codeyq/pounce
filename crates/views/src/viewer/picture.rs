@@ -42,10 +42,26 @@ pub struct Pic {
     pub late: f64,
     /// Smaller or coarser than it will be.
     pub draft: bool,
+    /// The output sizing of the timeline, in pixels of the frame: where what lies in the frame is seen.
+    pub sized: Option<Warp>,
 }
 impl Pic {
+    /// Of what lies in the picture: clips, windows, outlines.
     pub fn map(&self) -> PictureMap {
+        PictureMap { warp: self.sized, view: self.sized, ..self.flat() }
+    }
+    /// Of a clip: subtitles lie on the sized picture.
+    pub fn map_of(&self, q: &pn_model::Sequence, clip: Id) -> PictureMap {
+        if self.sized.is_some() && q.subs.iter().any(|t| t.index_of(clip).is_some()) { self.flat() } else { self.map() }
+    }
+    /// Of the frame itself: guides, the line of a comparison, subtitles.
+    pub fn flat(&self) -> PictureMap {
         PictureMap::new(self.rect, self.size)
+    }
+    /// The place of the picture that is seen at a place of the screen, in fractions of the frame.
+    pub fn place(&self, p: Vec2) -> Vec2 {
+        let q = self.map().to_picture(p);
+        vec2(q.x / self.size.x.max(1.0), q.y / self.size.y.max(1.0))
     }
     /// The visible part of the picture.
     pub fn visible(&self) -> Rect {
@@ -77,6 +93,10 @@ impl Painter {
         if clip.is_empty() || !ui.draw.enabled {
             return;
         }
+        // (right after the start: the window does not wait for a compiler)
+        if pn_render::preparing(pn_render::Made::Viewer) {
+            return ui.repaint();
+        }
         let p = ViewerParams { rect: px(rect), clip: px(clip), scale_factor: k, ..base.clone() };
         let (shot, still) = (shot.clone(), still.cloned());
         let g = self.0.clone();
@@ -105,7 +125,7 @@ impl Painter {
     }
 }
 pub fn shot_of(f: &ViewerFrame, c: &pn_model::ColorSettings) -> Shot {
-    let rendering = pn_render::Rendering { drt: pn_color::Drt::parse(&c.drt), peak: f.peak, white: c.paper_white, contrast: c.contrast };
+    let rendering = pn_render::Rendering { drt: pn_color::Drt::parse(&c.drt), peak: f.peak, white: c.paper_white, contrast: c.contrast, ..Default::default() };
     Shot { tex: f.tex.clone(), space: pn_color::space(&f.out_space), rendering }
 }
 

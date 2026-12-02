@@ -19,10 +19,12 @@ pub enum TwoPasses {
     /// It could not be asked (yet), and why.
     NotAsked(String),
 }
-/// The answer, and whether the settings of the program stand in the way.
-type Kept = (TwoPasses, bool);
+/// The answer, and which settings of the program stand in the way (`LEFT_OUT`).
+type Kept = (TwoPasses, usize);
 /// What the program sets that the person did not choose, by the names of `Encoder::configure`.
-pub const OWN: &[&str] = &["speed mode", "closed GOPs", "bit rate limit", "expected frame rate", "real-time mode"];
+pub const OWN: &[&str] = &["bit rate limit", "speed mode", "closed GOPs", "expected frame rate", "real-time mode"];
+/// What is left out, from nothing on: no more than the encoder asks for. (The cap of every second alone is enough on macOS 27.0.1; groups stay closed.)
+pub const LEFT_OUT: [&[&str]; 3] = [&[], &["bit rate limit"], OWN];
 static KEPT: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
 static ASKING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 type Said = Box<dyn Fn(&WriterSettings) -> TwoPasses + Send>;
@@ -54,15 +56,15 @@ pub fn two_passes(s: &WriterSettings, wait: bool) -> TwoPasses {
     }
     ask(s)
 }
-/// Whether the settings of the program are left out of a movie of two passes.
-pub fn bare(s: &WriterSettings) -> bool {
-    KEPT.lock().get(&key(s)).is_some_and(|x| x.1)
+/// The settings of the program that are left out of a movie of two passes.
+pub fn left_out(s: &WriterSettings) -> &'static [&'static str] {
+    KEPT.lock().get(&key(s)).map_or(&[], |x| LEFT_OUT[x.1])
 }
 fn ask(s: &WriterSettings) -> TwoPasses {
-    let (said, bare) = decide(|two, bare| session(s, two, bare));
+    let (said, left) = decide(|two, left| session(s, two, LEFT_OUT[left]));
     if !matches!(said, TwoPasses::NotAsked(_)) {
-        logi!("media", "two passes of {}: {said:?}{}", key(s), if bare { ", without the settings of the program" } else { "" });
-        KEPT.lock().insert(key(s), (said.clone(), bare));
+        logi!("media", "two passes of {}: {said:?}{}", key(s), if left > 0 { format!(", without {}", LEFT_OUT[left].join(", ")) } else { String::new() });
+        KEPT.lock().insert(key(s), (said.clone(), left));
     }
     said
 }
@@ -73,12 +75,12 @@ pub enum No {
     Said(String),
 }
 /// What an encoder takes, by whether a session (two passes, without what the program sets) begins.
-fn decide(mut begins: impl FnMut(bool, bool) -> std::result::Result<(), No>) -> Kept {
+fn decide(mut begins: impl FnMut(bool, usize) -> std::result::Result<(), No>) -> Kept {
     let mut why = String::new();
-    for bare in [false, true] {
-        match begins(true, bare) {
-            Ok(()) => return (TwoPasses::Takes, bare),
-            Err(No::Now(e)) => return (TwoPasses::NotAsked(e), false),
+    for left in 0..LEFT_OUT.len() {
+        match begins(true, left) {
+            Ok(()) => return (TwoPasses::Takes, left),
+            Err(No::Now(e)) => return (TwoPasses::NotAsked(e), 0),
             Err(No::Said(e)) => {
                 if why.is_empty() {
                     why = e
@@ -87,9 +89,9 @@ fn decide(mut begins: impl FnMut(bool, bool) -> std::result::Result<(), No>) -> 
         }
     }
     // (an encoder that begins nothing now says nothing about passes)
-    match begins(false, false) {
-        Ok(()) => (TwoPasses::Refuses(why), false),
-        Err(No::Now(e) | No::Said(e)) => (TwoPasses::NotAsked(e), false),
+    match begins(false, 0) {
+        Ok(()) => (TwoPasses::Refuses(why), 0),
+        Err(No::Now(e) | No::Said(e)) => (TwoPasses::NotAsked(e), 0),
     }
 }
 struct Nothing;
@@ -97,10 +99,10 @@ impl Output for Nothing {
     fn encoded(&self, _: std::result::Result<encoder::Encoded, i32>) {}
 }
 /// Begins a session and ends it; no picture goes into it.
-pub fn session(s: &WriterSettings, two: bool, bare: bool) -> std::result::Result<(), No> {
+pub fn session(s: &WriterSettings, two: bool, without: &'static [&'static str]) -> std::result::Result<(), No> {
     let turn = encoder::turn().map_err(|e| No::Now(format!("{e:#}")))?;
     let s = WriterSettings { two_passes: two, split: None, ..s.clone() };
-    match Encoder::begin(&s, Arc::new(Nothing), turn, if bare { OWN } else { &[] }) {
+    match Encoder::begin(&s, Arc::new(Nothing), turn, without) {
         Ok(_) => Ok(()),
         Err(e) => {
             let e = format!("{e:#}");
@@ -120,13 +122,14 @@ mod tests {
     /// What follows from what a session did: only an encoder that begins a pass and not two of them refuses two.
     #[test]
     fn what_an_encoder_takes_is_decided_by_what_it_begins() {
-        let of = |as_it_is: Option<&str>, bare: Option<&str>, one: Option<&str>| {
+        let of = |as_it_is: Option<&str>, limit: Option<&str>, bare: Option<&str>, one: Option<&str>| {
             let mut asked = vec![];
-            let got = decide(|two, b| {
-                asked.push((two, b));
-                let e = match (two, b) {
-                    (true, false) => as_it_is,
-                    (true, true) => bare,
+            let got = decide(|two, left| {
+                asked.push((two, left));
+                let e = match (two, left) {
+                    (true, 0) => as_it_is,
+                    (true, 1) => limit,
+                    (true, _) => bare,
                     _ => one,
                 };
                 match e {
@@ -137,15 +140,18 @@ mod tests {
             });
             (got, asked.len())
         };
-        let refuses = |s: &str| (TwoPasses::Refuses(s.into()), false);
-        let not = |s: &str| (TwoPasses::NotAsked(s.into()), false);
-        assert_eq!(of(None, None, None), ((TwoPasses::Takes, false), 1));
-        assert_eq!(of(Some("no"), None, None), ((TwoPasses::Takes, true), 2));
-        assert_eq!(of(Some("no -17691"), Some("other"), None), (refuses("no -17691"), 3));
+        let refuses = |s: &str| (TwoPasses::Refuses(s.into()), 0);
+        let not = |s: &str| (TwoPasses::NotAsked(s.into()), 0);
+        assert_eq!(of(None, None, None, None), ((TwoPasses::Takes, 0), 1));
+        // no more is left out than what stands in the way
+        assert_eq!(of(Some("no"), None, None, None), ((TwoPasses::Takes, 1), 2));
+        assert_eq!(of(Some("no"), Some("no"), None, None), ((TwoPasses::Takes, 2), 3));
+        assert_eq!(of(Some("no -17691"), Some("other"), Some("other"), None), (refuses("no -17691"), 4));
         // nothing begins, or others have the encoder: that is no answer
-        assert_eq!(of(Some("no"), Some("no"), Some("nothing")), (not("nothing"), 3));
-        assert_eq!(of(Some("now"), None, None), (not("now"), 1));
-        assert_eq!(of(Some("no"), Some("now"), None), (not("now"), 2));
+        assert_eq!(of(Some("no"), Some("no"), Some("no"), Some("nothing")), (not("nothing"), 4));
+        assert_eq!(of(Some("now"), None, None, None), (not("now"), 1));
+        assert_eq!(of(Some("no"), Some("now"), None, None), (not("now"), 2));
+        assert!(LEFT_OUT[1].len() == 1 && LEFT_OUT[1].iter().all(|x| OWN.contains(x)));
     }
     /// What could not be asked is not kept, and a file is written as it always was; one question for movies that are alike.
     #[test]
@@ -167,7 +173,7 @@ mod tests {
             // (a closed lid is asked about before the lock)
             let said = two_passes(&s, true);
             assert!(matches!(&said, TwoPasses::NotAsked(e) if e.contains("POUNCE_ENCODER_LOCK") || e.contains("the lid is closed")), "{said:?}");
-            assert!(KEPT.lock().is_empty() && !bare(&s));
+            assert!(KEPT.lock().is_empty() && left_out(&s).is_empty());
         }
     }
     /// `out-encoder-advanced`, two passes: what this Mac says of every codec, asked as a render asks it, and that a session begins exactly where the answer
@@ -181,7 +187,7 @@ mod tests {
             for (w, h) in [(1920, 1080), (3840, 2160)] {
                 let s = WriterSettings { codec, width: w, height: h, rate: FrameRate::new(25, 1), bitrate: 8_000_000, two_passes: true, audio: AudioCodec::None, ..Default::default() };
                 let said = two_passes(&s, true);
-                println!("{codec:?} {w}x{h}: {said:?}, without the settings of the program: {}", bare(&s));
+                println!("{codec:?} {w}x{h}: {said:?}, without {:?}", left_out(&s));
                 assert!(!matches!(said, TwoPasses::NotAsked(_)), "{codec:?} {w}x{h}: {said:?}");
                 for one in OWN {
                     let r = Encoder::begin(&s, Arc::new(Nothing), encoder::turn().unwrap(), std::slice::from_ref(one)).map(|_| ());

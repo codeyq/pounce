@@ -99,8 +99,8 @@ fn shift(app: &App, a: &Args) -> Result<Out> {
             .map(|c| c.id)
             .collect();
         ensure!(!ids.is_empty(), "there is nothing to move");
-        let first = s.tracks().flat_map(|k| &k.clips).filter(|c| ids.contains(&c.id)).map(|c| c.start).min().unwrap_or(x);
         let load = ed::copy_clips(p, seq.id, &ids)?;
+        let first = ed::copied_at(&load);
         ed::extract(p, seq.id, x, y, &tracks)?;
         let to = if t >= y { t - (y - x) } else { t };
         // where they go into a clip, what is linked to it is cut with it and makes room as it does

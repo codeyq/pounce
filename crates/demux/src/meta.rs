@@ -32,7 +32,7 @@ pub fn put(m: &mut Meta, k: &str, v: impl Into<String>) {
     }
 }
 /// Stores a QuickTime mdta key under its own name and its normalized alias.
-fn put_key(m: &mut Meta, key: &str, v: &str) {
+pub fn put_key(m: &mut Meta, key: &str, v: &str) {
     put(m, key, v);
     let alias = match key {
         "com.apple.quicktime.make" | "com.apple.proapps.manufacturer" => "camera.make",
@@ -56,7 +56,7 @@ fn put_key(m: &mut Meta, key: &str, v: &str) {
     put(m, alias, v);
 }
 /// Value of an ilst `data` atom as text.
-fn data_text(d: &[u8]) -> Option<String> {
+pub fn data_text(d: &[u8]) -> Option<String> {
     let (ty, v) = (be32(d, 0) & 0xff_ffff, d.get(8..)?);
     Some(match ty {
         1 | 4 => text(&v[..v.len().min(4096)]),

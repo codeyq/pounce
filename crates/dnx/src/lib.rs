@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! VC-3 (SMPTE ST 2019-1, sold as Avid DNxHD and DNxHR) decoder in 100 % safe Rust, bit-exact with ffmpeg's. VideoToolbox cannot decode these files
 //! without Apple's Pro Video Formats package, so this is the decoder that is there on every Mac.
 //!
@@ -5,6 +6,7 @@
 //! Rows of macroblocks are independent and decoded in parallel. Hostile frames cannot panic, hang or allocate: every size is checked against the data,
 //! and whatever could not be decoded is in the report (tests/fuzz.rs).
 #![forbid(unsafe_code)]
+mod alpha;
 mod bits;
 mod header;
 mod idct;
@@ -12,6 +14,7 @@ mod row;
 mod tables;
 mod vlc;
 
+pub use alpha::{Alpha, decode_with_alpha, has_alpha};
 use header::{Header, ROW_TABLE};
 use idct::{D8, D10, D12, Depth};
 use row::{Band, Decoder, Outcome, Params};
@@ -35,8 +38,10 @@ pub struct Info {
     /// 8, 10 or 12.
     pub bits: u8,
     pub chroma: Chroma,
-    /// The frame carries an alpha channel, which is not decoded (its coding is not public).
+    /// The frame carries alpha, in the rows of the picture; `has_alpha` knows pictures of alpha behind the picture, too.
     pub alpha: bool,
+    /// The colours were multiplied with it.
+    pub premultiplied: bool,
     /// The lines belong to two fields, whether these are coded apart or as one frame. Without a word about their order in the frame the upper one is first.
     pub interlaced: bool,
     pub top_field_first: bool,
@@ -145,8 +150,11 @@ impl<'a> Unit<'a> {
 /// Decodes a frame on up to `threads` threads (the calling one included). Fails only when the header or the planes are unusable; damage to the picture
 /// data is in the report.
 pub fn decode(frame: &[u8], out: &mut Planes<'_>, threads: usize) -> Result<Report, Error> {
+    decode_frame(frame, out, None, threads)
+}
+fn decode_frame(frame: &[u8], out: &mut Planes<'_>, alpha: Option<&mut Alpha<'_>>, threads: usize) -> Result<Report, Error> {
     let h = Header::parse(frame)?;
-    let split = if h.fields { (h.cid.unit as usize).min(frame.len()) } else { frame.len() };
+    let split = if h.fields { alpha::unit(&h).min(frame.len()) } else { frame.len() };
     let (first, second) = frame.split_at(split);
     let unit = Unit::new(&h, first, h.bottom_field).ok_or(Error::Truncated { need: h.data_offset, have: first.len() })?;
     let mut units = [Some(unit), None];
@@ -158,12 +166,12 @@ pub fn decode(frame: &[u8], out: &mut Planes<'_>, threads: usize) -> Result<Repo
         units[1] = Header::parse(second).ok().filter(same).and_then(|g| Unit::new(&g, second, !h.bottom_field));
     }
     match h.bits {
-        8 => decode_units::<D8>(&h, &units, out, threads),
-        10 => decode_units::<D10>(&h, &units, out, threads),
-        _ => decode_units::<D12>(&h, &units, out, threads),
+        8 => decode_units::<D8>(&h, &units, out, alpha, threads),
+        10 => decode_units::<D10>(&h, &units, out, alpha, threads),
+        _ => decode_units::<D12>(&h, &units, out, alpha, threads),
     }
 }
-fn decode_units<D: Depth>(h: &Header, units: &[Option<Unit>; 2], out: &mut Planes<'_>, threads: usize) -> Result<Report, Error> {
+fn decode_units<D: Depth>(h: &Header, units: &[Option<Unit>; 2], out: &mut Planes<'_>, alpha: Option<&mut Alpha<'_>>, threads: usize) -> Result<Report, Error> {
     let p = Params::new(h);
     let height = h.height as usize;
     let (luma_line, chroma_line) = p.line_bytes();
@@ -176,21 +184,29 @@ fn decode_units<D: Depth>(h: &Header, units: &[Option<Unit>; 2], out: &mut Plane
     if !fits(out.chroma, out.chroma_stride, chroma_line) {
         return Err(Error::Planes("chroma plane too small"));
     }
+    let (none, alpha_line) = (&mut [][..], p.width * 2);
+    let (alpha, alpha_stride) = alpha.filter(|_| h.alpha).map_or((none, 0), |a| (&mut *a.data, a.stride));
+    if alpha_stride > 0 && !fits(alpha, alpha_stride, alpha_line) {
+        return Err(Error::Planes("alpha plane too small"));
+    }
     let fields = if h.fields { 2 } else { 1 };
     let (luma_stride, chroma_stride) = (out.luma_stride, out.chroma_stride);
     let luma = out.luma.chunks_mut(luma_stride.saturating_mul(16 * fields));
     let bands = height.div_ceil(16 * fields);
-    let queue = Mutex::new(luma.zip(out.chroma.chunks_mut(chroma_stride.saturating_mul(16 * fields))).take(bands).enumerate());
+    let mut alphas = alpha.chunks_mut(alpha_stride.saturating_mul(16 * fields).max(1));
+    let each = luma.zip(out.chroma.chunks_mut(chroma_stride.saturating_mul(16 * fields))).take(bands);
+    let each: Vec<(&mut [u8], &mut [u8], &mut [u8])> = each.map(|(l, c)| (l, c, alphas.next().unwrap_or(&mut []))).collect();
+    let queue = Mutex::new(each.into_iter().enumerate());
     let work = || {
         let mut dec = Decoder::new(&p);
         let mut bad = Vec::new();
         loop {
             let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
-            let Some((row, (luma, chroma))) = next else { return (bad, dec.act_seen) };
+            let Some((row, (luma, chroma, alpha))) = next else { return (bad, dec.act_seen) };
             let lines = (height - row * 16 * fields).min(16 * fields);
             for (n, unit) in units.iter().take(fields).enumerate() {
                 let bottom = unit.as_ref().map_or(n == 1, |u| u.bottom_field);
-                let mut band = Band { luma, luma_stride, chroma, chroma_stride, first: usize::from(bottom), step: fields, lines };
+                let mut band = Band { luma, luma_stride, chroma, chroma_stride, alpha, alpha_stride, first: usize::from(bottom), step: fields, lines };
                 let outcome = unit.as_ref().map_or(Outcome::Bad, |u| u.decode::<D>(row, &mut dec, &mut band));
                 if outcome != Outcome::Ok {
                     bad.push(BadRow { row: row as u16, unit: n as u8, concealed: outcome == Outcome::Bad });
@@ -225,6 +241,9 @@ fn decode_units<D: Depth>(h: &Header, units: &[Option<Unit>; 2], out: &mut Plane
         let grey: &[u8] = if h.bits == 8 { &[0x80] } else { &[0, 0x80] };
         conceal(out.luma, luma_stride, luma_line, &good, grey);
         conceal(out.chroma, chroma_stride, chroma_line, &good, grey);
+        if alpha_stride > 0 {
+            conceal(alpha, alpha_stride, alpha_line, &good, &[0xff, 0xff]);
+        }
     }
     Ok(Report { rows, color_switch: h.is_444 && seen & (1 << u8::from(!h.act)) != 0 })
 }

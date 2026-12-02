@@ -221,7 +221,7 @@ impl Projects {
         let mut entry = |ui: &mut Ui, i: usize, b: Rect| {
             let w = &items[i];
             let id = ui.make_id(("project", i));
-            let o = ui.interact(b, id, Sense::CLICK);
+            let o = ui.press_row("projects", b, id);
             let lit = ui.row_fill(b, false, o.hovered, false);
             let bad = !w.problem.is_empty();
             let mut c = if cols == 1 {
@@ -270,7 +270,7 @@ impl Projects {
             ui.node(id, ("project", i), b, Role::Row, &w.name, |n| {
                 n.value(sub.clone());
             });
-            if o.double_clicked && !self.removed {
+            if (o.double_clicked || ui.pressed_by_key(o.id)) && !self.removed {
                 act = Some((i, "open"));
             }
             let menu = o.id.child("menu");

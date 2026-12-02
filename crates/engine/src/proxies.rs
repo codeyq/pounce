@@ -69,10 +69,21 @@ fn beside(path: &Path) -> Vec<PathBuf> {
         v.push(card.join("SUB").join(format!("{stem}S03.MP4")));
     }
     v.push(dir.join(format!("{stem}S03.MP4")));
-    // Canon
-    v.push(dir.join(format!("{stem}_Proxy.MP4")));
-    // editors and proxy generators
-    for d in ["Proxy", "Proxies", "proxy", "proxies"] {
+    let named = |n: &str| dir.file_name().is_some_and(|d| d.eq_ignore_ascii_case(n));
+    if let Some(card) = dir.parent() {
+        // XDCAM discs and XAVC of broadcast cameras: Clip/C0001.MXF and Sub/C0001S01.MXF or Sub/C0001S03.MP4
+        if named("Clip") {
+            v.extend(["S01.MXF", "S03.MP4"].map(|e| card.join("Sub").join(format!("{stem}{e}"))));
+        }
+        // Panasonic P2: CONTENTS/VIDEO/0001AB.MXF and CONTENTS/PROXY/0001AB.MP4
+        if named("VIDEO") {
+            v.push(card.join("PROXY").join(format!("{stem}.MP4")));
+        }
+    }
+    // Canon, beside the file in every container
+    v.extend(["MP4", "MXF"].map(|e| dir.join(format!("{stem}_Proxy.{e}"))));
+    // editors, proxy generators, cameras that keep a folder of them
+    for d in ["Proxy", "Proxies", "proxy", "proxies", "PROXY"] {
         v.extend(["mov", "mp4", "MOV", "MP4"].map(|e| dir.join(d).join(format!("{stem}.{e}"))));
         v.push(dir.join(d).join(format!("{stem}_Proxy.mov")));
     }
@@ -504,5 +515,21 @@ mod tests {
         assert!(names("/card/M4ROOT/CLIP/C0001.MP4").contains(&"/card/M4ROOT/SUB/C0001S03.MP4".to_string()));
         assert!(names("/x/GX010034.MP4").contains(&"/x/GL010034.LRV".to_string()));
         assert!(names("/x/A001.mov").contains(&"/x/Proxy/A001.mov".to_string()));
+        for (file, copy) in [
+            // GoPro, before HERO 8
+            ("/x/GOPR0034.MP4", "/x/GOPR0034.LRV"),
+            ("/x/GH010034.MP4", "/x/GL010034.LRV"),
+            ("/x/C0001.MP4", "/x/C0001S03.MP4"),
+            ("/d/XDROOT/Clip/C0001.MXF", "/d/XDROOT/Sub/C0001S01.MXF"),
+            ("/d/XDROOT/Clip/C0001.MXF", "/d/XDROOT/Sub/C0001S03.MP4"),
+            ("/c/A001C001_260101AB_CANON.MP4", "/c/A001C001_260101AB_CANON_Proxy.MP4"),
+            ("/c/CONTENTS/CLIPS001/A001C001_260101AB_CANON.MXF", "/c/CONTENTS/CLIPS001/A001C001_260101AB_CANON_Proxy.MXF"),
+            ("/p/CONTENTS/VIDEO/0001AB.MXF", "/p/CONTENTS/PROXY/0001AB.MP4"),
+            ("/f/DSCF0001.MOV", "/f/PROXY/DSCF0001.MOV"),
+        ] {
+            assert!(names(file).contains(&copy.to_string()), "{file}: {:?}", names(file));
+        }
+        // (a folder of no disc has no such neighbours)
+        assert!(!names("/x/y/C0001.MXF").iter().any(|n| n.contains("S01.MXF") || n.contains("PROXY/C0001.MP4") && n.contains("/x/PROXY")));
     }
 }

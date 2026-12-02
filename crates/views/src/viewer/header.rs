@@ -65,6 +65,8 @@ enum Act {
     Tiles,
     Channel,
     GoTo,
+    /// All of it is decoded again.
+    Decode,
 }
 const BADGE: Font = T10;
 
@@ -173,6 +175,11 @@ impl Head {
         let now = ui.time();
         if info.dropped > self.lost {
             (self.lost, self.lost_at) = (info.dropped, now);
+            // (a setting: it is looked at where it happened)
+            if stops(s.prefs.viewer_stop_on_drop, info.playing, self.began, info.dropped) {
+                s.player().pause();
+                ui.set_hint(tr("viewer.stopped_on_drop").text);
+            }
         }
         if info.playing {
             let bad = now - self.lost_at < 2.0;
@@ -269,6 +276,10 @@ pub fn title(s: &Session, axis: Axis) -> String {
         }
     }
 }
+/// Playing ends where a frame was dropped since it began, if that is set.
+pub fn stops(set: bool, playing: bool, began: u64, dropped: u64) -> bool {
+    set && playing && dropped > began
+}
 fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     let mut v = vec![];
     let mut add = |on: bool, key: &'static str, text: String, icon: &'static str, warn: bool, act: Act| {
@@ -279,6 +290,8 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     let name = |k: &'static str| tr(k).text.to_string();
     let (g, o, w) = (&s.toggles, &s.overlays, &s.viewer);
     add(s.trim.is_some(), "trim", name("viewer.trim"), "trim", false, Act::None);
+    add(s.viewer.annotate.is_some(), "annotate", name("annotate.drawing"), "pen", false, Act::Run("annotate.stop"));
+    add(s.viewer.pen.is_some(), "pen", name("pen.drawing"), "pen", false, Act::Run("mask.pen"));
     add(s.skim.is_some() || s.skimmed().is_some(), "skim", name("viewer.skim"), "skim", false, Act::None);
     let agents = s.app.activity.running() > 0;
     add(agents, "agent", name("viewer.agent"), "agent", false, Act::None);
@@ -301,6 +314,7 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(out.is_some(), "node", of, "node_serial", true, Act::Run("viewer.node"));
     add(w.channel != Channel::Color, "channel", channel_name(w.channel).to_string(), "rgb_mixer", false, Act::Channel);
     add(!s.solo.is_empty(), "solo", format!("{} {}", tr("viewer.solo").text, s.solo.len()), "solo", true, Act::Run("solo.end"));
+    add(s.app.auto_key(), "autoKey", named("toggle.autoKey"), "keyframe_add", true, Act::Run("toggle.autoKey"));
     add(o.false_color, "falseColor", name("viewer.false_color"), "false_color", false, Act::Run("viewer.falseColor"));
     add(o.peaking, "peaking", name("viewer.peaking"), "focus_peaking", false, Act::Run("viewer.peaking"));
     add(o.zebra, "zebra", name("viewer.zebra"), "zebra", false, Act::Run("viewer.zebra"));
@@ -320,6 +334,18 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     };
     add((w.draft || small) && !w.kept, "draft", d, "cache", false, Act::Run("play.resolution"));
     add(w.kept, "kept", name("kept.badge"), "cache_filled", false, Act::None);
+    // (asked only while it plays and less is decoded)
+    let less = if info.playing && !w.kept { s.app.engine.playback.view().decode } else { 1 };
+    if less > 1 && s.f.p.media.values().any(|m| crate::kept::smaller(m)) {
+        add(true, "decode", trf("kept.decode_badge", &[("n", &less.to_string())]), "cache", false, Act::Decode);
+    }
+    // what the viewer shows is not what is rendered
+    let lut = &s.f.p.color.viewer_lut;
+    if !lut.is_empty() {
+        let gone = matches!(pn_render::luts::LutStore::global().soon(lut, || ()), Some(Err(_)));
+        let text = trf(if gone { "viewer.lut_gone" } else { "viewer.lut" }, &[("name", &crate::browser::colour::lut_name(lut))]);
+        add(true, "viewerLut", text, "lut", gone, Act::Run("project.settings"));
+    }
     if let Some((id, shown)) = unknown_colour(s) {
         let shown = if shown == pn_model::colour_ids::OWN { tr("viewer.colour_own").text } else { shown };
         add(true, "colour", trf("viewer.colour_unknown", &[("id", &id), ("shown", shown)]), "color_pipeline", true, Act::Run("pipeline.show"));
@@ -400,6 +426,7 @@ fn badge(ui: &mut Ui, s: &mut Session, b: &Badge, r: Rect, words: bool) -> Optio
         }
         Act::Channel if o.clicked => s.viewer.channel = Channel::Color,
         Act::GoTo if o.clicked => ask = Some(Ask::GoToTarget),
+        Act::Decode if o.clicked => _ = s.run(ui, "playback", json!({"op": "set", "decode": "full"})),
         _ => {}
     }
     ask
@@ -449,7 +476,7 @@ pub fn picture_menu(s: &Session) -> Menu {
     for r in Resolution::ALL {
         res = res.item(&format!("resolution.{}", r as usize), tr(resolution_key(r)).text).checked(s.viewer.resolution == r);
     }
-    let over = Menu::new().cmds(&["viewer.safe", "viewer.guides", "viewer.falseColor", "viewer.peaking", "viewer.zebra", "viewer.gamut", "viewer.limits", "viewer.controls", "viewer.data"]);
+    let over = Menu::new().cmds(&["viewer.safe", "viewer.guides", "viewer.rulers", "viewer.ownGuides", "viewer.rulerPercent", "viewer.annotations", "viewer.falseColor", "viewer.peaking", "viewer.zebra", "viewer.gamut", "viewer.limits", "viewer.controls", "viewer.data"]);
     Menu::new()
         .cmds(&["still.grab", "viewer.compare", "viewer.bypass", "viewer.key"])
         .sep()
@@ -711,9 +738,9 @@ fn overlays(ui: &mut Ui, s: &mut Session) {
     let (l, r) = row(ui);
     label(ui, l, "viewer.surround");
     let names = ["viewer.sur_black", "viewer.sur_dim"].map(tr);
-    let items = [Choice::from(names[0]), Choice::from(names[1]), Choice::new("10", "10 %"), Choice::new("18", "18 %")];
+    let items = [Choice::from(names[0]), Choice::from(names[1]), Choice::new("10", "10 %"), Choice::new("18", "18 %"), Choice::from(tr("viewer.sur_checker"))];
     let mut i = s.viewer.surround as usize;
     if Segmented::new(tr("viewer.surround"), &items).at(r).show(ui, &mut i).changed {
-        s.viewer.surround = [Surround::Black, Surround::Dim, Surround::Grey10, Surround::Grey18][i.min(3)];
+        s.viewer.surround = [Surround::Black, Surround::Dim, Surround::Grey10, Surround::Grey18, Surround::Checker][i.min(4)];
     }
 }

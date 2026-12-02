@@ -39,7 +39,7 @@ impl Course {
             false => Course::Picture(Ease::of(t).or(own_ease(&t.kind))),
         }
     }
-    fn at(self, x: f32) -> f32 {
+    pub fn at(self, x: f32) -> f32 {
         match self {
             Course::Picture(e) => e.at(x),
             Course::Sound(c) => c.gain(x as f64),
@@ -101,6 +101,28 @@ pub fn visible(p: &Project, g: &Geom, l: &Lane, out: &mut Vec<Trans>) {
         }
     }
 }
+/// What lies under a transition is darker, and its course is drawn: what comes rises, what goes falls.
+pub fn bow(ui: &mut Ui, r: Rect, x: &Trans, audio: bool) {
+    let t = ui.theme;
+    ui.draw.rect(r, Color::black(0.45));
+    let ink = t.text_2;
+    if x.course.straight() && !audio {
+        ui.draw.line_butt(vec2(r.x, r.y), vec2(r.r(), r.b()), 1.0, ink);
+        ui.draw.line_butt(vec2(r.x, r.b()), vec2(r.r(), r.y), 1.0, ink);
+    } else {
+        // what comes rises, what goes falls
+        let n = (r.w / 3.0).clamp(12.0, 48.0) as usize;
+        let line = |up: bool| -> Vec<Vec2> { (0..=n).map(|i| i as f32 / n as f32).map(|u| vec2(r.x + u * r.w, r.b() - r.h * x.course.at(if up { u } else { 1.0 - u }))).collect() };
+        // the course of pictures is one line and its counterpart
+        let down = |v: Vec<Vec2>| -> Vec<Vec2> { v.into_iter().map(|p| vec2(p.x, r.y + r.b() - p.y)).collect() };
+        for up in [true, false] {
+            if !audio || x.joined || up == (x.edge == Edge::Head) {
+                let v = if audio { line(up) } else if up { line(true) } else { down(line(true)) };
+                ui.draw.polyline(&v, 1.0, if audio { t.text_1 } else { ink }, false);
+            }
+        }
+    }
+}
 pub fn paint(ui: &mut Ui, cx: &Cx, l: &Lane, x: &Trans, hover: bool, live: bool, b: &mut Batch) {
     let t = ui.theme;
     let r = x.rect(cx.g, l);
@@ -110,25 +132,7 @@ pub fn paint(ui: &mut Ui, cx: &Cx, l: &Lane, x: &Trans, hover: bool, live: bool,
         ui.draw.rect(rect(r.cx() - 1.5, r.y, 3.0, r.h), if selected { t.sel_edge } else { t.text_2 });
         return;
     }
-    ui.draw.rect(r, Color::black(0.45));
-    let ink = t.text_2;
-    if x.course.straight() && l.kind != TrackKind::Audio {
-        ui.draw.line_butt(vec2(r.x, r.y), vec2(r.r(), r.b()), 1.0, ink);
-        ui.draw.line_butt(vec2(r.x, r.b()), vec2(r.r(), r.y), 1.0, ink);
-    } else {
-        // what comes rises, what goes falls
-        let n = (r.w / 3.0).clamp(12.0, 48.0) as usize;
-        let line = |up: bool| -> Vec<Vec2> { (0..=n).map(|i| i as f32 / n as f32).map(|u| vec2(r.x + u * r.w, r.b() - r.h * x.course.at(if up { u } else { 1.0 - u }))).collect() };
-        // the course of pictures is one line and its counterpart
-        let down = |v: Vec<Vec2>| -> Vec<Vec2> { v.into_iter().map(|p| vec2(p.x, r.y + r.b() - p.y)).collect() };
-        let audio = l.kind == TrackKind::Audio;
-        for up in [true, false] {
-            if !audio || x.joined || up == (x.edge == Edge::Head) {
-                let v = if audio { line(up) } else if up { line(true) } else { down(line(true)) };
-                ui.draw.polyline(&v, 1.0, if audio { t.text_1 } else { ink }, false);
-            }
-        }
-    }
+    bow(ui, r, x, l.kind == TrackKind::Audio);
     // media that does not exist
     let w = |d: Time| (cx.g.ax.frames(d) * cx.g.ax.ppf) as f32;
     let cut = cx.g.ax.x(x.cut);

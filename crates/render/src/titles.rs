@@ -197,6 +197,10 @@ struct Style {
     roll: i32,
     roll_hold: [f32; 2],
     roll_snap: bool,
+    /// The frame that the text stands in, pixels.
+    frame: Option<[f32; 2]>,
+    /// What does not fit into it becomes smaller.
+    shrink: bool,
     word_anim: Option<words::Mode>,
     word_color: [f32; 4],
     key: u64,
@@ -224,6 +228,9 @@ impl Style {
     /// `draw`: for a picture, not just for its bounds.
     fn laid_out(p: &ParamSet, t: Time, w: u32, h: u32, draw: bool) -> (Style, Arc<TextLayout>) {
         let mut st = Style::eval(p, t, w, h);
+        if st.shrink {
+            optical::shrink(&mut st, w, h)
+        }
         let lay = optical::layout(&mut st, draw.then_some((w, h)));
         (st, lay)
     }
@@ -281,6 +288,9 @@ impl Style {
             over: [Unit::Block, Unit::Line, Unit::Word, Unit::Char][p.i(s, tt::FILL_SCOPE, t).clamp(0, 3) as usize],
             range: [c(tt::FILL_RANGE)[0], c(tt::FILL_RANGE)[1]],
         };
+        // rolls are as long as they are, and a path has its own place
+        let frame = f(tt::FRAME_HEIGHT);
+        let frame = (frame > 0.0 && roll == 0 && p.i(s, tt::PATH, t) == 0).then(|| if vertical { [frame * w as f32, f(tt::MAX_WIDTH) * h as f32] } else { [f(tt::MAX_WIDTH) * w as f32, frame * h as f32] });
         let letters = LETTERS.iter().any(|(i, id)| p.animated(id) || c(*i) != s.defs[*i].def);
         let word_anim = words::Mode::from_index(p.i(s, tt::WORD_ANIM, t));
         let hold = Hold::from_index(p.i(s, tt::ANIM_HOLD, t));
@@ -368,6 +378,8 @@ impl Style {
             roll,
             roll_hold: [c(tt::ROLL_HOLD)[0], c(tt::ROLL_HOLD)[1]],
             roll_snap: p.b(s, tt::ROLL_SNAP, t),
+            frame,
+            shrink: frame.is_some() && p.i(s, tt::FRAME_FIT, t) == 1,
             word_anim,
             word_color: c(tt::WORD_COLOR),
             key,
@@ -425,8 +437,10 @@ impl Placed {
         let lw = st.line.map(|l| l.1 * k).unwrap_or(0.0);
         let gap = if split { lw + 0.42 * em } else { 0.0 };
         let (tw, th) = (lay.w * kk, lay.h * kk + gap);
-        let ax = st.pos[0] * w as f32 - tw * st.anchor[0];
-        let ay = st.pos[1] * h as f32 - th * st.anchor[1];
+        // in a frame the position is its middle, and the text lies at its sides
+        let [fw, fh] = st.frame.unwrap_or_default();
+        let ax = st.pos[0] * w as f32 - 0.5 * fw + (fw - tw) * st.anchor[0];
+        let ay = st.pos[1] * h as f32 - 0.5 * fh + (fh - th) * st.anchor[1];
         let (ox, oy) = match (st.roll, roll) {
             (1, Some(r)) => {
                 let middle = |l: &Line| l.middle() * kk + if l.para > first.para { gap } else { 0.0 };
@@ -583,9 +597,13 @@ pub struct TitleBounds {
     /// Everything drawn: text, stroke, box, accent line, shadow.
     pub outer: Rect,
     pub background: Option<Rect>,
+    /// The box whose corners are round (of boxes of lines: the one of the first line), and how many pixels a point of its roundness is.
+    pub round: Option<(Rect, f32)>,
     pub accent: Option<Rect>,
     /// The place the text is aligned to: its position parameter in pixels, plus `moved`.
     pub anchor: Vec2,
+    /// The frame that the text stands in.
+    pub frame: Option<Rect>,
     /// How far it stands from its position parameter because nobody placed it: into the safe area, clear of subtitles.
     pub moved: Vec2,
     pub lines: Vec<LineBounds>,
@@ -643,8 +661,9 @@ pub fn measure(seq: &Sequence, clip: &Clip, t: Time, w: u32, h: u32) -> TitleBou
 pub fn measure_params(p: &ParamSet, t: Time, w: u32, h: u32) -> TitleBounds {
     let (st, lay) = Style::laid_out(p, t, w, h, false);
     let anchor = vec2(st.pos[0] * w as f32, st.pos[1] * h as f32);
+    let frame = st.frame.map(|f| rect(anchor.x - 0.5 * f[0], anchor.y - 0.5 * f[1], f[0], f[1]));
     if lay.lines.is_empty() {
-        return TitleBounds { text: rect(anchor.x, anchor.y, 0.0, 0.0), anchor, ..Default::default() };
+        return TitleBounds { text: rect(anchor.x, anchor.y, 0.0, 0.0), anchor, frame, ..Default::default() };
     }
     let pl = Placed::new(&st, &lay, w, h, None);
     let mut ink = NOTHING;
@@ -720,8 +739,13 @@ pub fn measure_params(p: &ParamSet, t: Time, w: u32, h: u32) -> TitleBounds {
         ink: to_rect(ink),
         outer: to_rect(outer),
         background: pl.boxr.map(to_rect),
+        round: match (st.boxed, st.box_lines) {
+            (Some((_, pad, _)), true) => lay.lines.first().map(|l| (to_rect(pl.line_box(&lay, l, pad)), pl.k)),
+            _ => pl.boxr.map(|b| (to_rect(b), pl.k)),
+        },
         accent: pl.line.map(to_rect),
         anchor,
+        frame,
         moved: Vec2::default(),
         lines,
         vertical: lay.vertical,
@@ -740,14 +764,25 @@ pub struct Encoding {
     pub paper: f32,
     /// Peak of HDR displays, nits (HLG system gamma).
     pub peak: f32,
+    /// How SDR becomes HDR where it is not shown as it is.
+    pub expands: Option<Expansion>,
 }
 impl Encoding {
     pub fn new(space: ColorSpace, paper: f32, peak: f32) -> Encoding {
-        Encoding { space, paper, peak }
+        Encoding { space, paper, peak, expands: None }
+    }
+    /// Of the output of a plan.
+    pub fn of(plan: &Plan) -> Encoding {
+        Encoding { expands: plan.expands(space("srgb")), ..Encoding::new(plan.out, plan.project.color.paper_white, plan.peak) }
     }
     /// sRGB swatch → code values (alpha untouched).
     pub fn swatch(&self, c: [f32; 4]) -> [f32; 4] {
         let l = Gamut::Rec709.to(self.space.gamut).apply([c[0], c[1], c[2]].map(|v| Transfer::Srgb.decode(v as f64)));
+        let top = l[0].max(l[1]).max(l[2]);
+        let l = match self.expands {
+            Some(x) if top > 0.0 => l.map(|v| v * x.at(top) / top),
+            _ => l,
+        };
         let o = match self.space.tf {
             Transfer::Pq => l.map(|x| nits_to_pq(x.max(0.0) * self.paper as f64)),
             Transfer::Hlg => {
@@ -794,7 +829,7 @@ fn plan_encoding(l: &Layer, plan: &Plan) -> Encoding {
     let st = plan.stages(l);
     let paper = plan.project.color.paper_white;
     if !st.convert && st.out == OutStage::None {
-        return Encoding::new(plan.out, paper, plan.peak);
+        return Encoding::of(plan);
     }
     // the conversion to HDR puts SDR white at reference white
     Encoding::new(l.src_space, paper, plan.peak)
@@ -844,6 +879,9 @@ pub fn prewarm(plan: &Plan) {
         sys::spawn("titles.prewarm", sys::Qos::UserInitiated, move || {
             autorelease(|| {
                 let _p = perf::scope("titles.prewarm");
+                if st.shrink {
+                    optical::shrink(&mut st, w, h)
+                }
                 let lay = optical::layout(&mut st, Some((w, h)));
                 if lay.lines.is_empty() {
                     return;

@@ -34,7 +34,8 @@ pub const STRINGS: &[Entry] = &[
     ("nodes.corrector", "Corrector", "校正"),
     ("nodes.parallel", "Parallel", "并行"),
     ("nodes.no_key_in", "No key is connected to this node", "没有键连接到此节点"),
-    ("nodes.no_blend", "A parallel mixer makes the mean of its inputs; composite modes are of layer mixers", "并行混合取各输入的平均，合成模式用于图层混合"),
+    ("nodes.no_blend", "A parallel mixer joins its inputs; composite modes are of layer mixers", "并行混合合并各输入，合成模式用于图层混合"),
+    ("nodes.no_join", "A layer mixer lays one picture over another; branches are joined by a parallel mixer", "图层混合将画面叠放，分支合成用于并行混合"),
     ("nodes.layer", "Layer", "图层"),
     ("nodes.splitter", "Splitter", "分离"),
     ("nodes.combiner", "Combiner", "合并"),
@@ -52,6 +53,19 @@ pub const STRINGS: &[Entry] = &[
     ("nodes.disconnect", "Disconnect", "断开"),
     ("nodes.insert", "Insert node", "插入节点"),
     ("nodes.label", "Label", "标签"),
+    ("nodes.presets", "Node presets", "节点预设"),
+    ("nodes.matte", "External matte", "外部遮罩"),
+    ("nodes.keep_windows", "Keep windows as preset", "将窗口存为预设"),
+    ("nodes.keep_zones", "Keep HDR zones as preset", "将 HDR 分区存为预设"),
+    ("nodes.drop_preset", "Remove preset", "移除预设"),
+    ("nodes.no_windows", "The node has no windows", "节点没有窗口"),
+    ("nodes.windows", "Windows", "窗口"),
+    ("nodes.zones", "Zones", "分区"),
+    ("nodes.preset_kept", "Preset kept: {name}", "已存为预设：{name}"),
+    ("nodes.shared", "Shared nodes", "共享节点"),
+    ("nodes.lock", "Lock shared node", "锁定共享节点"),
+    ("nodes.unlock", "Unlock shared node", "解锁共享节点"),
+    ("nodes.in_clips", "{name}: in {n} clips of {t} timelines", "{name}：用于 {t} 条时间线的 {n} 个片段"),
     ("nodes.zoom", "Zoom", "缩放"),
     ("nodes.minimap", "Minimap", "缩略图"),
     ("nodes.fit", "Fit", "适合"),
@@ -334,7 +348,7 @@ fn build(s: &Session, owner: Id, g: Option<&Grade>, places: &(Laid, bool), missi
             number: format!("{:02}", i + 1),
             seg: format!("node.{}", i + 1),
             addr: s.node_addr(owner, n.id),
-            glyphs: if real { glyphs(n) } else { vec![] },
+            glyphs: if real { if n.shared.is_empty() { None } else { Some((if n.locked { "lock" } else { "link" }, true)) }.into_iter().chain(glyphs(n)).collect() } else { vec![] },
             text: match n.kind {
                 NodeType::Transform => transform_text(n),
                 NodeType::Fx => fx_schema(&n.fx).map(schema_name).unwrap_or_default().to_string(),
@@ -448,8 +462,22 @@ fn mark(s: &mut Session, ui: &mut Ui, color: &str) {
     s.run(ui, "param_set", json!({"targets": targets, "values": {"label_color": to}, "label": label}));
 }
 /// What can be added to a graph; ids are answered by `Nodes::add`.
-fn add_menu(reason: Option<&str>) -> Menu {
-    Menu::new()
+/// The nodes that clips share, with the names that they are put into others by.
+fn shared_menu(p: &Project, reason: Option<&str>) -> Menu {
+    pn_model::edit::shared_nodes(p).into_iter().fold(Menu::new(), |m, (n, _)| m.item(&format!("shared:{}", n.label), n.label.clone()).icon(if n.locked { "lock" } else { "link" }).unavailable(reason))
+}
+/// Presets of parts of a node: put onto it, and its own parts kept as one.
+fn preset_menu(windows: bool) -> Menu {
+    let zh = pn_ui::i18n::lang() == pn_ui::i18n::Lang::Zh;
+    let all = pn_commands::tools::node_presets::node_presets();
+    let m = all.iter().fold(Menu::new(), |m, p| m.item(&format!("preset:{}", p.name), p.delivered.filter(|_| zh).map_or(p.name.clone(), |d| d.1.into())));
+    let own: Vec<_> = all.iter().filter(|p| p.delivered.is_none()).collect();
+    let m = m.sep().item("presetSave:windows", tr("nodes.keep_windows").text).unavailable((!windows).then(|| tr("nodes.no_windows").text)).item("presetSave:hdr", tr("nodes.keep_zones").text);
+    if own.is_empty() { m } else { m.sub(tr("nodes.drop_preset").text, own.iter().fold(Menu::new(), |m, p| m.item(&format!("presetDrop:{}", p.name), p.name.clone()))) }
+}
+fn add_menu(p: &Project, reason: Option<&str>) -> Menu {
+    let shared = shared_menu(p, reason);
+    let m = Menu::new()
         .local("node.add")
         .unavailable(reason)
         .local("node.addBefore")
@@ -467,7 +495,11 @@ fn add_menu(reason: Option<&str>) -> Menu {
         .item("transform", tr("nodes.transform").text)
         .icon("color_pipeline")
         .unavailable(reason)
-        .sub(tr("nodes.fx").text, fx_menu())
+        .sub(tr("nodes.fx").text, fx_menu());
+    // pictures of the pool: one is the key of a node of its own
+    let pics = crate::params::look::pictures_of(p).into_iter().take(40).fold(Menu::new(), |m, (k, n)| m.item(&format!("matte:{k}"), n).unavailable(reason));
+    let m = if pics.items.is_empty() { m } else { m.sub(tr("nodes.matte").text, pics) };
+    if shared.items.is_empty() { m } else { m.sub(tr("nodes.shared").text, shared) }
 }
 impl Nodes {
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
@@ -510,13 +542,15 @@ impl Nodes {
         let no_comp = (composing && s.target_comp().is_none()).then(|| tr("comp.none").text.to_string());
         let reason = if composing { no_comp } else { ui.cmds.reason("node.add").map(str::to_string) };
         let in_group = tab == 2;
+        let project = s.f.p.clone();
         let wide = area.w > 420.0;
         Panel::new("nodes", tr("panel.nodes"))
             .tabs(&tabs, &mut tab)
             .tools(|ui| {
                 let b = Button::new(tr("nodes.add")).icon("plus").small().unavailable(reason.as_deref()).show(ui);
-                let m = if composing { crate::comp::CompGraph::menu() } else { add_menu(reason.as_deref()) };
-                if let Some(c) = ui.menu_button(&b, move || m) {
+                // (made when it is opened: it looks at every clip)
+                let (p, why) = (project.clone(), reason.clone());
+                if let Some(c) = ui.menu_button(&b, move || if composing { crate::comp::CompGraph::menu() } else { add_menu(&p, why.as_deref()) }) {
                     *chosen.borrow_mut() = Some(c);
                 }
                 let text = format!("{:.0} %##zoom", zoom * 100.0);
@@ -835,7 +869,7 @@ impl Nodes {
         // ---- menus
         let reason = ui.cmds.reason("node.add").map(str::to_string);
         if ui.popup_open(aid) {
-            let m = add_menu(reason.as_deref()).sep().cmd("node.arrange");
+            let m = add_menu(&s.f.p, reason.as_deref()).sep().cmd("node.arrange");
             if let Some(c) = ui.context_menu_at(aid, move || m) {
                 let p = self.place.take();
                 self.add(ui, s, &c, p);
@@ -846,11 +880,14 @@ impl Nodes {
                 let (name, addr) = (crate::desk::header::node_label(s, owner, s.node_of(&o).map_or(0, |x| x.1)), s.addr(&o));
                 let printer = Menu::new().cmds(&["printer.redUp", "printer.redDown", "printer.greenUp", "printer.greenDown", "printer.blueUp", "printer.blueDown", "printer.allUp", "printer.allDown"]);
                 let extra = Menu::new()
-                    .sub(tr("nodes.add").text, add_menu(reason.as_deref()))
+                    .sub(tr("nodes.add").text, add_menu(&s.f.p, reason.as_deref()))
                     .sub(format!("{}##label", ui.cmds.label("object.label")), Menu::new().labels())
                     .sub(format!("{}##window.add", ui.cmds.label("window.add")), crate::desk::windows::menu())
+                    .sub(tr("nodes.presets").text, preset_menu(s.node_of(&o).and_then(|(k, n)| s.node(k, n)).is_some_and(|n| !n.windows.is_empty())))
                     .sep()
-                    .cmds(&["node.extract", "node.swap", "node.compare"])
+                    .cmds(&["node.extract", "node.swap", "node.compare", "node.key", "curve.key"])
+                    .sep()
+                    .cmds(&["node.share", "node.unlink", "node.lock", "node.uses"])
                     .sep()
                     .cmds(&["pick.white", "pick.grey", "pick.black"])
                     .sub(format!("{}##menu.printer", tr("menu.printer").text), printer)
@@ -872,9 +909,19 @@ impl Nodes {
         }
         self.lit(ui, s);
     }
-    /// An effect that is lit in a menu of the graph: what it would do, on the clips (G-81).
+    /// An effect, a preset, a shared node or a matte that is lit in a menu of the graph: what it would do, on the clips (G-81).
     fn lit(&mut self, ui: &mut Ui, s: &mut Session) {
-        let Some(k) = ui.menu_lit().filter(|k| k.starts_with("fx:")).map(str::to_string) else { return };
+        let Some(k) = ui.menu_lit().filter(|k| ["fx:", "preset:", "shared:", "matte:"].iter().any(|p| k.starts_with(p))).map(str::to_string) else { return };
+        if !k.starts_with("fx:") {
+            // a preset of the node, a node that other clips have, a picture as the key of one
+            let name = match k.split_once(':') {
+                Some(("matte", id)) => s.f.p.media.values().find(|m| format!("media:{}", m.id) == id).map_or(String::new(), |m| m.name.clone()),
+                Some((_, n)) => n.to_string(),
+                None => return,
+            };
+            s.hover_command(ui, &name, &k, |s, ui| self.add(ui, s, &k, None), |_, _, _| None);
+            return;
+        }
         let Some(sc) = schemas::video_fx(&k[3..]) else { return };
         let Some((owner, _)) = s.level_grade(self.level) else { return };
         let name = schema_name(sc).to_string();
@@ -1068,6 +1115,43 @@ impl Nodes {
                 if s.run(ui, "batch", json!({"ops": ops, "label": label})).is_some() {
                     self.views.entry((owner, self.after)).and_modify(|v| v.auto = true);
                 }
+                return;
+            }
+            x if x.starts_with("preset") => {
+                let Some((verb, name)) = x.split_once(':') else { return };
+                let targets: Vec<String> = s.target_nodes().iter().filter_map(|o| s.node_of(o)).filter(|n| n.1 != 0).map(|(k, n)| s.node_addr(k, n)).collect();
+                let Some(first) = targets.first().cloned() else { return };
+                let label = format!("{} · {name}", tr("nodes.presets").text);
+                let args = match verb {
+                    "preset" => json!({"op": "preset_apply", "targets": targets, "name": name, "label": label}),
+                    "presetDrop" => json!({"op": "preset_remove", "name": name}),
+                    _ => {
+                        // (a name of its own; it is the same for every project)
+                        let taken: Vec<String> = pn_commands::tools::node_presets::node_presets().into_iter().map(|p| p.name).collect();
+                        let free = (1..).map(|i| format!("{} {i}", tr(if name == "hdr" { "nodes.zones" } else { "nodes.windows" }).text)).find(|n| !taken.contains(n)).unwrap_or_default();
+                        json!({"op": "preset_save", "node": first, "name": free, "params": [name]})
+                    }
+                };
+                let said = args["name"].as_str().unwrap_or("").to_string();
+                if s.run(ui, "grade_node", args).is_some() && verb == "presetSave" {
+                    ui.set_hint(&trf("nodes.preset_kept", &[("name", &said)]));
+                }
+                return;
+            }
+            x if x.starts_with("matte:") => {
+                let label = format!("{} · {}", tr("nodes.matte").text, s.name(&s.settle(Obj::Clip(owner))));
+                let mut a = json!({"op": "add", "clip": clip, "kind": "matte", "media": &x["matte:".len()..], "label": label});
+                if let Some(p) = place {
+                    a["pos"] = json!([(p.at.x - CARD.x * 0.5).round(), (p.at.y - CARD.y * 0.5).round()]);
+                }
+                s.run(ui, "grade_node", a);
+                return;
+            }
+            x if x.starts_with("shared:") => {
+                let name = &x["shared:".len()..];
+                let clips: Vec<String> = if self.level == Level::Clip { crate::verbs::grade::clip_args(s) } else { vec![] };
+                let label = format!("{} · {name}", label(ui, "node.share"));
+                s.run(ui, "grade_node", json!({"op": "share", "shared": name, "clips": clips, "label": label}));
                 return;
             }
             x if x.starts_with("fx:") => ("fx", Some(&x[3..]), "serial", fx_schema(&x[3..]).map(schema_name).unwrap_or_default().to_string()),

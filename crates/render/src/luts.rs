@@ -106,6 +106,30 @@ impl LutStore {
     pub fn texture(&self, id: &str) -> Result<Tex> {
         self.with(id, |e| e.tex.clone())
     }
+    /// The same for who cannot wait for a file: read in the background the first time (`wake` then), None until it is there. An error is one that a
+    /// file has; it is looked at again when the file changes.
+    pub fn soon(&'static self, id: &str, wake: impl FnOnce() + Send + 'static) -> Option<Result<Tex>> {
+        /// Being read now, and when somebody began to last.
+        static READ: Mutex<Option<HashMap<String, (bool, Instant)>>> = Mutex::new(None);
+        if id.starts_with("builtin:") {
+            return Some(self.texture(id));
+        }
+        let now = self.m.lock().get(id).map(|s| s.of.as_ref().map(|e| e.tex.clone()).map_err(|e| anyhow!("{e}")));
+        let mut r = READ.lock();
+        let r = r.get_or_insert_default();
+        if r.get(id).is_none_or(|x| !x.0 && x.1.elapsed().as_secs_f32() > 1.0) {
+            r.insert(id.into(), (true, Instant::now()));
+            let (id, had) = (id.to_string(), now.is_some());
+            std::thread::spawn(move || {
+                let _ = self.texture(&id);
+                READ.lock().get_or_insert_default().insert(id, (false, Instant::now()));
+                if !had {
+                    wake()
+                }
+            });
+        }
+        now
+    }
     pub fn lut(&self, id: &str) -> Result<Arc<Lut>> {
         self.with(id, |e| e.lut.clone())
     }

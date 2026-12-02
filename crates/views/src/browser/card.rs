@@ -165,10 +165,14 @@ fn mark_w(ui: &mut Ui, icon: &str, text: &str) -> f32 {
     let tw = if text.is_empty() { 0.0 } else { ui.draw.text.width(text, T10.weight(600)).ceil() };
     plate_w(icon, tw)
 }
+/// Skimming is on, or its key is held.
+pub fn skims(ui: &Ui, s: &Session) -> bool {
+    s.toggles.skim || ui.quasimode("toggle.skim")
+}
 /// Frame under the pointer of a hovered picture while skimming is on.
 pub fn skim_time(ui: &Ui, s: &Session, r: Rect, m: &MediaItem) -> Option<Time> {
     let moving = m.info.has_video() && !m.info.is_still() && m.info.duration > Time::ZERO;
-    if !s.toggles.skim || s.f.playing || !moving || !ui.over_free(r) {
+    if !skims(ui, s) || s.f.playing || !moving || !ui.over_free(r) {
         return None;
     }
     let f = ((ui.input.mouse.x - r.x) / r.w).clamp(0.0, 1.0) as f64;
@@ -315,7 +319,7 @@ pub fn media(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, m: &Arc<Media
     if foot >= 30.0 {
         let mut l = c.cut_t(14.0);
         if let Some(st) = state_of(&s.f.p, m) {
-            let h = state_mark(ui, &mut l, &st, it.resp.id, ink(t.text_2), T10, false);
+            let h = state_mark(ui, &mut l, &st, it, ink(t.text_2), T10, false);
             if h.clicked {
                 hit = CardHit::Colour(h.rect);
             }
@@ -347,7 +351,7 @@ fn heard_now(s: &Session, m: &MediaItem) -> bool {
 }
 /// Is the strip for listening there?
 fn strip_on(ui: &Ui, s: &Session, b: Rect, m: &MediaItem, offline: bool, it: &ItemOut) -> bool {
-    let shown = ui.over_free(b) || ui.active() == it.resp.id.child("listen") || heard_now(s, m);
+    let shown = ui.over_free(b) || ui.active() == it.resp.id.child("listen") || heard_now(s, m) || it.lit && ui.walks();
     shown && !offline && m.info.has_audio() && m.info.duration > Time::ZERO && b.w >= 72.0 && b.h >= 44.0
 }
 /// Height of the strip for listening.
@@ -363,7 +367,7 @@ fn listen_strip(ui: &mut Ui, s: &Session, b: Rect, m: &Arc<MediaItem>, it: &Item
     let stop = body.cut_l(20.0);
     ui.draw.rect(r, t.bg_raised.alpha(0.85));
     let word = tr(if plays { "browser.listen_stop" } else { "browser.listen" }).text;
-    let so = ui.interact(stop, id.child("stop"), Sense::CLICK);
+    let so = ui.interact(stop, id.child("stop"), if it.lit { Sense::PART } else { Sense::CLICK });
     ui.draw.icon(stop, if plays { "pause" } else { "volume" }, 12.0, if so.hovered { t.text_1 } else { t.text_2 });
     so.tip(ui, word);
     ui.node(so.id, "listen", stop, Role::Button, word, |_| {});
@@ -388,7 +392,7 @@ fn listen_strip(ui: &mut Ui, s: &Session, b: Rect, m: &Arc<MediaItem>, it: &Item
     None
 }
 /// The colour state at the right end of a line; a control that opens what it stands for (G-87).
-pub fn state_mark(ui: &mut Ui, l: &mut Rect, st: &State, id: WidgetId, ink: Color, font: Font, left: bool) -> Response {
+pub fn state_mark(ui: &mut Ui, l: &mut Rect, st: &State, it: &ItemOut, ink: Color, font: Font, left: bool) -> Response {
     let t = ui.theme;
     let tw = ui.draw.text.width(&st.text, font).ceil();
     let icons = [if st.unsure { "warning" } else { "" }, st.icon];
@@ -398,7 +402,7 @@ pub fn state_mark(ui: &mut Ui, l: &mut Rect, st: &State, id: WidgetId, ink: Colo
     if !left {
         l.cut_r(4.0);
     }
-    let o = ui.interact(r.inset2(-2.0, -2.0), id.child("colour"), Sense::CLICK);
+    let o = ui.interact(r.inset2(-2.0, -3.0), it.resp.id.child("colour"), if it.lit { Sense::PART } else { Sense::CLICK });
     let ink = if o.hovered { t.text_1 } else { ink };
     let mut c = r;
     for i in icons.iter().filter(|i| !i.is_empty()) {
@@ -408,7 +412,9 @@ pub fn state_mark(ui: &mut Ui, l: &mut Rect, st: &State, id: WidgetId, ink: Colo
     ui.draw.text_elided(c, &st.text, font, ink, if left { Align::Left } else { Align::Right }, Elide::End);
     let text = st.text.clone();
     ui.tooltip(&o, tr(if st.unsure { "browser.unsure" } else { "browser.colour_of" }).text, None, None);
-    ui.node(o.id, "colour", r, Role::Button, &text, |_| {});
+    ui.node(o.id, "colour", r, Role::Button, &text, |n| {
+        n.hit(r.inset2(-2.0, -3.0));
+    });
     o
 }
 /// A name, or the field in which it is typed.

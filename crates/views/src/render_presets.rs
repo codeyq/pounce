@@ -175,7 +175,7 @@ pub fn pop(s: &mut Session, ui: &mut Ui, id: &Option<String>, name: &mut String,
     for (i, k) in ICONS.iter().enumerate() {
         let r = rect(row.x + i as f32 * w, row.y, w, row.h);
         let wid = ui.make_id(("icon", i));
-        let o = ui.interact(r, wid, Sense::CLICK);
+        let o = ui.press_row("icons", r, wid);
         let on = icon == k;
         if on || o.hovered {
             let h = if on { 1.5 } else { ui.draw.hair() };

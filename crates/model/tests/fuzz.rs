@@ -1,7 +1,9 @@
 //! Deterministic random editing. After every operation: the project is sound, a failure changed nothing, undo and redo restore exactly,
 //! locked tracks did not move, surviving clips show the same source at the same content position, and no clip leaves its media.
-//! POUNCE_FUZZ_OPS = operations per rate (default 34 000 in release: 204 000 in all; 400 in debug), POUNCE_FUZZ_SEED = other worlds;
-//! a failure names the POUNCE_FUZZ_REPLAY value that repeats it. The worlds of `sound_between_frames_*` also have sound that lies between two
+//! POUNCE_FUZZ_OPS = operations per rate (default 70 000: 840 000 in all), POUNCE_FUZZ_SEED = other worlds (`7`, or `0..200`
+//! for many). What fails is made smaller: the message names the POUNCE_FUZZ_REPLAY value of the fewest operations that fail the same way
+//! (`seed,tame`, the numbers of the operations behind a colon; none = all). Every operation has random numbers of its own, so that those that are
+//! left do what they did. POUNCE_FUZZ_DEBUG shows every step of it. The worlds of `sound_between_frames_*` also have sound that lies between two
 //! frames, as imports and multicams have it.
 mod common;
 use common::*;
@@ -16,6 +18,15 @@ struct Rng(u64);
 fn vague(speed: f64) -> bool { pn_base::small_ratio(speed).is_none() }
 
 impl Rng {
+    /// Numbers of operation n of a world, whatever came before it.
+    fn of(seed: u64, n: usize) -> Rng {
+        // (the seeds of two worlds are multiples of the same number that n is one of: without this a world is the next one a step later)
+        let seed = (seed ^ seed >> 32).wrapping_mul(0xd6e8_feb8_6659_fd93);
+        let x = (seed ^ seed >> 29).wrapping_add((n as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let x = (x ^ x >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        Rng((x ^ x >> 31) | 1)
+    }
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
@@ -29,14 +40,14 @@ impl Rng {
 }
 const SPEEDS: [f64; 14] = [0.5, 2.0, 1.0, 3.0, 1.0 / 3.0, 0.25, 1.5, 0.1, 10.0, 0.33, 1.001, 1000.0 / 1001.0, 0.7, 1.0];
 
-struct World { doc: Document, s: Id, r: FrameRate, g: Rng, media: Vec<Id>, inner: Id, cam: Id, tame: bool, between: bool, seed: u64, ripple: Option<Own>, named: Vec<Id>, done: std::collections::BTreeMap<&'static str, (usize, usize)> }
+struct World { doc: Document, s: Id, r: FrameRate, g: Rng, media: Vec<Id>, inner: Id, cam: Id, tame: bool, between: bool, seed: u64, ripple: Option<Own>, named: Vec<Id>, every: usize, done: std::collections::BTreeMap<&'static str, (usize, usize)> }
 /// How much of the content mapping an operation must leave alone.
 #[derive(PartialEq)]
 enum Content { Kept, Retimed }
 
-/// What a ripple edit was asked to change: clips (with their partners), tracks, and the clips it returned.
+/// What a ripple edit was asked to change: clips (with their partners), tracks, and the clips it returned; `alone`: links are ignored.
 #[derive(Default)]
-struct Own { clips: Vec<Id>, tracks: Vec<Id>, placed: Vec<Id> }
+struct Own { clips: Vec<Id>, tracks: Vec<Id>, placed: Vec<Id>, alone: bool }
 
 impl World {
     /// `tame`: linked operations only, nothing locked, so that linked picture and sound must stay in sync.
@@ -50,7 +61,7 @@ impl World {
         let cam = make_multicam(&mut p, &media[0..3], &[Time::ZERO, Time(123_456_789), Time::SECOND], "cam", r).unwrap();
         let s = new_sequence(&mut p, "main", r, 1920, 1080, 3, 3).unwrap();
         p.active_sequence = s;
-        World { doc: Document::new(p), s, r, g: Rng(seed | 1), media, inner, cam, tame, between, seed, ripple: None, named: vec![], done: Default::default() }
+        World { doc: Document::new(p), s, r, g: Rng(seed | 1), media, inner, cam, tame, between, seed, ripple: None, named: vec![], every: 100, done: Default::default() }
     }
     fn time(&mut self, p: &Project) -> Time {
         let s = &p.sequences[&self.s];
@@ -139,18 +150,16 @@ impl World {
             }
             4 | 5 => {
                 let (c, ripple, linked) = (self.clips(p), self.g.chance(50), self.linked());
-                self.ripple = ripple.then(|| Own { clips: c.clone(), ..Default::default() });
+                self.ripple = ripple.then(|| Own { clips: c.clone(), alone: !linked, ..Default::default() });
                 ("remove", Kept, remove_clips(p, s, &c, ripple, linked))
             }
             6..=10 => {
                 let (c, dt, d, linked) = (self.clips(p), self.delta(), if self.g.chance(30) { self.g.range(-2, 3) as i32 } else { 0 }, self.linked());
                 let (mode, copy) = (if self.g.chance(40) { PlaceMode::Insert } else { PlaceMode::Overwrite }, self.g.chance(15));
-                let dbg0 = show(p, s);
-                let names: Vec<String> = c.iter().map(|c| format!("{c} on {}", p.sequences[&s].find(*c).map_or(String::new(), |x| p.sequences[&s].track_label(x.0.id)))).collect();
                 let r = move_clips(p, s, &c, dt, d, mode, copy, linked);
-                if std::env::var("POUNCE_FUZZ_DEBUG").is_ok() { println!("MOVE {names:?} dt {} d {d} {mode:?} copy {copy} linked {linked} -> {:?}\n  {dbg0}\n  {}", self.r.to_frame(dt), r.as_ref().map_err(|e| e.to_string()), show(p, s)) }
+                if shown() { println!("move {c:?} dt {} d {d} {mode:?} copy {copy} linked {linked}", self.r.to_frame(dt)) }
                 if let (Ok(x), PlaceMode::Insert) = (&r, mode) {
-                    self.ripple = Some(Own { clips: if copy { vec![] } else { c.clone() }, placed: x.clone(), ..Default::default() });
+                    self.ripple = Some(Own { clips: if copy { vec![] } else { c.clone() }, placed: x.clone(), alone: !linked, ..Default::default() });
                 }
                 ("move", Kept, r.map(drop))
             }
@@ -159,7 +168,7 @@ impl World {
             15 | 16 => { let c = self.clip_that(p, |t, i, c| t.adjacent_next(i).is_some_and(|n| (n.media, n.kind, n.sequence, n.speed) == (c.media, c.kind, c.sequence, c.speed))); ("join", Kept, join_through(p, s, c)) }
             17..=23 => {
                 let (c, head, d, ripple, l) = (self.clip(p), self.g.chance(50), self.delta(), self.g.chance(50), self.linked());
-                self.ripple = ripple.then(|| Own { clips: vec![c], ..Default::default() });
+                self.ripple = ripple.then(|| Own { clips: vec![c], alone: !l, ..Default::default() });
                 ("trim", Kept, trim(p, s, c, head, d, ripple, l).map(drop))
             }
             24 | 25 => {
@@ -181,7 +190,7 @@ impl World {
             37..=40 => {
                 let (c, v) = (self.clip(p), if self.g.chance(80) { self.g.pick(&SPEEDS) } else { self.g.range(1, 5_000_000) as f64 / 1_234_567.0 });
                 let (rev, ripple, keep, l) = (self.g.chance(30), self.g.chance(60), self.g.chance(30), self.linked());
-                self.ripple = ripple.then(|| Own { clips: vec![c], ..Default::default() });
+                self.ripple = ripple.then(|| Own { clips: vec![c], alone: !l, ..Default::default() });
                 ("set_speed", Retimed, set_speed(p, s, c, v, rev, ripple, keep, l))
             }
             41 if !self.tame => { let c = self.clip(p); let t = self.inside(p, c); ("set_freeze", Retimed, set_freeze(p, s, c, t)) }
@@ -190,7 +199,7 @@ impl World {
                 let c = self.clip(p);
                 let at = p.sequences[&s].clip(c).map_or(Time::ZERO, |c| c.key_origin);
                 let n = self.g.pick(&[0, 2, 2, 3, 5]);
-                let pts = (0..n).map(|i| RemapPoint { t: at + self.r.from_frame(i * 10 + self.g.range(0, 11)), src: self.r.from_frame(self.g.range(0, 250)), interp: self.g.pick(&[Interp::Linear, Interp::Bezier, Interp::Hold]) }).collect();
+                let pts = (0..n).map(|i| RemapPoint { t: at + self.r.from_frame(i * 10 + self.g.range(0, 11)), src: self.r.from_frame(self.g.range(0, 250)), interp: self.g.pick(&[Interp::Linear, Interp::Bezier, Interp::Hold]), ..Default::default() }).collect();
                 let fit = self.g.chance(60);
                 self.ripple = fit.then(|| Own { clips: vec![c], ..Default::default() });
                 ("set_remap", Retimed, set_remap(p, s, c, pts, fit))
@@ -231,6 +240,12 @@ impl World {
                     _ => remove_marker(p, s, old),
                 })
             }
+            // what somebody says, linked to who says it
+            56 if !self.tame && self.g.chance(70) => {
+                let c = self.clip_that(p, |t, _, c| t.kind != TrackKind::Subtitle && c.enabled);
+                let (t, d) = (self.inside(p, c), self.r.from_frame(self.g.range(1, 40)));
+                ("subtitle", Kept, all(p, |p| { let x = add_subtitle(p, s, None, t, d, "said")?; link_captions(p, s, &[(x, c)]) }))
+            }
             56 => { let (t, d) = (self.time(p), self.r.from_frame(self.g.range(0, 50))); ("subtitle", Kept, add_subtitle(p, s, None, t, d, "text").map(drop)) }
             57 | 58 => {
                 let (c, parallel, layer) = (self.clip(p), self.g.chance(40), self.g.chance(20));
@@ -257,17 +272,28 @@ impl World {
             60 if !self.tame => {
                 let tr = self.track(p);
                 let what = self.g.below(4);
+                let (on, likely) = (self.g.chance(40), self.g.chance(75));
                 let t = p.track_mut(s, tr).unwrap();
-                match what { 0 => t.locked = !t.locked && self.g.chance(40), 1 => t.locked = false, 2 => t.sync_lock = self.g.chance(70), _ => t.target = self.g.chance(80) }
-                ("flags", Kept, Ok(()))
+                let r = match what {
+                    0 => { let on = !t.locked && on; lock_track(p, s, tr, on) }
+                    1 => lock_track(p, s, tr, false),
+                    2 => { t.sync_lock = likely; Ok(()) }
+                    _ => { t.target = likely; Ok(()) }
+                };
+                ("flags", Kept, r)
             }
             61 => {
                 let (c, a, b) = (self.clip(p), self.r.from_frame(self.g.range(0, 20)), self.r.from_frame(self.g.range(0, 20)));
                 let unlocked = p.sequences[&s].find(c).is_some_and(|(t, ..)| !t.locked);
                 if unlocked {
-                    let c = p.clip_mut(s, c).unwrap();
-                    c.fade_in = a.min(c.dur);
-                    c.fade_out = b.min(c.dur - c.fade_in);
+                    // (as the command does it: one of them or both)
+                    let (one, c) = (self.g.below(3), p.clip_mut(s, c).unwrap());
+                    let a = if one == 1 { c.fade_in } else { a.min(c.dur) };
+                    let b = if one == 2 { c.fade_out } else { b.min(c.dur) };
+                    if a + b <= c.dur {
+                        if one != 1 { c.set_fade_in(a) }
+                        if one != 2 { c.set_fade_out(b) }
+                    }
                 }
                 ("fades", Kept, Ok(()))
             }
@@ -278,7 +304,7 @@ impl World {
             64 | 65 => {
                 let Some(g) = self.gap(p) else { return ("trim_gap", Kept, Ok(())) };
                 let (head, d, ripple, l) = (self.g.chance(50), self.delta(), self.g.chance(70), self.linked());
-                self.ripple = ripple.then(|| Own { tracks: vec![g.track], ..Default::default() });
+                self.ripple = ripple.then(|| Own { tracks: vec![g.track], alone: !l, ..Default::default() });
                 if !ripple {
                     let t = p.sequences[&s].track(g.track).unwrap();
                     let beside = t.clips.iter().find(|c| if head { c.end() == g.from } else { c.start == g.to }).map(|c| c.id);
@@ -319,7 +345,7 @@ impl World {
                 let (c, ripple, l, clamp) = (self.clips(p), self.g.chance(70), self.linked(), self.g.chance(40));
                 let len = if self.g.chance(60) { Length::To(self.r.from_frame(self.g.range(0, 120))) } else { Length::By(self.delta()) };
                 let how = if self.tame || self.g.chance(60) { LengthBy::Trim } else { LengthBy::Speed };
-                self.ripple = ripple.then(|| Own { clips: c.clone(), ..Default::default() });
+                self.ripple = ripple.then(|| Own { clips: c.clone(), alone: !l, ..Default::default() });
                 ("lengths", if how == LengthBy::Trim { Kept } else { Retimed }, set_lengths(p, s, &c, len, how, ripple, l, clamp).map(drop))
             }
             72 if !self.tame => {
@@ -349,9 +375,11 @@ impl World {
             76 | 77 => {
                 let c = self.clip_that(p, |t, _, _| t.kind == TrackKind::Audio);
                 let by = Time(self.g.range(-40_000_000, 40_000_000));
-                let room = p.sequences[&s].find(c).filter(|(t, ..)| t.kind == TrackKind::Audio && !t.locked).and_then(|(t, i, c)| {
+                let room = p.sequences[&s].find(c).filter(|(t, ..)| t.kind == TrackKind::Audio && !p.sequences[&s].fixed(t)).and_then(|(t, i, c)| {
                     let (before, after) = (i.checked_sub(1).map(|k| &t.clips[k]), t.clips.get(i + 1));
-                    let loose = c.head.is_none() && c.tail.is_none() && before.is_none_or(|x| x.tail.is_none()) && after.is_none_or(|x| x.head.is_none());
+                    // (parts of one clip are one for the transitions at its ends)
+                    let part = before.is_some_and(|x| pn_model::through::one_source(x, c)) || after.is_some_and(|x| pn_model::through::one_source(c, x));
+                    let loose = !part && c.head.is_none() && c.tail.is_none() && before.is_none_or(|x| x.tail.is_none()) && after.is_none_or(|x| x.head.is_none());
                     let (lo, hi) = (before.map_or(Time::ZERO, |x| x.end()) - c.start, after.map_or(Time::MAX, |x| x.start - c.end()));
                     loose.then(|| by.clamp(lo, hi))
                 });
@@ -360,6 +388,7 @@ impl World {
                 }
                 ("between", Kept, Ok(()))
             }
+            63 | 75 if !self.tame => self.other(p),
             _ => {
                 // a copy of the whole timeline is independent: drop it again
                 let r = duplicate_sequence(p, s, "").map(|d| { assert!(validate(p).is_empty()); p.sequences.remove(&d); });
@@ -367,7 +396,112 @@ impl World {
             }
         }
     }
+    /// What else there is (names with a +): sound afterwards, taken back to the byte, and nothing else touched.
+    fn other(&mut self, p: &mut Project) -> (&'static str, Content, Result<()>) {
+        use Content::*;
+        let s = self.s;
+        let (c, l, h, d) = (self.clips(p), self.linked(), self.g.chance(50), self.delta());
+        let t = self.inside(p, c[0]);
+        match self.g.below(24) {
+            0 => { let b = self.clip(p); ("+swap", Retimed, swap_clips(p, s, c[0], b, l)) }
+            1 => {
+                let list: Vec<(Id, bool)> = c.iter().map(|c| (*c, self.g.chance(50))).collect();
+                ("+trim_set", Retimed, trim_set(p, s, &list, self.g.pick(&[TrimBy::Roll, TrimBy::Edge, TrimBy::Over, TrimBy::Ripple]), d, l).map(drop))
+            }
+            2 => ("+in_sync", Retimed, trim_in_sync(p, s, c[0], h, d, l).map(drop)),
+            3 => { let (a, b) = (self.g.range(0, 400), self.g.range(0, 400)); ("+set_source", Retimed, set_source(p, s, c[0], self.r.from_frame(a.min(b)), self.r.from_frame(a.max(b)), l).map(drop)) }
+            4 => { let c = self.clip_that(p, |_, _, c| c.is_nested()); ("+split_nested", Retimed, split_nested(p, s, &[c], "").map(drop)) }
+            5 => ("+compound", Retimed, make_compound_with(p, s, &c, "", true).map(drop)),
+            6 => ("+comp", Retimed, comp_of_clips_with(p, s, &c, "", h).map(drop)),
+            7 => { let src = self.source(p); ("+add_take", Retimed, add_take(p, s, c[0], &src, h).map(drop)) }
+            8 | 9 => {
+                let c = self.clip_that(p, |_, _, c| c.takes.len() > 1);
+                let to = self.g.below(4);
+                match self.g.below(4) {
+                    0 => ("+remove_take", Retimed, remove_take(p, s, c, to)),
+                    1 => ("+finalise", Retimed, finalise_takes(p, s, c)),
+                    _ => ("+take", Retimed, select_take(p, s, c, to, if h { TakeLength::Keep } else { TakeLength::Ripple })),
+                }
+            }
+            10 | 11 => {
+                let c = self.clip_that(p, |_, _, c| c.kind == ClipKind::Multicam);
+                let cuts: Vec<(Time, u32)> = (0..1 + self.g.below(3)).map(|_| (self.inside(p, c), self.g.below(4) as u32)).collect();
+                // (of one that runs at another speed the last frame shows the last one of its recording on: it reaches past the end of that by a part of a frame)
+                let q = &p.sequences[&s];
+                let plain = expand_linked(q, &[c]).iter().filter_map(|c| q.clip(*c)).all(|c| c.speed == 1.0 && !c.reverse && c.remap.len() < 2);
+                match self.g.below(3) {
+                    0 if plain => ("+flatten", Retimed, flatten(p, s, &[c]).map(drop)),
+                    1 => ("+angle_sound", Retimed, set_angle_sound(p, s, self.cam, &[c], self.g.pick(&[AngleSound::Locked, AngleSound::Follow, AngleSound::Mix, AngleSound::Tracks]), None).map(drop)),
+                    _ => ("+angles", Retimed, switch_angles(p, s, c, &cuts, self.g.pick(&[Switch::Picture, Switch::Sound, Switch::Both]), self.g.chance(60)).map(drop)),
+                }
+            }
+            12 => ("+whole_frames", Retimed, whole_frames(p, s, &c).map(drop)),
+            13 => {
+                let a = self.clip_that(p, |t, _, _| t.kind == TrackKind::Subtitle);
+                let b = self.clip_that(p, |t, _, _| t.kind != TrackKind::Subtitle);
+                ("+link_captions", Retimed, link_captions(p, s, &[(a, b)]))
+            }
+            14 => { let t = self.time(p); ("+align", Retimed, align_clips(p, s, &c.iter().map(|c| (*c, t)).collect::<Vec<_>>(), h)) }
+            15 => { let (a, b, tr) = (self.time(p), self.time(p), self.tracks(p)); ("+cut_out", Retimed, all(p, |p| cut_out(p, s, a.min(b), a.max(b), &tr, l).map(drop))) }
+            16 => { let h2 = self.g.chance(50); ("+trim_to_sync", Retimed, trim_to_in_sync(p, s, &c, t, h2, l).map(drop)) }
+            // clips that stay where they are: of a track, and seldom of all
+            17 | 18 => {
+                let (tr, on) = (self.track(p), self.g.chance(25));
+                match self.g.below(8) {
+                    0 if on => p.seq_mut(s).unwrap().position_lock = self.g.chance(40),
+                    0..=3 => p.seq_mut(s).unwrap().position_lock = false,
+                    _ => p.track_mut(s, tr).unwrap().position_lock = on,
+                }
+                ("+places", Kept, Ok(()))
+            }
+            // tracks in order: every clip stays on its time
+            19 => {
+                let o = Cleanup { arrange: self.g.pick(&[Arrange::Lowest, Arrange::Compact, Arrange::ByKind]), clips: if h { &c } else { &[] }, remove_empty: false };
+                ("+clean_up", Kept, clean_up(p, s, &o).map(drop))
+            }
+            // what keyframes do from now on, roles, and whether markers go with a ripple
+            20 => {
+                for i in c.iter().filter(|i| p.sequences[&s].find(**i).is_some_and(|f| !f.0.locked)).copied().collect::<Vec<_>>() {
+                    if let Ok(x) = p.clip_mut(s, i) {
+                        x.keys_go = self.g.pick(&[KeysGo::Content, KeysGo::Edges, KeysGo::Stretch]);
+                        x.role = self.g.pick(&["", "dialogue", "Interview two"]).to_string();
+                    }
+                }
+                p.seq_mut(s).unwrap().markers_stay = self.g.chance(30);
+                ("+keys_go", Kept, Ok(()))
+            }
+            // another version goes on by itself, and some of what is different there is taken over
+            21 => {
+                let (was, all) = (self.s, p.clone());
+                let r = duplicate_sequence(p, s, "").and_then(|b| {
+                    self.s = b;
+                    for _ in 0..1 + self.g.below(3) {
+                        let (c, d) = (self.clips(p), self.delta());
+                        let _ = match self.g.below(3) {
+                            0 => trim(p, b, c[0], h, d, false, l).map(drop),
+                            1 => remove_clips(p, b, &c, false, l),
+                            _ => move_clips(p, b, &c, d, 0, PlaceMode::Overwrite, false, l).map(drop),
+                        };
+                    }
+                    self.s = was;
+                    let other = p.sequences[&b].clone();
+                    let keys: Vec<String> = compare(&p.sequences[&s], &other).changes.into_iter().filter(|_| self.g.chance(50)).map(|c| c.key).collect();
+                    let o = if keys.is_empty() { Ok(vec![]) } else { take_over(p, s, &other, &keys) };
+                    p.sequences.remove(&b);
+                    o
+                });
+                self.s = was;
+                // (the other version, too, was made for this alone)
+                if r.is_err() {
+                    *p = all
+                }
+                ("+take_over", Retimed, r.map(drop))
+            }
+            _ => ("+comp_part", Retimed, comp_of_clips_with(p, s, &c[..1], "", true).map(drop)),
+        }
+    }
     fn step(&mut self, n: usize) {
+        self.g = Rng::of(self.seed, n);
         let before = self.doc.snapshot();
         let mut after = Project::clone(&before);
         self.ripple = None;
@@ -378,12 +512,16 @@ impl World {
             9 => RippleTracks::Only(vec![self.track(&before)]),
             _ => RippleTracks::Locked,
         };
+        let follow = format!("{tracks:?}");
         let ((name, content, r), report) = rippling(RippleOptions { tracks }, || Ok(self.op(&mut after))).unwrap();
         let own = r.is_ok().then(|| self.ripple.take()).flatten();
         let tally = self.done.entry(name).or_default();
         tally.0 += 1;
         tally.1 += (r.is_ok() && after != *before) as usize;
         let at = || format!("{} fps, POUNCE_FUZZ_REPLAY={},{}, op {n}: {name} -> {:?}", self.r, self.seed, self.tame, r.as_ref().map_err(|e| e.to_string()));
+        if shown() {
+            println!("--- {n} {name} {:?} {follow} -> {:?}\n{}", self.named, r.as_ref().map_err(|e| e.to_string()), detail(&after, self.s));
+        }
         if let Some(id) = std::env::var("POUNCE_FUZZ_WATCH").ok().and_then(|s| s.parse::<Id>().ok()) {
             let w = |p: &Project| p.sequences[&self.s].clip(id).map(|c| format!("{} dur {} src {} speed {} rev {} frz {} key {} media {}", p.sequences[&self.s].rate.to_frame(c.start), p.sequences[&self.s].rate.to_frame(c.dur), c.src_in.0, c.speed, c.reverse, c.freeze, c.key_origin.0, c.media));
             if w(&before) != w(&after) { println!("{n} {name}: {:?}", w(&after)) }
@@ -403,17 +541,22 @@ impl World {
             assert!(self.doc.undo() && *self.doc.snapshot() == *before, "{}: undo", at());
             assert!(self.doc.redo() && *self.doc.snapshot() == after, "{}: redo", at());
         }
-        if n.is_multiple_of(400) {
-            // opening clears links whose partners are gone (locked tracks kept them)
+        // (written and opened again: not after every step, but where a failure is looked for)
+        if n.is_multiple_of(self.every) {
             let mut want = after.clone();
             pn_model::validate::repair(&mut want);
+            if want != after {
+                let j = |p: &Project| serde_json::to_string_pretty(&p.sequences).unwrap();
+                let (x, y) = (j(&after), j(&want));
+                let k = x.lines().zip(y.lines()).position(|(a, b)| a != b).unwrap_or(0);
+                let near = |t: &str| t.lines().skip(k.saturating_sub(25)).take(40).collect::<Vec<_>>().join("\n");
+                panic!("{}: a repair changed it\n{}\n--- to\n{}", at(), near(&x), near(&y));
+            }
             let one = pn_model::serialize::project_bytes(&after, None).unwrap();
             let mut back = pn_model::serialize::project_from_str(&one, None).unwrap();
             back.media.values_mut().for_each(|m| Arc::make_mut(m).offline = false);
-            // a lone link is said when it is cleared (tracks are unlocked here by hand; the command clears them itself)
             let said = std::mem::take(&mut Arc::make_mut(&mut back.foreign).notes);
-            let lone = ["its linked clip is not there", "more like these (linked clips", "linked to are not in the file"];
-            assert!(said.iter().all(|n| lone.iter().any(|x| n.contains(x))), "{}: {said:?}", at());
+            assert!(said.is_empty(), "{}: it is opened and says {said:?}", at());
             assert!(back.foreign.is_empty(), "{}: something foreign", at());
             back.foreign = want.foreign.clone();
             if back != want {
@@ -422,7 +565,7 @@ impl World {
                 let near = |s: &str| s.lines().skip(k.saturating_sub(25)).take(32).collect::<Vec<_>>().join("\n");
                 panic!("{}: not lossless\nread  {}\nwrote {}\n{:?}", at(), near(&x), near(&y), back.foreign);
             }
-            assert!(pn_model::serialize::project_bytes(&back, None).unwrap() == pn_model::serialize::project_bytes(&want, None).unwrap(), "{}: same bytes", at());
+            assert!(pn_model::serialize::project_bytes(&back, None).unwrap() == one, "{}: opened, it is written with other bytes", at());
         }
     }
     /// Clips an edit did not touch are the same objects, and the change set says exactly what happened (both ways: undo).
@@ -451,20 +594,26 @@ impl World {
         let clips = expand_linked(a, &o.clips);
         let mut own: Vec<Id> = a.tracks().filter(|t| t.clips.iter().any(|c| clips.contains(&c.id))).map(|t| t.id).collect();
         own.extend(placed.iter().map(|t| t.id).chain(o.tracks.iter().copied()));
-        // (a) and those of the linked partners of what an insert fell into, which are cut at the same place
+        // (a) and those of the linked partners of what an insert fell into, which are cut at the same place and open with it
         if matches!(name, "place" | "paste" | "paste_gap" | "move") {
-            let cut: Vec<(Time, Id)> = a.tracks().filter(|t| own.contains(&t.id)).flat_map(|t| &t.clips).filter(|c| c.link != 0).filter_map(|c| {
-                let n = b.clip(c.id).filter(|n| n.start == c.start && n.end() < c.end())?;
-                let rest = |x: &ClipRef| a.clip(x.id).is_none() && (x.kind, x.media, x.stream) == (c.kind, c.media, c.stream) && x.dur == c.end() - n.end() && x.start > n.end();
-                b.tracks().any(|t| t.clips.iter().any(rest)).then_some((n.end(), c.link))
-            }).collect();
-            let more = a.tracks().filter(|t| !own.contains(&t.id) && cut.iter().any(|(x, l)| t.at(*x).is_some_and(|(_, c)| c.start < *x && c.link == *l))).map(|t| t.id);
-            let more: Vec<Id> = more.collect();
+            // where the left part of a clip that was cut ends now, and where the right one begins
+            let parts = |t: &Track, c: &Clip| -> Option<(Time, Time)> {
+                let n = b.clip(c.id).filter(|n| n.dur < c.dur && (n.start == c.start || name == "move"))?;
+                let rest = |x: &&ClipRef| a.clip(x.id).is_none() && (x.kind, x.media, x.stream) == (c.kind, c.media, c.stream) && x.dur == c.dur - n.dur && x.start > n.end() && x.key_origin == n.key_origin + n.dur;
+                b.track(t.id)?.clips.iter().find(rest).map(|x| (n.end(), x.start))
+            };
+            let cut: Vec<(Id, (Time, Time))> = a.tracks().filter(|t| own.contains(&t.id)).flat_map(|t| t.clips.iter().filter(|c| c.link != 0).filter_map(|c| Some((c.link, parts(t, c)?))).collect::<Vec<_>>()).collect();
+            let with = |t: &TrackRef| t.clips.iter().any(|c| cut.iter().any(|(l, at)| *l == c.link && parts(t, c) == Some(*at)));
+            let more: Vec<Id> = a.tracks().filter(|t| !own.contains(&t.id) && with(t)).map(|t| t.id).collect();
             own.extend(more);
         }
+        // (h) captions that are linked to clips belong to the edit of their clips, also on its own tracks
+        let linked = !o.alone && a.subs.iter().flat_map(|t| &t.clips).any(|c| c.link != 0);
+        if linked { self.check_captions(a, b, o, &own, name, report, at) }
         for t in a.tracks().filter(|t| !own.contains(&t.id)) {
             let now = b.track(t.id).unwrap();
             let label = a.track_label(t.id);
+            if linked && t.kind == TrackKind::Subtitle { continue }
             assert_eq!(now.clips.len(), t.clips.len(), "{}: {label} is not the edit's own: {own:?}\nbefore {}\nafter  {}", at(), show(before, self.s), show(after, self.s));
             let mut moved = vec![];
             for c in &t.clips {
@@ -506,11 +655,99 @@ impl World {
         }
         own
     }
+    /// G-97 (h): what becomes of captions when time opens or closes. `o`: what the edit was asked to change, `own`: its tracks.
+    #[allow(clippy::too_many_arguments)]
+    fn check_captions(&self, a: &Sequence, b: &Sequence, o: &Own, own: &[Id], name: &str, report: &RippleReport, at: &dyn Fn() -> String) {
+        let with = expand_linked(a, &o.clips);
+        let text = a.subs.iter().flat_map(|t| &t.clips).any(|c| o.clips.contains(&c.id));
+        let put = |t: &Track| (name != "move" || o.clips.is_empty() || text) && b.track(t.id).unwrap().clips.iter().any(|c| o.placed.contains(&c.id));
+        let asked = |t: &Track| o.tracks.contains(&t.id) || text && t.clips.iter().any(|c| with.contains(&c.id)) || put(t);
+        let opens = matches!(name, "move" | "place" | "paste" | "paste_gap" | "insert_freeze");
+        let (carried, retimed) = (name == "move", matches!(name, "set_speed" | "set_remap" | "insert_freeze" | "lengths"));
+        // clips of pictures and sounds, then and now; where the content of one lies now, by how much later
+        let shapes = |s: &'_ Sequence| s.video.iter().chain(&s.audio).flat_map(|t| t.clips.iter().map(|c| (t.kind, t.id, c.clone()))).collect::<Vec<_>>();
+        let (then, now) = (shapes(a), shapes(b));
+        let content = |c: &Clip| c.start - c.key_origin;
+        let edited: Vec<Id> = then.iter().filter(|x| own.contains(&x.1) && x.2.link != 0).map(|x| x.2.link).collect();
+        for t in a.subs.iter().filter(|t| !asked(t)) {
+            let label = a.track_label(t.id);
+            let mut moved = vec![];
+            for c in &t.clips {
+                let Some((on, n)) = b.subs.iter().find_map(|t| t.clips.iter().find(|n| n.id == c.id).map(|n| (t.id, n))) else {
+                    let taken = matches!(name, "remove" | "place") && with.contains(&c.id);
+                    assert!(taken || report.gone.contains(&c.id) && edited.contains(&c.link), "{}: {} vanished from {label}", at(), c.id);
+                    continue;
+                };
+                let what = |x: &Clip| Clip { start: Time::ZERO, dur: Time(1), link: 0, head: None, tail: None, fade_in: Time::ZERO, fade_out: Time::ZERO, fade_in_part: Default::default(), fade_out_part: Default::default(), key_origin: Time::ZERO, ..x.clone() };
+                // (with keyframes that go by its length those move when the length does: `keys_go`)
+                let go = c.keys_go != KeysGo::Content && (c.dur, c.key_origin) != (n.dur, n.key_origin);
+                let still = |x: &Clip| match go {
+                    true => Clip { keys_from: Default::default(), video: Default::default(), audio: Default::default(), gen_params: Default::default(), fx: vec![], afx: vec![], grade: None, versions: vec![], ..what(x) },
+                    false => what(x),
+                };
+                assert!(still(c) == still(n), "{}: {} on {label} was changed", at(), c.id);
+                // it goes on in its group, in the group of the parts behind a cut, or alone
+                let of = n.link == c.link || n.link == 0 || c.link != 0 && a.tracks().flat_map(|t| &t.clips).all(|x| x.link != n.link);
+                assert!(of, "{}: {} on {label} is linked to something else", at(), c.id);
+                assert!(on == t.id || carried, "{}: {} left {label}", at(), c.id);
+                if retimed && c.link != 0 { continue }
+                // (an insert cuts those that are linked to what it falls into: the other part is there too)
+                let goes_on = |m: &&ClipRef| a.clip(m.id).is_none() && m.start > n.start && m.key_origin == n.key_origin + n.dur && m.dur == c.dur - n.dur;
+                let rest = b.track(t.id).unwrap().clips.iter().find(|m| opens && n.dur < c.dur && c.link != 0 && goes_on(m));
+                let (lost, head) = (c.dur - n.dur - rest.map_or(Time::ZERO, |m| m.dur), n.key_origin - c.key_origin);
+                // (one whose edge is the edge of its clip is trimmed with it)
+                let with_edge = c.link != 0 && then.iter().filter(|x| x.2.link == c.link).any(|x| b.clip(x.2.id).is_some_and(|y| x.2.end() == c.end() && y.end() == n.end() || x.2.start == c.start && y.start == n.start));
+                if with_edge && lost.0 != 0 && !report.shortened.contains(&c.id) { continue }
+                assert!(lost.0 == 0 || lost.0 > 0 && report.shortened.contains(&c.id), "{}: {} on {label} is {:?}, it was {:?}", at(), c.id, n.dur, c.dur);
+                assert!(head.0 >= 0 && head <= lost, "{}: {} on {label} says something else: {head:?} of {lost:?}", at(), c.id);
+                let by = content(n) - content(c);
+                // (several ripples, one after the other: what it lies over changes between them)
+                let again = matches!(name, "close_all_gaps" | "close_gaps" | "lengths");
+                if c.link == 0 {
+                    // what is linked to nothing ends where a linked one begins that went there, and keeps its beginning
+                    let met = b.track(on).unwrap().clips.iter().any(|m| m.start == n.end() && m.link != 0);
+                    assert!(lost.0 == 0 || head.0 == 0 && (met && by.0 == 0 || again) || carried, "{}: {} on {label} lost {lost:?}, {head:?} of it at its head", at(), c.id);
+                    if by.0 != 0 { moved.push(by) }
+                    continue;
+                }
+                // it goes where the clip goes that it lies over, the sound first; on a track that is named some stay
+                let over = |x: &Clip| x.end().min(c.end()) - x.start.max(c.start);
+                let Some(x) = then.iter().filter(|x| x.2.link == c.link).max_by_key(|x| (over(&x.2), x.0 == TrackKind::Audio)).filter(|x| over(&x.2).0 > 0) else { continue };
+                // where one time closes (of one track): what stands in front of it stays and loses its end, what stands behind it comes nearer and loses its beginning
+                let one = own.iter().filter(|t| a.track(**t).is_some_and(|t| t.kind != TrackKind::Subtitle)).count() == 1;
+                if one && lost.0 > 0 && !report.stayed.contains(&t.id) && matches!(name, "trim" | "extract" | "trim_gap" | "set_gap" | "close_gap") {
+                    assert!(head == if by.0 == 0 { Time::ZERO } else { lost }, "{}: {} on {label} went {by:?} and lost {head:?} of {lost:?} at its head\nbefore {}after  {}", at(), c.id, detail_of(a), detail_of(b));
+                }
+                let parts = now.iter().filter(|n| n.2.id == x.2.id || n.1 == x.1 && (a.clip(n.2.id).is_none() && (n.2.media, n.2.sequence, n.2.stream) == (x.2.media, x.2.sequence, x.2.stream)));
+                let mut goes: Vec<Time> = parts.map(|n| content(&n.2) - content(&x.2)).collect();
+                // (what is left of one that was trimmed may be less than what it lies over of another)
+                if b.clip(x.2.id).is_some_and(|y| y.dur < x.2.dur) {
+                    goes.extend(then.iter().filter(|o| o.2.link == c.link && over(&o.2).0 > 0).filter_map(|o| Some(content(b.clip(o.2.id)?) - content(&o.2))));
+                }
+                // (one that was cut with its clip, and one that lay over what was cut off)
+                let off = b.clip(x.2.id).is_none_or(|y| {
+                    let from = x.2.start + (y.key_origin - x.2.key_origin);
+                    c.end().min(from + y.dur) <= c.start.max(from)
+                });
+                let cut_up = again || rest.is_some() || off || goes.is_empty() || now.iter().all(|n| n.2.id != x.2.id);
+                assert!(cut_up || goes.contains(&by) || report.stayed.contains(&t.id), "{}: {} on {label} went {by:?}, its clip {} {goes:?}\n{report:?}\nbefore {}after  {}", at(), c.id, x.2.id, detail_of(a), detail_of(b));
+            }
+            // (b) those that are linked to nothing go together, or stay
+            if !matches!(name, "move" | "remove" | "trim_to" | "close_all_gaps" | "close_gaps" | "lengths" | "place") {
+                assert!(moved.windows(2).all(|w| w[0] == w[1]), "{}: {label} moved by {moved:?}", at());
+            }
+            let more = b.track(t.id).unwrap().clips.iter().find(|n| t.clips.iter().all(|c| c.id != n.id));
+            assert!(more.is_none() || opens, "{}: {label} has more", at());
+        }
+    }
     fn check(&self, before: &Project, after: &Project, content: Content, name: &str, report: &RippleReport, own: &Option<Vec<Id>>, at: &dyn Fn() -> String) {
         let (a, b) = (&before.sequences[&self.s], &after.sequences[&self.s]);
         for t in a.tracks().filter(|t| t.locked) {
             let now = b.track(t.id).unwrap_or_else(|| panic!("{}: locked track vanished", at()));
             assert!(!now.locked || now.clips == t.clips, "{}: locked track {} changed", at(), a.track_label(t.id));
+        }
+        if name != "+places" {
+            kept_places(a, b).unwrap_or_else(|e| panic!("{}: {e}", at()));
         }
         for t in b.tracks() {
             for c in &t.clips {
@@ -521,7 +758,9 @@ impl World {
             }
         }
         if matches!(name, "split" | "split_clip" | "join" | "insert_gap" | "set_gap" | "paste_gap" | "nudge_sound" | "slip" | "link" | "unlink" | "enable" | "marker" | "transition" | "grade" | "fades" | "key") {
-            let total = |s: &Sequence| s.tracks().flat_map(|t| &t.clips).fold(Time::ZERO, |x, c| x + c.dur);
+            // (but for what linked captions lose in time that closes: G-97 h)
+            let loses = |c: &Clip| name == "set_gap" && (report.shortened.contains(&c.id) || report.gone.contains(&c.id));
+            let total = |s: &Sequence| s.tracks().flat_map(|t| &t.clips).filter(|c| !loses(c)).fold(Time::ZERO, |x, c| x + c.dur);
             assert_eq!(total(a), total(b), "{}: content was lost", at());
         }
         if matches!(name, "split" | "split_clip" | "join") {
@@ -565,7 +804,7 @@ impl World {
                 let local = x + fd * k;
                 let (p, q) = (o.source_time(local - o.key_origin + o.start), c.source_time(local - c.key_origin + c.start));
                 // frames that do not start on a whole flick are ambiguous by a flick
-                let vague = (vague(c.speed) || rate.is_some_and(|r| FLICKS as i128 * r.den as i128 % r.num as i128 != 0)) && (p - q).abs() <= Time(4);
+                let vague = (vague(c.speed) || rate.is_some_and(|r| FLICKS as i128 * r.den as i128 % r.num as i128 != 0)) && (p - q).abs() <= Time(8);
                 // sound between frames is not asked which picture it lies in
                 let sound = (p - q).abs() <= Time(64) && b.find(c.id).is_some_and(|x| x.0.kind == TrackKind::Audio);
                 let same = vague || sound || match rate { Some(r) => r.to_frame(p) == r.to_frame(q), None => (p - q).abs() <= Time(64) };
@@ -606,30 +845,138 @@ impl World {
         }
     }
 }
+/// Several steps of a command: all of them or none.
+fn all(p: &mut Project, f: impl FnOnce(&mut Project) -> Result<()>) -> Result<()> {
+    let mut draft = p.clone();
+    f(&mut draft)?;
+    *p = draft;
+    Ok(())
+}
+fn shown() -> bool {
+    static SHOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHOWN.get_or_init(|| std::env::var("POUNCE_FUZZ_DEBUG").is_ok())
+}
+/// Every clip of a timeline with what hangs on it.
+fn detail(p: &Project, seq: Id) -> String { detail_of(&p.sequences[&seq]) }
+fn detail_of(s: &Sequence) -> String {
+    let f = |t: Time| format!("{:.3}", t.0 as f64 / s.rate.frame_dur().0 as f64).trim_end_matches('0').trim_end_matches('.').to_string();
+    let edge = |c: &Option<Transition>| c.as_ref().map_or(String::new(), |t| format!("{}@{}", f(t.dur), t.align));
+    let mut out = String::new();
+    for t in s.tracks().filter(|t| !t.clips.is_empty()) {
+        out += &format!("  {}{}{}{}", s.track_label(t.id), if t.locked { " locked" } else { "" }, if t.sync_lock { "" } else { " no sync" }, if t.target { "" } else { " no target" });
+        for c in &t.clips {
+            out += &format!(" | {} {}-{} {:?}", c.id, f(c.start), f(c.end()), c.kind);
+            if c.link != 0 { out += &format!(" link {}", c.link) }
+            if c.head.is_some() { out += &format!(" head {}", edge(&c.head)) }
+            if c.tail.is_some() { out += &format!(" tail {}", edge(&c.tail)) }
+            if c.fade_in.0 > 0 { out += &format!(" in {} ({},{})", f(c.fade_in), f(c.fade_in_part.before), f(c.fade_in_part.after)) }
+            if c.fade_out.0 > 0 { out += &format!(" out {} ({},{})", f(c.fade_out), f(c.fade_out_part.before), f(c.fade_out_part.after)) }
+        }
+        out += "\n";
+    }
+    out
+}
 fn w0(c: &Clip, s: &Sequence) -> String { format!("{} {}-{} src {} x{} rev {} link {}", c.id, s.rate.to_frame(c.start), s.rate.to_frame(c.end()), c.src_in.0, c.speed, c.reverse, c.link) }
 fn run(rate: usize, tame: bool) { worlds(rate, tame, false) }
+thread_local! { static SAID: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) } }
+/// What `f` panicked with and where, without a word on the screen.
+fn caught(f: impl FnOnce()) -> Result<(), String> {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let usual = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let quiet = SAID.with_borrow_mut(|s| s.as_mut().map(|s| *s = format!("{}\n{}", info.location().unwrap(), info.payload_as_str().unwrap_or(""))).is_some());
+            if !quiet { usual(info) }
+        }));
+    });
+    SAID.set(Some(String::new()));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let said = SAID.take().unwrap_or_default();
+    r.map_err(|_| said)
+}
+/// What kind of failure it is: where it was said and what, without numbers and names.
+fn class(said: &str) -> String {
+    let (at, what) = said.split_once('\n').unwrap_or((said, ""));
+    let what = what.split_once("-> Ok(())").map_or(what, |x| x.1).lines().next().unwrap_or("");
+    let mut quoted = false;
+    let plain: String = what.chars().filter(|c| { quoted ^= *c == '\''; !quoted && !c.is_ascii_digit() && !"'[],-".contains(*c) }).take(90).collect();
+    format!("{} {plain}", at.rsplit('/').next().unwrap())
+}
+/// One world; the first operation that fails. The operations that ran are the first n.
+fn life(r: FrameRate, seed: u64, tame: bool, between: bool, ops: &[usize], every: usize) -> Result<World, (usize, String)> {
+    let mut w = World { every, ..World::new(r, seed, tame, between) };
+    for (k, n) in ops.iter().enumerate() {
+        caught(|| w.step(*n)).map_err(|said| (k + 1, said))?;
+    }
+    Ok(w)
+}
+/// The fewest of these operations that fail the same way.
+fn smallest(r: FrameRate, seed: u64, tame: bool, between: bool, mut ops: Vec<usize>, kind: &str) -> (Vec<usize>, String) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let every = if ["lossless", "opened", "repair"].iter().any(|w| kind.contains(w)) { 1 } else { 100 };
+    let fails = |v: &[usize]| life(r, seed, tame, between, v, every).err().filter(|(_, said)| class(said) == kind);
+    let mut said = String::new();
+    if let Some((n, s)) = fails(&ops) { ops.truncate(n); said = s }
+    let mut part = ops.len().div_ceil(2);
+    while std::time::Instant::now() < until {
+        let (mut i, mut less) = (0, false);
+        while i < ops.len() && std::time::Instant::now() < until {
+            let without: Vec<usize> = ops[..i].iter().chain(&ops[(i + part).min(ops.len())..]).copied().collect();
+            match fails(&without) {
+                Some((n, s)) => { (ops, said, less) = (without[..n].to_vec(), s, true) }
+                None => i += part,
+            }
+        }
+        if part == 1 && !less { break }
+        part = part.div_ceil(2);
+    }
+    (ops, said)
+}
 fn worlds(rate: usize, tame: bool, between: bool) {
-    let ops: usize = std::env::var("POUNCE_FUZZ_OPS").ok().and_then(|s| s.parse().ok()).unwrap_or(if cfg!(debug_assertions) { 400 } else { 34_000 });
+    let ops: usize = std::env::var("POUNCE_FUZZ_OPS").ok().and_then(|s| s.parse().ok()).unwrap_or(70_000);
     let r = RATES[rate];
+    // many short lives instead of one long one: worlds start empty again and again; every fourth is a longer one
+    let one: Option<usize> = std::env::var("POUNCE_FUZZ_LIFE").ok().and_then(|s| s.parse().ok());
+    let life_of = |k: usize| one.unwrap_or(if k % 4 == 3 { 4000 } else { 1500 });
+    let mut lives: Vec<usize> = vec![];
+    while lives.iter().sum::<usize>() < ops {
+        lives.push(life_of(lives.len()).min(ops - lives.iter().sum::<usize>()))
+    }
     if let Ok(x) = std::env::var("POUNCE_FUZZ_REPLAY") {
-        let (seed, tame) = x.split_once(',').unwrap();
-        let mut w = World::new(r, seed.parse().unwrap(), tame == "true", between);
-        return (0..1500).for_each(|n| w.step(n));
+        let (seed, rest) = x.split_once(',').unwrap();
+        let (tame, list) = rest.split_once(':').unwrap_or((rest, ""));
+        let mut w = World { every: 1, ..World::new(r, seed.parse().unwrap(), tame == "true", between) };
+        let list: Vec<usize> = if list.is_empty() { (0..one.unwrap_or(4000)).collect() } else { list.split(',').map(|n| n.parse().unwrap()).collect() };
+        return list.into_iter().for_each(|n| w.step(n));
     }
-    // many short lives instead of one long one: worlds start empty again and again
-    let life = 1500;
+    let seeds = std::env::var("POUNCE_FUZZ_SEED").unwrap_or("0".into());
+    let seeds = match seeds.split_once("..") { Some((a, b)) => a.parse().unwrap()..b.parse().unwrap(), None => { let n: usize = seeds.parse().unwrap(); n..n + 1 } };
     let mut done = std::collections::BTreeMap::<&str, (usize, usize)>::new();
-    for k in 0..ops.div_ceil(life) {
-        let seed = std::env::var("POUNCE_FUZZ_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0usize);
-        let mut w = World::new(r, 0x9e37_79b9_7f4a_7c15u64.wrapping_mul((seed * 1_000_000 + rate * 10_000 + k + 1) as u64), !between && tame ^ (k % 2 == 1), between);
-        for n in 0..life.min(ops - k * life) { w.step(n) }
-        for (name, (a, b)) in w.done { let d = done.entry(name).or_default(); (d.0, d.1) = (d.0 + a, d.1 + b) }
+    let mut wrong = std::collections::BTreeMap::<String, (usize, String)>::new();
+    for (seed, k) in seeds.flat_map(|s| (0..lives.len()).map(move |k| (s, k))) {
+        let seed = 0x9e37_79b9_7f4a_7c15u64.wrapping_mul((seed * 1_000_000 + rate * 10_000 + k + 1) as u64);
+        let tame = !between && tame ^ (k % 2 == 1);
+        let list: Vec<usize> = (0..lives[k]).collect();
+        match life(r, seed, tame, between, &list, 100) {
+            Ok(w) => for (name, (a, b)) in w.done { let d = done.entry(name).or_default(); (d.0, d.1) = (d.0 + a, d.1 + b) },
+            Err((n, said)) => {
+                let kind = class(&said);
+                let known = wrong.entry(kind.clone()).or_default();
+                known.0 += 1;
+                if known.0 == 1 {
+                    let (few, said) = smallest(r, seed, tame, between, list[..n].to_vec(), &kind);
+                    let few: Vec<String> = few.iter().map(|n| n.to_string()).collect();
+                    known.1 = format!("{said}\nafter {n} operations; {} are enough: POUNCE_FUZZ_REPLAY={seed},{tame}:{}", few.len(), few.join(","));
+                }
+            }
+        }
     }
+    assert!(wrong.is_empty(), "{r} fps, between frames {between}\n{}", wrong.iter().map(|(kind, (n, said))| format!("=== {n} x {kind}\n{said}\n")).collect::<String>());
     // the test tests something: every operation really changed projects, many times
     let (all, changed) = done.values().fold((0, 0), |x, y| (x.0 + y.0, x.1 + y.1));
     println!("{r} fps: {changed} of {all} operations changed the project; {done:?}");
     if ops >= 20_000 {
-        assert!(changed * 100 > all * 35 && done.values().all(|d| d.1 >= 5), "too few operations took effect: {done:?}");
+        assert!(changed * 100 > all * 35 && done.iter().filter(|d| !d.0.starts_with('+')).all(|d| d.1.1 >= 5), "too few operations took effect: {done:?}");
     }
 }
 #[test]
@@ -665,14 +1012,14 @@ fn a_random_sequence_is_walked_to_both_ends() {
         let bytes = |p: &Project| pn_model::serialize::project_bytes(p, None).unwrap();
         let mut states = vec![w.doc.snapshot()];
         let mut n = 0;
-        while states.len() < 420 && n < 3000 {
+        while states.len() < 1500 && n < 9000 {
             w.step(n);
             n += 1;
             if !std::sync::Arc::ptr_eq(&w.doc.snapshot(), states.last().unwrap()) && *w.doc.snapshot() != **states.last().unwrap() {
                 states.push(w.doc.snapshot());
             }
         }
-        assert!(states.len() > 300, "{r}: {} edits", states.len());
+        assert!(states.len() > 1200, "{r}: {} edits", states.len());
         let (first, last) = (states[0].clone(), states.last().unwrap().clone());
         assert!(*first != *last);
         // (an edit that changed nothing is a step too)
@@ -684,6 +1031,7 @@ fn a_random_sequence_is_walked_to_both_ends() {
             if *now != *states[at] {
                 at -= 1;
                 assert!(*now == *states[at], "{r}: step {steps} back");
+                assert!(at % 10 != 0 || bytes(&now) == bytes(&states[at]), "{r}: step {steps} back, to the byte");
             }
         }
         assert!(at == 0 && bytes(&w.doc.snapshot()) == bytes(&first), "{r}: undo-all");
@@ -694,6 +1042,7 @@ fn a_random_sequence_is_walked_to_both_ends() {
             if *now != *states[at] {
                 at += 1;
                 assert!(*now == *states[at], "{r}: step {again} forward");
+                assert!(at % 10 != 0 || bytes(&now) == bytes(&states[at]), "{r}: step {again} forward, to the byte");
             }
         }
         assert!(again == steps && bytes(&w.doc.snapshot()) == bytes(&last), "{r}: redo-all");

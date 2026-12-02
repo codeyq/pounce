@@ -42,8 +42,19 @@ pub struct Measurer {
 }
 impl Measurer {
     pub fn new(rate: u32) -> Measurer {
+        Measurer::by(Loudness::stereo(rate as f64))
+    }
+    /// Of a programme of one channel, which is given on both sides: it is one loudspeaker, not two (BS.1770 adds up channels; two with the same are 3 LU more).
+    pub fn mono(rate: u32) -> Measurer {
+        Measurer::by(Loudness::mono(rate as f64))
+    }
+    /// For a main output.
+    pub fn of(f: ChannelFormat, rate: u32) -> Measurer {
+        if f == ChannelFormat::Mono { Measurer::mono(rate) } else { Measurer::new(rate) }
+    }
+    fn by(loud: Loudness) -> Measurer {
         Measurer {
-            loud: Loudness::stereo(rate as f64),
+            loud,
             tp: TruePeakMeter::default(),
             block: [[0.0; Q]; CH],
             fill: 0,
@@ -126,7 +137,7 @@ pub fn measure_sequence(
 ) -> Result<Measure> {
     ensure!(range.1 > range.0, "empty range");
     let mut mixer = Mixer::new(rate);
-    let mut m = Measurer::new(rate);
+    let mut m = Measurer::of(s.main_format, rate);
     let o = RenderOpts { meters: false, ..RenderOpts::offline() };
     let mut buf = vec![0.0f32; rate as usize * CH];
     let mut at = range.0;
@@ -169,41 +180,50 @@ impl BedMeasure {
         self.channels.iter().zip(crate::bed::names(f)).filter(|(c, _)| c.rms > -80.0 && kept(c) < 0.25).map(|x| *x.1).collect()
     }
 }
-/// Measures all channels of a main output over [range.0, range.1) samples.
-pub fn measure_bed(p: &Arc<Project>, s: &Arc<Sequence>, rate: u32, range: (i64, i64), assets: &dyn Assets, progress: &mut dyn FnMut(f64) -> bool) -> Result<BedMeasure> {
-    use crate::bed::CHANNELS;
-    ensure!(range.1 > range.0, "empty range");
-    let n = s.main_format.channels();
-    let mut mixer = Mixer::new(rate);
-    let o = RenderOpts { meters: false, ..RenderOpts::offline() };
-    let mut loud = Loudness::new(rate as f64, &crate::loudness::weights(n));
-    let mut each: Vec<Measurer> = (0..n).map(|_| Measurer::new(rate)).collect();
-    let (mut stereo, mut mono) = (Measurer::new(rate), Measurer::new(rate));
-    // of a channel with itself, with the side of the stereo that it is in, with the mono
-    let mut sums = [[0.0f64; 3]; CHANNELS];
-    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    let side = |k: usize, l: f32, r: f32| match k {
-        2 => 0.5 * (l + r),
-        k if k % 2 == 0 => l,
-        _ => r,
-    };
-    let mut buf = vec![0.0f32; rate as usize * n];
-    let (mut two, mut lr, mut mm) = (vec![], vec![], vec![]);
-    let mut at = range.0;
-    while at < range.1 {
-        let k = ((range.1 - at) as usize).min(rate as usize);
-        let x = &mut buf[..k * n];
-        mixer.render_bed(p, s, at, x, assets, &o);
-        if let Some(e) = mixer.take_fault() {
-            bail!("cannot read the sound of {e}");
+const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+/// Streaming measurement of all channels of a sound, interleaved in the order of a bed.
+struct BedMeasurer {
+    n: usize,
+    frames: i64,
+    loud: Loudness,
+    each: Vec<Measurer>,
+    stereo: Measurer,
+    mono: Measurer,
+    /// Of a channel with itself, with the side of the stereo that it is in, with the mono.
+    sums: [[f64; 3]; crate::bed::CHANNELS],
+    two: Vec<f32>,
+    lr: Vec<f32>,
+    mm: Vec<f32>,
+}
+impl BedMeasurer {
+    fn new(n: usize, rate: u32) -> BedMeasurer {
+        BedMeasurer {
+            n,
+            frames: 0,
+            loud: Loudness::new(rate as f64, &crate::loudness::weights(n)),
+            each: (0..n).map(|_| Measurer::new(rate)).collect(),
+            stereo: Measurer::new(rate),
+            mono: Measurer::new(rate),
+            sums: Default::default(),
+            two: vec![],
+            lr: vec![],
+            mm: vec![],
         }
-        loud.push_interleaved(x);
-        for (j, m) in each.iter_mut().enumerate() {
-            two.clear();
-            two.extend(x.chunks_exact(n).flat_map(|f| [f[j], 0.0]));
-            m.push(&two);
+    }
+    fn push(&mut self, x: &[f32]) {
+        let n = self.n;
+        let side = |k: usize, l: f32, r: f32| match k {
+            2 => 0.5 * (l + r),
+            k if k % 2 == 0 => l,
+            _ => r,
+        };
+        self.loud.push_interleaved(x);
+        for (j, m) in self.each.iter_mut().enumerate() {
+            self.two.clear();
+            self.two.extend(x.chunks_exact(n).flat_map(|f| [f[j], 0.0]));
+            m.push(&self.two);
         }
-        (lr.clear(), mm.clear());
+        (self.lr.clear(), self.mm.clear());
         for f in x.chunks_exact(n) {
             let (mut l, mut r) = (f[0], f.get(1).copied().unwrap_or(f[0]));
             for (c, v) in f.iter().enumerate().skip(2).filter(|(c, _)| *c != 3) {
@@ -215,54 +235,133 @@ pub fn measure_bed(p: &Arc<Project>, s: &Arc<Sequence>, rate: u32, range: (i64, 
                 }
             }
             let m = 0.5 * (l + r);
-            lr.extend([l, r]);
-            mm.extend([m, m]);
+            self.lr.extend([l, r]);
+            self.mm.extend([m, m]);
             for (c, v) in f.iter().enumerate() {
-                let t = &mut sums[c];
+                let t = &mut self.sums[c];
                 t[0] += (*v as f64).powi(2);
                 t[1] += *v as f64 * side(c, l, r) as f64;
                 t[2] += *v as f64 * m as f64;
             }
         }
-        stereo.push(&lr);
-        mono.push(&mm);
+        self.stereo.push(&self.lr);
+        self.mono.push(&self.mm);
+        self.frames += (x.len() / n) as i64;
+    }
+    fn finish(mut self) -> BedMeasure {
+        let (n, sums) = (self.n, self.sums);
+        let parts: Vec<Measure> = self.each.into_iter().map(Measurer::finish).collect();
+        let frames = self.frames as f64;
+        let kept = |c: usize, t: usize| -> f32 {
+            let share = match (c, t) {
+                (3, _) => return 0.0,
+                (0 | 1, 1) => 1.0,
+                (0 | 1, _) => 0.5,
+                (2, _) => H as f64,
+                (_, 1) => H as f64,
+                _ => 0.5 * H as f64,
+            };
+            if sums[c][0] <= 0.0 { 1.0 } else { (sums[c][t] / (share * sums[c][0])) as f32 }
+        };
+        let channels = (0..n)
+            .map(|c| {
+                let rms = db((sums[c][0] / frames).sqrt() as f32);
+                ChannelMeasure { peak: parts[c].peak, true_peak: parts[c].true_peak, rms, kept_stereo: kept(c, 1), kept_mono: kept(c, 2) }
+            })
+            .collect();
+        let max = |f: &dyn Fn(&Measure) -> f32| parts.iter().map(f).fold(f32::MIN, f32::max);
+        let total: f64 = sums[..n].iter().map(|s| s[0]).sum();
+        let all = Measure {
+            frames: self.frames,
+            loudness: self.loud.stats(),
+            true_peak: max(&|m| m.true_peak),
+            peak: max(&|m| m.peak),
+            rms: db((total / (n as f64 * frames)).sqrt() as f32),
+        correlation: 0.0,
+            dc: [0.0; CH],
+            clipped: parts.iter().map(|m| m.clipped).sum(),
+    };
+    BedMeasure { channels, all, stereo: self.stereo.finish(), mono: self.mono.finish() }
+    }
+}
+/// Measures all channels of a main output over [range.0, range.1) samples.
+pub fn measure_bed(p: &Arc<Project>, s: &Arc<Sequence>, rate: u32, range: (i64, i64), assets: &dyn Assets, progress: &mut dyn FnMut(f64) -> bool) -> Result<BedMeasure> {
+    ensure!(range.1 > range.0, "empty range");
+    let n = s.main_format.channels();
+    let mut mixer = Mixer::new(rate);
+    let o = RenderOpts { meters: false, ..RenderOpts::offline() };
+    let mut m = BedMeasurer::new(n, rate);
+    let mut buf = vec![0.0f32; rate as usize * n];
+    let mut at = range.0;
+    while at < range.1 {
+        let k = ((range.1 - at) as usize).min(rate as usize);
+        let x = &mut buf[..k * n];
+        mixer.render_bed(p, s, at, x, assets, &o);
+        if let Some(e) = mixer.take_fault() {
+            bail!("cannot read the sound of {e}");
+        }
+        m.push(x);
         at += k as i64;
         if !progress((at - range.0) as f64 / (range.1 - range.0) as f64) {
             bail!("cancelled");
         }
     }
-    let parts: Vec<Measure> = each.into_iter().map(Measurer::finish).collect();
-    let frames = (range.1 - range.0) as f64;
-    let kept = |c: usize, t: usize| -> f32 {
-        let share = match (c, t) {
-            (3, _) => return 0.0,
-            (0 | 1, 1) => 1.0,
-            (0 | 1, _) => 0.5,
-            (2, _) => H as f64,
-            (_, 1) => H as f64,
-            _ => 0.5 * H as f64,
-        };
-        if sums[c][0] <= 0.0 { 1.0 } else { (sums[c][t] / (share * sums[c][0])) as f32 }
+    Ok(m.finish())
+}
+/// The place of every channel of a recording in a bed, by the labels of its layout, else by the order of SMPTE. None: it is no 5.1 or 7.1.
+fn bed_order(channels: usize, layout: &str) -> Option<(ChannelFormat, Vec<usize>)> {
+    let f = match channels {
+        6 => ChannelFormat::Surround51,
+        8 => ChannelFormat::Surround71,
+        _ => return None,
     };
-    let channels = (0..n)
-        .map(|c| {
-            let rms = db((sums[c][0] / frames).sqrt() as f32);
-            ChannelMeasure { peak: parts[c].peak, true_peak: parts[c].true_peak, rms, kept_stereo: kept(c, 1), kept_mono: kept(c, 2) }
+    let l = layout.to_ascii_lowercase();
+    if l.starts_with("ambisonic") || l.starts_with("discrete") {
+        return None;
+    }
+    let place = |n: &str| -> Option<usize> {
+        Some(match n {
+            "l" | "fl" | "left" => 0,
+            "r" | "fr" | "right" => 1,
+            "c" | "fc" | "center" | "centre" => 2,
+            "lfe" | "sub" => 3,
+            "ls" | "sl" | "lss" => 4,
+            "rs" | "sr" | "rss" => 5,
+            "lb" | "bl" | "lrs" | "rl" => if channels == 6 { 4 } else { 6 },
+            "rb" | "br" | "rrs" | "rr" => if channels == 6 { 5 } else { 7 },
+            _ => return None,
         })
-        .collect();
-    let max = |f: &dyn Fn(&Measure) -> f32| parts.iter().map(f).fold(f32::MIN, f32::max);
-    let total: f64 = sums[..n].iter().map(|s| s[0]).sum();
-    let all = Measure {
-        frames: range.1 - range.0,
-        loudness: loud.stats(),
-        true_peak: max(&|m| m.true_peak),
-        peak: max(&|m| m.peak),
-        rms: db((total / (n as f64 * frames)).sqrt() as f32),
-        correlation: 0.0,
-        dc: [0.0; CH],
-        clipped: parts.iter().map(|m| m.clipped).sum(),
     };
-    Ok(BedMeasure { channels, all, stereo: stereo.finish(), mono: mono.finish() })
+    let named: Vec<Option<usize>> = l.split([' ', ',', '/', '|']).filter(|s| !s.is_empty()).map(place).collect();
+    let order: Vec<usize> = match named.len() == channels && named.iter().all(Option::is_some) {
+        true => named.into_iter().flatten().collect(),
+        false => (0..channels).collect(),
+    };
+    // every place once
+    (0..channels).all(|k| order.contains(&k)).then_some((f, order))
+}
+/// All channels of a recording of 5.1 or 7.1 over [start, start + frames). None: it has no such channels.
+pub fn measure_asset_bed(a: &dyn AudioAsset, layout: &str, start: i64, frames: i64) -> Result<Option<(ChannelFormat, BedMeasure)>> {
+    let c = a.channels().max(1) as usize;
+    let Some((f, order)) = bed_order(c, layout) else { return Ok(None) };
+    let start = start.max(0);
+    let end = (start + frames).min(a.frames());
+    ensure!(end > start, "empty range");
+    a.wait_ready(end)?;
+    let mut m = BedMeasurer::new(c, a.sample_rate());
+    const N: usize = 4096;
+    let (mut src, mut x) = (vec![0.0f32; N * c], vec![0.0f32; N * c]);
+    let mut at = start;
+    while at < end {
+        let n = ((end - at) as usize).min(N);
+        a.read(at, &mut src[..n * c]);
+        for (s, d) in src[..n * c].chunks_exact(c).zip(x.chunks_exact_mut(c)) {
+            order.iter().zip(s).for_each(|(k, v)| d[*k] = *v);
+        }
+        m.push(&x[..n * c]);
+        at += n as i64;
+    }
+    Ok(Some((f, m.finish())))
 }
 /// A media stream (downmixed like a clip with channel mode 0) over [start, start + frames).
 pub fn measure_asset(a: &dyn AudioAsset, layout: &str, start: i64, frames: i64) -> Result<Measure> {

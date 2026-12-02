@@ -70,6 +70,7 @@ pub enum Var {
     Width,
     Height,
     Duration,
+    Elapsed,
 }
 const VARS: &[(&str, Var)] = &[
     ("value", Var::Value),
@@ -79,6 +80,7 @@ const VARS: &[(&str, Var)] = &[
     ("width", Var::Width),
     ("height", Var::Height),
     ("duration", Var::Duration),
+    ("elapsed", Var::Elapsed),
 ];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Op {

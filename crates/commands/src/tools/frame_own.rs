@@ -13,7 +13,32 @@ use pn_render::{Quality, RenderOpts};
 pub(super) const OVERLAYS: &[&str] = &["safe", "thirds", "center", "timecode", "gamut_rec709", "gamut_p3", "illegal", "crushed", "clipped"];
 /// Is there one of the arguments that only a single frame takes?
 pub(super) fn asked(a: &Args) -> bool {
-    a.op() == "frame" && ["crop", "space", "overlays", "node"].iter().any(|k| a.get(k).is_some())
+    a.op() == "frame" && ["crop", "space", "overlays", "node", "channel"].iter().any(|k| a.get(k).is_some())
+}
+/// One channel as grey.
+pub(super) const CHANNELS: &[&str] = &["red", "green", "blue", "alpha", "luma"];
+fn only_channel(i: &mut Img, c: &str) {
+    let l = pc::space(&i.color_space).gamut.luma().map(|v| v as f32);
+    for p in &mut i.px {
+        let v = match c {
+            "red" => p[0],
+            "green" => p[1],
+            "blue" => p[2],
+            "alpha" => p[3],
+            _ => p[0] * l[0] + p[1] * l[1] + p[2] * l[2],
+        };
+        *p = [v, v, v, 1.0]
+    }
+}
+/// The clip of a timeline that shows a composition, at a moment: that, and the effect it is, where it is one.
+fn shows(p: &Project, s: &Sequence, comp: Id, t: Time) -> Result<(Id, Option<Id>)> {
+    let users: Vec<Id> = p.comp_users(comp).into_iter().filter(|u| u.0 == s.id).map(|u| u.1).collect();
+    let c = users.iter().filter_map(|c| s.clip(*c)).find(|c| c.contains(t)).with_context(|| match users.first().and_then(|c| s.clip(*c)) {
+        Some(c) => format!("comp:{comp} is not shown at {}: clip:{} shows it from {} to {}", tc(s, t), c.id, tc(s, c.start), tc(s, c.end())),
+        None => format!("no clip of this timeline shows comp:{comp}: place(source={{comp}}) or comp(op=effect)"),
+    })?;
+    let fx = if c.kind == ClipKind::Comp && c.comp == comp { None } else { c.fx.iter().find(|f| f.comp == comp).map(|f| f.id) };
+    Ok((c.id, fx))
 }
 /// [x, y, width, height], 0..1 of the frame.
 fn crop(a: &Args) -> Result<[f64; 4]> {
@@ -172,11 +197,21 @@ pub(super) fn run(app: &App, a: &Args, path: Option<std::path::PathBuf>) -> Resu
     view::set_key(key_of(app, a, &seq)?);
     let _done = view::Unset;
     // as it comes out of a node
+    let channel = a.str("channel");
+    let mut alone: Option<Id> = None;
     let shown: (ProjectRef, SequenceRef) = match a.str("node") {
         None => (app.project(), seq.clone()),
         Some(n) => {
-            let params::Target::Node(owner, node) = params::resolve(app, &seq, n)? else { bail!("node is the address of a node: node:<clip>/<node>") };
-            let p = std::sync::Arc::new(pn_model::edit::at_node(&app.project(), seq.id, owner, node)?);
+            let p = match params::resolve(app, &seq, n)? {
+                params::Target::Node(owner, node) => pn_model::edit::at_node(&app.project(), seq.id, owner, node)?,
+                params::Target::CompNode(comp, node) => {
+                    let (clip, fx) = shows(&app.project(), &seq, comp, t)?;
+                    alone = Some(clip);
+                    pn_model::edit::at_comp_node(&app.project(), seq.id, clip, fx, comp, node)?
+                }
+                _ => bail!("node is the address of a node: node:<clip>/<node>, or comp:<comp>/<node> of a composition"),
+            };
+            let p = std::sync::Arc::new(p);
             let s = p.seq(seq.id).cloned().context("timeline")?;
             (p, s)
         }
@@ -191,6 +226,12 @@ pub(super) fn run(app: &App, a: &Args, path: Option<std::path::PathBuf>) -> Resu
         Engine::fit_size(&seq, ((width as f64 / part[2]).round() as u32).min(16384), 16384)
     };
     let o = RenderOpts { exact: true, quality: if own { Quality::High } else { Quality::default() }, output: space, ..view::opts(a, w, h) };
+    // of a node of a composition only what is asked for is made
+    let o = match alone {
+        Some(c) => RenderOpts { only: Some(c), roi: (part != [0.0, 0.0, 1.0, 1.0]).then(|| part.map(|v| v as f32)), ..o },
+        None => o,
+    };
+    let o = RenderOpts { transparent: o.transparent || channel == Some("alpha"), ..o };
     let pic = Pic::of(app, &shown.0, &shown.1, t, &o)?;
     if path.is_some() {
         pic.whole()?
@@ -200,6 +241,10 @@ pub(super) fn run(app: &App, a: &Args, path: Option<std::path::PathBuf>) -> Resu
     let mut warnings = pic.warnings.clone();
     warnings.extend(pic.whole().err().map(|e| e.to_string()));
     let mut img = pic.image;
+    if let Some(c) = channel {
+        only_channel(&mut img, c);
+        v["channel"] = json!(c)
+    }
     // numbers are of the picture, not of what lies over it
     let bare = a.bool("stats").unwrap_or(false).then(|| cut(img.clone(), part));
     let flagged = flags(a, &mut img, app.project().color_of(&seq).peak_nits);

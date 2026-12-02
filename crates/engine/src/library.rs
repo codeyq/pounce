@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Kinds that presets of one's own can have.
-pub const KINDS: [&str; 6] = ["fx", "afx", "transition", "title", "generator", "caption"];
+pub const KINDS: [&str; 8] = ["fx", "afx", "transition", "title", "generator", "caption", "section", "lens"];
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Item {

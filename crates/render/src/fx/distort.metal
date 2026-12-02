@@ -45,13 +45,16 @@ struct ProjU { float3x3 m[9]; float4 a; /* samples, -, -, - */ };
 inline float2 proj(float3x3 m, float2 p) { float3 h = m * float3(p, 1); return h.xy / h.z; }
 kernel void ds_proj(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant ProjU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
     float2 p = float2(g) + 0.5f; int n = int(u.a.x); float4 s = float4(0);
+    // a second way of the shutter over a picture that is smeared along it: of light, which is added up as it is, and which is smooth where it is sampled
+    if (FC_MODE == 3) { const float2 sz = tsize(t), is = 1.0f / sz; for (int i = 0; i < n; i++) s += t.sample(sLin, edge_map((u.m[i] * float3(p, 1)).xy, sz, FC_EDGE) * is, level(0)); o.write(shown(from_linear(e, s / float(n))), g); return; }
     for (int i = 0; i < n; i++) {
         float3 h = u.m[i] * float3(p, 1); float4 c;
         // moved, turned and enlarged: it changes the same way everywhere, and no pixel takes the place of more than one
-        if (FC_MODE == 1) { const float2 sz = tsize(t); c = fetch_bicubic(t, h.xy, sz, 1.0f / sz); }
+        if (FC_MODE >= 1) { const float2 sz = tsize(t); c = fetch_bicubic(t, h.xy, sz, 1.0f / sz); }
         else { if (h.z <= 1e-6f) continue; float2 q = h.xy / h.z; c = fetch(t, q, proj(u.m[i], p + float2(1, 0)) - q, proj(u.m[i], p + float2(0, 1)) - q); }
         s += n > 1 ? to_linear(e, c) : c;
     }
+    if (FC_MODE == 2) { o.write(s / float(n), g); return; }   // light, for the second way
     o.write(shown(n > 1 ? from_linear(e, s / float(n)) : s), g);
 }
 // the same with edges that end softly, in output pixels: the distance to each side over how fast it changes there
@@ -74,6 +77,9 @@ inline float2 warp_map(float2 p, constant WarpU& u) {
         case 1: { float2 n = float2(u.b.z, u.b.w); float w = sin(dot(p, n) / H * u.b.x * PI2 - u.b.y) * A * 0.05f * H; return p + float2(-n.y, n.x) * w; }                                       // wave
         case 2: return u.a.xy + d * exp(A * 1.1f * fall); // pinch (+) / bulge (-); 1.1 is the most that does not fold
         case 3: { float a = A * PI2 * fall * fall + u.b.y * fall; float c = cos(a), s = sin(a); return u.a.xy + float2(d.x * c - d.y * s, d.x * s + d.y * c); }                                  // twirl
+        case 5: return p - float2(u.b.z, u.b.w) * (A * 0.25f * R * fall); // dent: pressed in from a side
+        case 6: { float a = A * PI2 * fall * 0.25f / (0.25f + r / R) + u.b.y * fall, c = cos(a), s = sin(a); return u.a.xy + float2(d.x * c - d.y * s, d.x * s + d.y * c) * (1 + 0.5f * A * fall); } // vortex: turned and drawn in
+        case 7: { float x = min(r / R, 1.0f); if (x >= 1 || x < 1e-4f) return p; float k = A >= 0 ? asin(x) / (0.25f * PI2) / x : sin(x * 0.25f * PI2) / x; return u.a.xy + d * mix(1.0f, k, abs(A)); } // spherize: on a ball, or in a bowl
         default: { float x = r / R; if (A >= 0) { float k = mix(1.0f, x < 1 ? tan(x * 0.5f * PI2 * 0.25f) / max(x, 1e-4f) : 1.0f, saturate(A)); return x < 1 ? u.a.xy + d * k : p; } float k = mix(1.0f, x < 1 ? atan(x) / (PI2 * 0.125f) / max(x, 1e-4f) : 1.0f, saturate(-A)); return x < 1 ? u.a.xy + d * k : p; } // fisheye
     }
 }

@@ -281,7 +281,7 @@ fn keyframes_move_in_whole_frames() {
 fn corners_of_a_large_box_stay_in_reach() {
     for (size, cut) in [(vec2(1000.0, 700.0), true), (vec2(200.0, 100.0), false)] {
         let mut h = Headless::new(600.0, 400.0, 1.0);
-        let mut g = BoxGeom { center: vec2(300.0, 200.0), size, rotation: 0.0, anchor: vec2(300.0, 200.0), soft: [0.0; 4] };
+        let mut g = BoxGeom { center: vec2(300.0, 200.0), size, rotation: 0.0, anchor: vec2(300.0, 200.0), ..Default::default() };
         let mut f = |ui: &mut Ui| {
             let r = ui.screen();
             let z = Gizmos::new(PictureMap::new(r, vec2(600.0, 400.0)), r);
@@ -303,7 +303,7 @@ fn corners_of_a_large_box_stay_in_reach() {
 #[test]
 fn a_handle_reports_the_numbers_it_is_for() {
     let mut h = Headless::new(600.0, 400.0, 1.0);
-    let g = BoxGeom { center: vec2(300.0, 200.0), size: vec2(200.0, 100.0), rotation: 0.0, anchor: vec2(300.0, 200.0), soft: [0.0; 4] };
+    let g = BoxGeom { center: vec2(300.0, 200.0), size: vec2(200.0, 100.0), rotation: 0.0, anchor: vec2(300.0, 200.0), ..Default::default() };
     let (mut typed, mut dragged) = (vec![], vec![]);
     let mut f = |ui: &mut Ui| {
         let r = ui.screen();
@@ -342,7 +342,7 @@ fn the_overview_frames_a_part_and_not_the_whole() {
 #[test]
 fn transform_box_scales_about_its_anchor() {
     let mut h = Headless::new(600.0, 400.0, 1.0);
-    let mut g = BoxGeom { center: vec2(300.0, 200.0), size: vec2(200.0, 100.0), rotation: 0.0, anchor: vec2(300.0, 200.0), soft: [0.0; 4] };
+    let mut g = BoxGeom { center: vec2(300.0, 200.0), size: vec2(200.0, 100.0), rotation: 0.0, anchor: vec2(300.0, 200.0), ..Default::default() };
     let mut f = |ui: &mut Ui| {
         let r = ui.screen();
         let z = Gizmos::new(PictureMap::new(r, vec2(600.0, 400.0)), r);

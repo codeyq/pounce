@@ -202,6 +202,18 @@ impl Tree {
         }
         first(&|n| n.label.eq_ignore_ascii_case(q))
     }
+    /// A list is called what its panel is called.
+    pub(crate) fn name_lists(&mut self) {
+        for i in 0..self.nodes.len() {
+            if self.nodes[i].role != Role::List || !self.nodes[i].label.is_empty() {
+                continue;
+            }
+            let path = &self.nodes[i].path;
+            let root = |n: &Node| n.role == Role::Panel && path.strip_prefix(n.path.trim_end_matches("/panel")).is_some_and(|x| x.starts_with('/'));
+            let name = self.nodes.iter().filter(|n| root(n)).max_by_key(|n| n.path.len()).map(|n| n.label.clone()).unwrap_or_default();
+            self.nodes[i].label = name;
+        }
+    }
     pub fn by_id(&self, id: Id) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }

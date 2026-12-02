@@ -9,6 +9,7 @@ use crate::session::Session;
 use pn_base::*;
 use pn_engine::playback::Program;
 use pn_model::*;
+use pn_model::graphics;
 use pn_ui::prelude::{Ui, Vec2};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -150,8 +151,8 @@ fn ways(p: &ParamSet, whole: f64) -> (f64, f64) {
 }
 /// Does the picture depend on the time? By the schema: it says so, and the speed at which it does, where it has one, is not nought.
 fn runs(sc: &ParamSchema, speed: impl Fn(usize) -> f64) -> bool {
-    // (what is nought makes it stand: a speed, and grain that is matched to nothing)
-    sc.flags & schemas::fx_flags::ANIMATES != 0 && ["speed", "match_grain"].iter().all(|n| sc.find(n).is_none_or(|i| speed(i) != 0.0))
+    // (what is nought makes it stand: a speed, grain that is matched to nothing, beams that do not shimmer, a haze without turbulence)
+    sc.flags & schemas::fx_flags::ANIMATES != 0 && ["speed", "match_grain", "shimmer", "turbulence"].iter().all(|n| sc.find(n).is_none_or(|i| speed(i) != 0.0))
 }
 /// The same with the values that it comes with.
 pub fn runs_by_itself(sc: &ParamSchema) -> bool {
@@ -159,7 +160,7 @@ pub fn runs_by_itself(sc: &ParamSchema) -> bool {
 }
 /// The same for a preset with values of its own.
 fn runs_with(sc: &ParamSchema, own: &serde_json::Map<String, Value>) -> bool {
-    runs(sc, |i| own.get("speed").and_then(Value::as_f64).unwrap_or(sc.defs[i].def[0] as f64))
+    runs(sc, |i| own.get(sc.defs[i].id).and_then(Value::as_f64).unwrap_or(sc.defs[i].def[0] as f64))
 }
 /// The same for something that is there.
 fn runs_set(sc: &ParamSchema, p: &ParamSet, t: Time) -> bool {
@@ -183,7 +184,11 @@ pub fn course(s: &Session, o: &Obj) -> Option<Course> {
             }
             title(&p, PLACED.secs(), false, Part::All)
         }
+        "generator" if id.starts_with(TEMPLATE) => Some(Course::through(previews::template_length(id).secs())),
+        // a graphic that comes and goes by itself; its length is fitted into its clip
+        "generator" if graphics::graphic(id).is_some() => graphics::graphic(id).filter(|g| g.moves()).map(|_| Course::new(0.0, 1.0, STAND, 0.6, PLACED.secs())),
         "generator" => runs_with(schemas::generator(id)?, &own).then(|| Course::through(PLACED.secs())),
+        "fx" if id == graphics::MAGNIFIER => Some(Course::new(0.0, 0.6, STAND, 0.6, s.target_clips().first().map_or(PLACED, |c| c.dur).secs())),
         "fx" => runs_with(schemas::video_fx(id)?, &own).then(|| Course::through(RUN)),
         "transition" => Some(Course::through(apply::cut(s).map_or(1.0, |c| apply::transition_length(s, c).secs())).resting(resting(id))),
         _ => None,
@@ -198,6 +203,10 @@ pub enum Under {
     Here,
     /// The frame of the playhead stands; what is done begins at the beginning of the clip.
     Stands,
+}
+/// How a clip stands while an effect of it is looked at: what comes with the clip is seen from its beginning.
+pub fn under(fx: &str) -> Under {
+    if fx == graphics::MAGNIFIER { Under::Stands } else { Under::Here }
 }
 /// The clips stand alone on their tracks, so far along that the playhead (`t`) is at `tau` of them.
 pub fn along(p: &ProjectRef, seq: Id, ids: &[Id], t: Time, tau: f64, under: Under) -> Option<ProjectRef> {
@@ -253,6 +262,7 @@ impl Draft {
         let q = s.seq()?;
         let clips: Vec<Id> = s.target_clips().iter().map(|c| c.id).take(8).collect();
         let (tool, mut a) = apply::command(s, o, &clips).ok()?;
+        let fx_under = under(a["type"].as_str().unwrap_or(""));
         if tool == "place" {
             // where it is looked at, not where it would be put behind the clip that was placed last
             a["at"] = json!(format!("{}f", q.rate.to_frame_round(q.rate.snap_down(s.f.t))));
@@ -261,7 +271,7 @@ impl Draft {
         let (ids, under) = match tool {
             "transition" => return Draft::cut(p, apply::cut(s)?).map(|(d, c)| (d, Some(c))),
             "place" => (crate::verbs::cut::placed(&out.json), Under::Runs),
-            "fx" => (s.target_clips().iter().filter(|c| c.contains(s.f.t)).map(|c| c.id).collect(), Under::Here),
+            "fx" => (s.target_clips().iter().filter(|c| c.contains(s.f.t)).map(|c| c.id).collect(), fx_under),
             _ => return None,
         };
         (!ids.is_empty()).then(|| (Draft { seq: p.active_sequence, p, what: What::Clips { ids, under } }, None))

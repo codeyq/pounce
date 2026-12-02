@@ -89,6 +89,8 @@ pub struct Part {
     pub pixel_aspect: f32,
     pub timecode: Option<u32>,
     pub rate: Option<(i32, u32)>,
+    /// Attributes of mattes by name (`cryptomatte/...`): key, text.
+    pub mattes: Vec<(String, String)>,
     /// Where the offsets of its chunks are, and how many chunks of its largest size there are.
     table: usize,
     chunks: usize,
@@ -200,6 +202,7 @@ fn header(c: &mut Cur, single_tiled: bool) -> Res<Option<(Part, Option<u32>)>> {
     let (mut chans, mut comp, mut data, mut display) = (None, None, None, None);
     let (mut name, mut view, mut kind, mut tiles, mut count) = (String::new(), String::new(), String::new(), None, None);
     let (mut pixel_aspect, mut timecode, mut rate) = (1.0, None, None);
+    let mut mattes = vec![];
     let mut first = true;
     loop {
         let k = c.text()?;
@@ -229,6 +232,7 @@ fn header(c: &mut Cur, single_tiled: bool) -> Res<Option<(Part, Option<u32>)>> {
             "chunkCount" => count = Some(a.u32()?),
             "timeCode" => timecode = Some(a.u32()?),
             "framesPerSecond" => rate = Some((a.i32()?, a.u32()?)),
+            x if x.starts_with("cryptomatte/") && mattes.len() < 256 => mattes.push((k.clone(), string())),
             _ => {}
         }
     }
@@ -251,7 +255,7 @@ fn header(c: &mut Cur, single_tiled: bool) -> Res<Option<(Part, Option<u32>)>> {
         Some((tw, th)) => w.div_ceil(tw) * h.div_ceil(th),
         None => h.div_ceil(compression.lines()),
     };
-    let p = Part { name, view, deep: kind.starts_with("deep"), tiles, compression, channels, data, display, pixel_aspect, timecode, rate, table: 0, chunks };
+    let p = Part { name, view, deep: kind.starts_with("deep"), tiles, compression, channels, data, display, pixel_aspect, timecode, rate, mattes, table: 0, chunks };
     Ok(Some((p, count)))
 }
 /// How many of from..=to a channel has that takes every n-th.

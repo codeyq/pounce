@@ -75,7 +75,7 @@ const HERE: f64 = -12.04;
 #[test]
 fn the_file_is_what_its_path_says() {
     let k = kit("path");
-    for (file, words, ext) in [("a.wav", "WAV · PCM 24 bit · 48 kHz", "wav"), ("a.aiff", "AIFF · PCM 24 bit · 48 kHz", "aiff"), ("a.aif", "AIFF · PCM 24 bit", "aif"), ("a.m4a", "M4A · AAC 320 kb/s · 48 kHz", "m4a"), ("a.flac", "FLAC · 24 bit · 48 kHz", "flac")] {
+    for (file, words, ext) in [("a.wav", "WAV · PCM 24 bit · 48 kHz", "wav"), ("a.aiff", "AIFF · PCM 24 bit · 48 kHz", "aiff"), ("a.aif", "AIFF · PCM 24 bit", "aif"), ("a.m4a", "M4A · AAC 320 kb/s · 48 kHz", "m4a"), ("a.flac", "FLAC · 24 bit · 48 kHz", "flac"), ("a.mp3", "MP3 · 320 kb/s · 48 kHz", "mp3")] {
         let r = k.call("render", json!({"op": "add", "path": k.path(file), "settings": {"kind": "audio_only"}}));
         // (a name that would become another one is refused, not changed)
         if ext == "aif" {
@@ -106,9 +106,11 @@ fn the_file_is_what_its_path_says() {
         }
         assert!(!k.path(file).exists());
     }
-    if !pn_media::can_write_sound(pn_media::SoundFormat::Mp3) {
-        let e = k.call("render", json!({"op": "add", "path": k.path("c.mp3"), "settings": {"kind": "audio_only"}})).unwrap_err();
-        assert!(e.contains("no encoder for MP3"), "{e}");
+    for (more, why) in [(json!({"sample_rate": 96000}), "44100, 48000, 32000"), (json!({"audio_bitrate_kbps": 300}), "224, 256, 320")] {
+        let mut v = json!({"kind": "audio_only"});
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let e = k.call("render", json!({"op": "add", "path": k.path("c.mp3"), "settings": v})).unwrap_err();
+        assert!(e.contains(why), "{e}");
     }
     // a job: what is asked for by name is held by the file, or is refused; the kind of file and the codec go together
     let no = |v: Value, why: &str| {

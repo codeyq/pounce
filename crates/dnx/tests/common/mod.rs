@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! Frames made by ffmpeg's software encoder, decoded by ffmpeg and by this crate.
 #![allow(dead_code)]
 use pn_dnx::*;

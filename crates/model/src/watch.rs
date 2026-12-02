@@ -79,21 +79,21 @@ pub(crate) fn places<R>(f: impl FnOnce() -> R) -> (R, Vec<(Vec<Step>, Why)>) {
     let (r, l) = scope(Log { places: Some(vec![]), ..Default::default() }, f);
     (r, l.places.unwrap_or_default())
 }
+/// Places are wanted by whoever reads now. (Asked once, and handed on: a file has a hundred thousand values.)
+fn wanted() -> bool {
+    log(|l| l.places.is_some()) == Some(true)
+}
 /// Reads something inside, with its place known when places are wanted.
-fn inside<T, E>(step: impl FnOnce() -> Step, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-    let pushed = log(|l| {
-        l.places.is_some() && {
-            l.path.push(step());
-            true
-        }
-    }) == Some(true);
-    let r = f();
-    if pushed {
-        if r.is_err() {
-            log(|l| FAILED.with(|f| _ = f.borrow_mut().get_or_insert_with(|| l.path.clone())));
-        }
-        log(|l| l.path.pop());
+fn inside<T, E>(places: bool, step: impl FnOnce() -> Step, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    if !places {
+        return f();
     }
+    log(|l| l.path.push(step()));
+    let r = f();
+    if r.is_err() {
+        log(|l| FAILED.with(|f| _ = f.borrow_mut().get_or_insert_with(|| l.path.clone())));
+    }
+    log(|l| l.path.pop());
     r
 }
 /// JSON has no infinity: what f32 cannot hold was none.
@@ -104,6 +104,14 @@ pub(crate) fn number(x: f64) -> f64 {
     x
 }
 
+thread_local! { static NOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// The file that was read last on this thread says where its files lay (`aside`: "places").
+pub(crate) fn noted() -> bool {
+    NOTED.get()
+}
+pub(crate) fn forget_noted() {
+    NOTED.set(false)
+}
 /// Not content, read separately: where files lie next to this one, and what a recovery copy says about itself.
 fn aside(project: bool, key: &str) -> bool {
     key == "rel" || project && (key == "places" || key == "journal")
@@ -114,17 +122,19 @@ pub(crate) struct Watch<D> {
     aside: bool,
     /// The whole file.
     project: bool,
+    /// Places are wanted (`wanted`).
+    places: bool,
 }
 impl<D> Watch<D> {
     pub(crate) fn new(d: D) -> Watch<D> {
-        Watch { d, aside: false, project: false }
+        Watch { d, aside: false, project: false, places: wanted() }
     }
     pub(crate) fn project(d: D) -> Watch<D> {
-        Watch { d, aside: false, project: true }
+        Watch { d, aside: false, project: true, places: wanted() }
     }
 }
 macro_rules! plain { ($($f:ident)*) => { $( fn $f<V: Visitor<'de>>(self, v: V) -> Result<V::Value, D::Error> { self.d.$f(v) } )* } }
-macro_rules! inner { ($($f:ident)*) => { $( fn $f<V: Visitor<'de>>(self, v: V) -> Result<V::Value, D::Error> { self.d.$f(Inner(v, What::Other, &[])) } )* } }
+macro_rules! inner { ($($f:ident)*) => { $( fn $f<V: Visitor<'de>>(self, v: V) -> Result<V::Value, D::Error> { self.d.$f(Inner(v, What::Other, &[], self.places)) } )* } }
 impl<'de, D: Deserializer<'de>> Deserializer<'de> for Watch<D> {
     type Error = D::Error;
     plain!(deserialize_bool deserialize_i8 deserialize_i16 deserialize_i32 deserialize_i64 deserialize_i128 deserialize_u8 deserialize_u16
@@ -132,7 +142,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for Watch<D> {
         deserialize_byte_buf deserialize_unit deserialize_identifier);
     inner!(deserialize_any deserialize_option deserialize_seq);
     fn deserialize_map<V: Visitor<'de>>(self, v: V) -> Result<V::Value, D::Error> {
-        self.d.deserialize_map(Inner(v, What::Map, &[]))
+        self.d.deserialize_map(Inner(v, What::Map, &[], self.places))
     }
     fn deserialize_f32<V: Visitor<'de>>(self, v: V) -> Result<V::Value, D::Error> {
         self.d.deserialize_f32(Number(v))
@@ -150,16 +160,16 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for Watch<D> {
         self.d.deserialize_unit_struct(n, v)
     }
     fn deserialize_newtype_struct<V: Visitor<'de>>(self, n: &'static str, v: V) -> Result<V::Value, D::Error> {
-        self.d.deserialize_newtype_struct(n, Inner(v, What::Other, &[]))
+        self.d.deserialize_newtype_struct(n, Inner(v, What::Other, &[], self.places))
     }
     fn deserialize_tuple<V: Visitor<'de>>(self, n: usize, v: V) -> Result<V::Value, D::Error> {
-        self.d.deserialize_tuple(n, Inner(v, What::Other, &[]))
+        self.d.deserialize_tuple(n, Inner(v, What::Other, &[], self.places))
     }
     fn deserialize_tuple_struct<V: Visitor<'de>>(self, n: &'static str, k: usize, v: V) -> Result<V::Value, D::Error> {
-        self.d.deserialize_tuple_struct(n, k, Inner(v, What::Other, &[]))
+        self.d.deserialize_tuple_struct(n, k, Inner(v, What::Other, &[], self.places))
     }
     fn deserialize_struct<V: Visitor<'de>>(self, n: &'static str, f: &'static [&'static str], v: V) -> Result<V::Value, D::Error> {
-        self.d.deserialize_struct(n, f, Inner(v, if self.project { What::Project } else { What::Object }, always(n)))
+        self.d.deserialize_struct(n, f, Inner(v, if self.project { What::Project } else { What::Object }, always(n), self.places))
     }
     fn deserialize_enum<V: Visitor<'de>>(self, n: &'static str, f: &'static [&'static str], v: V) -> Result<V::Value, D::Error> {
         self.d.deserialize_enum(n, f, v)
@@ -192,7 +202,7 @@ pub(crate) fn always(object: &str) -> &'static [&'static str] {
     }
 }
 /// Passes the watch on to what is inside.
-struct Inner<V>(V, What, &'static [&'static str]);
+struct Inner<V>(V, What, &'static [&'static str], bool);
 macro_rules! visit { ($($f:ident $t:ty),*) => { $( fn $f<E: Error>(self, x: $t) -> Result<V::Value, E> { self.0.$f(x) } )* } }
 impl<'de, V: Visitor<'de>> Visitor<'de> for Inner<V> {
     type Value = V::Value;
@@ -208,20 +218,20 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for Inner<V> {
         self.0.visit_unit()
     }
     fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<V::Value, D::Error> {
-        self.0.visit_some(Watch::new(d))
+        self.0.visit_some(Watch { d, aside: false, project: false, places: self.3 })
     }
     fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> Result<V::Value, D::Error> {
-        self.0.visit_newtype_struct(Watch::new(d))
+        self.0.visit_newtype_struct(Watch { d, aside: false, project: false, places: self.3 })
     }
     fn visit_seq<A: SeqAccess<'de>>(self, a: A) -> Result<V::Value, A::Error> {
         if matches!(self.1, What::Object | What::Project) {
             return Err(A::Error::invalid_type(Unexpected::Seq, &self));
         }
-        self.0.visit_seq(Seq(a, 0))
+        self.0.visit_seq(Seq(a, 0, self.3))
     }
     fn visit_map<A: MapAccess<'de>>(self, a: A) -> Result<V::Value, A::Error> {
         let keys = (self.1 == What::Map).then(Default::default);
-        self.0.visit_map(Map { a, key: String::new(), aside: false, project: self.1 == What::Project, keys, need: self.2, got: 0 })
+        self.0.visit_map(Map { a, key: String::new(), aside: false, project: self.1 == What::Project, keys, need: self.2, got: 0, places: self.3 })
     }
     fn visit_enum<A: EnumAccess<'de>>(self, a: A) -> Result<V::Value, A::Error> {
         self.0.visit_enum(a)
@@ -238,13 +248,14 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for Number<V> {
         self.0.visit_f64(number(x))
     }
 }
-struct Seq<A>(A, usize);
+struct Seq<A>(A, usize, bool);
 impl<'de, A: SeqAccess<'de>> SeqAccess<'de> for Seq<A> {
     type Error = A::Error;
     fn next_element_seed<S: DeserializeSeed<'de>>(&mut self, s: S) -> Result<Option<S::Value>, A::Error> {
         let i = self.1;
         self.1 += 1;
-        inside(|| Step::At(i), || self.0.next_element_seed(Seed { s, aside: false }))
+        let places = self.2;
+        inside(places, || Step::At(i), || self.0.next_element_seed(Seed { s, aside: false, places }))
     }
     fn size_hint(&self) -> Option<usize> {
         self.0.size_hint()
@@ -261,12 +272,13 @@ struct Map<A> {
     /// What has to be there, and how many of it were, in this order.
     need: &'static [&'static str],
     got: usize,
+    places: bool,
 }
 impl<'de, A: MapAccess<'de>> MapAccess<'de> for Map<A> {
     type Error = A::Error;
     fn next_key_seed<S: DeserializeSeed<'de>>(&mut self, s: S) -> Result<Option<S::Value>, A::Error> {
         self.aside = false;
-        let key = self.keys.is_some() || log(|l| l.places.is_some()) == Some(true);
+        let key = self.keys.is_some() || self.places;
         let next = self.need.get(self.got).copied().unwrap_or("");
         let mut hit = false;
         let seen = Seen { project: self.project, aside: &mut self.aside, key: key.then_some(&mut self.key), next, hit: &mut hit };
@@ -281,8 +293,8 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for Map<A> {
         if self.keys.as_mut().is_some_and(|k| !k.insert(self.key.clone())) {
             strange(Why::Form);
         }
-        let (a, key, aside) = (&mut self.a, &mut self.key, self.aside);
-        inside(|| Step::Key(std::mem::take(key)), || a.next_value_seed(Seed { s, aside }))
+        let (a, key, aside, places) = (&mut self.a, &mut self.key, self.aside, self.places);
+        inside(places, || Step::Key(std::mem::take(key)), || a.next_value_seed(Seed { s, aside, places }))
     }
     fn size_hint(&self) -> Option<usize> {
         self.a.size_hint()
@@ -291,11 +303,12 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for Map<A> {
 struct Seed<S> {
     s: S,
     aside: bool,
+    places: bool,
 }
 impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for Seed<S> {
     type Value = S::Value;
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<S::Value, D::Error> {
-        self.s.deserialize(Watch { d, aside: self.aside, project: false })
+        self.s.deserialize(Watch { d, aside: self.aside, project: false, places: self.places })
     }
 }
 /// What is kept of a key on the way.
@@ -310,6 +323,9 @@ struct Seen<'a> {
 impl Seen<'_> {
     fn see(self, x: &str) {
         *self.aside = aside(self.project, x);
+        if self.project && x == "places" {
+            NOTED.set(true)
+        }
         *self.hit = x == self.next;
         if let Some(k) = self.key {
             k.clear();

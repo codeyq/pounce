@@ -38,7 +38,7 @@ pub const STRINGS: &[Entry] = &[
     ("menu.flags", "Flags", "旗标"),
     ("menu.sound", "Sound between frames", "帧间移动声音"),
 ];
-const RAMPS: [&str; 8] = ["slow_in", "slow_out", "speed_up", "flash_in", "flash_out", "bullet", "hero", "montage"];
+const RAMPS: [&str; 10] = ["slow_in", "slow_out", "speed_up", "flash_in", "flash_out", "bullet", "hero", "montage", "jump_cut", "rewind"];
 /// The folder that stills of markers go to, while the panel is open.
 #[derive(Default)]
 struct Folder(Option<(Ticket<Vec<PathBuf>>, Id)>);
@@ -104,17 +104,20 @@ fn common_flags(s: &Session) -> Vec<LabelColor> {
 fn color_of(id: &str) -> LabelColor {
     serde_json::from_value(json!(id.trim_start_matches("flag."))).unwrap_or_default()
 }
-/// The speed of a ramp over its time on the timeline, as a share of its highest.
+/// The speed of a ramp over its time on the timeline, from its lowest (0, where none runs back) to its highest. What is left out is a notch.
 fn ramp_course(parts: &[(f64, f64)]) -> Vec<f32> {
-    let total: f64 = parts.iter().map(|(part, speed)| part / speed).sum();
-    let top = parts.iter().map(|p| p.1).fold(0.0, f64::max).max(1e-6);
+    let long = |p: &(f64, f64)| if p.1.is_infinite() { 0.04 } else { p.0 / p.1.abs() };
+    let speed = |p: &(f64, f64)| if p.1.is_infinite() { 0.0 } else { p.1 };
+    let total: f64 = parts.iter().map(long).sum();
+    let top = parts.iter().map(speed).fold(0.0, f64::max).max(1e-6);
+    let low = parts.iter().map(speed).fold(0.0, f64::min);
     crate::params::look::sampled(|x| {
         let mut t = x as f64 * total;
-        let at = parts.iter().find(|(part, speed)| {
-            t -= part / speed;
+        let at = parts.iter().find(|p| {
+            t -= long(p);
             t <= 1e-9
         });
-        (at.or(parts.last()).map_or(1.0, |p| p.1) / top) as f32
+        ((at.or(parts.last()).map_or(1.0, speed) - low) / (top - low)) as f32
     })
 }
 pub fn update(s: &mut Session, ui: &mut Ui) {

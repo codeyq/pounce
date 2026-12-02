@@ -20,6 +20,14 @@ fn budget(id: &str) -> f64 {
     match id {
         "glow" | "halation" | "soft_focus" | "light_rays" | "sharpen" | "unsharp_mask" => LIGHT,
         "film_look" => 4.5, // halation, stock and grain
+        // many moments of the clip, each drawn
+        "echo" => 12.0,
+        "smear" => 20.0,
+        "time_displace" => 20.0,
+        "stop_motion" => 4.0,
+        // (eight steps there and back; a copy of a recording takes twelve)
+        "motion_deblur" => 30.0,
+        "depth" | "emboss" | "dither" | "halftone" | "pin_warp" => 4.0,
         "border" => 10.0,
         "noise_reduction" => 5.0,
         "lens_blur"
@@ -41,7 +49,15 @@ fn budget(id: &str) -> f64 {
         | "lens_distortion"
         | "corner_pin"
         | "flicker_removal"
-        | "chromatic_aberration" => HEAVY,
+        | "chromatic_aberration"
+        | "focus"
+        | "haze"
+        | "prism"
+        | "pencil"
+        | "watercolor"
+        | "abstraction"
+        | "curve_warp"
+        | "detail_recovery" => HEAVY,
         _ => COMMON,
     }
 }
@@ -65,6 +81,9 @@ fn settings(id: &str) -> Value {
         "camera_shake" => json!({"motion_blur": 50}),
         "noise_reduction" => json!({"frames": 0}),
         "border" => json!({"radius": 40}),
+        "haze" => json!({"turbulence": 60, "rays": 50}),
+        "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
+        "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1]}),
         _ => json!({}),
     }
 }
@@ -80,6 +99,7 @@ fn ms(clip: impl Fn(&mut Setup), frames: &(dyn Fn(&Need) -> Option<FrameRef> + S
 #[test]
 #[ignore = "performance: needs a quiet machine"]
 fn effects_keep_their_budgets() {
+    deep();
     // neighbouring frames are different frames (of the same picture)
     let pic = scene(Scene::Vista, W as usize, H as usize);
     let list: Vec<FrameRef> = (0..7).map(|i| frame_idx(&pic, i)).collect();

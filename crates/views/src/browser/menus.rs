@@ -85,6 +85,7 @@ fn extra(ui: &Ui, s: &Session, o: &Obj, v: &[Obj]) -> Menu {
             let e = if smart::is(*i) && *i != smart::ROOT { e } else { e.item("smart.new", tr("browser.new_smart").text).icon("smart_bin") };
             let e = if media::trashed(p, o) { e.item("restore", tr("browser.restore").text).icon("undo") } else { e };
             let e = if has.contains(&"bin.save") { e.cmd("bin.save") } else { e };
+            let e = if has.contains(&"bin.window") { e.cmd("bin.window") } else { e };
             let e = e.sub(tr("menu.reel").text, crate::menus::reel_items());
             if own.is_some() { e.sub(format!("{}##label", ui.cmds.label("object.label")), Menu::new().labels()) } else { e }
         }
@@ -96,7 +97,7 @@ fn extra(ui: &Ui, s: &Session, o: &Obj, v: &[Obj]) -> Menu {
             let pictures = v.iter().any(|o| matches!(o, Obj::File(f) if std::path::Path::new(&**f).is_dir() || pn_engine::import::IMAGE_EXT.contains(&pn_base::file_ext(f).as_str())));
             let e = Menu::new().cmd("media.import");
             let e = if pictures { e.cmd("media.importSequence") } else { e };
-            let e = e.cmd("media.ingest").sep();
+            let e = e.cmds(&["media.ingest", "media.ingestCard", "media.verifyCopies"]).sep();
             // of a volume
             let e = match crate::verbs::eject::volume(s, f) {
                 Some(v) => e.item("eject", tr("eject").text).icon("eject").unavailable(crate::verbs::eject::reason(s, &v)),

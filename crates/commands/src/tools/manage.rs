@@ -9,9 +9,9 @@ use std::time::SystemTime;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "media_manage", title: "Consolidate media", zh: "整合媒体", core: false, ro: false, destr: true, idem: false, ops: &["plan", "copy", "move", "transcode", "extract_audio", "clone", "verify", "status"],
-            desc: "Brings media into one place and links them there. op=plan: what would be done, with sizes ; copy(to) copies are read back and compared by checksum, the originals stay ; move(to) the same, and the originals are removed when the copies are proven and whole (other projects that use them have to be relinked; media that other items of this project use stay) ; transcode(to, codec=prores422) renders the used parts with camera code values, sound and timecode: follow with job(op=wait), then op=status links them ; extract_audio(ids, to, depth=24|32f) all channels as Broadcast Wave with the timecode, as a new item ; clone(paths, to, also?, name?, verify?, report?) copies cards, folders and files into one or several places with checksums, as media_ingest does, and imports nothing ; verify(path: .mhl list, or a folder with lists) holds checksum lists against what lies there now: bad names every file that differs or is missing. Which media: ids, or timelines, default everything that is used. handles: only what is used plus this much on both sides (copy and move cut without changing a picture where the file allows it, others stay whole). Linking is one undoable step; failures are listed and the rest goes on. to defaults to the project's media folder (media_location).",
-            schema: || obj(json!({"ids": strs("media ids"), "timelines": strs("Timelines."), "to": st("Folder."), "handles": dur_s("What is used plus this much on both sides."), "codec": en(&["prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "hevc10"], "Codec of transcodes."), "depth": en(&["24", "32f"], "Sample format of extracted sound."), "sidecars": boolean("Files cameras write beside their clips (default true)."), "paths": strs("clone: cards, folders, files."), "also": strs("clone: further folders."), "name": st("clone: subfolder."), "verify": en(&["xxh64", "md5", "off"], "clone: checksum."), "path": st("verify: list, or folder with lists."), "report": st("clone: list to write (.csv, .html, .pdf ...)."), "overwrite": boolean("Replace an existing list.")})), run }.into(),
+        D { name: "media_manage", title: "Consolidate media", zh: "整合媒体", core: false, ro: false, destr: true, idem: false, ops: &["plan", "copy", "move", "transcode", "extract_audio", "clone", "verify", "ingest", "ingest_presets", "ingest_save", "ingest_remove", "ingest_restore", "status"],
+            desc: "Brings media into one place and links them there. op=plan: what would be done, with sizes ; copy(to) copies are read back and compared by checksum, the originals stay ; move(to) the same, and the originals are removed when the copies are proven and whole (other projects that use them have to be relinked; media that other items of this project use stay) ; transcode(to, codec=prores422) renders the used parts with camera code values, sound and timecode: follow with job(op=wait), then op=status links them ; extract_audio(ids, to, depth=24|32f) all channels as Broadcast Wave with the timecode, as a new item ; clone(paths, to, also?, name?, verify?, report?) copies cards, folders and files into one or several places with checksums, as media_ingest does, and imports nothing ; verify(path: .mhl list, or a folder with lists) holds checksum lists against what lies there now: bad names every file that differs or is missing ; ingest(preset, paths?) does what a preset of an ingest says: copies and verifies, renames, brings into a bin, sets metadata and colour, starts proxies (paths, to, also, name, verify, bin of the call go before those of the preset; without paths: every camera card that is connected; dry_run says the names); ingest_save(name, values, overwrite?) keeps one: {to, also, name (subfolder), verify, rename, bin (\"Rushes/{date}\", made when it is not there), values (as media_set op=set), transform {mode, lut, lut_input, look ...} (as media_set op=transform), rules: [{text: search of the pool, \"cam:zf\", values?, transform?}], proxy: {codec?, height?, only_hard?}}; words of name, rename and bin: {name} {card} {camera} {reel} {date} {time} {year} {month} {day} {hour} {minute} {second} {counter} {counter:4}; what lies beside a recording follows it, recordings of several files keep their names ; ingest_presets lists them, with cards: what is connected ; ingest_remove(name), ingest_restore(name). Which media: ids, or timelines, default everything that is used. handles: only what is used plus this much on both sides (copy and move cut without changing a picture where the file allows it, others stay whole). Linking is one undoable step; failures are listed and the rest goes on. to defaults to the project's media folder (media_location).",
+            schema: || obj(json!({"ids": strs("media ids"), "timelines": strs("Timelines."), "to": st("Folder."), "handles": dur_s("What is used plus this much on both sides."), "codec": en(&["prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "hevc10"], "Codec of transcodes."), "depth": en(&["24", "32f"], "Sample format of extracted sound."), "sidecars": boolean("Files cameras write beside their clips (default true)."), "paths": strs("clone, ingest: cards, folders, files."), "also": strs("clone, ingest: further folders."), "name": st("clone, ingest: subfolder; ingest_*: preset."), "verify": en(&["xxh64", "md5", "off"], "clone, ingest: checksum."), "path": st("verify: list, or folder with lists."), "preset": st("ingest: preset."), "values": free("ingest_save: what it does."), "bin": st("ingest: bin, with / for one in another."), "report": st("clone, ingest: list to write (.csv, .html, .pdf ...)."), "overwrite": boolean("Replace an existing list.")})), run }.into(),
     ]
 }
 struct Job {
@@ -102,6 +102,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "extract_audio" => extract(app, c, a)?,
         "clone" => return super::media::ingest(app, c, a),
         "verify" => super::media::check_copies(c, a)?,
+        "ingest" => return super::ingest::run(app, c, a),
+        "ingest_presets" | "ingest_save" | "ingest_remove" | "ingest_restore" => super::ingest::presets(app, a)?,
         _ => status(app, a)?,
     }
     .into())
@@ -184,7 +186,15 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
                 ensure!(here == there, "the copy has {} of {} pieces of the recording", there + 1, here + 1);
                 return Ok(named);
             }
-            let to = dir.join(names.give("", file_name(&m.path)));
+            // what cameras wrote beside it goes with it under its name, also when that is another one there
+            let side: Vec<PathBuf> = if a.bool("sidecars").unwrap_or(true) {
+                pn_engine::files::sidecars(&j.from).into_iter().filter(|s| *s != Path::new(&m.proxy_path)).collect()
+            } else {
+                vec![]
+            };
+            let all: Vec<String> = std::iter::once(file_name(&m.path).to_string()).chain(side.iter().map(|s| s.file_name().unwrap_or_default().to_string_lossy().into_owned())).collect();
+            let given = names.give_together("", &all);
+            let to = dir.join(&given[0]);
             match j.cut {
                 Some(part) => trim::write(&j.from, &to, part, &mut |f| {
                     (c.progress)((start as f64 + f * j.size as f64) / total as f64, &m.name);
@@ -199,12 +209,9 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
                     })?;
                 }
             }
-            if a.bool("sidecars").unwrap_or(true) {
-                for s in pn_engine::files::sidecars(&j.from).iter().filter(|s| **s != Path::new(&m.proxy_path)) {
-                    let x = std::fs::metadata(s)?;
-                    let t = dir.join(names.give("", &s.file_name().unwrap_or_default().to_string_lossy()));
-                    folder::copy_file(s, &t, (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
-                }
+            for (s, n) in side.iter().zip(&given[1..]) {
+                let x = std::fs::metadata(s)?;
+                folder::copy_file(s, &dir.join(n), (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
             }
             Ok(to)
         })();

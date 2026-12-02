@@ -3,10 +3,13 @@ resolver = "3"
 # explicit: a half-written crate must never break everybody else; add a crate here once it has a manifest and compiles
 members = [
     "crates/base",
+    "crates/lock",
     "crates/model",
     "crates/color",
+    "crates/avc",
     "crates/demux",
     "crates/dnx",
+    "crates/mp3",
     "crates/gpu",
     "crates/image",
     "crates/media",
@@ -28,7 +31,7 @@ members = [
 default-members = ["crates/pounce"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license-file = "LICENSE"
 publish = false
@@ -38,7 +41,9 @@ pn-base = { path = "crates/base" }
 pn-model = { path = "crates/model" }
 pn-color = { path = "crates/color" }
 pn-demux = { path = "crates/demux" }
+pn-avc = { path = "crates/avc" }
 pn-dnx = { path = "crates/dnx" }
+pn-mp3 = { path = "crates/mp3" }
 pn-gpu = { path = "crates/gpu" }
 pn-image = { path = "crates/image" }
 pn-media = { path = "crates/media" }
@@ -63,7 +68,8 @@ crossbeam-channel = "0.5"
 half = { version = "2", features = ["bytemuck"] }
 libc = "0.2"
 memmap2 = "0.9"
-parking_lot = "0.12"
+# the program's own, with that interface: see crates/lock
+parking_lot = { path = "crates/lock", package = "pn-lock" }
 rayon = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

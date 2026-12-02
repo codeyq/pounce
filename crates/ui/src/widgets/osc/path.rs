@@ -37,6 +37,20 @@ pub enum PathAct {
         phase: EditPhase,
         copy: bool,
     },
+    /// How far the softness reaches now (`PathOpts::soft`).
+    Soft {
+        soft: [f32; 2],
+        part: OscPart,
+        phase: EditPhase,
+    },
+}
+/// What a path has besides its points.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct PathOpts {
+    /// How far its softness reaches to the inside and to the outside, in picture pixels: dashed lines, with a diamond each.
+    pub soft: Option<[f32; 2]>,
+    /// A cross in its middle that moves it, and a disc that turns it about its middle.
+    pub turns: bool,
 }
 pub struct PathOut<K> {
     pub acts: Vec<PathAct>,
@@ -47,6 +61,9 @@ pub struct PathOut<K> {
     pub menu: bool,
     /// What is pressed beside the shape: not its own, what lies there answers. (A pull there is a rubber band over the points.)
     pub beside: Option<Response>,
+    /// Double click on a handle of its softness, its middle or its angle; the one of these that is dragged (`OscOut`).
+    pub typed: Option<OscPart>,
+    pub dragged: Option<OscPart>,
 }
 #[derive(Default, Clone)]
 struct State {
@@ -122,10 +139,25 @@ impl Gizmos {
         key_of: &dyn Fn(usize) -> K,
         look: &OscLook,
     ) -> PathOut<K> {
+        self.path_with(ui, key, pts, bezier, sel, key_of, look, &PathOpts::default())
+    }
+    /// The same with what `o` gives it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn path_with<K: Clone + Eq + Hash + 'static>(
+        &self,
+        ui: &mut Ui,
+        key: &str,
+        pts: &[PathPoint],
+        bezier: bool,
+        sel: &mut Selection<K>,
+        key_of: &dyn Fn(usize) -> K,
+        look: &OscLook,
+        o: &PathOpts,
+    ) -> PathOut<K> {
         let id = ui.make_id(key);
         ui.push_scope_id(id, key);
         ui.draw.push_clip(self.area);
-        let mut out = PathOut { acts: vec![], events: vec![], busy: false, clicked: false, menu: false, beside: None };
+        let mut out = PathOut { acts: vec![], events: vec![], busy: false, clicked: false, menu: false, beside: None, typed: None, dragged: None };
         let (line, per) = flatten(pts, true, bezier, &self.map, ui.draw.scale);
         let m = ui.input.mouse;
         let index = |k: &K| (0..pts.len()).position(|i| key_of(i) == *k);
@@ -170,6 +202,8 @@ impl Gizmos {
         let inside = inside_poly(&line, m);
         let bb = bounds(&line);
         let reach = reach(inside, bb.w.min(bb.h) * 0.5);
+        let soft = self.path_soft_lines(ui, id, pts, bezier, &line, o, reach);
+        // (of several lines in reach the nearest one: the soft ones lie over the edge, and take what is nearer to them)
         let adds = dist.0 <= reach + 2.0 && grammar::makes_copy(ui.input.mods);
         let on_line = dist.0 <= reach && !adds;
         let body_hit = inside && !self.sibling.get() || ui.active() == bid;
@@ -201,6 +235,19 @@ impl Gizmos {
             ui.draw.polyline(&l, 2.5, c, false);
             ui.set_hint(tr("ui.edge").text);
         }
+        let mut softs = vec![];
+        if !soft.is_empty() {
+            for l in &soft[1..] {
+                l.pieces().for_each(|p| self.soft(ui, p, false));
+            }
+            softs = self.pulled(ui, id, &soft);
+            for r in &softs {
+                out.clicked |= r.1.clicked;
+                out.menu |= r.1.right_clicked;
+            }
+        }
+        let mut whole = vec![];
+        self.path_handles(ui, id, pts, bezier, o, &mut softs, &mut whole);
         if add.hovered || add.held {
             ui.cursor(Cursor::Copy);
             ui.set_hint(tr("ui.add_point").text);
@@ -275,6 +322,9 @@ impl Gizmos {
         let clicked = add.clicked;
         let mut parts = vec![(OscPart::Body, body), (OscPart::Segment(seg as u16), edge), (new, add)];
         parts.extend(arms);
+        out.typed = softs.iter().chain(&whole).find(|p| p.1.double_clicked).map(|p| p.0);
+        parts.extend(whole);
+        out.busy |= softs.iter().any(|(_, r)| r.hovered || r.held);
         out.busy |= parts.iter().any(|(_, r)| r.hovered || r.held);
         let edit = drive(
             ui,
@@ -282,10 +332,28 @@ impl Gizmos {
             id,
             &parts,
             &cur,
-            |s| s[0].p,
+            |s| path_middle(s, bezier),
             |ui, s, part, pull| {
                 let mut v = s.clone();
                 match part {
+                    OscPart::Rotate => {
+                        let turn = if grammar::stepped(pull.mods) { (pull.turn / 15.0).round() * 15.0 } else { pull.turn };
+                        let c = path_middle(s, bezier);
+                        let at = |p: Vec2| c + rot(p - c, turn);
+                        for (w, q) in v.iter_mut().zip(s) {
+                            *w = PathPoint { p: at(q.p), hin: at(q.hin), hout: at(q.hout) };
+                        }
+                        ui.drag_plate(&format!("{}  {turn:.1}°", tr("ui.rotation").text).replace('-', "−"), false);
+                    }
+                    OscPart::Anchor => {
+                        let c = path_middle(s, bezier) + pull.d;
+                        let d = pull.d + self.settle(ui, id, &[c.x], &[c.y], look);
+                        for (w, q) in v.iter_mut().zip(s) {
+                            *w = q.shift(d);
+                        }
+                        let c = path_middle(&v, bezier);
+                        ui.drag_plate(&format!("{}  {:.0}, {:.0}", tr("ui.position").text, c.x, c.y).replace('-', "−"), false);
+                    }
                     OscPart::Arm(i, side) => {
                         let q = &s[i as usize];
                         let keep = q.smooth();
@@ -348,11 +416,39 @@ impl Gizmos {
                 _ => {}
             }
             let body = e.part == OscPart::Body;
-            out.acts.push(if body {
-                PathAct::Moved { pts: e.value, phase: e.phase, copy: e.copy }
+            out.acts.push(if body || e.part == OscPart::Anchor {
+                PathAct::Moved { pts: e.value, phase: e.phase, copy: e.copy && body }
             } else {
                 PathAct::Set { pts: e.value, phase: e.phase }
             });
+        }
+        // how soft it is is a drag of its own: two numbers instead of the points
+        if let Some(now) = o.soft {
+            let flat: Vec<Vec2> = flatten(pts, true, bezier, &PictureMap::new(rect(0.0, 0.0, self.map.size.x, self.map.size.y), self.map.size), 1.0).0;
+            let sid = id.child("soft");
+            let edit = drive(
+                ui,
+                self,
+                sid,
+                &softs,
+                &now,
+                |_| vec2(0.0, 0.0),
+                |_, s, part, pull| {
+                    let d = away_from(&flat, self.map.to_picture(pull.to)) - away_from(&flat, self.map.to_picture(pull.from));
+                    let k = (part == OscPart::Softness(5)) as usize;
+                    let mut v = *s;
+                    v[k] = (s[k] + if k == 0 { -d } else { d }).max(0.0);
+                    if grammar::stepped(pull.mods) {
+                        let step = self.map.size.y * 0.05;
+                        v[k] = (v[k] / step).round() * step;
+                    }
+                    v
+                },
+            );
+            out.dragged = dragged_part::<[f32; 2]>(ui, sid);
+            if let Some(e) = edit {
+                out.acts.push(PathAct::Soft { soft: e.value, part: e.part, phase: e.phase });
+            }
         }
         if let Some(mv) = moved {
             let mut st = ui.state::<State>(id).clone();
@@ -368,7 +464,7 @@ impl Gizmos {
                     let mut v = st.base.clone();
                     let g = index(&mv.grabbed).unwrap_or(which[0]).min(v.len() - 1);
                     let whole = which.len() == st.base.len();
-                    let d = if whole { self.map.travel(mv.total) } else { self.map.travel_from(self.map.to_screen(st.base[g].p), mv.total) };
+                    let d = if whole { self.map.travel_whole(self.map.to_screen(st.base[g].p), mv.total) } else { self.map.travel_from(self.map.to_screen(st.base[g].p), mv.total) };
                     let probe = st.base[g].p + d;
                     let fix = self.settle(ui, id, &[probe.x], &[probe.y], look);
                     for i in &which {
@@ -404,6 +500,82 @@ impl Gizmos {
             ui.choose_subject(look.addr);
         }
         out
+    }
+    /// The dashed lines of its softness (4 inside, 5 outside, as of an ellipse), behind its own one, which is here for its distance.
+    #[allow(clippy::too_many_arguments)]
+    fn path_soft_lines(&self, ui: &mut Ui, id: Id, pts: &[PathPoint], bezier: bool, line: &[Vec2], o: &PathOpts, reach: f32) -> Vec<PullLine> {
+        let Some(soft) = o.soft else { return vec![] };
+        let sc = self.map.scale();
+        let k = sc.x.max(sc.y).max(1e-6);
+        let one = PictureMap::new(rect(0.0, 0.0, self.map.size.x, self.map.size.y), self.map.size);
+        let flat = flatten(pts, true, bezier, &one, ui.draw.scale * k).0;
+        let mut v = vec![PullLine { part: OscPart::Body, pts: vec![line.to_vec()], closed: true, name: "", reach }];
+        for (i, d, name) in [(4u8, -soft[0], "ui.soft_in"), (5, soft[1], "ui.soft_out")] {
+            let lines = if d.abs() * k > 0.5 { ui.state::<KeptLines>(id.child(("soft", i))).at(&flat, d, 4.0 / k).clone() } else { vec![] };
+            let pts = lines.into_iter().map(|l| l.into_iter().map(|p| self.map.to_screen(p)).collect()).collect();
+            v.push(PullLine { part: OscPart::Softness(i), pts, closed: false, name: tr(name).text, reach });
+        }
+        v
+    }
+    /// Diamonds of the softness in the middle of the longest edge but the first, the cross in the middle, the disc beyond the middle of the first edge (of a
+    /// curve: beyond its first point): it turns with the shape.
+    #[allow(clippy::too_many_arguments)]
+    fn path_handles(&self, ui: &mut Ui, id: Id, pts: &[PathPoint], bezier: bool, o: &PathOpts, softs: &mut Vec<(OscPart, Response)>, whole: &mut Vec<(OscPart, Response)>) {
+        let n = pts.len();
+        let middle = path_middle(pts, bezier);
+        // the middle of an edge, and the way out of the shape there
+        let edge = |i: usize| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            let c = if bezier { [a.p, a.hout, b.hin, b.p] } else { [a.p, a.p + (b.p - a.p) * (1.0 / 3.0), a.p + (b.p - a.p) * (2.0 / 3.0), b.p] };
+            let (m, d) = (crate::render::bezier_at(c, 0.5), crate::render::bezier_at(c, 0.55) - crate::render::bezier_at(c, 0.45));
+            let l = d.len().max(1e-4);
+            (m, vec2(d.y, -d.x) * (1.0 / l), (b.p - a.p).len())
+        };
+        let one = PictureMap::new(rect(0.0, 0.0, self.map.size.x, self.map.size.y), self.map.size);
+        if let Some(soft) = o.soft {
+            let live = dragged_part::<[f32; 2]>(ui, id.child("soft"));
+            let flat = flatten(pts, true, bezier, &one, 1.0).0;
+            let long = (1..n).max_by(|a, b| edge(*a).2.total_cmp(&edge(*b).2)).unwrap_or(0);
+            let (m, out, _) = edge(long);
+            let out = if inside_poly(&flat, m + out * 0.5) { out * -1.0 } else { out };
+            let near = (soft[0] + soft[1]) * self.map.scale().x < 14.0;
+            for (i, d, k) in [(4u8, -soft[0], "softIn"), (5, soft[1], "softOut")] {
+                // not further than the inside is deep
+                let mut at = m + out * d;
+                if d < 0.0 && (away_from(&flat, at) - d).abs() > 1.0 + d.abs() * 0.02 {
+                    let deep = (1..=32).map(|j| m + out * (d * j as f32 / 32.0)).filter(|p| inside_poly(&flat, *p)).max_by(|a, b| away_from(&flat, *b).total_cmp(&away_from(&flat, *a)));
+                    at = deep.unwrap_or(m);
+                }
+                let p = self.map.to_screen(at);
+                let dir = self.map.to_screen(m + out * 8.0) - self.map.to_screen(m);
+                let p = if near { p + dir * ((if i == 4 { -7.0 } else { 7.0 }) / dir.len().max(1e-4)) } else { p };
+                let pid = ui.id_of(k);
+                let name = if i == 4 { tr("ui.soft_in") } else { tr("ui.soft_out") };
+                let r = self.handle(ui, pid, k, name.text, HandleKind::Diamond, p, 0.0, live == Some(OscPart::Softness(i)));
+                softs.push((OscPart::Softness(i), r));
+            }
+        }
+        if !o.turns {
+            return;
+        }
+        let live = dragged_part::<Vec<PathPoint>>(ui, id);
+        let c = self.map.to_screen(middle);
+        let foot = self.map.to_screen(if bezier { pts[0].p } else { edge(0).0 });
+        let d = foot - c;
+        let d = if d.len() > 1.0 { d * (24.0 / d.len()) } else { vec2(0.0, -24.0) };
+        // where the surround has no room for it, the stem points inwards (G-66)
+        let room = self.area.inset(6.0);
+        let p = if !room.contains(foot + d) && room.contains(foot - d) { foot - d } else { foot + d };
+        let t = ui.theme;
+        for (w, color) in [(3.0, t.osc_casing), (1.0, t.osc_line)] {
+            ui.draw.line_butt(foot, p, w, color)
+        }
+        let pid = ui.id_of("rotate");
+        let r = self.handle(ui, pid, "rotate", tr("ui.rotation").text, HandleKind::Disc, p, 0.0, live == Some(OscPart::Rotate));
+        whole.push((OscPart::Rotate, r));
+        let pid = ui.id_of("center");
+        let r = self.handle(ui, pid, "center", tr("ui.position").text, HandleKind::Cross, c, 0.0, live == Some(OscPart::Anchor));
+        whole.push((OscPart::Anchor, r));
     }
     fn path_verb(&self, c: &str, pts: &[PathPoint], bezier: bool, which: &[usize], acts: &mut Vec<PathAct>) {
         if which.is_empty() {

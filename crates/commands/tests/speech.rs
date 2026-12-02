@@ -1480,7 +1480,6 @@ fn captions_are_translated_by_the_caller() {
         (json!({"op": "translate", "language": "en"}), vec!["in English already"]),
         (json!({"op": "translate", "language": "en", "track": "S1"}), vec!["S1 is in English already"]),
         (json!({"op": "translate", "language": "xx"}), vec!["not known"]),
-        (json!({"op": "translate", "language": "zh", "provider": "apple"}), vec!["Swift", "caller"]),
         (json!({"op": "translate", "language": "zh", "provider": "deepl"}), vec!["no 'deepl'", "network"]),
         (json!({"op": "translate", "language": "zh", "track": "A1"}), vec!["subtitle track"]),
     ] {
@@ -2479,4 +2478,681 @@ fn a_corrected_transcript_keeps_its_times() {
         assert!(e.contains(words), "{a}: {e}");
     }
     assert_eq!(now(), was);
+}
+/// sub-link-convert: captions that are linked go with their clip, to the frame, whatever is done with it; they are not cut, trimmed or slipped with it, and
+/// belong to the part that most of them lies over when it is divided.
+#[test]
+fn linked_captions_go_with_their_clips() {
+    let _g = ONE.lock();
+    let k = kit("linked captions");
+    k.listen();
+    call(&k.app, "track", json!({"op": "set", "track": "V1", "values": {"muted": true}}));
+    call(&k.app, "subtitle", json!({"op": "from_speech"}));
+    let seq = k.seq();
+    let n = seq.subs[0].clips.len();
+    assert!(n >= 5);
+    // one above nothing
+    call(&k.app, "subtitle", json!({"op": "add", "text": "The end", "at": seq.duration().secs() + 1.0, "dur": 2.0, "track": "S1"}));
+    let o = call(&k.app, "subtitle", json!({"op": "link", "track": "S1"}));
+    assert_eq!((o["linked"].as_u64(), o["alone"].as_array().map(Vec::len)), (Some(n as u64), Some(1)), "{o}");
+    let q = k.seq();
+    let (v, a) = (q.video[0].clips[0].clone(), q.audio[0].clips[0].clone());
+    assert!(a.link != 0 && q.subs[0].clips[..n].iter().all(|c| c.link == a.link) && q.subs[0].clips[n].link == 0 && v.link == a.link);
+    let undone = |k: &Kit| { k.undo(); let s = k.seq(); assert_eq!((&s.video, &s.audio), (&q.video, &q.audio)); assert_eq!(s.subs, q.subs); assert_eq!(s, q) };
+    let offsets = |s: &Sequence| -> Vec<(Id, Time, Time)> {
+        let home = s.audio[0].clips.iter().find(|c| c.id == a.id).unwrap().start;
+        s.subs[0].clips.iter().filter(|c| c.link != 0).map(|c| (c.id, c.start - home, c.dur)).collect()
+    };
+    let was = offsets(&q);
+    // moved by many ways: picture, sound, or a caption itself
+    for (id, by) in [(v.id, 3.0), (a.id, 7.48), (q.subs[0].clips[2].id, 1.2), (v.id, 11.04)] {
+        call(&k.app, "edit", json!({"op": "move", "clips": [format!("clip:{id}")], "dt": by}));
+        let s = k.seq();
+        assert_eq!(offsets(&s), was, "by {by}");
+        assert_eq!(s.audio[0].clips[0].start, Time::from_secs(by).max(Time::ZERO));
+        undone(&k);
+    }
+    // without the link only what is named
+    call(&k.app, "edit", json!({"op": "move", "clips": [format!("clip:{}", v.id)], "dt": 3.0, "linked": false}));
+    assert_eq!(k.seq().subs, q.subs);
+    undone(&k);
+    // trims, slips: the captions stay as they are
+    for (tool, args) in [
+        ("trim", json!({"op": "resize", "clip": format!("clip:{}", v.id), "edge": "head", "delta": 0.2})),
+        ("trim", json!({"op": "resize", "clip": format!("clip:{}", v.id), "edge": "tail", "delta": -0.4})),
+        ("trim", json!({"op": "resize", "clip": format!("clip:{}", q.subs[0].clips[1].id), "edge": "tail", "delta": -0.2})),
+    ] {
+        call(&k.app, tool, args.clone());
+        let s = k.seq();
+        let same = |x: &ClipRef, y: &ClipRef| (x.start, x.dur, &x.gen_params) == (y.start, y.dur, &y.gen_params);
+        if args["clip"] != format!("clip:{}", q.subs[0].clips[1].id) {
+            assert!(s.subs[0].clips.iter().zip(&q.subs[0].clips).all(|(x, y)| same(x, y)), "{args}");
+            assert_eq!(s.video[0].clips[0].dur, s.audio[0].clips[0].dur, "{args}");
+        } else {
+            assert_eq!((&s.video, &s.audio), (&q.video, &q.audio), "a caption takes no clip along");
+            assert_ne!(s.subs, q.subs);
+        }
+        undone(&k);
+    }
+    call(&k.app, "trim", json!({"op": "resize", "clip": format!("clip:{}", a.id), "edge": "tail", "delta": -2}));
+    let short = k.seq();
+    let o = call(&k.app, "trim", json!({"op": "slip", "clip": format!("clip:{}", a.id), "delta": 0.4}));
+    let s = k.seq();
+    assert!(o["applied_f"] == 10 && s.audio[0].clips[0].src_in != short.audio[0].clips[0].src_in && s.subs == short.subs, "{o}");
+    k.undo();
+    undone(&k);
+    // divided in the middle of a caption: the caption stays whole, and belongs to the part that most of it lies over
+    let c = q.subs[0].clips[2].clone();
+    let at = c.start + c.dur * 3 / 4;
+    let at = q.rate.snap(at);
+    call(&k.app, "edit", json!({"op": "split", "clips": [format!("clip:{}", v.id)], "at": at.secs()}));
+    let s = k.seq();
+    assert_eq!(s.subs[0].clips.len(), q.subs[0].clips.len());
+    assert_eq!((s.video[0].clips.len(), s.audio[0].clips.len()), (2, 2));
+    let (l, r) = (s.audio[0].clips[0].link, s.audio[0].clips[1].link);
+    assert!(l != 0 && r != 0 && l != r && s.video[0].clips[1].link == r);
+    for c in s.subs[0].clips[..n].iter() {
+        assert_eq!(c.link, if c.start + c.dur / 2 < at { l } else { r }, "{:?}", c.name);
+    }
+    call(&k.app, "edit", json!({"op": "move", "clips": [format!("clip:{}", s.audio[0].clips[1].id)], "dt": 4.0}));
+    let m = k.seq();
+    for (x, y) in m.subs[0].clips[..n].iter().zip(&s.subs[0].clips[..n]) {
+        assert_eq!(x.start - y.start, if y.link == r { Time::SECOND * 4 } else { Time::ZERO });
+    }
+    k.undo();
+    undone(&k);
+    // gone with it, and let go
+    call(&k.app, "edit", json!({"op": "delete", "clips": [format!("clip:{}", v.id)]}));
+    assert_eq!(k.seq().subs[0].clips.len(), 1);
+    undone(&k);
+    let o = call(&k.app, "subtitle", json!({"op": "unlink", "clips": [format!("clip:{}", q.subs[0].clips[0].id)]}));
+    assert_eq!(o["unlinked"], 1);
+    assert!(k.seq().subs[0].clips[0].link == 0 && k.seq().subs[0].clips[1].link != 0);
+    assert!(fails(&k.app, "subtitle", json!({"op": "unlink", "clips": [format!("clip:{}", q.subs[0].clips[n].id)]})).contains("linked"));
+    assert!(fails(&k.app, "subtitle", json!({"op": "link", "clips": [format!("clip:{}", q.subs[0].clips[n].id)]})).contains("no clip"));
+    // on locked tracks nothing
+    call(&k.app, "track", json!({"op": "set", "track": "S1", "values": {"locked": true}}));
+    assert!(fails(&k.app, "subtitle", json!({"op": "link", "track": "S1"})).contains("locked"));
+}
+/// sub-link-convert: a caption that is linked is not divided, has edges of its own, belongs to the part that says most of it, and is let go when its clip goes alone.
+#[test]
+fn a_linked_caption_is_itself() {
+    let _g = ONE.lock();
+    let k = kit("caption itself");
+    k.listen();
+    call(&k.app, "track", json!({"op": "set", "track": "V1", "values": {"muted": true}}));
+    call(&k.app, "subtitle", json!({"op": "from_speech"}));
+    call(&k.app, "subtitle", json!({"op": "link", "track": "S1"}));
+    let q = k.seq();
+    let (v, a) = (q.video[0].clips[0].clone(), q.audio[0].clips[0].clone());
+    let cl = |c: &Clip| format!("clip:{}", c.id);
+    let c = q.subs[0].clips[2].clone();
+    // a cut of a track divides what is linked on others, and no caption
+    call(&k.app, "edit", json!({"op": "split", "tracks": ["V1"], "at": q.rate.snap(c.start + c.dur / 2).secs()}));
+    let s = k.seq();
+    assert_eq!((s.video[0].clips.len(), s.audio[0].clips.len(), s.subs[0].clips.len()), (2, 2, q.subs[0].clips.len()));
+    k.undo();
+    // most of it lies behind the cut; linked again by what is said, where the words are
+    let at = q.rate.snap(c.start + c.dur / 4);
+    call(&k.app, "edit", json!({"op": "split", "clips": [cl(&v)], "at": at.secs()}));
+    let s = k.seq();
+    assert_eq!(s.subs[0].clips[2].link, s.audio[0].clips[1].link);
+    call(&k.app, "subtitle", json!({"op": "unlink", "clips": [cl(&c)]}));
+    call(&k.app, "subtitle", json!({"op": "link", "clips": [cl(&c)]}));
+    assert_eq!(k.seq().subs[0].clips[2].link, s.audio[0].clips[1].link, "the part that says most of it");
+    (0..3).for_each(|_| k.undo());
+    assert_eq!(k.seq(), q);
+    // its clips go alone: it stays, and is linked to nothing
+    call(&k.app, "edit", json!({"op": "delete", "clips": [cl(&v), cl(&a)], "linked": false}));
+    let s = k.seq();
+    assert!(s.subs[0].clips.len() == q.subs[0].clips.len() && s.subs[0].clips.iter().all(|c| c.link == 0), "{:?}", s.subs[0].clips.iter().map(|c| c.link).collect::<Vec<_>>());
+    k.undo();
+    // one alone in the group has edges of its own
+    let others: Vec<String> = q.subs[0].clips.iter().filter(|x| x.id != c.id).map(|x| cl(x)).collect();
+    call(&k.app, "subtitle", json!({"op": "unlink", "clips": others}));
+    for (edge, d) in [("head", 0.2), ("tail", -0.4)] {
+        call(&k.app, "trim", json!({"op": "resize", "clip": cl(&v), "edge": edge, "delta": d}));
+        let x = k.seq().subs[0].clips[2].clone();
+        assert_eq!((x.start, x.dur), (c.start, c.dur), "{edge}");
+        k.undo();
+    }
+    // one that begins with its clip is cut with it there, and takes it nowhere
+    let first = q.subs[0].clips[0].clone();
+    call(&k.app, "subtitle", json!({"op": "set", "clips": [cl(&first)], "start": 0.0}));
+    call(&k.app, "subtitle", json!({"op": "link", "clips": [cl(&first)]}));
+    let s = k.seq();
+    call(&k.app, "trim", json!({"op": "resize", "clip": cl(&first), "edge": "head", "delta": 0.2}));
+    assert!((&k.seq().video, &k.seq().audio) == (&s.video, &s.audio) && k.seq().subs != s.subs);
+    k.undo();
+    call(&k.app, "trim", json!({"op": "resize", "clip": cl(&v), "edge": "head", "delta": 0.2}));
+    assert_eq!((k.seq().video[0].clips[0].start, k.seq().subs[0].clips[0].start), (Time::SECOND / 5, Time::SECOND / 5));
+    k.undo();
+    // where nobody speaks and nothing is seen it belongs to what is heard
+    call(&k.app, "subtitle", json!({"op": "add", "text": "(music)", "at": k.music.end().secs() - 2.5, "dur": 2.0, "track": "S1"}));
+    let m = k.seq().subs[0].clips.last().unwrap().clone();
+    call(&k.app, "subtitle", json!({"op": "link", "clips": [cl(&m)]}));
+    let s = k.seq();
+    let music = s.audio.iter().flat_map(|t| &t.clips).find(|c| c.id == k.music.id).unwrap();
+    assert!(music.link != 0 && s.subs[0].clips.last().unwrap().link == music.link);
+}
+/// sub-link-convert: translations of a caption stay its pair and come along: linked, moved, shifted, translated again, unlinked; a pair alone is divided and
+/// trimmed as one, as ever.
+#[test]
+fn translations_come_along() {
+    let _g = ONE.lock();
+    let k = kit("caption twins");
+    k.listen();
+    call(&k.app, "track", json!({"op": "set", "track": "V1", "values": {"muted": true}}));
+    call(&k.app, "subtitle", json!({"op": "from_speech"}));
+    let n = k.seq().subs[0].clips.len();
+    let texts: Vec<String> = (0..n).map(|i| format!("第{i}句")).collect();
+    call(&k.app, "subtitle", json!({"op": "translate", "track": "S1", "language": "zh-Hans", "texts": texts}));
+    let q = k.seq();
+    let links = |s: &Sequence, t: usize| s.subs[t].clips.iter().map(|c| c.link).collect::<Vec<_>>();
+    assert!(q.subs.len() == 2 && links(&q, 0) == links(&q, 1) && links(&q, 0).iter().all(|l| *l != 0));
+    // a pair alone: one cut divides both, one trim takes both along
+    let c = q.subs[0].clips[1].clone();
+    call(&k.app, "edit", json!({"op": "split", "clips": [format!("clip:{}", c.id)], "at": q.rate.snap(c.start + c.dur / 2).secs()}));
+    let s = k.seq();
+    assert_eq!((s.subs[0].clips.len(), s.subs[1].clips.len(), links(&s, 0) == links(&s, 1)), (n + 1, n + 1, true));
+    assert!(links(&s, 0)[1] != 0 && links(&s, 0)[2] != 0 && links(&s, 0)[1] != links(&s, 0)[2], "two pairs: {:?}", links(&s, 0));
+    k.undo();
+    call(&k.app, "trim", json!({"op": "resize", "clip": format!("clip:{}", c.id), "edge": "tail", "delta": -0.2}));
+    assert_eq!(k.seq().subs[0].clips[1].dur, k.seq().subs[1].clips[1].dur);
+    assert_ne!(k.seq().subs[1].clips[1].dur, c.dur);
+    k.undo();
+    assert_eq!(k.seq(), q);
+    // of three languages one goes: the other two stay a pair
+    call(&k.app, "subtitle", json!({"op": "translate", "track": "S1", "language": "de", "texts": (0..n).map(|i| format!("Satz {i}")).collect::<Vec<_>>()}));
+    let s = k.seq();
+    assert!(s.subs.len() == 3 && links(&s, 2) == links(&s, 0));
+    call(&k.app, "edit", json!({"op": "delete", "clips": [format!("clip:{}", s.subs[2].clips[1].id)], "linked": false}));
+    let m = k.seq();
+    assert!(m.subs[2].clips.len() == n - 1 && links(&m, 0) == links(&q, 0) && links(&m, 1) == links(&q, 1), "{:?}", links(&m, 0));
+    k.undo();
+    k.undo();
+    // linked to the clip that says them: both
+    let o = call(&k.app, "subtitle", json!({"op": "link", "track": "S1"}));
+    let s = k.seq();
+    let home = s.audio[0].clips[0].link;
+    assert!(home != 0 && links(&s, 0).iter().chain(&links(&s, 1)).all(|l| *l == home), "{o}");
+    // one that is shifted takes its translation along, and no other
+    call(&k.app, "subtitle", json!({"op": "shift", "clips": [format!("clip:{}", c.id)], "by": 0.08}));
+    let m = k.seq();
+    for t in 0..2 {
+        for (i, (x, y)) in m.subs[t].clips.iter().zip(&s.subs[t].clips).enumerate() {
+            assert_eq!(x.start != y.start, i == 1, "S{} {i}", t + 1);
+        }
+    }
+    k.undo();
+    // where a translation is missing, nothing else is taken for it
+    call(&k.app, "edit", json!({"op": "delete", "clips": [format!("clip:{}", s.subs[1].clips[1].id)], "linked": false}));
+    let less = k.seq();
+    call(&k.app, "subtitle", json!({"op": "shift", "clips": [format!("clip:{}", c.id)], "by": 0.08}));
+    assert!(k.seq().subs[1] == less.subs[1] && k.seq().subs[0] != less.subs[0]);
+    k.undo();
+    k.undo();
+    // translated again: the same ones have the new text
+    let again: Vec<String> = (0..n).map(|i| format!("又{i}句")).collect();
+    let o = call(&k.app, "subtitle", json!({"op": "translate", "track": "S1", "language": "zh-Hans", "texts": again}));
+    let m = k.seq();
+    assert!(o["new"] == 0 && m.subs[1].clips.len() == n && m.subs[1].clips.iter().enumerate().all(|(i, c)| c.gen_params.text("text") == format!("又{i}句")), "{o}");
+    k.undo();
+    // let go: pairs again, each of its own
+    call(&k.app, "subtitle", json!({"op": "unlink", "track": "S1"}));
+    let m = k.seq();
+    let v = links(&m, 0);
+    let set: std::collections::HashSet<Id> = v.iter().copied().collect();
+    assert!(v == links(&m, 1) && set.len() == n && !set.contains(&home) && !set.contains(&0), "{v:?}");
+    assert!(fails(&k.app, "subtitle", json!({"op": "unlink", "track": "S1"})).contains("linked"), "a translation is no clip");
+    k.undo();
+    // unpaired while it is linked: the first stays with the clip
+    call(&k.app, "subtitle", json!({"op": "unpair", "track": "S1"}));
+    let m = k.seq();
+    assert!(links(&m, 0).iter().all(|l| *l == home) && links(&m, 1).iter().all(|l| *l == 0), "{:?} {:?}", links(&m, 0), links(&m, 1));
+    assert!(fails(&k.app, "subtitle", json!({"op": "unpair", "track": "S1"})).contains("no pair"));
+    // and paired again: the translation goes with the clip as well
+    call(&k.app, "subtitle", json!({"op": "pair", "track": "S1", "with": "S2"}));
+    assert!(links(&k.seq(), 1).iter().all(|l| *l == home));
+}
+/// sub-link-convert: captions become titles that look the same, over everything, and titles become captions that look the same; back and forth it is what it was.
+#[test]
+fn captions_become_titles_and_back() {
+    let _g = ONE.lock();
+    let k = kit("captions to titles");
+    k.listen();
+    call(&k.app, "track", json!({"op": "set", "track": "V1", "values": {"muted": true}}));
+    call(&k.app, "subtitle", json!({"op": "from_speech"}));
+    call(&k.app, "subtitle", json!({"op": "style", "preset": "karaoke", "values": {"size": 60, "position": [0.45, 0.7]}}));
+    let first = k.seq().subs[0].clips[0].id;
+    call(&k.app, "subtitle", json!({"op": "clip_style", "clips": [format!("clip:{first}")], "values": {"color": "#ff0000", "italic": true}}));
+    call(&k.app, "title", json!({"op": "style", "clips": [format!("clip:{first}")], "values": {"underline": true}, "find": "valley"}));
+    let was = k.seq();
+    // the picture at many times: the letters with their looks
+    let picture = |q: &SequenceRef, c: &ClipRef, f: i64| { let t = q.rate.from_frame(f); (pn_render::titles::params(q, c).into_owned(), drawn(&k.app, q, c, t)) };
+    let at = |c: &Clip, r: FrameRate| -> Vec<i64> { (r.to_frame(c.start)..r.to_frame(c.end())).step_by(7).collect() };
+    let all: Vec<_> = was.subs[0].clips.iter().map(|c| at(c, was.rate).into_iter().map(|f| picture(&was, c, f)).collect::<Vec<_>>()).collect();
+    let o = call(&k.app, "subtitle", json!({"op": "convert", "into": "titles", "track": "S1"}));
+    let now = k.seq();
+    assert!(now.subs[0].clips.is_empty() && now.video.len() == 2, "{o}");
+    let ids = |v: &[ClipRef]| v.iter().map(|c| (c.id, c.start, c.dur, c.words.clone(), c.runs.clone())).collect::<Vec<_>>();
+    assert_eq!(ids(&now.video[1].clips), ids(&was.subs[0].clips));
+    let values = |p: &ParamSet| -> Vec<String> { schemas::title().defs.iter().map(|d| format!("{} {:?} {:?} {}", d.id, p.value(schemas::title(), d.id, Time::ZERO), p.keys(d.id), p.text(d.id))).collect() };
+    for (c, a) in now.video[1].clips.iter().zip(&all) {
+        for (f, x) in at(c, now.rate).into_iter().zip(a) {
+            let y = picture(&now, c, f);
+            assert_eq!((values(&x.0), &x.1), (values(&y.0), &y.1), "'{}' at {f}", c.name);
+        }
+    }
+    assert_eq!(validate::validate(&k.app.project()), Vec::<String>::new());
+    // and back
+    let o = call(&k.app, "subtitle", json!({"op": "convert", "into": "captions", "clips": now.video[1].clips.iter().map(|c| format!("clip:{}", c.id)).collect::<Vec<_>>()}));
+    let back = k.seq();
+    assert_eq!((o["track"].as_str(), back.subs[0].clips.clone()), (Some("S1"), was.subs[0].clips.clone()), "{o}");
+    // each way is one step
+    k.undo();
+    assert_eq!(k.seq(), now);
+    k.undo();
+    assert_eq!(k.seq(), was);
+    // above everything that is seen there, although a track below is free
+    call(&k.app, "track", json!({"op": "add", "kind": "video"}));
+    call(&k.app, "edit", json!({"op": "move", "clips": [format!("clip:{}", was.video[0].clips[0].id)], "dtrack": 1, "dt": 0, "linked": false}));
+    call(&k.app, "subtitle", json!({"op": "convert", "into": "titles", "track": "S1"}));
+    let q = k.seq();
+    let of = |f: &dyn Fn(&Clip) -> bool| q.video.iter().position(|t| t.clips.iter().any(|c| f(c))).unwrap();
+    assert!(q.video[0].clips.is_empty() && of(&|c| c.kind == ClipKind::Title) > of(&|c| c.kind == ClipKind::Media), "{:?}", q.video.iter().map(|t| t.clips.len()).collect::<Vec<_>>());
+    (0..3).for_each(|_| k.undo());
+    assert_eq!(k.seq(), was);
+    // a title that somebody placed, in a look of its own: the caption of a fresh track has the same letters
+    call(&k.app, "title", json!({"op": "add", "text": "Chapter one", "preset": "lower_third", "at": 1.0, "dur": 2.0}));
+    let q = k.seq();
+    let t = q.video.iter().flat_map(|t| &t.clips).find(|c| c.kind == ClipKind::Title).unwrap().clone();
+    let x = picture(&q, &t, q.rate.to_frame(t.start) + 20);
+    call(&k.app, "subtitle", json!({"op": "convert", "into": "captions", "clips": [format!("clip:{}", t.id)]}));
+    let q = k.seq();
+    let (tr, c) = q.subs.iter().find_map(|s| s.clips.iter().find(|c| c.id == t.id).map(|c| (s, c))).unwrap();
+    assert!(q.subs.len() == 2 && tr.id == q.subs[1].id, "S1 has captions at that time");
+    let y = picture(&q, c, q.rate.to_frame(c.start) + 20);
+    assert_eq!((values(&x.0), x.1), (values(&y.0), y.1));
+    // refused: what is no title, two at one time, a track that is in use
+    let (v, a) = (was.video[0].clips[0].id, was.audio[0].clips[0].id);
+    for id in [v, a] {
+        assert!(fails(&k.app, "subtitle", json!({"op": "convert", "into": "captions", "clips": [format!("clip:{id}")]})).contains("no title"));
+    }
+    k.undo();
+    assert!(fails(&k.app, "subtitle", json!({"op": "convert", "into": "captions", "track": "S1", "clips": [format!("clip:{}", t.id)]})).contains("another track"));
+    assert!(fails(&k.app, "subtitle", json!({"op": "convert", "into": "titles", "clips": [format!("clip:{v}")]})).to_lowercase().contains("subtitle"));
+}
+/// sub-link-convert: a nested timeline shows its captions, in the picture of the one it is in.
+#[test]
+fn a_nested_timeline_shows_its_captions() {
+    let _g = ONE.lock();
+    let k = kit("nested captions");
+    call(&k.app, "subtitle", json!({"op": "add", "text": "INSIDE", "at": 2.0, "dur": 2.0}));
+    let inner = k.seq();
+    call(&k.app, "timeline", json!({"op": "create", "name": "outer", "rate": "25"}));
+    call(&k.app, "place", json!({"source": {"kind": "compound", "timeline": format!("timeline:{}", inner.id)}, "at": 0.0, "mode": "overwrite"}));
+    let q = k.app.project().active().unwrap().clone();
+    // white letters on black: the picture of the film is offline, so it is hidden inside
+    k.app.engine.doc.edit("hide", "", |p| { Arc::make_mut(&mut p.seq_mut(inner.id)?.video[0]).muted = true; Ok(()) }).unwrap();
+    let q = k.app.project().seq(q.id).cloned().unwrap();
+    let white = |t: f64| k.app.engine.render_frame(&q, Time::from_secs(t), &pn_render::RenderOpts::new(640, 360)).unwrap().px.iter().filter(|p| p[0] > 0.7 && p[1] > 0.7 && p[2] > 0.7).count();
+    let inside = k.app.project().seq(inner.id).cloned().unwrap();
+    // (as much light as it has inside; a picture in a picture is a little softer)
+    let light = |q: &SequenceRef| k.app.engine.render_frame(q, Time::from_secs(3.0), &pn_render::RenderOpts::new(640, 360)).unwrap().px.iter().map(|p| p[0] as f64).sum::<f64>();
+    let (here, there) = (light(&q), light(&inside));
+    assert!(there > 20.0 && (here / there - 1.0).abs() < 0.1, "{here} and {there}");
+    assert!(white(3.0) > 30 && white(5.0) == 0 && white(1.0) == 0, "{} {} {}", white(3.0), white(5.0), white(1.0));
+    // and one that is hidden inside is hidden
+    k.app.engine.doc.edit("hide", "", |p| { Arc::make_mut(&mut p.seq_mut(inner.id)?.subs[0]).muted = true; Ok(()) }).unwrap();
+    let q = k.app.project().seq(q.id).cloned().unwrap();
+    assert_eq!(k.app.engine.render_frame(&q, Time::from_secs(3.0), &pn_render::RenderOpts::new(640, 360)).unwrap().px.iter().filter(|p| p[0] > 0.7).count(), 0);
+}
+/// aud-checkerboard: what each speaker says goes to a track of its own, by the labels of the transcript, at the time at which it is; the crossfades add up to
+/// what was there; shot by shot two tracks take turns.
+#[test]
+fn mixed_dialogue_is_parted_onto_tracks() {
+    let _g = ONE.lock();
+    let k = kit("checkerboard");
+    let a = k.seq().audio[0].clips[0].clone();
+    assert!(fails(&k.app, "audio_process", json!({"op": "checkerboard", "clips": [a.id], "by": "speaker"})).contains("told apart"));
+    k.listen();
+    // Anna, Bo, Anna, Cy, Anna: by sentences; one word nobody is known to say
+    let who = |t: Time| match t.secs() { t if t < 3.5 => 1, t if t < 8.0 => 2, t if t < 11.0 => 1, t if t < 16.5 => 3, _ => 1 };
+    k.app.engine.doc.edit("who", "", |p| {
+        let m = p.media_mut(k.talk)?;
+        let t = Arc::make_mut(&mut m.transcripts[0]);
+        t.speakers = ["Anna", "Bo", "Cy"].iter().enumerate().map(|(i, n)| Speaker { id: i as u32 + 1, name: n.to_string(), ..Default::default() }).collect();
+        t.words.iter_mut().for_each(|w| w.speaker = who(w.start));
+        t.words[3].speaker = 0;
+        Ok(())
+    }).unwrap();
+    call(&k.app, "param_set", json!({"target": "track:A1", "values": {"volume": -3.0, "pan": 20.0}}));
+    let was = k.seq();
+    let mix = |s: &SequenceRef| -> Vec<f32> {
+        let mut p = Project::clone(&k.app.project());
+        // (the music of the kit is offline)
+        let music = k.music.id;
+        for t in &mut p.seq_mut(s.id).unwrap().audio {
+            Arc::make_mut(t).clips.retain(|c| c.id != music)
+        }
+        let q = p.active().unwrap().clone();
+        let mut x = vec![0f32; 48000 * 20 * 2];
+        pn_audio::OfflineMix::new(&Arc::new(p), &q, 48000, k.app.engine.sound.assets.clone()).render(0, &mut x).unwrap();
+        x
+    };
+    let before = mix(&was);
+    let o = call(&k.app, "audio_process", json!({"op": "checkerboard", "clips": [a.id], "by": "speaker"}));
+    let q = k.seq();
+    assert_eq!((o["count"].as_u64(), q.audio.len()), (Some(5), 4), "{o}");
+    let names: Vec<&str> = q.audio.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names[..3], ["Anna", "Bo", "Cy"], "{names:?}");
+    assert_eq!(q.audio.iter().map(|t| t.clips.len()).collect::<Vec<_>>(), [3, 1, 1, 1]);
+    // every word that is heard is on the track of who says it, once
+    let said = pn_speech::timeline::said(&k.app.project(), &q, false);
+    assert_eq!(said.len(), 40, "every word once");
+    for w in &said {
+        let t = q.audio.iter().find(|t| t.id == w.track).unwrap();
+        assert_eq!(t.name, ["Anna", "Bo", "Cy"][who(w.start) as usize - 1], "'{}' at {}", w.text, w.start.secs());
+    }
+    // the cuts lie in the pauses, the parts overlap by the crossfade, and each plays what was there
+    let mut parts: Vec<ClipRef> = q.audio[..3].iter().flat_map(|t| t.clips.clone()).collect();
+    parts.sort_by_key(|c| c.start);
+    for (x, y) in parts.iter().zip(&parts[1..]) {
+        assert_eq!((x.end() - y.start, x.fade_out, y.fade_in), (ms(20), ms(20), ms(20)));
+        let mid = x.end() - ms(10);
+        assert!(said.iter().all(|w| w.end <= mid || w.start >= mid), "{}", mid.secs());
+        // in the middle of the pause
+        let (e, s) = (said.iter().filter(|w| w.end <= mid).map(|w| w.end).max().unwrap(), said.iter().filter(|w| w.start >= mid).map(|w| w.start).min().unwrap());
+        assert!((mid - e - (s - mid)).abs() <= Time::SECOND / 20_000, "{} to {} is parted at {}", e.secs(), s.secs(), mid.secs());
+    }
+    assert!(parts.iter().all(|c| c.start - c.src_in == a.start - a.src_in && c.link == a.link) && parts[0].id == a.id);
+    assert_eq!((parts[0].start, parts[4].end()), (a.start, a.end()));
+    let worst = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    let after = mix(&q);
+    assert!(worst(&before, &after) < 2e-4, "{}", worst(&before, &after));
+    // the strips of the new tracks are the one they come from
+    assert!(q.audio[1].audio == q.audio[0].audio && q.audio[2].audio == q.audio[0].audio);
+    assert_eq!(validate::validate(&k.app.project()), Vec::<String>::new());
+    k.undo();
+    assert_eq!(k.seq(), was, "one step");
+    // without crossfades the parts lie edge to edge
+    call(&k.app, "audio_process", json!({"op": "checkerboard", "clips": [a.id], "by": "speaker", "crossfade": 0}));
+    let mut parts: Vec<ClipRef> = k.seq().audio[..3].iter().flat_map(|t| t.clips.clone()).collect();
+    parts.sort_by_key(|c| c.start);
+    assert!(parts.windows(2).all(|w| w[0].end() == w[1].start));
+    k.undo();
+    // by the shots: two tracks in turn
+    k.app.engine.doc.edit("shots", "", |p| {
+        for t in [5.0, 9.0, 14.0] {
+            pn_model::edit::split(p, k.seq, Time::from_secs(t), &[was.video[0].id], false)?;
+        }
+        Ok(())
+    }).unwrap();
+    let was = k.seq();
+    let o = call(&k.app, "audio_process", json!({"op": "checkerboard", "clips": [was.audio[0].clips[0].id], "by": "shot"}));
+    let q = k.seq();
+    assert_eq!((o["count"].as_u64(), q.audio.len()), (Some(4), 3), "{o}");
+    let spans = |t: &TrackRef| t.clips.iter().map(|c| ((c.start.secs() * 100.0).round() / 100.0, (c.end().secs() * 100.0).round() / 100.0)).collect::<Vec<_>>();
+    assert_eq!(spans(&q.audio[0]), [(0.0, 5.01), (8.99, 14.01)]);
+    assert_eq!(spans(&q.audio[1]), [(4.99, 9.01), (13.99, 20.0)]);
+    assert!(worst(&before, &mix(&q)) < 2e-4);
+    k.undo();
+    // refused: no cut, pictures, a crossfade that is too long, a locked track; and nothing is changed
+    let v = was.video[0].clips[0].id;
+    call(&k.app, "track", json!({"op": "set", "track": "A1", "values": {"locked": true}}));
+    let locked = k.seq();
+    for (args, words) in [
+        (json!({"op": "checkerboard", "clips": [v], "by": "shot"}), "not sound"),
+        (json!({"op": "checkerboard", "clips": [a.id], "by": "speaker", "crossfade": 3}), "1 second"),
+        (json!({"op": "checkerboard", "clips": [a.id], "by": "speaker"}), "locked"),
+    ] {
+        let e = fails(&k.app, "audio_process", args.clone());
+        assert!(e.contains(words), "{args}: {e}");
+    }
+    assert_eq!(k.seq(), locked);
+}
+/// aud-checkerboard: a clip whose volume moves, one that plays a quarter faster: the parts together are what was heard (judged on fcab7fa9).
+#[test]
+fn parts_of_a_clip_with_a_volume_and_a_speed_add_up() {
+    parts_add_up(&[("plain", 100.0, false), ("volume", 100.0, false), ("faster", 125.0, false), ("short fades", 100.0, false)]);
+}
+/// The same of fades that are longer than what the first and the last speaker say.
+#[test]
+fn parts_of_a_clip_with_long_fades_add_up() {
+    parts_add_up(&[("fades", 100.0, true)]);
+}
+/// Fades of every curve that reach over several parts from both sides, of a clip whose volume moves too, and at another speed.
+#[test]
+fn parts_of_a_clip_with_fades_over_several_of_them_add_up() {
+    parts_add_up(&[("fades linear", 100.0, false), ("fades logarithmic", 100.0, false), ("fades exponential ridden", 100.0, false), ("fades s_curve", 80.0, false), ("fades equal_power ridden", 100.0, false)]);
+}
+fn parts_add_up(cases: &[(&str, f64, bool)]) {
+    let _g = ONE.lock();
+    for &(what, percent, long) in cases {
+        let k = kit(&format!("checkerboard {what}"));
+        let a = k.seq().audio[0].clips[0].clone();
+        k.listen();
+        let who = |t: Time| match t.secs() { t if t < 3.5 => 1, t if t < 8.0 => 2, t if t < 11.0 => 1, t if t < 16.5 => 3, _ => 1 };
+        k.app.engine.doc.edit("who", "", |p| {
+            let m = p.media_mut(k.talk)?;
+            let t = Arc::make_mut(&mut m.transcripts[0]);
+            t.speakers = ["安娜", "Bo", "Cy"].iter().enumerate().map(|(i, n)| Speaker { id: i as u32 + 1, name: n.to_string(), ..Default::default() }).collect();
+            t.words.iter_mut().for_each(|w| w.speaker = who(w.start));
+            Ok(())
+        }).unwrap();
+        let cl = format!("clip:{}", a.id);
+        if let Some(curve) = what.strip_prefix("fades ").map(|x| x.trim_end_matches(" ridden")) {
+            // (the one that rises and the one that falls are not the same curve)
+            let out = if what.ends_with("ridden") { curve } else { "exponential" };
+            call(&k.app, "fade", json!({"op": "set", "clips": [cl], "in": 9.5, "out": 10.0, "curve_in": curve, "curve_out": out}));
+        }
+        if what == "volume" || what.ends_with("ridden") {
+            for (t, v) in [(0.5, -12.0), (6.0, 0.0), (9.0, -9.0), (19.0, 3.0)] {
+                call(&k.app, "keyframe", json!({"op": "add", "target": cl, "param": "volume", "at": t, "value": v}));
+            }
+        }
+        // (an equaliser of the track: every part goes through one)
+        if what == "plain" {
+            let o = call(&k.app, "fx", json!({"op": "add", "target": "track:A1", "type": "eq"}));
+            let fx = o["fx"][0].clone();
+            call(&k.app, "param_set", json!({"target": fx, "values": {"eq3_gain": 9.0}}));
+        }
+        if percent != 100.0 {
+            call(&k.app, "speed", json!({"op": "set", "clips": [cl], "percent": percent, "preserve_pitch": false}));
+        }
+        if long {
+            call(&k.app, "fade", json!({"op": "set", "clips": [cl], "in": 6.0, "out": 5.0}));
+        }
+        if what == "short fades" {
+            call(&k.app, "fade", json!({"op": "set", "clips": [cl], "in": 2.0, "out": 1.5, "curve_in": "logarithmic", "curve_out": "exponential"}));
+        }
+        let was = k.seq();
+        let mix = |s: &SequenceRef| -> Vec<f32> {
+            let mut p = Project::clone(&k.app.project());
+            let music = k.music.id;
+            for t in &mut p.seq_mut(s.id).unwrap().audio {
+                Arc::make_mut(t).clips.retain(|c| c.id != music)
+            }
+            let q = p.active().unwrap().clone();
+            let mut x = vec![0f32; 48000 * 20 * 2];
+            pn_audio::OfflineMix::new(&Arc::new(p), &q, 48000, k.app.engine.sound.assets.clone()).render(0, &mut x).unwrap();
+            x
+        };
+        let before = mix(&was);
+        call(&k.app, "audio_process", json!({"op": "checkerboard", "clips": [a.id], "by": "speaker"}));
+        let q = k.seq();
+        let names: Vec<&str> = q.audio.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names[..3], ["安娜", "Bo", "Cy"], "{what}: {names:?}");
+        for w in pn_speech::timeline::said(&k.app.project(), &q, false) {
+            let t = q.audio.iter().find(|t| t.id == w.track).unwrap();
+            let there = was.clip(a.id).unwrap();
+            assert_eq!(t.name, ["安娜", "Bo", "Cy"][who(there.source_time(w.start)) as usize - 1], "{what}: '{}' at {}", w.text, w.start.secs());
+        }
+        let after = mix(&q);
+        let (at, worst) = before.iter().zip(&after).map(|(a, b)| (a - b).abs()).enumerate().fold((0, 0f32), |m, (i, d)| if d > m.1 { (i, d) } else { m });
+        println!("{what}: {worst} at {:.3} s", at as f64 / 96000.0);
+        assert!(worst < 1e-3, "{what}: {worst} at {:.3} s", at as f64 / 96000.0);
+        k.undo();
+        assert_eq!(k.seq(), was, "{what}: one step");
+    }
+}
+/// What ripples behind a caption that spans what is closed goes along too.
+#[test]
+fn a_ripple_under_a_caption_moves_those_behind_it() {
+    captions_follow(&|c: &dyn Fn(Id) -> String, v: &[Id], _: &[Id]| {
+        vec![
+            ("the first is trimmed under its last caption", "trim", json!({"op": "ripple", "clip": c(v[0]), "edge": "tail", "delta": -2.0})),
+            ("the first is twice as fast", "speed", json!({"op": "set", "clips": [c(v[0])], "percent": 200})),
+        ]
+    });
+}
+/// What a ripple takes of the captions of its clip is told, nothing is left behind, and a clip that is faster has its captions where their words are.
+#[test]
+fn what_a_ripple_takes_of_captions_is_told() {
+    let _g = ONE.lock();
+    let k = kit("captions told");
+    call(&k.app, "edit", json!({"op": "split", "tracks": ["V1"], "at": 6.0}));
+    for (t, d, w) in [(0.6, 2.0, "一"), (3.0, 2.5, "二"), (5.5, 0.4, "三"), (7.0, 2.0, "四")] {
+        call(&k.app, "subtitle", json!({"op": "add", "text": w, "at": t, "dur": d}));
+    }
+    call(&k.app, "subtitle", json!({"op": "link", "track": "S1"}));
+    let q = k.seq();
+    let v = format!("clip:{}", q.video[0].clips[0].id);
+    let at = |s: &Sequence| s.subs[0].clips.iter().map(|c| (c.gen_params.text("text").to_string(), (c.start.secs() * 100.0).round() / 100.0, (c.end().secs() * 100.0).round() / 100.0)).collect::<Vec<_>>();
+    let is = |v: &[(&str, f64, f64)]| v.iter().map(|x| (x.0.to_string(), x.1, x.2)).collect::<Vec<_>>();
+    let o = call(&k.app, "trim", json!({"op": "ripple", "clip": v, "edge": "tail", "delta": -2.0}));
+    assert_eq!(at(&k.seq()), is(&[("一", 0.6, 2.6), ("二", 3.0, 4.0), ("四", 5.0, 7.0)]));
+    assert!(o["ripple"]["captions"] == json!({"shortened": 1, "removed": 1}) && o["ripple"]["stayed"] == json!([]) && o["warnings"].is_null(), "{o}");
+    k.undo();
+    assert_eq!(k.seq(), q);
+    let o = call(&k.app, "trim", json!({"op": "ripple", "clip": v, "edge": "head", "delta": 1.0}));
+    assert_eq!(at(&k.seq()), is(&[("一", 0.0, 1.6), ("二", 2.0, 4.52), ("三", 4.52, 4.92), ("四", 6.0, 8.0)]), "{o}");
+    k.undo();
+    for (percent, want) in [(200, [("一", 0.3, 1.3), ("二", 1.5, 2.75), ("三", 2.75, 2.95), ("四", 4.0, 6.0)]), (50, [("一", 1.2, 5.2), ("二", 6.0, 11.0), ("三", 11.0, 11.8), ("四", 13.0, 15.0)])] {
+        let o = call(&k.app, "speed", json!({"op": "set", "clips": [v], "percent": percent}));
+        let frame = q.rate.frame_dur().secs();
+        let now = at(&k.seq());
+        assert!(now.len() == 4 && now.iter().zip(&want).all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() <= frame && (a.2 - b.2).abs() <= frame), "{percent} %: {now:?} ({o})");
+        assert!(o["warnings"].is_null() && o["ripple"]["stayed"] == json!([]), "{o}");
+        k.undo();
+        assert_eq!(k.seq(), q, "one step");
+    }
+    // a ramp of a picture whose sound is another recording and keeps its speed: the captions stay with the sound, and end where it ends
+    let o = call(&k.app, "speed", json!({"op": "ramp", "clip": v, "segments": [{"part": 0.5, "percent": 200}, {"part": 0.5, "percent": 100}], "smooth": 0}));
+    let now = at(&k.seq());
+    assert_eq!(now, is(&[("一", 0.6, 2.6), ("二", 3.0, 4.48), ("四", 5.48, 7.48)]), "{o}");
+    k.undo();
+    // links that are ignored: the captions are nobody's
+    let o = call(&k.app, "trim", json!({"op": "ripple", "clip": v, "edge": "tail", "delta": -2.0, "linked": false}));
+    assert!(o["ripple"]["captions"].is_null() && k.seq().subs[0].clips[..3] == q.subs[0].clips[..3], "{o}");
+}
+/// sub-link-convert, "linked move preserves offset", as a property: whatever moves the clip as a whole (moves, ripples before it, inserts in front of it, another
+/// place in the order), its captions stay as far from its head as they were (judged on fcab7fa9).
+#[test]
+fn whatever_moves_a_clip_moves_its_captions() {
+    captions_follow(&|c: &dyn Fn(Id) -> String, v: &[Id], s: &[Id]| {
+        vec![
+            ("moved by its sound", "edit", json!({"op": "move", "clips": [c(s[2])], "dt": 3.2})),
+            ("two moved", "edit", json!({"op": "move", "clips": [c(v[1]), c(v[2])], "dt": 7.0})),
+            ("the first ripples away", "edit", json!({"op": "ripple_delete", "clips": [c(v[0])]})),
+            ("the second ripples away", "edit", json!({"op": "ripple_delete", "clips": [c(v[1])]})),
+            ("time is opened", "edit", json!({"op": "insert_gap", "at": 6.0, "dur": 2.0})),
+            ("the first is trimmed with a ripple", "trim", json!({"op": "ripple", "clip": c(v[0]), "edge": "tail", "delta": -0.2})),
+            ("another place in the order", "edit", json!({"op": "swap", "clips": [c(v[0]), c(v[1])]})),
+            ("moved between", "edit", json!({"op": "move", "clips": [c(v[2])], "to": 0.0, "mode": "insert"})),
+            ("the first is trimmed behind its last caption", "trim", json!({"op": "ripple", "clip": c(v[0]), "edge": "tail", "delta": -0.4})),
+            ("the second is trimmed at its head", "trim", json!({"op": "ripple", "clip": c(v[1]), "edge": "head", "delta": 0.3})),
+            ("an insert before all", "place", json!({"source": {"kind": "generator", "generator": "solid", "duration": "1s"}, "mode": "insert", "at": 0.0})),
+        ]
+    });
+}
+type Edits<'a> = &'a dyn Fn(&dyn Fn(Id) -> String, &[Id], &[Id]) -> Vec<(&'static str, &'static str, Value)>;
+fn captions_follow(edits: Edits) {
+    let _g = ONE.lock();
+    let k = kit("captions property");
+    call(&k.app, "track", json!({"op": "set", "track": "V1", "values": {"muted": true}}));
+    // three clips in a row of the talk, each with captions of its own
+    for t in [6.0, 12.0] {
+        call(&k.app, "edit", json!({"op": "split", "tracks": ["V1"], "at": t}));
+    }
+    for (t, d, w) in [(0.6, 2.0, "一"), (3.0, 2.5, "二"), (6.4, 1.5, "三"), (9.0, 2.0, "四"), (12.5, 2.0, "五"), (16.0, 3.0, "六")] {
+        call(&k.app, "subtitle", json!({"op": "add", "text": w, "at": t, "dur": d}));
+    }
+    let o = call(&k.app, "subtitle", json!({"op": "link", "track": "S1"}));
+    assert_eq!(o["linked"], 6, "{o}");
+    let q = k.seq();
+    let heads = |s: &Sequence| -> std::collections::HashMap<Id, Time> { s.audio[0].clips.iter().filter(|c| c.link != 0).map(|c| (c.link, c.start)).collect() };
+    let offsets = |s: &Sequence| -> std::collections::BTreeMap<String, (Time, Time)> {
+        let h = heads(s);
+        s.subs[0].clips.iter().map(|c| (c.gen_params.text("text").to_string(), (h.get(&c.link).map_or(Time(-1), |t| c.start - *t), c.dur))).collect()
+    };
+    let was = offsets(&q);
+    assert!(was.len() == 6 && was.values().all(|x| x.0 >= Time::ZERO), "{was:?}");
+    let v: Vec<Id> = q.video[0].clips.iter().map(|c| c.id).collect();
+    let s: Vec<Id> = q.audio[0].clips.iter().map(|c| c.id).collect();
+    assert_eq!((v.len(), s.len()), (3, 3));
+    let cl = |i: Id| format!("clip:{i}");
+    let mut wrong = vec![];
+    for (what, tool, args) in edits(&cl, &v, &s) {
+        match k.app.call(&Ctx::none(), tool, args.clone()) {
+            Err(e) => panic!("{what}: {e:#}"),
+            Ok(_) => {
+                let n = k.seq();
+                let now = offsets(&n);
+                let (hw, hn) = (heads(&q), heads(&n));
+                let moved = hw.iter().filter(|(l, t)| hn.get(l).is_some_and(|x| x != *t)).count();
+                println!("{what}: {moved} moved");
+                for (w, x) in &now {
+                    // (what became of the captions of the clip that was made faster or trimmed is not asked)
+                    let own: &[&str] = if what.starts_with("the first is trimmed under") || what.ends_with("fast") { &["一", "二"] } else if what.starts_with("the second is trimmed at its head") { &["三", "四"] } else { &[] };
+                    if own.contains(&&**w) {
+                        continue;
+                    }
+                    let want = was[w];
+                    if *x != want {
+                        wrong.push(format!("{what}: {w} is {:.2} s behind the head of its clip, it was {:.2}", x.0.secs(), want.0.secs()))
+                    }
+                }
+                k.undo();
+                assert_eq!(k.seq(), q, "{what}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+/// sub-link-convert: a clip that is copied takes its captions along as captions of the copy, as far from its head, and keeps its own
+/// (judged on fcab7fa9).
+#[test]
+fn copies_of_a_clip_have_captions_of_their_own() {
+    let _g = ONE.lock();
+    let k = kit("captions copies");
+    call(&k.app, "track", json!({"op": "set", "track": "V1", "values": {"muted": true}}));
+    for (t, d, w) in [(0.6, 2.0, "一"), (4.0, 2.5, "二"), (9.0, 2.0, "三")] {
+        call(&k.app, "subtitle", json!({"op": "add", "text": w, "at": t, "dur": d}));
+    }
+    call(&k.app, "subtitle", json!({"op": "link", "track": "S1"}));
+    let q = k.seq();
+    let (v, a) = (q.video[0].clips[0].clone(), q.audio[0].clips[0].clone());
+    let words = |s: &Sequence, link: Id, head: Time| -> Vec<(String, Time, Time)> { s.subs.iter().flat_map(|t| &t.clips).filter(|c| c.link == link).map(|c| (c.gen_params.text("text").to_string(), c.start - head, c.dur)).collect() };
+    let own = words(&q, a.link, a.start);
+    assert_eq!(own.len(), 3);
+    // the same, 40 s later
+    for (tool, args) in [("edit", json!({"op": "duplicate", "clips": [format!("clip:{}", v.id)], "dt": 40.0})), ("edit", json!({"op": "copy", "clips": [format!("clip:{}", v.id)]}))] {
+        call(&k.app, tool, args.clone());
+        if args["op"] == "copy" {
+            call(&k.app, "edit", json!({"op": "paste", "at": 40.0}));
+        }
+        let s = k.seq();
+        let copy = s.audio.iter().flat_map(|t| &t.clips).find(|c| c.start == Time::SECOND * 40).unwrap_or_else(|| panic!("{args}: {:?}", s.audio.iter().map(|t| t.clips.iter().map(|c| c.start.secs()).collect::<Vec<_>>()).collect::<Vec<_>>())).clone();
+        println!("{args}: {:?}", words(&s, copy.link, copy.start));
+        assert!(copy.link != 0 && copy.link != a.link, "{args}");
+        assert_eq!(words(&s, copy.link, copy.start), own, "{args}");
+        assert_eq!(words(&s, a.link, a.start), own, "{args}: those of the clip stay");
+        k.undo();
+        if args["op"] == "copy" && k.seq() != q {
+            k.undo();
+        }
+        assert_eq!(k.seq(), q, "{args}");
+    }
 }

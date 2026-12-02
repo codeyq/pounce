@@ -3,6 +3,7 @@ use super::ir::*;
 use super::keyer::KeyU;
 use super::outline::{self, Cap, Join, Line, P as Pt, Stroke};
 use super::raster::{Job, Part};
+use super::shapes::Geo;
 use super::{CompPlan, Light};
 use crate::fx::P;
 use crate::*;
@@ -10,6 +11,9 @@ use pn_model::comp_kinds::PortType;
 use pn_model::links::{Eval, User};
 use pn_model::vector::{ShapeOp, VShape};
 use std::borrow::Cow;
+
+#[path = "more.rs"]
+mod more;
 
 /// A node of a graph inside of the composition (0) or of one of its groups, at a time.
 type Key = (usize, Id, Time);
@@ -38,6 +42,8 @@ struct Build<'a, 'p> {
     user: User<'a>,
     scopes: Vec<Scope<'a>>,
     memo: HashMap<Key, Vid>,
+    /// What shape nodes make.
+    geo: HashMap<Key, Arc<Geo>>,
     ir: Ir,
     warnings: Vec<String>,
     /// Frame size, px per px@1080.
@@ -50,6 +56,8 @@ struct Build<'a, 'p> {
     /// Everything that changes what is drawn besides the graph.
     seed: u64,
     echo_at: Vec<Time>,
+    /// Values of nodes whose pictures are kept on disk.
+    disk: HashSet<Vid>,
 }
 /// The same object for equal grades: what is baked for a grade (curves, LUTs, shaders) is kept by its object.
 fn shared(g: Grade) -> Arc<Grade> {
@@ -89,13 +97,12 @@ impl Plan {
         let step = if user.speed.abs() < 1e-9 { fd } else { fd.mul_f64(user.speed.abs()) };
         let c = &self.project.color;
         let text = format!(
-            "{} {} {} {} {} {} {:?} {} {:?}",
+            "{} {} {} {:?} {:?} {} {:?}",
             self.opts.w,
             self.opts.h,
             self.opts.proxy,
-            c.working,
-            c.drt,
-            c.paper_white,
+            // (all of it: whatever is chosen there may be of the picture)
+            c.rendered(),
             self.out,
             self.peak,
             (of.space.space, of.space.scene, self.opts.quality)
@@ -110,6 +117,7 @@ impl Plan {
             user,
             scopes: vec![Scope { graph: g, parent: None }],
             memo: HashMap::new(),
+            geo: HashMap::new(),
             ir: Ir::default(),
             warnings: vec![],
             w,
@@ -119,11 +127,19 @@ impl Plan {
             step,
             seed,
             echo_at: vec![],
+            disk: HashSet::new(),
         };
         let mut out = b.run(0, g.output, user.ct);
         // no output: the effect changes nothing
         if g.output == 0 && of.fx.is_some() {
             out = b.input(user.ct)
+        }
+        // what is looked at alone (a mask, a shape): as a picture of it
+        if let Some(g) = b.geo.get(&(0, g.output, user.ct)).cloned() {
+            out = b.covered(&g, 0.0)
+        }
+        if b.ir.vals[out].mono {
+            out = b.seen(out)
         }
         if of.space.code.tf != Transfer::Linear {
             out = b.coded(out)
@@ -133,7 +149,8 @@ impl Plan {
             warnings.extend(e.problems())
         }
         let ir = std::mem::take(&mut b.ir);
-        Some(CompPlan { name: g.name.clone(), ir, out, space: of.space, warnings, fx: of.fx.map(|f| f.id) })
+        let disk = std::mem::take(&mut b.disk);
+        Some(CompPlan { name: g.name.clone(), ir, out, space: of.space, warnings, fx: of.fx.map(|f| f.id), disk })
     }
 }
 impl<'a> Build<'a, '_> {
@@ -172,6 +189,9 @@ impl<'a> Build<'a, '_> {
             let missing: Vec<Key> = needs.into_iter().filter(|d| !self.memo.contains_key(d)).collect();
             if missing.is_empty() {
                 let v = self.make(&k, n);
+                if n.keep {
+                    self.disk.insert(v);
+                }
                 self.memo.insert(k, v);
                 open.remove(&k);
                 stack.pop();
@@ -210,6 +230,9 @@ impl<'a> Build<'a, '_> {
     fn times(&self, n: &CompNode, p: &ParamSet, t: Time) -> Vec<Time> {
         let Some(s) = n.schema() else { return vec![t] };
         let x = P::new(s, p, t);
+        if let Some(v) = self.shown_time(n, &x, t) {
+            return v;
+        }
         match n.kind.as_str() {
             "time.offset" => vec![t + self.step.mul_f64(x.f("frames") as f64)],
             "time.speed" => {
@@ -240,8 +263,11 @@ impl<'a> Build<'a, '_> {
                 _ => vec![],
             };
         }
-        if n.kind.starts_with("time.") {
+        if n.kind.starts_with("time.") || n.kind == "shape.replicate" {
             let p = self.params(n, t).into_owned();
+            if let Some(v) = self.asked(n, &p, t) {
+                return v.into_iter().filter(|x| n.input(x.0) != 0).map(|(port, t)| (scope, n.input(port), t)).collect();
+            }
             let mut v: Vec<Key> = here(n.input(1)).into_iter().collect();
             if n.input(0) != 0 {
                 v.extend(self.times(n, &p, t).into_iter().map(|x| (scope, n.input(0), x)))
@@ -269,6 +295,9 @@ impl<'a> Build<'a, '_> {
     }
     /// What a mask port gets: a mask, or the alpha of an image.
     fn mask(&mut self, k: &Key, n: &CompNode, port: usize) -> Option<Vid> {
+        if let Some(g) = self.geo.get(&(k.0, n.input(port), k.2)).filter(|_| n.input(port) != 0).cloned() {
+            return Some(self.covered(&g, 0.0));
+        }
         let v = self.got(k, n, port)?;
         Some(self.as_mask(v))
     }
@@ -334,6 +363,15 @@ impl<'a> Build<'a, '_> {
     fn xform(&mut self, v: Vid, maps: &[Mat3], edge: i32, filter: i32) -> Vid {
         let one = maps.len() == 1;
         let m = maps[0];
+        // a picture that is made nothing of is not there (and has no way back)
+        let flat = |m: &Mat3| {
+            let a = &m.0;
+            let det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+            det.is_nan() || det.abs() < 1e-12
+        };
+        if edge == 0 && maps.iter().all(flat) {
+            return self.empty();
+        }
         if one && near_identity(&m, self.w.max(self.h)) && edge == 0 {
             return v;
         }
@@ -375,7 +413,8 @@ impl<'a> Build<'a, '_> {
         if edge != 0 {
             rod = Area::ALL
         }
-        let inv = maps.iter().map(Mat3::inverse).collect();
+        let away = Mat3([0.0, 0.0, -1e7, 0.0, 0.0, -1e7, 0.0, 0.0, 1.0]);
+        let inv = maps.iter().map(|m| if edge == 0 && flat(m) { away } else { m.inverse() }).collect();
         self.ir.push(Op::Xform(Xf { maps: inv, edge, filter }), &[v], &[], val.mono, rod.grown(1.0, 1.0))
     }
     /// A layer drawn at another place instead of its picture moved: only for what the transform of a clip can say.
@@ -417,7 +456,7 @@ impl<'a> Build<'a, '_> {
         let layer = Arc::new(Layer { clip: Arc::new(clip), sharp, ..Layer::clone(&src.layer) });
         let hash = src.hash.map(|h| hash64(bytemuck::cast_slice(&all.0), h ^ filter as u64));
         let rod = self.frame.mapped(&all)?.grown(1.0, 1.0);
-        Some(self.layer(Source { layer, shown: src.shown, placed: Some(all), hash }, rod))
+        Some(self.layer(Source { layer, shown: src.shown, data: src.data, placed: Some(all), hash }, rod))
     }
     fn layer(&mut self, s: Source, rod: Area) -> Vid {
         self.ir.layers.push(s);
@@ -486,8 +525,11 @@ impl<'a> Build<'a, '_> {
         if matches!(l.content, Content::Offline) {
             self.warn(format!("{}: '{}' is offline", n.title(), m.name))
         }
-        let shown = !(self.of.space.scene && l.src_space.scene_referred() && !self.plan.video(l.src_space));
-        if !shown {
+        let data = p.on("data");
+        let shown = !data && !(self.of.space.scene && l.src_space.scene_referred() && !self.plan.video(l.src_space));
+        if data {
+            l.pipeline = ColorPipeline { mode: PipelineMode::Bypass, ..Default::default() }
+        } else if !shown {
             // the light of the camera, whatever its clips are shown through
             l.pipeline = ColorPipeline { mode: PipelineMode::Managed, ..Default::default() }
         }
@@ -501,10 +543,12 @@ impl<'a> Build<'a, '_> {
         let by_files = file(&l.pipeline.lut) || file(&l.pipeline.look);
         let hash = shown_at.filter(|_| !by_files).map(|(t, path)| {
             let text =
-                format!("{path} {} {} {} {:?} {:?} {shown} {}", n.stream, t.0, m.color_space(), m.full_range(), l.pipeline, m.exposure);
+                // (and how the file is read: the frame that the decoder hands out is the same one whatever is chosen)
+                format!("{path} {} {} {} {:?} {:?} {shown} {} {:?}", n.stream, t.0, m.color_space(), m.full_range(), l.pipeline, m.exposure, m.decode)
+                    + if data { " data" } else { "" };
             hash64(text.as_bytes(), self.seed)
         });
-        let v = self.layer(Source { layer: Arc::new(l), shown, placed: None, hash }, self.frame);
+        let v = self.layer(Source { layer: Arc::new(l), shown, data, placed: None, hash }, self.frame);
         if p.on("opaque") { self.px(Px::plain("px_opaque"), &[v], &[], false, self.frame) } else { v }
     }
     /// A clip that shows one moment of its source.
@@ -522,7 +566,7 @@ impl<'a> Build<'a, '_> {
         let clip = Clip { kind: ClipKind::Compound, sequence: s.id, ..self.still_clip(at) };
         match self.plan.layer_at(self.tr, &Arc::new(clip), Time::ZERO, self.of.depth, true, None) {
             Some(l) => {
-                let v = self.layer(Source { layer: Arc::new(l), shown: true, placed: None, hash: None }, self.frame);
+                let v = self.layer(Source { layer: Arc::new(l), shown: true, data: false, placed: None, hash: None }, self.frame);
                 if p.on("opaque") { self.px(Px::plain("px_opaque"), &[v], &[], false, self.frame) } else { v }
             }
             None => {
@@ -535,7 +579,7 @@ impl<'a> Build<'a, '_> {
     fn drawn(&mut self, clip: Clip, content: Content, t: Time, hash: Option<u64>) -> Vid {
         let layer =
             Layer { clip: Arc::new(clip), content, seq_t: self.of.seq_t, local_t: t, src_space: space("rec709"), ..Layer::flat(self.plan) };
-        self.layer(Source { layer: Arc::new(layer), shown: true, placed: None, hash }, self.frame)
+        self.layer(Source { layer: Arc::new(layer), shown: true, data: false, placed: None, hash }, self.frame)
     }
     // -------------------------------------------------------------- nodes
     fn make(&mut self, k: &Key, n: &'a CompNode) -> Vid {
@@ -560,14 +604,17 @@ impl<'a> Build<'a, '_> {
             };
         }
         if n.kind == "group" {
-            let inner = self.enter(k.0, n).and_then(|s| self.memo.get(&(s, self.scopes[s].graph.output, t)).copied());
-            return match inner {
+            let inner = self.enter(k.0, n).map(|s| (s, self.scopes[s].graph.output, t));
+            if let Some(g) = inner.and_then(|k| self.geo.get(&k).cloned()) {
+                return self.covered(&g, 0.0);
+            }
+            return match inner.and_then(|k| self.memo.get(&k).copied()) {
                 Some(v) => v,
                 None => self.empty(),
             };
         }
         let set = self.params(n, t).into_owned();
-        let p = P::new(kind.schema, &set, t);
+        let p = P::new(if n.kind == "custom" { n.schema().unwrap_or(kind.schema) } else { kind.schema }, &set, t);
         let mask = kind.mask_port().filter(|_| kind.out == PortType::Image).and_then(|i| self.mask(k, n, i));
         match kind.id {
             "media" => self.media(n, &p, t),
@@ -1073,6 +1120,9 @@ impl<'a> Build<'a, '_> {
                 self.limited(first, r, mask)
             }
             other => {
+                if let Some(v) = self.more(k, n, &kind, &p, &set, mask) {
+                    return v;
+                }
                 self.warn(format!("{}: nodes of type '{other}' are not drawn yet; its input is handed through", n.title()));
                 self.handed(k, n)
             }
@@ -1311,7 +1361,7 @@ impl<'a> Build<'a, '_> {
     fn transform(&self, p: &P, set: &ParamSet, t: Time) -> Mat3 {
         let mut turn = p.rad("rotation") as f64;
         if p.on("orient") {
-            if let Some(d) = set.keys("center").and_then(|k| pn_model::curves::direction(k, set.around("center"), t)) {
+            if let Some(d) = pn_model::curves::direction_of(set, "center", t) {
                 turn += (d[1] as f64 * self.h).atan2(d[0] as f64 * self.w)
             }
         }
@@ -1595,8 +1645,8 @@ pub(crate) fn outlines(ir: &mut Ir, shapes: &[Arc<VShape>], t: Time, size: [f64;
         let r = m.apply([q[0] * size[0], q[1] * size[1], 1.0]);
         [r[0] / r[2], r[1] / r[2]]
     };
-    let cover = |ir: &mut Ir, lines: Vec<Line>, weight: f32, invert: bool| {
-        let j = Job::new(vec![Part { lines, weight }], false, soft, expand, invert);
+    let cover = |ir: &mut Ir, lines: Vec<Line>, weight: f32, invert: bool, wider: f64| {
+        let j = Job::new(vec![Part { lines, weight }], false, soft, expand + wider, invert);
         let rod = j.area;
         ir.push(Op::Raster(Arc::new(j)), &[], &[], true, rod)
     };
@@ -1623,8 +1673,9 @@ pub(crate) fn outlines(ir: &mut Ir, shapes: &[Arc<VShape>], t: Time, size: [f64;
         let pts = s.at(t);
         let pts = if spline { pn_model::vector::b_spline(&pts, false) } else { pts };
         let l = outline::line(&pts, false, &map, k, 0.03);
+        let wider = s.expand_at(t) as f64 * k;
         // neighbours that are simply added are drawn together
-        if s.op == ShapeOp::Add && !s.invert && s.opacity == 1.0 && l.feather.is_empty() {
+        if s.op == ShapeOp::Add && !s.invert && s.opacity == 1.0 && l.feather.is_empty() && wider == 0.0 {
             match &mut open {
                 Some((v, _)) => v.push(l),
                 None => open = Some((vec![l], 1.0)),
@@ -1632,14 +1683,14 @@ pub(crate) fn outlines(ir: &mut Ir, shapes: &[Arc<VShape>], t: Time, size: [f64;
             continue;
         }
         if let Some((v, w)) = open.take() {
-            let x = cover(ir, v, w, false);
+            let x = cover(ir, v, w, false, 0.0);
             acc = Some(join(ir, acc, x, ShapeOp::Add))
         }
-        let x = cover(ir, vec![l], s.opacity, s.invert);
+        let x = cover(ir, vec![l], s.opacity, s.invert, wider);
         acc = Some(join(ir, acc, x, s.op))
     }
     if let Some((v, w)) = open {
-        let x = cover(ir, v, w, false);
+        let x = cover(ir, v, w, false, 0.0);
         acc = Some(join(ir, acc, x, ShapeOp::Add))
     }
     acc.unwrap_or_else(|| ir.push(Op::Px(Px::new("px_one")), &[], &[[0.0; 4]], true, Area::EMPTY))

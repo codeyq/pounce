@@ -15,7 +15,8 @@ static NEW: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// What `project_settings`, `color_manage`, `media_location` and `variables` read of the project, without its name and notes and what is open.
 fn settings(k: &Kit) -> Value {
     let mut s = k.ok("project_settings", json!({"op": "get"}));
-    for x in ["name", "notes", "timeline"] {
+    // (how a project is decoded while it plays is of this Mac, not of the project)
+    for x in ["name", "notes", "timeline", "decode"] {
         s.as_object_mut().unwrap().remove(x);
     }
     let f = k.ok("media_location", json!({"op": "get"}))["folders"].clone();

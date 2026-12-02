@@ -75,7 +75,7 @@ impl Part<'_> {
     }
 }
 fn does(n: &Node) -> bool {
-    n.kind == NodeType::Fx || set(n).next().is_some() || n.curves != Curves::default() || !n.lut.is_empty()
+    n.kind == NodeType::Fx || set(n).next().is_some() || n.bends() || !n.lut.is_empty()
 }
 /// What the group of a clip does to its picture, in words; None: nothing.
 pub(super) fn of_group(p: &Project, c: &Clip) -> Option<String> {
@@ -88,7 +88,7 @@ pub(super) fn of_group(p: &Project, c: &Clip) -> Option<String> {
             for n in x.used() {
                 let mut add = |s: String| if !names.contains(&s) { names.push(s) };
                 set(n).for_each(|id| add(schemas::node().def(id).map_or(id, |d| d.en).to_string()));
-                (n.curves != Curves::default()).then(|| add("curves".into()));
+                (n.bends()).then(|| add("curves".into()));
                 (!n.windows.is_empty()).then(|| add("windows".into()));
                 (!n.lut.is_empty()).then(|| add(format!("LUT {}", n.lut)));
                 (n.kind == NodeType::Fx).then(|| add(format!("effect {}", n.fx)));
@@ -131,9 +131,16 @@ pub(super) fn group_goes_on(p: &Project, clips: &[Id]) {
         }
     }
 }
-/// The correction of a clip, and the node that it is of: the first corrector of its own that does something, else the first of its group's before, else after.
+/// The correction of a clip, and the nodes that it is of: all of them where they are one CDL together, else the first corrector of its own that does
+/// something, else the first of its group's before, else after.
 pub(super) fn cdl(p: &Project, c: &Clip) -> (Option<String>, pc::cdl::Cdl) {
     let all = parts(p, c);
+    if let [x] = &all[..]
+        && let Some(d) = whole(p, x.grade)
+    {
+        let nodes: Vec<String> = x.used().iter().map(|n| format!("node:{}/{}", x.owner, n.id)).collect();
+        return (Some(nodes.join(", ")).filter(|n| !n.is_empty()), pc::cdl::Cdl { slope: d.slope, offset: d.offset, power: d.power, sat: d.sat });
+    }
     let mut order: Vec<&Part> = all.iter().filter(|x| x.of.is_empty()).collect();
     order.extend(all.iter().filter(|x| !x.of.is_empty()));
     let hit = order.iter().find_map(|x| Some((x, x.used().into_iter().find(|n| n.kind == NodeType::Corrector)?)));
@@ -141,6 +148,11 @@ pub(super) fn cdl(p: &Project, c: &Clip) -> (Option<String>, pc::cdl::Cdl) {
         Some((x, n)) => (Some(format!("node:{}/{}", x.owner, n.id)), super::color::node_cdl(n)),
         None => (None, Default::default()),
     }
+}
+/// The whole grade as a CDL, in the space that the project works in.
+pub(super) fn whole(p: &Project, g: &Grade) -> Option<cdl::Cdl> {
+    let grey = pn_render::grade::pivot_auto(pc::space(&p.color.working)) as f64;
+    cdl::whole(g, Some(grey))
 }
 /// Clips inside of a compound or multicam clip that have a grade.
 fn graded_inside(p: &Project, c: &Clip, seen: &mut Vec<Id>) -> usize {
@@ -241,9 +253,10 @@ pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
     for c in clips {
         let at = &place(c);
         let taken = cdl(p, c).0;
+        let all = matches!(&parts(p, c)[..], [x] if whole(p, x.grade).is_some());
         for x in parts(p, c) {
             let of = &x.of;
-            for n in x.used() {
+            for n in x.used().into_iter().filter(|_| !all) {
                 if taken.as_deref() == Some(&*format!("node:{}/{}", x.owner, n.id)) {
                     for id in set(n).filter(|id| !cdl::CARRIED.contains(id)) {
                         out.dropped(control(id) + of, 1, at)
@@ -263,7 +276,7 @@ pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
                     }
                     out.dropped(format!("effects inside grades{of}"), (n.kind == NodeType::Fx) as usize, at);
                 }
-                out.dropped(format!("curves of a grade{of}"), (n.curves != Curves::default()) as usize, at);
+                out.dropped(format!("curves of a grade{of}"), (n.bends()) as usize, at);
                 out.dropped(format!("windows of a grade{of}"), n.windows.len(), at);
                 out.dropped(format!("LUTs of nodes{of}"), !n.lut.is_empty() as usize, at);
             }
@@ -277,7 +290,7 @@ pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
 }
 /// Grading controls that look at the place of a pixel, or at its neighbours in space or time.
 fn local(id: &str) -> bool {
-    matches!(id, "mid_detail" | "key_blur" | "qual_clean" | "qual_grow" | "qual_inout" | "qual_clip") || ["blur", "sharpen", "mist", "nr_"].iter().any(|x| id.starts_with(x))
+    matches!(id, "mid_detail" | "key_blur" | "qual_clean" | "qual_grow" | "qual_inout" | "qual_clip" | "position" | "zoom" | "rotation" | "pitch" | "yaw" | "flip_h" | "flip_v" | "key_moves" | "matte" | "matte_channel" | "matte_offset") || ["blur", "sharpen", "mist", "nr_"].iter().any(|x| id.starts_with(x))
 }
 fn colour_alone(fx: &str) -> bool {
     schemas::video_fx(fx).is_some_and(|s| s.flags & PIXELWISE != 0 && s.flags & (TEMPORAL | GENERATIVE | ANIMATES) == 0)

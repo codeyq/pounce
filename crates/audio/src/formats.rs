@@ -40,6 +40,15 @@ pub(crate) fn map(channels: usize, mode: u8, file: &str, f: ChannelFormat) -> Ch
 pub(crate) fn ordered(channels: usize, mode: u8, file: &str, f: ChannelFormat, order: &[u8]) -> ChannelMap {
     put(map(channels, mode, file, f), channels, order)
 }
+/// How much of every channel of its recording a clip has on the left and on the right; `None`: it is two sides already.
+pub fn of_clip(p: &pn_model::Project, c: &pn_model::Clip, f: ChannelFormat) -> Option<Vec<[f32; 2]>> {
+    let m = p.media_item(c.media).filter(|_| c.kind == pn_model::ClipKind::Media)?;
+    let n = crate::recorded::count(m, c.stream);
+    let mode = if c.channel_mode == 0 { m.channel_mode } else { c.channel_mode };
+    let order = if c.channel_order.is_empty() { &m.channel_order } else { &c.channel_order };
+    let layout = m.info.audio.get(c.stream as usize).map_or("", |s| s.layout.as_str());
+    Some(gains(&ordered(n, mode, layout, f, order), n))
+}
 /// Whether a file with that many channels has something on a pair (from 0) of a track that keeps its channels. What a clip chose for itself, and what is
 /// stereo or mono, is L and R.
 pub(crate) fn on_pair(channels: usize, mode: u8, f: ChannelFormat, pair: usize) -> bool {

@@ -321,6 +321,11 @@ impl Face {
         t.iter().map(|t| [t.width as f32, t.height as f32]).collect()
     }
     /// No font has the character: its box with the question mark.
+    /// The outline of a glyph, y up.
+    pub(crate) fn glyph_outline(&self, gid: u16) -> Vec<Seg> {
+        // SAFETY: a valid font, no transform.
+        unsafe { self.0.path_for_glyph(gid, std::ptr::null()) }.map_or(vec![], |p| segments(&p))
+    }
     pub fn is_last_resort(&self) -> bool {
         self.name() == "LastResort"
     }

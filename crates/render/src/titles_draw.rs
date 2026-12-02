@@ -517,7 +517,7 @@ fn draw(
         true => (sx0, sy0, sx1.saturating_sub(sx0).max(1).next_multiple_of(64), sy1.saturating_sub(sy0).max(1).next_multiple_of(64)),
         false => (0, 0, w, h),
     };
-    let out = q.texture(tw, th, fmt::RGBA16F);
+    let out = q.drawn(tw, th, fmt::RGBA16F);
     u.at = [ox as f32, oy as f32, 0.0, 0.0];
     let p_comp = pso("title_full_vs", "title_comp_fs", out.format(), Blend::None)?;
     let colors = parts(&dr.colors, &dr.still_colors);

@@ -12,6 +12,7 @@ const DIRECTION: &[&str] = &["horizontal", "vertical"];
 const BREAKING: &[&str] = &["normal", "strict", "loose", "anywhere"];
 const BALANCE: &[&str] = &["auto", "even", "fill"];
 const FILL: &[&str] = &["solid", "linear", "radial"];
+const FRAME_FIT: &[&str] = &["overflow", "shrink"];
 const PATH: &[&str] = &["none", "circle", "points"];
 const SCOPE: &[&str] = &["title", "line", "word", "character"];
 const STROKE_FILL: &[&str] = &["solid", "gradient"];
@@ -208,6 +209,9 @@ pub(crate) static TITLE: [ParamDef; tt::COUNT] = [
     f("path_radius", "Path Radius", "路径半径", 0.3, [-4., 4.], [-1., 1.], "", "path"),
     f("path_offset", "Along the Path", "沿路径移动", 0., [-1000., 1000.], [-100., 100.], "%", "path"),
     txt("path_points", "Path Points", "路径控制点", "path"),
+    // a frame that the text stands in; 0: it is as high as it is
+    f("frame_height", "Frame Height", "文本框高度", 0., [0., 4.], U, "", "layout"),
+    ch("frame_fit", "Too Much Text", "文字放不下时", FRAME_FIT, 0, "layout"),
 ];
 
 const fn preset(id: &'static str, en: &'static str, zh: &'static str, cat: &'static str, json: &'static str) -> TitlePreset {

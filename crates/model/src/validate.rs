@@ -3,7 +3,8 @@ use crate::edit::{Src, after_cut, before_cut, max_inputs, nests, settle_sequence
 use crate::comp::{Comp, timelines_of};
 use crate::model::*;
 use pn_base::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::ids::{HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Larger ids are damage: they would leave no room for new ones.
@@ -20,7 +21,7 @@ fn grade_errors(g: &Grade, next: Id, out: &mut Vec<String>, at: &dyn Fn() -> Str
             return;
         }
     }
-    let mut ids = HashSet::with_capacity(g.nodes.len());
+    let mut ids = HashSet::with_capacity_and_hasher(g.nodes.len(), Default::default());
     for n in &g.nodes {
         if n.id == 0 || n.id >= next || !ids.insert(n.id) {
             out.push(format!("{}: bad node id {}", at(), n.id));
@@ -28,7 +29,7 @@ fn grade_errors(g: &Grade, next: Id, out: &mut Vec<String>, at: &dyn Fn() -> Str
         if n.inputs.len() > max_inputs(n.kind) {
             out.push(format!("{}: node {} has too many inputs", at(), n.id));
         }
-        let mut windows = HashSet::with_capacity(n.windows.len());
+        let mut windows = HashSet::with_capacity_and_hasher(n.windows.len(), Default::default());
         for w in &n.windows {
             if w.id == 0 || w.id >= next || !windows.insert(w.id) {
                 out.push(format!("{}: bad window id {}", at(), w.id));
@@ -58,12 +59,14 @@ pub(crate) fn clip_errors(p: &Project, s: &Sequence, k: TrackKind, c: &Clip) -> 
     bad(c.dur.0 <= 0, "no duration");
     bad(c.start.0 < 0, "starts before 0");
     bad(c.start > MAX_T || c.dur > MAX_T || c.src_in > MAX_T || c.key_origin.abs() > MAX_T, "time out of range");
+    bad(!came_from(&c.keys_from), "its keyframes come from an impossible length");
     let frame = s.rate.frame_dur().0.max(1);
     bad(k != TrackKind::Audio && (c.start.0 % frame != 0 || c.dur.0 % frame != 0), "not on the frame grid");
     bad(!(c.speed.is_finite() && c.speed > 0.0), "bad speed");
     bad(c.src_in.0 < 0, "negative source in");
     bad(c.remap.windows(2).any(|w| w[0].t >= w[1].t), "unsorted speed ramp");
     bad(c.remap.iter().any(|p| p.t.abs() > MAX_T || p.src.abs() > MAX_T), "speed ramp out of range");
+    bad(c.remap.iter().any(|p| !p.ease_sound()), "bad curve of a speed ramp");
     bad(c.fade_in.0 < 0 || c.fade_out.0 < 0 || c.fade_in > c.dur || c.fade_out > c.dur - c.fade_in, "fades longer than the clip");
     let parts = [(c.fade_in, c.fade_in_part), (c.fade_out, c.fade_out_part)];
     bad([c.life.before, c.life.after].iter().any(|t| t.0 < 0 || *t > MAX_T), "bad part of its life");
@@ -80,7 +83,7 @@ pub(crate) fn clip_errors(p: &Project, s: &Sequence, k: TrackKind, c: &Clip) -> 
     bad(!c.takes.is_empty() && c.take as usize >= c.takes.len(), "missing take");
     bad(c.link >= p.next_id, "bad link id");
     bad(c.group != 0 && !p.groups.iter().any(|g| g.id == c.group), "missing grade group");
-    let mut effects = HashSet::with_capacity(c.fx.len() + c.afx.len());
+    let mut effects = HashSet::with_capacity_and_hasher(c.fx.len() + c.afx.len(), Default::default());
     for e in c.fx.iter().chain(&c.afx) {
         bad(e.id == 0 || e.id >= p.next_id || !effects.insert(e.id), "bad effect id");
     }
@@ -90,6 +93,7 @@ pub(crate) fn clip_errors(p: &Project, s: &Sequence, k: TrackKind, c: &Clip) -> 
     bad(crate::rich::problem(&c.runs).is_some(), "bad runs of characters");
     bad(c.markers.iter().any(|m| m.dur.0 < 0 || m.t.abs() > MAX_T || m.dur > MAX_T), "bad marker time");
     bad(c.markers.iter().any(|m| m.chapter.is_some()), "a chapter on a clip");
+    bad(!c.markers.iter().all(crate::drawn::shapes_sound), "bad shapes of a marker");
     for g in c.grade.iter().chain(&c.versions) {
         grade_errors(g, p.next_id, &mut out, &|| format!("clip {} '{}'", c.id, c.name));
     }
@@ -100,7 +104,7 @@ fn nesting_cycles(p: &Project) -> Vec<Id> {
     let inner = |s: &Sequence| -> HashSet<Id> { s.tracks().flat_map(|t| &t.clips).flat_map(|c| timelines_of(p, c)).collect() };
     let nested: BTreeMap<Id, HashSet<Id>> = p.sequences.iter().map(|(id, s)| (*id, inner(s))).collect();
     // what nothing nests lies in no circle, nor what only that nests: usually that is everything
-    let mut users: HashMap<Id, usize> = HashMap::new();
+    let mut users: HashMap<Id, usize> = HashMap::default();
     nested.values().flatten().for_each(|x| *users.entry(*x).or_default() += 1);
     let mut free: Vec<Id> = nested.keys().copied().filter(|id| !users.contains_key(id)).collect();
     let mut nested = nested;
@@ -114,7 +118,7 @@ fn nesting_cycles(p: &Project) -> Vec<Id> {
         }
     }
     let reach = |from: Id| {
-        let (mut seen, mut todo) = (HashSet::new(), vec![from]);
+        let (mut seen, mut todo) = (HashSet::default(), vec![from]);
         while let Some(id) = todo.pop() {
             todo.extend(nested.get(&id).into_iter().flatten().copied().filter(|n| seen.insert(*n)));
         }
@@ -125,7 +129,7 @@ fn nesting_cycles(p: &Project) -> Vec<Id> {
 
 /// What is wrong with the transcripts of a media item.
 pub(crate) fn transcript_errors(m: &MediaItem) -> Vec<String> {
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let errors = m.transcripts.iter().filter_map(|t| {
         let first = seen.insert((t.stream, t.language.as_str()));
         t.errors().or((!first).then_some("two in the same language"))
@@ -134,7 +138,7 @@ pub(crate) fn transcript_errors(m: &MediaItem) -> Vec<String> {
 }
 pub(crate) fn mend_transcripts(m: &mut MediaItem) {
     m.transcripts.iter_mut().for_each(|t| Arc::make_mut(t).repair());
-    let mut seen: HashSet<(u32, String)> = HashSet::new();
+    let mut seen: HashSet<(u32, String)> = HashSet::default();
     m.transcripts.retain(|t| seen.insert((t.stream, t.language.clone())));
 }
 pub(crate) fn mend_comments(s: &mut Sequence) {
@@ -158,7 +162,7 @@ pub(crate) fn take_sound(t: &Take) -> bool {
         && within(t.dur)
         && t.dur.0 >= 0
         && (0.01..=100.0).contains(&t.speed)
-        && t.remap.iter().all(|p| within(p.t) && within(p.src) && p.src.0 >= 0)
+        && t.remap.iter().all(|p| within(p.t) && within(p.src) && p.src.0 >= 0 && p.ease_sound())
         && t.remap.windows(2).all(|w| w[0].t < w[1].t)
 }
 pub(crate) fn mend_take(t: &mut Take) {
@@ -166,17 +170,22 @@ pub(crate) fn mend_take(t: &mut Take) {
     (t.src_in, t.key_origin, t.dur) = (within(t.src_in).max(Time::ZERO), within(t.key_origin), within(t.dur).max(Time::ZERO));
     t.speed = if t.speed.is_finite() && t.speed > 0.0 { t.speed.clamp(0.01, 100.0) } else { 1.0 };
     t.remap.retain(|p| p.t.abs() <= MAX_T && (0..=MAX_T.0).contains(&p.src.0));
+    t.remap.iter_mut().filter(|p| !p.ease_sound()).for_each(|p| p.ease = crate::EASE_DEFAULT);
     t.remap.sort_by_key(|p| p.t);
     t.remap.dedup_by_key(|p| p.t);
 }
 /// Bins from which no way leads to the root.
+fn mend_shapes(m: &mut Marker) {
+    m.shapes.retain(|x| x.problem().is_none());
+    m.shapes.truncate(crate::drawn::MAX_SHAPES);
+}
 fn rootless(bins: &[Bin]) -> Vec<Id> {
     let parent: HashMap<Id, Id> = bins.iter().map(|b| (b.id, b.parent)).collect();
     // what is known of a bin: whether it leads to the root
-    let mut known: HashMap<Id, bool> = HashMap::from([(0, true)]);
+    let mut known: HashMap<Id, bool> = [(0, true)].into_iter().collect();
     for b in bins {
         let (mut way, mut at) = (vec![], b.id);
-        let mut on_it = HashSet::new();
+        let mut on_it = HashSet::default();
         let leads = loop {
             if let Some(k) = known.get(&at) {
                 break *k;
@@ -219,6 +228,9 @@ pub fn validate(p: &Project) -> Vec<String> {
     ids.extend(p.groups.iter().map(|x| (x.id, "grade group")));
     ids.extend(p.groups.iter().flat_map(|x| &x.fx).map(|e| (e.id, "effect")));
     ids.extend(p.queue.iter().map(|x| (x.id, "job")));
+    if !crate::drawn::fields_sound(p) {
+        out.push("bad fields of media".into());
+    }
     out.extend(rootless(&p.bins).into_iter().map(|b| format!("bin {b} has no way to the root")));
     for x in &p.stills {
         grade_errors(&x.grade, p.next_id, &mut out, &|| format!("still {}", x.id));
@@ -230,7 +242,7 @@ pub fn validate(p: &Project) -> Vec<String> {
     if p.active_sequence != 0 && !p.sequences.contains_key(&p.active_sequence) {
         out.push("the active timeline is missing".into());
     }
-    let mut links: HashMap<Id, Id> = HashMap::new();
+    let mut links: HashMap<Id, Id> = HashMap::default();
     for (k, s) in &p.sequences {
         ids.push((s.id, "timeline"));
         ids.extend(s.markers.iter().map(|m| (m.id, "marker")));
@@ -243,6 +255,8 @@ pub fn validate(p: &Project) -> Vec<String> {
         bad(s.bin != 0 && !bins.contains_key(&s.bin), "in a missing bin");
         bad(!timeline_rate(s.rate) || !crate::load::size_ok(s.width, s.height) || s.sample_rate == 0, "bad format");
         bad(s.markers.iter().any(|m| m.t.0 < 0 || m.dur.0 < 0 || m.t > MAX_T || m.dur > MAX_T || m.chapter.as_ref().is_some_and(|c| c.thumb.abs() > MAX_T)), "bad marker time");
+        bad(!s.markers.iter().all(crate::drawn::shapes_sound), "bad shapes of a marker");
+        bad(!crate::drawn::guides_sound(s), "bad guides");
         bad(!comments_sound(s), "bad comment");
         if !timeline_rate(s.rate) {
             continue;
@@ -330,8 +344,7 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
         && same_ids(&a.groups, &b.groups, |g| g.id)
         && same_ids(&a.stills, &b.stills, |s| s.id)
         && same_ids(&a.queue, &b.queue, |j| j.id)
-        && a.media.len() == b.media.len()
-        && a.media.keys().eq(b.media.keys())
+        && (a.media.same(&b.media) || a.media.keys().eq(b.media.keys()))
         && a.sequences.keys().eq(b.sequences.keys())
         && a.comps.len() == b.comps.len()
         && a.comps.iter().zip(&b.comps).all(|(x, y)| x.0 == y.0 && Arc::ptr_eq(x.1, y.1))
@@ -341,7 +354,8 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
     }
     let in_bin = |bin: Id| bin == 0 || a.bins.iter().any(|b| b.id == bin);
     let sound = |m: &MediaItem, o: &MediaItem| limit_sound(m) && (m.transcripts == o.transcripts || transcript_errors(m).is_empty());
-    if a.media.iter().zip(b.media.values()).any(|((k, m), o)| !Arc::ptr_eq(m, o) && (m.id != *k || !in_bin(m.bin) || !sound(m, o))) {
+    let media = !a.media.same(&b.media);
+    if media && a.media.iter().zip(b.media.values()).any(|((k, m), o)| !Arc::ptr_eq(m, o) && (m.id != *k || !in_bin(m.bin) || !sound(m, o))) {
         return false;
     }
     let mut errors = vec![];
@@ -354,7 +368,7 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
     for (x, o) in a.stills.iter().zip(&b.stills) {
         grade(Some(&x.grade), Some(&o.grade));
     }
-    for (m, o) in a.media.values().zip(b.media.values()).filter(|(m, o)| !Arc::ptr_eq(m, o)) {
+    for (m, o) in a.media.values().zip(b.media.values()).filter(|(m, o)| media && !Arc::ptr_eq(m, o)) {
         for (i, g) in m.grades.iter().enumerate() {
             grade(Some(g), o.grades.get(i));
         }
@@ -377,7 +391,7 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
     let mut nested = false;
     for ((k, s), o) in a.sequences.iter().zip(b.sequences.values()).filter(|((_, s), o)| !Arc::ptr_eq(s, o)) {
         let thumb = |m: &Marker| m.chapter.as_ref().is_none_or(|c| c.thumb.abs() <= MAX_T);
-        let marks = s.markers.iter().all(|m| m.t.0 >= 0 && m.dur.0 >= 0 && m.t <= MAX_T && m.dur <= MAX_T && thumb(m)) && comments_sound(s);
+        let marks = s.markers.iter().all(|m| m.t.0 >= 0 && m.dur.0 >= 0 && m.t <= MAX_T && m.dur <= MAX_T && thumb(m) && crate::drawn::shapes_sound(m)) && comments_sound(s) && crate::drawn::guides_sound(s);
         // clips elsewhere name its tracks
         if [TrackKind::Video, TrackKind::Audio].into_iter().any(|k| s.list(k).len() < o.list(k).len()) {
             return false;
@@ -437,6 +451,10 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
                         if crate::links::linked(c) || c.kind == ClipKind::Comp || c.fx.iter().any(|f| f.comp != 0) {
                             return false;
                         }
+                    }
+                    // (longer than the clip: what it goes on with decides, and that may be what the edit changed)
+                    if c.head.as_ref().is_some_and(|h| after_cut(h) > c.dur + fd) || c.tail.as_ref().is_some_and(|x| x.dur > c.dur + fd) {
+                        return false;
                     }
                     if let Some(l) = left {
                         let end = l.end();
@@ -574,13 +592,13 @@ fn repair_grade(g: &mut Arc<Grade>, ids: &mut Ids) {
         return;
     }
     let g = Arc::make_mut(g);
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     for n in &mut g.nodes {
         if n.id == 0 || n.id >= MAX_ID || !seen.insert(n.id) {
             n.id = ids.fresh();
             seen.insert(n.id);
         }
-        let mut wins = HashSet::new();
+        let mut wins = HashSet::default();
         for w in &mut n.windows {
             if w.id == 0 || w.id >= MAX_ID || !wins.insert(w.id) {
                 w.id = ids.fresh();
@@ -617,6 +635,12 @@ fn repair_grade(g: &mut Arc<Grade>, ids: &mut Ids) {
         }
     }
 }
+/// Nothing, or a length that a clip can have had, with keyframes in their order.
+fn came_from(f: &Option<Arc<KeysFrom>>) -> bool {
+    let ok = |t: Time| (1..=MAX_T.0).contains(&t.0);
+    let key = |k: &(Time, Time, bool)| k.0.abs() <= MAX_T && k.1.abs() <= MAX_T;
+    f.as_ref().is_none_or(|f| f.go != KeysGo::Content && ok(f.base) && ok(f.len) && f.keys.iter().all(key) && f.keys.is_sorted_by(|a, b| a.0 < b.0 && a.1 <= b.1))
+}
 /// None = nothing usable is left of the clip.
 fn repair_clip(mut c: Clip, k: TrackKind, rate: FrameRate, ids: &mut Ids, groups: &HashSet<Id>) -> Option<Clip> {
     ids.claim(&mut c.id);
@@ -625,6 +649,9 @@ fn repair_clip(mut c: Clip, k: TrackKind, rate: FrameRate, ids: &mut Ids, groups
     }
     let keep = |t: Time| if t.abs() > MAX_T { Time::ZERO } else { t };
     (c.src_in, c.key_origin) = (keep(c.src_in).max(Time::ZERO), keep(c.key_origin));
+    if !came_from(&c.keys_from) {
+        c.keys_from = None
+    }
     if !c.speed.is_finite() || c.speed == 0.0 {
         c.speed = 1.0;
     }
@@ -641,6 +668,7 @@ fn repair_clip(mut c: Clip, k: TrackKind, rate: FrameRate, ids: &mut Ids, groups
         c.dur = (end - c.start).max(rate.frame_dur());
     }
     c.remap.retain(|p| p.t.abs() <= MAX_T && p.src.abs() <= MAX_T);
+    c.remap.iter_mut().filter(|p| !p.ease_sound()).for_each(|p| p.ease = crate::EASE_DEFAULT);
     c.remap.sort_by_key(|p| p.t);
     c.remap.dedup_by_key(|p| p.t);
     c.fit_fades();
@@ -662,7 +690,7 @@ fn repair_clip(mut c: Clip, k: TrackKind, rate: FrameRate, ids: &mut Ids, groups
     if c.link >= MAX_ID {
         c.link = 0;
     }
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     for e in c.fx.iter_mut().chain(&mut c.afx) {
         if e.id == 0 || e.id >= MAX_ID || !seen.insert(e.id) {
             e.id = ids.fresh();
@@ -674,6 +702,7 @@ fn repair_clip(mut c: Clip, k: TrackKind, rate: FrameRate, ids: &mut Ids, groups
     c.runs.truncate(crate::rich::MOST_RUNS);
     c.markers.retain(|m| m.t.abs() <= MAX_T && m.dur.0 >= 0 && m.dur <= MAX_T);
     c.markers.iter_mut().for_each(|m| (m.chapter, _) = (None, ids.claim(&mut m.id)));
+    c.markers.iter_mut().filter(|m| !crate::drawn::shapes_sound(m)).for_each(mend_shapes);
     c.grade.iter_mut().chain(&mut c.versions).for_each(|g| repair_grade(g, ids));
     Some(c)
 }
@@ -690,7 +719,7 @@ fn usable(p: &mut Project) {
     }
     // a clip whose partners are gone; on a locked track nothing changes
     for s in p.sequences.values_mut() {
-        let mut n: HashMap<Id, usize> = HashMap::new();
+        let mut n: HashMap<Id, usize> = HashMap::default();
         s.tracks().flat_map(|t| &t.clips).for_each(|c| *n.entry(c.link).or_default() += 1);
         let alone = |c: &Clip| c.link != 0 && n[&c.link] < 2;
         if s.tracks().any(|t| !t.locked && t.clips.iter().any(|c| alone(c))) {
@@ -710,7 +739,7 @@ pub fn repair(p: &mut Project) {
     if validate(p).is_empty() {
         return;
     }
-    let mut ids = Ids { used: HashSet::new(), next: highest_id(p) + 1 };
+    let mut ids = Ids { used: HashSet::default(), next: highest_id(p) + 1 };
     ids.next = ids.next.max(if p.next_id < MAX_ID { p.next_id } else { 0 });
     // containers keyed by id: the key wins
     for (k, m) in std::mem::take(&mut p.media) {
@@ -723,7 +752,7 @@ pub fn repair(p: &mut Project) {
         p.media.insert(id, m);
     }
     let keys: Vec<Id> = p.sequences.keys().copied().collect();
-    let mut new_key = HashMap::new();
+    let mut new_key = HashMap::default();
     for k in keys {
         let mut id = k;
         ids.claim(&mut id);
@@ -784,7 +813,7 @@ pub fn repair(p: &mut Project) {
         }
     }
     let groups: HashSet<Id> = p.groups.iter().map(|g| g.id).collect();
-    let mut links: HashMap<Id, Id> = HashMap::new();
+    let mut links: HashMap<Id, Id> = HashMap::default();
     for (k, s) in std::mem::take(&mut p.sequences) {
         let mut s = Arc::unwrap_or_clone(s);
         s.id = new_key[&k];
@@ -803,12 +832,14 @@ pub fn repair(p: &mut Project) {
             (m.t, m.dur) = (m.t.max(Time::ZERO), m.dur.max(Time::ZERO));
             m.chapter.iter_mut().for_each(|c| c.thumb = c.thumb.clamp(-MAX_T, MAX_T));
         });
+        s.markers.iter_mut().filter(|m| !crate::drawn::shapes_sound(m)).for_each(mend_shapes);
+        crate::drawn::mend_guides(&mut s);
         mend_comments(&mut s);
         if let Some(g) = &mut s.grade {
             repair_grade(g, &mut ids);
         }
         repair_effects(&mut s.fx, &mut ids);
-        let mut own: HashMap<Id, Id> = HashMap::new();
+        let mut own: HashMap<Id, Id> = HashMap::default();
         let (me, rate) = (s.id, s.rate);
         for kind in KINDS {
             let mut spill: Vec<Clip> = vec![];
@@ -860,7 +891,7 @@ pub fn repair(p: &mut Project) {
 }
 /// Placeholders for compositions that clips and effects refer to but the file lacks.
 fn missing_comps(p: &mut Project, ids: &mut Ids) {
-    let mut lost: HashMap<Id, Id> = HashMap::new();
+    let mut lost: HashMap<Id, Id> = HashMap::default();
     let uses = |c: &Clip| [(c.kind == ClipKind::Comp).then_some(c.comp)].into_iter().flatten().chain(c.fx.iter().filter(|f| f.kind == "comp").map(|f| f.comp)).collect::<Vec<_>>();
     let wanted: Vec<(Id, String)> =
         p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).flat_map(|c| uses(c).into_iter().map(|i| (i, c.name.clone()))).collect();
@@ -976,7 +1007,7 @@ fn missing_references(p: &mut Project, ids: &mut Ids, renamed: &HashMap<Id, Id>)
             p.sequences[id].tracks().flat_map(|t| &t.clips).filter(|c| moved(c)).map(|c| (c.id, renamed[&c.sequence])).collect();
         for (clip, to) in hits {
             if let Ok(c) = p.clip_mut(*id, clip) {
-                c.sequence = to;
+                crate::samples::shows_copy(c, to)
             }
         }
         let (media, seqs): (HashSet<Id>, HashSet<Id>) = (p.media.keys().copied().collect(), p.sequences.keys().copied().collect());

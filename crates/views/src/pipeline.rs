@@ -42,7 +42,10 @@ pub const STRINGS: &[Entry] = &[
     ("pipe.n_clips", "{n} clips", "{n} 个片段"),
     ("pipe.drt_pounce", "Pounce", "Pounce"),
     ("pipe.drt_filmic", "Filmic", "胶片"),
-    ("pipe.drt_aces", "ACES", "ACES"),
+    ("pipe.drt_aces", "ACES tone", "ACES 影调"),
+    ("pipe.drt_aces2", "ACES 2.0", "ACES 2.0"),
+    ("pipe.aces_output", "ACES output", "ACES 输出"),
+    ("pipe.aces_other", "Another output", "其他输出"),
     ("pipe.drt_hue", "True hue", "保色相"),
     ("pipe.drt_none", "None", "无"),
 ];
@@ -234,7 +237,7 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
     let (r, _) = row(ui, &mut ys, tr("pipe.nodes"), Level::Clip.name(), None);
     let text = nodes.to_string();
     let id = ui.make_id("nodes");
-    let o = ui.interact(r, id, Sense::CLICK);
+    let o = ui.interact(r, id, Sense::PART);
     ui.draw.text_in(r.inset2(8.0, 0.0), &text, N11, if o.hovered { t.text_1 } else { t.text_2 }, Align::Left);
     ui.node(id, "nodes", r, Role::Link, tr("pipe.nodes").text, |x| {
         x.value(text.clone());
@@ -286,7 +289,7 @@ fn project_steps(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project, p
         Part::Output => ("output", tr("pipe.output"), p.color.output.clone(), level(same(&p.color.output, &d.output))),
     };
     let items: Vec<Choice> = match part {
-        Part::Drt => [("pounce", "pipe.drt_pounce"), ("filmic", "pipe.drt_filmic"), ("aces", "pipe.drt_aces"), ("hue", "pipe.drt_hue"), ("none", "pipe.drt_none")]
+        Part::Drt => [("pounce", "pipe.drt_pounce"), ("filmic", "pipe.drt_filmic"), ("aces", "pipe.drt_aces"), ("aces2", "pipe.drt_aces2"), ("hue", "pipe.drt_hue"), ("none", "pipe.drt_none")]
             .iter()
             .map(|x| Choice::new(x.0, tr(x.1).text))
             .collect(),
@@ -301,6 +304,28 @@ fn project_steps(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project, p
     if w.show(ui, &mut i).changed {
         let label = format!("{} · {}", name.text, p.name);
         s.run(ui, "color_manage", json!({"op": "set", "values": {key: items[i].key}, "label": label}));
+    }
+    if part == Part::Output && p.color.drt == "aces2" {
+        aces_output(s, ui, ys, p);
+    }
+}
+/// Outputs of ACES 2.0 by name: each is an output, a peak and the gamut that colours stay in.
+fn aces_output(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project) {
+    use pn_color::aces_outputs::{OUTPUTS, output_of};
+    let name = tr("pipe.aces_output");
+    let space = pn_color::find_space(&p.color.output).map_or(p.color.output.as_str(), |d| d.id);
+    let now = output_of(space, p.color.peak_nits, &p.color.gamut_limit).filter(|_| p.color.white.is_empty());
+    let names: Vec<String> = OUTPUTS.iter().map(|o| o.name()).collect();
+    let mut items: Vec<Choice> = OUTPUTS.iter().zip(&names).map(|(o, n)| Choice::new(o.id, n)).collect();
+    let at = now.and_then(|n| OUTPUTS.iter().position(|o| o.id == n.id));
+    if at.is_none() {
+        items.push(Choice::new("", tr("pipe.aces_other").text));
+    }
+    let mut i = at.unwrap_or(items.len() - 1);
+    let (r, _) = row(ui, ys, name, Level::Project.name(), None);
+    if Dropdown::new(Caption::keyed("aces_output", name.text), &items).at(r).searchable().show(ui, &mut i).changed && !items[i].key.is_empty() {
+        let label = format!("{} · {}", name.text, p.name);
+        s.run(ui, "color_manage", json!({"op": "set", "values": {"aces_output": items[i].key}, "label": label}));
     }
 }
 /// Built-in looks, camera conversions and files, as (id, name).

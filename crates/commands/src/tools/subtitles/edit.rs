@@ -249,8 +249,8 @@ fn shift(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
         }
     }
     // the other language comes along
-    let links: std::collections::HashSet<Id> = v.iter().filter_map(|x| seq.clip(x.1)).map(|c| c.link).filter(|l| *l != 0).collect();
-    v.extend(seq.subs.iter().flat_map(|t| t.clips.iter().filter(|c| links.contains(&c.link)).map(|c| (t.id, c.id))));
+    let others: Vec<(Id, Id)> = v.iter().filter_map(|x| seq.clip(x.1).map(|c| (x.0, c))).flat_map(|(t, c)| twins(&seq, t, c)).collect();
+    v.extend(others);
     v.sort_unstable();
     v.dedup();
     let (_, info) = app.mutate(a, "Shift subtitles", |p| {

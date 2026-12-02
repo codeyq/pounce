@@ -4,10 +4,12 @@
 mod boxes;
 mod path;
 mod shapes;
+mod soft;
 
 pub use boxes::*;
 pub use path::*;
 pub use shapes::*;
+pub use soft::*;
 
 use super::*;
 use crate::color::Color;
@@ -24,8 +26,10 @@ use std::rc::Rc;
 pub struct PictureMap {
     pub rect: Rect,
     pub size: Vec2,
-    /// What the control lies on is tilted.
+    /// What the control lies on is tilted, or the whole picture is seen elsewhere.
     pub warp: Option<Warp>,
+    /// Of that: how the whole picture is seen.
+    pub view: Option<Warp>,
 }
 /// A plane that is seen tilted: homographies of picture pixels, row by row, there and back.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -42,6 +46,11 @@ impl Warp {
         let back = [c(4, 5, 7, 8), -c(1, 2, 7, 8), c(1, 2, 4, 5), -c(3, 5, 6, 8), c(0, 2, 6, 8), -c(0, 2, 3, 5), c(3, 4, 6, 7), -c(0, 1, 6, 7), c(0, 1, 3, 4)].map(|x| x / det);
         back.iter().chain(&to).all(|x| x.is_finite()).then_some(Warp { to, back })
     }
+    /// This one, then the other.
+    pub fn then(&self, o: &Warp) -> Warp {
+        let mul = |a: &[f64; 9], b: &[f64; 9]| std::array::from_fn(|i| (0..3).map(|k| a[i / 3 * 3 + k] * b[k * 3 + i % 3]).sum());
+        Warp { to: mul(&o.to, &self.to), back: mul(&self.back, &o.back) }
+    }
     fn at(m: &[f64; 9], p: Vec2) -> Vec2 {
         let (x, y) = (p.x as f64, p.y as f64);
         // (past the horizon there is nothing to hold: far away, on the side it came from)
@@ -51,7 +60,7 @@ impl Warp {
 }
 impl PictureMap {
     pub fn new(rect: Rect, size: Vec2) -> PictureMap {
-        PictureMap { rect, size, warp: None }
+        PictureMap { rect, size, warp: None, view: None }
     }
     pub fn scale(&self) -> Vec2 {
         vec2(self.rect.w / self.size.x.max(1.0), self.rect.h / self.size.y.max(1.0))
@@ -70,6 +79,11 @@ impl PictureMap {
     pub fn travel(&self, d: Vec2) -> Vec2 {
         let s = self.scale();
         vec2(d.x / s.x, d.y / s.y)
+    }
+    /// The same for what is moved as a whole, from a place on the screen: in the picture, however tilted what lies in it.
+    pub fn travel_whole(&self, at: Vec2, d: Vec2) -> Vec2 {
+        let m = PictureMap { warp: self.view, ..*self };
+        m.travel_from(at, d)
     }
     /// The same from a place on the screen: on what is tilted it depends on where.
     pub fn travel_from(&self, at: Vec2, d: Vec2) -> Vec2 {
@@ -106,6 +120,8 @@ pub enum OscPart {
     Rotate,
     Anchor,
     Softness(u8),
+    /// The roundness of the corners of a box.
+    Radius,
     /// The outline of an ellipse: both axes.
     Rim,
     Point(u16),
@@ -210,7 +226,8 @@ impl Gizmos {
     }
     /// On a plane that is seen tilted; nothing of the frame is parallel to it, so nothing snaps.
     pub fn warped(mut self, w: Warp) -> Self {
-        self.map.warp = Some(w);
+        // (what it lies on may be tilted or moved as a whole)
+        self.map.warp = Some(self.map.warp.map_or(w, |f| w.then(&f)));
         self.targets(OscTargets::default())
     }
     /// Line with casing.
@@ -236,12 +253,13 @@ impl Gizmos {
             let hit = if near == Some(i) || ui.active() == lid { rect(m.x - 6.0, m.y - 6.0, 12.0, 12.0) } else { rect(0.0, 0.0, 0.0, 0.0) };
             let r = ui.interact(hit, lid, Sense::CLICK | Sense::DRAG);
             if r.hovered || r.held {
-                if l.pts.len() > 1 {
-                    let k = path_distance(&l.pts, l.closed, m).1;
-                    ui.cursor(across(l.pts[k], l.pts[(k + 1) % l.pts.len()]));
-                    let dash = matches!(l.part, OscPart::Softness(_)).then_some((4.0, 3.0, 0.0));
+                if let Some((_, p, k)) = l.near(m) {
+                    ui.cursor(across(p[k], p[(k + 1) % p.len()]));
+                    let dash = matches!(l.part, OscPart::Softness(_) | OscPart::Radius).then_some((4.0, 3.0, 0.0));
                     let c = if r.held { ui.theme.accent } else { ui.theme.osc_line };
-                    ui.draw.polyline_ex(&l.pts, 2.5, &|_| c, l.closed, dash);
+                    for p in l.pieces() {
+                        ui.draw.polyline_ex(p, 2.5, &|_| c, l.closed, dash);
+                    }
                 }
                 ui.set_hint(l.name);
             }
@@ -378,15 +396,29 @@ fn reach(inside: bool, half: f32) -> f32 {
 /// A line of a shape that can be pulled.
 pub(super) struct PullLine {
     pub part: OscPart,
-    /// On the screen; empty while it is not drawn.
-    pub pts: Vec<Vec2>,
+    /// On the screen, in one piece or several; empty while it is not drawn.
+    pub pts: Vec<Vec<Vec2>>,
     pub closed: bool,
     pub name: &'static str,
     pub reach: f32,
 }
+impl PullLine {
+    /// What of it is drawn.
+    pub fn pieces(&self) -> impl Iterator<Item = &Vec<Vec2>> {
+        self.pts.iter().filter(|p| p.len() > 1)
+    }
+    /// How far away it is, and the piece and the stretch of it that are the nearest.
+    pub fn near(&self, m: Vec2) -> Option<(f32, &[Vec2], usize)> {
+        let of = |p| {
+            let (d, k, _) = path_distance(p, self.closed, m);
+            (d, &p[..], k)
+        };
+        self.pieces().map(|p| of(p)).min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+}
 /// The line that a press takes.
 pub(super) fn nearest(lines: &[PullLine], m: Vec2) -> Option<usize> {
-    let far = |l: &PullLine| if l.pts.len() > 1 { path_distance(&l.pts, l.closed, m).0 } else { f32::MAX };
+    let far = |l: &PullLine| l.near(m).map_or(f32::MAX, |n| n.0);
     (0..lines.len()).map(|i| (far(&lines[i]), i)).filter(|x| x.0 <= lines[x.1].reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
 /// Cursor over a line: it moves across its direction.
@@ -400,6 +432,7 @@ impl OscPart {
             OscPart::Edge(i) => 0x100 | i as u32,
             OscPart::Softness(i) => 0x200 | i as u32,
             OscPart::Rim => 0x300,
+            OscPart::Radius => 0x400,
             OscPart::Segment(i) => 0x1_0000 | i as u32,
             OscPart::Point(i) => 0x2_0000 | i as u32,
             _ => 0,
@@ -522,7 +555,7 @@ pub(super) fn drive<T: Clone + PartialEq + 'static>(
     }
     // the whole of it moves in the frame, also where its plane is tilted; a part of it moves on the plane
     let whole = matches!(dr.part, OscPart::Body | OscPart::Anchor);
-    let d = if whole { g.map.travel(dr.travel.total) } else { g.map.travel_from(o.origin, dr.travel.total) };
+    let d = if whole { g.map.travel_whole(o.origin, dr.travel.total) } else { g.map.travel_from(o.origin, dr.travel.total) };
     let pull = Pull { from: o.origin, to: o.origin + dr.travel.total, d, turn: dr.turn, mods: m };
     let start = dr.start.clone();
     let v = apply(ui, &start, dr.part, &pull);
@@ -575,6 +608,7 @@ pub(super) fn part_name(p: OscPart) -> &'static str {
         OscPart::Rotate => tr("ui.rotation").text,
         OscPart::Anchor => tr("ui.anchor").text,
         OscPart::Softness(_) => tr("ui.softness").text,
+        OscPart::Radius => tr("ui.radius").text,
         OscPart::Point(_) => tr("ui.point").text,
         OscPart::Segment(_) => tr("ui.edge").text,
         OscPart::Arm(..) => tr("ui.arm").text,

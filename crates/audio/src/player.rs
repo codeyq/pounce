@@ -10,7 +10,7 @@ use crate::ring::{Cell3, Ring};
 use crate::source::{Assets, announce};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use parking_lot::Mutex;
-use pn_base::{Result, Time, logi, logw};
+use pn_base::{Id, Result, Time, logi, logw};
 use pn_model::{Project, Sequence};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::*};
@@ -302,6 +302,10 @@ enum Cmd {
     /// Takes up the project although nothing plays: its plug-ins open.
     Prepare,
     ResetLoudness,
+    /// A bus that is heard instead of the main output (0: that).
+    Listen(Id),
+    /// Layers that are heard instead of their tracks.
+    Audition(Vec<(Id, Id)>),
     Quit,
 }
 #[derive(PartialEq, Clone, Copy)]
@@ -388,6 +392,11 @@ impl MixThread {
                             }
                         }
                         Cmd::ResetLoudness => self.mixer.reset_loudness(),
+                        Cmd::Audition(of) => self.opts.audition = of,
+                        Cmd::Listen(bus) => {
+                            self.opts.listen = bus;
+                            self.mixer.listen_at(bus);
+                        }
                         Cmd::Speed { speed, at } => turn = Some((speed, at)),
                         // (what was to come later does not any more)
                         c => (go, turn, self.wanted) = (Some(c), None, None),
@@ -719,6 +728,8 @@ pub struct Player {
     /// Held while a transport command is given.
     turn: Mutex<()>,
     offsets: Mutex<BTreeMap<String, f64>>,
+    heard_at: AtomicU64,
+    auditions: Mutex<Vec<(Id, Id)>>,
 }
 impl Player {
     /// Never fails for want of a device: without one the clock runs silently and `stats().device` is None.
@@ -745,7 +756,7 @@ impl Player {
             live: AtomicU64::new(0),
             meters: (0..64).map(|_| Mutex::new((0, MeterFrame::default()))).collect(),
             meter_count: AtomicU64::new(0),
-            listen: Arc::default(),
+            listen: Arc::new(Listen::default().at_rate(cfg.rate)),
         });
         let (tx, rx) = unbounded();
         let lead = ((cfg.lead.clamp(0.02, 0.5) * cfg.rate as f64) as u64).clamp(2 * BLOCK as u64, (RING / 2) as u64);
@@ -793,6 +804,8 @@ impl Player {
             turn_to: Mutex::new(None),
             turn: Mutex::new(()),
             offsets: Mutex::new(cfg.offsets.clone()),
+            heard_at: AtomicU64::new(0),
+            auditions: Mutex::default(),
         });
         p.open();
         if matches!(cfg.device, DeviceChoice::Default | DeviceChoice::Uid(_)) {
@@ -1056,6 +1069,30 @@ impl Player {
     pub fn listen(&self) -> &Arc<Listen> {
         &self.sh.listen
     }
+    /// The last frames that the output took, as they were mixed: what is heard, in front of the room. (For those who look at it: it takes nothing from the output.)
+    pub fn recent(&self, frames: usize, out: &mut Vec<[f32; 2]>) {
+        let end = self.sh.ring.consumed();
+        // (what lies further back may be written over while it is read)
+        let n = (frames as u64).min(self.sh.ring.capacity() / 4).min(end);
+        out.clear();
+        out.extend((end - n..end).map(|i| self.sh.ring.get(i)));
+    }
+    /// A bus that only the listener hears instead of the main output (0: that). Of a timeline that has it.
+    pub fn listen_at(&self, bus: Id) {
+        self.heard_at.store(bus, Release);
+        let _ = self.tx.send(Cmd::Listen(bus));
+    }
+    /// Layers of tracks of sound that only the listener hears, each instead of its track: (track, layer).
+    pub fn audition(&self, of: Vec<(Id, Id)>) {
+        *self.auditions.lock() = of.clone();
+        let _ = self.tx.send(Cmd::Audition(of));
+    }
+    pub fn auditions(&self) -> Vec<(Id, Id)> {
+        self.auditions.lock().clone()
+    }
+    pub fn listens_at(&self) -> Id {
+        self.heard_at.load(Acquire)
+    }
     /// Linear output gain, smoothed.
     pub fn set_volume(&self, v: f32) {
         self.sh.volume.store(v.clamp(0.0, 4.0).to_bits(), Relaxed)
@@ -1070,6 +1107,10 @@ impl Player {
         if hardware && self.watch.lock().is_none() {
             self.watch_devices();
         }
+    }
+    /// What was chosen, whether it is there or not.
+    pub fn device_choice(&self) -> DeviceChoice {
+        self.choice.lock().clone()
     }
     /// Monitoring offsets by the identifier of the output device ("": the silent clock), in milliseconds: the sound of the device is heard so much
     /// later than it says, the picture waits for it; negative: the picture comes so much earlier. At most `OFFSET_MAX` both ways. Playback only.

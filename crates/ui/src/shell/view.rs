@@ -115,6 +115,10 @@ define_class!(
         fn accessibility_children(&self) -> Option<Retained<NSArray<NSAccessibilityElement>>> {
             Some(super::ax::children(self, self.id()))
         }
+        #[unsafe(method_id(accessibilityFocusedUIElement))]
+        fn accessibility_focus(&self) -> Option<Retained<super::ax::Element>> {
+            super::ax::focused(self, self.id())
+        }
         #[unsafe(method(cursorUpdate:))]
         fn cursor_update(&self, _e: &NSEvent) {
             super::cursor::refresh();

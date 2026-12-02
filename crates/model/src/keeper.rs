@@ -17,8 +17,10 @@ const REST: Duration = Duration::from_millis(100);
 /// Edit upon edit: it is written all the same. Also the least time from one write to the next.
 const LIMIT: Duration = Duration::from_millis(250);
 /// A write takes at most this part of the time, so that a large project is not written all the time: of the processor time that it needed
-/// (waiting for a busy disk is no reason to wait longer).
+/// (waiting for a busy disk is no reason to wait longer). As long as every edit is on disk within `WITHIN` of it.
 const PART: u32 = 10;
+/// core-autosave: a second, less what the system may take to wake the thread and to move the bytes.
+const WITHIN: Duration = Duration::from_millis(850);
 /// After one that failed.
 const AGAIN: Duration = Duration::from_secs(1);
 /// How long the end of a process waits for the last one: what a write can take. A disk that does not answer holds up nothing.
@@ -35,7 +37,11 @@ struct Pace {
 }
 impl Pace {
     fn changed(&mut self, now: Duration) {
-        self.first.get_or_insert(now);
+        self.changed_since(now, now)
+    }
+    /// Found now; it may have been then.
+    fn changed_since(&mut self, then: Duration, now: Duration) {
+        self.first.get_or_insert(then);
         self.last = now;
     }
     fn due(&self) -> Option<Duration> {
@@ -47,7 +53,8 @@ impl Pace {
     }
     /// It needed so much.
     fn ended(&mut self, begun: Duration, work: Duration) {
-        self.next = begun + LIMIT.max(work * PART)
+        // (what was edited just after it began waits for the next one, and for what that one takes)
+        self.next = begun + LIMIT.max((work * PART).min(WITHIN.saturating_sub(work)))
     }
     /// Nothing is on disk: tried again.
     fn failed(&mut self, now: Duration) {
@@ -133,6 +140,12 @@ fn run(doc: Weak<Document>, w: &dyn World, write: &mut Write<'_>) {
                         }
                         pace.failed(w.now());
                     }
+                }
+                // what was changed while it was written may have been so at its beginning
+                let rev = d.changes();
+                if rev != seen {
+                    seen = rev;
+                    pace.changed_since(now, w.now());
                 }
             }
             if open {
@@ -256,6 +269,11 @@ mod tests {
             let mut write = |_: &Document, p: &ProjectRef| {
                 let t = w.now.get();
                 (w.now.set(t + wall), w.worked.set(w.worked.get() + work));
+                // (the document goes on meanwhile)
+                while w.script.borrow().front().is_some_and(|s| s.0 <= t + wall) {
+                    let (_, f) = w.script.borrow_mut().pop_front().unwrap();
+                    f(&doc);
+                }
                 ensure!(!fails(t), "the disk is full");
                 out.borrow_mut().push((t, p.notes.clone()));
                 Ok(())
@@ -287,12 +305,25 @@ mod tests {
     }
     #[test]
     fn a_large_project_is_not_written_all_the_time() {
-        for work in [ms(40), ms(100), ms(300)] {
+        for (work, apart) in [(ms(20), LIMIT), (ms(40), ms(400)), (ms(70), ms(700)), (ms(100), ms(750)), (ms(300), ms(550))] {
             let (_, v) = play(edits(1000, 9000, 10), ms(20_000), work, work, NONE);
             let v: Vec<_> = v.into_iter().filter(|x| !x.1.is_empty()).collect();
-            assert!(v.windows(2).all(|w| w[1].0 - w[0].0 >= work * PART), "{work:?}: {v:?}");
-            assert!(v.len() as u32 >= 8000 / (work.as_millis() as u32 * PART * 2), "{v:?}");
+            assert!(v.windows(2).all(|w| w[1].0 - w[0].0 >= apart), "{work:?}: {v:?}");
             assert_eq!(v.last().unwrap().1, "8990", "the last state");
+        }
+    }
+    /// core-autosave: every edit is on disk a second after it, also of a project that takes long to write, whatever comes before and after it.
+    #[test]
+    fn every_edit_is_kept_within_a_second() {
+        for work in [1, 40, 80, 100, 150, 200, 300, 400].map(ms) {
+            for (every, from) in [(10, 1000), (170, 1003), (700, 1011), (1300, 1007)] {
+                let (_, v) = play(edits(from, 9000, every), ms(20_000), work, work, NONE);
+                for t in (from..9000).step_by(every as usize) {
+                    // (the state that has it is the one of the last edit before that write began)
+                    let (begun, _) = v.iter().find(|x| x.1.parse::<u64>().is_ok_and(|n| n >= t)).unwrap_or_else(|| panic!("{work:?}: {t} was never written"));
+                    assert!(*begun + work <= ms(t) + ms(1000), "{work:?}, an edit every {every} ms: that of {t} was on disk at {:?}", *begun + work);
+                }
+            }
         }
     }
     #[test]
@@ -427,7 +458,7 @@ mod tests {
     #[test]
     fn the_pace_is_what_the_definition_wants() {
         // core-autosave: a second, with room for the write itself
-        assert!(LIMIT <= ms(250) && REST < LIMIT && LIMIT + LIMIT < ms(1000) && CLASS == Qos::UserInitiated);
+        assert!(LIMIT <= ms(250) && REST < LIMIT && LIMIT + LIMIT < WITHIN && WITHIN < ms(1000) && CLASS == Qos::UserInitiated);
         assert!(Project::default().notes.is_empty());
     }
     /// Whoever waits for the last write closes the project as soon as it is answered, whichever of the two threads is faster.

@@ -159,6 +159,15 @@ pub fn usage_of(pid: u32) -> Option<Usage> {
         energy_nj: f[40],
     })
 }
+/// System calls of a process so far: of the kernel itself (files, sockets), and messages to others.
+pub fn syscalls_of(pid: u32) -> Option<(u64, u64)> {
+    // SAFETY: plain data; every bit pattern is a value.
+    let mut t: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let n = size_of::<libc::proc_taskinfo>() as c_int;
+    // SAFETY: the buffer has the size and layout of the flavor.
+    let got = unsafe { libc::proc_pidinfo(pid as c_int, libc::PROC_PIDTASKINFO, 0, (&raw mut t).cast(), n) };
+    (got == n).then_some((t.pti_syscalls_unix as u32 as u64, t.pti_syscalls_mach as u32 as u64))
+}
 pub fn usage() -> Usage {
     usage_of(std::process::id()).unwrap_or_default()
 }

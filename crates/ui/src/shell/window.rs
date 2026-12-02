@@ -383,6 +383,8 @@ pub(super) fn displays(mtm: MainThreadMarker) -> Vec<Display> {
             main: Some(screen_id(&s)) == home,
             hz: s.maximumFramesPerSecond() as f32,
             headroom: s.maximumPotentialExtendedDynamicRangeColorComponentValue().max(1.0) as f32,
+            now: s.maximumExtendedDynamicRangeColorComponentValue().max(1.0) as f32,
+            reference: s.maximumReferenceExtendedDynamicRangeColorComponentValue().max(0.0) as f32,
         })
         .collect()
 }
@@ -469,12 +471,13 @@ pub(super) fn viewport(id: WindowId) -> Option<Viewport> {
     with(id, |w| {
         let b = w.view.bounds().size;
         let s = w.window.screen();
-        let headroom = if w.surface.edr() { s.as_ref().map_or(1.0, |s| s.maximumExtendedDynamicRangeColorComponentValue()) } else { 1.0 };
+        let of = |s: &Retained<NSScreen>| Display::most(s.maximumExtendedDynamicRangeColorComponentValue() as f32, s.maximumReferenceExtendedDynamicRangeColorComponentValue() as f32);
+        let headroom = if w.surface.edr() { s.as_ref().map_or(1.0, of) } else { 1.0 };
         let hz = s.map_or(60, |s| s.maximumFramesPerSecond());
         Viewport {
             size: vec2(b.width as f32, b.height as f32),
             scale: w.window.backingScaleFactor() as f32,
-            headroom: headroom.max(1.0) as f32,
+            headroom,
             hz: hz as f32,
         }
     })

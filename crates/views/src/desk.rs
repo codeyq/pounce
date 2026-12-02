@@ -20,9 +20,11 @@ pub mod header;
 pub mod pick;
 pub mod primary;
 pub mod qualifier;
+pub mod sizing;
 pub mod source;
 pub mod target;
 pub mod tracker;
+pub mod warp;
 pub mod windows;
 pub mod zones;
 
@@ -39,7 +41,31 @@ pub const STRINGS: &[Entry] = &[
     ("desk.windows", "Windows", "窗口"),
     ("desk.tracker", "Tracker", "跟踪"),
     ("desk.detail", "Detail", "细节"),
+    ("desk.slice", "Color slice", "色彩切片"),
     ("desk.key", "Key", "键"),
+    ("desk.sizing", "Sizing", "尺寸"),
+    ("desk.warp", "Warper", "色彩扭曲"),
+    ("warp.held", "Held back to {n} %: further it would fold", "已限制为 {n} %：再多会折叠"),
+    ("warp.plane", "Colours", "颜色平面"),
+    ("warp.hue_sat", "Hue and saturation", "色相与饱和度"),
+    ("warp.chroma_luma", "Chroma and lightness", "色度与亮度"),
+    ("warp.pin", "Pin", "固定"),
+    ("warp.remove", "Remove point", "移除点"),
+    ("warp.reset", "Reset warp", "重置扭曲"),
+    ("warp.choose", "Choose a point on the plane", "请在平面上选一个点"),
+    ("sizing.place", "Place", "位置"),
+    ("sizing.input", "Input", "输入"),
+    ("sizing.edit", "Edit", "剪辑"),
+    ("sizing.node", "Node", "节点"),
+    ("sizing.output", "Output", "输出"),
+    ("sizing.reference", "Reference", "参考"),
+    ("sizing.preset", "Preset", "预设"),
+    ("sizing.choose", "Choose a preset", "选择预设"),
+    ("sizing.reset", "Reset sizing", "重置尺寸"),
+    ("sizing.keep", "Keep as preset", "存为预设"),
+    ("sizing.nothing", "Nothing is sized here", "此处没有尺寸调整"),
+    ("sizing.no_picture", "An adjustment clip has no picture of its own", "调整片段没有自己的画面"),
+    ("sizing.no_reference", "Choose a still as the reference of the comparison", "请先选一张静帧作为对比参考"),
     ("desk.secondary", "Secondary", "二级"),
     ("desk.zones", "Zones", "分区"),
     ("desk.ranges", "Range", "范围"),
@@ -133,6 +159,14 @@ pub const STRINGS: &[Entry] = &[
     ("desk.whole_clip", "Whole clip", "整段"),
     ("desk.this_frame", "This frame", "当前帧"),
     ("desk.track_range", "Range", "范围"),
+    ("desk.of_outlines", "Outlines have a mask to refine: a shape has its softness", "只有轮廓有可修整的遮罩，形状请用柔化"),
+    ("desk.track_drag", "A drag in the viewer moves", "在监视器中拖动改变"),
+    ("desk.drag_shape", "Window", "窗口本身"),
+    ("desk.drag_frame", "Track, this frame", "当前帧的跟踪"),
+    ("track.click_feature", "Click a feature to leave it out, or a place to add one · Esc ends", "点按特征点将其排除，点按其他位置添加 · Esc 结束"),
+    ("track.features_n", "Features: {n}", "特征点：{n}"),
+    ("track.features_left", "Features: {n} · left out: {m}", "特征点：{n} · 已排除：{m}"),
+    ("track.point_mode", "Points are followed one by one: region and planar have features", "点跟踪逐点跟随：区域和平面方式才有特征点"),
     ("desk.sharpness", "Sharpness", "锐度"),
     ("desk.noise", "Noise reduction", "降噪"),
     ("desk.no_key", "No key", "没有键"),
@@ -147,7 +181,12 @@ pub const STRINGS: &[Entry] = &[
     ("grade.not_shared", "No shared version is in use", "未使用共享版本"),
     ("grade.no_recording", "It is of no recording that other clips could be of", "没有可供其他片段共用的素材"),
     ("grade.choose_nodes", "Choose a node", "请选择节点"),
+    ("grade.node_shared", "The node is shared already: choose more clips to put it into", "节点已是共享节点：请再选择要放入的片段"),
+    ("grade.node_own", "The node is not shared", "此节点不是共享节点"),
+    ("grade.node_of_clip", "Nodes of clips are shared", "只有片段的节点可以共享"),
     ("grade.choose_two", "Choose two nodes of one graph", "请选择同一图中的两个节点"),
+    ("grade.nothing_set", "Nothing is set in the node", "节点中没有任何设置"),
+    ("grade.no_outline", "Choose a polygon or a curve", "请选择多边形或曲线窗口"),
     ("grade.no_shape", "Choose a circle, rectangle or polygon", "请选择圆形、矩形或多边形窗口"),
     ("grade.no_log", "The clip is not recorded in log", "片段不是以对数记录的"),
     ("grade.one_row", "Black and white, and nodes without wheels, have no rows to swap", "黑白状态以及没有色轮的节点没有可交换的行"),
@@ -168,6 +207,7 @@ pub const STRINGS: &[Entry] = &[
     ("grade.stored", "Grade of {clip} is favourite {n}", "{clip} 的调色已存为收藏 {n}"),
     ("grade.not_a_look", "It is not a look", "不是风格"),
     ("grade.saved_to", "Saved {path}", "已存储 {path}"),
+    ("grade.chart_done", "Color chart matched · ΔE {d}", "色卡已匹配 · ΔE {d}"),
     ("grade.look_saved", "Look saved: {name}", "已存为风格：{name}"),
     ("grade.grabbed", "Still · {name}", "静帧 · {name}"),
     ("grade.show_still", "Show", "显示"),
@@ -269,11 +309,14 @@ pub enum Second {
     Detail,
     Key,
     Looks,
+    Sizing,
+    Warp,
+    Slice,
 }
-pub const SECOND: [Second; 8] = [Second::Curves, Second::Hue, Second::Qualifier, Second::Windows, Second::Tracker, Second::Detail, Second::Key, Second::Looks];
+pub const SECOND: [Second; 11] = [Second::Curves, Second::Hue, Second::Qualifier, Second::Windows, Second::Tracker, Second::Detail, Second::Key, Second::Looks, Second::Sizing, Second::Warp, Second::Slice];
 impl Second {
     fn key(self) -> &'static str {
-        ["curves", "hue", "qualifier", "windows", "tracker", "detail", "key", "looks"][self as usize]
+        ["curves", "hue", "qualifier", "windows", "tracker", "detail", "key", "looks", "sizing", "warp", "slice"][self as usize]
     }
     fn needs_input(self) -> bool {
         matches!(self, Second::Curves | Second::Hue | Second::Qualifier)
@@ -284,6 +327,8 @@ impl Second {
             Second::Qualifier => group == "qualifier",
             Second::Detail => group == "detail" || group == "nr",
             Second::Key => group == "key",
+            Second::Warp => group == "warp",
+            Second::Slice => group == "slice",
             _ => false,
         }
     }
@@ -299,6 +344,9 @@ pub struct Desk {
     tab: usize,
     bays: [usize; 2],
     page: usize,
+    /// Which sizing is shown.
+    place: usize,
+    warp: warp::State,
     loaded: bool,
     curves: curves::State,
     windows: windows::State,
@@ -314,6 +362,8 @@ impl Default for Desk {
             tab: 0,
             bays: [0, 2],
             page: 0,
+            place: 3,
+            warp: Default::default(),
             loaded: false,
             curves: Default::default(),
             windows: Default::default(),
@@ -427,7 +477,7 @@ impl Desk {
         self.hold.update(ui, s, area);
         let state = state(s);
         let locked = locked(s);
-        let tools: Vec<Second> = bays.iter().enumerate().map(|(i, _)| SECOND[self.bays[i].min(7)]).collect();
+        let tools: Vec<Second> = bays.iter().enumerate().map(|(i, _)| SECOND[self.bays[i].min(SECOND.len() - 1)]).collect();
         let tab = primary::TABS[self.tab.min(4)];
         self.choose_taker(ui, s, &tools);
         let nodes = match &state {
@@ -524,9 +574,12 @@ impl Desk {
                 ("detail", "desk.detail", "denoise"),
                 ("key", "desk.key", "matte"),
                 ("looks", "browser.looks", "lut"),
+                ("sizing", "desk.sizing", "crop"),
+                ("warp", "desk.warp", "hue_curve"),
+                ("slice", "desk.slice", "wheel"),
             ]
             .iter()
-            .map(|(k, n, i)| Choice::new(k, tr(n).text).icon(i))
+            .map(|(k, n, i)| Choice { sub: pn_ui::i18n::other(n), ..Choice::new(k, tr(n).text).icon(i) })
             .collect();
             let mut b = self.bays[i];
             let tool = tools[i];
@@ -539,9 +592,11 @@ impl Desk {
                         let area = ui.area();
                         self.looks.ui(ui, s, &mut self.previews, area)
                     }),
+                    // clips, nodes, the timeline, stills: each says itself when there is none
+                    _ if tool == Second::Sizing => ui.scope("sizing", |ui| sizing::body(ui, s, &mut self.place, &nodes, body)),
                     (State::Ready(_), Some(p)) => {
                         let reason = locked.clone();
-                        ui.unavailable(reason.as_deref().filter(|_| matches!(tool, Second::Curves | Second::Hue | Second::Windows | Second::Tracker)), |ui| {
+                        ui.unavailable(reason.as_deref().filter(|_| matches!(tool, Second::Curves | Second::Hue | Second::Windows | Second::Tracker | Second::Warp)), |ui| {
                             ui.scope(tool.key(), |ui| match tool {
                                 Second::Curves => curves::body(ui, s, &mut self.curves, p, input.as_deref(), &nodes, body),
                                 Second::Hue => curves::hue_body(ui, s, &mut self.curves, input.as_deref(), &nodes, body),
@@ -550,7 +605,9 @@ impl Desk {
                                 Second::Tracker => tracker::body(ui, s, body),
                                 Second::Detail => detail::detail(ui, p, body),
                                 Second::Key => detail::key(ui, s, &mut self.key, p, &nodes, body),
-                                Second::Looks => {}
+                                Second::Warp => warp::body(ui, s, &mut self.warp, p, &nodes, body),
+                                Second::Slice => detail::slice(ui, p, body),
+                                Second::Looks | Second::Sizing => {}
                             })
                         });
                     }
@@ -574,12 +631,14 @@ impl Desk {
         }
         self.save(ui);
         // ---------------------------------------------------------------- what was done
-        if let (Some(phase), true, Some(n)) = (s.pick.phase, params.is_some(), &input) {
+        if let (Some(phase), true, Taker::Warp) = (s.pick.phase, params.is_some(), s.pick.taker) {
+            warp::take(ui, s, &mut self.warp, &nodes, phase)
+        } else if let (Some(phase), true, Some(n)) = (s.pick.phase, params.is_some(), &input) {
             match s.pick.taker {
                 Taker::Qualifier => qualifier::take(ui, s, &nodes, phase),
                 Taker::Curve => curves::take(ui, s, &mut self.curves, n, &nodes, phase),
                 Taker::Hue => curves::take_hue(ui, s, &mut self.curves, n, &nodes, phase),
-                Taker::None => {}
+                Taker::Warp | Taker::None => {}
             }
         } else if s.pick.phase == Some(EditPhase::Begin) {
             ui.set_hint(tr("desk.picture_coming").text);
@@ -618,6 +677,7 @@ impl Desk {
             Second::Qualifier => Taker::Qualifier,
             Second::Curves => Taker::Curve,
             Second::Hue => Taker::Hue,
+            Second::Warp => Taker::Warp,
             _ => Taker::None,
         };
         let can: Vec<Taker> = tools.iter().map(|t| of(*t)).filter(|t| *t != Taker::None).collect();
@@ -649,11 +709,12 @@ impl Desk {
         self.loaded = true;
         if let Some(v) = ui.persist.floats("desk/tabs") {
             let g = |i: usize, d: usize, n: usize| v.get(i).map_or(d, |x| *x as usize).min(n);
-            (self.tab, self.bays) = (g(0, 0, 4), [g(1, 0, 7), g(2, 2, 7)]);
+            (self.tab, self.bays) = (g(0, 0, 4), [g(1, 0, SECOND.len() - 1), g(2, 2, SECOND.len() - 1)]);
+            self.place = g(3, 3, 4);
         }
     }
     fn save(&self, ui: &mut Ui) {
-        let v = [self.tab as f32, self.bays[0] as f32, self.bays[1] as f32];
+        let v = [self.tab as f32, self.bays[0] as f32, self.bays[1] as f32, self.place as f32];
         if ui.persist.floats("desk/tabs").as_deref() != Some(&v) {
             ui.persist.set_floats("desk/tabs", &v);
         }

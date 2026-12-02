@@ -1,6 +1,7 @@
 //! Fonts, shaping, measuring, eliding and wrapping, all cached. Units are points; glyph rasterization lives in the painter.
 pub mod ct;
 pub mod edit;
+pub mod latin;
 
 pub use ct::{Face, Family, Metrics};
 use pn_base::hash64;
@@ -133,6 +134,8 @@ pub struct Text {
     carets: KeyMap<u64, Cached<Rc<[(usize, f32)]>>>,
     frame: u64,
     last_font: (u64, u16),
+    /// How large letters are beside all else (`UiOpts::letters`).
+    letters: f32,
     /// For tests: every text that did not fit, as it should have been.
     pub cut: Option<Vec<String>>,
 }
@@ -149,12 +152,33 @@ impl Default for Text {
             carets: Default::default(),
             frame: 0,
             last_font: (u64::MAX, 0),
+            letters: 1.0,
             cut: None,
         }
     }
 }
 
 const LANG: &str = "zh-Hans";
+
+/// Fonts that the first picture of the interface is written in, and CoreText itself, made ready on a thread of their own: the thread that will draw it has
+/// other things to do meanwhile.
+pub fn ahead() -> std::thread::JoinHandle<()> {
+    use crate::theme::*;
+    pn_base::sys::spawn("pounce.fonts", pn_base::sys::Qos::UserInteractive, || {
+        let plain = [T10, T11, T12, T13, T15, T20, N10, N11, N13, N18, N28, MONO];
+        let bold = [T10, T11, T12].into_iter().flat_map(|f| [f.weight(500), f.weight(600)]);
+        for (i, f) in plain.into_iter().chain(bold).enumerate() {
+            let face = ct::face(f.family, f.size, f.weight, f.tab, f.colon);
+            face.metrics();
+            // (the fonts for Chinese and what draws a letter are loaded with the first one)
+            for r in ct::shape("Ag 0:1 敏", &face, f.tracking, LANG).runs.iter().filter(|_| i < 2) {
+                for g in r.glyphs.iter().take(1) {
+                    ct::raster(&r.font, g.gid, 2.0, 0.0, 3, true);
+                }
+            }
+        }
+    })
+}
 
 impl Text {
     pub fn new() -> Text {
@@ -176,6 +200,19 @@ impl Text {
             trim(&mut self.carets, 64, old);
         }
     }
+    pub(crate) fn letters(&self) -> f32 {
+        self.letters
+    }
+    /// Letters of another size in the same places. (What was shaped is known by the number of its font, and these are new ones.)
+    pub(crate) fn set_letters(&mut self, k: f32) {
+        let k = k.clamp(0.5, 2.0);
+        if k == self.letters {
+            return;
+        }
+        self.letters = k;
+        self.last_font = (u64::MAX, 0);
+        self.fonts.clear();
+    }
     pub(crate) fn font_id(&mut self, f: Font) -> u16 {
         let k = f.key();
         if self.last_font.0 == k {
@@ -184,7 +221,7 @@ impl Text {
         let id = match self.fonts.get(&k) {
             Some(i) => *i,
             None => {
-                let face = Face::system(f.family, f.size, f.weight, f.tab, f.colon);
+                let face = ct::face(f.family, f.size * self.letters, f.weight, f.tab, f.colon);
                 let id = self.recs.len() as u16;
                 self.recs.push(FontRec { m: face.metrics(), face });
                 self.fonts.insert(k, id);
@@ -217,7 +254,7 @@ impl Text {
                 return c.v.clone();
             }
         }
-        let l = Rc::new(self.shape(s, id, f.tracking, f.size));
+        let l = Rc::new(self.shape(s, id, f.tracking, f.size * self.letters));
         self.lines.insert(key, Cached { v: l.clone(), text: s.into(), used: self.frame });
         l
     }
@@ -394,6 +431,23 @@ mod tests {
         let d = F.tabular();
         assert_eq!(t.width("111111", d), t.width("888888", d));
         assert!(t.width("颜色", F) > 20.0);
+    }
+    /// The thread that draws the first picture finds the fonts of the interface made.
+    #[test]
+    fn fonts_are_made_ahead() {
+        use crate::theme::*;
+        ahead().join().unwrap();
+        let before = ct::faces_made();
+        let mut t = Text::new();
+        for f in [T10, T11, T12, T13, T15, T20, N10, N11, N13, N18, N28, MONO, T11.weight(500), T11.weight(600), T12.weight(600)] {
+            assert!(t.metrics(f).ascent > 0.0 && t.width("Color 颜色", f) > 10.0);
+        }
+        assert_eq!(ct::faces_made(), before);
+        // another one is made, once for every `Text`
+        for _ in 0..2 {
+            Text::new().metrics(Font::ui(37.25, 400));
+        }
+        assert_eq!(ct::faces_made(), before + 1);
     }
     #[test]
     fn measured_advances_match_the_design() {

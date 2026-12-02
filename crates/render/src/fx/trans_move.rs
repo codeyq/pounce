@@ -159,10 +159,9 @@ pub(super) fn shake(c: &mut Ctx, v: &P, a: &Tex, b: &Tex, course: &Course) -> Re
     }
     // a step of the shutter is not seen: nine parts of the way, each of them smeared over nine parts of its own
     let fine: Vec<Mat3> = spread(9, half / 9.0).into_iter().map(at).collect();
-    let near = distort::projective(c, &hit, &fine, Edge::Mirror, false)?;
     let home = at(0.0).inverse();
     let coarse: Vec<Mat3> = spread(9, half).into_iter().map(|f| home.mul(&at(f))).collect();
-    distort::projective(c, &near, &coarse, Edge::Mirror, true)
+    distort::projective_twice(c, &hit, &fine, &coarse, Edge::Mirror)
 }
 /// The pictures become frames of a strip of film that runs past, and the last one fills the frame again.
 pub(super) fn strip(c: &mut Ctx, v: &P, a: &Tex, b: &Tex, course: &Course) -> Result<Tex> {

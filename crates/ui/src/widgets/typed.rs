@@ -86,7 +86,7 @@ impl Ui {
             *st = Typed { text: x.text, live: true, bad: true, why: x.why, pass, param };
             self.focus_back(id);
             // (it may have to come into view)
-            self.m.show_field = id;
+            self.m.show_field = (id, pass + 40);
         }
         let focused = self.is_editing(id);
         let typed = std::mem::replace(&mut st.live, false);
@@ -282,9 +282,11 @@ impl Ui {
         let hair = self.draw.hair();
         let edge = if st.bad { (1.0, t.err) } else { (hair, t.line_firm) };
         self.draw.boxed(r, &crate::render::BoxStyle::new(t.bg_well).radius(R3).border(edge.0, edge.1));
-        if self.m.show_field == id {
-            self.m.show_field = Id::NONE;
-            if r.intersect(&self.draw.clip_rect()).h < r.h * 0.9 {
+        if self.m.show_field.0 == id {
+            // (what lies above it may still take its size; the person's own scroll or press ends it)
+            if self.input.scroll.is_some() || self.input.pressed.is_some() || self.pass_no() > self.m.show_field.1 {
+                self.m.show_field = (Id::NONE, 0);
+            } else if r.intersect(&self.draw.clip_rect()).h < r.h * 0.9 {
                 self.reveal(r);
             }
         }

@@ -1,6 +1,7 @@
 //! The Inspector (C-25): everything there is to know and to set about the target, as sections and parameter rows. One panel at two widths
 //! (G-11): a column here, the desk of the Color page in `desk.rs`.
 pub mod clip;
+pub mod custom;
 pub mod fx;
 pub mod gap;
 pub mod grid;
@@ -9,10 +10,12 @@ pub mod item;
 pub mod multicam;
 pub mod length;
 pub mod nodes;
+pub mod outline;
 pub mod rules;
 pub mod title;
 pub mod transition;
 pub mod why;
+pub mod zones;
 
 use crate::objects::*;
 use crate::params::{Params, pins};
@@ -41,6 +44,7 @@ pub const STRINGS: &[Entry] = &[
     ("inspector.no_common", "The selection has no common parameters", "所选对象没有共同参数"),
     ("inspector.no_tab", "The selection has none of these", "所选对象没有这些参数"),
     ("inspector.pinned", "Pinned", "固定"),
+    ("inspector.presets", "Presets", "预设"),
     ("inspector.section", "Section", "段落"),
     ("inspector.nothing_off", "{n}: everything is at its default, there is nothing to disable", "{n}：全是默认值，没有可以停用的"),
     ("inspector.gone", "{n} is not there any more: there is nothing to type it for", "{n} 已不在，没有可以重新输入的地方"),

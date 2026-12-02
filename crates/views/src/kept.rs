@@ -33,7 +33,8 @@ pub const STRINGS: &[Entry] = &[
     ("kept.clear", "Clear pictures", "清除画面"),
     ("kept.cleared", "{n} pictures removed, {b}", "已清除 {n} 帧画面，{b}"),
     ("kept.reached", "At full size {n} of {of} frames per second", "全尺寸时每秒 {n} / {of} 帧"),
-    ("kept.decode", "Decode while playing (ProRes)", "播放时解码（ProRes）"),
+    ("kept.decode", "Decode while playing (ProRes, RAW)", "播放时解码（ProRes、RAW）"),
+    ("kept.decode_badge", "Decoded at 1/{n}", "解码 1/{n}"),
     ("kept.line", "Cached frames", "已缓存的帧"),
     ("kept.badge", "Cache", "缓存"),
     ("work.paused", "Paused", "已暂停"),
@@ -138,10 +139,13 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
     });
 }
 const DECODE: [(u8, &str, &str); 3] = [(1, "full", "1/1"), (2, "half", "1/2"), (4, "quarter", "1/4")];
+/// It can be decoded smaller than it is (`playback`, media_that_can).
+pub fn smaller(m: &pn_model::MediaItem) -> bool {
+    m.info.video.first().is_some_and(|v| v.codec.starts_with("prores") && !v.raw) || m.is_raw_movie()
+}
 /// How large playback decodes, when there is media that can be decoded smaller.
 pub fn decode(s: &mut Session, ui: &mut Ui) {
-    let can = |m: &std::sync::Arc<pn_model::MediaItem>| m.info.video.first().is_some_and(|v| v.codec.starts_with("prores") && !v.raw);
-    if !s.f.p.media.values().any(can) {
+    if !s.f.p.media.values().any(|m| smaller(m)) {
         return;
     }
     ui.space(6.0);

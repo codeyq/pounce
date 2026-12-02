@@ -363,7 +363,8 @@ fn what_is_discarded_is_kept_to_its_last_edit() {
             }
             let o = s.call("project", a);
             let f = PathBuf::from(o["discarded_to"].as_str().unwrap_or_else(|| panic!("{op} {first}: {o}")));
-            assert!(state(&f) == "last-1" && s.autosaves().is_empty(), "{op} {first}: {o}");
+            let (was, left) = (state(&f), s.autosaves());
+            assert!(was == "last-1" && left.is_empty(), "{op} {first}: discarded '{was}', kept beside it {left:?}: {o}");
         }
     }
 }

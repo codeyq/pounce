@@ -133,7 +133,7 @@ pub fn track(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, t: &TrackRef, 
     ui.push_scope(("strip", label.as_str()));
     let gid = ui.id_of("group");
     ui.group_begin(gid);
-    name(ui, cells.name, &t.name, &label, t.label, lit);
+    name(ui, cells.name, &t.name, &label, t.label, lit, linked(&cx.seq, t.id));
     let heard = silenced_in(&cx.heard, t);
     let alpha = match heard {
         Some(true) => 0.5,
@@ -164,9 +164,23 @@ pub fn track(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, t: &TrackRef, 
     touch(ui, r, &o, keys, cx);
     let _ = th;
 }
-fn name(ui: &mut Ui, r: Rect, text: &str, label: &str, color: LabelColor, lit: bool) {
+/// Are its controls linked with those of others: None no, else whether they follow now.
+fn linked(q: &Sequence, id: Id) -> Option<bool> {
+    let mut l = q.linked.iter().filter(|l| l.members.len() > 1 && l.members.contains(&id)).peekable();
+    l.peek()?;
+    Some(l.any(|l| !l.off))
+}
+fn name(ui: &mut Ui, mut r: Rect, text: &str, label: &str, color: LabelColor, lit: bool, linked: Option<bool>) {
     let t = ui.theme;
     ui.draw.rect(r, if lit { t.sel_fill } else { t.bg_header });
+    if let Some(on) = linked {
+        let b = r.cut_r(14.0);
+        ui.draw.icon(b, if on { "link" } else { "unlink" }, 10.0, if lit { t.text_inv } else if on { t.accent } else { t.text_3 });
+        let id = ui.make_id("linked");
+        ui.node(id, "linked", b, Role::Text, tr("audio.linked").text, |n| {
+            n.value(if on { "on" } else { "off" });
+        });
+    }
     if color != LabelColor::None {
         let c = LABELS[(color as usize - 1) % LABELS.len()].chip;
         ui.draw.rect(rect(r.x, r.y, r.w, 3.0), c);
@@ -485,7 +499,7 @@ fn msr(ui: &mut Ui, cx: &mut Ctx, r: Rect, t: &Track, addr: &str) {
         cx.acts.push(set("solo", !t.solo, tr("audio.solo").text));
     }
     let why = t.locked.then(|| tr("tl.locked").text);
-    let armed = cx.st.voice.armed == Some(t.id);
+    let armed = cx.st.voice.armed.iter().any(|x| x.track == t.id);
     if IconButton::letter("R", Caption::keyed("arm", tr("audio.arm").text)).on(armed).tint(th.err).unavailable(why).at(b(2.0)).show(ui).clicked {
         cx.acts.push(Act::Arm(t.id));
     }
@@ -633,7 +647,7 @@ pub fn bus(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, b: &BusRef, inde
     ui.push_scope(("strip", label.as_str()));
     let gid = ui.id_of("group");
     ui.group_begin(gid);
-    name(ui, cells.name, &b.name, &label, b.label, lit);
+    name(ui, cells.name, &b.name, &label, b.label, lit, linked(&cx.seq, b.id));
     let heard = cx.heard.sounds(b.id);
     let alpha = if b.muted { 0.5 } else if heard { 1.0 } else { 0.72 };
     ui.draw.push_alpha(alpha);
@@ -690,10 +704,9 @@ pub fn main(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, lit: bool) {
         ui.draw.hline(drawn.x, y, drawn.w, if lit { t.text_inv } else { t.text_4 });
     }
     // a way of listening that is not the usual one is never forgotten
-    let listen = super::listening(s);
-    if listen != Default::default() {
+    if let Some(words) = super::listening_words(s) {
         let b = rect(c.name.x + 4.0, c.name.y, 60.0, c.name.h);
-        ui.draw.text_elided(b, super::listen_name(listen), T10.weight(600), t.warn, Align::Left, Elide::End);
+        ui.draw.text_elided(b, &words, T10.weight(600), t.warn, Align::Left, Elide::End);
     }
     ui.draw.push_alpha(if q.master_muted { 0.5 } else { 1.0 });
     // I, S and TP are always in view
@@ -731,7 +744,7 @@ pub fn main(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, lit: bool) {
     let m = cx.st.monitor;
     let v = rect(c.value.r() - 46.0, c.value.y + 1.0, 46.0, 18.0);
     if IconButton::new("volume_low", Caption::keyed("dim", tr("mixer.dim").text)).small().on(m.dim).at(rect(v.x + 2.0, v.y, 20.0, 18.0)).show(ui).clicked {
-        cx.st.monitor.dim = !m.dim;
+        cx.acts.push(Act::Run("audio_monitor", json!({"op": "set", "dim": if m.dim { 0.0 } else { super::Monitor::DIM }})));
     }
     IconButton::cmd("audio.monitorMute").small().on(m.mute).at(rect(v.x + 24.0, v.y, 20.0, 18.0)).show(ui);
     ui.draw.pop_alpha();
@@ -754,17 +767,18 @@ fn limiter(ui: &mut Ui, cx: &mut Ctx, r: Rect, p: &mut Params) {
         let mut d = p.desc(i);
         d.decimals = Some(1);
         let v = p.value(i);
-        ui.draw.push_alpha(if on { 1.0 } else { 0.6 });
         let acts = ui.param_frame(n, &d, &v, |ui, c| {
             let mut m = n;
             let u = m.cut_r(31.0);
             if c.subject {
                 ui.draw.rrect(n, R2, t.bg_sel);
             }
+            // (off: dimmer, and read all the same)
+            ui.draw.push_alpha(if on { 1.0 } else { 0.75 });
             ui.param_number(m, &d, &v, c, N10, Align::Right);
+            ui.draw.pop_alpha();
             ui.draw.text_in(u, " dBTP", T10, t.text_3, Align::Left);
         });
-        ui.draw.pop_alpha();
         acts
     };
     for a in acts {

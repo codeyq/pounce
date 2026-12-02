@@ -135,7 +135,7 @@ pub(super) fn video(c: &Clip, s: &Sizes, l: Local, at: &str, notes: &mut Notes) 
         if id == "zoom" && flips != [false, false] {
             // a mirrored picture is one with negative scale
             let m = flips.map(|f| if f { -1.0f32 } else { 1.0 });
-            let mut z = p.unwrap_or(ParamValue { id: "zoom".into(), comps: 2, v: [1.0, 1.0, 0.0, 0.0], keys: None, around: Around::STAY, text: None });
+            let mut z = p.unwrap_or(ParamValue { id: "zoom".into(), comps: 2, v: [1.0, 1.0, 0.0, 0.0], keys: None, around: Around::STAY, text: None, axes: None });
             let flip = |v: [f32; 4]| [v[0] * m[0], v[1] * m[1], 0.0, 0.0];
             z.v = flip(z.v);
             z.keys = z.keys.map(|k| std::sync::Arc::new(k.iter().map(|k| Keyframe { v: flip(k.v), ..*k }).collect()));
@@ -315,23 +315,22 @@ fn store(
     let result = if keys.is_empty() {
         let Some(v) = still else { return };
         let x = put(set.find(id).map_or(def.def, |p| p.v), v);
-        set.set(schema, id, x, None)
+        // (the other axes have keyframes already: those stay)
+        if def.ty.comps() > 1 && set.animated(id) { (comp..=comp + wide as usize).try_for_each(|c| set.put_axis_still(schema, id, c, x[c])) } else { set.set(schema, id, x, None) }
     } else {
-        let old: Vec<Keyframe> = set.keys(id).map(|k| k.to_vec()).unwrap_or_default();
-        let base = |t: Time| if old.is_empty() { set.find(id).map_or(def.def, |p| p.v) } else { eval_keys(&old, t, false) };
-        let mut mine: Vec<Keyframe> = keys.iter().map(|(t, v, _)| Keyframe::vec(*t, put(base(*t), *v))).collect();
+        let base = set.find(id).map_or(def.def, |p| p.v);
+        let mut mine: Vec<Keyframe> = keys.iter().map(|(t, v, _)| Keyframe::vec(*t, put(base, *v))).collect();
         for i in 0..mine.len().saturating_sub(1) {
             if let Some(ease) = Ease::between(keys[i].2, keys[i + 1].2) {
                 (mine[i].interp, mine[i].ease) = (Interp::Bezier, ease);
             }
         }
-        let alone = mine.clone();
-        mine.extend(old.into_iter().filter(|o| alone.iter().all(|m| m.t != o.t)).map(|o| {
-            let mut k = o;
-            k.v[comp] = eval_keys(&alone, o.t, false)[comp];
-            k
-        }));
-        set.set_keys(schema, id, mine)
+        // (the axes come one after the other, each in its own way)
+        if !set.animated(id) {
+            set.set_keys(schema, id, mine)
+        } else {
+            (comp..=comp + wide as usize).try_for_each(|c| set.put_axis_list(schema, id, c, mine.iter().map(|k| pn_model::params::of_axis(k, c)).collect()))
+        }
     };
     if let Err(e) = result {
         notes.dropped("a setting that is not a number", format!("{at}: {e}"));

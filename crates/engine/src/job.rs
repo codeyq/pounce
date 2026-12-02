@@ -34,7 +34,8 @@ pub fn extension(p: &ParamSet) -> &'static str {
             "heic" => "heic",
             "tiff8" | "tiff16" => "tif",
             "exr" => "exr",
-            "dpx10" => "dpx",
+            "dpx10" | "dpx12" | "dpx16" => "dpx",
+            "cineon" => "cin",
             _ => "png",
         },
     }
@@ -84,12 +85,15 @@ impl ExportSettings {
             sample_rate: choice(p, "sample_rate").parse().unwrap_or(48000),
             image_format: parse(p, "image_format")?,
             burn_timecode: on("burn_timecode"),
+            burn_annotations: on("burn_annotations"),
             burn_subtitles: on("burn_subtitles"),
             without_watermark: on("without_watermark"),
             embed_subtitles: on("embed_subtitles"),
             embed_as: parse(p, "embed_as")?,
             burn_track: p.text("burn_track").into(),
             grade_version: p.text("grade_version").into(),
+            roles: p.text("roles").into(),
+            matte_of: p.text("matte_of").into(),
             sidecar: match choice(p, "sidecar") { "none" => String::new(), x => x.into() },
             bypass_grades: on("bypass_grades"),
             loudness_lufs: on("loudness_on").then(|| num(p, "loudness_lufs") as f64),
@@ -128,6 +132,9 @@ impl ExportSettings {
             watermark_opacity: num(p, "watermark_opacity"),
             chapters: on("chapters"),
             cover: p.text("cover").into(),
+            patch: on("patch"),
+            patch_at: num(p, "patch_at") as i64,
+            passthrough: on("passthrough"),
             max_cll: num(p, "max_cll"),
             max_fall: num(p, "max_fall"),
             master_max: num(p, "master_max"),
@@ -178,12 +185,15 @@ impl ExportSettings {
         set("sample_rate", json!(self.sample_rate.to_string()));
         set("image_format", json!(self.image_format));
         set("burn_timecode", json!(self.burn_timecode));
+        set("burn_annotations", json!(self.burn_annotations));
         set("burn_subtitles", json!(self.burn_subtitles));
         set("without_watermark", json!(self.without_watermark));
         set("embed_subtitles", json!(self.embed_subtitles));
         set("embed_as", json!(self.embed_as));
         set("burn_track", json!(self.burn_track));
         set("grade_version", json!(self.grade_version));
+        set("roles", json!(self.roles));
+        set("matte_of", json!(self.matte_of));
         set("sidecar", json!(if self.sidecar.is_empty() { "none" } else { self.sidecar.as_str() }));
         set("bypass_grades", json!(self.bypass_grades));
         set("loudness_on", json!(self.loudness_lufs.is_some()));
@@ -224,6 +234,9 @@ impl ExportSettings {
             ("watermark_opacity", json!(self.watermark_opacity)),
             ("chapters", json!(self.chapters)),
             ("cover", json!(self.cover)),
+            ("patch", json!(self.patch)),
+            ("patch_at", json!(self.patch_at)),
+            ("passthrough", json!(self.passthrough)),
             ("max_cll", json!(self.max_cll)),
             ("max_fall", json!(self.max_fall)),
             ("master_max", json!(self.master_max)),
@@ -336,6 +349,12 @@ impl ExportSettings {
         if self.kind != Kind::AudioOnly && !((16..=16384).contains(&w) && (16..=16384).contains(&h)) {
             out.push(format!("frame size {w} × {h} is outside 16 to 16384"));
         }
+        if self.patch && (self.kind != Kind::Movie || self.mode == Mode::Individual) {
+            out.push("pictures are put into one movie (patch): choose kind movie and one file".into());
+        }
+        if self.passthrough && (self.kind != Kind::Movie || self.mode == Mode::Individual || self.patch || self.alpha != Alpha::None) {
+            out.push("passthrough copies the pictures of one movie without alpha: choose kind movie, one file, and no patch".into());
+        }
         if self.kind == Kind::Movie {
             if self.width % 2 == 1 || self.height % 2 == 1 {
                 out.push(format!("frame size {} × {} is odd; movies need even sizes", self.width, self.height));
@@ -424,6 +443,13 @@ impl ExportSettings {
         if self.kind == Kind::Movie && self.embed_subtitles && self.embed_as == crate::export::EmbedAs::Webvtt && !matches!(ext, "mp4" | "m4v") {
             out.push("WebVTT tracks are of MP4 files; choose .mp4, or timed text (embed_as)".into());
         }
+        if self.kind != Kind::AudioOnly {
+            match crate::export::matte_of(seq, &self.matte_of) {
+                Err(e) => out.push(format!("{e:#}")),
+                Ok(Some(_)) if self.mode == Mode::Individual => out.push("matte_of is the key of one node through the whole range; render one file instead of one for every clip".into()),
+                _ => {}
+            }
+        }
         if let Err(e) = crate::subtitles::burnt(seq, &self.burn_track) {
             if self.burn_subtitles && self.kind != Kind::AudioOnly {
                 out.push(format!("{e:#}"));
@@ -443,8 +469,11 @@ impl ExportSettings {
             }
         } else if !self.audio_of.is_empty() {
             out.push("the sound of one track or bus is written as audio only; choose that format, or the sound of the main output".into());        }
-        if matches!(self.kind, Kind::ImageSequence | Kind::Still) && !["png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "heic"].contains(&ext) {
+        if matches!(self.kind, Kind::ImageSequence | Kind::Still) && !["png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "cin", "heic"].contains(&ext) {
             out.push("image renders need an image extension".into());
+        }
+        if matches!(self.kind, Kind::ImageSequence | Kind::Still) && self.image_format == pn_media::ImageFormat::Cineon && self.color_space != "cineon" {
+            out.push("Cineon files hold film log: choose the color space cineon for them, or DPX, which says its space".into());
         }
         if !self.color_space.is_empty() && pn_color::find_space(&self.color_space).is_none() {
             out.push(format!("unknown output colour space '{}'", self.color_space));
@@ -509,7 +538,8 @@ impl ExportSettings {
                     Tiff8 => 3.0,
                     Tiff16 => 6.0,
                     Exr => 5.5,
-                    Dpx10 => 4.0,
+                    Dpx10 | Cineon => 4.0,
+                    Dpx12 | Dpx16 => 6.0,
                 };
                 px * per * if self.kind == Kind::Still { 1.0 } else { (secs * fps).ceil().max(1.0) }
             }
@@ -637,6 +667,9 @@ pub fn image_name(f: pn_media::ImageFormat) -> &'static str {
         Tiff16 => "TIFF 16 bit",
         Exr => "OpenEXR",
         Dpx10 => "DPX 10 bit",
+        Dpx12 => "DPX 12 bit",
+        Dpx16 => "DPX 16 bit",
+        Cineon => "Cineon",
     }
 }
 /// Apple's target data rates at 1920 × 1080, 29.97 fps.
@@ -670,7 +703,7 @@ pub fn preset_ids() -> Vec<String> {
 }
 /// Parameters that a preset decides; the others (file name, place, range, the track of subtitles) belong to the job and survive a change of preset.
 pub fn is_preset_param(id: &str) -> bool {
-    !matches!(id, "file_name" | "location" | "range" | "title" | "cover" | "collision" | "burn_track")
+    !matches!(id, "file_name" | "location" | "range" | "title" | "cover" | "collision" | "burn_track" | "matte_of" | "patch" | "patch_at")
 }
 /// Adopt a preset: everything it decides is set, the rest stays.
 pub fn apply_preset(j: &mut RenderJob, id: &str) -> Result<()> {
@@ -1017,6 +1050,11 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
         f.names = vec![format!("{} Mb/s", set.bitrate_mbps)];
         out.push(f);
     }
+    if let Some(s) = sequence(p, j) {
+        if let Err(e) = pn_model::roles::there(s, &set.roles) {
+            out.push(Finding::new("settings", Level::Error, format!("roles: {e:#}")));
+        }
+    }
     if !set.grade_version.is_empty() && crate::versions::count(p, &set.grade_version) == 0 {
         out.push(Finding::new("settings", Level::Warning, format!("grade_version: no clip and no group has a version '{}': everything is rendered as it is", set.grade_version)));
     }
@@ -1160,6 +1198,10 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
 }
 /// Media that a render needs and that cannot be read: of sound alone the sound, of one track or bus what is in it.
 pub fn gone(p: &Project, s: &Sequence, set: &ExportSettings, (a, b): (Time, Time)) -> Vec<crate::reached::Gone> {
+    if let Ok(roles) = pn_model::roles::there(s, &set.roles).map_err(drop).and_then(|r| if r.is_empty() { Err(()) } else { Ok(r) }) {
+        let only = pn_model::roles::only(p, s, &roles);
+        return gone(p, &only, &ExportSettings { roles: String::new(), ..set.clone() }, (a, b));
+    }
     if set.kind != Kind::AudioOnly {
         return crate::reached::Reach::default().gone(p, s, a, b);
     }
@@ -1215,6 +1257,7 @@ pub fn deep_check(
     let Ok(set) = ExportSettings::from_params(&j.params) else { return Ok(out) };
     let Ok(one) = alone::of(p, &s, &set.audio_of) else { return Ok(out) };
     let (p, s) = crate::versions::named(&one.0, &one.1, &set.grade_version);
+    let Ok((p, s)) = crate::versions::of_roles(&p, &s, &set.roles) else { return Ok(out) };
     let p = &p;
     let Ok((fa, fb)) = range(j, &s) else { return Ok(out) };
     let pictures = set.kind != Kind::AudioOnly;
@@ -1230,6 +1273,7 @@ pub fn deep_check(
             hide_subtitles: !set.burn_subtitles,
             subtitles_of: crate::subtitles::burnt(&s, &set.burn_track).unwrap_or(Some(0)),
             hide_watermark: set.without_watermark,
+            key: crate::export::matte_of(&s, &set.matte_of).ok().flatten(),
             ..RenderOpts::new(w, h)
         };
         let (mut worst, mut hit, mut bad, mut hurt, mut late) = (0f32, vec![], vec![], vec![], vec![]);
@@ -1329,7 +1373,7 @@ pub fn deep_check(
         out.push(f);
     } else if sound {
         let r = (s.rate.from_frame(fa), s.rate.from_frame(fb));
-        let rep = match crate::loudness::measure(&e.sound.assets, p, &s, r, &|x| progress(1.0 - share + x * share, "listening to the mix"), cancelled) {
+        let rep = match crate::loudness::measure_as(&e.sound.assets, p, &s, r, set.sound_format() == ChannelFormat::Mono, &|x| progress(1.0 - share + x * share, "listening to the mix"), cancelled) {
             Ok(r) => r,
             Err(e) if cancelled() => return Err(e),
             Err(e) => {

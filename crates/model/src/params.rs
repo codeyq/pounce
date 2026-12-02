@@ -8,7 +8,7 @@ use serde::de::{Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ParamType {
@@ -206,6 +206,9 @@ pub struct Keyframe {
     pub off: bool,
     /// Spline, Path: the inner control points of the segment, as offsets from this key's value and from the next one's.
     pub h: [[f32; 4]; 2],
+    /// A look at axes that have keyframes of their own (`ParamSet::keys` of such a parameter): it says when, and what is there; not how it goes on. It cannot be
+    /// stored and nothing can be asked between two of them.
+    pub gathered: bool,
 }
 pub const EASE_DEFAULT: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
 impl Keyframe {
@@ -213,7 +216,7 @@ impl Keyframe {
         Keyframe::vec(t, [v, 0.0, 0.0, 0.0])
     }
     pub fn vec(t: Time, v: [f32; 4]) -> Self {
-        Keyframe { t, v, interp: Interp::Linear, ease: EASE_DEFAULT, off: false, h: [[0.0; 4]; 2] }
+        Keyframe { t, v, interp: Interp::Linear, ease: EASE_DEFAULT, off: false, h: [[0.0; 4]; 2], gathered: false }
     }
     pub fn with(mut self, i: Interp) -> Self {
         self.interp = i;
@@ -235,6 +238,7 @@ pub fn eval_keys(k: &[Keyframe], t: Time, discrete: bool) -> [f32; 4] {
         // every key is disabled: the first one stands for the value
         (None, None) => return first.v,
     };
+    debug_assert!(!(a.gathered && b.gathered && t > a.t), "between two keyframes of a parameter whose axes have their own: ask the parameter (ParamValue::at), or every axis");
     if discrete || a.interp == Interp::Hold {
         return a.v;
     }
@@ -333,26 +337,204 @@ fn retime(keys: &[Keyframe], f: &dyn Fn(Time) -> Time, mirror: bool, discrete: b
     out.dedup_by(|b, a| a.t >= b.t);
     out
 }
+/// Keyframes between two moments the other way round, in the same stretch of time: every key keeps its value, what lies between two of them its shape (read
+/// the other way round; a held value is that of the key before it, as ever). Those outside stay, and so does what the last of them leads into. Done twice
+/// it is what it was.
+pub fn mirrored(keys: &[Keyframe], a: Time, b: Time) -> Vec<Keyframe> {
+    let inside: Vec<Keyframe> = keys.iter().filter(|k| k.t >= a && k.t <= b).copied().collect();
+    let Some((first, last)) = inside.first().map(|k| k.t).zip(inside.last().copied()) else { return keys.to_vec() };
+    // the segment that ends in a key: of the key before it that counts
+    let before = |i: usize| if inside[i].off { i.checked_sub(1) } else { (0..i).rev().find(|j| !inside[*j].off) };
+    let mut new: Vec<Keyframe> = (0..inside.len())
+        .rev()
+        .map(|i| {
+            let mut k = Keyframe { t: first + last.t - inside[i].t, ..inside[i] };
+            if let Some(l) = before(i).map(|l| inside[l]) {
+                let e = l.ease;
+                k.interp = l.interp;
+                k.h = [l.h[1], l.h[0]];
+                k.ease = match l.interp {
+                    Interp::Linear | Interp::Hold => EASE_DEFAULT,
+                    i if i.is_course() => CourseSide::of(&e).turned().ease(),
+                    _ => [1.0 - e[2], 1.0 - e[3], 1.0 - e[0], 1.0 - e[1]],
+                }
+            }
+            k
+        })
+        .collect();
+    if let Some(l) = new.last_mut() {
+        (l.interp, l.ease, l.h) = (last.interp, last.ease, last.h)
+    }
+    let mut out: Vec<Keyframe> = keys.iter().filter(|k| k.t < a || k.t > b).copied().chain(new).collect();
+    out.sort_by_key(|k| k.t);
+    out
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamValue {
     pub id: Arc<str>,
     pub comps: u8,
     pub v: [f32; 4],
+    /// Keyframes; where every axis has its own (`axes`): all times of them with the values there, for those who look at the parameter as a whole.
     pub keys: Option<Arc<Vec<Keyframe>>>,
     /// What it does outside of its keyframes.
     pub around: Around,
     pub text: Option<Arc<str>>,
+    /// Keyframes of every axis by itself, each a number (`v[0]`); an axis without any has its number in `v`.
+    pub axes: Option<Arc<Vec<Vec<Keyframe>>>>,
 }
 impl ParamValue {
     /// The value at a time as its keyframes say.
     pub fn at(&self, t: Time, discrete: bool) -> [f32; 4] {
+        if let Some(a) = &self.axes {
+            return self.at_axes(a, t, discrete);
+        }
         match &self.keys {
             Some(k) if !k.is_empty() => eval_around(k, self.around, t, discrete),
             _ => self.v,
         }
     }
+    #[cold]
+    fn at_axes(&self, axes: &[Vec<Keyframe>], t: Time, discrete: bool) -> [f32; 4] {
+        std::array::from_fn(|c| match axes.get(c) {
+            Some(k) if !k.is_empty() => eval_around(k, self.around, t, discrete)[0],
+            _ => self.v[c],
+        })
+    }
+    /// What is read as a whole follows what the axes have. Without a keyframe on any of them it stands still.
+    pub(crate) fn gather(&mut self) {
+        let Some(a) = self.axes.clone() else { return };
+        let mut t: Vec<Time> = a.iter().flatten().map(|k| k.t).collect();
+        t.sort_unstable();
+        t.dedup();
+        if t.is_empty() {
+            (self.axes, self.keys, self.around) = (None, None, Around::STAY);
+            return;
+        }
+        // (what has keyframes has no number beside them)
+        a.iter().enumerate().filter(|(_, l)| !l.is_empty()).for_each(|(c, _)| self.v[c] = 0.0);
+        let all = t.iter().map(|t| {
+            // off when every axis that has it has it off
+            let here: Vec<&Keyframe> = a.iter().flatten().filter(|k| k.t == *t).collect();
+            Keyframe { off: here.iter().all(|k| k.off), gathered: true, ..Keyframe::vec(*t, self.at_axes(&a, *t, false)) }
+        });
+        self.keys = Some(Arc::new(all.collect()))
+    }
+    /// Changes every list of keyframes it has.
+    fn each_list(&mut self, mut f: impl FnMut(&mut Vec<Keyframe>)) {
+        match self.axes.as_mut() {
+            Some(a) => {
+                Arc::make_mut(a).iter_mut().for_each(f);
+                self.gather()
+            }
+            None => {
+                if let Some(k) = self.keys.as_mut() {
+                    f(Arc::make_mut(k))
+                }
+            }
+        }
+    }
+}
+/// A key in its place in a list; one that is there at that time takes the value and is enabled, and keeps how it goes on. A new one on a free curve or a path leaves
+/// the shape on both sides.
+fn put_key(keys: &mut Vec<Keyframe>, k: Keyframe) {
+    match keys.binary_search_by(|x| x.t.cmp(&k.t)) {
+        Ok(i) => (keys[i].v, keys[i].off) = (k.v, k.off),
+        Err(i) => {
+            let cut = match (i.checked_sub(1).map(|j| keys[j]), keys.get(i)) {
+                (Some(a), Some(b)) if matches!(a.interp, Interp::Spline | Interp::Path) => crate::curves::split(&a, b, k.t),
+                _ => None,
+            };
+            match cut {
+                Some((l, c)) => {
+                    keys[i - 1] = l;
+                    keys.insert(i, Keyframe { v: k.v, off: k.off, ..c })
+                }
+                None => keys.insert(i, k),
+            }
+        }
+    }
+}
+/// One axis of a key, as a key of a number.
+pub fn of_axis(k: &Keyframe, c: usize) -> Keyframe {
+    let one = |v: [f32; 4]| [v[c], 0.0, 0.0, 0.0];
+    Keyframe { v: one(k.v), h: k.h.map(one), ..*k }
+}
+/// The name of an axis of a parameter as a parameter of its own: "position_x" of "position", where nothing else is called that.
+pub fn axis_of(s: &ParamSchema, id: &str) -> Option<(usize, usize)> {
+    if s.find(id).is_some() {
+        return None;
+    }
+    let (of, name) = id.rsplit_once('_')?;
+    // (names of two words: "soft_low")
+    let two = of.rsplit_once('_').map(|(o, n)| (o, &id[o.len() + 1..], n));
+    let find = |of: &str, name: &str| {
+        let i = s.find(of)?;
+        Some((i, axis_names(s.id, &s.defs[i]).iter().position(|n| *n == name)?))
+    };
+    find(of, name).or_else(|| two.and_then(|(o, n, _)| find(o, n)))
+}
+/// What the components of a vector are called.
+pub fn axis_names(schema: &str, d: &ParamDef) -> &'static [&'static str] {
+    match (schema, d.id) {
+        _ if d.ty.comps() < 2 => &[],
+        (_, "crop") | ("window", "softness") => &["left", "right", "top", "bottom"],
+        (_, "size" | "region_size") if d.ty == ParamType::Vec2 => &["w", "h"],
+        ("node", "qual_hue") | ("beauty", "hue") => &["center", "width", "soft"],
+        ("node", "qual_clean") => &["noise", "black", "white", "blur"],
+        ("node", "curve_mix") => &["y", "r", "g", "b"],
+        ("node", i) if i.starts_with("qual_") => &["low", "high", "soft_low", "soft_high"],
+        ("node", "hdr_ranges") => &["black", "dark", "shadow", "falloff"],
+        ("node", "hdr_ranges2") => &["light", "high", "specular", "unused"],
+        ("node", i) if i.starts_with("hdr_") => &["x", "y", "exposure", "saturation"],
+        ("node", i) if i.starts_with("mix_") || i.ends_with("_rgb") => &["r", "g", "b"],
+        ("gamut_compress", _) => &["cyan", "magenta", "yellow"],
+        _ if d.ty == ParamType::Color => &["r", "g", "b", "a"],
+        _ if d.ty == ParamType::Vec4 => &["r", "g", "b", "master"],
+        _ if d.ty == ParamType::Vec2 => &["x", "y"],
+        _ => &["x", "y", "z"],
+    }
+}
+/// An axis as a parameter of its own, in a table of one: made once for every parameter and axis that somebody looks at.
+pub fn axis_schema(s: &ParamSchema, i: usize, c: usize) -> &'static ParamSchema {
+    static MADE: std::sync::Mutex<Vec<((usize, usize), &'static ParamSchema)>> = std::sync::Mutex::new(Vec::new());
+    let d = &s.defs[i];
+    let key = (d as *const ParamDef as usize, c);
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(x) = made.iter().find(|x| x.0 == key) {
+        return x.1;
+    }
+    let name = axis_names(s.id, d).get(c).copied().unwrap_or("x");
+    let leak = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
+    let shown = match name {
+        "x" | "y" | "z" | "w" | "h" | "r" | "g" | "b" | "a" => name.to_uppercase(),
+        n => n.replace('_', " "),
+    };
+    let def = ParamDef {
+        id: leak(format!("{}_{name}", d.id)),
+        en: leak(format!("{} {shown}", d.en)),
+        zh: leak(format!("{} {shown}", d.zh)),
+        ty: ParamType::Float,
+        def: [d.def[c], 0.0, 0.0, 0.0],
+        choices: &[],
+        auto: false,
+        ..d.clone()
+    };
+    let one: &'static ParamSchema = Box::leak(Box::new(ParamSchema { id: s.id, en: s.en, zh: s.zh, category: s.category, defs: Box::leak(vec![def].into_boxed_slice()), flags: s.flags }));
+    made.push((key, one));
+    one
 }
 
+/// The id of a parameter, as one object for all that have it: a timeline holds tens of thousands.
+pub(crate) fn name(id: &str) -> Arc<str> {
+    use crate::schemas::*;
+    static KNOWN: OnceLock<crate::ids::HashMap<&'static str, Arc<str>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        let own = [clip_video(), clip_audio(), track_audio(), node(), window(), layer(), transform_node(), title(), job()];
+        let lists = [VIDEO_FX, TRANSITIONS, GENERATORS, AUDIO_FX].into_iter().flatten();
+        own.into_iter().chain(lists).flat_map(|s| s.defs).map(|d| (d.id, d.id.into())).collect()
+    });
+    known.get(id).cloned().unwrap_or_else(|| id.into())
+}
 /// Sparse set of non-default values, sorted by id. Cheap to clone. Unknown ids survive load/save.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParamSet {
@@ -364,11 +546,26 @@ pub struct ParamSet {
 }
 
 impl ParamSet {
+    /// No more room than it needs.
+    pub(crate) fn fit(&mut self) {
+        if self.vals.capacity() > self.vals.len() {
+            self.vals.shrink_to_fit()
+        }
+    }
     pub fn is_empty(&self) -> bool {
         self.vals.is_empty() && self.links.is_none()
     }
     pub fn iter(&self) -> impl Iterator<Item = &ParamValue> {
         self.vals.iter()
+    }
+    /// What holds a value, to be changed: whoever changes axes gathers them (`ParamValue::gather`).
+    pub(crate) fn held(&mut self, id: &str) -> Option<&mut ParamValue> {
+        let i = self.pos(id).ok()?;
+        Some(&mut self.vals[i])
+    }
+    /// The same parameters are off, and the same have links.
+    pub(crate) fn same_switches(&self, o: &ParamSet) -> bool {
+        self.off == o.off && self.links == o.links
     }
     fn pos(&self, id: &str) -> std::result::Result<usize, usize> {
         self.vals.binary_search_by(|v| (*v.id).cmp(id))
@@ -381,62 +578,6 @@ impl ParamSet {
         !self.off.is_empty() && self.off.binary_search_by(|o| (**o).cmp(id)).is_ok()
     }
 
-    /// One set for two parts of a clip that touch at `cut` (time of the clip): before it what `self` does, from it on what `r` does. Every parameter that is
-    /// not the same in both gets the keyframes of each on its own side. None: no keyframes do that, or what differs are not keyframes. `a` to `b`: what is
-    /// shown of the two, looked at every `step`.
-    pub(crate) fn joined(&self, r: &ParamSet, s: Option<&ParamSchema>, (a, cut, b): (Time, Time, Time), step: Time) -> Option<ParamSet> {
-        if self == r {
-            return Some(self.clone());
-        }
-        if self.off != r.off || self.links != r.links {
-            return None;
-        }
-        let mut out = self.clone();
-        let ids: Vec<Arc<str>> = self.vals.iter().chain(&r.vals).filter(|v| self.find(&v.id) != r.find(&v.id)).map(|v| v.id.clone()).collect();
-        for id in ids {
-            let d = &s?.defs[s?.find(&id)?];
-            let (x, y) = (self.find(&id), r.find(&id));
-            let keys = |v: Option<&ParamValue>| v.and_then(|v| v.keys.clone()).filter(|k| !k.is_empty());
-            let (kx, ky) = (keys(x), keys(y));
-            // (texts, and values that are simply different, are settings)
-            if [x, y].iter().flatten().any(|v| v.text.is_some()) || kx.is_none() && ky.is_none() {
-                return None;
-            }
-            let at = |k: &Option<Arc<Vec<Keyframe>>>, v: Option<&ParamValue>, t: Time| match k {
-                Some(k) => eval_around(k, v.map_or(Around::STAY, |v| v.around), t, d.ty.discrete()),
-                None => v.map_or(d.def, |v| v.v),
-            };
-            let all: Vec<Keyframe> = kx.iter().flat_map(|k| k.iter()).filter(|k| k.t < cut).chain(ky.iter().flat_map(|k| k.iter()).filter(|k| k.t >= cut)).copied().collect();
-            if all.is_empty() {
-                return None;
-            }
-            let n = d.ty.comps().max(1);
-            let around = [(x, &kx), (y, &ky)].into_iter().find(|(_, k)| k.is_some()).and_then(|(v, _)| v).map_or(Around::STAY, |v| v.around);
-            let same = |t: Time, own: [f32; 4]| {
-                let m = eval_around(&all, around, t, d.ty.discrete());
-                (0..n).all(|c| (m[c] - own[c]).abs() <= 1e-4 * own[c].abs().max(1.0))
-            };
-            let mut t = a;
-            while t < b {
-                if !same(t, if t < cut { at(&kx, x, t) } else { at(&ky, y, t) }) {
-                    return None;
-                }
-                t += step;
-            }
-            // the keyframes themselves and the two sides of the seam
-            let before = cut - Time(1);
-            if !same(before, at(&kx, x, before)) || !all.iter().filter(|k| k.t >= a && k.t < b).all(|k| same(k.t, if k.t < cut { at(&kx, x, k.t) } else { at(&ky, y, k.t) })) || !same(cut, at(&ky, y, cut)) {
-                return None;
-            }
-            let mut v = x.or(y)?.clone();
-            (v.keys, v.around) = (Some(Arc::new(all)), around);
-            match out.pos(&id) {
-                Ok(i) => out.vals[i] = v,
-                Err(i) => out.vals.insert(i, v),
-            }
-        }
-        Some(out)
-    }
     /// Puts values that were read right (`load`): `fix` is told the rule, the parameter and what is done, and says whether to do it. Without
     /// a schema only what holds for every parameter is checked.
     pub(crate) fn settle(&mut self, s: Option<&ParamSchema>, fix: &mut dyn FnMut(&'static str, &str, String) -> bool) {
@@ -444,7 +585,8 @@ impl ParamSet {
         use crate::limits::TEXT;
         let mut gone: Vec<Arc<str>> = vec![];
         for p in &mut self.vals {
-            let id: &str = &p.id;
+            let name = p.id.clone();
+            let id: &str = &name;
             if p.text.as_ref().is_some_and(|t| t.len() > TEXT)
                 && fix("text", id, format!("was longer than {TEXT} bytes, the rest is cut off"))
             {
@@ -456,6 +598,19 @@ impl ParamSet {
                 p.text = Some(t[..to].into());
             }
             let odd = |k: &Keyframe| k.t.abs() > MAX_T;
+            if let Some(a) = p.axes.clone() {
+                let most = s.and_then(|s| s.def(id)).map_or(4, |d| d.ty.comps().max(1));
+                // an axis too many or too few is none of its own; a time or a number that cannot be is brought where it can
+                if (a.len() != most || a.iter().flatten().any(odd)) && fix("param.keys", id, "had axes that are not its own, its keyframes are those of the whole".into()) {
+                    p.axes = None;
+                    p.keys.iter_mut().for_each(|k| Arc::make_mut(k).iter_mut().for_each(|k| k.gathered = false));
+                } else if let Some(d) = s.and_then(|s| s.def(id)) {
+                    let out = |k: &Keyframe| !k.v[0].is_finite() || !(d.min..=d.max).contains(&k.v[0]);
+                    if a.iter().flatten().any(out) && fix("param.value", id, format!("had keyframes outside its limits ({} to {})", num(d.min), num(d.max))) {
+                        p.each_list(|l| l.iter_mut().for_each(|k| k.v[0] = if k.v[0].is_finite() { k.v[0].clamp(d.min, d.max) } else { d.def[0] }))
+                    }
+                }
+            }
             if p.keys.as_ref().is_some_and(|k| k.iter().any(odd))
                 && fix("param.keys", id, "had keyframes at impossible times, they are gone".into())
             {
@@ -584,6 +739,8 @@ impl ParamSet {
     pub fn float(&self, s: &ParamSchema, id: &str, t: Time) -> f32 {
         self.value(s, id, t)[0]
     }
+    /// Keyframes of the whole. Where the axes have their own (`split`) these are all the times of them with the values there, which say nothing about the ways between
+    /// them (`Keyframe::gathered`): to change keyframes, `change_keys` and its relatives (`keys.rs`); to ask for a value, `value`, `get`.
     pub fn keys(&self, id: &str) -> Option<&Arc<Vec<Keyframe>>> {
         self.find(id).and_then(|v| v.keys.as_ref())
     }
@@ -602,7 +759,7 @@ impl ParamSet {
         let i = match self.pos(id) {
             Ok(i) => i,
             Err(i) => {
-                self.vals.insert(i, ParamValue { id: id.into(), comps: comps as u8, v: init, keys: None, around: Around::STAY, text: None });
+                self.vals.insert(i, ParamValue { id: name(id), comps: comps as u8, v: init, keys: None, around: Around::STAY, text: None, axes: None });
                 i
             }
         };
@@ -624,7 +781,7 @@ impl ParamSet {
             return Ok(done);
         }
         let p = self.slot(id, d.ty.comps(), v);
-        (p.comps, p.v, p.keys, p.around) = (d.ty.comps() as u8, v, None, Around::STAY);
+        (p.comps, p.v, p.keys, p.around, p.axes) = (d.ty.comps() as u8, v, None, Around::STAY, None);
         Ok(done)
     }
     /// What the parameter does outside of its keyframes.
@@ -652,8 +809,14 @@ impl ParamSet {
     pub fn add_key(&mut self, s: &ParamSchema, id: &str, k: Keyframe) -> Result<()> {
         self.apply_key(s, id, k).map(Applied::log)
     }
+    /// The keyframes of a parameter that has one list of them, or none. Refused where the axes have their own: those are changed each by itself (`change_keys`,
+    /// `put_between`, `map_values`, `map_key_times`), or given up on purpose (`replace_keys`).
     pub fn set_keys(&mut self, s: &ParamSchema, id: &str, keys: Vec<Keyframe>) -> Result<()> {
         self.apply_keys(s, id, keys).map(Applied::log)
+    }
+    /// All keyframes become these, whatever there was: one list for all axes.
+    pub fn replace_keys(&mut self, s: &ParamSchema, id: &str, keys: Vec<Keyframe>) -> Result<()> {
+        self.write_keys(s, id, keys).map(Applied::log)
     }
     pub fn set_json(&mut self, s: &ParamSchema, id: &str, v: &Value, key_time: Option<Time>) -> Result<()> {
         self.apply_json(s, id, v, key_time).map(Applied::log)
@@ -664,13 +827,21 @@ impl ParamSet {
             return;
         }
         let p = self.slot(id, 0, [0.0; 4]);
-        (p.comps, p.v, p.keys, p.around, p.text) = (0, [0.0; 4], None, Around::STAY, Some(text.into()));
+        (p.comps, p.v, p.keys, p.around, p.text, p.axes) = (0, [0.0; 4], None, Around::STAY, Some(text.into()), None);
+    }
+    /// What another set has of a parameter: value, keyframes (those of its axes too), what is outside of them, and whether it is off. (A link names things of its place.)
+    pub fn take(&mut self, id: &str, from: &ParamSet) {
+        self.unlink(id);
+        self.adopt_value(id, from.find(id));
+        if from.is_off(id) && let Err(i) = self.off.binary_search_by(|o| (**o).cmp(id)) {
+            self.off.insert(i, id.into())
+        }
     }
     pub(crate) fn adopt_value(&mut self, id: &str, v: Option<&ParamValue>) {
         self.off.retain(|o| **o != *id);
         match (self.pos(id), v) {
-            (Ok(i), Some(v)) => self.vals[i] = ParamValue { id: id.into(), ..v.clone() },
-            (Err(i), Some(v)) => self.vals.insert(i, ParamValue { id: id.into(), ..v.clone() }),
+            (Ok(i), Some(v)) => self.vals[i] = ParamValue { id: name(id), ..v.clone() },
+            (Err(i), Some(v)) => self.vals.insert(i, ParamValue { id: name(id), ..v.clone() }),
             (Ok(i), None) => {
                 self.vals.remove(i);
             }
@@ -696,7 +867,7 @@ impl ParamSet {
         let off = [self.is_off(a), self.is_off(b)];
         let mut take = |d: &'static ParamDef| match self.pos(d.id) {
             Ok(i) => self.vals.remove(i),
-            Err(_) => ParamValue { id: d.id.into(), comps: d.ty.comps() as u8, v: d.def, keys: None, around: Around::STAY, text: None },
+            Err(_) => ParamValue { id: name(d.id), comps: d.ty.comps() as u8, v: d.def, keys: None, around: Around::STAY, text: None, axes: None },
         };
         let (mut p, mut q) = (take(x), take(y));
         std::mem::swap(&mut p.id, &mut q.id);
@@ -743,25 +914,212 @@ impl ParamSet {
         let mut done = Applied::default();
         let k = clean_key(d, k, &mut done)?;
         let p = self.slot(id, d.ty.comps(), d.def);
+        if let Some(a) = p.axes.as_mut() {
+            // a place: every axis has it
+            for (c, l) in Arc::make_mut(a).iter_mut().enumerate() {
+                put_key(l, of_axis(&k, c))
+            }
+            p.gather();
+            return Ok(done);
+        }
         // an animated parameter has no static value: what is saved is all there is
         (p.comps, p.v) = (d.ty.comps() as u8, [0.0; 4]);
-        let keys = Arc::make_mut(p.keys.get_or_insert_with(Default::default));
-        match keys.binary_search_by(|x| x.t.cmp(&k.t)) {
-            Ok(i) => (keys[i].v, keys[i].off) = (k.v, k.off),
-            Err(i) => {
-                // a new key on a free curve or a path leaves the shape on both sides
-                let cut = match (i.checked_sub(1).map(|j| keys[j]), keys.get(i)) {
-                    (Some(a), Some(b)) if matches!(a.interp, Interp::Spline | Interp::Path) => crate::curves::split(&a, b, k.t),
-                    _ => None,
-                };
-                match cut {
-                    Some((l, c)) => {
-                        keys[i - 1] = l;
-                        keys.insert(i, Keyframe { v: k.v, off: k.off, ..c })
+        put_key(Arc::make_mut(p.keys.get_or_insert_with(Default::default)), k);
+        Ok(done)
+    }
+    /// Those axes of a value that are named (`which`), as a key at a time of a parameter whose axes have keyframes of their own.
+    fn apply_axes(&mut self, d: &ParamDef, v: [f32; 4], which: [bool; 4], t: Time) -> Result<Applied> {
+        let mut done = Applied::default();
+        let k = clean_key(d, Keyframe::vec(t, v), &mut done)?;
+        if let Ok(i) = self.pos(d.id)
+            && let Some(a) = self.vals[i].axes.as_mut()
+        {
+            for (c, l) in Arc::make_mut(a).iter_mut().enumerate().filter(|(c, _)| which[*c]) {
+                put_key(l, of_axis(&k, c))
+            }
+            self.vals[i].gather()
+        }
+        Ok(done)
+    }
+    /// Its axes have keyframes of their own.
+    pub fn split(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|p| p.axes.is_some())
+    }
+    /// Keyframes of every axis by itself, where they have their own.
+    pub fn axes(&self, id: &str) -> Option<&Arc<Vec<Vec<Keyframe>>>> {
+        self.find(id)?.axes.as_ref()
+    }
+    /// Every axis gets keyframes of its own: those that all of them have now. Nothing about the value changes.
+    pub fn separate(&mut self, s: &ParamSchema, id: &str) -> Result<()> {
+        let d = s.def(id).with_context(|| format!("unknown parameter '{id}' in {}", s.id))?;
+        let n = d.ty.comps();
+        ensure!(n > 1, "{id} is one number: it has no axes");
+        ensure!(self.link(id).is_none(), "{id} is made by an expression: take that away first");
+        let i = self.pos(id).ok().filter(|i| self.vals[*i].keys.as_ref().is_some_and(|k| !k.is_empty())).with_context(|| format!("{id} has no keyframes"))?;
+        let p = &mut self.vals[i];
+        if p.axes.is_some() {
+            return Ok(());
+        }
+        let keys = p.keys.clone().unwrap_or_default();
+        ensure!(!keys.iter().any(|k| k.interp == Interp::Path), "{id} follows a path, which is one curve for all of its axes: keyframe(op=smooth) or an ease of its own first");
+        p.axes = Some(Arc::new((0..n).map(|c| keys.iter().map(|k| of_axis(k, c)).collect()).collect()));
+        p.gather();
+        Ok(())
+    }
+    /// All axes have one list of keyframes again, at the times of all of them. What each did between two of these times it goes on doing where all did the same
+    /// in the same time; where they did not, it goes straight. The answer: between how many it was made straight.
+    pub fn unite(&mut self, s: &ParamSchema, id: &str) -> Result<usize> {
+        Ok(self.unite_at(s, id)?.len())
+    }
+    /// The same; behind which of its keyframes it goes straight.
+    pub(crate) fn unite_at(&mut self, s: &ParamSchema, id: &str) -> Result<Vec<usize>> {
+        let d = s.def(id).with_context(|| format!("unknown parameter '{id}' in {}", s.id))?;
+        let i = self.pos(id).ok().filter(|i| self.vals[*i].axes.is_some()).with_context(|| format!("the axes of {id} have no keyframes of their own"))?;
+        let p = &mut self.vals[i];
+        let (a, mut all) = (p.axes.clone().unwrap_or_default(), p.keys.as_deref().cloned().unwrap_or_default());
+        let n = d.ty.comps();
+        // keyframes that are off stay where all axes have the same keyframes; else an axis goes on without its own
+        let way = |l: &[Keyframe]| l.iter().map(|k| (k.t, k.interp, k.ease.map(f32::to_bits), k.off)).collect::<Vec<_>>();
+        let off = a.iter().all(|l| way(l) == way(&a[0]));
+        let on = |(c, l): (usize, &Vec<Keyframe>)| match l.first() {
+            None => vec![Keyframe::new(all[0].t, p.v[c])],
+            Some(first) if !off && l.iter().all(|k| k.off) => vec![Keyframe::new(first.t, first.v[0])],
+            _ => l.iter().filter(|k| !k.off || off).copied().collect(),
+        };
+        let a: Vec<Vec<Keyframe>> = a.iter().enumerate().map(on).collect();
+        all.retain(|k| a.iter().flatten().any(|x| x.t == k.t));
+        all.iter_mut().for_each(|k| k.off &= off);
+        // what bounces or swings and was divided all the same: from which times on it is not what it was
+        let mut broken: Vec<(usize, Time)> = vec![];
+        // every axis with a key at every time: what is between stays what it was
+        let full: Vec<Vec<Keyframe>> = a
+            .iter()
+            .enumerate()
+            .map(|(c, l)| {
+                let mut l = l.clone();
+                for k in &all {
+                    if l.iter().any(|x| x.t == k.t) {
+                        continue;
                     }
-                    None => keys.insert(i, k),
+                    let at = l.partition_point(|x| x.t < k.t);
+                    match (at.checked_sub(1).map(|j| l[j]), l.get(at).copied()) {
+                        (Some(x), Some(y)) => {
+                            // (what bounces or swings cannot be divided)
+                            let cut = crate::curves::split(&x, &y, k.t).filter(|(l, r)| {
+                                // (a handle that would lie before the cut has no place behind it)
+                                let reach = (y.v[0] - x.v[0]).abs() + x.h[0][0].abs() + x.h[1][0].abs();
+                                (1..16).map(|i| x.t + Time((y.t - x.t).0 * i / 16)).all(|t| (eval_keys(&[x, y], t, false)[0] - eval_keys(&[*l, *r, y], t, false)[0]).abs() <= reach * 1e-3 + 1e-6)
+                            });
+                            let whole = cut.is_some() && !x.interp.is_course() && !broken.contains(&(c, x.t));
+                            if !whole {
+                                broken.extend([(c, x.t), (c, k.t)])
+                            }
+                            if let Some((x, new)) = cut.filter(|_| whole) {
+                                l[at - 1] = x;
+                                l.insert(at, new)
+                            } else {
+                                l.insert(at, Keyframe::vec(k.t, [k.v[c], 0.0, 0.0, 0.0]))
+                            }
+                        }
+                        // before its first and behind its last it stands still
+                        _ => {
+                            if at > 0 && l[at - 1].interp.is_free() {
+                                l[at - 1] = Keyframe { off: l[at - 1].off, interp: Interp::Hold, ..Keyframe::vec(l[at - 1].t, l[at - 1].v) }
+                            }
+                            l.insert(at, Keyframe { interp: Interp::Hold, ..Keyframe::vec(k.t, [k.v[c], 0.0, 0.0, 0.0]) })
+                        }
+                    }
+                }
+                l
+            })
+            .collect();
+        let mut straight = vec![];
+        for (j, k) in all.iter_mut().enumerate() {
+            k.gathered = false;
+            let here: Vec<&Keyframe> = full.iter().map(|l| &l[j]).collect();
+            let first = here[0];
+            // (where nothing moves any way of it is the same)
+            let moves = |c: usize| full[c].get(j + 1).is_some_and(|y| y.v[0] != full[c][j].v[0] || full[c][j].h != [[0.0; 4]; 2] && full[c][j].interp.is_free());
+            let lead = (0..n).find(|c| moves(*c)).map_or(first, |c| here[c]);
+            let same = |x: &Keyframe| x.interp == lead.interp && x.ease == lead.ease;
+            let alike = (0..n).filter(|c| moves(*c)).all(|c| same(here[c])) && !broken.iter().any(|b| b.1 == k.t);
+            k.v = std::array::from_fn(|c| here.get(c).map_or(0.0, |x| x.v[0]));
+            if alike {
+                (k.interp, k.ease) = (lead.interp, lead.ease);
+                k.h = [0, 1].map(|e| std::array::from_fn(|c| here.get(c).filter(|x| same(x)).map_or(0.0, |x| x.h[e][0])))
+            } else {
+                // free curves with the same shares of the time hold all that is linear, eased or free; the others go straight
+                if j + 1 < full[0].len() {
+                    straight.push(j)
                 }
             }
+        }
+        (p.axes, p.keys, p.v) = (None, Some(Arc::new(all)), [0.0; 4]);
+        Ok(straight)
+    }
+    /// Keyframes of a parameter, or of an axis by its name (`axis_of`) where the axes have their own.
+    pub fn keys_of(&self, s: &ParamSchema, id: &str) -> Option<Arc<Vec<Keyframe>>> {
+        if let Some(k) = self.keys(id) {
+            return Some(k.clone());
+        }
+        let (i, c) = axis_of(s, id)?;
+        self.axes(s.defs[i].id)?.get(c).filter(|l| !l.is_empty()).map(|l| Arc::new(l.clone()))
+    }
+    /// An axis as a parameter of its own (`axis_schema`), where the axes have their own keyframes.
+    pub fn axis(&self, s: &ParamSchema, i: usize, c: usize) -> Option<(ParamSet, &'static ParamSchema)> {
+        let p = self.find(s.defs[i].id)?;
+        let l = p.axes.as_ref()?.get(c)?;
+        let one = axis_schema(s, i, c);
+        let d = &one.defs[0];
+        let keys = (!l.is_empty()).then(|| Arc::new(l.clone()));
+        let v = if keys.is_some() { [0.0; 4] } else { [p.v[c], 0.0, 0.0, 0.0] };
+        Some((ParamSet { vals: vec![ParamValue { id: d.id.into(), comps: 1, v, keys, around: p.around, text: None, axes: None }], off: vec![], links: Default::default() }, one))
+    }
+    /// What was done to such a one.
+    pub fn put_axis(&mut self, s: &ParamSchema, i: usize, c: usize, one: &ParamSet) -> Result<()> {
+        let id = s.defs[i].id;
+        let o = one.vals.first();
+        ensure!(one.links.is_none() && one.off.is_empty(), "an axis of {id} has keyframes or a number: expressions and what is switched off are of the whole");
+        let at = self.pos(id).ok().with_context(|| format!("{id} has no keyframes"))?;
+        let p = &mut self.vals[at];
+        if let Some(a) = p.axes.as_mut() {
+            let l = Arc::make_mut(a);
+            l[c] = o.and_then(|o| o.keys.as_deref().cloned()).unwrap_or_default();
+            if l[c].is_empty() {
+                p.v[c] = o.map_or(s.defs[i].def[c], |o| o.v[0])
+            }
+            if let Some(o) = o.filter(|o| o.keys.is_some()) {
+                p.around = o.around
+            }
+        }
+        p.gather();
+        Ok(())
+    }
+    fn apply_axes_json(&mut self, s: &ParamSchema, d: &ParamDef, axes: &[Value], v: &Value) -> Result<Applied> {
+        let n = d.ty.comps();
+        ensure!(n > 1 && axes.len() == n, "{}: axes are {n} of them, in order: {{\"keys\": [...]}} or a number each", d.id);
+        if let Some((x, _)) = v.as_object().and_then(|o| o.iter().find(|(x, _)| !["axes", "axis_names", "loop", "now"].contains(&x.as_str()))) {
+            bail!("{}: axes have axes and loop, not '{x}'", d.id)
+        }
+        let around = v.get("loop").filter(|l| !l.is_null()).map(parse_around).transpose().with_context(|| d.id.to_string())?.unwrap_or_default();
+        let i = s.find(d.id).unwrap_or(0);
+        let (mut lists, mut still, mut done) = (vec![], d.def, Applied::default());
+        for (c, x) in axes.iter().enumerate() {
+            let one = axis_schema(s, i, c);
+            let mut p = ParamSet::default();
+            // (a number that is its default is a number too)
+            let a = p.apply_json(one, one.defs[0].id, x, None)?;
+            done.notes.extend(a.notes);
+            still[c] = p.get(one, 0, Time::ZERO)[0];
+            lists.push(p.keys(one.defs[0].id).map(|k| k.to_vec()).unwrap_or_default())
+        }
+        let p = self.slot(d.id, n, d.def);
+        (p.comps, p.v, p.axes, p.around) = (n as u8, still, Some(Arc::new(lists)), around);
+        p.gather();
+        if p.axes.is_none() {
+            // no axis moves: it is a value
+            let v = p.v;
+            self.apply(s, d.id, v, None)?;
         }
         Ok(done)
     }
@@ -769,6 +1127,23 @@ impl ParamSet {
     pub fn remove_key(&mut self, id: &str, t: Time, tol: Time) -> bool {
         let Ok(i) = self.pos(id) else { return false };
         let p = &mut self.vals[i];
+        if p.axes.is_some() {
+            let mut gone = false;
+            let mut left = p.v;
+            for (c, l) in Arc::make_mut(p.axes.as_mut().expect("looked at")).iter_mut().enumerate() {
+                let n = l.iter().enumerate().filter(|(_, k)| (k.t - t).abs() <= tol).min_by_key(|(_, k)| (k.t - t).abs()).map(|(n, _)| n);
+                if let Some(n) = n {
+                    let k = l.remove(n);
+                    gone = true;
+                    if l.is_empty() {
+                        left[c] = k.v[0]
+                    }
+                }
+            }
+            p.v = left;
+            p.gather();
+            return gone;
+        }
         let Some(keys) = p.keys.as_mut() else { return false };
         let Some(n) = keys.iter().enumerate().filter(|(_, k)| (k.t - t).abs() <= tol).min_by_key(|(_, k)| (k.t - t).abs()).map(|(n, _)| n)
         else {
@@ -781,8 +1156,12 @@ impl ParamSet {
         }
         true
     }
-    /// Sorts, clamps and dedups. An empty list clears animation (static value = default).
-    pub fn apply_keys(&mut self, s: &ParamSchema, id: &str, mut keys: Vec<Keyframe>) -> Result<Applied> {
+    /// Sorts, clamps and dedups. An empty list clears animation (static value = default). Refused where the axes have keyframes of their own (`set_keys`).
+    pub fn apply_keys(&mut self, s: &ParamSchema, id: &str, keys: Vec<Keyframe>) -> Result<Applied> {
+        ensure!(!self.split(id), "the axes of {id} have keyframes of their own, which one list would replace");
+        self.write_keys(s, id, keys)
+    }
+    fn write_keys(&mut self, s: &ParamSchema, id: &str, mut keys: Vec<Keyframe>) -> Result<Applied> {
         let d = s.def(id).with_context(|| format!("unknown parameter '{id}' in {}", s.id))?;
         ensure!(d.ty != ParamType::Str, "{id} cannot be animated");
         let mut done = Applied::default();
@@ -790,27 +1169,10 @@ impl ParamSet {
             self.reset(id);
             return Ok(done);
         }
-        for k in &mut keys {
-            *k = clean_key(d, *k, &mut done)?
-        }
-        keys.sort_by_key(|k| k.t);
-        keys.dedup_by(|b, a| {
-            if a.t == b.t {
-                *a = *b;
-                true
-            } else {
-                false
-            }
-        });
+        clean_keys(d, &mut keys, &mut done)?;
         let p = self.slot(id, d.ty.comps(), d.def);
-        (p.comps, p.v, p.keys) = (d.ty.comps() as u8, [0.0; 4], Some(Arc::new(keys)));
+        (p.comps, p.v, p.keys, p.axes) = (d.ty.comps() as u8, [0.0; 4], Some(Arc::new(keys)), None);
         Ok(done)
-    }
-    /// Other keyframes in the place of those of a parameter that has some (what it does around them stays).
-    pub(crate) fn replace_keys(&mut self, id: &str, keys: Vec<Keyframe>) {
-        if let Ok(i) = self.pos(id) {
-            self.vals[i].keys = Some(Arc::new(keys))
-        }
     }
     pub fn clear_keys(&mut self, s: &ParamSchema, id: &str, keep_value_at: Time) {
         let Some(i) = s.find(id) else { return };
@@ -820,15 +1182,19 @@ impl ParamSet {
                 self.vals.remove(p);
                 return;
             }
-            (self.vals[p].keys, self.vals[p].around) = (None, Around::STAY);
+            (self.vals[p].keys, self.vals[p].around, self.vals[p].axes) = (None, Around::STAY, None);
             self.vals[p].v = std::array::from_fn(|c| if c < n { v[c] } else { 0.0 });
         }
     }
     /// Every value of a parameter through `f`: its keys, disabled ones too, else the one that it has (its default, if none is set; asked at `at`).
-    /// True: one of them is beyond the limits and was put on the nearest.
-    pub(crate) fn map_values(&mut self, s: &ParamSchema, id: &str, at: Time, f: &dyn Fn(Time, [f32; 4]) -> [f32; 4]) -> bool {
+    /// True: one of them is beyond the limits and was put on the nearest. Where the axes have keyframes of their own every axis keeps its own; where `f` makes one
+    /// axis of the others as well they get one list first, which does what they did (`unite_close`).
+    pub fn map_values(&mut self, s: &ParamSchema, id: &str, at: Time, f: &dyn Fn(Time, [f32; 4]) -> [f32; 4]) -> bool {
         let Some(d) = s.def(id).filter(|d| d.ty.comps() > 0) else { return false };
         let n = d.ty.comps();
+        if self.split(id) && self.mixes(id, n, f) && let Err(e) = self.unite_close(s, id) {
+            logd!("params", "{id}: {e:#}")
+        }
         let beyond = std::cell::Cell::new(false);
         let to = |t: Time, v: [f32; 4]| {
             let w = f(t, v);
@@ -840,6 +1206,36 @@ impl ParamSet {
             })
         };
         match self.pos(id) {
+            Ok(i) if self.vals[i].axes.is_some() => {
+                // every axis by itself, where the others are at that time
+                let was = self.vals[i].clone();
+                let p = &mut self.vals[i];
+                let whole = |t: Time, c: usize, x: f32| {
+                    let mut v = was.at(t, false);
+                    v[c] = x;
+                    v
+                };
+                if let Some(a) = p.axes.as_mut() {
+                    for (c, l) in Arc::make_mut(a).iter_mut().enumerate() {
+                        let old = l.clone();
+                        let raw = |t: Time, x: f32, h: f32| {
+                            let d = f(t, whole(t, c, x + h))[c] - f(t, whole(t, c, x))[c];
+                            if d.is_finite() { d } else { 0.0 }
+                        };
+                        for (j, k) in l.iter_mut().enumerate() {
+                            k.v[0] = to(k.t, whole(k.t, c, k.v[0]))[c];
+                            if matches!(k.interp, Interp::Spline | Interp::Path) {
+                                let end = old[j + 1..].iter().find(|y| !y.off).unwrap_or(&old[j]);
+                                (k.h[0][0], k.h[1][0]) = (raw(old[j].t, old[j].v[0], old[j].h[0][0]), raw(end.t, end.v[0], old[j].h[1][0]))
+                            }
+                        }
+                        if l.is_empty() {
+                            p.v[c] = to(at, whole(at, c, was.v[c]))[c]
+                        }
+                    }
+                }
+                p.gather()
+            }
             Ok(i) if self.vals[i].text.is_none() => {
                 let p = &mut self.vals[i];
                 match p.keys.as_mut() {
@@ -876,14 +1272,17 @@ impl ParamSet {
         }
         beyond.get()
     }
+    /// The time of every keyframe.
+    pub fn each_key_time(&self, f: &mut dyn FnMut(Time)) {
+        for p in &self.vals {
+            p.keys.iter().flat_map(|k| k.iter()).for_each(|k| f(k.t));
+            p.axes.iter().flat_map(|a| a.iter()).flatten().for_each(|k| f(k.t));
+        }
+    }
     /// t' = origin + (t - origin) * factor + shift for every key (retime, paste).
     pub fn map_key_times(&mut self, f: impl Fn(Time) -> Time) {
-        for p in &mut self.vals {
-            if let Some(k) = p.keys.as_mut() {
-                for x in Arc::make_mut(k) {
-                    x.t = f(x.t)
-                }
-            }
+        for p in self.vals.iter_mut().filter(|p| p.keys.is_some()) {
+            p.each_list(|l| l.iter_mut().for_each(|x| x.t = f(x.t)))
         }
     }
     /// map_key_times for any monotonic map; `mirror` = it runs backwards: the animation plays the other way round, held values included.
@@ -894,8 +1293,8 @@ impl ParamSet {
     pub fn retime_keys_in(&mut self, s: Option<&ParamSchema>, f: impl Fn(Time) -> Time, mirror: bool) {
         for p in &mut self.vals {
             let discrete = s.and_then(|s| s.def(&p.id)).is_some_and(|d| d.ty.discrete());
-            if let Some(k) = p.keys.as_mut() {
-                *k = Arc::new(retime(k, &f, mirror, discrete));
+            if p.keys.is_some() {
+                p.each_list(|l| *l = retime(l, &f, mirror, discrete));
                 if mirror {
                     p.around = Around { before: p.around.after, after: p.around.before }
                 }
@@ -940,6 +1339,9 @@ impl ParamSet {
             self.set_text(id, v.as_str().with_context(|| format!("{id}: expected a string"))?);
             return Ok(Applied::default());
         }
+        if let Some(axes) = v.get("axes").and_then(Value::as_array) {
+            return self.apply_axes_json(s, d, axes, v);
+        }
         if let Some(ks) = v.get("keys").and_then(Value::as_array) {
             if let Some((x, _)) = v.as_object().and_then(|o| o.iter().find(|(x, _)| !["keys", "loop", "now"].contains(&x.as_str()))) {
                 bail!("{id}: keyframes have keys and loop, not '{x}'")
@@ -978,10 +1380,18 @@ impl ParamSet {
             }
             let around = v.get("loop").filter(|l| !l.is_null()).map(parse_around).transpose().with_context(|| id.to_string())?.unwrap_or_default();
             let mut next = self.clone();
-            let done = next.apply_keys(s, id, keys)?;
+            // (all of them are given: those of the axes go, as it was asked)
+            let done = next.write_keys(s, id, keys)?;
             next.set_around(s, id, around)?;
             *self = next;
             return Ok(done);
+        }
+        // of a parameter whose axes have keyframes of their own only those get one that are named
+        if let (Some(t), Some(a), true) = (key_time, v.as_array(), self.split(id)) {
+            let cur = self.get(s, s.find(id).unwrap_or(0), t);
+            let which = std::array::from_fn(|c| a.get(c).is_some_and(|x| !x.is_null()));
+            let all = Value::Array((0..d.ty.comps()).map(|c| a.get(c).filter(|x| !x.is_null()).cloned().unwrap_or_else(|| num(cur[c]))).collect());
+            return self.apply_axes(d, parse_value(d, &all)?, which, t);
         }
         // null components stay as they are
         let part = v.as_array().filter(|a| a.iter().any(Value::is_null)).map(|a| {
@@ -1002,7 +1412,10 @@ impl ParamSet {
             let v = if d.ty == ParamType::Str {
                 json!(p.text.as_deref().unwrap_or(""))
             } else if let Some(k) = p.keys.as_ref().filter(|k| !k.is_empty()) {
-                let mut o = keys_view(d, k, p.around);
+                let mut o = match &p.axes {
+                    Some(a) => axes_view(s, d, a, p),
+                    None => keys_view(d, k, p.around),
+                };
                 if let Some(t) = t {
                     o["now"] = value_json(d, &p.at(t, d.ty.discrete()))
                 }
@@ -1024,8 +1437,22 @@ impl ParamSet {
         Value::Object(m)
     }
 }
+/// Axes that have keyframes of their own: by name, each its keyframes or the number that it stands at.
+fn axes_view(s: &ParamSchema, d: &ParamDef, a: &[Vec<Keyframe>], p: &ParamValue) -> Value {
+    let i = s.find(d.id).unwrap_or(0);
+    let of = |(c, l): (usize, &Vec<Keyframe>)| match l.is_empty() {
+        true => num(p.v[c]),
+        false => keys_view(&axis_schema(s, i, c).defs[0], l, Around::STAY),
+    };
+    let mut o = json!({"axes": a.iter().enumerate().map(of).collect::<Vec<Value>>(), "axis_names": axis_names(s.id, d)});
+    if !p.around.stays() {
+        o["loop"] = json!(p.around)
+    }
+    o
+}
 /// Keyframes as a value is given and shown: everything that they are.
 pub fn keys_view(d: &ParamDef, k: &[Keyframe], around: Around) -> Value {
+    debug_assert!(!k.iter().any(|k| k.gathered), "{}: its axes have keyframes of their own (ParamSet::to_view shows them)", d.id);
     let view = |k: &Keyframe| {
         let mut o = json!({"t": k.t.secs(), "v": value_json(d, &k.v)});
         if k.interp != Interp::Linear {
@@ -1059,7 +1486,7 @@ impl Applied {
     pub fn exact(&self) -> bool {
         self.notes.is_empty()
     }
-    fn log(self) {
+    pub(crate) fn log(self) {
         for n in &self.notes {
             logd!("params", "{n}")
         }
@@ -1096,8 +1523,25 @@ fn conform(d: &ParamDef, mut v: [f32; 4], done: &mut Applied) -> Result<[f32; 4]
     v[n..].fill(0.0);
     Ok(v)
 }
+/// In order of their times, each as it is kept; of two at one time the later one.
+pub(crate) fn clean_keys(d: &ParamDef, keys: &mut Vec<Keyframe>, done: &mut Applied) -> Result<()> {
+    for k in keys.iter_mut() {
+        *k = clean_key(d, *k, done)?
+    }
+    keys.sort_by_key(|k| k.t);
+    keys.dedup_by(|b, a| {
+        if a.t == b.t {
+            *a = *b;
+            true
+        } else {
+            false
+        }
+    });
+    Ok(())
+}
 /// Clamped, unused components zero, no easing without a bezier: exactly what the file format keeps.
 fn clean_key(d: &ParamDef, mut k: Keyframe, done: &mut Applied) -> Result<Keyframe> {
+    ensure!(!k.gathered, "{}: a look at the keyframes of its axes was about to be stored as a keyframe", d.id);
     k.v = conform(d, k.v, done)?;
     if matches!(k.interp, Interp::Linear | Interp::Hold) || k.ease.iter().any(|e| !e.is_finite()) {
         k.ease = EASE_DEFAULT
@@ -1336,13 +1780,18 @@ impl Serialize for ValueSer<'_> {
         #[derive(Serialize)]
         struct K<'a> {
             k: KeysSer<'a>,
+            /// Of every axis: its keyframes, or the number that it stands at (`k` is what earlier versions read).
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            axes: Vec<Value>,
             #[serde(rename = "loop", skip_serializing_if = "Around::stays")]
             around: Around,
         }
         if let Some(t) = &p.text {
             s.serialize_str(t)
         } else if let Some(k) = p.keys.as_ref().filter(|k| !k.is_empty()) {
-            K { k: KeysSer(k, n), around: p.around }.serialize(s)
+            let axis = |(c, l): (usize, &Vec<Keyframe>)| if l.is_empty() { num(p.v[c]) } else { serde_json::to_value(KeysSer(l, 1)).unwrap_or_default() };
+            let axes = p.axes.iter().flat_map(|a| a.iter().enumerate().map(axis)).collect();
+            K { k: KeysSer(k, n), axes, around: p.around }.serialize(s)
         } else if n == 1 {
             num(p.v[0]).serialize(s)
         } else {
@@ -1452,6 +1901,27 @@ fn read_key(a: &[Value]) -> Option<(Keyframe, u8, bool)> {
         };
     Some((k, n, clear))
 }
+/// Keyframes of every axis, or the number that it stands at. None: not understood.
+fn read_axes(v: &Value, n: usize) -> Option<(Vec<Vec<Keyframe>>, [f32; 4])> {
+    let a = v.as_array().filter(|a| a.len() == n && n > 1)?;
+    let (mut lists, mut still) = (vec![], [0.0f32; 4]);
+    for (c, x) in a.iter().enumerate() {
+        let mut l = vec![];
+        match x {
+            Value::Number(f) => still[c] = number(f.as_f64()?) as f32,
+            Value::Array(ks) => {
+                for k in ks {
+                    let (k, 1, true) = read_key(k.as_array()?)? else { return None };
+                    l.push(k)
+                }
+            }
+            _ => return None,
+        }
+        l.is_sorted_by(|a, b| a.t < b.t).then_some(())?;
+        lists.push(l)
+    }
+    Some((lists, still))
+}
 impl<'de> Deserialize<'de> for ParamSet {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         struct Id(Arc<str>);
@@ -1464,7 +1934,7 @@ impl<'de> Deserialize<'de> for ParamSet {
                         f.write_str("a parameter")
                     }
                     fn visit_str<E>(self, x: &str) -> std::result::Result<Id, E> {
-                        Ok(Id(x.into()))
+                        Ok(Id(name(x)))
                     }
                 }
                 d.deserialize_str(V)
@@ -1498,7 +1968,7 @@ impl<'de> Deserialize<'de> for ParamSet {
                     {
                         (raw, off) = (Raw::of(x), true);
                     }
-                    let mut p = ParamValue { id: id.clone(), comps: 1, v: [0.0; 4], keys: None, around: Around::STAY, text: None };
+                    let mut p = ParamValue { id: id.clone(), comps: 1, v: [0.0; 4], keys: None, around: Around::STAY, text: None, axes: None };
                     match raw {
                         Raw::Nums(v, n) => (p.v, p.comps) = (v, n),
                         Raw::Text(t) => (p.text, p.comps) = (Some(t), 0),
@@ -1527,6 +1997,16 @@ impl<'de> Deserialize<'de> for ParamSet {
                                 continue;
                             }
                             p.keys = Some(Arc::new(keys));
+                            if let Some(a) = v.get("axes") {
+                                match read_axes(a, p.comps as usize) {
+                                    Some((lists, still)) => (p.axes, p.v) = (Some(Arc::new(lists)), still),
+                                    None => strange_at(&id, Why::Form),
+                                }
+                                p.gather();
+                                if p.keys.is_none() {
+                                    strange_at(&id, Why::Form);
+                                }
+                            }
                             if let Some(l) = v.get("loop") {
                                 let word = |k: &str| l.get(k).map_or(Some(Again::Stay), |w| w.as_str().and_then(Again::of));
                                 let (before, after) = (word("before"), word("after"));

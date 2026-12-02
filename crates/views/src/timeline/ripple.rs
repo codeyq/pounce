@@ -13,6 +13,8 @@ pub struct Moves {
     pub cut_tracks: usize,
     /// Tracks that have items behind the edit point and did not follow.
     pub stayed: Vec<String>,
+    /// What a ripple that keeps sync did to the other tracks: the track, frames it was padded by (above 0) or trimmed.
+    pub kept: Vec<(String, i64)>,
 }
 /// `own`: what was edited itself. Which tracks stayed is in the result of the command (`stayed`).
 pub fn moves(base: &Sequence, now: &Sequence, own: &dyn Fn(Id) -> bool, view: Option<&Geom>) -> Moves {
@@ -59,10 +61,18 @@ impl Moves {
             }
         };
         one(out, &mut self);
+        for k in out["kept_in_sync"].as_array().into_iter().flatten() {
+            let by = k["padded_f"].as_i64().or_else(|| k["trimmed_f"].as_i64().map(|f| -f)).unwrap_or(0);
+            self.kept.push((k["track"].as_str().unwrap_or("").to_string(), by));
+        }
         for r in out["results"].as_array().into_iter().flatten() {
             one(r, &mut self);
         }
         self
+    }
+    /// What a ripple that keeps sync did to the other tracks.
+    fn kept_text(&self) -> Vec<String> {
+        self.kept.iter().take(4).map(|(track, by)| trf(if *by > 0 { "tl.padded" } else { "tl.trimmed_by" }, &[("t", track), ("n", &by.abs().to_string())])).collect()
     }
     /// "moves 5 clips · 3 tracks · A2 did not follow".
     pub fn text(&self) -> String {
@@ -74,14 +84,19 @@ impl Moves {
             v.push(trf("tl.out_of_view", &[("n", &self.hidden.to_string())]));
         }
         let c = covers(self.cut, self.cut_tracks);
-        if !c.is_empty() {
+        if !c.is_empty() && self.kept.is_empty() {
             v.push(c);
         }
+        v.extend(self.kept_text());
         if !self.stayed.is_empty() {
             v.push(trf("tl.stayed", &[("t", &self.stayed.join(pick(", ", "、")))]));
         }
         v.join(" · ")
     }
+}
+/// What a ripple that keeps sync did to the other tracks, in words.
+pub fn kept(out: &serde_json::Value) -> String {
+    Moves::default().stayed(out).kept_text().join(" · ")
 }
 /// "covers 6 clips · 2 tracks", empty when nothing is covered.
 pub fn covers(clips: usize, tracks: usize) -> String {

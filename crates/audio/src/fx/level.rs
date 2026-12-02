@@ -1,7 +1,7 @@
 //! Loudness leveler and the macro voice processors built from the other effects.
 use super::basic::{blend, output};
 use super::repair::{DeEssParams, DeEsser};
-use super::spectral::{DenoiseParams, Denoiser};
+use super::spectral::{DECAY, DEPTH, DenoiseParams, Denoiser};
 use super::{Fx, FxCtx, Par};
 use crate::dsp::biquad::{Biquad, Coefs, bell, high_shelf, highpass, low_shelf, lowpass};
 use crate::dsp::delay::Smooth;
@@ -382,6 +382,9 @@ impl Fx for VoiceEnhanceFx {
                 learned: false,
                 steady: false,
                 room: room.frac(p),
+                decay: DECAY,
+                depth: DEPTH,
+                tail: 0.0,
             },
         );
         // character: (rumble filter, body, mud, presence, air, top cut, compression)

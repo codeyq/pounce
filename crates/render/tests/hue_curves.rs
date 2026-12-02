@@ -68,6 +68,28 @@ fn quantized(c: [f64; 3]) -> [f64; 3] {
 }
 /// One corrector with these curves, in and out in DaVinci Intermediate. Returns the mean of every patch.
 fn graded(codes: &[[f64; 3]], curves: Curves) -> Vec<[f64; 3]> {
+    graded_frame(frame(codes), codes.len(), curves)
+}
+/// The same patches in floats: what is nearer to black than a step of 10 bits.
+fn float_frame(codes: &[[f64; 3]]) -> FrameRef {
+    let mut pb = PixelBuffer::new(SIZE, SIZE, fourcc(b"RGfA")).unwrap();
+    pb.map_write(0, |d, bpr| {
+        for y in 0..SIZE as usize {
+            for x in 0..SIZE as usize {
+                let c = codes.get(y / PATCH * N + x / PATCH).copied().unwrap_or([0.0; 3]);
+                for (i, v) in [c[0] as f32, c[1] as f32, c[2] as f32, 1.0].into_iter().enumerate() {
+                    d[y * bpr + x * 16 + i * 4..][..4].copy_from_slice(&v.to_le_bytes())
+                }
+            }
+        }
+    })
+    .unwrap();
+    let pb = pb.freeze();
+    let planes = vec![pb.texture(0, fmt::RGBA32F).unwrap()];
+    let crop = [0.0, 0.0, SIZE as f32, SIZE as f32];
+    Arc::new(VideoFrame { pb, index: 0, pts: Time::ZERO, dur: Time::SECOND, crop, layout: Layout::Rgba, color: Default::default(), planes, concealed: false })
+}
+fn graded_frame(f: FrameRef, n: usize, curves: Curves) -> Vec<[f64; 3]> {
     let mut p = Project::default();
     (p.color.working, p.color.output, p.color.drt) = ("davinci-intermediate".into(), "davinci-intermediate".into(), "none".into());
     let v = VideoStream {
@@ -106,10 +128,9 @@ fn graded(codes: &[[f64; 3]], curves: Curves) -> Vec<[f64; 3]> {
     let p = Arc::new(p);
     let s = p.seq(sid).unwrap().clone();
     let plan = Plan::build(&p, &s, Time::ZERO, &RenderOpts { quality: Quality::High, exact: true, ..RenderOpts::new(SIZE, SIZE) });
-    let f = frame(codes);
     let (img, info) = render_image(&gpu().main, &plan, &move |_: &Need| Some(f.clone())).unwrap();
     assert!(info.complete);
-    (0..codes.len())
+    (0..n)
         .map(|k| {
             let mut sum = [0f64; 3];
             for (x, y) in (0..16).map(|i| (k % N * PATCH + 2 + i % 4, k / N * PATCH + 2 + i / 4)) {
@@ -386,6 +407,35 @@ fn the_ends_of_hue_are_one_place() {
         let first = graded(&codes, one(k, &[[0.0, 0.8], [0.4, 0.4]]));
         for (a, b) in both.iter().zip(&first) {
             assert!(far(*a, *b) < 0.002, "{k:?}: {a:?} and {b:?}");
+        }
+    }
+}
+
+/// A black that is one by a step of 8 bits has no hue and no saturation, whatever its channels differ by: hue curves leave it as it is. From two such steps on
+/// a colour is what it is by formula, as it was.
+#[test]
+fn a_black_is_no_colour() {
+    let hues = (0..12).map(|i| i as f64 / 12.0);
+    let at = |v: f64, s: f64| hues.clone().map(move |h| code_of([h, s, v / 255.0])).collect::<Vec<_>>();
+    // noise of floats, the last bits of a small number, and colours that are black in 8 bits
+    let mut blacks = vec![[0.0; 3], [6e-8, 0.0, 0.0], [0.0, 1e-7, -1e-7], [2e-8, 3e-8, 1e-7], [1e-6, 2e-7, 0.0], [0.0, 0.0, 1e-5]];
+    blacks.extend(at(0.3, 1.0).into_iter().chain(at(0.98, 1.0)).chain(at(0.98, 0.4)));
+    assert!(blacks.iter().skip(1).any(|c| axes(*c)[1] > 0.9), "by the formula alone they are saturated");
+    let dark: Vec<[f64; 3]> = at(2.1, 0.9).into_iter().chain(at(4.0, 0.9)).chain(at(12.0, 0.5)).chain(at(80.0, 0.7)).collect();
+    use CurveKind::*;
+    for (k, pts) in [
+        (HueLum, vec![[0.0, 1.0], [0.5, 1.0], [1.0, 1.0]]),
+        (HueSat, vec![[0.0, 1.0], [0.5, 1.0], [1.0, 1.0]]),
+        (HueHue, vec![[0.0, 1.0], [0.5, 1.0], [1.0, 1.0]]),
+        // (nothing at no saturation)
+        (SatLum, vec![[0.0, 0.5], [0.3, 1.0], [1.0, 1.0]]),
+    ] {
+        for (c, q) in blacks.iter().zip(graded_frame(float_frame(&blacks), blacks.len(), one(k, &pts))) {
+            assert!((0..3).all(|i| (c[i] - q[i]).abs() < 3e-5), "{k:?}: the black {c:?} became {q:?}");
+        }
+        for (c, q) in dark.iter().zip(graded_frame(float_frame(&dark), dark.len(), one(k, &pts))) {
+            let want = predicted(*c, k, &pts);
+            assert!((0..3).all(|i| (want[i] - q[i]).abs() < 2e-3), "{k:?}: {c:?} became {q:?}, not {want:?}");
         }
     }
 }

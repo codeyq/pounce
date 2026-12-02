@@ -482,3 +482,184 @@ fn media_is_judged_from_its_menu() {
     r.run("key cmd+z");
     assert!(!r.p().media[&media].info.meta.contains_key("quality.best_frames"));
 }
+/// Where a place of the frame is on the screen (the pointer is asked).
+fn on_screen(r: &mut Rig) -> impl Fn([f32; 2]) -> (f32, f32) + use<> {
+    let mut probe = |x: f32, y: f32| {
+        r.h.mouse_move(x, y);
+        r.steps(2);
+        r.sh.s.pick.hover
+    };
+    let spots: Vec<(f32, f32, f32, f32)> = (0..60)
+        .flat_map(|i| (0..50).map(move |j| (i as f32 * 28.0 + 10.0, j as f32 * 28.0 + 40.0)))
+        .filter_map(|(x, y)| probe(x, y).map(|h| (x, y, h.x, h.y)))
+        .filter(|s| (0.05..0.95).contains(&s.2) && (0.05..0.95).contains(&s.3))
+        .collect();
+    let a = *spots.iter().min_by(|a, b| (a.2 + a.3).total_cmp(&(b.2 + b.3))).unwrap();
+    let b = *spots.iter().max_by(|a, b| (a.2 + a.3).total_cmp(&(b.2 + b.3))).unwrap();
+    move |at| (a.0 + (at[0] - a.2) / (b.2 - a.2) * (b.0 - a.0), a.1 + (at[1] - a.3) / (b.3 - a.3) * (b.1 - a.1))
+}
+fn click_at(r: &mut Rig, p: (f32, f32)) {
+    r.h.mouse_move(p.0, p.1);
+    r.steps(2);
+    r.h.mouse_down(p.0, p.1);
+    r.steps(1);
+    r.h.mouse_up(p.0, p.1);
+    r.steps(3);
+}
+/// color-roto: the features of a window are looked at in the viewer, left out and added with a click, and the next run keeps to them; one frame of a track is
+/// moved by a drag.
+#[test]
+fn features_are_chosen_and_a_frame_is_corrected_by_hand() {
+    let Some(mut r) = Rig::new(DUNES, 30, 40) else { return };
+    let clip = r.clip;
+    r.call("grade_node", json!({"op": "window_add", "clip": format!("clip:{clip}"), "shape": "circle", "values": {"center": [0.78, 0.7], "size": [0.13, 0.15]}}));
+    r.select_window();
+    r.sh.s.playback().seek(Time::ZERO, false);
+    r.steps(6);
+    let to = on_screen(&mut r);
+    r.select_window();
+    r.run("click tabs/tracker");
+    r.select_window();
+    let n = r.steps_made();
+    r.cmd("track.features");
+    r.until("the features are found", |r| r.sh.s.viewer.track.points.len() > 20);
+    r.wait();
+    let all = r.sh.s.viewer.track.points.clone();
+    assert!(all.iter().all(|p| p.1) && r.sh.s.viewer.track.window == 0, "the handles stay");
+    // one that stands alone: a click leaves it out (it is shown as lost), another one takes it back
+    let one = all[0].0;
+    click_at(&mut r, to([one.x, one.y]));
+    r.wait();
+    let now = r.sh.s.viewer.track.points.clone();
+    assert_eq!(now.iter().filter(|p| !p.1).count(), 1, "one place is left out");
+    assert!(now.iter().filter(|p| p.1).all(|p| (p.0.x - one.x).hypot(p.0.y - one.y) > 0.004), "nothing is followed there");
+    click_at(&mut r, to([one.x, one.y]));
+    r.wait();
+    assert!(r.sh.s.viewer.track.points.iter().all(|p| p.1));
+    // a place where nothing can be followed is said, and is not kept (the sky)
+    click_at(&mut r, to([0.2, 0.05]));
+    r.wait();
+    let few = r.sh.s.viewer.track.points.len();
+    click_at(&mut r, to([one.x, one.y]));
+    r.wait();
+    r.steps(6);
+    assert!(few >= all.len() - 2 && r.sh.s.viewer.track.points.iter().any(|p| !p.1));
+    assert_eq!(r.steps_made(), n, "choosing changes nothing in the project");
+    // the next run keeps to it, and puts the choosing away
+    r.cmd("track.forward");
+    assert!(r.sh.s.pick.aim.is_none());
+    r.wait();
+    let w = r.windows()[0].clone();
+    assert!(w.params.animated("track_pos") && r.sh.s.viewer.track == Default::default(), "{:?}", r.sh.s.viewer.track);
+    // points are followed one by one: there it says why not
+    let mode = r.h.tree().nodes.iter().find(|n| n.role == pn_ui::prelude::Role::Dropdown && n.value == "Region").unwrap().path.clone();
+    r.run(&format!("click {mode}\nwait 0.2\nclick popup/point"));
+    r.select_window();
+    assert!(r.reason("track.features").contains("one by one"), "{}", r.reason("track.features"));
+    let mode = r.h.tree().nodes.iter().find(|n| n.role == pn_ui::prelude::Role::Dropdown && n.value == "Point").unwrap().path.clone();
+    r.run(&format!("click {mode}\nwait 0.2\nclick popup/region"));
+    // a drag in the viewer moves the track of this frame, and the window itself stays
+    let rate = r.p().active().unwrap().rate;
+    r.sh.s.playback().seek(rate.from_frame(12), false);
+    r.steps(6);
+    r.select_window();
+    let drag = r.h.tree().nodes.iter().find(|n| n.role == pn_ui::prelude::Role::Dropdown && n.value == "Window").map(|n| n.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.run(&format!("click {drag}\nwait 0.2\nclick popup/frame"));
+    r.select_window();
+    let key = r.clip().local_time(r.sh.s.f.t);
+    let was = r.windows()[0].params.value(schemas::window(), "track_pos", key);
+    let (a, b) = (to([0.78 + was[0], 0.7 + was[1]]), to([0.78 + was[0] + 0.05, 0.7 + was[1] - 0.04]));
+    let n = r.steps_made();
+    r.h.mouse_move(a.0, a.1);
+    r.steps(2);
+    r.h.mouse_down(a.0, a.1);
+    for k in 1..=8 {
+        r.h.mouse_move(a.0 + (b.0 - a.0) * k as f32 / 8.0, a.1 + (b.1 - a.1) * k as f32 / 8.0);
+        r.steps(1);
+    }
+    r.h.mouse_up(b.0, b.1);
+    r.steps(4);
+    let now = r.windows()[0].clone();
+    let v = now.params.value(schemas::window(), "track_pos", key);
+    assert!((v[0] - was[0] - 0.05).abs() < 0.006 && (v[1] - was[1] + 0.04).abs() < 0.006, "{was:?} {v:?}");
+    assert_eq!((r.steps_made(), now.params.value(schemas::window(), "center", key)), (n + 1, w.params.value(schemas::window(), "center", key)), "one step, of the track alone");
+    let far = |i: i64| {
+        let t = r.clip().local_time(r.clip().start + rate.from_frame(i));
+        let (a, b) = (w.params.value(schemas::window(), "track_pos", t), now.params.value(schemas::window(), "track_pos", t));
+        (a[0] - b[0]).hypot(a[1] - b[1])
+    };
+    assert!(far(0) < 1e-4 && far(38) < 1e-4, "the ends are as they were measured: {} {}", far(0), far(38));
+}
+/// color-object-mask: the rows of the finesse are there for an outline alone, a stroke with the brush is one step, and the field finds by name.
+#[test]
+fn a_mask_is_mended_with_the_brush_and_found_by_name() {
+    let Some(mut r) = Rig::new(NEON, 10, 8) else { return };
+    let clip = format!("clip:{}", r.clip);
+    let o = r.call("mask", json!({"op": "object", "clip": clip, "subject": "objects"}));
+    let n = r.call("grade_node", json!({"op": "add", "clip": clip}))["node"].as_u64().unwrap();
+    let node = format!("node:{}/{n}", r.clip);
+    assert!(!o["masks"].as_array().unwrap().is_empty());
+    r.call("grade_node", json!({"op": "window_add", "node": node, "shape": "circle"}));
+    let w = r.call("mask", json!({"op": "object", "clip": clip, "subject": "objects", "target": node}))["window"].as_str().unwrap().to_string();
+    let wid: Id = w[7..].parse().unwrap();
+    let clip_id = r.clip;
+    let window = |r: &Rig| r.clip().grade.as_ref().unwrap().node(n).unwrap().windows.iter().find(|x| x.id == wid).unwrap().clone();
+    let circle = r.clip().grade.as_ref().unwrap().node(n).unwrap().windows[0].id;
+    r.sh.s.playback().seek(Time::ZERO, false);
+    r.steps(6);
+    let to = on_screen(&mut r);
+    r.sh.s.set_sub(Obj::Node(clip_id, n));
+    r.run("click tabs/windows");
+    let row = |r: &Rig, name: &str| r.h.tree().nodes.iter().any(|x| x.label == name && x.path.contains("windows"));
+    r.sh.s.set_sub(Obj::Window(clip_id, n, circle));
+    r.steps(4);
+    assert!(!row(&r, "Shrink / grow"), "a shape has no finesse: {}", r.h.dump());
+    assert!(r.reason("window.paint").contains("outline"), "{}", r.reason("window.paint"));
+    r.sh.s.set_sub(Obj::Window(clip_id, n, wid));
+    r.steps(4);
+    assert!(row(&r, "Shrink / grow") && row(&r, "Denoise") && row(&r, "Blur"), "{}", r.h.dump());
+    assert!(r.reason("window.clearPaint").contains("Nothing was painted"));
+    let steps = r.steps_made();
+    for (cmd, erase, at) in [("window.paint", false, [0.3f32, 0.3f32]), ("window.erase", true, [0.6, 0.6])] {
+        r.cmd(cmd);
+        let (a, b) = (to(at), to([at[0] + 0.1, at[1]]));
+        r.h.mouse_move(a.0, a.1);
+        r.steps(2);
+        r.h.mouse_down(a.0, a.1);
+        for k in 1..=6 {
+            r.h.mouse_move(a.0 + (b.0 - a.0) * k as f32 / 6.0, a.1);
+            r.steps(1);
+        }
+        r.h.mouse_up(b.0, b.1);
+        r.steps(4);
+        let p = window(&r).paint.last().cloned().unwrap_or_else(|| panic!("{cmd}: no stroke"));
+        assert!(p.erase == erase && p.first == p.last && p.points.len() >= 4, "{p:?}");
+        assert!((p.points[0][0] - at[0]).abs() < 0.02 && (p.points[0][1] - at[1]).abs() < 0.02 && (p.points.last().unwrap()[0] - at[0] - 0.1).abs() < 0.02, "{:?}", p.points);
+        assert!(r.sh.s.pick.aim.is_some(), "the brush stays until it is put away");
+        r.run("key escape");
+        assert!(r.sh.s.pick.aim.is_none());
+    }
+    assert_eq!((r.steps_made(), window(&r).paint.len()), (steps + 2, 2), "a stroke is a step");
+    // for the whole clip
+    let span = r.h.tree().nodes.iter().find(|x| x.role == pn_ui::prelude::Role::Dropdown && x.value == "This frame" && x.path.contains("windows")).map(|x| x.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.run(&format!("click {span}\nwait 0.2\nclick popup/clip"));
+    r.sh.s.set_sub(Obj::Window(clip_id, n, wid));
+    r.steps(3);
+    r.cmd("window.paint");
+    click_at(&mut r, to([0.5, 0.2]));
+    let p = window(&r).paint.last().cloned().unwrap();
+    assert!(p.first < p.last && window(&r).paint.len() == 3, "{p:?}");
+    r.run("key escape");
+    r.sh.s.set_sub(Obj::Window(clip_id, n, wid));
+    r.steps(3);
+    r.cmd("window.clearPaint");
+    assert!(window(&r).paint.is_empty());
+    r.run("key cmd+z");
+    assert_eq!(window(&r).paint.len(), 3);
+    // by name: what nobody knows is said, and the field is empty again
+    let f = r.h.tree().nodes.iter().find(|x| x.label == "Outline by name").map(|x| x.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.run(&format!("click {f}\ntype qwxyz\nkey enter"));
+    r.wait();
+    let said: Vec<String> = r.sh.s.notices.iter().map(|n| n.text.clone()).collect();
+    assert!(said.iter().any(|s| s.contains("qwxyz")), "{said:?}");
+}

@@ -78,7 +78,7 @@ fn values(a: &Args, k: &mut Clip) -> Result<()> {
 }
 /// The analysis that settings name, when it is in the cache.
 fn cached(f: &Footage, s: &Stabilize) -> Option<Arc<Stabilization>> {
-    find(f.media.info.fingerprint, f.stream, s).ok()
+    find(f.media.pictured(), f.stream, s).ok()
 }
 fn describe(id: Id, f: &Footage, set: &Stabilize, s: &Stabilization, used: (i64, i64)) -> Value {
     let (before, after) = s.shake();
@@ -147,7 +147,7 @@ fn analyze(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Res
         Settings::from(&new).check()?;
         let x = match (!again).then(|| cached(&s.f, &new)).flatten() {
             Some(x) => x,
-            None => part.run(|ctl| make(&s.f.src, s.f.media.info.fingerprint, s.f.stream, &new, ctl))?,
+            None => part.run(|ctl| make(&s.f.src, s.f.media.pictured(), s.f.stream, &new, ctl))?,
         };
         part.report(1.0);
         let about = describe(*id, &s.f, &new, &x, used);
@@ -169,7 +169,7 @@ fn set(app: &App, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Result<Out> {
         }
         let new = camera(a, old.clone());
         Settings::from(&new).check()?;
-        let x = match find(s.f.media.info.fingerprint, s.f.stream, &new) {
+        let x = match find(s.f.media.pictured(), s.f.stream, &new) {
             Ok(x) => x,
             Err(_) if cached(&s.f, &old).is_none() => {
                 bail!("the measurement of clip:{id} is not on this Mac; stabilize(op=analyze) makes it again")

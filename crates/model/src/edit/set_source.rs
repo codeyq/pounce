@@ -77,8 +77,10 @@ fn shift_source(e: &mut Ed, clip: Id, by: Time, linked: bool) -> Result<()> {
             let (h, t) = src.room(c, SLOP);
             ensure!(d >= -h && d <= t, "'{}' on {} has not enough media for that", c.name, e.label(tr));
             let c = e.cm(tr, i);
+            let (was, dur) = (c.key_origin, c.dur);
             c.key_origin += d;
             super::primitives::refresh_src_in(c);
+            super::keys_go::go(c, was, dur);
             continue;
         }
         let to = c.src_in + own;
@@ -97,10 +99,12 @@ fn shift_source(e: &mut Ed, clip: Id, by: Time, linked: bool) -> Result<()> {
         }
         let to = src.settle(to, c).max(Time::ZERO);
         let c = e.cm(tr, i);
+        let (was, dur) = (c.key_origin, c.dur);
         c.src_in = to;
         if !c.freeze {
             c.key_origin += if c.reverse { -d } else { d };
         }
+        super::keys_go::go(c, was, dur);
     }
     Ok(())
 }

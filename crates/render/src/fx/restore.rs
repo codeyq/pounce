@@ -84,12 +84,13 @@ pub(crate) fn beauty(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
 pub(crate) fn noise_reduction(c: &mut Ctx, p: &P, t: &Tex, near: &[(i32, Tex)]) -> Result<Tex> {
     let mut cur = t.clone();
     let (tl, tc) = (p.pct("t_luma"), p.pct("t_chroma"));
-    if !near.is_empty() && (tl > 0.0 || tc > 0.0) {
-        cur = nr::temporal(c, &cur, near, tl, tc, p.pct("motion"))?
-    }
     let (l, ch) = (p.pct("luma"), p.pct("chroma"));
+    if !near.is_empty() && (tl > 0.0 || tc > 0.0) {
+        cur = nr::temporal(c, &cur, near, tl, tc, p.pct("motion"), l <= 0.0 && ch <= 0.0)?
+    }
     if l > 0.0 || ch > 0.0 {
-        cur = nr::spatial(c, &cur, &nr::Spatial { luma: l, chroma: ch, radius: p.i("radius"), mode: p.i("mode"), blend: 1.0, alpha: true })?
+        let s = nr::Spatial { luma: l, chroma: ch, radius: p.i("radius"), mode: p.i("mode"), blend: 1.0, alpha: true };
+        cur = nr::spatial(c, &cur, &s)?
     }
     Ok(cur)
 }

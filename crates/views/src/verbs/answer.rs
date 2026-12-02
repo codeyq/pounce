@@ -24,7 +24,7 @@ pub struct Before {
     sel: Vec<Obj>,
     sub: Vec<Obj>,
     solo: usize,
-    armed: usize,
+    armed: Vec<pn_engine::takes::Armed>,
     popup: bool,
     notices: usize,
     tasks: usize,
@@ -45,7 +45,7 @@ impl Before {
             sel: s.sel.to_vec(),
             sub: s.sub.to_vec(),
             solo: s.solo.len(),
-            armed: s.armed.len(),
+            armed: s.audio.voice.armed.clone(),
             popup: ui.any_popup(),
             notices: s.notices.len(),
             tasks: s.tasks.list().len(),
@@ -129,7 +129,7 @@ pub fn after(s: &mut Session, ui: &mut Ui, id: &str, b: Before) {
     let quiet = s.sel.iter().eq(b.sel.iter())
         && s.sub.iter().eq(b.sub.iter())
         && s.solo.len() == b.solo
-        && s.armed.len() == b.armed
+        && s.audio.voice.armed == b.armed
         && ui.any_popup() == b.popup
         && s.notices.len() == b.notices
         && s.tasks.list().len() == b.tasks

@@ -3,10 +3,9 @@ use super::*;
 use crate::core::{Key, Mods, RectExt, Sense, Z_MODAL, Z_PALETTE};
 use crate::i18n::tr;
 use crate::render::{Align, BoxStyle};
-use crate::text::{Elide, ct};
+use crate::text::Elide;
 use crate::theme::*;
 use pn_base::{Rect, rect, vec2};
-use std::collections::HashMap;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -460,18 +459,10 @@ fn trim_num(v: f64) -> String {
     let s = format!("{v:.6}");
     s.trim_end_matches('0').trim_end_matches('.').replace('-', "−")
 }
-/// First letters of the pinyin of Han text ("分割片段" → "fgpd"), cached.
+/// First letters of the pinyin of Han text ("分割片段" → "fgpd").
 pub fn latin_initials(s: &str) -> String {
-    thread_local! { static C: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new()); }
-    if s.is_ascii() {
-        return s.split_whitespace().filter_map(|w| w.chars().next()).flat_map(char::to_lowercase).collect();
-    }
-    C.with(|c| {
-        c.borrow_mut()
-            .entry(s.to_string())
-            .or_insert_with(|| ct::to_latin(s).split_whitespace().filter_map(|w| w.chars().next()).flat_map(char::to_lowercase).collect())
-            .clone()
-    })
+    let l = crate::text::latin::to_latin(s);
+    l.split_whitespace().filter_map(|w| w.chars().next()).flat_map(char::to_lowercase).collect()
 }
 
 #[cfg(test)]

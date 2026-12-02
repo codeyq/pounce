@@ -826,6 +826,7 @@ pub fn finish(c: &mut Container, path: &Path) {
                 blobs.push(("cndm".to_string(), h.clone()));
             }
             b"gpmd" => gopro(h, &mut m),
+            b"mebx" => timed_keys(t.atom("keys").unwrap_or(&[]), h, &mut m),
             _ => {}
         }
     }
@@ -835,7 +836,75 @@ pub fn finish(c: &mut Container, path: &Path) {
     }
     normalize(&mut m);
     c.meta = m;
+    if let Some(r) = recording(c) {
+        put(&mut c.meta, "recording", r);
+    }
     timecode_fallback(c);
+}
+/// What the maker of a camera calls this kind of file, where its own words are known: what it is made of, and what it says of itself, says which of them it is.
+/// A maker has had more kinds of files than those of today (AVCHD, MOV with plain sound, MP4 of telephones): they have no such name.
+fn recording(c: &Container) -> Option<String> {
+    let t = c.nth(Kind::Video, 0)?;
+    let v = t.video.as_ref()?;
+    let make = c.meta.get("camera.make")?.to_ascii_lowercase();
+    let (mxf, mp4) = (c.format == "mxf", c.format == "mp4");
+    let movie = mp4 || c.format == "mov";
+    // (Sony's MP4 of these kinds has a brand of its own)
+    let xavc = mp4 && c.meta.get("ftyp").is_some_and(|f| f.split(',').any(|b| b == "XAVC"));
+    let intra = || t.samples.iter().all(|s| s.sync);
+    let deep = v.bit_depth >= 10 && v.chroma == 422;
+    let plain = || c.nth(Kind::Audio, 0).is_some_and(|a| a.codec.starts_with("pcm"));
+    let way = |i: &str, l: &str| if intra() { i.to_string() } else { l.to_string() };
+    Some(match (make.split(' ').next()?, t.codec.as_str()) {
+        ("sony", "h264") if xavc => way("XAVC S-I", "XAVC S"),
+        ("sony", "hevc") if xavc => "XAVC HS".into(),
+        ("sony", "h264") if mxf => way("XAVC Intra", "XAVC Long"),
+        // (discs of standard definition are of another kind: MPEG IMX)
+        ("sony", "mpeg2") if mxf && v.coded_h > 608 => if v.chroma == 422 { "XDCAM HD422" } else { "XDCAM" }.into(),
+        // (the other movies of these cameras have 8 bits of 4:2:0 and AAC, or are MOV)
+        ("canon", "h264") if mp4 && (deep || plain()) => way("XF-AVC S Intra", "XF-AVC S"),
+        ("canon", "hevc") if mp4 && plain() => way("XF-HEVC S Intra", "XF-HEVC S"),
+        ("canon", "h264") if mxf => way("XF-AVC Intra", "XF-AVC"),
+        ("panasonic", "h264") if mxf => way("AVC-Intra", "AVC-LongG"),
+        ("panasonic", "h264" | "hevc") if movie && deep => way("All-Intra", "LongGOP"),
+        _ => return None,
+    })
+}
+/// Timed metadata of QuickTime: the keys of the sample entry (boxes by number, in each the name and the kind of value), and the first sample (boxes of
+/// values by the same numbers). Only what cameras say of the exposure and the lens; faces, depth and the like stay where they are.
+fn timed_keys(keys: &[u8], head: &[u8], m: &mut BTreeMap<String, String>) {
+    for k in Boxes(keys).take(256) {
+        let Some(name) = child(k.d, b"keyd").and_then(|d| d.strip_prefix(b"mdta")).map(text) else { continue };
+        if !["org.smpte.rdd18.", "com.apple.quicktime.camera."].iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        // (kinds of others than QuickTime's own are not known)
+        let kind = child(k.d, b"dtyp").filter(|d| d.len() == 8 && be32(d, 0) == 0).map_or(0, |d| be32(d, 4));
+        let Some(v) = Boxes(head).take(256).find(|v| v.t == k.t) else { continue };
+        if let Some(v) = crate::meta::data_text(&cat8(kind, v.d)) {
+            crate::meta::put_key(m, &name, &v);
+        }
+    }
+}
+/// A value as the item of a list has it: its kind, a language, the value.
+fn cat8(kind: u32, v: &[u8]) -> Vec<u8> {
+    [&kind.to_be_bytes()[..], &[0; 4], &v[..v.len().min(4096)]].concat()
+}
+/// What RDD 18 means by an angle of the shutter: whole numbers are sixtieths of a degree ("21600"), others degrees ("360.00deg").
+fn angle(v: &str) -> Option<String> {
+    let n = num(v)?;
+    let v = v.trim();
+    let d = if v.bytes().all(|b| b.is_ascii_digit()) { n / 60. } else { n };
+    (d > 0. && d <= 360.).then(|| trim_num(d, 2))
+}
+/// "0.0208", "0.02 s", "1/48".
+fn seconds(v: &str) -> Option<String> {
+    let v = v.trim().trim_end_matches("sec").trim_end_matches('s').trim();
+    let (a, b) = v.split_once('/').unwrap_or((v, "1"));
+    Some(exposure(num(a)?, num(b)?)).filter(|s| !s.is_empty())
+}
+fn kelvin(v: &str) -> Option<String> {
+    num(v).filter(|k| (500. ..=50_000.).contains(k)).map(|k| format!("{}K", trim_num(k, 0)))
 }
 /// Canon timed metadata: little-endian groups {id, length, payload}; group 2 holds acquisition metadata.
 fn canon_timed(d: &[u8], m: &mut BTreeMap<String, String>) {
@@ -877,6 +946,12 @@ fn sidecars(c: &mut Container, path: &Path) {
     if let Some(b) = ["M01.XML", "M01.xml", ".XML", ".xml"].iter().find_map(|e| read(format!("{stem}{e}"), 1 << 20)).filter(|b| camera_xml(b)) {
         c.blobs.push(("sidecar.xml".into(), b));
     }
+    // P2: CONTENTS/VIDEO/0001AB.MXF and CONTENTS/CLIP/0001AB.XML
+    else if dir.file_name().is_some_and(|d| d.eq_ignore_ascii_case("VIDEO"))
+        && let Some(b) = read(format!("../CLIP/{stem}.XML"), 1 << 20).filter(|b| camera_xml(b))
+    {
+        c.blobs.push(("sidecar.xml".into(), b));
+    }
     if let Some(b) = [".SRT", ".srt"].iter().find_map(|e| read(format!("{stem}{e}"), 16 << 10)).filter(|b| find(b, b"-->").is_some()) {
         c.blobs.push(("sidecar.srt".into(), b));
     }
@@ -909,10 +984,25 @@ fn normalize(m: &mut BTreeMap<String, String>) {
         let v = get(m, &format!("com.blackmagic-design.camera.{k}"));
         put(m, to, v);
     }
-    // Inspire 3 / RDD 18 keys
-    for (k, to) in [("org.smpte.rdd18.camera.isosensitivity", "iso"), ("org.smpte.rdd18.camera.shutterspeed_angle", "shutter_angle"), ("org.smpte.rdd18.camera.whitebalance", "white_balance"), ("org.smpte.rdd18.lens.irisfnumber", "aperture"), ("com.apple.quicktime.camera.iso", "iso"), ("com.apple.quicktime.camera.focal_length.35mm_equivalent", "focal_length")] {
-        let v = get(m, k);
-        put(m, to, v);
+    // keys of RDD 18 and of Apple (AVMetadataFormat.h of macOS 26), of the movie, of a track or of its timed metadata; Inspire 3 has some, too
+    let iso = |v: &str| num(v).filter(|n| *n > 0.).map(|n| trim_num(n, 0));
+    let stop = |v: &str| num(v.trim().trim_start_matches(['f', 'F', '/'])).filter(|n| *n > 0.).map(|n| format!("f/{}", trim_num(n, 2)));
+    let length = |v: &str| num(v).filter(|n| *n > 0.).map(|n| format!("{} mm", trim_num(n, 2)));
+    let asks: [(&str, &str, &dyn Fn(&str) -> Option<String>); 9] = [
+        ("org.smpte.rdd18.camera.isosensitivity", "iso", &iso),
+        ("org.smpte.rdd18.camera.shutterspeed_time", "shutter", &seconds),
+        ("org.smpte.rdd18.camera.shutterspeed_angle", "shutter_angle", &angle),
+        ("org.smpte.rdd18.camera.whitebalance", "white_balance", &kelvin),
+        ("org.smpte.rdd18.lens.irisfnumber", "aperture", &stop),
+        ("com.apple.quicktime.camera.lens_irisfnumber", "aperture", &stop),
+        ("com.apple.quicktime.camera.iso", "iso", &iso),
+        ("com.apple.quicktime.camera.focal_length.35mm_equivalent", "focal_length", &length),
+        ("com.apple.proapps.exposureIndex", "iso", &iso),
+    ];
+    for (k, to, as_it_is) in asks {
+        if let Some(v) = as_it_is(&get(m, k)) {
+            put(m, to, v);
+        }
     }
     let iso = get(m, "com.arri.camera.ExposureIndexAsa");
     put(m, "iso", iso);

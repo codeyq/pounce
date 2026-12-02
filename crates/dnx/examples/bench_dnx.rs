@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! Frames per second by profile and number of threads: `cargo run --release -p pn-dnx --example bench_dnx [seconds per measurement]`.
 #[path = "../tests/common/mod.rs"]
 mod common;

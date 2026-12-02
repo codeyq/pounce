@@ -13,7 +13,7 @@ pub mod host;
 mod link;
 pub mod wire;
 
-pub use crate::device::unit::{Component, UnitParam, components as installed};
+pub use crate::device::unit::{Component, UnitParam, components as installed, listed};
 use pn_base::{Context, Result, bail, ensure, logw};
 use pn_model::ParamSchema;
 use pn_model::plugins::{self, PluginParam};
@@ -184,10 +184,13 @@ fn look(component: Component) -> Known {
 pub fn load_known() {
     book().lock().load();
     static ONCE: std::sync::Once = std::sync::Once::new();
-    if available() && crate::fx::voice::installed() && known(crate::fx::voice::APPLE).is_none() {
+    // (whether it is installed the system says after some milliseconds: whoever starts does not wait for that)
+    if available() {
         ONCE.call_once(|| {
             let _ = std::thread::Builder::new().name("au-look".into()).spawn(|| {
-                let _ = probe(crate::fx::voice::APPLE, false);
+                if crate::fx::voice::installed() && known(crate::fx::voice::APPLE).is_none() {
+                    let _ = probe(crate::fx::voice::APPLE, false);
+                }
             });
         });
     }

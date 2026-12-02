@@ -1,8 +1,8 @@
 //! Tracks, links, enabled state, subtitles.
-use super::transaction::{Ed, Sel, Tr, tx};
+use super::transaction::{Ed, Sel, Tr, in_place, tx};
 use crate::model::*;
 use pn_base::*;
-use std::collections::{HashMap, HashSet};
+use crate::ids::{HashMap, HashSet};
 use std::sync::Arc;
 
 impl Ed<'_> {
@@ -40,6 +40,12 @@ impl Ed<'_> {
             }
         }
     }
+    /// An empty track goes.
+    pub(crate) fn drop_track(&mut self, tr: Tr) {
+        self.s.list_mut(tr.0).remove(tr.1);
+        let (i, last) = (tr.1 as u32, (self.s.list(tr.0).len() as u32).saturating_sub(1));
+        self.remap_angles(tr.0, |a| if a > i { a - 1 } else { a.min(last) });
+    }
     /// The track to edit: the given one, else the first targeted one (created when the timeline has none of this kind). A locked one is never
     /// passed over for the next: what lies there was not meant.
     pub(crate) fn target_track(&mut self, kind: TrackKind, id: Option<Id>) -> Result<Tr> {
@@ -61,7 +67,8 @@ impl Ed<'_> {
         ensure!(l.iter().any(|t| t.target), "no {word} track is targeted: target one or name the track");
         let tr = Tr(kind, l.iter().position(|t| t.target).unwrap_or(0));
         let label = self.label(tr);
-        ensure!(!self.t(tr).locked, "{label} is locked, and it is the targeted {word} track: unlock {label}, target another one, or name the track");
+        let how = if self.held.contains(&self.t(tr).id) { "locked in place" } else { "locked" };
+        ensure!(!self.t(tr).locked, "{label} is {how}, and it is the targeted {word} track: unlock {label}, target another one, or name the track");
         Ok(tr)
     }
     /// n tracks from `first` on, created when missing.
@@ -70,7 +77,8 @@ impl Ed<'_> {
         for i in first.1 + 1..first.1 + n {
             let tr = if i < self.s.list(first.0).len() { Tr(first.0, i) } else { self.new_track(first.0, None, "")? };
             let label = self.label(tr);
-            ensure!(!self.t(tr).locked, "{label} is locked, and one of the sounds goes there: unlock {label}, or name another track for the first one");
+            let how = if self.held.contains(&self.t(tr).id) { "locked in place" } else { "locked" };
+            ensure!(!self.t(tr).locked, "{label} is {how}, and one of the sounds goes there: unlock {label}, or name another track for the first one");
             out.push(tr);
         }
         Ok(out)
@@ -78,7 +86,7 @@ impl Ed<'_> {
 }
 
 pub fn add_track(p: &mut Project, seq: Id, kind: TrackKind, index: Option<usize>, name: &str) -> Result<Id> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let tr = e.new_track(kind, index, name)?;
         Ok(e.t(tr).id)
     })
@@ -89,14 +97,12 @@ pub fn remove_track(p: &mut Project, seq: Id, track: Id) -> Result<()> {
         e.unlocked(tr)?;
         let sel: Vec<Sel> = e.t(tr).clips.iter().enumerate().map(|(i, c)| Sel { tr, i, id: c.id, explicit: true }).collect();
         e.take(&sel);
-        e.s.list_mut(tr.0).remove(tr.1);
-        let (i, last) = (tr.1 as u32, (e.s.list(tr.0).len() as u32).saturating_sub(1));
-        e.remap_angles(tr.0, |a| if a > i { a - 1 } else { a.min(last) });
+        e.drop_track(tr);
         Ok(())
     })
 }
 pub fn move_track(p: &mut Project, seq: Id, track: Id, index: usize) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let tr = e.track(track)?;
         e.unlocked(tr)?;
         let l = e.s.list_mut(tr.0);
@@ -122,7 +128,7 @@ pub fn move_track(p: &mut Project, seq: Id, track: Id, index: usize) -> Result<(
 // ------------------------------------------------------------------ links
 /// Every clip plus its linked partners: the given ones first, partners in track order.
 pub fn expand_linked(s: &Sequence, clips: &[Id]) -> Vec<Id> {
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut out: Vec<Id> = clips.iter().copied().filter(|c| seen.insert(*c)).collect();
     let links: HashSet<Id> = s.tracks().flat_map(|t| &t.clips).filter(|c| c.link != 0 && seen.contains(&c.id)).map(|c| c.link).collect();
     if !links.is_empty() {
@@ -133,7 +139,7 @@ pub fn expand_linked(s: &Sequence, clips: &[Id]) -> Vec<Id> {
 /// Joins the clips (and the groups they already belong to) into one link.
 /// The clips and the groups they are in become one group. A locked track never changes: members on it keep their link, and the others join it.
 pub fn link(p: &mut Project, seq: Id, clips: &[Id]) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let sel = e.select(clips, true)?;
         ensure!(sel.len() > 1, "select at least two clips to link");
         let groups: HashSet<Id> = sel.iter().map(|s| e.c(s.tr, s.i).link).filter(|l| *l != 0).collect();
@@ -155,8 +161,33 @@ pub fn link(p: &mut Project, seq: Id, clips: &[Id]) -> Result<()> {
         Ok(())
     })
 }
+/// Captions (first) join the group of a clip (second); a clip without one gets one.
+pub fn link_captions(p: &mut Project, seq: Id, pairs: &[(Id, Id)]) -> Result<()> {
+    in_place(p, seq, |e| {
+        for (caption, clip) in pairs {
+            let (tr, i) = e.target(*caption)?;
+            ensure!(tr.0 == TrackKind::Subtitle, "'{}' is no subtitle", e.c(tr, i).name);
+            // (with itself it is no group)
+            if caption == clip {
+                continue;
+            }
+            let (to, k) = e.find(*clip)?;
+            let mut link = e.c(to, k).link;
+            if link == 0 {
+                e.unlocked(to)?;
+                link = e.p.new_id();
+                e.cm(to, k).link = link;
+            }
+            if e.c(tr, i).link != link {
+                let old = std::mem::replace(&mut e.cm(tr, i).link, link);
+                e.note_thinned(old);
+            }
+        }
+        Ok(())
+    })
+}
 pub fn unlink(p: &mut Project, seq: Id, clips: &[Id]) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         for s in e.select(clips, false)? {
             let old = std::mem::take(&mut e.cm(s.tr, s.i).link);
             e.note_thinned(old);
@@ -170,15 +201,17 @@ pub fn set_enabled(p: &mut Project, seq: Id, clips: &[Id], on: bool) -> Result<(
 /// `linked`: with what is linked to them; where that would change one on a locked track it is refused. Enabling takes back what one disabling did:
 /// of the partners those that were disabled with the clip, and no partner of one that is on already.
 pub fn set_enabled_with(p: &mut Project, seq: Id, clips: &[Id], on: bool, linked: bool) -> Result<()> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let sel = e.select(clips, linked)?;
         // (link, which disabling) of what is enabled
         let back: HashSet<(Id, Id)> = sel.iter().filter(|s| s.explicit).map(|s| e.c(s.tr, s.i)).filter(|c| !c.enabled && c.link != 0).map(|c| (c.link, c.off_with)).collect();
         let now: HashSet<Id> = sel.iter().map(|s| (s, e.c(s.tr, s.i))).filter(|(s, c)| c.enabled != on && (!on || s.explicit || back.contains(&(c.link, c.off_with)))).map(|x| x.1.id).collect();
-        let mut number: HashMap<Id, Id> = HashMap::new();
+        let mut number: HashMap<Id, Id> = HashMap::default();
         if !on {
             let mut groups: HashMap<Id, Vec<ClipRef>> = sel.iter().filter(|s| now.contains(&s.id)).map(|s| (e.c(s.tr, s.i).link, vec![])).filter(|x| x.0 != 0).collect();
-            for c in e.s.tracks().flat_map(|t| &t.clips) {
+            // (one link nearly always: no table is asked for every clip)
+            let one = if groups.len() == 1 { groups.keys().next().copied() } else { None };
+            for c in e.s.tracks().flat_map(|t| &t.clips).filter(|c| c.link != 0 && one.is_none_or(|l| l == c.link)) {
                 if let Some(v) = groups.get_mut(&c.link) {
                     v.push(c.clone())
                 }

@@ -16,8 +16,10 @@ use std::sync::{Arc, Weak};
 pub enum Want {
     /// A timeline at a time.
     Frame { project: ProjectRef, seq: Id, t: Time, w: u32, h: u32, only: Option<Id>, ungraded: bool, key: Option<(Id, Id)>, draft: bool },
+    /// What a node of a composition makes, in the clip that shows it; a part of the frame alone (bits of 0..1).
+    Node { project: ProjectRef, seq: Id, t: Time, w: u32, h: u32, clip: Id, fx: Option<Id>, comp: Id, node: Id, roi: Option<[u32; 4]>, draft: bool },
     /// A picture file (grabbed still); its space when the file does not say.
-    File { path: PathBuf, space: String, peak: f32 },
+    File { path: PathBuf, space: String, peak: f32, sizing: ParamSet, frame: (u32, u32) },
 }
 impl PartialEq for Want {
     fn eq(&self, o: &Want) -> bool {
@@ -26,7 +28,10 @@ impl PartialEq for Want {
                 Want::Frame { project, seq, t, w, h, only, ungraded, key, draft },
                 Want::Frame { project: p2, seq: s2, t: t2, w: w2, h: h2, only: o2, ungraded: u2, key: k2, draft: d2 },
             ) => Arc::ptr_eq(project, p2) && (seq, t, w, h, only, ungraded, key, draft) == (s2, t2, w2, h2, o2, u2, k2, d2),
-            (Want::File { path, space, peak }, Want::File { path: p2, space: s2, peak: k2 }) => path == p2 && space == s2 && peak == k2,
+            (Want::Node { project, seq, t, w, h, clip, fx, comp, node, roi, draft }, Want::Node { project: p2, seq: s2, t: t2, w: w2, h: h2, clip: c2, fx: f2, comp: g2, node: n2, roi: r2, draft: d2 }) => {
+                Arc::ptr_eq(project, p2) && (seq, t, w, h, clip, fx, comp, node, roi, draft) == (s2, t2, w2, h2, c2, f2, g2, n2, r2, d2)
+            }
+            (Want::File { path, space, peak, sizing, frame }, Want::File { path: p2, space: s2, peak: k2, sizing: z2, frame: f2 }) => (path, space, peak, sizing, frame) == (p2, s2, k2, z2, f2),
             _ => false,
         }
     }
@@ -41,7 +46,7 @@ pub struct Done {
 }
 impl Done {
     pub fn t(&self) -> Option<Time> {
-        if let Want::Frame { t, .. } = &self.want { Some(*t) } else { None }
+        if let Want::Frame { t, .. } | Want::Node { t, .. } = &self.want { Some(*t) } else { None }
     }
 }
 #[derive(Default)]
@@ -157,11 +162,27 @@ fn make(e: &Engine, w: &Want) -> Result<(Shot, bool)> {
             cmd.commit().wait()?;
             Ok((Shot { tex, space: plan.out, rendering: plan.rendering() }, info.complete))
         }
-        Want::File { path, space, peak } => {
+        Want::Node { project, seq, t, w, h, clip, fx, comp, node, roi, draft } => {
+            let q = Arc::new(pn_model::edit::at_comp_node(project, *seq, *clip, *fx, *comp, *node)?);
+            let s = q.seq(*seq).context("the timeline is gone")?;
+            let roi = roi.map(|r| r.map(f32::from_bits));
+            let o = RenderOpts { only: Some(*clip), roi, transparent: true, quality: if *draft { Quality::Draft } else { Quality::Normal }, ..RenderOpts::new((*w).max(16), (*h).max(16)) };
+            let plan = Plan::build(&q, s, s.rate.snap_down((*t).max(Time::ZERO)), &o);
+            let set = e.frames.collect(&plan);
+            let look = e.frames.lookup(&set);
+            let q = &gpu().background;
+            let tex = q.texture(o.w, o.h, fmt::RGBA16F);
+            let mut cmd = q.cmd("viewer.node");
+            let info = Renderer::global().render(&mut cmd, &plan, &look, &tex, q)?;
+            cmd.commit().wait()?;
+            Ok((Shot { tex, space: plan.out, rendering: plan.rendering() }, info.complete))
+        }
+        Want::File { path, space, peak, sizing, frame } => {
             let img = pn_media::load_image(path).with_context(|| format!("cannot read {}", path.display()))?;
             ensure!(img.w > 0 && img.h > 0, "{} is empty", path.display());
             let half: Vec<[half::f16; 4]> = img.px.iter().map(|p| p.map(half::f16::from_f32)).collect();
             let tex = gpu().background.texture_from(img.w, img.h, fmt::RGBA16F, bytemuck::cast_slice(&half));
+            let tex = pn_render::sizing::referenced(sizing, &tex, *frame, &gpu().background)?.unwrap_or(tex);
             let id = if pn_color::find_space(&img.color_space).is_some() { img.color_space.as_str() } else { space };
             let rendering = pn_render::Rendering { drt: pn_color::Drt::None, peak: *peak, ..Default::default() };
             Ok((Shot { tex, space: pn_color::space(id), rendering }, true))

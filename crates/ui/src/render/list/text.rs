@@ -92,7 +92,7 @@ impl Painter {
     }
     /// Baseline of a line box centered on `cy`, snapped to device pixels.
     pub fn baseline(&self, cy: f32, f: Font) -> f32 {
-        self.snap(cy - f.lh * 0.5 + f.bl)
+        self.snap(cy + (f.bl - f.lh * 0.5) * self.text.letters())
     }
     fn hear(&mut self, s: &str) {
         if let Some(w) = self.words.as_mut().filter(|_| !s.trim().is_empty()) {

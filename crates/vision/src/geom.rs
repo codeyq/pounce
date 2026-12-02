@@ -141,7 +141,7 @@ impl Tracked {
         let (sh, v) = (p.v2(s, wp::TRACK_SHEAR, t), p.v2(s, wp::TRACK_PERSP, t));
         let center = match w.kind {
             WindowType::Polygon | WindowType::Bezier => {
-                let pts: Vec<P2> = w.points.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+                let pts: Vec<P2> = w.points_at(t).iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
                 let poly = if w.kind == WindowType::Bezier { flatten_bezier(&pts) } else { pts };
                 let n = poly.len().max(1) as f64;
                 poly.iter().fold([0.0, 0.0], |a, q| [a[0] + q[0] * aspect / n, a[1] + q[1] / n])
@@ -213,7 +213,7 @@ impl Region {
             WindowType::Linear => Region::Rect { center, size, rotation },
             WindowType::Gradient | WindowType::Matte | WindowType::Unknown => Region::Full,
             WindowType::Polygon | WindowType::Bezier => {
-                let pts: Vec<P2> = w.points.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+                let pts: Vec<P2> = w.points_at(t).iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
                 let poly = if w.kind == WindowType::Bezier { flatten_bezier(&pts) } else { pts };
                 if poly.len() < 3 {
                     return Region::Full;

@@ -4,6 +4,7 @@ use super::transaction::{Ed, Sel, Tr, tx};
 use super::{PlaceMode, Placed, SourceSpec};
 use crate::model::*;
 use pn_base::*;
+use std::collections::HashSet;
 
 impl Ed<'_> {
     pub(crate) fn is_free(&self, tr: Tr, a: Time, b: Time) -> bool {
@@ -147,6 +148,8 @@ impl Ed<'_> {
         let sound = old.iter().find(|s| s.tr.0 == TrackKind::Audio).map(|s| self.t(s.tr).id);
         let (v, a) = self.targets(&mut plan, if tr.0 == TrackKind::Video { Some(self.t(tr).id) } else { video }, audio.or(sound))?;
         let mut edited: Vec<Tr> = old.iter().map(|s| s.tr).chain(v).chain(a.iter().copied()).collect();
+        // (captions of what was there go with it and are no edges of the time that closes: G-97 h)
+        edited.retain(|t| t.0 != TrackKind::Subtitle || tr.0 == TrackKind::Subtitle);
         edited.sort_by_key(|t| (t.0 as u8, t.1));
         edited.dedup();
         self.check_locked_partners(old.iter().map(|s| (s.tr, s.i)))?;
@@ -196,11 +199,39 @@ pub fn place(
     audio_track: Option<Id>,
     fill: Option<Time>,
 ) -> Result<Placed> {
-    tx(p, seq, |e| {
-        ensure!(fill.is_none_or(|f| f.0 > 0), "the timeline range must be longer than 0");
-        let want = fill.map_or(Want::Natural, Want::Exactly);
-        let want = if mode == PlaceMode::FitToFill { Want::Fit(fill.context("fit to fill needs a timeline range")?) } else { want };
-        e.place_at(src, mode, t, video_track, audio_track, want, (None, None))
+    apart(p, seq, src, |p| {
+        tx(p, seq, |e| {
+            ensure!(fill.is_none_or(|f| f.0 > 0), "the timeline range must be longer than 0");
+            let want = fill.map_or(Want::Natural, Want::Exactly);
+            let want = if mode == PlaceMode::FitToFill { Want::Fit(fill.context("fit to fill needs a timeline range")?) } else { want };
+            e.place_at(src, mode, t, video_track, audio_track, want, (None, None))
+        })
+    })
+}
+/// A timeline that is placed as its clips (`SourceSpec::decompose`, else what it says itself) is taken apart where it lies, or nothing is placed.
+pub(super) fn apart(p: &mut Project, seq: Id, src: &SourceSpec, place: impl FnOnce(&mut Project) -> Result<Placed>) -> Result<Placed> {
+    let on = src.kind == ClipKind::Compound && src.decompose.unwrap_or_else(|| p.seq(src.sequence).is_some_and(|s| s.decompose));
+    if !on {
+        return place(p);
+    }
+    super::transaction::all_or_nothing(p, |p| {
+        let mut out = place(p)?;
+        let ids = |p: &Project| -> HashSet<Id> { p.seq(seq).into_iter().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).map(|c| c.id).collect() };
+        let before = ids(p);
+        for id in out.video.iter().chain(&out.audio).copied().collect::<Vec<_>>() {
+            // (its sound goes with its picture)
+            if ids(p).contains(&id) {
+                super::decompose(p, seq, id)?
+            }
+        }
+        let s = p.seq(seq).with_context(|| format!("no timeline with id {seq}"))?.clone();
+        let made = |kinds: &[TrackKind]| -> Vec<Id> {
+            let mut v: Vec<&ClipRef> = s.tracks().filter(|t| kinds.contains(&t.kind)).flat_map(|t| &t.clips).filter(|c| !before.contains(&c.id)).collect();
+            v.sort_by_key(|c| c.start);
+            v.into_iter().map(|c| c.id).collect()
+        };
+        (out.video, out.audio) = (made(&[TrackKind::Video, TrackKind::Subtitle]), made(&[TrackKind::Audio]));
+        Ok(out)
     })
 }
 impl Ed<'_> {

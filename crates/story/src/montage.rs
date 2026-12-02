@@ -655,6 +655,66 @@ pub(crate) mod tests {
         let p = plan(&set(12, 12), Some(&m), &Options { pace: Pace { speed: 2.0, ..Default::default() }, ..o(40.0) }).unwrap();
         assert!(p.notes.iter().any(|n| n.contains("stand longer")) && (p.secs() - 40.0).abs() < 5.0, "{} {:?}", p.secs(), p.notes);
     }
+    /// A recording of which one part is good and the rest is not.
+    fn partly(id: Id, secs: f64, good: (f64, f64)) -> Source {
+        let mut s = footage(id, id, secs, 0.45, [0.0, 0.0], 0.8);
+        for x in &mut s.facts.shots[0].samples {
+            let g = if x.t >= good.0 && x.t <= good.1 { 0.9 } else { 0.15 };
+            (x.good, x.sharp, x.taste) = (g, g, Some(g - 0.4));
+        }
+        s.facts.shots[0].keeper = 0.4;
+        s
+    }
+    /// (ai-montage) Of recordings of which a part is good the cuts lie in it, wherever it is, whatever the pulse and however long the recordings are: none of them
+    /// shows more of the rest than a tenth of itself; one that stands longer than the good part shows all of it.
+    #[test]
+    fn the_best_moment_of_a_recording_is_used() {
+        let (mut n, mut out) = (0, vec![]);
+        for seed in 0..12u64 {
+            let mut r = Seed::new(seed * 31 + 3);
+            let mut f = || (r.next() >> 40) as f64 / (1u64 << 24) as f64;
+            let s: Vec<(Source, (f64, f64))> = (0..14)
+                .map(|i| {
+                    let secs = 6.0 + (f() * 16.0).round();
+                    let from = 0.5 + (f() * (secs - 5.0) * 2.0).round() / 2.0;
+                    let part = (from, from + 3.5);
+                    (partly(i + 1, secs, part), part)
+                })
+                .collect();
+            let m = Music::metronome(92.0 + 6.0 * seed as f64, 60.0);
+            let all: Vec<Source> = s.iter().map(|x| x.0.clone()).collect();
+            let p = plan(&all, Some(&m), &Options { seed, ..o(18.0) }).unwrap();
+            assert!(p.cuts.len() >= 5, "{}", p.cuts.len());
+            for c in &p.cuts {
+                let part = s[c.media as usize - 1].1;
+                let (a, b) = (c.at, c.at + c.secs(p.rate));
+                // (a sample stands for the quarter of a second before and behind it)
+                let inside = (b.min(part.1 + 0.25) - a.max(part.0 - 0.25)).max(0.0) / (b - a).min(part.1 - part.0 + 0.5);
+                n += 1;
+                if inside < 0.9 {
+                    out.push((seed, c.media, a, b, part))
+                }
+            }
+        }
+        assert!(n > 60 && out.is_empty(), "{} of {n}: {out:?}", out.len());
+    }
+    /// (ai-montage) Recordings of one view, used again because that is wished: as long a film as they give, not one cut; without the wish the view is seen once,
+    /// and that is said.
+    #[test]
+    fn one_view_again_and_again() {
+        let m = Music::metronome(104.0, 60.0);
+        for n in 1..=6 {
+            let s: Vec<Source> = (0..n).map(|i| footage(i + 1, 1, 6.0, 0.4, [0.0, 0.0], 0.7)).collect();
+            let p = plan(&s, Some(&m), &Options { repeat: true, ..o(10.0) }).unwrap();
+            assert!(p.problems().is_empty(), "{:?}", p.problems());
+            // every recording can stand for the longest shot once
+            let can = (n as f64 * 3.0).min(8.0);
+            assert!(p.secs() >= can.min(n as f64 * Pace::default().longest) - 1.0, "{n} recordings: {:.2} s in {} cuts; {:?}", p.secs(), p.cuts.len(), p.notes);
+            assert!(p.cuts.len() as u64 >= n.min(2), "{n}: {} cuts", p.cuts.len());
+            let once = plan(&s, Some(&m), &o(10.0)).unwrap();
+            assert!(once.cuts.len() == 1 && (n == 1 || once.notes.iter().any(|x| x.contains("1 different views"))), "{n}: {:?}", once.notes);
+        }
+    }
     /// (ai-montage) However little footage there is, what there is becomes a film: as long as it can be, on the beat, nothing seen twice, no shot longer than
     /// it was recorded; and it says how long it is and why.
     #[test]

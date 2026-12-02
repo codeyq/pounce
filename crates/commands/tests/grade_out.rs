@@ -105,7 +105,7 @@ fn doings() -> Vec<(&'static str, Value, bool, bool)> {
         ("saturation", json!({"saturation": 0.4}), true, true),
         ("exposure", json!({"exposure": 0.6}), false, true),
         ("temp", json!({"temp": 60}), false, true),
-        ("contrast", json!({"contrast": 1.4}), false, true),
+        ("contrast", json!({"contrast": 1.4}), true, true),
         ("shadows", json!({"shadows": 30}), false, true),
         ("blur", json!({"blur": 8}), false, false),
         ("sharpen", json!({"sharpen": 200}), false, false),
@@ -187,7 +187,7 @@ fn x1_a_cdl_is_of_what_grades_the_clip_or_says_it() {
         }
     }
     assert!(bad.is_empty(), "{} of {n}: {:#?}", bad.len(), &bad[..bad.len().min(20)]);
-    assert!(n == 306 && carried == 60, "{n}, {carried}");
+    assert!(n == 306 && carried == 72, "{n}, {carried}");
 }
 /// What is beside a clip's own nodes and its group: clips inside of a compound, the timeline's grade, video effects, a grade that is off.
 #[test]
@@ -435,10 +435,10 @@ fn x3_a_copy_of_a_grade_says_what_the_group_does() {
             bad.push(format!("{name}: {w:?}"));
         }
     }
-    // a match is of the pictures as they are shown, and sets the clip's own
+    // a match is of the pictures in the working space, with what groups do, and sets the clip's own
     app.engine.doc.reset((*full).clone());
     let o = k.ok("grade", json!({"op": "match", "clips": [b], "reference": k.a}));
-    if !o["taken"].as_str().is_some_and(|t| t.contains("as they are shown") && t.contains("groups") && t.contains("own")) {
+    if !o["taken"].as_str().is_some_and(|t| t.contains("in the working space") && t.contains("groups") && t.contains("own")) {
         bad.push(format!("match: {o}"));
     }
     // which is seen by whoever looks at the clip

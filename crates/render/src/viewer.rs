@@ -31,10 +31,13 @@ pub enum Channel {
 pub enum Compare {
     #[default]
     Off,
-    /// Line through `at` (fractions of the picture) with its normal at `angle` degrees (0 = the still on the right).
+    /// Line through `at` (fractions of the picture) with its normal at `angle` degrees (0 = the still on the right). `soft`: how far to both sides of it
+    /// one picture becomes the other, as a share of the height of the picture.
     Wipe {
         at: [f32; 2],
         angle: f32,
+        #[serde(default)]
+        soft: f32,
     },
     /// Both pictures whole, program left, still right.
     SideBySide,
@@ -127,6 +130,22 @@ pub struct ViewerParams {
     pub scale_factor: f32,
     /// Video levels: this display gets its codes 16 to 235 of 255 for what would be its 0 to 255.
     pub video: Option<std::sync::Arc<DisplayCodes>>,
+    /// A LUT between the picture and what is seen: codes to codes of the same space. False colours, zebras, warnings and focus
+    /// are of the picture.
+    pub lut: Option<MonitorLut>,
+}
+/// The texture of a LUT (`luts::LutStore::texture`); the same one is equal.
+#[derive(Clone)]
+pub struct MonitorLut(pub Tex);
+impl PartialEq for MonitorLut {
+    fn eq(&self, o: &MonitorLut) -> bool {
+        self.0.ptr_eq(&o.0)
+    }
+}
+impl std::fmt::Debug for MonitorLut {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "MonitorLut({})", self.0.id())
+    }
 }
 /// Video levels, in codes from 0 to 1: the lowest and how far it goes from there.
 pub const VIDEO_LEVELS: [f64; 2] = [16.0 / 255.0, 219.0 / 255.0];
@@ -171,6 +190,7 @@ impl ViewerParams {
             split_line: true,
             scale_factor: 1.0,
             video: None,
+            lut: None,
         }
     }
     /// Largest centred rectangle of the picture's aspect inside `area`, times `zoom`, moved by `pan` target pixels.
@@ -223,18 +243,20 @@ fn lib() -> Result<Lib> {
     static S: OnceLock<String> = OnceLock::new();
     gpu().compile("viewer", S.get_or_init(|| format!("{}\n{}", pn_color::MSL, include_str!("shaders/viewer.metal"))))
 }
-fn pso(f: Fmt) -> Result<RenderPso> {
-    gpu().render_pipeline(&lib()?, &PipelineDesc { vs: "vw_vs", fs: "vw_fs", color: &[f], blend: Blend::Premul, constants: &[] })
+fn pso(f: Fmt, soft: bool) -> Result<RenderPso> {
+    gpu().render_pipeline(&lib()?, &PipelineDesc { vs: "vw_vs", fs: "vw_fs", color: &[f], blend: Blend::Premul, constants: &[(0, Const::Bool(soft))] })
 }
 pub(crate) fn kernel(name: &str) -> Result<ComputePso> {
     gpu().compute_pipeline(&lib()?, name, &[])
 }
 /// Compile the pipelines for a target format ahead of first use.
 pub fn warm(f: Fmt) -> Result<()> {
-    pso(f)?;
+    pso(f, false)?;
     kernel("vw_scale")?;
     kernel("vw_scale_line")?;
-    kernel("vw_probe").map(|_| ())
+    kernel("vw_lut")?;
+    kernel("vw_probe")?;
+    pso(f, true).map(|_| ())
 }
 fn layer_gamut(wide: bool) -> Gamut {
     if wide { Gamut::P3D65 } else { Gamut::Rec709 }
@@ -248,6 +270,19 @@ fn is_hdr(s: ColorSpace) -> bool {
     matches!(s.tf, Transfer::Pq | Transfer::Hlg)
 }
 
+/// A picture as it is seen through a LUT (the scopes of a monitor that has one).
+pub fn through(cmd: &mut Cmd, q: &Queue, src: &Source, lut: &Tex) -> Result<Source> {
+    let k = kernel("vw_lut")?;
+    let out = q.texture(src.tex.width(), src.tex.height(), fmt::RGBA32F);
+    cmd.compute("viewer.lut", |e| {
+        e.pipeline(&k);
+        e.tex(0, &src.tex);
+        e.tex(1, &out);
+        e.tex(2, lut);
+        e.dispatch(out.width() as usize, out.height() as usize);
+    });
+    Ok(Source { tex: out, ..src.clone() })
+}
 // ------------------------------------------------------------------ resampling
 /// Lanczos-3 weights of one axis.
 #[derive(Clone)]
@@ -312,6 +347,7 @@ pub struct Prepared {
     raw: [Tex; 2],
     scissor: [u32; 4],
     levels: Vec<[f32; 4]>,
+    lut: Tex,
 }
 impl Prepared {
     /// Sets its own pipeline and scissor. Pixels outside the picture are left alone.
@@ -328,6 +364,7 @@ impl Prepared {
         e.tex(1, &self.t[1]);
         e.tex(2, &self.raw[0]);
         e.tex(3, &self.raw[1]);
+        e.tex(4, &self.lut);
         e.draw(Prim::Strip, 4, 1);
     }
 }
@@ -501,9 +538,9 @@ impl Viewer {
         let line = if p.split_line { 0.5 * pt } else { 0.0 };
         match compare {
             Compare::Off => {}
-            Compare::Wipe { at, angle } => {
+            Compare::Wipe { at, angle, soft } => {
                 u.sel[1] = 1;
-                u.split = [r[0] + at[0] * r[2], r[1] + at[1] * r[3], 0.0, line];
+                u.split = [r[0] + at[0] * r[2], r[1] + at[1] * r[3], soft.max(0.0) * r[3], line];
                 let (s, c) = angle.to_radians().sin_cos();
                 (u.target[2], u.target[3]) = (c, s);
             }
@@ -556,8 +593,10 @@ impl Viewer {
             u.misc[0] = opacity.clamp(0.0, 1.0);
         }
         let scissor = if empty { [0; 4] } else { [clip[0] as u32, clip[1] as u32, (clip[2] - clip[0]) as u32, (clip[3] - clip[1]) as u32] };
+        u.sel[2] = p.lut.is_some() as u32;
+        let lut = p.lut.as_ref().map_or_else(|| crate::luts::LutStore::global().dummy(), |l| l.0.clone());
         let raw = [src.tex.clone(), still.map_or(&src.tex, |s| &s.tex).clone()];
-        Ok(Prepared { pso: pso(f)?, u, t, raw, scissor, levels: levels(p.video.as_deref(), p.screen.wide) })
+        Ok(Prepared { pso: pso(f, u.sel[1] == 1 && u.split[2] > 0.0)?, u, t, raw, scissor, levels: levels(p.video.as_deref(), p.screen.wide), lut })
     }
     /// Prepare and draw over the existing contents of `target`.
     pub fn draw(&mut self, cmd: &mut Cmd, q: &Queue, src: &Source, still: Option<&Source>, p: &ViewerParams, target: &Tex) -> Result<()> {

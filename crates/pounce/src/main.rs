@@ -68,7 +68,13 @@ fn main() {
     if std::env::args().nth(1).is_some_and(|x| x == "au-host") {
         std::process::exit(pn_audio::au::host::run().is_err() as i32);
     }
+    // the translation of macOS wants a main thread of its own
+    if std::env::args().nth(1).is_some_and(|x| x == "translate-host") {
+        pn_speech::apple::translate::host();
+        std::process::exit(1)
+    }
     if let Ok(me) = std::env::current_exe() {
+        pn_speech::apple::translate::set_helper(me.clone(), &["translate-host"]);
         // in the application a program of its own hosts plug-ins (it alone may load code of other makers)
         let own = me.with_file_name("pounce-au-host");
         if own.exists() { pn_audio::au::set_helper(own, &[]) } else { pn_audio::au::set_helper(me, &["au-host"]) }

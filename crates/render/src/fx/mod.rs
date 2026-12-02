@@ -1,11 +1,14 @@
 //! Effects, transitions, generators and neighbourhood operations. Everything is recorded as compute passes over premultiplied pictures.
 use crate::*;
 
-pub(crate) mod blur;
+mod art;
 mod bands;
+mod bend;
+pub(crate) mod blur;
 mod blurs;
 mod color;
 mod ctx;
+pub(crate) mod depth;
 mod develop;
 mod distort;
 mod fields;
@@ -18,14 +21,17 @@ pub(crate) mod flow;
 mod generators;
 pub(crate) mod key;
 mod light;
+mod motion;
 mod matte;
 pub(crate) mod nr;
 mod paint;
+mod recover;
 mod relief;
 mod restore;
 pub(crate) mod spatial;
 mod stylize;
 mod tape;
+mod time;
 mod tones;
 mod trans_move;
 mod trans_wipe;
@@ -47,10 +53,13 @@ static UTIL: Module = Module::new("fx.util", &[include_str!("util.metal")]);
 pub(crate) fn warm() -> Result<()> {
     let modules = [
         &UTIL,
-        &blur::M,
+        &art::M,
         &bands::M,
+        &bend::M,
+        &blur::M,
         &blurs::M,
         &color::M,
+        &depth::M,
         &develop::M,
         &distort::M,
         &fields::M,
@@ -63,13 +72,16 @@ pub(crate) fn warm() -> Result<()> {
         &key::M,
         &light::M,
         &matte::M,
+        &motion::M,
         &nr::M,
         &paint::M,
+        &recover::M,
         &relief::M,
         &restore::M,
         &spatial::M,
         &stylize::M,
         &tape::M,
+        &time::M,
         &tones::M,
         &trans_move::M,
         &trans_wipe::M,
@@ -104,6 +116,21 @@ pub fn offline(_q: &Queue) -> Tex {
 /// Effects that paint in colours chosen for the display, or are recipes for its code values: they work on the finished picture.
 pub(crate) fn paints(kind: &str) -> bool {
     matches!(kind, "background_fill" | "border" | "drop_shadow" | "edge_detect" | "invert" | "posterize" | "tint" | "lut" | "color_space_transform" | "split_tone" | "threshold" | "inner_shadow" | "bevel")
+        || matches!(kind, "emboss" | "pencil" | "watercolor" | "abstraction" | "halftone" | "dither")
+}
+/// What is drawn changes from moment to moment though nothing of the effect does.
+pub(crate) fn animates(f: &Effect) -> bool {
+    let Some(s) = schemas::video_fx(&f.kind) else { return true };
+    let is = |id: &str| f.params.float(s, id, Time::ZERO) > 0.0;
+    match f.kind.as_str() {
+        "light_rays" => is("shimmer"),
+        "haze" => is("turbulence") && is("speed"),
+        _ => s.flags & schemas::fx_flags::ANIMATES != 0,
+    }
+}
+/// It wants to know how near everything in the picture of its clip is.
+pub(crate) fn wants_depth(f: &Effect, t: Time) -> bool {
+    f.enabled && schemas::video_fx(&f.kind).is_some_and(|s| depth::wanted(&f.kind, &P::new(s, &f.params, t)))
 }
 /// The effect replaces the picture by a mask of it.
 pub(crate) fn shows_mask(f: &Effect, t: Time) -> bool {
@@ -111,6 +138,7 @@ pub(crate) fn shows_mask(f: &Effect, t: Time) -> bool {
     match f.kind.as_str() {
         "chroma_key" | "luma_key" | "matte_tools" => P::new(s, &f.params, t).i("view") == matte::VIEW_MATTE,
         "beauty" => P::new(s, &f.params, t).on("show_mask"),
+        "depth" => P::new(s, &f.params, t).i("view") == 0,
         _ => false,
     }
 }
@@ -142,6 +170,8 @@ pub(crate) fn reach(f: &Effect, t: Time) -> i32 {
         _ if p.f("mix") <= 0.0 => 0,
         "noise_reduction" if p.f("t_luma") > 0.0 || p.f("t_chroma") > 0.0 => p.i("frames"),
         "flicker_removal" if p.f("strength") > 0.0 => p.i("frames"),
+        "vector_blur" if p.f("shutter") > 0.0 => 1,
+        "motion_deblur" if p.f("amount") > 0.0 => 1,
         _ => 0,
     }
 }
@@ -156,7 +186,7 @@ fn reference(f: &Effect, t: Time, rate: FrameRate) -> Option<i32> {
 pub(crate) fn temporal_offsets(fx: &[Effect], t: Time, rate: FrameRate) -> Vec<i32> {
     let n = fx.iter().filter(|f| reference(f, t, rate).is_none()).map(|f| reach(f, t)).max().unwrap_or(0);
     let mut v: Vec<i32> = (1..=n).flat_map(|k| [-k, k]).collect();
-    for k in fx.iter().filter_map(|f| reference(f, t, rate)) {
+    for k in fx.iter().filter_map(|f| reference(f, t, rate)).chain(fx.iter().flat_map(|f| time::moments(f, t, rate))) {
         if k != 0 && !v.contains(&k) {
             v.push(k)
         }
@@ -218,7 +248,8 @@ fn outlined(env: &Env, l: &Layer) -> Option<(f64, Mat3)> {
     };
     let wide = h as f64 * sw / sh.max(1e-9);
     let own = Mat3::diag(wide, h as f64, 1.0);
-    let inv = own.mul(&steady.unwrap_or(Mat3::ID)).mul(&g.inv);
+    let sized = crate::sizing::to_picture(&l.clip, l.local_t, &env.plan.seq, sw, sh).unwrap_or(Mat3::ID);
+    let inv = own.mul(&steady.unwrap_or(Mat3::ID)).mul(&sized).mul(&g.inv);
     let lies = inv.inverse();
     let same = [[0.0, 0.0], [w as f64, 0.0], [0.0, h as f64], [w as f64, h as f64]].iter().all(|p| {
         let q = lies.apply([p[0], p[1], 1.0]);
@@ -240,16 +271,34 @@ pub(crate) fn apply(
     frame: Option<(Tex, bool)>,
     info: &mut RenderInfo,
 ) -> Result<Tex> {
-    let out = unlimited(r, cmd, env, l, f, input, space, near, frame.filter(|_| f.masks.is_empty()), info)?;
-    if f.masks.is_empty() || out.ptr_eq(input) {
+    let counts = P::new(schemas::window(), &f.mask_params, l.local_t).f("opacity");
+    if f.kind == "mask" {
+        // what lies outside of its outlines is not there
+        let mix = P::new(schemas::video_fx(&f.kind).context("unknown effect")?, &f.params, l.local_t).pct("mix");
+        let mut c = Ctx::new(cmd, env, l.local_t, space);
+        return match if mix > 0.0 { crate::comp::effect_mask(&mut c, f, outlined(env, l))? } else { None } {
+            Some(m) => c.pass(&UTIL, "ut_cut").ins(&[input, &m]).u(&[[mix, counts, 0.0, 0.0]]).like(input),
+            None => Ok(input.clone()),
+        };
+    }
+    // what does not depend on each other runs beside each other: two blurs, a blur and a measurement
+    let was = cmd.overlap(true);
+    let out = unlimited(r, cmd, env, l, f, input, space, near, frame.filter(|_| f.masks.is_empty()), info);
+    cmd.overlap(was);
+    let out = out?;
+    // (rays that come from the outlines go beyond them)
+    if f.masks.is_empty() || out.ptr_eq(input) || rays_of_outlines(f, l.local_t) {
         return Ok(out);
     }
     let mut c = Ctx::new(cmd, env, l.local_t, space);
     let lies = outlined(env, l);
     match crate::comp::effect_mask(&mut c, f, lies)? {
-        Some(m) => c.pass(&UTIL, "ut_mask").ins(&[input, &out, &m]).like(input),
+        Some(m) => c.pass(&UTIL, "ut_mask").ins(&[input, &out, &m]).u(&[[0.0, counts, 0.0, 0.0]]).like(input),
         None => Ok(out),
     }
+}
+fn rays_of_outlines(f: &Effect, t: Time) -> bool {
+    f.kind == "light_rays" && schemas::video_fx(&f.kind).is_some_and(|s| P::new(s, &f.params, t).i("source") == 2)
 }
 #[allow(clippy::too_many_arguments)]
 fn unlimited(
@@ -274,10 +323,43 @@ fn unlimited(
         return Ok(input.clone());
     }
     let node = near.is_some();
+    let depth = match depth::wanted(&f.kind, &p) {
+        true => match r.depth(cmd, env, l, info)? {
+            Some(d) => Some(d),
+            // (what is missing is said)
+            None => return Ok(input.clone()),
+        },
+        false => None,
+    };
+    if time::KINDS.contains(&f.kind.as_str()) {
+        if node {
+            info.warn("fx", format!("{}: other moments are for an effect of the clip; a node has none", f.kind));
+            return Ok(input.clone());
+        }
+        let out = time::run(r, cmd, env, l, f, input, space, info)?;
+        if mix >= 1.0 || out.ptr_eq(input) {
+            return Ok(out);
+        }
+        return Ctx::new(cmd, env, l.local_t, space).pass(&UTIL, "ut_mix").ins(&[input, &out]).u(&[[mix, 0.0, 0.0, 0.0]]).like(input);
+    }
     // neighbouring frames are rendered before this effect records its own passes
     let near = match f.kind.as_str() {
         _ if near.is_some() => near.unwrap_or_default(),
         "noise_reduction" => echoes(r, cmd, env, l, f, reach(f, l.local_t), info)?,
+        "vector_blur" | "motion_deblur" => {
+            let mut v = echoes(r, cmd, env, l, f, reach(f, l.local_t), info)?;
+            // at the ends of a recording, and where a frame stands for several, one of the neighbours is the frame itself: the other one says how it moves
+            let shown = |x: &Layer| match x.content {
+                Content::Frame { need, .. } => env.plan.needs.get(need).and_then(|n| env.frames.frame(n)).map(|f| f.index),
+                _ => None,
+            };
+            let own = shown(l);
+            let same: Vec<i32> = l.echoes.iter().filter(|e| own.is_some() && shown(&e.1) == own).map(|e| e.0).collect();
+            if same.len() == 1 {
+                v.retain(|x| x.0 != same[0])
+            }
+            v
+        }
         "flicker_removal" => {
             let small = Plan::resized(env.plan, 320);
             let mut v = vec![];
@@ -316,14 +398,20 @@ fn unlimited(
         "directional_blur" => blurs::directional(c, &p, t)?,
         "radial_blur" => blurs::radial(c, &p, t)?,
         "zoom_blur" => blurs::zoom(c, &p, t)?,
-        "lens_blur" => blurs::lens_blur(c, &p, t)?,
+        "lens_blur" => match &depth {
+            Some(d) => depth::lens_blur(c, &p, t, d)?,
+            None => blurs::lens_blur(c, &p, t)?,
+        },
         "tilt_shift" => blurs::tilt_shift(c, &p, t)?,
         "soft_focus" => blurs::soft_focus(c, &p, t)?,
         "sharpen" => blurs::sharpen(c, &p, t)?,
         "unsharp_mask" => blurs::unsharp_mask(c, &p, t)?,
         "glow" => light::glow(c, &p, t)?,
         "halation" => light::halation(c, &p, t)?,
-        "light_rays" => light::light_rays(c, &p, t)?,
+        "light_rays" => {
+            let of = if p.i("source") == 2 { crate::comp::effect_mask(c, f, outlined(env, l))? } else { None };
+            light::light_rays(c, &p, t, of.as_ref())?
+        }
         "sky_gradient" => light::sky_gradient(c, &p, t)?,
         "film_grain" => film::film_grain(c, &p, t)?,
         "vignette" => film::vignette(c, &p, t)?,
@@ -357,7 +445,8 @@ fn unlimited(
         "background_fill" => fill::background(c, l, &p, t)?,
         "deband" => restore::deband(c, &p, t)?,
         "dehaze" => restore::dehaze(c, &p, t)?,
-        "noise_reduction" => restore::noise_reduction(c, &p, t, &near)?,
+        "noise_reduction" => c.overlap(|c| restore::noise_reduction(c, &p, t, &near))?,
+        "vector_blur" => c.overlap(|c| motion::vector_blur(c, &p, t, &near))?,
         "flicker_removal" => {
             if node && p.on("lock") {
                 info.warn("fx", "flicker_removal: a reference frame is for an effect of the clip; a node compares with the frames around it".into())
@@ -381,6 +470,20 @@ fn unlimited(
         "bevel" => relief::bevel(c, &p, t)?,
         "matte_tools" => relief::matte_tools(c, &p, t)?,
         "chromatic_correction" => fringe::chromatic_correction(c, &p, t)?,
+        "depth" => depth::depth(c, &p, t, depth.as_ref().context("depth")?)?,
+        "focus" => depth::focus(c, &p, t, depth.as_ref().context("depth")?)?,
+        "haze" => depth::haze(c, &p, t, depth.as_ref().context("depth")?)?,
+        "emboss" => art::emboss(c, &p, t)?,
+        "prism" => art::prism(c, &p, t)?,
+        "pencil" => art::pencil(c, &p, t)?,
+        "watercolor" => art::watercolor(c, &p, t)?,
+        "abstraction" => art::abstraction(c, &p, t)?,
+        "halftone" => art::halftone(c, &p, t)?,
+        "dither" => art::dither(c, &p, t)?,
+        "pin_warp" => bend::pin_warp(c, &p, t)?,
+        "curve_warp" => bend::curve_warp(c, &p, t)?,
+        "detail_recovery" => recover::detail(c, &p, t)?,
+        "motion_deblur" => c.overlap(|c| recover::motion(c, &p, t, &near))?,
         _ => bail!("not implemented"),
     };
     let out = match (tone, &shown) {
@@ -410,6 +513,11 @@ pub(crate) fn premultiply(c: &mut Ctx, t: &Tex, weights: Option<&Tex>) -> Result
 /// Back to straight; the new alpha channel is coverage relative to the source.
 pub(crate) fn unpremultiply(c: &mut Ctx, t: &Tex, weights: Option<&Tex>) -> Result<Tex> {
     c.pass(&UTIL, "ut_unpremul").ins(&[t, weights.unwrap_or(t)]).u(&[[weights.is_some() as u8 as f32, 0.0, 0.0, 0.0]]).like(t)
+}
+/// One channel of a picture over the whole frame, as a key (`pn_model::mattes::CHANNELS`).
+pub(crate) fn channel(c: &mut Ctx, t: &Tex, channel: i32) -> Result<Tex> {
+    let (w, h) = c.size();
+    c.pass(&UTIL, "ut_channel").modes(&[channel]).ins(&[t]).at(w, h, fmt::R16F)
 }
 pub(crate) fn with_opacity(c: &mut Ctx, t: &Tex, o: f32) -> Result<Tex> {
     if o >= 1.0 {

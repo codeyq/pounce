@@ -3,7 +3,8 @@
 use super::ir::*;
 use crate::*;
 
-pub(crate) const LIB: &str = include_str!("comp.metal");
+pub(crate) const LIB: &str = concat!(include_str!("comp.metal"), include_str!("more.metal"));
+const NODES: &str = include_str!("nodes.metal");
 /// Pictures one kernel reads, operations it has.
 pub(crate) const MAX_LEAVES: usize = 14;
 pub(crate) const MAX_OPS: usize = 48;
@@ -53,6 +54,15 @@ pub(crate) const OPS: &[Def] = &[
     ("px_edge", 2, true, false, 0),
     ("px_solid", 1, true, false, 0),
     ("px_view", 1, true, false, 0),
+    ("px_background", 0, true, true, 2),
+    ("px_plasma", 0, true, true, 0),
+    ("px_fractal", 0, true, true, 1),
+    ("px_sky", 0, true, true, 1),
+    ("px_pattern", 0, true, true, 1),
+    ("px_grain", 1, true, true, 1),
+    ("px_depth", 1, true, false, 1),
+    ("px_relight", 2, true, false, 3),
+    ("px_weave", 2, false, true, 1),
 ];
 pub(crate) fn def(name: &str) -> Option<&'static Def> {
     OPS.iter().find(|d| d.0 == name)
@@ -135,6 +145,37 @@ fn single_source() -> String {
     s.push_str("kernel void one_tile(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4* u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) { int2 q = int2(g) + int2(u[1].xy); if (all(q >= int2(u[2].xy)) && all(q < int2(u[2].zw))) o.write(t.read(uint2(q)), g); }\n");
     s
 }
+/// The kernels of nodes that look around themselves.
+pub(crate) fn nodes() -> Result<Lib> {
+    static L: OnceLock<Lib> = OnceLock::new();
+    if let Some(l) = L.get() {
+        return Ok(l.clone());
+    }
+    let l = gpu().compile("comp.nodes", &format!("{}{NODES}", head()))?;
+    Ok(L.get_or_init(|| l).clone())
+}
+/// The kernel of a checked program (`pixel_code`): made once for what it does, whatever its values are.
+pub(crate) fn custom(p: &pn_model::pixel_code::Program) -> Result<ComputePso> {
+    static KEPT: OnceLock<Mutex<HashMap<u64, ComputePso>>> = OnceLock::new();
+    let body = p.msl();
+    let key = hash64(body.as_bytes(), 0x6375_7374);
+    let kept = KEPT.get_or_init(Default::default);
+    if let Some(k) = kept.lock().get(&key) {
+        return Ok(k.clone());
+    }
+    let _s = perf::scope("comp.compile");
+    let src = format!(
+        "{}{NODES}\nkernel void cx_main(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t0 [[texture(4)]], texture2d<float> t1 [[texture(5)]], texture2d<float> t2 [[texture(6)]], constant float4* u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {{\n    float2 p = float2(g) + 0.5f + u[0].xy; CX w; w.frame_px = u[7].xy; w.size = u[7].zw; w.at = p / u[7].xy; w.time = u[8].x; w.frame = u[8].y; w.luma = u[9].xyz; w.u = u + 10; int2 q = int2(floor(p));\n    w.p0 = kn_at(t0, u + 1, q, 0); w.p1 = kn_at(t1, u + 3, q, 0); w.p2 = kn_at(t2, u + 5, q, 0);\n    float4 out = float4(0);\n{body}    o.write(finite4(float4(out.rgb, saturate(out.a))), g);\n}}\n",
+        head()
+    );
+    let k = gpu().compile("comp.custom", &src).and_then(|l| gpu().compute_pipeline(&l, "cx_main", &[]))?;
+    let mut m = kept.lock();
+    if m.len() >= 256 {
+        m.clear()
+    }
+    m.insert(key, k.clone());
+    Ok(k)
+}
 pub(crate) fn single() -> Result<Lib> {
     static L: OnceLock<Lib> = OnceLock::new();
     if let Some(l) = L.get() {
@@ -187,5 +228,6 @@ mod tests {
     #[test]
     fn every_operation_compiles() {
         single().unwrap();
+        nodes().unwrap();
     }
 }

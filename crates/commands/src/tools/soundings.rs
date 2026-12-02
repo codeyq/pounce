@@ -136,6 +136,138 @@ pub(super) fn picture(app: &App, c: &Ctx, a: &Args, what: &Sound, part: Value) -
         "lines_dbfs": [0, -6], "columns_at_full_scale": full, "shows": "extent of every column; brighter inside of it the RMS; red: samples at full scale"}));
     Ok(Out { json: damaged(o, what.holes(app)), images: vec![out] })
 }
+fn tenth(x: f64) -> Value {
+    if x < 1e-14 { Value::Null } else { json!((100.0 * x.log10()).round() / 10.0) }
+}
+/// Average levels: of 60 bands, or of every line of a spectrum of `size` samples, and its strongest tones.
+pub(super) fn spectrum(app: &App, c: &Ctx, a: &Args, what: &Sound, part: Value) -> Result<Out> {
+    use pn_audio::analysis::spectrum::Analyzer;
+    let (x, _) = what.mono(app, c)?;
+    let size = a.u32("size").map(|n| n as usize);
+    if let Some(n) = size {
+        ensure!(n.is_power_of_two() && (1024..=65536).contains(&n), "size is a power of two, 1024 to 65536");
+    }
+    let n = size.unwrap_or(8192);
+    ensure!(x.len() >= n, "the range is too short for a spectrum of {n} samples ({:.0} ms at least)", (n as f64 / RATE as f64 * 1000.0).ceil());
+    let mut an = Analyzer::new(n, RATE as u32);
+    let windows: Vec<&[f32]> = x.chunks_exact(n).collect();
+    // at most 400 windows, spread over the range
+    let step = windows.len().div_ceil(400);
+    let used: Vec<&[f32]> = windows.into_iter().step_by(step).collect();
+    let (mut bands, mut lines, mut p) = (vec![0f64; 60], vec![0f64; n / 2 + 1], vec![]);
+    for w in &used {
+        an.power(w, &mut p);
+        lines.iter_mut().zip(&p).for_each(|(s, v)| *s += *v as f64);
+        if size.is_none() {
+            for (s, v) in bands.iter_mut().zip(an.log_bands(w, 60, 20.0, 20000.0)) {
+                *s += 10f64.powf(v as f64 / 10.0)
+            }
+        }
+    }
+    let k = 1.0 / used.len() as f64;
+    lines.iter_mut().for_each(|v| *v *= k);
+    let bin = RATE as f64 / n as f64;
+    // lines that stand above those around them, the strongest first (between two lines by the parabola through three of them, in dB)
+    let db = |v: f64| 10.0 * v.max(1e-15).log10();
+    let mut tones: Vec<(usize, f64)> = (2..n / 2 - 1).filter(|i| lines[*i] > lines[i - 1] && lines[*i] >= lines[i + 1] && lines[*i] > 1e-10).map(|i| (i, lines[i])).collect();
+    tones.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let peaks: Vec<Value> = tones
+        .iter()
+        .take(8)
+        .map(|(i, v)| {
+            let (l, m, r) = (db(lines[i - 1]), db(*v), db(lines[i + 1]));
+            let d = (l - 2.0 * m + r).min(-1e-9);
+            let off = (0.5 * (l - r) / d).clamp(-0.5, 0.5);
+            json!({"hz": ((*i as f64 + off) * bin * 100.0).round() / 100.0, "db": ((m - 0.25 * (l - r) * off) * 10.0).round() / 10.0, "line": i})
+        })
+        .collect();
+    let mut o = with(part, json!({"windows": used.len(), "peaks": peaks}));
+    if size.is_some() {
+        o["line_hz"] = json!(bin);
+        o["db"] = json!(lines.iter().map(|v| tenth(*v)).collect::<Vec<_>>());
+    } else {
+        o["hz"] = json!((0..60).map(|i| (20.0 * 1000f64.powf((i as f64 + 0.5) / 60.0)).round()).collect::<Vec<_>>());
+        o["db"] = json!(bands.iter().map(|s| (10.0 * db(s * k)).round() / 10.0).collect::<Vec<_>>());
+    }
+    Ok(damaged(o, what.holes(app)).into())
+}
+/// The row of a frequency in a spectrogram of `h` rows, from above.
+fn row_of(hz: f64, h: u32) -> f64 {
+    (1.0 - (hz / 20.0).ln() / 1000f64.ln()) * h as f64 - 0.5
+}
+pub(super) fn spectrogram(app: &App, c: &Ctx, a: &Args, what: &Sound, part: Value) -> Result<Out> {
+    use pn_audio::analysis::spectrum as sp;
+    let (w, h) = (a.u32("width").unwrap_or(1200), a.u32("height").unwrap_or(300));
+    let (x, _) = what.mono(app, c)?;
+    const N: usize = 4096;
+    const FLOOR: f64 = -100.0;
+    let mut an = sp::Analyzer::new(N, RATE as u32);
+    let mut seg = vec![0f32; N];
+    let mut px = vec![[0.0f32; 4]; (w * h) as usize];
+    for col in 0..w {
+        ensure!(!(c.cancelled)(), "cancelled");
+        // the window around the middle of the column
+        let at = ((col as f64 + 0.5) * x.len() as f64 / w as f64) as i64 - N as i64 / 2;
+        for (i, s) in seg.iter_mut().enumerate() {
+            *s = usize::try_from(at + i as i64).ok().and_then(|k| x.get(k)).copied().unwrap_or(0.0);
+        }
+        for (b, v) in an.log_bands(&seg, h as usize, 20.0, 20000.0).into_iter().enumerate() {
+            let k = ((v as f64 - FLOOR) / -FLOOR).clamp(0.0, 1.0) as f32;
+            px[((h - 1 - b as u32) * w + col) as usize] = pn_audio::analysis::spectrum::heat(k);
+        }
+        (c.progress)((col + 1) as f64 / w as f64, "looking");
+    }
+    let img = Img { w, h, px, color_space: "srgb".into() };
+    let out = Image { bytes: pn_media::encode_image(&img, pn_media::ImageFormat::Png8, 1.0)?, mime: "image/png", label: String::new() };
+    let marks: Vec<Value> = [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0].iter().map(|f| json!({"hz": f, "row": row_of(*f, h).round()})).collect();
+    let o = with(part, json!({"width": w, "height": h, "seconds_per_px": (x.len() as f64 / RATE as f64 / w as f64 * 1e6).round() / 1e6, "hz": [20, 20000], "db": [FLOOR, 0], "rows": marks, "shows": "level of every third of a tone or finer: black -100 dB, blue, red, yellow, white 0 dB (a full-scale sine)"}));
+    Ok(Out { json: damaged(o, what.holes(app)), images: vec![out] })
+}
+/// How left and right go together.
+pub(super) fn phase(app: &App, c: &Ctx, a: &Args, what: &Sound, part: Value) -> Result<Out> {
+    use pn_audio::analysis::spectrum as sp;
+    let w = a.u32("width").unwrap_or(300);
+    let (from, to) = what.samples();
+    const STEP: i64 = RATE / 10;
+    let (mut all, mut each, mut one) = (sp::PhaseSum::default(), vec![], sp::PhaseSum::default());
+    let mut hits = vec![0u32; (w * w) as usize];
+    let mut k = 0i64;
+    what.each(app, c, (from, to), &mut |_, x| {
+        for f in x.as_chunks::<2>().0 {
+            one.push(*f);
+            k += 1;
+            if k % STEP == 0 {
+                all.add(&one);
+                each.push(one.phase().correlation);
+                one = sp::PhaseSum::default();
+            }
+            let [gx, gy] = sp::goniometer(*f);
+            let at = |v: f32| ((v * 0.5 + 0.5) * w as f32).clamp(0.0, w as f32 - 1.0) as u32;
+            hits[(at(-gy) * w + at(gx)) as usize] += 1;
+        }
+    })?;
+    all.add(&one);
+    let p = all.phase();
+    let most = hits.iter().copied().max().unwrap_or(0).max(1) as f32;
+    let mut px: Vec<[f32; 4]> = hits.iter().map(|n| if *n == 0 { [0.05, 0.05, 0.06, 1.0] } else { sp::heat(0.35 + 0.65 * (1.0 + *n as f32).ln() / (1.0 + most).ln()) }).collect();
+    // the ways of the two sides, and the middle
+    for i in 0..w {
+        for (x, y) in [(i, i), (i, w - 1 - i), (w / 2, i), (i, w / 2)] {
+            let p = &mut px[(y * w + x) as usize];
+            if hits[(y * w + x) as usize] == 0 {
+                *p = [0.16, 0.16, 0.18, 1.0]
+            }
+        }
+    }
+    let img = Img { w, h: w, px, color_space: "srgb".into() };
+    let out = Image { bytes: pn_media::encode_image(&img, pn_media::ImageFormat::Png8, 1.0)?, mime: "image/png", label: String::new() };
+    let hundredth = |v: f64| (v * 100.0).round() / 100.0;
+    let least = each.iter().copied().fold(1.0f64, f64::min);
+    let [l, r, m, s] = p.power.map(tenth);
+    let o = with(part, json!({"correlation": hundredth(p.correlation), "lowest": if each.is_empty() { hundredth(p.correlation) } else { hundredth(least) }, "step_s": 0.1, "correlations": each.iter().map(|v| hundredth(*v)).collect::<Vec<_>>(),
+        "rms_dbfs": {"left": l, "right": r, "middle": m, "side": s}, "width": w, "shows": "goniometer: straight up is what both sides have, level is what they have against each other, the diagonals are one side alone; brighter: more often"}));
+    Ok(Out { json: damaged(o, what.holes(app)), images: vec![out] })
+}
 /// A WAV of 16 bit in the answer.
 pub(super) fn excerpt(app: &App, c: &Ctx, a: &Args, what: &Sound, part: Value) -> Result<Out> {
     let (from, to) = what.samples();

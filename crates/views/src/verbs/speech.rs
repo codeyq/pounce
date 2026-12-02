@@ -19,6 +19,13 @@ pub const STRINGS: &[Entry] = &[
     ("speech.offline", "The media is offline", "媒体离线"),
     ("speech.busy", "Being transcribed", "正在转写"),
     ("speech.no_transcript", "There is no transcript yet", "还没有转写文本"),
+    ("speech.not_linked", "None of these subtitles is linked", "这些字幕都没有关联"),
+    ("speech.no_titles", "Select titles", "请选择标题片段"),
+    ("speech.linked", "{n} subtitles linked to their clips", "已将 {n} 条字幕关联到片段"),
+    ("speech.linked_alone", "{n} subtitles linked, {m} lie over no clip", "已关联 {n} 条字幕，{m} 条下方没有片段"),
+    ("speech.unlinked", "{n} subtitles unlinked", "已取消 {n} 条字幕的关联"),
+    ("speech.to_titles", "{n} subtitles are titles now", "已将 {n} 条字幕转为标题"),
+    ("speech.to_subtitles", "{n} titles are subtitles now", "已将 {n} 个标题转为字幕"),
     ("speech.one_recording", "Choose one recording that has a transcript", "请选择一个已有转写文本的素材"),
     ("transcript.corrected", "{n} of {all} words corrected", "已更正 {n} 个词，共 {all} 个"),
     ("speech.not_asked", "Speech recognition has not been allowed yet", "尚未允许语音识别"),
@@ -219,7 +226,29 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["subtitle.snap", "subtitle.pull", "subtitle.push"] {
         ui.cmds.enable(id, need(n > 0, "speech.one_subtitle"))
     }
+    let linked = s.seq().is_some_and(|q| meant_subtitles(s).iter().any(|c| q.clip(*c).is_some_and(|c| q.links_clips(c.link))));
+    ui.cmds.enable("subtitle.link", need(true, ""));
+    ui.cmds.enable("subtitle.unlink", need(linked, "speech.not_linked"));
+    ui.cmds.enable("subtitle.toTitles", need(true, ""));
+    ui.cmds.enable("subtitle.fromTitles", if chosen_titles(s).is_empty() { err("speech.no_titles") } else { Ok(()) });
     ui.cmds.enable("subtitle.snapSpeech", if any { need(n > 0, "speech.one_subtitle") } else { err("speech.no_transcript") });
+}
+/// Subtitles that are meant by the commands that act on all of them where none is chosen.
+fn meant_subtitles(s: &Session) -> Vec<Id> {
+    let v = chosen_subtitles(s);
+    if !v.is_empty() {
+        return v;
+    }
+    s.seq().into_iter().flat_map(|q| &q.subs).filter(|t| !t.locked).flat_map(|t| &t.clips).map(|c| c.id).collect()
+}
+/// Titles on tracks of pictures that are selected.
+fn chosen_titles(s: &Session) -> Vec<Id> {
+    let Some(q) = s.seq() else { return vec![] };
+    let of = |o: &Obj| match o {
+        Obj::Clip(id) => q.video.iter().flat_map(|t| &t.clips).find(|c| c.id == *id).filter(|c| c.kind == ClipKind::Title).map(|c| c.id),
+        _ => None,
+    };
+    s.sel.iter().filter_map(of).collect()
 }
 /// The one recording that is meant and has a transcript.
 fn heard_one(s: &Session) -> Option<Id> {
@@ -284,6 +313,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             | "subtitle.snapSpeech"
             | "subtitle.pull"
             | "subtitle.push"
+            | "subtitle.link"
+            | "subtitle.unlink"
+            | "subtitle.toTitles"
+            | "subtitle.fromTitles"
     ) {
         return false;
     }
@@ -385,6 +418,28 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                     let n = o.json["count"].as_u64().unwrap_or(0);
                     s.toast(ui, Toast::new(ToastKind::Ok, trf("speech.snapped", &[("n", &n.to_string())])))
                 }
+            }
+        }
+        "subtitle.link" | "subtitle.unlink" | "subtitle.toTitles" | "subtitle.fromTitles" => {
+            let titles = id == "subtitle.fromTitles";
+            let clips: Vec<String> = if titles { chosen_titles(s) } else { meant_subtitles(s) }.iter().map(|c| format!("clip:{c}")).collect();
+            let args = match id {
+                "subtitle.link" => json!({"op": "link", "clips": clips, "label": name}),
+                "subtitle.unlink" => json!({"op": "unlink", "clips": clips, "label": name}),
+                "subtitle.toTitles" => json!({"op": "convert", "into": "titles", "clips": clips, "label": name}),
+                _ => json!({"op": "convert", "into": "captions", "clips": clips, "label": name}),
+            };
+            if let Some(o) = s.run(ui, "subtitle", args) {
+                let n = |k: &str| o.json[k].as_u64().unwrap_or(0).to_string();
+                let alone = o.json["alone"].as_array().map_or(0, Vec::len);
+                let text = match id {
+                    "subtitle.link" if alone > 0 => trf("speech.linked_alone", &[("n", &n("linked")), ("m", &alone.to_string())]),
+                    "subtitle.link" => trf("speech.linked", &[("n", &n("linked"))]),
+                    "subtitle.unlink" => trf("speech.unlinked", &[("n", &n("unlinked"))]),
+                    "subtitle.toTitles" => trf("speech.to_titles", &[("n", &n("titles"))]),
+                    _ => trf("speech.to_subtitles", &[("n", &n("count"))]),
+                };
+                s.toast(ui, Toast::new(ToastKind::Ok, text))
             }
         }
         "subtitle.snapSpeech" => {

@@ -1,6 +1,7 @@
 //! Compiles a model Grade at a moment in time into GPU data: node uniforms, windows, baked curves, LUT textures and a register program.
 pub(crate) use crate::graph::*;
 use crate::luts::LutStore;
+use crate::sizing::Sizing;
 use crate::uniforms::*;
 use crate::{Rendering, zones};
 use pn_base::*;
@@ -8,7 +9,7 @@ use pn_color::*;
 use pn_gpu::Tex;
 use pn_model::schemas::{self, lp, np, tn, wp};
 use pn_model::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub mod fl {
     pub const BALANCE: u32 = 1;
@@ -33,6 +34,10 @@ pub mod fl {
     pub const TONE: u32 = 16777216;
     /// Of `LGG`: a gamma that is not 1 (three powers of every pixel).
     pub const GAMMA: u32 = 33554432;
+    /// Colours taken to others: `NodeU::spare`, `warp::bake`.
+    pub const WARP: u32 = 67108864;
+    /// Vectors of hue: `slice::bake`, its place in `NodeU::mixer[3]`.
+    pub const SLICE: u32 = 134217728;
     pub const LUMMIX: u32 = 262144;
     pub const KEYIN: u32 = 524288;
     pub const EXTQ: u32 = 1048576;
@@ -198,11 +203,25 @@ pub(crate) fn may_be_staged(g: &Grade, t: Time) -> bool {
             && match n.kind {
                 NodeType::Fx => true,
                 NodeType::Corrector => {
-                    spatial(n, t).any() || n.params.f(s, np::KEY_BLUR, t) > 0.0 || crate::fx::spatial::Finesse::of(n, t).spatial()
+                    spatial(n, t).any() || n.params.f(s, np::KEY_BLUR, t) > 0.0 || crate::fx::spatial::Finesse::of(n, t).spatial() || Sizing::node(n, t).is_some() || mattes::matte(n).is_some()
                 }
                 _ => false,
             }
     })
+}
+/// The node that all branches come from, the nearest one (0 = the source): what reaches each of them by any way, farthest along.
+fn branch_point(g: &Grade, inputs: &[Id], order: &[&Node]) -> Id {
+    let above = |id: Id| -> HashSet<Id> {
+        let (mut seen, mut todo) = (HashSet::from([0]), vec![id]);
+        while let Some(i) = todo.pop() {
+            if seen.insert(i) {
+                todo.extend(g.node(i).iter().flat_map(|n| &n.inputs).copied())
+            }
+        }
+        seen
+    };
+    let Some(all) = inputs.iter().map(|i| above(*i)).reduce(|a, b| a.intersection(&b).copied().collect()) else { return 0 };
+    order.iter().rev().map(|n| n.id).find(|i| all.contains(i)).unwrap_or(0)
 }
 fn effect_of(n: &Node) -> Effect {
     Effect { params: n.params.clone(), ..Effect::new(n.id, &n.fx) }
@@ -246,7 +265,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
             vals.len() - 1
         };
         // a node that does nothing is its input; whoever asks for its key gets that of a node without one
-        let key_read = g.nodes.iter().any(|m| m.key_in == n.id || (m.kind == NodeType::Layer && m.inputs.contains(&n.id)));
+        let key_read = g.nodes.iter().any(|m| m.key_in == n.id || (m.kind == NodeType::Layer && m.inputs.contains(&n.id))) || gives_alpha(n, t);
         let passed = |v: Vid, vals: &mut Vec<Val>, o: &mut Compiled| -> Vid {
             if !key_read || v == SOURCE {
                 return v;
@@ -262,7 +281,12 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
             map.insert(n.id, r);
             continue;
         }
-        let key = (n.key_in != 0).then(|| *map.get(&n.key_in).unwrap_or(&SOURCE));
+        let mut key = (n.key_in != 0).then(|| *map.get(&n.key_in).unwrap_or(&SOURCE));
+        if mattes::matte(n).is_some() {
+            // (connected too: the key is what both have)
+            let x = push(&mut vals, Val::Work(Work::External(n.id, n.params.i(schemas::node(), np::MATTE_CHANNEL, t)), SOURCE));
+            key = Some(key.map_or(x, |k| push(&mut vals, Val::Op(PixOp { ty: 13, node: 0, src: vec![k, x], key: None, n: 2, blend: 0, w: 0 }))))
+        }
         let out = match n.kind {
             NodeType::Corrector => {
                 let a = src(0, &mut vals);
@@ -281,49 +305,68 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 }
                 // (a key that is handed on is one too: it may be inverted, or made of two)
                 let key_out = f & (fl::QUAL | fl::WIN | fl::KEYIN) != 0;
-                if f & !(fl::QUAL | fl::WIN | fl::KEYIN) == 0 && !sp.any() && !(key_out && key_read) && env.key != Some(n.id) {
+                let size = Sizing::node(n, t);
+                if f & !(fl::QUAL | fl::WIN | fl::KEYIN) == 0 && !sp.any() && size.is_none() && !(key_out && key_read) && env.key != Some(n.id) {
                     let r = passed(a, &mut vals, &mut o);
                     map.insert(n.id, r);
                     continue;
                 }
                 u.win[3] = f;
+                let own = Own::of(n, space, t, &mut o.warnings);
                 let node = o.nodes.len() as u32;
                 let fine = crate::fx::spatial::Finesse::of(n, t);
                 let fix_qual = f & fl::QUAL != 0 && fine.spatial();
                 let fix_key = sp.key_blur > 0.0 && f & (fl::QUAL | fl::WIN | fl::KEYIN) != 0;
                 o.put(u);
-                if !sp.any() && !fix_qual && !fix_key {
+                let own = own.map(|w| w.put(u, &mut o));
+                if own.is_none() && !sp.any() && !fix_qual && !fix_key && size.is_none() {
                     push(&mut vals, Val::Op(PixOp { ty: 0, node, src: vec![a], key, n: 1, blend: 0, w: f }))
                 } else {
-                    // input -> noise reduction -> detail -> corrector; the key looks at the denoised input and everything is mixed over the untouched input
-                    let d = if sp.denoise() { push(&mut vals, Val::Work(Work::Denoise(sp.clone()), a)) } else { a };
+                    // input -> sizing -> noise reduction -> detail -> corrector; the key looks at the denoised input and everything is mixed over the untouched input
+                    let m = size.map_or(a, |x| push(&mut vals, Val::Work(Work::Size(x, false), a)));
+                    // a key that moves too is made of the picture before that
+                    let moves = size.filter(|_| key_out && n.params.b(schemas::node(), np::KEY_MOVES, t));
+                    let into = own.as_ref().map_or(m, |w| if sp.denoise() || sp.detail() { w.into(m, &mut vals) } else { m });
+                    let d = if sp.denoise() { push(&mut vals, Val::Work(Work::Denoise(sp.clone()), into)) } else { into };
                     let p = if sp.detail() { push(&mut vals, Val::Work(Work::Detail(sp.clone()), d)) } else { d };
+                    let (p, d) = match &own {
+                        Some(w) if sp.denoise() || sp.detail() => (w.back(p, &mut vals), if sp.denoise() { w.back(d, &mut vals) } else { m }),
+                        _ => (p, d),
+                    };
+                    // what the node does to colours it does here, in its own space; the key is made of the picture as it is
+                    let p = own.as_ref().map_or(p, |w| w.graded(p, a, f, &mut vals));
+                    let f = if own.is_some() { f & (fl::QUAL | fl::WIN | fl::KEYIN) } else { f };
+                    let looked = if moves.is_some() { a } else { d };
                     let (mut ext, mut fl_) = (a, f);
                     if fix_qual {
                         let raw = push(
                             &mut vals,
-                            Val::Op(PixOp { ty: 8, node, src: vec![a, a, d, a], key: None, n: 1, blend: 0, w: fl::QUAL | fl::RAWQ }),
+                            Val::Op(PixOp { ty: 8, node, src: vec![a, a, looked, a], key: None, n: 1, blend: 0, w: fl::QUAL | fl::RAWQ }),
                         );
                         ext = push(&mut vals, Val::Work(Work::Matte(fine), raw));
                         fl_ |= fl::EXTQ;
                     }
-                    if fix_key {
-                        let k = push(
+                    if fix_key || moves.is_some() {
+                        let mut k = push(
                             &mut vals,
                             Val::Op(PixOp {
                                 ty: 8,
                                 node,
-                                src: vec![a, a, d, ext],
+                                src: vec![a, a, looked, ext],
                                 key,
                                 n: 1,
                                 blend: 0,
                                 w: fl_ & (fl::QUAL | fl::WIN | fl::KEYIN | fl::EXTQ),
                             }),
                         );
-                        ext = push(&mut vals, Val::Work(Work::KeyBlur(sp.key_blur), k));
+                        if fix_key {
+                            k = push(&mut vals, Val::Work(Work::KeyBlur(sp.key_blur), k))
+                        }
+                        ext = moves.map_or(k, |x| push(&mut vals, Val::Work(Work::Size(x, true), k)));
                         fl_ = (fl_ & !fl::EXTQ) | fl::EXTK;
                     }
-                    push(&mut vals, Val::Op(PixOp { ty: 5, node, src: vec![p, a, d, ext], key, n: 1, blend: 0, w: fl_ }))
+                    let o = push(&mut vals, Val::Op(PixOp { ty: 5, node, src: vec![p, a, d, ext], key, n: 1, blend: 0, w: fl_ }));
+                    if size.is_some() { push(&mut vals, Val::Op(PixOp { ty: 12, node, src: vec![o, a, m], key: None, n: 3, blend: 0, w: 0 })) } else { o }
                 }
             }
             NodeType::Parallel | NodeType::Layer => {
@@ -334,7 +377,17 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 let bl = n.params.i(s, lp::BLEND, t) as u32;
                 let node = o.nodes.len() as u32;
                 o.put(u);
-                if n.kind == NodeType::Parallel {
+                if n.kind == NodeType::Parallel && n.params.i(s, lp::JOIN, t) == 1 {
+                    // what each branch changes of where they all begin, added up
+                    let base = *map.get(&branch_point(g, &n.inputs, &order)).unwrap_or(&SOURCE);
+                    let mut acc = push(&mut vals, Val::Op(PixOp { ty: 9, node, n: ins.len().min(4) as u32, src: ins[..ins.len().min(4)].to_vec(), key: None, blend: 0, w: 0 }));
+                    for c in ins[ins.len().min(4)..].chunks(3) {
+                        let mut v = vec![acc];
+                        v.extend_from_slice(c);
+                        acc = push(&mut vals, Val::Op(PixOp { ty: 9, node, n: v.len() as u32, src: v, key: None, blend: 0, w: 0 }))
+                    }
+                    push(&mut vals, Val::Op(PixOp { ty: 11, node, n: 2, src: vec![base, acc], key: None, blend: 0, w: ins.len() as u32 }))
+                } else if n.kind == NodeType::Parallel {
                     if ins.len() <= 4 {
                         push(&mut vals, Val::Op(PixOp { ty: 1, node, n: ins.len() as u32, src: ins, key: None, blend: bl, w: 0 }))
                     } else {
@@ -381,10 +434,15 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
             }
             NodeType::Transform => {
                 let mut v = src(0, &mut vals);
-                if let Some(x) = transform_node(n, t, env, &mut o.warnings) {
+                if let Some((mut x, aces)) = transform_node(n, t, env, &mut o.warnings) {
                     let node = o.nodes.len() as u32;
+                    let ty = if aces.is_some() { 14 } else { 4 };
+                    if let Some(a) = aces {
+                        x.mode[3] = o.curves.len() as f32;
+                        o.curves.extend(a.rows().iter().flatten());
+                    }
                     o.put(x.into());
-                    v = push(&mut vals, Val::Op(PixOp { ty: 4, node, src: vec![v], key: None, n: 1, blend: 0, w: 0 }));
+                    v = push(&mut vals, Val::Op(PixOp { ty, node, src: vec![v], key: None, n: 1, blend: 0, w: 0 }));
                 }
                 if !n.lut.is_empty() {
                     let (u, f) = corrector(n, t, space, aspect, store, &mut o);
@@ -433,6 +491,19 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
         vals.push(Val::Op(PixOp { ty: 7, node: 0, src: vec![v], key: None, n: 1, blend: 0, w: 3 }));
         out = vals.len() - 1;
     }
+    else {
+        // keys that are what there is of the clip
+        let keys: Vec<Vid> = order.iter().filter(|n| gives_alpha(n, t)).filter_map(|n| map.get(&n.id).copied()).collect();
+        if let Some(k) = keys.into_iter().reduce(|a, b| {
+            vals.push(Val::Op(PixOp { ty: 13, node: 0, src: vec![a, b], key: None, n: 2, blend: 0, w: 0 }));
+            vals.len() - 1
+        }) {
+            // (an effect that is the last node has already said how much of the picture there is)
+            vals.push(Val::Op(PixOp { ty: if o.alpha { 13 } else { 17 }, node: 0, src: vec![out, k], key: None, n: 2, blend: 0, w: 0 }));
+            out = vals.len() - 1;
+            o.alpha = true
+        }
+    }
     let gr = Graph { vals, out };
     if gr.out == SOURCE {
         o.nodes.clear();
@@ -452,6 +523,111 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
         _ => o.graph = Some(gr),
     }
     o
+}
+/// The key of a node is what there is of the clip.
+fn gives_alpha(n: &Node, t: Time) -> bool {
+    n.enabled && n.kind == NodeType::Corrector && n.params.b(schemas::node(), np::ALPHA_OUT, t)
+}
+/// Light of the space of a node -> XYZ, white at 1, 1, 1.
+fn to_lab(g: Gamut) -> Mat3 {
+    let w = pn_color::white_xyz(g.white());
+    Mat3::diag(1.0 / w[0], 1.0 / w[1], 1.0 / w[2]).mul(&g.to_xyz())
+}
+/// What a node works on when that is not the numbers of the working space, or not all of its channels.
+struct Own {
+    /// There, and back; None: the numbers of the working space.
+    ways: Option<(XformU, XformU)>,
+    /// What contrast turns about there where no pivot is set; None: one is.
+    grey: Option<f32>,
+    /// Channels that it changes, bit by bit.
+    channels: u32,
+    /// Its channels are light of three colours (not lightness and two opponents).
+    rgb: bool,
+}
+impl Own {
+    fn of(n: &Node, space: ColorSpace, t: Time, warnings: &mut Vec<String>) -> Option<Own> {
+        let s = schemas::node();
+        let on = |i: usize| n.params.b(s, i, t) as u32;
+        let channels = on(np::CHANNEL_1) | on(np::CHANNEL_2) << 1 | on(np::CHANNEL_3) << 2;
+        let id = n.params.str(s, np::NODE_SPACE);
+        let (ways, grey, rgb) = match id {
+            "lab" => {
+                let m = to_lab(space.gamut);
+                let plain = xform_to(space, space, Rendering::default());
+                let way = |mode: f32, m: Mat3| XformU { m: m.msl(), mode: [mode, 0.0, 0.0, 0.0], ..plain };
+                (Some((way(5.0, m), way(6.0, m.inverse()))), 0.5, false)
+            }
+            _ => {
+                let to = named_space(id, space, warnings);
+                let way = |a, b| xform(a, b, 0, false, Rendering::default()).map(|x| x.0);
+                (way(space, to).zip(way(to, space)), pivot_auto(to), true)
+            }
+        };
+        let grey = (n.params.f(s, np::PIVOT, t) <= 0.0).then_some(grey);
+        (ways.is_some() || channels != 7).then_some(Own { ways, grey, channels, rgb })
+    }
+    /// The nodes that its operations read.
+    fn put(self, u: NodeU, o: &mut Compiled) -> OwnAt {
+        let ways = self.ways.map(|(to, from)| {
+            let at = o.nodes.len() as u32;
+            o.put(to.into());
+            o.put(from.into());
+            (at, at + 1)
+        });
+        // whole: the key and the mix of the node come at the end
+        let mut whole = NodeU { key: [1.0, 0.0, 0.0, 1.0], ..u };
+        let outside = o.nodes.len() as u32;
+        o.put(whole);
+        whole.tone[1] = self.grey.filter(|_| ways.is_some()).unwrap_or(u.tone[1]);
+        let inside = o.nodes.len() as u32;
+        o.put(whole);
+        OwnAt { ways, outside, inside, channels: self.channels, rgb: self.rgb }
+    }
+}
+struct OwnAt {
+    ways: Option<(u32, u32)>,
+    outside: u32,
+    inside: u32,
+    channels: u32,
+    rgb: bool,
+}
+impl OwnAt {
+    fn op(&self, vals: &mut Vec<Val>, ty: u32, node: u32, src: Vec<Vid>, w: u32) -> Vid {
+        vals.push(Val::Op(PixOp { ty, node, n: src.len() as u32, src, key: None, blend: 0, w }));
+        vals.len() - 1
+    }
+    fn into(&self, v: Vid, vals: &mut Vec<Val>) -> Vid {
+        self.ways.map_or(v, |w| self.op(vals, 4, w.0, vec![v], 0))
+    }
+    fn back(&self, v: Vid, vals: &mut Vec<Val>) -> Vid {
+        self.ways.map_or(v, |w| self.op(vals, 4, w.1, vec![v], 0))
+    }
+    /// What the node does to the picture `p`, of which `a` is what came in: light where it is, numbers (mixer, wheels, contrast, curves of channels) in its
+    /// space, the rest where it is; then the channels that it changes.
+    fn graded(&self, p: Vid, a: Vid, f: u32, vals: &mut Vec<Val>) -> Vid {
+        let light = f & (fl::BALANCE | fl::HDR | fl::RECOV | if self.rgb { 0 } else { fl::MIXER });
+        let numbers = f & (fl::LGG | fl::GAMMA | fl::OFFSET | fl::CONTRAST | fl::CURVE_RGB | if self.rgb { fl::LUMMIX | fl::CURVE_Y | fl::MIXER } else { 0 });
+        let rest = f & !(light | numbers | fl::QUAL | fl::WIN | fl::KEYIN | if self.rgb { 0 } else { fl::LUMMIX });
+        let colours = |f: u32| f & !(fl::TONE) != 0;
+        let mut v = p;
+        if colours(light) {
+            v = self.op(vals, 0, self.outside, vec![v], light)
+        }
+        if colours(numbers) {
+            v = self.into(v, vals);
+            v = self.op(vals, 0, self.inside, vec![v], numbers);
+            v = self.back(v, vals);
+        }
+        if colours(rest) {
+            v = self.op(vals, 0, self.outside, vec![v], rest)
+        }
+        if self.channels == 7 {
+            return v;
+        }
+        let (x, was) = (self.into(v, vals), self.into(a, vals));
+        let m = self.op(vals, 16, 0, vec![x, was], self.channels);
+        self.back(m, vals)
+    }
 }
 /// For every node fed by a splitter: the colour channel its chain delivers to a combiner (0 red, 1 green, 2 blue). Ambiguous chains see full RGB.
 fn splitter_channels(g: &Grade, order: &[&Node]) -> HashMap<Id, u32> {
@@ -485,7 +661,7 @@ fn splitter_channels(g: &Grade, order: &[&Node]) -> HashMap<Id, u32> {
     }
     out
 }
-fn transform_node(n: &Node, t: Time, env: &Env, warnings: &mut Vec<String>) -> Option<XformU> {
+fn transform_node(n: &Node, t: Time, env: &Env, warnings: &mut Vec<String>) -> Option<Xform> {
     let s = schemas::transform_node();
     let a = named_space(n.params.str(s, tn::IN_SPACE), env.space, warnings);
     let b = named_space(n.params.str(s, tn::OUT_SPACE), env.space, warnings);
@@ -501,8 +677,10 @@ pub(crate) fn named_space(id: &str, own: ColorSpace, warnings: &mut Vec<String>)
         own
     })
 }
+/// A conversion, and what it reads where it renders by ACES 2.0.
+pub(crate) type Xform = (XformU, Option<std::sync::Arc<pn_color::aces2::Aces2>>);
 /// Conversion between spaces with tone mapping (0 none, 1 rendering, 2 inverse rendering) and gamut compression. None: identity.
-pub(crate) fn xform(a: ColorSpace, b: ColorSpace, mode: i32, gamut: bool, r: Rendering) -> Option<XformU> {
+pub(crate) fn xform(a: ColorSpace, b: ColorSpace, mode: i32, gamut: bool, r: Rendering) -> Option<Xform> {
     if a == b && mode == 0 && !gamut {
         return None;
     }
@@ -511,14 +689,15 @@ pub(crate) fn xform(a: ColorSpace, b: ColorSpace, mode: i32, gamut: bool, r: Ren
     let params = match mode {
         1 => r.params(a.gamut, b),
         2 => r.params(b.gamut, a),
-        _ => return Some(XformU { mode: [0.0, gamut as u8 as f32, 0.0, 0.0], ..plain }),
+        _ => return Some((XformU { mode: [0.0, gamut as u8 as f32, 0.0, 0.0], ..plain }, None)),
     };
-    Some(XformU {
+    let u = XformU {
         from_display: params.to_display.inverse().msl(),
         drt: DrtU::new(&params),
         mode: [mode as f32, gamut as u8 as f32, 0.0, 0.0],
         ..plain
-    })
+    };
+    Some((u, params.aces))
 }
 /// The plain conversion.
 pub(crate) fn xform_to(a: ColorSpace, b: ColorSpace, r: Rendering) -> XformU {
@@ -581,6 +760,105 @@ impl NodeU {
         u
     }
 }
+/// The key by volume: the colours of the strokes in the axes of its space, those that are in it first. In place of the ranges: where they lie in the table and how
+/// many there are, reach and softness, the direction of its colour and how much of it goes.
+fn volume_key(n: &Node, t: Time, space: ColorSpace, u: &mut NodeU, o: &mut Compiled) {
+    let s = schemas::node();
+    let sp = n.params.i(s, np::QUAL_SPACE, t) as usize;
+    let of = |sub: bool| -> Vec<[f32; 3]> { n.strokes.iter().filter(|x| x.sub == sub).flat_map(|x| x.colors.iter().copied()).collect() };
+    let (mut add, mut sub) = (of(false), of(true));
+    // (evenly, when there are too many)
+    for v in [&mut add, &mut sub] {
+        if v.len() > MAX_KEY_COLORS / 2 {
+            *v = (0..MAX_KEY_COLORS / 2).map(|i| v[i * v.len() / (MAX_KEY_COLORS / 2)]).collect()
+        }
+    }
+    let at = o.curves.len();
+    o.curves.extend(add.iter().chain(&sub).flat_map(|c| key_axes(sp, *c)));
+    let f = |i: usize| n.params.f(s, i, t);
+    u.qual[0] = [at as f32, add.len() as f32, sub.len() as f32, sp as f32];
+    u.qual[1] = [f(np::QUAL_SIZE).max(0.0), f(np::QUAL_SOFT).max(0.0), 0.0, 0.0];
+    let k = (f(np::QUAL_DESPILL) / 100.0).clamp(0.0, 1.0);
+    u.qual[2] = [0.0; 4];
+    if k > 0.0 && !add.is_empty() {
+        let m: [f64; 3] = std::array::from_fn(|c| add.iter().map(|x| x[c] as f64).sum::<f64>() / add.len() as f64);
+        let code = unseen(space, m);
+        let y = 0.2126 * code[0] + 0.7152 * code[1] + 0.0722 * code[2];
+        let d = code.map(|c| c - y);
+        let len = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if len > 1e-4 {
+            u.qual[2] = [(d[0] / len) as f32, (d[1] / len) as f32, (d[2] / len) as f32, k]
+        }
+    }
+}
+/// A colour as the qualifier sees it, in the axes of a space: distances are measured there. rgb: as it is; yuv: luma at half its height, Cb and Cr; lab: Oklab of
+/// the light of it, lightness at half, the hue plane at 2.5; hsl: a disc of hue and saturation and half the value.
+pub fn key_axes(space: usize, c: [f32; 3]) -> [f32; 3] {
+    let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    match space {
+        1 => [0.5 * y, (c[2] - y) / 1.8556, (c[0] - y) / 1.5748],
+        2 => {
+            let l = OK_CONES.apply(c.map(|v| (v.max(0.0) as f64).powf(2.2))).map(f64::cbrt);
+            [0.5 * (0.2104542553 * l[0] + 0.7936177850 * l[1] - 0.0040720468 * l[2]), 2.5 * (1.9779984951 * l[0] - 2.4285922050 * l[1] + 0.4505937099 * l[2]), 2.5 * (0.0259040371 * l[0] + 0.7827717662 * l[1] - 0.8086757660 * l[2])].map(|v| v as f32)
+        }
+        3 => {
+            let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            let d = mx - mn;
+            let h = if d < 1e-9 { 0.0 } else if mx == c[0] { ((c[1] - c[2]) / d).rem_euclid(6.0) / 6.0 } else if mx == c[1] { ((c[2] - c[0]) / d + 2.0) / 6.0 } else { ((c[0] - c[1]) / d + 4.0) / 6.0 };
+            let x = ((mx * 255.0 - 1.0).clamp(0.0, 1.0)).powi(2) * (3.0 - 2.0 * (mx * 255.0 - 1.0).clamp(0.0, 1.0));
+            let s = if mx > 1e-9 { d / mx * x } else { 0.0 };
+            let a = h * std::f32::consts::TAU;
+            [0.5 * s * a.cos(), 0.5 * s * a.sin(), 0.5 * mx]
+        }
+        _ => c,
+    }
+}
+/// The code of a space that the qualifier sees as this colour (`key_color` of the shader, the other way; on a display of Rec.709).
+fn unseen(space: ColorSpace, c: [f64; 3]) -> [f64; 3] {
+    if matches!(space.tf, Transfer::Gamma22 | Transfer::Gamma24 | Transfer::Gamma26 | Transfer::Srgb | Transfer::Rec709Oetf) {
+        return c;
+    }
+    let l = c.map(|k| {
+        let y = k.clamp(0.0, 1.0).powf(1.0 / 0.4545);
+        0.8 * y / (1.35 - y) / 1.6
+    });
+    Gamut::Rec709.to(space.gamut).apply(l).map(|v| space.tf.encode(v))
+}
+const HDR_ZONES: [usize; 6] = [np::HDR_BLACK, np::HDR_DARK, np::HDR_SHADOW, np::HDR_LIGHT, np::HDR_HIGH, np::HDR_SPEC];
+/// Oklab: linear Rec.709 to its cones, their cube roots to lightness and the two axes of the hue plane.
+pub(crate) const OK_CONES: Mat3 = Mat3([0.4122214708, 0.5363325363, 0.0514459929, 0.2119034982, 0.6806995451, 0.1073969566, 0.0883024619, 0.2817188376, 0.6299787005]);
+/// How far a place of a wheel lies from grey in the hue plane, as a share of the lightness: the colour that the same stops of each channel make of a grey.
+pub fn wheel_hue(x: f32, y: f32) -> [f32; 2] {
+    let w = wheel_to_rgb(x, y).map(|w| (2.0 * w as f64).exp2());
+    let c = OK_CONES.apply(w).map(f64::cbrt);
+    let l = 0.2104542553 * c[0] + 0.7936177850 * c[1] - 0.0040720468 * c[2];
+    let a = 1.9779984951 * c[0] - 2.4285922050 * c[1] + 0.4505937099 * c[2];
+    let b = 0.0259040371 * c[0] + 0.7827717662 * c[1] - 0.8086757660 * c[2];
+    [(a / l) as f32, (b / l) as f32]
+}
+/// The wheels in the hue plane of Oklab: exposure in stops of all channels alike, balance a colour that is added at the lightness of the picture, saturation
+/// about grey. -1: they do nothing. The table is followed by the matrices to the cones and back, and what luminance is made of.
+fn perceptual_wheels(g: &dyn Fn(usize) -> [f32; 4], space: ColorSpace, u: &mut NodeU, o: &mut Compiled) -> i32 {
+    let (zones, all) = (HDR_ZONES.map(g), g(np::HDR_GLOBAL));
+    let still = [0.0, 0.0, 0.0, 1.0];
+    if zones.iter().all(|z| *z == still) && all == still {
+        return -1;
+    }
+    let part = |z: [f32; 4]| {
+        let h = wheel_hue(z[0], z[1]);
+        [h[0], h[1], z[3].max(0.0)]
+    };
+    let table = zones::Shared::new(g(np::HDR_RANGES), g(np::HDR_RANGES2)).bake(zones.map(|z| z[2]), zones.map(part));
+    let at = o.curves.len() as i32;
+    o.curves.extend(table);
+    let to = OK_CONES.mul(&space.gamut.to(Gamut::Rec709));
+    o.curves.extend(to.0.iter().chain(&to.inverse().0).chain(&space.gamut.luma()).map(|v| *v as f32));
+    o.curves.extend([0.0; 3]);
+    let p = part(all);
+    u.hdr_global = [all[2], p[0], p[1], p[2]];
+    u.log_range[3] = 1.0;
+    at
+}
 fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore, o: &mut Compiled) -> (NodeU, u32) {
     let s = schemas::node();
     let mut u = NodeU::default_();
@@ -625,16 +903,23 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore
             let steep = zones::steepest(space.tf);
             u.log_range = [lo, hi, zones::log_softness(zones.map(|z| z.map(|v| v * steep)), lo, hi, 0.14), 0.0];
         }
+        let mut zone_table = -1;
+        let perceptual = n.params.i(s, np::HDR_SPACE, t) == 1;
+        if perceptual {
+            zone_table = perceptual_wheels(&g, space, &mut u, o);
+            if zone_table >= 0 {
+                f |= fl::HDR
+            }
+        }
         // zones and recovery are one curve: together, too, they must not turn tones around
         let wheel = |z: [f32; 4]| wheel_to_rgb(z[0], z[1]).map(|w| w * 2.0 + z[2]);
         let (r1, r2) = (g(np::HDR_RANGES), g(np::HDR_RANGES2));
         let mut tone = zones::Zones::default();
-        for (i, z) in [np::HDR_BLACK, np::HDR_DARK, np::HDR_SHADOW, np::HDR_LIGHT, np::HDR_HIGH, np::HDR_SPEC].into_iter().enumerate() {
+        for (i, z) in HDR_ZONES.into_iter().enumerate().filter(|_| !perceptual) {
             let z = g(z);
             tone.add(if i < 3 { r1[i] } else { r2[i - 3] }, r1[3].max(0.05), i >= 3, wheel(z), z[3].max(0.0));
         }
         let (rs, rh) = (v(np::SHADOWS) / 100.0 * 2.0, v(np::HIGHLIGHTS) / 100.0 * 2.0);
-        let mut zone_table = -1;
         if !tone.is_empty() {
             f |= fl::HDR;
             tone.add(2.25, 1.95, true, [rh; 3], 1.0);
@@ -645,7 +930,7 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore
             f |= fl::RECOV
         }
         let z = g(np::HDR_GLOBAL);
-        if z != [0.0, 0.0, 0.0, 1.0] {
+        if !perceptual && z != [0.0, 0.0, 0.0, 1.0] {
             f |= fl::HDR;
             let w = wheel(z);
             u.hdr_global = [w[0], w[1], w[2], z[3].max(0.0)]
@@ -693,31 +978,51 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore
         u.lut_info[2] = (keep && !mono) as u8 as f32;
         // curves
         let share = g(np::CURVE_MIX).map(|x| (x / 100.0).clamp(0.0, 1.0));
-        let mut put = |pts: &Curve, hue: bool, periodic: bool, share: f32| -> i32 {
-            if pts.is_empty() || share <= 0.0 {
-                return -1;
-            }
-            if !hue && pts.iter().all(|p| (p[0] - p[1]).abs() < 1e-6) {
-                return -1;
-            }
-            if hue && pts.iter().all(|p| (p[1] - 0.5).abs() < 1e-6) {
+        // (between two keys: the curves of both, value by value)
+        let (cv, next, far) = n.curves_between(t);
+        let mut put = |kind: CurveKind, hue: bool, periodic: bool, share: f32| -> i32 {
+            let still = |pts: &Curve| pts.is_empty() || if hue { pts.iter().all(|p| (p[1] - 0.5).abs() < 1e-6) } else { pts.iter().all(|p| (p[0] - p[1]).abs() < 1e-6) };
+            let (pts, to) = (cv.get(kind), next.get(kind));
+            let moves = far != 0.0 && pts != to;
+            if share <= 0.0 || still(pts) && (!moves || still(to)) {
                 return -1;
             }
             let off = o.curves.len() as i32;
-            let mut v = if hue { bake_curve(pts, HCURVE_N, periodic, Some(0.5)) } else { bake_curve(pts, CURVE_N, false, None) };
+            let bake = |pts: &Curve| match (hue, still(pts)) {
+                (true, true) => vec![0.5; HCURVE_N],
+                (true, false) => bake_curve(pts, HCURVE_N, periodic, Some(0.5)),
+                (false, true) => (0..CURVE_N).map(|i| i as f32 / (CURVE_N - 1) as f32).collect(),
+                (false, false) => bake_curve(pts, CURVE_N, false, None),
+            };
+            let mut v = bake(pts);
+            if moves {
+                v.iter_mut().zip(bake(to)).for_each(|(a, b)| *a += (b - *a) * far)
+            }
             // a share of the curve: that far from the straight line towards it
             if share < 1.0 {
                 let top = (v.len() - 1) as f32;
                 v.iter_mut().enumerate().for_each(|(i, y)| *y = i as f32 / top + (*y - i as f32 / top) * share);
             }
+            // (after the last value comes the first one again: two neighbours are read at once wherever they lie)
+            let again = v[0];
             o.curves.extend(v);
+            if hue && periodic {
+                o.curves.push(again)
+            }
             off
         };
-        let cv = &n.curves;
-        u.curve_a = [put(&cv.y, false, false, share[0]), put(&cv.r, false, false, share[1]), put(&cv.g, false, false, share[2]), put(&cv.b, false, false, share[3])];
-        u.curve_b =
-            [put(&cv.hue_hue, true, true, 1.0), put(&cv.hue_sat, true, true, 1.0), put(&cv.hue_lum, true, true, 1.0), put(&cv.lum_sat, true, false, 1.0)];
-        u.curve_c = [put(&cv.sat_sat, true, false, 1.0), put(&cv.sat_lum, true, false, 1.0), zone_table, n.params.i(s, np::KEY_COMBINE, t)];
+        use CurveKind::*;
+        u.curve_a = [put(Y, false, false, share[0]), put(R, false, false, share[1]), put(G, false, false, share[2]), put(B, false, false, share[3])];
+        u.curve_b = [put(HueHue, true, true, 1.0), put(HueSat, true, true, 1.0), put(HueLum, true, true, 1.0), put(LumSat, true, false, 1.0)];
+        u.curve_c = [put(SatSat, true, false, 1.0), put(SatLum, true, false, 1.0), zone_table, n.params.i(s, np::KEY_COMBINE, t)];
+        if let Some(x) = crate::warp::bake(n, t, &OK_CONES.mul(&space.gamut.to(Gamut::Rec709)), &mut o.curves, &mut o.warnings) {
+            f |= fl::WARP;
+            u.spare = x
+        }
+        if let Some(at) = crate::slice::bake(n, t, &OK_CONES.mul(&space.gamut.to(Gamut::Rec709)), &mut o.curves) {
+            f |= fl::SLICE;
+            u.mixer[3][0] = at as f32
+        }
         if u.curve_a[0] >= 0 {
             f |= fl::CURVE_Y
         }
@@ -731,17 +1036,26 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore
             f |= fl::QUAL;
             u.qual = [g(np::QUAL_HUE), g(np::QUAL_SAT), g(np::QUAL_LUM), g(np::QUAL_R), g(np::QUAL_G), g(np::QUAL_B), g(np::QUAL_CLEAN)];
             u.lut_info[3] = n.params.i(s, np::QUAL_MODE, t) as f32;
+            if n.params.i(s, np::QUAL_MODE, t) == 3 {
+                volume_key(n, t, space, &mut u, o);
+                // (nothing else may be set: the node does something)
+                if u.qual[2][3] > 0.0 {
+                    f |= fl::SAT
+                }
+            }
             u.win[2] = n.params.b(s, np::QUAL_INVERT, t) as u32;
         }
         u.key = [v(np::KEY_GAIN), v(np::KEY_OFFSET), n.params.b(s, np::KEY_INVERT, t) as u8 as f32, v(np::MIX)];
         f |= windows(n, t, aspect, &mut u, o);
     }
-    if !n.lut.is_empty() && n.lut_mix > 0.0 {
+    // (a share of the mix, which may have keys)
+    let strength = if n.kind == NodeType::Corrector && !n.lut.is_empty() { (n.params.f(s, np::LUT_INTENSITY, t) / 100.0).clamp(0.0, 1.0) } else { 1.0 };
+    if !n.lut.is_empty() && n.lut_mix * strength > 0.0 {
         match store.texture(&n.lut).and_then(|t| lut_slot(&mut o.luts, t)) {
             Ok(slot) => {
                 f |= fl::LUT;
                 u.lut_info[0] = slot as f32;
-                u.lut_info[1] = n.lut_mix.clamp(0.0, 1.0);
+                u.lut_info[1] = (n.lut_mix * strength).clamp(0.0, 1.0);
             }
             Err(e) => o.warnings.push(format!("LUT {}: {e:#}", n.lut)),
         }
@@ -791,7 +1105,7 @@ fn matte(w: &Window, t: Time, aspect: f32, o: &mut Compiled) {
         (u.b[1], u.r[2]) = (0, 0.0)
     } else {
         let soft = p.get(s, wp::SOFTNESS, t);
-        o.matte_files.push(crate::mattes::Request { outline: w.outline.clone(), soft: (soft[0] + soft[1]) * 0.5, win: o.wins.len() })
+        o.matte_files.push(crate::mattes::Request { outline: w.outline.clone(), soft: (soft[0] + soft[1]) * 0.5, fine: crate::fx::spatial::Finesse::of_outline(p, t), paint: w.paint.clone(), win: o.wins.len() })
     }
     o.wins.push(u)
 }
@@ -818,7 +1132,8 @@ fn window(w: &Window, t: Time, aspect: f32, pts: &mut Vec<[f32; 2]>) -> Option<W
     u.r = [rot.cos(), rot.sin(), p.f(s, wp::OPACITY, t), aspect];
     u.soft = soft;
     if matches!(w.kind, WindowType::Polygon | WindowType::Bezier) {
-        let poly: Vec<[f32; 2]> = if w.kind == WindowType::Polygon { w.points.clone() } else { flatten_bezier(&w.points) };
+        let points = w.points_at(t);
+        let poly: Vec<[f32; 2]> = if w.kind == WindowType::Polygon { points.into_owned() } else { flatten_bezier(&points) };
         if poly.len() < 3 {
             return None;
         }
@@ -871,19 +1186,45 @@ pub fn flatten_bezier(p: &[[f32; 2]]) -> Vec<[f32; 2]> {
     }
     out
 }
-/// Specialized MSL for a program: literal feature flags let the compiler drop everything unused.
-pub fn jit_source(ops: &[[u32; 4]]) -> String {
-    jit_stage(ops, &[])
+/// What a node has, for the program that is compiled for it (`S_…` in layer.metal): its structure, not its values.
+fn shape(u: &NodeU, wins: &[WinU]) -> u32 {
+    let some = |b: bool, bit: u32| u32::from(b) << bit;
+    let hue = u.curve_b.iter().chain(&u.curve_c[..2]).enumerate().fold(0, |s, (k, x)| s | some(*x >= 0, k as u32));
+    let rgb = u.curve_a[1..].iter().enumerate().fold(0, |s, (k, x)| s | some(*x >= 0, 6 + k as u32));
+    let zones = some(u.curve_c[2] >= 0, 9) | some(u.log_range[3] > 0.0, 10);
+    let key = (u.lut_info[3] as u32 & 3) << 11 | (u.curve_c[3].clamp(0, 7) as u32) << 13;
+    let own = wins.get(u.win[0] as usize..(u.win[0] + u.win[1]) as usize).unwrap_or(&[]);
+    // (a polygon and a mask are loops and pictures, a tilted one has a matrix)
+    let plain = own.iter().all(|w| matches!(w.a[0], 0 | 1 | 4) && w.a[2] >> 1 == 0);
+    let are = match own {
+        [w] if plain => [1, 2, 0, 0, 3][w.a[0] as usize],
+        [_, ..] if plain => 4,
+        _ => 0,
+    };
+    let first = if own.is_empty() { 0 } else { u.win[0].min(31) };
+    hue | rgb | zones | key | are << 16 | first << 19 | some(u.key == [1.0, 0.0, 0.0, 1.0], 24)
 }
-pub(crate) fn jit_stage(ops: &[[u32; 4]], stores: &[u32]) -> String {
+impl Compiled {
+    /// What the nodes of these operations have, one by one; 0 for those that have none.
+    pub(crate) fn shapes(&self, ops: &[[u32; 4]]) -> Vec<u32> {
+        let of = |o: &[u32; 4]| matches!(o[0] & 255, 0 | 5 | 8).then(|| self.nodes.get((o[0] >> 8) as usize)).flatten();
+        ops.iter().map(|o| of(o).map_or(0, |u| shape(u, &self.wins))).collect()
+    }
+    /// Specialized MSL for the program.
+    pub fn jit_source(&self) -> String {
+        jit_stage(&self.ops, &self.shapes(&self.ops), &[])
+    }
+}
+/// Specialized MSL for a program: literal feature flags and shapes let the compiler drop everything unused.
+pub(crate) fn jit_stage(ops: &[[u32; 4]], shapes: &[u32], stores: &[u32]) -> String {
     let mut s = String::from(
         "#define JIT_GRADE 1\ninline float4 grade_program(thread float4* r, float2 uv, constant LayerU& u, constant NodeU* nodes, constant OpU* ops, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {\n",
     );
     let mut last = 0;
-    for op in ops {
+    for (op, shape) in ops.iter().zip(shapes) {
         last = op[2] & 15;
         s += &format!(
-            "  r[{last}] = run_op(uint4({}u, {}u, {}u, {}u), r, uv, u, nodes, tfk, wins, pts, cv, luts IMG_ARG);\n",
+            "  r[{last}] = run_op(uint4({}u, {}u, {}u, {}u), {shape}u, r, uv, u, nodes, tfk, wins, pts, cv, luts IMG_ARG);\n",
             op[0], op[1], op[2], op[3]
         )
     }

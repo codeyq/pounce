@@ -784,6 +784,30 @@ pub fn gpu_ms(plan: &Plan, f: &dyn Frames, n: usize) -> f64 {
     }
     best
 }
+/// The depth of the media of a `Setup` (which has no file: its number is 0), so that effects that go by it do something: nearer below, and a disc in front.
+pub fn deep() {
+    static MADE: OnceLock<()> = OnceLock::new();
+    MADE.get_or_init(|| deep_of(0));
+}
+/// The same of a media with a number, in the cache as it is now.
+pub fn deep_of(media: u64) {
+    use pn_vision::mask::{Mask, MaskTrack, PIECE, Subject, depth, piece};
+    {
+        let (w, h) = (256u32, 144u32);
+        let v: Vec<u8> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                let disc = ((x - 0.5) * 16.0 / 9.0).hypot(y - 0.45) < 0.28;
+                ((if disc { 0.9 } else { y * 0.7 }) * 255.0) as u8
+            })
+            .collect();
+        for k in 0..2 {
+            let mut t = MaskTrack::new(media, 0, Subject::GuessedDepth, 1, k * PIECE, w, h);
+            (0..PIECE).for_each(|_| t.push(&Mask { w, h, v: v.clone() }));
+            t.keep(&piece(&depth(), k * PIECE)).unwrap()
+        }
+    }
+}
 /// Effect with JSON parameters.
 pub fn effect(kind: &str, params: serde_json::Value) -> Effect {
     let mut e = Effect::new(77, kind);

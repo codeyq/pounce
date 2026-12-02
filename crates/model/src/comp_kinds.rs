@@ -10,6 +10,8 @@ use crate::schemas::{self, BLEND_MODES, ang, ch, col, f, int, on, p, txt, v2, v4
 pub enum PortType {
     Image,
     Mask,
+    /// Outlines (shape nodes): drawn by `shape.render`; on a mask port what they cover.
+    Shape,
     /// A value: a number, a point, a colour, a switch. Controls give it, parameters take it (`data_outs`, `data_ins`).
     Data,
 }
@@ -18,8 +20,13 @@ impl PortType {
         match self {
             PortType::Image => "image",
             PortType::Mask => "mask",
+            PortType::Shape => "shape",
             PortType::Data => "data",
         }
+    }
+    /// What comes out of a node goes into this port: a picture or a shape is also a mask.
+    pub fn takes(self, from: PortType) -> bool {
+        self == from || self == PortType::Mask && matches!(from, PortType::Image | PortType::Shape)
     }
 }
 /// What a data wire carries.
@@ -77,6 +84,10 @@ pub mod flags {
     pub const GROUP: u32 = 16;
     /// Is of the frame (its middle, its edges, its size, or all that is in it): what lies outside of the frame is not kept behind it.
     pub const FRAME: u32 = 32;
+    /// Shows what another node does not need to be evaluated for: a wire goes through it.
+    pub const ROUTER: u32 = 64;
+    /// Its ports repeat with any kind of wire.
+    pub const CODE: u32 = 128;
 }
 /// Ports of one node.
 pub const MAX_PORTS: usize = 10;
@@ -126,24 +137,24 @@ impl Kind {
         self.ports.iter().position(|p| p.id == "mask")
     }
 }
-const fn img(id: &'static str, en: &'static str, zh: &'static str) -> PortDef {
+pub(crate) const fn img(id: &'static str, en: &'static str, zh: &'static str) -> PortDef {
     PortDef { id, en, zh, ty: PortType::Image, needed: false }
 }
-const fn need(id: &'static str, en: &'static str, zh: &'static str) -> PortDef {
+pub(crate) const fn need(id: &'static str, en: &'static str, zh: &'static str) -> PortDef {
     PortDef { id, en, zh, ty: PortType::Image, needed: true }
 }
-const fn msk(id: &'static str, en: &'static str, zh: &'static str) -> PortDef {
+pub(crate) const fn msk(id: &'static str, en: &'static str, zh: &'static str) -> PortDef {
     PortDef { id, en, zh, ty: PortType::Mask, needed: false }
 }
-const MASK: PortDef = msk("mask", "Mask", "遮罩");
-static NO_PORTS: [PortDef; 0] = [];
-static ONE: [PortDef; 2] = [need("image", "Image", "图像"), MASK];
+pub(crate) const MASK: PortDef = msk("mask", "Mask", "遮罩");
+pub(crate) static NO_PORTS: [PortDef; 0] = [];
+pub(crate) static ONE: [PortDef; 2] = [need("image", "Image", "图像"), MASK];
 static MERGE_P: [PortDef; 3] = [img("bg", "Background", "背景"), img("fg", "Foreground", "前景"), MASK];
 static MULTI_P: [PortDef; 3] = [img("bg", "Background", "背景"), MASK, img("layer1", "Layer", "图层")];
-static TWO: [PortDef; 3] = [img("a", "A", "A"), img("b", "B", "B"), MASK];
+pub(crate) static TWO: [PortDef; 3] = [img("a", "A", "A"), img("b", "B", "B"), MASK];
 static MATTE_IN: [PortDef; 3] = [need("image", "Image", "图像"), msk("matte", "Matte", "蒙版"), MASK];
-static MASK_IN: [PortDef; 1] = [MASK];
-static MASK_OF: [PortDef; 2] = [need("image", "Image", "图像"), MASK];
+pub(crate) static MASK_IN: [PortDef; 1] = [MASK];
+pub(crate) static MASK_OF: [PortDef; 2] = [need("image", "Image", "图像"), MASK];
 static MASKS_P: [PortDef; 4] = [msk("a", "A", "A"), msk("b", "B", "B"), msk("c", "C", "C"), msk("d", "D", "D")];
 static KEY_P: [PortDef; 6] = [
     need("image", "Image", "图像"),
@@ -157,16 +168,16 @@ static DIFF_P: [PortDef; 3] = [need("image", "Image", "图像"), need("plate", "
 static PLATE_P: [PortDef; 2] = [need("image", "Image", "图像"), msk("garbage", "Garbage", "垃圾遮罩")];
 static MATTE_P: [PortDef; 4] = [need("image", "Image", "图像"), msk("matte", "Matte", "蒙版"), msk("core", "Core", "实体遮罩"), MASK];
 static WRAP_P: [PortDef; 3] = [need("image", "Image", "图像"), img("background", "Background", "背景"), MASK];
-static BELOW: [PortDef; 2] = [img("below", "Below", "下层"), MASK];
+pub(crate) static BELOW: [PortDef; 2] = [img("below", "Below", "下层"), MASK];
 
 pub const OPERATORS: &[&str] = &["over", "in", "held_out", "atop", "xor", "under", "plus", "mask", "stencil", "conjoint", "disjoint"];
 const MIX_IN: &[&str] = &["auto", "light", "log", "codes"];
-const EDGE: &[&str] = &["transparent", "clamp", "mirror", "wrap"];
+pub(crate) const EDGE: &[&str] = &["transparent", "clamp", "mirror", "wrap"];
 const FILTER: &[&str] = &["auto", "bilinear", "bicubic", "nearest"];
-const COMBINE: &[&str] = &["add", "subtract", "intersect", "exclude", "replace"];
+pub(crate) const COMBINE: &[&str] = &["add", "subtract", "intersect", "exclude", "replace"];
 const ALPHA_OP: &[&str] = &["replace", "multiply", "add", "subtract"];
-const CHANNEL: &[&str] = &["alpha", "luma", "red", "green", "blue", "saturation"];
-const SOURCE_OF: &[&str] =
+pub(crate) const CHANNEL: &[&str] = &["alpha", "luma", "red", "green", "blue", "saturation"];
+pub(crate) const SOURCE_OF: &[&str] =
     &["a_red", "a_green", "a_blue", "a_alpha", "a_luma", "b_red", "b_green", "b_blue", "b_alpha", "b_luma", "zero", "one"];
 const CHANNEL_OP: &[&str] = &["replace", "add", "subtract", "multiply", "divide", "min", "max", "difference"];
 const ENDS: &[&str] = &["hold", "transparent", "loop", "ping_pong"];
@@ -176,34 +187,34 @@ const KEY_VIEW: &[&str] = &["result", "matte", "soft", "core", "plate"];
 const DESPILL: &[&str] = &["max", "average", "red_limit", "blue_limit"];
 const SHAPE: &[&str] = &["rectangle", "ellipse", "polygon", "star", "line", "arrow", "path"];
 const HEADS: &[&str] = &["end", "start", "both"];
-const FILL: &[&str] = &["solid", "linear", "radial"];
-const SIDE: &[&str] = &["center", "inside", "outside"];
-const JOIN: &[&str] = &["miter", "round", "bevel"];
-const CAP: &[&str] = &["butt", "round", "square"];
+pub(crate) const FILL: &[&str] = &["solid", "linear", "radial"];
+pub(crate) const SIDE: &[&str] = &["center", "inside", "outside"];
+pub(crate) const JOIN: &[&str] = &["miter", "round", "bevel"];
+pub(crate) const CAP: &[&str] = &["butt", "round", "square"];
 const ECHO: &[&str] = &["average", "over", "under", "max", "plus"];
 const LOG: &[&str] = &["to_log", "to_light"];
-const GRADIENT: &[&str] = &["linear", "radial"];
+const GRADIENT: &[&str] = &["linear", "radial", "angle", "diamond"];
 const FIT: &[&str] = &["stretch", "fit", "fill"];
 /// Gamuts a node converts between, by name (`comp.rs` of the renderer has the same order).
 pub const GAMUTS: &[&str] = &["working", "rec709", "rec2020", "p3_d65", "p3_dci", "aces_ap0", "aces_ap1", "adobe_rgb", "s_gamut3", "s_gamut3_cine", "v_gamut", "d_gamut", "arri_wg3", "arri_wg4", "canon_cinema", "davinci_wide", "red_wide"];
 const SPLINE: &[&str] = &["bezier", "b_spline"];
 
-const U: [f32; 2] = [0., 1.];
-const P100: [f32; 2] = [0., 100.];
-const POS: [f32; 2] = [-16., 17.];
-const WHITE: [f32; 4] = [1.; 4];
-const BLACK: [f32; 4] = [0., 0., 0., 1.];
+pub(crate) const U: [f32; 2] = [0., 1.];
+pub(crate) const P100: [f32; 2] = [0., 100.];
+pub(crate) const POS: [f32; 2] = [-16., 17.];
+pub(crate) const WHITE: [f32; 4] = [1.; 4];
+pub(crate) const BLACK: [f32; 4] = [0., 0., 0., 1.];
 const GREEN: [f32; 4] = [0.1, 0.75, 0.25, 1.];
-const fn pct(id: &'static str, en: &'static str, zh: &'static str, def: f32, group: &'static str) -> ParamDef {
+pub(crate) const fn pct(id: &'static str, en: &'static str, zh: &'static str, def: f32, group: &'static str) -> ParamDef {
     f(id, en, zh, def, P100, P100, "%", group)
 }
-const fn px(id: &'static str, en: &'static str, zh: &'static str, def: f32, max: f32, ui: f32, group: &'static str) -> ParamDef {
+pub(crate) const fn px(id: &'static str, en: &'static str, zh: &'static str, def: f32, max: f32, ui: f32, group: &'static str) -> ParamDef {
     f(id, en, zh, def, [0., max], [0., ui], "px@1080", group)
 }
-const fn pt(id: &'static str, en: &'static str, zh: &'static str, def: [f32; 2], group: &'static str) -> ParamDef {
+pub(crate) const fn pt(id: &'static str, en: &'static str, zh: &'static str, def: [f32; 2], group: &'static str) -> ParamDef {
     v2(id, en, zh, def, POS, U, "", group)
 }
-const fn un(id: &'static str, en: &'static str, zh: &'static str, def: f32, group: &'static str) -> ParamDef {
+pub(crate) const fn un(id: &'static str, en: &'static str, zh: &'static str, def: f32, group: &'static str) -> ParamDef {
     f(id, en, zh, def, U, U, "", group)
 }
 const fn num_(id: &'static str, en: &'static str, zh: &'static str, def: f32) -> ParamDef {
@@ -228,7 +239,14 @@ static CONTROL: [ParamDef; 14] = [
     on("switch", "Switch", "开关", false, "control"),
 ];
 // ---- sources
-static MEDIA: [ParamDef; 4] = [
+static MEDIA: [ParamDef; 5] = [
+    f("start", "Start", "起点", 0., [-86400., 86400.], [0., 60.], "s", "time"),
+    f("speed", "Speed", "速度", 1., [-100., 100.], [0., 4.], "", "time"),
+    ch("ends", "Beyond the ends", "两端以外", ENDS, 0, "time"),
+    on("opaque", "Ignore alpha", "忽略 Alpha", false, "image"),
+    on("data", "Numbers as they are stored", "按存储的数值", false, "image"),
+];
+static TIMELINE: [ParamDef; 4] = [
     f("start", "Start", "起点", 0., [-86400., 86400.], [0., 60.], "s", "time"),
     f("speed", "Speed", "速度", 1., [-100., 100.], [0., 4.], "", "time"),
     ch("ends", "Beyond the ends", "两端以外", ENDS, 0, "time"),
@@ -591,7 +609,7 @@ macro_rules! kinds { ($($id:literal, $en:literal, $zh:literal, $cat:literal, $ou
 kinds! {
     "input", "Input", "输入", "source", Image, NO_PORTS, NONE, flags::SOURCE;
     "media", "Media", "素材", "source", Image, NO_PORTS, MEDIA, flags::SOURCE;
-    "timeline", "Timeline", "时间线", "source", Image, NO_PORTS, MEDIA, flags::SOURCE;
+    "timeline", "Timeline", "时间线", "source", Image, NO_PORTS, TIMELINE, flags::SOURCE;
     "color", "Color", "纯色", "source", Image, NO_PORTS, COLOR, flags::SOURCE;
     "gradient", "Gradient", "渐变", "source", Image, NO_PORTS, GRADIENT_S, flags::SOURCE;
     "noise", "Noise", "噪波", "source", Image, NO_PORTS, NOISE, flags::SOURCE;
@@ -645,7 +663,7 @@ static GROUP_P: [PortDef; 1] = [img("in1", "Input", "输入")];
 
 /// The kind of a node by its type; None: not known to this version.
 pub fn kind(id: &str) -> Option<Kind> {
-    if let Some(k) = KINDS.iter().find(|k| k.id == id) {
+    if let Some(k) = KINDS.iter().chain(crate::comp_more::KINDS).find(|k| k.id == id) {
         return Some(*k);
     }
     Some(match id {
@@ -655,18 +673,22 @@ pub fn kind(id: &str) -> Option<Kind> {
             if let Some(s) = id.strip_prefix("gen.").and_then(schemas::generator) {
                 return Some(Kind { id: "gen", en: s.en, zh: s.zh, category: "source", out: PortType::Image, ports: &NO_PORTS, schema: s, flags: flags::SOURCE });
             }
-            let s = id.strip_prefix("fx.").and_then(schemas::video_fx).filter(|s| s.flags & TEMPORAL == 0)?;
+            let s = id.strip_prefix("fx.").and_then(schemas::video_fx).filter(|s| s.flags & TEMPORAL == 0 && !by_depth(s.id))?;
             Kind { id: "fx", en: s.en, zh: s.zh, category: "filter", out: PortType::Image, ports: &ONE, schema: s, flags: if s.flags & ANYWHERE == 0 { flags::FRAME } else { 0 } }
         }
     })
 }
+/// Effects that go by the depth of a recording and by nothing else: a composition has none of its own (`channel.depth` makes a matte of one that is loaded).
+pub fn by_depth(fx: &str) -> bool {
+    matches!(fx, "depth" | "focus" | "haze")
+}
 /// Every type a node can have, in the order of menus.
 pub fn all() -> Vec<String> {
-    let mut v: Vec<String> = KINDS.iter().map(|k| k.id.to_string()).collect();
+    let mut v: Vec<String> = KINDS.iter().chain(crate::comp_more::KINDS).map(|k| k.id.to_string()).collect();
     v.push("text".into());
     v.push("grade".into());
     v.extend(schemas::GENERATORS.iter().map(|s| format!("gen.{}", s.id)));
-    v.extend(schemas::VIDEO_FX.iter().filter(|s| s.flags & TEMPORAL == 0).map(|s| format!("fx.{}", s.id)));
+    v.extend(schemas::VIDEO_FX.iter().filter(|s| s.flags & TEMPORAL == 0 && !by_depth(s.id)).map(|s| format!("fx.{}", s.id)));
     v
 }
 #[cfg(test)]

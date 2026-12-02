@@ -195,8 +195,10 @@ impl Writer<'_> {
             .media_item(c.media)
             .filter(|_| c.kind == ClipKind::Media)
             .map_or(vec![2], |m| m.info.audio.iter().map(|a| a.channels.max(1)).collect());
-        let base: usize = streams.iter().take(c.stream as usize).map(|c| *c as usize).sum();
-        let own = streams.get(c.stream as usize).copied().unwrap_or(2) as usize;
+        // (what is nested is one stream, whichever track of an angle is heard of it)
+        let stream = if c.kind == ClipKind::Media { c.stream as usize } else { 0 };
+        let base: usize = streams.iter().take(stream).map(|c| *c as usize).sum();
+        let own = streams.get(stream).copied().unwrap_or(2) as usize;
         match c.channel_mode {
             1 => vec![base + 1],
             2 => vec![base + 2],
@@ -355,6 +357,9 @@ impl Writer<'_> {
             (None, Some(n)) => {
                 if c.kind == ClipKind::Multicam {
                     self.notes.approximated("multicam clips: written as nested timelines that show the chosen angle", &at);
+                    if audio && c.stream != 0 {
+                        self.notes.approximated("recorded tracks of multicam clips: the first one is written", &at);
+                    }
                 }
                 e.push(self.sequence(n, (c.kind == ClipKind::Multicam).then_some(c.angle))?)
             }

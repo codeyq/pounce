@@ -150,6 +150,100 @@ fn going_on_from_a_seek() {
     assert!((Work::now() - w).decoded <= 60, "steps back decoded again");
     cache::clear();
 }
+/// Somebody looks about in a group of pictures: all of it is made meanwhile, and every look after that is one into memory. A single look makes nothing
+/// beside itself, nor does a group that the cache cannot hold, nor one that is looked at while something plays.
+#[test]
+fn looking_about_makes_the_group() {
+    let _a = alone();
+    home();
+    if pn_media::strained() {
+        println!("the Mac is hot or saves energy: no group is made, and nothing is tested");
+        return;
+    }
+    let Some(p) = kit("Patterns/counter-59.94.mp4") else { return };
+    let want = played(&p);
+    let keys = syncs(&p);
+    let (from, gop) = (keys[1], keys[2] - keys[1]);
+    let there = |v: &dyn VideoSource| (from..from + gop).filter(|i| v.try_get(*i).is_some()).count() as i64;
+    let looks = |v: &dyn VideoSource, n: usize| {
+        for k in [gop - 5, 11, gop - 27, 24].into_iter().take(n) {
+            assert_eq!(luma_hash(&v.get(from + k).unwrap()), want[(from + k) as usize], "{k}")
+        }
+    };
+    // until nothing has been decoded for a while, however slow the machine is
+    let rest = || {
+        let (mut w, mut still) = (Work::now(), 0);
+        while still < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let now = Work::now();
+            still = if now == w { still + 1 } else { 0 };
+            w = now;
+        }
+    };
+    // (what is decoded on the way within twelve frames of it is kept, and six frames in front of it are made)
+    for (n, plays) in [(1, false), (2, false), (4, true)] {
+        let v = open(&p);
+        if plays {
+            v.hint(5, 0, 1, 4, 1)
+        }
+        looks(&*v, n);
+        rest();
+        println!("{n} looks, {}: {} of {gop} there", if plays { "playing" } else { "still" }, there(&*v));
+        assert!(there(&*v) < gop, "{n} looks made {} of {gop}", there(&*v));
+        drop(v);
+        cache::clear();
+    }
+    // what was made for a look is thrown away before the next one: nobody would find it again
+    let (v, w) = (open(&p), Work::now());
+    let at = [gop - 5, 11, gop - 27, 24];
+    for (k, f) in at.into_iter().enumerate() {
+        assert_eq!(luma_hash(&v.get(from + f).unwrap()), want[(from + f) as usize], "{f}");
+        if k + 1 < at.len() {
+            cache::clear()
+        }
+    }
+    rest();
+    let w = Work::now() - w;
+    println!("a cache that is emptied: {w:?}, {} of {gop} there", there(&*v));
+    // (a decoder for the looks and one for what lies in front of the last of them)
+    assert!(w.decoders <= 2 && there(&*v) < gop / 2, "{w:?}, {} of {gop}", there(&*v));
+    drop(v);
+    cache::clear();
+    // what is made does not stay there: it is not made again and again
+    rest();
+    let (v, budget) = (open(&p), cache::stats().budget);
+    let one = v.get(0).unwrap().bytes();
+    cache::set_budget(one * gop as u64 / 2);
+    let w = Work::now();
+    looks(&*v, 4);
+    rest();
+    let w = Work::now() - w;
+    println!("a small cache: {w:?}, {} of {gop} there", there(&*v));
+    assert!(there(&*v) <= gop / 2 && w.decoded as i64 <= 4 * gop, "{w:?}");
+    cache::set_budget(budget);
+    drop(v);
+    cache::clear();
+    // (what played is forgotten after a moment)
+    rest();
+    let v = open(&p);
+    let w = Work::now();
+    looks(&*v, 4);
+    let t = std::time::Instant::now();
+    while there(&*v) < gop {
+        assert!(t.elapsed().as_secs() < 60, "{} of {gop} pictures were made", there(&*v));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let made = Work::now() - w;
+    // once, beside the looks
+    assert!(made.decoded as i64 <= 3 * gop, "{made:?}");
+    let w = Work::now();
+    // (not one after the other: that is a window, which is read ahead)
+    for i in (from..from + gop).step_by(2).chain((from + 1..from + gop).step_by(2)) {
+        assert_eq!(luma_hash(&v.get(i).unwrap()), want[i as usize], "{i}")
+    }
+    assert_eq!((Work::now() - w).decoded, 0);
+    cache::clear();
+}
 /// Seeks, steps, windows forwards, backwards and over several frames, and requests that are overtaken, in any order: always the right picture.
 #[test]
 fn in_any_order() {
@@ -381,4 +475,33 @@ fn the_first_picture() {
         v.get(0).unwrap();
         println!("{}: {:?}", p.file_name().unwrap().to_string_lossy(), Work::now() - w);
     }
+}
+/// A look that the decoder of the group comes to sooner than one of its own waits for it: what both would have decoded is decoded once, and a film that is one
+/// group is there after little more than its own pictures.
+#[test]
+fn looks_wait_for_the_group_that_is_made() {
+    let _a = alone();
+    home();
+    if pn_media::strained() {
+        println!("the Mac is hot or saves energy: no group is made, and nothing is tested");
+        return;
+    }
+    let film = |o: &str| {
+        let from = "nullsrc=s=128x72:r=25,format=yuv420p,geq=lum='if(gt(bitand(N\\,pow(2\\,floor(X/16)))\\,0)\\,200\\,40)+6*random(1)':cb=128:cr=128,scale=3840:2160:flags=neighbor";
+        let x265 = "log-level=error:keyint=250:scenecut=0:pools=4";
+        drop(run("ffmpeg", &["-y", "-v", "error", "-f", "lavfi", "-i", from, "-frames:v", "250", "-threads", "4", "-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "20", "-tag:v", "hvc1", "-x265-params", x265, o]))
+    };
+    let Some(p) = make("thin-one-group.mp4", film) else { return };
+    let gop = open(&p).frame_count();
+    let v = open(&p);
+    let w = Work::now();
+    // three looks, and the group is made; the others are asked for at once, wherever they lie
+    for k in [20, 90, 50, 240, 10, 150, 200, 120, 245, 170, 220, 100, 249] {
+        assert_eq!(v.get(k).unwrap().index, k);
+    }
+    let w = Work::now() - w;
+    println!("group of {gop}: {w:?}");
+    drop(v);
+    cache::clear();
+    assert!((w.decoded as i64) < 190 * gop / 100, "{w:?} of {gop}");
 }

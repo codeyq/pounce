@@ -36,7 +36,7 @@ fn presets_of_effects_fit() {
 }
 #[test]
 fn tables_are_well_formed() {
-    for (t, n) in [(VIDEO_FX, 59), (TRANSITIONS, 35), (GENERATORS, 16), (AUDIO_FX, 24)] {
+    for (t, n) in [(VIDEO_FX, 79), (TRANSITIONS, 35), (GENERATORS, 16), (AUDIO_FX, 34)] {
         assert_eq!(t.len(), n);
         assert_eq!(t.iter().map(|s| s.id).collect::<BTreeSet<_>>().len(), n, "ids are unique");
         t.iter().for_each(check);
@@ -62,6 +62,6 @@ fn required_ids_exist() {
     t(GENERATORS, "smpte_bars color_checker countdown", &[
         ("solid", "color"), ("gradient", "color_a color_b angle radial"), ("ramp", "steps"), ("checkerboard", "size a b"), ("noise", "scale speed contrast"), ("grid", "spacing width color"), ("zone_plate", "freq"), ("timecode", "size position"), ("smpte_bars", ""), ("ebu_bars", "level"), ("bt2111_bars", "signal"), ("palette", "count layout labels color1 color2 color3 color4 color5 color6 color7 color8"), ("tone", "hz level"), ("timer", "mode start format size position color weight plate"),
     ]);
-    t(VIDEO_FX, "gaussian_blur box_blur directional_blur radial_blur zoom_blur lens_blur tilt_shift sharpen unsharp_mask mosaic glow halation film_grain vignette chromatic_aberration lens_distortion light_rays edge_detect posterize mirror invert glitch scanlines chroma_key luma_key shape_mask drop_shadow border corner_pin camera_shake deband dehaze noise_reduction soft_focus film_look color_space_transform lut tint old_film flicker_removal warp kaleidoscope beauty gamut_compress sky_gradient background_fill", &[]);
-    t(AUDIO_FX, "eq compressor gate limiter de_esser reverb delay noise_reduction filter pitch_shift chorus flanger distortion de_hum de_click leveler voice_enhance stereo_tool vocal_channel phaser tremolo vibrato voice_isolation convolution", &[("convolution", "ir predelay length low_cut high_cut width normalize mix")]);
+    t(VIDEO_FX, "gaussian_blur box_blur directional_blur radial_blur zoom_blur vector_blur lens_blur tilt_shift sharpen unsharp_mask mosaic glow halation film_grain vignette chromatic_aberration lens_distortion light_rays edge_detect posterize mirror invert glitch scanlines chroma_key luma_key shape_mask mask drop_shadow border corner_pin camera_shake deband dehaze noise_reduction soft_focus film_look color_space_transform lut tint old_film flicker_removal warp kaleidoscope beauty gamut_compress sky_gradient background_fill", &[]);
+    t(AUDIO_FX, "eq compressor gate limiter de_esser reverb delay noise_reduction filter pitch_shift chorus flanger distortion de_hum de_click leveler voice_enhance stereo_tool vocal_channel phaser tremolo vibrato voice_isolation convolution de_reverb de_clip de_plosive de_breath multiband soft_clip heard_through match_eq room_tone sample_repair", &[("convolution", "ir predelay length low_cut high_cut width normalize mix")]);
 }

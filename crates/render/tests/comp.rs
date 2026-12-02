@@ -644,9 +644,18 @@ fn every_kind_of_node_draws_something_finite() {
             let m = add(p, g, "mask.ellipse", json!({"softness": 40}));
             let n = add(p, g, &kind, json!({}));
             for (i, d) in k.ports.iter().enumerate() {
-                connect_comp_nodes(p, g, if d.ty == comp_kinds::PortType::Mask { m } else { l }, n, i).unwrap()
+                let from = match d.ty {
+                    comp_kinds::PortType::Mask => m,
+                    comp_kinds::PortType::Shape => add(p, g, "shape.star", json!({})),
+                    _ => l,
+                };
+                connect_comp_nodes(p, g, from, n, i).unwrap()
             }
-            if k.out == comp_kinds::PortType::Mask {
+            if k.out == comp_kinds::PortType::Shape {
+                let r = add(p, g, "shape.render", json!({}));
+                wire(p, g, n, r, "shape");
+                out(p, g, r)
+            } else if k.out == comp_kinds::PortType::Mask {
                 let a = add(p, g, "alpha.set", json!({}));
                 wire(p, g, l, a, "image");
                 wire(p, g, n, a, "matte");
@@ -850,4 +859,44 @@ fn a_transform_is_turned_along_its_path() {
         }
         assert!(apart(lies(false, 0.0, t), 0.0) < 0.3, "off");
     }
+}
+/// The same where the axes of the centre have keyframes of their own: along the way that the two take together, not along the lines between their keyframes.
+#[test]
+fn a_transform_is_turned_along_the_way_of_its_axes() {
+    let key = |c: usize, ease: Option<[f32; 4]>| {
+        let mut k = json!({"t": 0, "v": 0.2});
+        ease.iter().for_each(|e| k["ease"] = json!(e));
+        let end = [0.8, 0.7][c];
+        json!({"keys": [k, {"t": 2, "v": end}]})
+    };
+    let axes = json!({"axes": [key(0, Some([0.9, 0.0, 0.1, 1.0])), key(1, None)]});
+    let mut far = 0;
+    for t in [0.3, 0.6, 1.0, 1.5, 1.8] {
+        let (p, s) = project("rec709", W, H, |p, g, l| {
+            let n = add(p, g, "transform", json!({"scale": [0.3, 0.06], "center": axes, "orient": true}));
+            wire(p, g, l, n, "image");
+            out(p, g, n);
+        });
+        let f = frame(&Pic::flat(W as usize, H as usize, [0.8, 0.8, 0.8, 1.0]));
+        let pic = render_at(&p, &s, Time::from_secs(t), &clear(), &move |_: &Need| Some(f.clone()));
+        let at = |i: usize| [(i % W as usize) as f64 + 0.5, (i / W as usize) as f64 + 0.5];
+        let (mut sum, mut mid) = (0.0f64, [0.0f64; 2]);
+        for (i, c) in pic.px.iter().enumerate() {
+            sum += c[3] as f64;
+            (0..2).for_each(|k| mid[k] += c[3] as f64 * at(i)[k]);
+        }
+        let mid = mid.map(|v| v / sum);
+        let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+        for (i, c) in pic.px.iter().enumerate() {
+            let (w, d) = (c[3] as f64, [at(i)[0] - mid[0], at(i)[1] - mid[1]]);
+            (xx, xy, yy) = (xx + w * d[0] * d[0], xy + w * d[0] * d[1], yy + w * d[1] * d[1]);
+        }
+        let got = (2.0 * xy).atan2(xx - yy).to_degrees() / 2.0;
+        let x = |t: f64| 0.6 * pn_model::params::bezier_ease(0.9, 0.0, 0.1, 1.0, (t / 2.0) as f32) as f64;
+        let way = (0.5 * 0.002 / 2.0 * 180.0f64).atan2((x(t + 0.001) - x(t - 0.001)) * 320.0).to_degrees();
+        let apart = |a: f64, b: f64| ((a - b + 90.0).rem_euclid(180.0) - 90.0).abs();
+        assert!(apart(got, way) < 2.0, "at {t}: {got:.1}, the way is {way:.1}");
+        far += (apart(way, (0.5 * 180.0f64).atan2(0.6 * 320.0).to_degrees()) > 15.0) as usize
+    }
+    assert!(far > 1, "the line between the keyframes would have done");
 }

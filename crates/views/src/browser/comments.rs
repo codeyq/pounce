@@ -92,7 +92,7 @@ impl Comments {
         VirtualList::new("comments", rows.len(), h).show(ui, area, |ui, i, r| {
             let e = &rows[i];
             let id = ui.make_id(("row", i));
-            let o = ui.interact(r, id, Sense::CLICK);
+            let o = ui.press_row("comments", r, id);
             let on = e.uid == here;
             let lit = ui.row_fill(r, on, o.hovered, false);
             let ink = t.promote_if(if e.resolved { t.text_4 } else { t.text_1 }, lit);
@@ -103,7 +103,7 @@ impl Comments {
             let mark = body.cut_l(22.0);
             let button = |ui: &mut Ui, key: &'static str, at: Rect, icon: &str, name: &str, on: bool| {
                 let bid = ui.make_id((key, i));
-                let bo = ui.interact(at, bid, Sense::CLICK);
+                let bo = ui.interact(at, bid, Sense::PART);
                 ui.draw.icon(at, icon, 14.0, if on { t.ok } else if bo.hovered { t.text_1 } else { dim2 });
                 ui.tooltip(&bo, name, None, None);
                 ui.node(bid, (key, i), at, Role::Button, name, |nd| {

@@ -6,20 +6,26 @@ mod avi;
 mod cache;
 mod cadence;
 mod cf;
+mod cineon;
 mod convert;
 mod decoders;
+mod dnx_alpha;
 mod dpx;
 mod exec;
 mod exr;
+mod crypto;
 mod exr_read;
 mod format;
 mod icc;
 pub mod ident;
 mod image;
 mod intra;
+mod lines;
+mod jpegs;
 mod layers;
 mod movie;
 mod nal;
+mod plain;
 pub mod power;
 mod raw;
 mod runs;
@@ -31,6 +37,7 @@ mod track;
 mod vector;
 mod vt;
 mod wait;
+mod ways;
 mod write;
 
 use crate::*;
@@ -52,6 +59,12 @@ pub fn probe_as(p: &Path, d: &Decode) -> Result<MediaInfo> {
         }
     }
     source::info(p).or_else(|e| audio::probe(p).map_err(|_| e))
+}
+pub fn pictures_of(p: &Path, d: &Decode) -> Result<Vec<std::path::PathBuf>> {
+    if !stills::is_image(p) {
+        return Ok(vec![p.to_path_buf()]);
+    }
+    Ok(stills::files(p, d)?.list)
 }
 pub fn files_of(p: &Path, d: &Decode) -> Result<Vec<std::path::PathBuf>> {
     if !stills::is_image(p) {
@@ -145,6 +158,7 @@ fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Video
 }
 pub use audio::{conforming, forget as forget_audio};
 pub use vector::is_vector;
+pub use crypto::{CryptoLayer, Cryptomatte, cryptomatte};
 /// The first picture of the image sequence that a path stands for, when it is none by itself.
 pub fn first_of_run(path: &Path, how: Pictures) -> Option<std::path::PathBuf> {
     if !stills::is_image(path) {
@@ -165,6 +179,8 @@ pub use write::encoder::level_problem;
 pub use write::parallel::{Split, engines};
 pub use write::text::same_language;
 pub use write::held::{AHEAD, Held, held};
+pub use write::patch;
+pub use write::through::{Copyable, Packet};
 pub use write::twice::{TwoPasses, simulate_two_passes, two_passes};
 /// See `pn_media::release`.
 pub fn release(under: &Path) -> Vec<std::path::PathBuf> {

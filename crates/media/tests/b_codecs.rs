@@ -24,7 +24,10 @@ fn the_list_says_who_decodes() {
     for c in ["H.264", "H.265", "ProRes 422", "ProRes 4444"] {
         assert!(matches!(by(c), "hardware" | "system"), "{c}: {}", by(c));
     }
-    assert!(matches!(by("DNxHD / DNxHR"), "Pounce" | "extension" | "system"));
+    for c in ["DNxHD / DNxHR", "AVC-Intra 100"] {
+        assert!(matches!(by(c), "Pounce" | "extension" | "system"), "{c}: {}", by(c));
+    }
+    assert!(matches!(by("DVCPRO HD"), "none" | "extension" | "system"), "{}", by("DVCPRO HD"));
 }
 /// A movie of a codec that has no decoder here: what it is, how large and how long is known; its pictures are an error of the kind that a decoder would
 /// take away, with the words that say so, never a black picture.

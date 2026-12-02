@@ -161,11 +161,12 @@ pub(crate) fn showing(p: &Project, q: Id) -> Vec<(Id, String, Vec<Id>)> {
 }
 /// A timeline without what is neither seen nor heard where it is shown.
 fn shown(s: &Sequence) -> Sequence {
-    let mut s = Sequence { name: String::new(), bin: 0, auto: false, off: false, markers: vec![], mark_in: None, mark_out: None, start_tc: Time::ZERO, drop_frame: false, ..s.clone() };
+    let mut s = Sequence { name: String::new(), bin: 0, auto: false, off: false, position_lock: false, markers_stay: false, markers: vec![], mark_in: None, mark_out: None, start_tc: Time::ZERO, drop_frame: false, ..s.clone() };
     // what it aims at, what is said of it
     (s.comments, s.script, s.sound_in, s.sound_out, s.peak_nits, s.loudness, s.true_peak) = (vec![], String::new(), None, None, None, None, None);
     for t in s.tracks_mut() {
         let t = Arc::make_mut(t);
+        t.position_lock = false;
         (t.name, t.label, t.locked, t.sync_lock, t.target, t.auto_select, t.height) = (String::new(), Default::default(), false, false, false, false, 0.0);
         for c in &mut t.clips {
             let c = Arc::make_mut(c);
@@ -175,10 +176,7 @@ fn shown(s: &Sequence) -> Sequence {
     s
 }
 /// The same for the timelines inside of compound and multicam clips.
-pub(crate) fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
-    if pn_model::actor() == "person" || after.sequences.len() < 2 {
-        return;
-    }
+fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
     // (compositions show timelines too)
     let nested = |p: &Project, s: &Sequence| s.tracks().flat_map(|t| &t.clips).flat_map(|c| pn_model::comp::timelines_of(p, c).into_iter().map(|q| (c.id, q))).collect::<Vec<_>>();
     // timeline -> those that show it
@@ -268,6 +266,18 @@ pub(crate) fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
         let mut v = info["shown_in"].as_array().cloned().unwrap_or_default();
         v.extend(entries);
         info["shown_in"] = json!(v)
+    }
+}
+impl App {
+    /// The same of an edit that is made; nothing is gone through where no clip could show a timeline.
+    pub(crate) fn tell_nested(&self, info: &mut Value, before: &Project, after: &Project) {
+        if pn_model::actor() == "person" || after.sequences.len() < 2 {
+            return;
+        }
+        let could = |t: &Track| t.clips.iter().any(|c| c.is_nested() || c.comp != 0 || c.fx.iter().any(|f| f.comp != 0));
+        if self.nests.lock().of(after.sequences.values().flat_map(|s| s.tracks()), could).contains(&true) {
+            tell_nested(info, before, after)
+        }
     }
 }
 fn nested_of(p: &Project) -> HashSet<Id> {

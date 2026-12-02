@@ -58,6 +58,65 @@ fn percentile(v: &mut [f32], p: f64) -> f32 {
     let i = ((v.len() - 1) as f64 * p).round() as usize;
     *v.select_nth_unstable_by(i, f32::total_cmp).1
 }
+/// The steps in which somebody speaks, whoever it is: sound above the noise of its microphone, on more than one of them when there are several. What one
+/// alone hears is its own noise, unless it stands far out.
+pub fn speech(l: &[Vec<f32>]) -> Vec<bool> {
+    let n = l.iter().map(Vec::len).min().unwrap_or(0);
+    let m = l.len();
+    let here = |i: usize, k: usize| l[i][k] > NOTHING;
+    let floor: Vec<f32> = l.iter().map(|v| percentile(&mut v[..n].iter().copied().filter(|x| *x > NOTHING).collect::<Vec<_>>(), 0.1)).collect();
+    (0..n)
+        .map(|k| {
+            let mut above: Vec<f32> = (0..m).filter(|i| here(*i, k)).map(|i| l[i][k] - floor[i]).collect();
+            above.sort_by(|a, b| b.total_cmp(a));
+            above.first().is_some_and(|a| *a > 9.0) && above.get(1).is_none_or(|b| *b > 2.0 || above[0] > 14.0)
+        })
+        .collect()
+}
+/// A mouth whose opening goes this much to and fro (in distances between the eyes) speaks; one below the second does not.
+pub const MOVES: f32 = 0.030;
+pub const RESTS: f32 = 0.014;
+/// What mouths add to what was heard. `lips[angle][step]`: how much the mouth of the one face there moves, None: it cannot be told, and the sound alone
+/// says. Where the microphones say nothing about who (they hear the same, or several voices), the one mouth that moves does; a mouth that is seen to rest
+/// while another one moves is not the one that speaks, whatever its microphone hears.
+pub fn with_lips(voices: &[Voice], speech: &[bool], lips: &[Vec<Option<f32>>]) -> Vec<Voice> {
+    let n = voices.len().min(speech.len());
+    let at = |a: usize, k: usize| lips[a].get(k).copied().flatten();
+    let raw: Vec<Voice> = (0..n)
+        .map(|k| {
+            if !speech[k] && voices[k] == Voice::Nobody {
+                return Voice::Nobody;
+            }
+            let mut known: Vec<(f32, usize)> = (0..lips.len()).filter_map(|a| Some((at(a, k)?, a))).collect();
+            known.sort_by(|x, y| y.0.total_cmp(&x.0));
+            let clear = match known[..] {
+                [(m, a), (o, _), ..] if m > MOVES && (o < RESTS || o * 2.0 < m) => Some(a),
+                [(m, a)] if m > MOVES => Some(a),
+                _ => None,
+            };
+            let moving = known.iter().filter(|x| x.0 > MOVES).count();
+            match (voices[k], clear) {
+                (Voice::One(i), Some(a)) if i != a && at(i, k).is_some_and(|m| m < RESTS) => Voice::One(a),
+                // (one face alone cannot say that the others rest)
+                (Voice::Several, Some(a)) if known.len() > 1 => Voice::One(a),
+                (Voice::Nobody, Some(a)) => Voice::One(a),
+                (Voice::Nobody, None) if moving > 1 => Voice::Several,
+                (v, _) => v,
+            }
+        })
+        .collect();
+    settled(&raw)
+}
+/// What most of half a second says.
+fn settled(raw: &[Voice]) -> Vec<Voice> {
+    let n = raw.len();
+    (0..n)
+        .map(|k| {
+            let w = &raw[k.saturating_sub(2)..(k + 3).min(n)];
+            *w.iter().max_by_key(|v| (w.iter().filter(|x| x == v).count(), **v == raw[k], matches!(v, Voice::One(_)))).unwrap_or(&Voice::Nobody)
+        })
+        .collect()
+}
 /// Every microphone hears everybody. How much louder one is than another depends on who speaks: a microphone that is louder than each of the
 /// others (than it usually is against them) has its speaker speaking. Gains, noise, microphones that come and go and those without a speaker of
 /// their own do not matter.
@@ -65,16 +124,7 @@ pub fn speakers(l: &[Vec<f32>]) -> Vec<Voice> {
     let n = l.iter().map(Vec::len).min().unwrap_or(0);
     let m = l.len();
     let here = |i: usize, k: usize| l[i][k] > NOTHING;
-    let floor: Vec<f32> = l.iter().map(|v| percentile(&mut v[..n].iter().copied().filter(|x| *x > NOTHING).collect::<Vec<_>>(), 0.1)).collect();
-    // sound above the noise of its microphone, on more than one of them when there are several: what one alone hears is its own noise, unless it
-    // stands far out
-    let speech: Vec<bool> = (0..n)
-        .map(|k| {
-            let mut above: Vec<f32> = (0..m).filter(|i| here(*i, k)).map(|i| l[i][k] - floor[i]).collect();
-            above.sort_by(|a, b| b.total_cmp(a));
-            above.first().is_some_and(|a| *a > 9.0) && above.get(1).is_none_or(|b| *b > 2.0 || above[0] > 14.0)
-        })
-        .collect();
+    let speech = speech(l);
     // for each pair the middle between its two ways, and how far these are apart; None: it has only one
     let pair = |i: usize, j: usize| -> Option<(f32, f32)> {
         let mut v: Vec<f32> = (0..n).filter(|k| speech[*k] && here(i, *k) && here(j, *k)).map(|k| l[i][k] - l[j][k]).collect();
@@ -103,13 +153,7 @@ pub fn speakers(l: &[Vec<f32>]) -> Vec<Voice> {
             }
         })
         .collect();
-    // what most of half a second says
-    (0..n)
-        .map(|k| {
-            let w = &raw[k.saturating_sub(2)..(k + 3).min(n)];
-            *w.iter().max_by_key(|v| (w.iter().filter(|x| x == v).count(), **v == raw[k], matches!(v, Voice::One(_)))).unwrap_or(&Voice::Nobody)
-        })
-        .collect()
+    settled(&raw)
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -127,10 +171,12 @@ pub struct Rules {
     pub opening: f64,
     /// Angles that show everybody: for several voices, silence and the opening.
     pub wide: Vec<usize>,
+    /// The mouths in the pictures are looked at too.
+    pub lips: bool,
 }
 impl Default for Rules {
     fn default() -> Self {
-        Rules { min_shot: 2.0, max_shot: 12.0, reaction: 2.5, lead: 0.2, opening: 0.0, wide: vec![] }
+        Rules { min_shot: 2.0, max_shot: 12.0, reaction: 2.5, lead: 0.2, opening: 0.0, wide: vec![], lips: true }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

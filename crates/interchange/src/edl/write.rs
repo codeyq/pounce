@@ -168,7 +168,7 @@ impl Writer<'_> {
         if d == cdl::Cdl::default() {
             return vec![];
         }
-        vec![format!("* ASC_SOP: {}", cdl::sop(&d)), format!("* ASC_SAT: {:.6}", d.sat)]
+        vec![format!("* ASC_SOP: {}", cdl::sop(&d)), format!("* ASC_SAT: {}", cdl::number(d.sat))]
     }
     fn effect(&mut self, e: &mut Edit, j: &Joint, at: &str) {
         let (before, after) = joint_frames(j, self.s.rate);

@@ -1,6 +1,6 @@
 //! Another source in the slot of a clip: place, length and links stay, and everything that is chosen to stay.
 use super::source::{Plan, SLOP, Want, plan};
-use super::transaction::{Ed, Sel, Tr, tx};
+use super::transaction::{Ed, Sel, Tr, in_place};
 use super::primitives::{trim_head, trim_tail};
 use super::{Placed, SourceSpec};
 use crate::model::*;
@@ -82,6 +82,8 @@ impl Ed<'_> {
                 // what a multicam clip says of the grades of its angles means nothing for another source
                 angle_grade: if n.kind == ClipKind::Multicam { c.angle_grade } else { Default::default() },
                 grade_off: n.kind == ClipKind::Multicam && c.grade_off,
+                // (what was settled was the former source)
+                conform_lock: false,
                 name: n.name,
                 generator: n.generator,
                 gen_params: n.gen_params,
@@ -182,7 +184,7 @@ impl Ed<'_> {
 }
 /// Replaces the source of a clip: same place, length and link.
 pub fn replace_clip(p: &mut Project, seq: Id, clip: Id, src: &SourceSpec, align: ReplaceAlign, keep: ReplaceKeep) -> Result<Placed> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let (tr, i) = e.target(clip)?;
         ensure!(tr.0 != TrackKind::Subtitle, "a subtitle has no source to replace");
         let old = e.c(tr, i).clone();

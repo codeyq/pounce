@@ -195,6 +195,23 @@ const WORDS: &[(&str, &str)] = &[
     ("Transcode", "转码"),
     ("Transition", "转场"),
     ("Trim to playhead", "修剪到播放头"),
+    ("Sizing preset", "尺寸预设"),
+    ("Reset sizing", "重置尺寸"),
+    ("Warp", "颜色扭曲"),
+    ("Node keyframe add", "为节点加关键帧"),
+    ("Node keyframe remove", "移除节点关键帧"),
+    ("Node keyframe clear", "清除节点关键帧"),
+    ("Node matte", "外部遮罩"),
+    ("Correct track", "修正跟踪"),
+    ("Track window", "跟踪窗口"),
+    ("Clear tracking", "清除跟踪"),
+    ("Outline window", "轮廓窗口"),
+    ("Window around the subject", "主体窗口"),
+    ("Paint over mask", "涂抹遮罩"),
+    ("Clear mask strokes", "清除遮罩笔触"),
+    ("Shared node", "共享节点"),
+    ("Node preset", "节点预设"),
+    ("Record keyframes", "录制关键帧"),
     ("Set", "设置"),
     ("Grade", "调色"),
     ("Node", "节点"),
@@ -268,6 +285,7 @@ pub fn localise(l: &str) -> String {
             pn_model::schemas::track_audio(),
             pn_model::schemas::title(),
             pn_model::schemas::window(),
+            pn_model::schemas::output_sizing(),
         ];
         let d = tables.iter().find_map(|t| t.defs.iter().find(|d| d.id.replace('_', " ") == id || d.id == id));
         d.map_or(id.to_string(), |d| d.zh.to_string())
@@ -365,7 +383,7 @@ impl History {
             };
             let e = &self.items[i];
             let id = ui.make_id(("step", e.serial));
-            let o = ui.interact(r, id, Sense::CLICK);
+            let o = ui.press_row("history", r, id);
             let on = i == cur;
             let later = i > cur;
             let lit = ui.row_fill(r, on, o.hovered, false);
@@ -415,7 +433,8 @@ impl History {
             ui.node(id, ("step", i), r, Role::Row, &name, |nd| {
                 nd.value(format!("{by}, {time}")).flag(Flags::SELECTED, on).flag(Flags::OFF, later).addr = format!("step:{i}");
             });
-            if o.hovered {
+            // (the one that has the keyboard is looked at like the one under the pointer)
+            if o.hovered || ui.walks() && ui.has_focus(o.id) {
                 ui.set_hint(tr("history.hint").text);
                 if !on && !ui.pointer_busy() {
                     if let Some(p) = doc.state(i) {

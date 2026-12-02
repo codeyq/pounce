@@ -42,7 +42,7 @@ fn timeline(seed: u64) -> (Rig, Id) {
             match g.n(8) {
                 0 => (c.speed, c.preserve_pitch) = ([0.5, 2.0, 1.25][g.n(3)], g.chance(0.5)),
                 1 => c.reverse = true,
-                2 => c.remap = vec![RemapPoint { t: Time::ZERO, src: f(70), interp: Interp::Linear }, RemapPoint { t: f(len / 2), src: f(80), interp: Interp::Linear }, RemapPoint { t: f(len), src: f(80 + len), interp: Interp::Linear }],
+                2 => c.remap = vec![RemapPoint { t: Time::ZERO, src: f(70), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(len / 2), src: f(80), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(len), src: f(80 + len), interp: Interp::Linear, ..Default::default() }],
                 _ => {}
             }
             if c.remap.len() > 1 {

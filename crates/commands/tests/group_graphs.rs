@@ -81,6 +81,14 @@ fn calls(r: &Rig, op: &str, s: &Side) -> Vec<Value> {
         "window_remove" => vec![json!({"window": w}), json!({"clip": g, "window": w})],
         "window_convert" => vec![json!({"window": w}), json!({"clip": g, "window": w, "at": "0s"})],
         "window_duplicate" => vec![json!({"window": w}), json!({"clip": g, "window": w, "node": b})],
+        // shared nodes are those of clips, and so is the picture of a matte: a node of a group is named, and told why not
+        "share" | "rename" => vec![json!({"node": at(a), "name": "x"}), json!({"clip": g, "node": b, "name": "x"})],
+        // (so is the transparency that a key gives)
+        "unlink" | "lock" | "uses" | "matte" | "alpha_out" => vec![json!({"node": at(a)}), json!({"clip": g, "node": b})],
+        "preset_save" => vec![json!({"node": at(a), "name": "own", "overwrite": true}), json!({"clip": g, "node": b, "name": "own", "overwrite": true})],
+        "preset_apply" => vec![json!({"clip": g, "node": a, "name": "Vignette"}), json!({"node": at(b), "name": "Left half"}), json!({"targets": [at(a), at(b)], "name": "Zones for HDR"})],
+        // of the library
+        "presets" | "preset_remove" => vec![],
         x => panic!("{x} is new: how does it name a node of a group?"),
     };
     v.into_iter().map(|mut v| { v["op"] = json!(op); v }).collect()
@@ -103,10 +111,22 @@ fn every_operation_is_of_the_graph_of_its_node() {
                     r.ok("grade_node", json!({"op": "copy", "clip": r.g, "nodes": [sides[1 - k].nodes[0]]}));
                 }
                 let was = r.graphs();
+                if matches!(*op, "share" | "unlink" | "rename" | "lock" | "uses" | "matte" | "alpha_out") {
+                    let e = r.call("grade_node", a.clone()).expect_err("a node of a group is none of a clip");
+                    let why = match *op {
+                        "matte" => "matte",
+                        "alpha_out" => "the transparency is that of a clip",
+                        _ => "nodes of clips are shared",
+                    };
+                    assert!(e.contains(why), "{a}: {e}");
+                    assert!(r.graphs() == was, "{a}: nothing is done");
+                    n += 1;
+                    continue;
+                }
                 let o = r.ok("grade_node", a.clone());
                 let now = r.graphs();
                 assert!(was[1 - k] == now[1 - k], "{a}: the other graph is as it was");
-                assert_eq!(was[k] != now[k], *op != "copy", "{a}: {o}");
+                assert_eq!(was[k] != now[k], !matches!(*op, "copy" | "preset_save"), "{a}: {o}");
                 // what is new is in this graph, and is addressed as its
                 let new = o["nodes"].as_array().cloned().unwrap_or_default().into_iter().chain([o["node"].clone()]).filter_map(|v| v.as_u64());
                 for id in new {
@@ -116,6 +136,9 @@ fn every_operation_is_of_the_graph_of_its_node() {
                     let c = r.app.clipboard();
                     let of = if a.get("windows").is_some() { was[k].as_ref().unwrap().node(sides[k].nodes[0]).unwrap().windows.len() } else { c["nodes"].as_array().unwrap().iter().filter(|x| was[k].as_ref().unwrap().node(x["id"].as_u64().unwrap()).is_some()).count() };
                     assert_eq!(of, 1, "{a}: {c}");
+                } else if *op == "preset_save" {
+                    let l = r.ok("grade_node", json!({"op": "presets"}));
+                    assert_eq!(l["presets"].as_array().unwrap().iter().filter(|p| p["name"] == "own" && p["windows"] == 1).count(), 1, "{a}: {l}");
                 } else {
                     assert!(r.app.engine.doc.undo() && r.graphs() == was, "{a}: one step");
                 }
@@ -142,6 +165,31 @@ fn every_operation_is_of_the_graph_of_its_node() {
         let now = r.graphs();
         assert!(was[1 - k] == now[1 - k] && now[k].as_ref().unwrap().output == o["node"].as_u64().unwrap(), "{o}");
         assert!(r.app.engine.doc.undo() && r.app.engine.doc.undo());
+    }
+}
+/// A node of a group is that of all its clips already: it is not shared, and nothing of a shared node is done to it, however it is named.
+#[test]
+fn what_only_nodes_of_clips_have_is_refused() {
+    let r = Rig::new();
+    let sides = [r.side(0), r.side(1)];
+    let was = r.graphs();
+    let steps = r.app.engine.doc.history().len();
+    for s in &sides {
+        let n = s.nodes[0];
+        for who in [json!({"clip": r.g, "node": n}), json!({"node": r.addr(n)}), json!({"clip": r.g, "nodes": [n]}), json!({"clip": r.g, "nodes": [r.addr(n)]})] {
+            for (op, more) in [("share", json!({"name": "Look"})), ("unlink", json!({})), ("lock", json!({"on": true})), ("rename", json!({"name": "Look"})), ("uses", json!({}))] {
+                let mut a = who.clone();
+                a["op"] = json!(op);
+                a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                // (these take one node)
+                if matches!(op, "uses" | "rename") && a.get("node").is_none() {
+                    continue;
+                }
+                let e = r.call("grade_node", a.clone()).err().unwrap_or_else(|| panic!("{a} was taken"));
+                assert!(!e.contains("internal") && e.contains("group"), "{a}: {e}");
+                assert!(r.graphs() == was && r.app.engine.doc.history().len() == steps, "{a}: nothing is done");
+            }
+        }
     }
 }
 #[test]

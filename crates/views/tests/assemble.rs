@@ -176,3 +176,43 @@ fn faces_are_reviewed_before_they_are_covered() {
     let text = call(&r, "privacy", json!({"op": "list"})).to_string();
     assert!(fx(&r) == 1 && found.len() == 2 && found.iter().all(|f| text.contains(f)), "{found:?} {text}");
 }
+/// What may be a screen is in the list with what it may be, stays visible until it is clicked, and is covered then.
+#[test]
+fn what_may_be_a_screen_stays_visible_until_it_is_clicked() {
+    let file = root().join("target/scratch/privacy").join(format!("sheet-{}.mp4", std::process::id()));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // a white page with lines of words on a grey wall: a screen without a frame, or a sheet of paper
+    let lum = "if(between(X,420,899)*between(Y,200,499),if(lt(mod(Y-200,16),7)*between(X,450,870)*gt(mod(X*5+floor((Y-200)/16)*53,61),22),40,232),128+mod(X*7+Y*13,5))";
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i", &format!("color=gray:s=1280x720:r=25:d=0.6,geq=lum='{lum}':cb=128:cr=128"), "-c:v", "libx264", "-threads", "2", "-crf", "14", "-pix_fmt", "yuv420p"])
+        .arg(&file)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !made {
+        return pn_base::skips::missing("ffmpeg");
+    }
+    let Some(mut r) = Rig::new() else { return };
+    let call = |r: &Rig, t: &str, a: Value| r.sh.s.app.call(&Ctx::none(), t, a).unwrap().json;
+    call(&r, "media_import", json!({"paths": [file]}));
+    let m = r.sh.s.app.project().media.iter().find(|(_, m)| m.name.starts_with("sheet-")).map(|(i, _)| *i).unwrap();
+    call(&r, "timeline", json!({"op": "from_media", "name": "T", "media": [format!("media:{m}")]}));
+    r.settle();
+    let covered = |r: &Rig| call(r, "privacy", json!({"op": "list"})).to_string();
+    r.run("command clip.privacy");
+    r.until("that there are no faces", |r| r.h.tree().nodes.iter().any(|n| n.path.ends_with("assemble/screens")));
+    let p = find(&mut r.h, "screens");
+    r.press(&p);
+    r.until("what may be a screen", |r| r.sh.panels.assemble.found() == ["maybe:1"]);
+    let row = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path.ends_with("/face")).unwrap_or_else(|| panic!("{}", r.h.dump())).clone();
+    let n = row(&r);
+    assert!(n.label == "Perhaps a screen 1" && n.value.to_lowercase().contains("visible"), "{} {}", n.label, n.value);
+    // nothing is chosen to be covered: the button says why
+    let b = find(&mut r.h, "cover");
+    assert!(r.h.tree().find(&b).unwrap().flags.has(pn_ui::core::Flags::UNAVAILABLE));
+    r.picture("panel-maybe.png");
+    r.press(&n.path);
+    assert!(!row(&r).value.to_lowercase().contains("visible"), "{}", row(&r).value);
+    r.press(&b);
+    r.until("the cover", |r| covered(r).contains("maybe:1"));
+    let _ = std::fs::remove_file(file);
+}

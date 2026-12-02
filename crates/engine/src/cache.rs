@@ -87,21 +87,50 @@ pub struct Stats {
     pub evicted: u64,
 }
 type Listener = Arc<dyn Fn() + Send + Sync>;
+/// Where a thread of a cache waits. It has nothing of the cache meanwhile (a project, its pictures), and is called when that goes.
+#[derive(Default)]
+struct Bell {
+    rung: Mutex<bool>,
+    cv: Condvar,
+}
+impl Bell {
+    fn ring(&self) {
+        *self.rung.lock() = true;
+        self.cv.notify_all();
+    }
+    /// Until it rings, or so long; at once when it has rung since the last time.
+    fn wait(&self, most: Duration) {
+        let mut g = self.rung.lock();
+        if !*g {
+            self.cv.wait_for(&mut g, most);
+        }
+        *g = false
+    }
+}
+impl Drop for Cache {
+    fn drop(&mut self) {
+        self.ahead_bell.ring();
+        self.work_bell.ring()
+    }
+}
 pub struct Cache {
     doc: Arc<Document>,
     frames: Arc<FrameServer>,
     background: Arc<Background>,
     settings: Mutex<Settings>,
     store: ArcSwap<Store>,
-    /// When the place of the store was looked at last.
+    /// When the place of the store was looked at last, and how often.
     placed_at: Mutex<Option<Instant>>,
+    looked: AtomicU64,
     pub ram: ram::Ram,
     viewing: Mutex<Viewing>,
     /// Frames of timelines that were kept in memory while playing: what to look for when the ruler is drawn.
     placed: Mutex<HashMap<(Id, i64), Key>>,
-    drawn: Mutex<Option<std::sync::mpsc::SyncSender<Drawn>>>,
+    drawn: Mutex<Option<std::sync::mpsc::Sender<Drawn>>>,
+    /// Bytes of the pictures that wait there.
+    waiting: AtomicU64,
     ahead: Mutex<Option<Ahead>>,
-    ahead_cv: Condvar,
+    ahead_bell: Arc<Bell>,
     status: ArcSwapOption<Status>,
     costs: Mutex<HashMap<Key, Cost>>,
     /// Counts measurements that change what is wanted.
@@ -112,7 +141,7 @@ pub struct Cache {
     late: Mutex<HashMap<(Id, i64), u32>>,
     failed: Mutex<HashMap<Key, String>>,
     work: Mutex<worker::Work>,
-    work_cv: Condvar,
+    work_bell: Arc<Bell>,
     by_itself: AtomicBool,
     /// Its settings are its own.
     alone: AtomicBool,
@@ -130,6 +159,11 @@ pub struct Cache {
 }
 /// Pictures read ahead of the playhead.
 const AHEAD: i64 = 16;
+/// So much may wait for the packers (a second and more of HD, half a dozen of UHD): they come after everything that is shown, and catch up.
+const WAITING: u64 = 512 << 20;
+fn size_of_picture(t: &Tex) -> u64 {
+    t.width() as u64 * t.height() as u64 * bytes_per_pixel(t.format()) as u64
+}
 impl Cache {
     pub fn new(doc: Arc<Document>, frames: Arc<FrameServer>, background: Arc<Background>) -> Arc<Cache> {
         let s = Settings::load();
@@ -140,12 +174,14 @@ impl Cache {
             background,
             store: ArcSwap::new(store),
             placed_at: Mutex::new(None),
+            looked: 0.into(),
             ram: ram::Ram::default(),
             viewing: Mutex::default(),
             placed: Mutex::default(),
             drawn: Mutex::new(None),
+            waiting: 0.into(),
             ahead: Mutex::new(None),
-            ahead_cv: Condvar::new(),
+            ahead_bell: Arc::default(),
             status: ArcSwapOption::empty(),
             costs: Mutex::default(),
             measured: 0.into(),
@@ -153,7 +189,7 @@ impl Cache {
             late: Mutex::default(),
             failed: Mutex::default(),
             work: Mutex::default(),
-            work_cv: Condvar::new(),
+            work_bell: Arc::default(),
             by_itself: false.into(),
             alone: false.into(),
             reads: false.into(),
@@ -170,11 +206,18 @@ impl Cache {
         c.ram.set_budget(c.settings.lock().memory());
         c.background.set_on_battery(c.settings.lock().on_battery);
         let w = Arc::downgrade(&c);
-        doc.listen(move |_, _| {
+        let what = |p: &Project| (p.uuid.clone(), p.path.clone(), p.folders.cache.clone());
+        let of = Mutex::new(what(&doc.snapshot()));
+        doc.listen(move |p, _| {
             if let Some(c) = w.upgrade() {
                 c.work.lock().edited = Some(Instant::now());
-                // (another project, or its folder of pictures, may be another place)
-                *c.placed_at.lock() = None;
+                // another project, or another folder for its pictures, may be another place; no other edit is, and a drag makes 120 of them a second
+                let mut of = of.lock();
+                if (&of.0, &of.1, &of.2) != (&p.uuid, &p.path, &p.folders.cache) {
+                    *of = what(p);
+                    *c.placed_at.lock() = None;
+                }
+                drop(of);
                 c.wake()
             }
         });
@@ -259,6 +302,7 @@ impl Cache {
         }
         *at = Some(Instant::now());
         drop(at);
+        self.looked.fetch_add(1, Relaxed);
         let dir = self.dir();
         if *s.dir() == *dir {
             return s;
@@ -268,6 +312,11 @@ impl Cache {
         drop(g);
         self.store.store(s.clone());
         s
+    }
+    /// How often it was asked of the disk where pictures are kept.
+    #[doc(hidden)]
+    pub fn looked(&self) -> u64 {
+        self.looked.load(Relaxed)
     }
     pub fn stats(&self) -> Stats {
         let s = self.store();
@@ -378,7 +427,7 @@ impl Cache {
             }
             None => return None,
         };
-        let mut cmd = q.cmd("kept");
+        let mut cmd = q.cmd_unless("kept", &|| self.quit.load(Acquire))?;
         let tex = packed.unpack(&mut cmd, q).ok()?;
         if from == From::Disk {
             self.disk_hits.fetch_add(1, Relaxed);
@@ -407,7 +456,12 @@ impl Cache {
     }
     /// A picture was drawn for the viewer: it is kept in memory unless the packers are behind.
     pub fn keep(self: &Arc<Self>, plan: &Plan, view: &ViewSettings, frame: i64, info: &RenderInfo, tex: &Tex, fence: Fence) {
-        if !Self::plain(view) || !info.final_() || self.ram.budget() == 0 {
+        if !Self::plain(view) || self.ram.budget() == 0 || self.quit.load(Acquire) {
+            return;
+        }
+        if !info.final_() {
+            // its files have been seen from now on: by the time a picture of them can be kept they have rested
+            let _ = plan.identity();
             return;
         }
         let Ok(id) = plan.identity_now() else { return };
@@ -419,11 +473,12 @@ impl Cache {
         }
         let mut g = self.drawn.lock();
         if g.is_none() {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Drawn>(6);
+            let (tx, rx) = std::sync::mpsc::channel::<Drawn>();
             let me = Arc::downgrade(self);
             sys::spawn("pounce.keep", sys::Qos::UserInitiated, move || {
                 while let Ok(d) = rx.recv() {
                     let Some(me) = me.upgrade() else { return };
+                    let bytes = size_of_picture(&d.tex);
                     autorelease(|| {
                         if d.fence.wait().is_err() {
                             return;
@@ -442,24 +497,31 @@ impl Cache {
                                 drop(g);
                                 // the ruler shows what is in memory
                                 if me.ram.rev.load(Relaxed) % 16 == 0 {
-                                    me.work_cv.notify_all();
+                                    me.work_bell.ring();
                                 }
                             }
                             Err(e) => logw!("cache", "{e:#}"),
                         }
                     });
+                    me.waiting.fetch_sub(bytes, AcqRel);
                 }
             });
             *g = Some(tx);
         }
         if let Some(tx) = &*g {
             // a picture nobody has time for is drawn again: that is all
-            let _ = tx.try_send(Drawn { id, at: (plan.seq.id, frame), tex: tex.clone(), fence });
+            let bytes = size_of_picture(tex);
+            if self.waiting.load(Acquire) + bytes <= WAITING.min(self.ram.budget() / 4).max(6 * bytes) {
+                self.waiting.fetch_add(bytes, AcqRel);
+                if tx.send(Drawn { id, at: (plan.seq.id, frame), tex: tex.clone(), fence }).is_err() {
+                    self.waiting.fetch_sub(bytes, AcqRel);
+                }
+            }
         }
     }
     /// Reads what is kept of the next frames. The last call counts.
     pub fn read_ahead(self: &Arc<Self>, p: &ProjectRef, seq: &SequenceRef, view: &ViewSettings, frames: impl Fn(i64) -> i64) {
-        if !Self::plain(view) || view.altered() || self.settings.lock().mode == Mode::Off {
+        if !Self::plain(view) || view.altered() || self.settings.lock().mode == Mode::Off || self.quit.load(Acquire) {
             return;
         }
         let store = self.store();
@@ -475,23 +537,21 @@ impl Cache {
         if !self.reads.swap(true, AcqRel) {
             self.reading()
         }
-        self.ahead_cv.notify_one();
+        self.ahead_bell.ring();
     }
     fn reading(self: &Arc<Self>) {
-        let me = Arc::downgrade(self);
+        let (me, bell) = (Arc::downgrade(self), self.ahead_bell.clone());
         sys::spawn("pounce.ahead", sys::Qos::UserInitiated, move || {
             while let Some(c) = me.upgrade() {
                 if c.quit.load(Acquire) {
                     return;
                 }
-                let next = {
-                    let mut g = c.ahead.lock();
-                    if g.is_none() {
-                        c.ahead_cv.wait_for(&mut g, Duration::from_secs(10));
-                    }
-                    g.take()
+                let next = c.ahead.lock().take();
+                let Some(a) = next else {
+                    drop(c);
+                    bell.wait(Duration::from_secs(10));
+                    continue;
                 };
-                let Some(a) = next else { continue };
                 let store = c.store();
                 for f in a.frames {
                     // something newer is asked for
@@ -551,8 +611,7 @@ impl Cache {
         s
     }
     fn wake(&self) {
-        self.work.lock().asked = true;
-        self.work_cv.notify_all();
+        self.work_bell.ring()
     }
     /// The thread that renders; it starts when it is needed.
     fn start(self: &Arc<Self>) {
@@ -561,11 +620,15 @@ impl Cache {
         }
         worker::spawn(self)
     }
-    pub fn shutdown(&self) {
+    /// Nothing new begins, and what is going on ends as soon as it can.
+    pub(crate) fn leave(&self) {
         self.quit.store(true, Release);
         *self.drawn.lock() = None;
-        self.ahead_cv.notify_all();
-        self.work_cv.notify_all();
+        self.ahead_bell.ring();
+        self.work_bell.ring()
+    }
+    pub fn shutdown(&self) {
+        self.leave();
         if !self.gate.close(LEAVE) {
             logw!("cache", "a picture is still being written; what is half written is swept away by the next writer")
         }

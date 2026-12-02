@@ -24,6 +24,19 @@ struct Output {
     buffer: u32,
     pairs: BTreeMap<String, [u32; 2]>,
 }
+impl Output {
+    /// Device and channels with a set of loudspeakers.
+    fn with(&self, s: Option<&crate::speakers::Speakers>) -> (String, BTreeMap<String, [u32; 2]>) {
+        let uid = s.filter(|s| !s.device.is_empty()).map_or(&self.uid, |s| &s.device).clone();
+        let mut pairs = self.pairs.clone();
+        if let Some(c) = s.and_then(|s| s.channels) {
+            // (of the default one the identifier is not known here: it is the one that the system has now)
+            let of = if uid.is_empty() { Player::devices().into_iter().find(|d| d.is_default).map(|d| d.uid).unwrap_or_default() } else { uid.clone() };
+            pairs.insert(of, c);
+        }
+        (uid, pairs)
+    }
+}
 #[derive(Default)]
 pub struct Sound {
     pub assets: Arc<MediaAssets>,
@@ -65,12 +78,19 @@ impl Sound {
     pub fn player(&self) -> Option<&Arc<Player>> {
         self.player
             .get_or_init(|| {
+                let room = crate::speakers::room();
                 let o = self.device.lock();
-                let device = if self.none() { DeviceChoice::Null } else { choice(&o.uid) };
-                let cfg = PlayerConfig { device, offsets: o.offsets.clone(), buffer: o.buffer, pairs: o.pairs.clone(), ..Default::default() };
+                let (uid, pairs) = o.with(room.in_use());
+                let device = if self.none() { DeviceChoice::Null } else { choice(&uid) };
+                let cfg = PlayerConfig { device, offsets: o.offsets.clone(), buffer: o.buffer, pairs, ..Default::default() };
                 drop(o);
                 match Player::new(cfg, self.assets.clone()) {
-                    Ok(p) => Some(p),
+                    Ok(p) => {
+                        let (trim, delay) = room.in_use().map_or(Default::default(), |s| (s.trim, s.delay));
+                        p.listen().set_speakers(trim, delay);
+                        p.listen().set_reference(room.reference);
+                        Some(p)
+                    }
                     Err(e) => {
                         loge!("sound", "no audio output: {e:#}");
                         None
@@ -82,9 +102,24 @@ impl Sound {
     /// Play on this device (its identifier); "" follows the system.
     pub fn set_device(&self, uid: &str) {
         self.device.lock().uid = uid.into();
+        let uid = self.device.lock().with(crate::speakers::room().in_use()).0;
         if let Some(p) = self.opened().filter(|_| !self.none()) {
-            p.set_device(choice(uid));
+            p.set_device(choice(&uid));
         }
+    }
+    /// The set of loudspeakers that is in use now (`speakers::room`) takes effect: device, channels, trims, delays, and the reference level.
+    pub fn speakers_changed(&self) {
+        let Some(p) = self.opened() else { return };
+        let room = crate::speakers::room();
+        let (uid, pairs) = self.device.lock().with(room.in_use());
+        let buffer = self.device.lock().buffer;
+        p.set_outputs(buffer, pairs);
+        if !self.none() && p.device_choice() != choice(&uid) {
+            p.set_device(choice(&uid));
+        }
+        let (trim, delay) = room.in_use().map_or(Default::default(), |s| (s.trim, s.delay));
+        p.listen().set_speakers(trim, delay);
+        p.listen().set_reference(room.reference);
     }
     /// The chosen device, "" = the system's default.
     pub fn device(&self) -> String {
@@ -101,7 +136,8 @@ impl Sound {
     /// Frames per callback of the output device (0: as many as it has by itself), and which of its channels left and right go to, by device.
     pub fn set_outputs(&self, buffer: u32, pairs: BTreeMap<String, [u32; 2]>) {
         let mut o = self.device.lock();
-        (o.buffer, o.pairs) = (buffer, pairs.clone());
+        (o.buffer, o.pairs) = (buffer, pairs);
+        let pairs = o.with(crate::speakers::room().in_use()).1;
         drop(o);
         if let Some(p) = self.opened() {
             p.set_outputs(buffer, pairs)
@@ -239,10 +275,7 @@ impl Watch {
     /// Position to show, and where the sound has to start again.
     fn position(&mut self, b: Beat, speed: f64, looped: Option<(Time, Time)>) -> (Time, Option<Time>) {
         let Beat { dev, callbacks, now } = b;
-        let wrap = |p: Time, from: Time| match looped {
-            Some((a, e)) if e > a && speed > 0.0 && p >= e && from < e => a + Time((p - a).0 % (e - a).0),
-            _ => p.max(Time::ZERO),
-        };
+        let wrap = |p: Time, from: Time| wrapped(p, from, looped, speed);
         let since = |t: Instant| now.saturating_duration_since(t);
         let (last, moved_at) = self.seen.unwrap_or((dev, now));
         let moved = last != dev;
@@ -315,13 +348,21 @@ struct Shown {
     t: Time,
     at: Instant,
     speed: f64,
+    looped: Option<(Time, Time)>,
+}
+/// Where a position that went on from `from` is in a loop: it comes back to the beginning at its end.
+fn wrapped(p: Time, from: Time, looped: Option<(Time, Time)>, speed: f64) -> Time {
+    match looped {
+        Some((a, e)) if e > a && speed > 0.0 && p >= e && from < e => a + Time((p - a).0 % (e - a).0),
+        _ => p.max(Time::ZERO),
+    }
 }
 /// An older answer is not gone on from: the holder is stuck, then the others may wait.
 const FRESH: Duration = Duration::from_millis(100);
 impl Shown {
     fn now(&self) -> Option<Time> {
         let d = self.at.elapsed();
-        (d < FRESH).then(|| self.t + Time::from_secs(d.as_secs_f64() * self.speed))
+        (d < FRESH).then(|| wrapped(self.t + Time::from_secs(d.as_secs_f64() * self.speed), self.t, self.looped, self.speed))
     }
 }
 impl Clock {
@@ -430,7 +471,7 @@ impl MasterClock for Clock {
         let (t, back) = st.watch.position(b, speed, looped);
         // before the first sample is heard the position stands
         let speed_now = if st.watch.began.is_some() { 0.0 } else { speed };
-        self.shown.store(Some(Arc::new(Shown { t, at: b.now, speed: speed_now })));
+        self.shown.store(Some(Arc::new(Shown { t, at: b.now, speed: speed_now, looped })));
         self.sound.stalled.store(st.watch.wall.is_some(), Relaxed);
         drop(st);
         if let Some(t) = back {
@@ -700,11 +741,15 @@ mod tests {
         assert!(t[0] >= from && *t.last().unwrap() < from + Time::from_secs(5.0));
         drop(held);
         // it goes on from the last answer at its speed, but not from one that is old
-        let s = |speed, ago: u64| Shown { t: Time::SECOND, at: Instant::now() - Duration::from_millis(ago), speed }.now();
+        let s = |speed, ago: u64| Shown { t: Time::SECOND, at: Instant::now() - Duration::from_millis(ago), speed, looped: None }.now();
         assert_eq!(s(0.0, 20), Some(Time::SECOND));
         assert!(s(1.0, 20).is_some_and(|t| t > Time::SECOND && t < Time::SECOND + Time::from_secs(0.1)));
         assert!(s(-1.0, 20).is_some_and(|t| t < Time::SECOND));
         assert_eq!(s(1.0, 101), None);
+        // in a loop it comes back to the beginning at the end, like the answer itself
+        let end = Time::SECOND + Time::from_secs(0.01);
+        let l = Shown { t: Time::SECOND, at: Instant::now() - Duration::from_millis(20), speed: 1.0, looped: Some((Time::from_secs(0.2), end)) }.now();
+        assert!(l.is_some_and(|t| t >= Time::from_secs(0.2) && t < Time::from_secs(0.4)), "{l:?}");
         c.stop();
         assert!(c.position().is_none());
     }

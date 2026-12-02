@@ -93,6 +93,8 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 })
                 .collect::<Result<_>>()?;
             let (_, info) = app.mutate(a, "Fields", |p| {
+                // (a field with a kind has it)
+                let vals: Vec<(String, String)> = vals.iter().map(|(k, v)| Ok((k.clone(), match pn_model::drawn::field(p, k) { Some(f) => f.read(v)?, None => v.clone() }))).collect::<Result<_>>()?;
                 for id in &ids {
                     let m = p.media_mut(*id)?;
                     for (k, v) in &vals {

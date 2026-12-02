@@ -87,7 +87,7 @@ fn of_clip(c: &Clip) -> Sets<'_> {
 }
 /// What is of a timeline itself and of its tracks, without the clips.
 fn of_timeline(s: &Sequence) -> Sets<'_> {
-    let mut out: Sets = vec![("master".into(), 0, &s.master)];
+    let mut out: Sets = vec![("master".into(), 0, &s.master), (format!("timeline:{}", s.id), 0, &s.sizing)];
     out.extend(s.master_fx.iter().chain(s.picture_fx()).map(|e| (format!("fx:{}", e.id), 0, &e.params)));
     for t in s.tracks() {
         out.push((format!("track:{}", s.track_label(t.id)), 0, &t.audio));
@@ -97,6 +97,12 @@ fn of_timeline(s: &Sequence) -> Sets<'_> {
         of_grade(&mut out, &format!("timeline:{}", s.id), g)
     }
     out
+}
+/// `of_timeline` has a key somewhere.
+fn timeline_has_keys(s: &Sequence) -> bool {
+    let fx = |v: &[Effect]| v.iter().any(|e| e.params.any_animated());
+    let grade = |g: &Arc<Grade>| g.nodes.iter().any(|n| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated()));
+    s.master.any_animated() || s.sizing.any_animated() || fx(&s.master_fx) || s.picture_fx().any(|e| e.params.any_animated()) || s.tracks().any(|t| t.audio.any_animated() || fx(&t.afx)) || s.grade.as_ref().is_some_and(grade)
 }
 fn of_group(g: &GradeGroup) -> Sets<'_> {
     let mut out = vec![];
@@ -115,7 +121,7 @@ fn compare(out: &mut Vec<Lost>, before: Sets, after: Sets, what: What) {
             let times = |k: &[Keyframe]| k.iter().map(|k| k.t).collect::<Vec<_>>();
             let gone = match now {
                 None => true,
-                Some(n) => what == What::Any && n != k || what == What::Times && times(n) != times(k),
+                Some(n) => what == What::Any && (n != k || new.2.axes(&v.id) != old.axes(&v.id)) || what == What::Times && times(n) != times(k),
             };
             if gone {
                 out.push(Lost { of: of.clone(), param: v.id.to_string(), times: k.iter().map(|k| k.t.secs()).collect(), keys: now.is_some() })
@@ -140,7 +146,10 @@ fn lost(before: &Project, after: &Project, what: What) -> Vec<Lost> {
     let mut out = vec![];
     for (id, s) in &after.sequences {
         let Some(w) = before.seq(*id).filter(|w| !Arc::ptr_eq(w, s)) else { continue };
-        compare(&mut out, of_timeline(w), of_timeline(s), what);
+        // (its names are made of text, and hardly ever is there a key)
+        if timeline_has_keys(w) {
+            compare(&mut out, of_timeline(w), of_timeline(s), what);
+        }
         let mut all: Option<HashMap<Id, &ClipRef>> = None;
         for t in s.tracks() {
             let old = w.track(t.id);
@@ -288,6 +297,33 @@ pub(crate) mod tests {
         });
         p.active_sequence = id;
         p
+    }
+    /// Keyframes of axes that go another way are not the same any more, though they are at the same times with the same values; and those of axes are keyframes that are lost.
+    #[test]
+    fn ways_of_axes_are_looked_at() {
+        let p = kit(1);
+        let s = schemas::clip_video();
+        let with = |f: &dyn Fn(&mut ParamSet)| {
+            let mut q = p.clone();
+            let (sid, id) = (q.active_sequence, q.active().unwrap().video[0].clips[0].id);
+            f(&mut q.clip_mut(sid, id).unwrap().video);
+            q
+        };
+        let keys = |v: &mut ParamSet| {
+            v.set_keys(s, "position", vec![Keyframe::vec(Time::ZERO, [1.0, 2.0, 0.0, 0.0]), Keyframe::vec(Time::SECOND, [5.0, 9.0, 0.0, 0.0])]).unwrap();
+            v.separate(s, "position").unwrap()
+        };
+        let a = with(&keys);
+        let b = with(&|v| {
+            keys(v);
+            v.change_keys(s, "position", |c, l| Ok(l.iter().map(|k| if c == Some(1) { k.with(pn_model::Interp::Bezier) } else { *k }).collect())).unwrap();
+        });
+        assert_eq!(a.active().unwrap().video[0].clips[0].video.keys("position"), b.active().unwrap().video[0].clips[0].video.keys("position"));
+        let names = |x: &Project, y: &Project, w: What| lost(x, y, w).into_iter().map(|l| (l.param, l.keys)).collect::<Vec<_>>();
+        assert_eq!(names(&a, &b, What::Any), [("position".to_string(), true)]);
+        assert!(names(&a, &a.clone(), What::Any).is_empty() && names(&a, &b, What::Times).is_empty());
+        let still = with(&|v| v.set(s, "position", [3.0, 4.0, 0.0, 0.0], None).unwrap());
+        assert_eq!(names(&a, &still, What::Value), [("position".to_string(), false)]);
     }
     /// Some edit that nobody meant: clips go, come, change places, and take what is of others.
     pub(crate) fn muddled(p: &Project, seed: u64) -> Project {

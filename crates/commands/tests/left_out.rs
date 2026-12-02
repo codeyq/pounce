@@ -501,12 +501,12 @@ fn kept(op: &str, st: &str) -> bool {
     let document = captions || ["edl", "fcpxml", "xmeml", "marker_edl", "otio"].contains(&op);
     let any = |l: &[&str]| l.contains(&name);
     // a document is of what lies on the timeline
-    document && of == "timeline" && any(&["timeline.name", "timeline.size", "timeline.pixel_aspect", "timeline.sample_rate", "timeline.enabled"])
+    document && of == "timeline" && any(&["timeline.name", "timeline.size", "timeline.pixel_aspect", "timeline.sample_rate", "timeline.enabled", "timeline.decompose", "timeline.position_lock", "timeline.ripple_markers"])
         // what a delivery of it aims at; scaling where the shapes are the same (else it is spelled out on the clips: size, settings)
         || document && of == "timeline" && any(&["timeline.peak_nits", "timeline.loudness_lufs", "timeline.true_peak", "timeline.scaling"])
-        || (captions || op == "marker_edl") && of == "timeline" && any(&["marks", "timeline grade", "timeline.note"])
+        || (captions || op == "marker_edl") && of == "timeline" && (any(&["marks", "timeline grade", "timeline.note"]) || name.starts_with("output_sizing."))
         // how Pounce shows it
-        || captions && any(&["clip.name", "clip.label", "clip.note", "track.name", "track.label", "track.locked", "track.solo", "track.sync_lock", "track.target", "track.auto_select", "track.height"])
+        || captions && any(&["clip.name", "clip.label", "clip.note", "clip.keys_go", "track.name", "track.label", "track.locked", "track.position_lock", "track.solo", "track.sync_lock", "track.target", "track.auto_select", "track.height"])
         || document && of == "caption" && name == "clip.name"
         // nothing to be seen of it: a fade's curve without a fade, a shadow and a stroke that are not there, scaling where the shapes are the same
         || name.contains("fade_curve") || name.contains("fade_in_curve") || name.contains("fade_out_curve")
@@ -521,7 +521,7 @@ fn kept(op: &str, st: &str) -> bool {
         || op == "place replace" && any(&["clip.color_space", "clip.range", "clip.name", "renamed", "clip.reverse", "reverse", "speed", "clip.freeze", "frozen", "ramp"])
         || op == "speed set" && any(&["clip.reverse", "reverse"])
         // no attributes, and no parts of a grade
-        || op.starts_with("edit paste_attributes") && any(&["clip.name", "clip.enabled", "clip.label", "clip.note", "clip.retime", "clip.preserve_pitch", "disabled", "renamed", "label", "retime quality", "sound disabled", "grade group"])
+        || op.starts_with("edit paste_attributes") && any(&["clip.name", "clip.enabled", "clip.label", "clip.note", "clip.keys_go", "clip.retime", "clip.flow_range", "clip.flow_quality", "clip.preserve_pitch", "disabled", "renamed", "label", "retime quality", "sound disabled", "grade group"])
         || op == "grade_node copy_to" && any(&["node_object.label", "node_object.label_color", "node_object.enabled", "node off", "node label", "grade off"])
         || op == "timeline duplicate" && name == "timeline.name"
 }

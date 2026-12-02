@@ -163,8 +163,11 @@ fn graphics_and_outlines() {
         (json!({"op": "add", "type": "shape", "dur": "-1"}), "-1"),
         (json!({"op": "add", "type": "shape", "values": {"nothing": 1}}), "nothing"),
         (json!({"op": "add", "type": "callout.magnifier"}), "clip"),
-        (json!({"op": "add", "type": "callout.magnifier", "clip": f.v, "at": 1}), "at"),
-        (json!({"op": "add", "type": "callout.magnifier", "clip": f.v, "dur": 1}), "dur"),
+        (json!({"op": "add", "type": "callout.magnifier", "clip": f.v, "at": 99}), "at"),
+        (json!({"op": "add", "type": "callout.magnifier", "clip": f.v, "dur": 0}), "dur"),
+        (json!({"op": "add", "type": "shape", "points": [[0, 0], [1, 0], [1, 1]]}), "type=path"),
+        (json!({"op": "add", "type": "shape", "values": {"type": "path"}, "points": [[0, 0], [1, 0]]}), "points"),
+        (json!({"op": "add", "type": "shape", "smooth": true}), "points"),
         (json!({"op": "add", "type": "callout.magnifier", "clip": f.v, "track": "V2"}), "track"),
         (json!({"op": "add", "type": "callout.magnifier", "clip": f.s}), "sound"),
     ] {
@@ -172,13 +175,15 @@ fn graphics_and_outlines() {
     }
     bad.rehearsed(app, "generator", json!({"op": "add", "type": "shape", "at": 1, "dur": 1, "track": "V3"}));
     bad.rehearsed(app, "generator", json!({"op": "add", "type": "callout.magnifier", "clip": f.v}));
+    bad.rehearsed(app, "generator", json!({"op": "add", "type": "callout.magnifier", "clip": f.v, "at": 1, "dur": 1}));
+    bad.rehearsed(app, "generator", json!({"op": "add", "type": "shape", "at": 1, "values": {"type": "path"}, "points": [[0.1, 0.1], [0.9, 0.1], [0.5, 0.9]], "smooth": true}));
     let fx = ok(app, "fx", json!({"op": "add", "target": f.v, "type": "gaussian_blur"}))["fx"][0].as_str().unwrap().to_string();
     let sh = ok(app, "mask", json!({"op": "add", "target": fx, "shape": "ellipse"}))["shape"].to_string();
     let snd = ok(app, "fx", json!({"op": "add", "target": f.s, "type": "reverb"}))["fx"][0].as_str().unwrap().to_string();
     for (a, w) in [
         (json!({"op": "add", "target": "fx:99999", "shape": "ellipse"}), "99999"),
         (json!({"op": "add", "target": snd, "shape": "ellipse"}), "video effect"),
-        (json!({"op": "add", "target": f.v, "shape": "ellipse"}), "effect"),
+        (json!({"op": "add", "target": f.s, "shape": "ellipse"}), "sound"),
         (json!({"op": "add", "target": fx, "shape": "nix"}), "nix"),
         (json!({"op": "add", "target": fx}), "points"),
         (json!({"op": "add", "target": fx, "shape": "ellipse", "points": [[0, 0], [1, 0], [1, 1]]}), "points"),
@@ -220,7 +225,10 @@ fn graphics_and_outlines() {
         (json!({"op": "attach", "clip": f.v, "follower": f.s, "points": [[0.5, 0.5]]}), "not on a video track"),
         (json!({"op": "attach", "clip": f.v, "follower": "clip:99999", "points": [[0.5, 0.5]]}), "99999"),
         (json!({"op": "attach", "clip": f.v, "follower": f.title, "points": [[0.5, 0.5]], "every": 3}), "every"),
-        (json!({"op": "attach", "clip": f.v, "follower": f.title, "target": fx}), "target"),
+        (json!({"op": "attach", "clip": f.v, "follower": f.title, "target": fx}), "moving picture"),
+        (json!({"op": "attach", "follower": f.title, "target": fx, "points": [[0.5, 0.5]]}), "not both"),
+        (json!({"op": "attach", "follower": f.title, "target": "window:99999"}), "99999"),
+        (json!({"op": "attach", "follower": f.title, "target": f.v}), "no track"),
     ] {
         bad.no(app, "motion_track", a, &[w]);
     }

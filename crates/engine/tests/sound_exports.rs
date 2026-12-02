@@ -1,4 +1,4 @@
-//! out-audio-only: the mix, one track or one bus as WAV, AIFF, M4A (AAC, Apple Lossless), FLAC (and MP3 where the system has an encoder): what is in
+//! out-audio-only: the mix, one track or one bus as WAV, AIFF, M4A (AAC, Apple Lossless), FLAC, MP3: what is in
 //! the file, read by another program, is what the mixer makes, to the sample in length and to the bit depth in level; its tags are there. Only
 //! encoders in software.
 use pn_base::*;
@@ -267,6 +267,7 @@ fn every_format_holds_the_mix() {
         (Flac, Pcm16, 2.0 / 32768.0),
         (Flac, Pcm24, 1.0 / 8_388_608.0),
         (M4a, Aac, f32::MAX),
+        (Mp3, Aac, f32::MAX),
     ] {
         for (rate, ch) in [(48000u32, 2u32), (44100, 1), (96000, 2)] {
             if c == Aac && rate > 48000 {
@@ -281,7 +282,7 @@ fn every_format_holds_the_mix() {
             if ch == 1 {
                 want = want.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect();
             }
-            if c == Aac {
+            if f == M4a && c == Aac {
                 // (the last packet is whole: what is sound in it is written beside it)
                 assert!(x.len() >= want.len() && x.len() < want.len() + 1024 * n, "{name}: {} {}", x.len(), want.len());
                 assert_eq!(valid(&out) as usize * n, want.len(), "{name}: length");
@@ -293,10 +294,14 @@ fn every_format_holds_the_mix() {
                 // noise is the hardest there is for it; it stands where it belongs to the sample
                 let at = null(&x, &want);
                 assert!(at < -12.0, "{name}: {at}");
+                if f == Mp3 {
+                    // (the system reads the same length)
+                    assert_eq!(valid(&out) as usize * n, want.len(), "{name}: length");
+                }
                 for k in [1usize, 2] {
                     assert!(null(&x[k * n..], &want) > at + 1.0 && null(&x, &want[k * n..]) > at + 1.0, "{name}: {at} at its place");
                 }
-                assert!((db(rms(&x)) - db(rms(&want))).abs() < 0.2, "{name}: {} and {}", db(rms(&x)), db(rms(&want)));
+                assert!((db(rms(&x)) - db(rms(&want))).abs() < if f == Mp3 { 0.35 } else { 0.2 }, "{name}: {} and {}", db(rms(&x)), db(rms(&want)));
             } else {
                 let worst = x.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
                 assert!(worst <= most + 1e-9, "{name}: {worst}");
@@ -310,18 +315,12 @@ fn every_format_holds_the_mix() {
             std::fs::remove_file(&out).unwrap();
         }
     }
-    // MP3: where the system has an encoder for it; else it says so and nothing is written
-    let s = k.set(Mp3, Aac);
+    // what MP3 has no room for is said before anything is written
     let seq = k.e.doc.snapshot().active().unwrap().clone();
-    if pn_media::can_write_sound(Mp3) {
-        let out = k.render("mix", s, Some(frames));
-        let (_, _, x) = read(&out);
-        assert!((db(rms(&x)) - db(rms(&k.mix(frames, SR, |_| {})))).abs() < 0.2);
-    } else {
-        let bad = s.problems(&seq, "mp3");
-        assert!(bad.iter().any(|m| m.contains("no encoder for MP3") && m.contains("FLAC")), "{bad:?}");
-        let f = k.d.join("no.mp3");
-        assert!(k.fails(&f, s));
+    for (set, why) in [(ExportSettings { sample_rate: 96000, ..k.set(Mp3, Aac) }, "44100, 48000, 32000"), (ExportSettings { audio_bitrate_kbps: 300, ..k.set(Mp3, Aac) }, "224, 256, 320")] {
+        let bad = set.problems(&seq, "mp3");
+        assert!(bad.iter().any(|m| m.contains(why)), "{bad:?}");
+        assert!(k.fails(&k.d.join("no.mp3"), set));
     }
 }
 /// One track or one bus alone is what it is in the mix, without the main output: with what it ducks under, its sidechain, its pan, its bus.

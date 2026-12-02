@@ -646,3 +646,30 @@ fn captions_snap_to_what_is_said() {
     assert!(e.contains("nobody says anything"), "{e}");
     assert_eq!(state(&seq(&k)), before);
 }
+/// A caption that lies beside the clip that it is linked to is not copied with it, nor counted, and that is said; by itself it is (G-97 h).
+#[test]
+fn what_is_not_copied_with_a_clip_is_said() {
+    let k = kit("captions-copied", [320, 180], 4);
+    let v = seq(&k).video[0].clips[0].id;
+    k.ok("place", json!({"source": {"kind": "generator", "generator": "solid", "duration": "4"}, "mode": "append"}));
+    let mut ids: Vec<Id> = vec![];
+    for (at, text) in [(0.5, "over"), (2.5, "behind")] {
+        let o = k.ok("subtitle", json!({"op": "add", "text": text, "at": at, "dur": 1.0}));
+        ids.push(o["clip"].as_str().or(o["clips"][0].as_str()).unwrap_or_else(|| panic!("{o}"))[5..].parse().unwrap());
+    }
+    let mut p = Project::clone(&k.p());
+    pn_model::edit::link_captions(&mut p, seq(&k).id, &[(ids[0], v), (ids[1], v)]).unwrap();
+    k.app.engine.doc.reset(p);
+    // (made shorter by hand, without a ripple)
+    k.ok("trim", json!({"op": "resize", "clip": format!("clip:{v}"), "edge": "tail", "to": "2", "linked": false}));
+    let o = k.ok("edit", json!({"op": "copy", "clips": [format!("clip:{v}")]}));
+    assert!(o["copied"] == 2 && o["warnings"].to_string().contains("one caption"), "{o}");
+    k.ok("edit", json!({"op": "paste", "at": "8", "mode": "insert"}));
+    assert_eq!(seq(&k).video[0].clips.last().unwrap().end(), Time::from_secs(10.0));
+    let mut all: Vec<(i64, String)> = state(&seq(&k)).into_iter().flatten().map(|c| (c.0, c.2)).collect();
+    all.sort();
+    assert_eq!(all, [(13, "over".to_string()), (63, "behind".into()), (213, "over".into())]);
+    let o = k.ok("edit", json!({"op": "copy", "clips": [format!("clip:{}", ids[1])], "linked": false}));
+    assert!(o["copied"] == 1 && o["warnings"].is_null(), "{o}");
+    check(&k, "copied");
+}

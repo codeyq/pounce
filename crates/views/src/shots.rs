@@ -304,7 +304,8 @@ impl Shots {
             // what is not in this list belongs to another one
             let i = match l {
                 Some(l) => find(l)? as i32,
-                None => 0,
+                None if dy == 0 => return None,
+                None => return keys.first().cloned(),
             };
             let j = match dy {
                 i32::MIN => 0,

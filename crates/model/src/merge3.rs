@@ -30,7 +30,7 @@ pub fn merge(base: &Project, ours: &Project, theirs: &Project) -> std::result::R
         Ok(p) => p,
         Err(e) => return Err(vec![Conflict { object: "project".into(), field: String::new(), text: format!("{e:#}") }]),
     };
-    p.media = items(&base.media, &ours.media, &theirs.media, "media", &mut c, &|m: &mut MediaItem, o: &MediaItem| m.offline = o.offline);
+    p.media = items(&base.media, &ours.media, &theirs.media, "media", &mut c, &|m: &mut MediaItem, o: &MediaItem| m.offline = o.offline).into();
     // timelines
     let ids: BTreeSet<Id> = base.sequences.keys().chain(ours.sequences.keys()).chain(theirs.sequences.keys()).copied().collect();
     for id in ids {
@@ -241,7 +241,9 @@ pub fn value(b: Option<&Value>, o: Option<&Value>, t: Option<&Value>, object: &s
         }
     };
     // a member that one side does not have is an empty one: sparse files leave out defaults
-    let whole = [b, o, t].iter().any(|v| matches!(v, Some(Value::Object(_))));
+    // (keyframes of axes and those of the whole are one thing: of two changes of them one holds)
+    let axes = [b, o, t].into_iter().flatten().any(|v| v.get("k").is_some_and(Value::is_array) && v.get("axes").is_some_and(Value::is_array));
+    let whole = !axes && [b, o, t].iter().any(|v| matches!(v, Some(Value::Object(_))));
     if let (true, Some(mb), Some(mo), Some(mt)) = (whole, obj(b), obj(o), obj(t)) {
         let mut m = Map::new();
         let mut keys: Vec<&String> = mo.keys().collect();
@@ -305,6 +307,7 @@ impl Conflicts for Vec<Conflict> {
 mod tests {
     use super::*;
     use crate::edit as ed;
+    use crate::params::{Keyframe, ParamSet};
     fn film() -> (Project, Id, Vec<Id>) {
         let mut p = Project::default();
         let s = ed::new_sequence(&mut p, "A", FrameRate::new(25, 1), 64, 64, 2, 1).unwrap();
@@ -316,6 +319,36 @@ mod tests {
             ids.extend(r.video);
         }
         (p, s, ids)
+    }
+    /// One moved a keyframe of the whole, the other gave every axis its own (which says the same at its times): they are two changes of one thing, and what is there stays.
+    #[test]
+    fn keyframes_of_axes_and_of_the_whole_are_one_thing() {
+        let s = crate::schemas::clip_video();
+        let of = |f: &dyn Fn(&mut ParamSet)| {
+            let mut p = ParamSet::default();
+            p.set_keys(s, "position", vec![Keyframe::vec(Time::ZERO, [0.0; 4]), Keyframe::vec(Time::SECOND, [10.0, 20.0, 0.0, 0.0])]).unwrap();
+            f(&mut p);
+            serde_json::to_value(&p).unwrap()
+        };
+        let was = of(&|_| {});
+        let moved = of(&|p| p.add_key(s, "position", Keyframe::vec(Time::SECOND, [50.0, 60.0, 0.0, 0.0])).unwrap());
+        let apart = of(&|p| p.separate(s, "position").unwrap());
+        for (o, t) in [(&moved, &apart), (&apart, &moved)] {
+            let mut said: Vec<Conflict> = vec![];
+            let v = value(Some(&was), Some(o), Some(t), "clip:1", "", &mut said).unwrap();
+            assert_eq!((&v, said.len()), (o, 1), "{said:?}");
+            let p: ParamSet = serde_json::from_value(v).unwrap();
+            assert_eq!(serde_json::to_value(&p).unwrap(), *o, "read as it was written");
+        }
+        // one change alone is taken, and another parameter beside it
+        let mut said: Vec<Conflict> = vec![];
+        let mut other = apart.clone();
+        other["opacity"] = json!(40);
+        assert_eq!(value(Some(&was), Some(&was), Some(&apart), "", "", &mut said), Some(apart.clone()));
+        let mut mine = was.clone();
+        mine["rotation"] = json!(5);
+        let both = value(Some(&was), Some(&mine), Some(&other), "", "", &mut said).unwrap();
+        assert!(said.is_empty() && both["rotation"] == 5 && both["opacity"] == 40 && both["position"] == apart["position"]);
     }
     fn strict(p: &Project) -> Value {
         let mut v = serde_json::to_value(p).unwrap();

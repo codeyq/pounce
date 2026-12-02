@@ -33,6 +33,10 @@ pub struct Variant {
     pub tracks: BTreeMap<Id, Id>,
     /// Clips as they were made, by the clips they follow: what differs from that was changed by hand.
     pub made: BTreeMap<String, Arc<Clip>>,
+    /// What the master gave beside clips when it was followed last (its tracks, mixer, grade, effects of tracks and of the whole, in ids of the variant): what
+    /// differs from that was changed by hand. None: it was made before that was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub laid: Option<Arc<Sequence>>,
     /// The master when it was followed last.
     pub seen: u64,
 }

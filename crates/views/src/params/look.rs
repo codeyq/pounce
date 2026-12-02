@@ -46,6 +46,8 @@ pub enum Pick {
     Working,
     Output,
     AnySpace,
+    /// What a node works on: a space, or L*a*b*; the working space where none is chosen.
+    NodeSpace,
     Fonts,
     Luts,
     Rates,
@@ -57,6 +59,7 @@ pub enum Pick {
     SoundOf,
     /// The subtitles that show, or one track of them (pictures of a render).
     BurnOf,
+    MatteOf,
     /// Media of the project that have a picture (image wipes).
     Pictures,
     /// Sounds of the pool that an impulse response can be.
@@ -147,7 +150,7 @@ fn make(schema: &'static ParamSchema, d: &'static ParamDef) -> Look {
     p.choices = choices(d);
     p.preview = true;
     p.animatable = !own && !matches!(d.ty, ParamType::Str) && schema.id != "transform_node";
-    p.multiline = matches!((schema.id, d.id), ("title", "text") | ("job", "metadata") | (_, "note") | ("project", "lut_dirs"));
+    p.multiline = matches!((schema.id, d.id), ("title" | "shape.text", "text") | (_, "matrix") | ("job", "metadata") | (_, "note") | ("project", "lut_dirs"));
     p.help = help(schema.id, d);
     p.ratio = d.id == "zoom" && d.ty == ParamType::Vec2;
     p.comp_names = comps(schema.id, d);
@@ -170,7 +173,7 @@ fn factor(schema: &str, d: &ParamDef) -> f32 {
         ("node", "mix" | "key_gain") | ("window", "opacity" | "softness" | "center" | "size" | "track_scale" | "track_pos") | ("mixer", "opacity") => true,
         ("title", "position" | "max_width" | "line_spacing") => true,
         // levels of a key stand as its clean levels do
-        ("node", "qual_clip") => false,
+        ("node", "qual_clip") | ("window", "matte_clip") => false,
         ("clip_video", "motion_blur" | "stab_zoom") => true,
         // choices and counts are not parts of one, whatever they are called
         _ if d.ty.discrete() => false,
@@ -218,8 +221,10 @@ fn comps(schema: &str, d: &ParamDef) -> &'static [&'static str] {
         ("window" | "shape_mask", "size") | (_, "region_size") => &["W", "H"],
         ("window", "softness") => &["L", "R", "T", "B"],
         ("node", "qual_hue") | ("beauty", "hue") => names(&["C", "W", "S"], &["中", "宽", "柔"]),
-        ("node", "qual_clean") => names(&["N", "B", "W", "~"], &["噪", "黑", "白", "糊"]),
+        ("node", id) if id.starts_with("slice_") && !id.ends_with("_soft") => names(&["D", "S", "H", "C"], &["密", "饱", "相", "心"]),
+        ("node", "qual_clean") | ("window", "matte_clean") => names(&["N", "B", "W", "~"], &["噪", "黑", "白", "糊"]),
         ("node", "curve_mix") => &["Y", "R", "G", "B"],
+        ("window", "matte_clip") => names(&["L", "H"], &["低", "高"]),
         ("node", i) if i.starts_with("qual_") => names(&["L", "H", "l", "h"], &["低", "高", "柔", "柔"]),
         ("node", "hdr_ranges") => names(&["B", "D", "S", "F"], &["黑", "暗", "影", "衰"]),
         ("node", "hdr_ranges2") => names(&["L", "H", "S", "–"], &["亮", "高", "镜", "–"]),
@@ -254,15 +259,17 @@ fn pick_of(schema: &str, d: &ParamDef) -> Pick {
         ("project", "working") => Pick::Working,
         ("project" | "timeline", "output") => Pick::Output,
         (_, "in_space" | "out_space") => Pick::AnySpace,
+        ("node", "node_space") => Pick::NodeSpace,
         ("title", "font") => Pick::Fonts,
-        ("media" | "project" | "node_object", "lut" | "look") | ("lut", "path") => Pick::Luts,
+        ("media" | "project" | "node_object", "lut" | "look") | ("project", "viewer_lut" | "feed_lut" | "scopes_lut") | ("lut", "path") => Pick::Luts,
         ("project" | "timeline", "rate") => Pick::Rates,
         ("track_audio", "duck_source") => Pick::Tracks,
         ("track_audio", "gate_key" | "comp_key") => Pick::Keys,
-        ("matte_wipe", "media") => Pick::Pictures,
+        ("matte_wipe", "media") | ("node", "matte") => Pick::Pictures,
         ("convolution", "ir") => Pick::Responses,
         ("job", "audio_of") => Pick::SoundOf,
         ("job", "burn_track") => Pick::BurnOf,
+        ("job", "matte_of") => Pick::MatteOf,
         ("job", "color_space") => Pick::JobOutput,
         ("job", "tag_primaries") => Pick::TagPrimaries,
         ("job", "tag_transfer") => Pick::TagTransfer,
@@ -286,7 +293,7 @@ pub fn intern(s: &str) -> &'static str {
 /// Name of a parameter in the language of the interface: sentence case, without the list of its components (which have names of their own).
 pub fn param_name(d: &ParamDef) -> &'static str {
     thread_local! { static C: RefCell<HashMap<usize, &'static str>> = RefCell::default(); }
-    if d.id == "qual_clean" {
+    if matches!(d.id, "qual_clean" | "matte_clean") {
         return pick("Clean-up", "清理");
     }
     let raw = pick(d.en, d.zh);
@@ -350,6 +357,16 @@ pub fn group_name(id: &str) -> &'static str {
 }
 /// (parameter, choice, English, 中文)
 const OF_PARAM: &[(&str, &str, &str, &str)] = &[
+    ("hdr_space", "light", "Light", "光"),
+    ("hdr_space", "perceptual", "Perceptual", "感知均匀"),
+    ("qual_mode", "volume", "3D", "三维"),
+    ("qual_space", "rgb", "RGB", "RGB"),
+    ("qual_space", "yuv", "YUV", "YUV"),
+    ("qual_space", "lab", "Lab", "Lab"),
+    ("qual_space", "hsl", "HSL", "HSL"),
+    ("join", "average", "Average", "取平均"),
+    ("join", "sum", "Sum of changes", "改动相加"),
+    ("matte_channel", "alpha", "Alpha", "Alpha 通道"),
     ("key_combine", "multiply", "Both", "两者相交"),
     ("key_combine", "add", "Add", "相加"),
     ("key_combine", "subtract", "Own minus connected", "自身减去连接的"),
@@ -361,6 +378,12 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("retime", "nearest", "Nearest frame", "最近帧"),
     ("retime", "blend", "Frame blend", "帧混合"),
     ("retime", "optical_flow", "Optical flow", "光流"),
+    ("flow_range", "small", "Small", "小"),
+    ("flow_range", "medium", "Medium", "中"),
+    ("flow_range", "large", "Large", "大"),
+    ("flow_quality", "faster", "Faster", "更快"),
+    ("flow_quality", "better", "Better", "更好"),
+    ("flow_quality", "best", "Best", "最好"),
     ("range", "auto", "Auto", "自动"),
     ("stab_mode", "translation", "Position", "位置"),
     ("stab_mode", "similarity", "Position, rotation, size", "位置、旋转和大小"),
@@ -373,8 +396,19 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("mode", "bypass", "Bypass", "旁路"),
     ("drt", "pounce", "Pounce", "Pounce"),
     ("drt", "filmic", "Filmic", "Filmic"),
-    ("drt", "aces", "ACES", "ACES"),
+    ("drt", "aces", "ACES tone", "ACES 影调"),
+    ("drt", "aces2", "ACES 2.0", "ACES 2.0"),
     ("drt", "hue", "True hue", "保色相"),
+    ("sdr_to_hdr", "direct", "As it is", "原样"),
+    ("sdr_to_hdr", "expand", "Expanded", "扩展"),
+    ("hdr_to_sdr", "render", "Rendered", "渲染"),
+    ("hdr_to_sdr", "bt2408", "BT.2408", "BT.2408"),
+    ("gamut_limit", "none", "None", "无"),
+    ("gamut_limit", "p3", "P3", "P3"),
+    ("gamut_limit", "rec709", "Rec.709", "Rec.709"),
+    ("white", "own", "Output's own", "输出自带"),
+    ("white", "d60", "D60", "D60"),
+    ("white", "dci", "DCI", "DCI"),
     ("sample_rate", "22050", "22.05 kHz", "22.05 kHz"),
     ("sample_rate", "32000", "32 kHz", "32 kHz"),
     ("sample_rate", "44100", "44.1 kHz", "44.1 kHz"),
@@ -498,6 +532,8 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
         of_job().map_or(String::new(), |q| q.audio.iter().map(|t| (t.id, &t.name)).chain(q.buses.iter().map(|b| (b.id, &b.name))).map(|(i, n)| format!("{i} {n}\u{1}")).collect())
     } else if p == Pick::BurnOf {
         of_job().map_or(String::new(), |q| q.subs.iter().map(|t| format!("{} {}\u{1}", t.id, t.name)).collect())
+    } else if p == Pick::MatteOf {
+        of_job().map_or(String::new(), |q| keyed_nodes(&q).into_iter().map(|(k, n)| format!("{k} {n}\u{1}")).collect())
     } else if matches!(p, Pick::Tracks | Pick::Keys) { s.and_then(|s| s.seq()).map_or(String::new(), |q| q.audio.iter().map(|t| format!("{} {}\u{1}", t.id, t.name)).collect()) } else { String::new() };
     let pics: String = if matches!(p, Pick::Pictures | Pick::Responses) { of_pool(p, s).into_iter().map(|(k, n)| format!("{k}\u{1}{n}\u{1}")).collect() } else { String::new() };
     let key = (p, zh(), format!("{cur}\u{0}{auto}\u{0}{fonts}{tracks}{pics}"));
@@ -523,6 +559,11 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
         }
         Pick::Working => spaces(&|s| s.cat == Cat::Working),
         Pick::Output => spaces(&|s| s.cat == Cat::Display || s.id == "hlg"),
+        Pick::NodeSpace => {
+            let mut v = vec![Choice::new("", pick("Working space", "工作空间")), Choice::new("lab", "CIE L*a*b*")];
+            v.extend(spaces(&|_| true));
+            v
+        }
         Pick::AnySpace => {
             let mut v = vec![Choice::new("", tr("ui.auto").text)];
             v.extend(spaces(&|_| true));
@@ -562,6 +603,13 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
             }
             v
         }
+        Pick::MatteOf => {
+            let mut v = vec![Choice::new("", tr("queue.the_picture").text)];
+            if let Some(q) = of_job() {
+                v.extend(keyed_nodes(&q).into_iter().map(|(k, n)| Choice::new(intern(&k), intern(&n))));
+            }
+            v
+        }
         Pick::BurnOf => {
             let mut v = vec![Choice::new("", tr("queue.burn_shown").text)];
             if let Some(q) = of_job() {
@@ -582,6 +630,7 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
         let name = match p {
             Pick::Luts | Pick::Responses => file_name_of(cur),
             // a track that is not there any more
+            Pick::MatteOf => tr("queue.node_gone").to_string(),
             Pick::Tracks | Pick::Keys | Pick::SoundOf | Pick::BurnOf => tr("sound.source_gone").to_string(),
             _ => cur.to_string(),
         };
@@ -591,6 +640,20 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
     let out: (&'static [Choice<'static>], usize) = (Box::leak(v.into_boxed_slice()), i);
     C.with_borrow_mut(|c| c.insert(key, out));
     out
+}
+/// The nodes of a timeline that have a key to render, with the clip they are of.
+fn keyed_nodes(q: &pn_model::Sequence) -> Vec<(String, String)> {
+    use pn_model::schemas::{self, np};
+    let keyed = |n: &pn_model::Node| !n.windows.is_empty() || n.key_in != 0 || n.kind == NodeType::Corrector && (n.params.get(schemas::node(), np::QUAL_ON, pn_base::Time::ZERO)[0] > 0.0 || pn_model::mattes::matte(n).is_some());
+    let of = |k: pn_base::Id, what: String, g: &pn_model::Grade| -> Vec<(String, String)> {
+        let name = |i: usize, n: &pn_model::Node| if n.label.is_empty() { format!("{what} · {:02}", i + 1) } else { format!("{what} · {:02} {}", i + 1, n.label) };
+        g.nodes.iter().enumerate().filter(|x| keyed(x.1)).map(|(i, n)| (format!("node:{k}/{}", n.id), name(i, n))).collect()
+    };
+    let clips = q.video.iter().enumerate().flat_map(|(i, t)| t.clips.iter().map(move |c| (i, c)));
+    let mut v: Vec<_> = clips.flat_map(|(i, c)| c.grade.iter().flat_map(move |g| of(c.id, if c.name.is_empty() { format!("V{}", i + 1) } else { format!("V{} {}", i + 1, c.name) }, g)).collect::<Vec<_>>()).collect();
+    v.extend(q.grade.iter().flat_map(|g| of(q.id, q.name.clone(), g)));
+    v.truncate(400);
+    v
 }
 /// What can drive an image wipe: everything with a picture in the project, stills first.
 fn of_pool(p: Pick, s: Option<&Session>) -> Vec<(String, String)> {
@@ -602,7 +665,12 @@ fn of_pool(p: Pick, s: Option<&Session>) -> Vec<(String, String)> {
         v.sort_by_key(|m| (m.name.to_lowercase(), m.id));
         return v.into_iter().take(400).map(|m| (m.path.clone(), m.name.clone())).collect();
     }
-    let mut v: Vec<_> = s.f.p.media.values().filter(|m| m.info.has_video() && !trash.contains(&m.bin)).collect();
+    pictures_of(&s.f.p)
+}
+/// Pictures and clips of the pool by their addresses, stills first.
+pub fn pictures_of(p: &pn_model::Project) -> Vec<(String, String)> {
+    let trash: Vec<pn_base::Id> = p.bins.iter().filter(|b| b.trash).map(|b| b.id).collect();
+    let mut v: Vec<_> = p.media.values().filter(|m| m.info.has_video() && !trash.contains(&m.bin)).collect();
     v.sort_by_key(|m| (!m.info.is_still(), m.name.to_lowercase(), m.id));
     v.into_iter().take(400).map(|m| (format!("media:{}", m.id), m.name.clone())).collect()
 }
@@ -736,7 +804,9 @@ mod tests {
         let all = [sc::clip_video(), sc::clip_audio(), sc::track_audio(), sc::node(), sc::window(), sc::layer(), sc::transform_node(), sc::title(), sc::job()];
         let lists = sc::VIDEO_FX.iter().chain(sc::AUDIO_FX).chain(sc::TRANSITIONS).chain(sc::GENERATORS);
         let mut missing = std::collections::BTreeSet::new();
-        for s in own.into_iter().chain(all).chain(lists) {
+        // (nodes of compositions)
+        let kinds = pn_model::comp_kinds::all().into_iter().filter_map(|k| Some(pn_model::comp_kinds::kind(&k)?.schema));
+        for s in own.into_iter().chain(all).chain(lists).chain(kinds) {
             for d in s.defs {
                 if !crate::strings::GROUPS.iter().any(|e| e.0 == d.group) {
                     missing.insert(format!("group {}", d.group));

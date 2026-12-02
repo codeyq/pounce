@@ -259,6 +259,10 @@ pub struct Items<'a, K> {
     mv: Option<ItemsMove<K>>,
     driven: bool,
     clicked: bool,
+    /// Something stands in it.
+    any: bool,
+    /// Where the lead was drawn.
+    at: Option<Rect>,
     /// The background (empty space) of the collection.
     pub bg: Response,
 }
@@ -315,7 +319,7 @@ impl<'a, K: Clone + Eq + Hash + 'static> Items<'a, K> {
                 band = None;
             }
         }
-        Items { id, area, o, sel, before, range, band, band_hits: vec![], events, mv: None, driven: false, clicked: false, bg }
+        Items { id, area, o, sel, before, range, band, band_hits: vec![], events, mv: None, driven: false, clicked: false, any: false, at: None, bg }
     }
     pub fn id(&self) -> Id {
         self.id
@@ -339,6 +343,10 @@ impl<'a, K: Clone + Eq + Hash + 'static> Items<'a, K> {
     pub fn item_resp(&mut self, ui: &mut Ui, k: &K, r: Rect, resp: Response) -> ItemOut {
         let mode = if self.o.single { SelMode::Replace } else { grammar::select_mode(ui.input.mods) };
         let sel = self.sel.contains(k);
+        self.any = true;
+        if sel && self.sel.lead.as_ref() == Some(k) {
+            self.at = Some(r);
+        }
         if resp.pressed {
             let st = ui.state::<State<K>>(self.id);
             st.pending = None;
@@ -494,6 +502,13 @@ impl<'a, K: Clone + Eq + Hash + 'static> Items<'a, K> {
                 ui.draw.pop_clip();
             });
         }
+        // With full keyboard access a collection is a stop of Tab (8.4); what Tab comes to is not chosen by that.
+        if self.any && self.o.nav {
+            ui.list_stop(self.id, self.area);
+        }
+        if let Some(r) = self.at.filter(|_| !ui.m.subject_param) {
+            ui.subject_at(r.intersect(&self.area));
+        }
         self.commands(ui, all, nav);
         if self.before != self.sel.content() {
             self.events.push(ItemEvent::Selected(self.clicked));
@@ -509,7 +524,26 @@ impl<'a, K: Clone + Eq + Hash + 'static> Items<'a, K> {
         let Some((c, CmdPhase::Press | CmdPhase::Tap)) = ui.peek_command() else { return };
         let c = c.to_string();
         let mine = self.sel.lead.as_ref().is_some_and(|l| self.sel.contains(l) && nav(Some(l), 0, 0).as_ref() == Some(l));
-        if !mine {
+        // what has the keyboard takes the verbs itself
+        if c.starts_with("object.") && ui.verbs_claimed() {
+            return;
+        }
+        // the arrows are for the collection that has the keyboard, whatever is chosen elsewhere
+        let goes = matches!(c.as_str(), "selection.prev" | "selection.next" | "selection.first" | "selection.last");
+        let keys = ui.list_with_keys();
+        if goes && self.o.nav && keys == Some(self.id) && !mine {
+            let back = matches!(c.as_str(), "selection.prev" | "selection.last");
+            let mut l = all();
+            // (what its arrows come to and "all" leaves out: a draft)
+            let first = || nav(None, 0, 1);
+            if let Some(k) = if back { l.pop().or_else(first) } else { l.into_iter().next().or_else(first) } {
+                ui.command(&c);
+                self.sel.replace(k);
+                ui.relayout();
+            }
+            return;
+        }
+        if !mine || goes && keys.is_some_and(|k| k != self.id) {
             return;
         }
         let (dy, extend) = match c.as_str() {

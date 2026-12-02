@@ -335,3 +335,41 @@ fn settings_are_in_the_identity() {
         seen.push(id);
     }
 }
+/// play-decode-quality: playback that may give up detail makes half of the size of the mosaic of a sensor, in the colours and in the places that they are; a
+/// picture that is looked at or rendered, and one whose way of development was chosen, is the same to the bit whatever playback is set to, and the two are
+/// never taken for each other.
+#[test]
+fn playback_may_give_up_detail_and_a_render_never() {
+    let space = "linear-rec2020";
+    let at = |f: &FrameRef, d: Develop, quality: Quality, decode: u8| {
+        let (p, s) = movie(CW, CH, space, d, |_| ());
+        let o = RenderOpts { raw: true, quality, decode, ..opts(CW as u32, CH as u32) };
+        let key = pn_render::Plan::build(&p, &s, Time::ZERO, &o).identity().map(|i| i.key).ok();
+        (render_at(&p, &s, Time::ZERO, &o, &|_: &Need| Some(f.clone())), key)
+    };
+    for pattern in 0..4u8 {
+        let f = sensor(CW, CH, pattern, 0, chart);
+        let (full, _) = at(&f, Default::default(), Quality::Draft, 1);
+        for decode in [2, 4] {
+            let (half, _) = at(&f, Default::default(), Quality::Draft, decode);
+            for k in 0..24 {
+                let (x, y) = ((k % 6) * 40 + 20, (k / 6) * 40 + 20);
+                let e = delta(light(&half, space, x, y), patch(k));
+                assert!(e < 0.5, "pattern {pattern} patch {k}: {e}");
+            }
+            assert_ne!(half.px, full.px, "detail is given up");
+            for (d, q) in [(Develop::default(), Quality::High), (Develop { demosaic: Demosaic::Fine, ..Default::default() }, Quality::Draft), (Develop { demosaic: Demosaic::Fast, ..Default::default() }, Quality::Draft)] {
+                assert_eq!(at(&f, d, q, 1).0.px, at(&f, d, q, decode).0.px, "{q:?} {:?}", d.demosaic);
+            }
+        }
+        // an edge stays where it was: within two sensels
+        let edge = sensor(CW, CH, pattern, 0, |x, _| if x < 101 { [0.1; 3] } else { [0.6; 3] });
+        let (half, _) = at(&edge, Default::default(), Quality::Draft, 2);
+        let row: Vec<f64> = (0..CW).map(|x| light(&half, space, x, 80)[1]).collect();
+        let x = row.iter().position(|v| *v > 0.35).unwrap();
+        assert!(x.abs_diff(101) <= 2, "{x}");
+    }
+    let f = sensor(CW, CH, 0, 0, chart);
+    let (a, b) = (at(&f, Default::default(), Quality::Draft, 1).1, at(&f, Default::default(), Quality::Draft, 2).1);
+    assert!(a.is_none() || a != b, "{a:?}");
+}

@@ -13,6 +13,8 @@ use pn_ui::prelude::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod masks;
+pub mod pen;
 mod nodes;
 
 fn turn(v: Vec2, deg: f32) -> Vec2 {
@@ -220,10 +222,14 @@ fn pair(v: Vec2, d: i32) -> Value {
 pub struct Controls {
     /// Geometry of the clip when the drag began.
     start: Option<Placed>,
-    /// Its crop then.
-    cropped: [f32; 4],
+    /// Its crop and its position then.
+    cropped: ([f32; 4], Vec2),
     bounds: Option<TitleBounds>,
     point: Option<PointDrag>,
+    /// A point of a grid: which, where it was, whether it has moved.
+    grid: Option<(usize, Vec2, bool)>,
+    /// A stroke that is being drawn, with its pressure.
+    stroke: Option<Vec<(Vec2, f32)>>,
     /// A key of a way, or an arm of one, that is pulled.
     moved: Option<(pn_ui::core::Id, PointDrag)>,
     numbers: Option<Numbers>,
@@ -263,11 +269,22 @@ struct PointDrag {
 impl Controls {
     /// All controls of the program picture. True while the pointer is on one of them.
     pub fn show(&mut self, ui: &mut Ui, s: &mut Session, q: &Sequence, p: &Pic) -> bool {
-        let g = Gizmos::new(p.map(), p.area);
+        let now = what(s);
+        let g = match &now {
+            What::Clip(c) | What::Title(c) | What::Crop(c) => Gizmos::new(p.map_of(q, *c), p.area),
+            _ => Gizmos::new(p.map(), p.area),
+        };
+        // what is dragged snaps to the guides that are seen, too
+        let mut g = g;
+        let (xs, ys) = super::rulers::lines(s, crate::session::Axis::Timeline, q, p.size);
+        g.targets.xs.extend(xs);
+        g.targets.ys.extend(ys);
+        if s.viewer.pen.is_some() {
+            return self.draw_outline(ui, s, q, &g);
+        }
         if self.drawn.0 != ui.frame_no() {
             self.shown = self.drawn.1.take();
         }
-        let now = what(s);
         // a press acts on what was shown when it was pressed
         let pressed = ui.input.pressed.is_some_and(|b| b.0 == MouseButton::Left);
         let late = self.shown.clone().filter(|w| pressed && self.hold.is_none() && *w != now && part(w).is_some_and(|o| s.holds(&o) || s.has_window(&o)));
@@ -283,7 +300,8 @@ impl Controls {
             What::Title(c) => self.outlines(ui, s, q, &g, c) | self.title(ui, s, q, &g, c) | self.motion(ui, s, q, &g, c),
             What::Node(k, n) => self.windows(ui, s, q, &g, (k, n), 0),
             What::Window(k, n, w) => self.windows(ui, s, q, &g, (k, n), w),
-            What::Fx(f) => self.fx(ui, s, q, &g, f),
+            // (the handles of all of them lie over those of their points)
+            What::Fx(f) => self.fx_outlines(ui, s, q, &g, f) | self.fx(ui, s, q, &g, f),
             What::Comp(c, n) => self.comp(ui, s, q, &g, c, n),
         };
         if pressed && busy && self.hold.is_none() {
@@ -309,11 +327,14 @@ impl Controls {
     }
     /// What a handle changes is said on the plate and typed after a double click as the parameters that the Inspector shows (G-67).
     fn behind<T>(&mut self, ui: &mut Ui, s: &Session, o: &OscOut<T>, obj: Obj, of: impl Fn(OscPart) -> (bool, &'static [&'static str])) {
-        if let Some(p) = o.typed {
+        self.behind_parts(ui, s, (o.typed, o.dragged), obj, of)
+    }
+    fn behind_parts(&mut self, ui: &mut Ui, s: &Session, o: (Option<OscPart>, Option<OscPart>), obj: Obj, of: impl Fn(OscPart) -> (bool, &'static [&'static str])) {
+        if let Some(p) = o.0 {
             let (content, ids) = of(p);
             self.numbers = Some(Numbers { at: ui.input.mouse, obj, content, ids, age: 0 });
             ui.relayout();
-        } else if let Some(p) = o.dragged {
+        } else if let Some(p) = o.1 {
             let (content, ids) = of(p);
             let obj = s.settle(obj);
             if let Some(v) = Params::table(s, &[obj], if content { Table::Content } else { Table::Main }, |d| ids.contains(&d.id)) {
@@ -549,6 +570,9 @@ impl Controls {
     /// Frame lines and the other clips in the picture.
     fn snap_targets(&self, s: &Session, q: &Sequence, g: &Gizmos, but: Id) -> OscTargets {
         let mut t = OscTargets::frame(g.map.size);
+        let (xs, ys) = super::rulers::lines(s, crate::session::Axis::Timeline, q, g.map.size);
+        t.xs.extend(xs);
+        t.ys.extend(ys);
         for c in q.video.iter().filter(|t| !t.muted).filter_map(|t| t.at(s.f.t)).map(|x| x.1) {
             if c.id == but || !c.enabled || c.kind == ClipKind::Adjustment {
                 continue;
@@ -566,25 +590,48 @@ impl Controls {
     }
     fn crop(&mut self, ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, id: Id) -> bool {
         let Some(c) = q.clip(id).cloned().filter(|c| shown(s, c)) else { return false };
-        let p = Placed::of(&s.f.p, q, &c, s.f.t);
+        let moved = Placed::of(&s.f.p, q, &c, s.f.t);
         let sc = schemas::clip_video();
-        let crop = sc.find("crop").map_or([0.0; 4], |i| c.video.get(sc, i, c.local_time(s.f.t)));
+        let get = |id: &str| sc.find(id).map_or([0.0; 4], |i| c.video.get(sc, i, c.local_time(s.f.t)));
+        let (crop, soft) = (get("crop"), get("crop_soft")[0]);
+        // a crop that stays in the frame lies where the picture does before it is moved
+        let stays = get("crop_stays")[0] > 0.5;
+        let p = if stays { Placed { zoom: vec2(1.0, 1.0), rotation: 0.0, pos: vec2(0.0, 0.0), anchor: vec2(0.0, 0.0), ..moved } } else { moved };
         let r = p.crop(crop);
         let addr = format!("clip:{id}.crop");
         let why = locked(s, id).then(|| tr("viewer.locked").text);
         let look = OscLook { locked: why, ..self.look(s, &c.name, &addr, true) };
         // the picture itself as a thin outline
         let whole = OscLook { addr: "", ..self.look(s, &c.name, "", false) };
-        g.boxed(ui, "picture", &p.geom(), &BoxOpts::transform(whole, vec2(0.0, 0.0)));
-        let shape = |p: &Placed, r: Rect| BoxGeom { center: p.to_frame(r.center()), size: mul(vec2(r.w, r.h), p.scale()), rotation: p.rotation, anchor: p.to_frame(r.center()), ..Default::default() };
+        g.boxed(ui, "picture", &moved.geom(), &BoxOpts::transform(whole, vec2(0.0, 0.0)));
+        // what is soft is as wide as it is told, half of it on either side of the edge; of a picture that is turned it is measured along its rows and columns
+        let wide = {
+            let (sn, cs) = p.rotation.to_radians().sin_cos();
+            (sn.abs() + cs.abs()) * 0.5
+        };
+        let shape = |p: &Placed, r: Rect| BoxGeom {
+            center: p.to_frame(r.center()),
+            size: mul(vec2(r.w, r.h), p.scale()),
+            rotation: p.rotation,
+            anchor: p.to_frame(r.center()),
+            soft: [soft * wide, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
         let g = g.clone().targets(self.snap_targets(s, q, g, id));
-        let o = g.boxed(ui, "crop", &shape(&p, r), &BoxOpts { rotate: false, anchor: false, line: true, land: true, ..BoxOpts::transform(look, vec2(0.0, 0.0)) });
-        if let Some(e) = &o.edit {
+        let o = g.boxed(ui, "crop", &shape(&p, r), &BoxOpts { rotate: false, anchor: false, line: true, land: true, soft: Soft::Even, ..BoxOpts::transform(look, vec2(0.0, 0.0)) });
+        if let Some(e) = o.edit.as_ref().filter(|e| matches!(e.part, OscPart::Softness(_))) {
+            let label = format!("{} · {}", sc.def("crop_soft").map_or("", param_name), c.name);
+            let n = round((e.value.soft[0] / wide).clamp(0.0, 1000.0), 1);
+            s.set(ui, e.phase, &label, "param_set", json!({"targets": [format!("clip:{id}")], "values": {"crop_soft": n}, "at": "playhead"}));
+            if c.video.animated("crop_soft") && e.phase != EditPhase::Cancel {
+                ui.set_hint(tr("viewer.hint_key").text);
+            }
+        } else if let Some(e) = &o.edit {
             if e.phase.starts() {
-                (self.start, self.cropped) = (Some(p), crop);
+                (self.start, self.cropped) = (Some(p), (crop, moved.pos));
             }
             // what the hand has done so far is counted from there, not from what the last step made of it
-            let (p, crop) = self.start.map_or((p, crop), |st| (st, self.cropped));
+            let (p, crop, from) = self.start.map_or((p, crop, moved.pos), |st| (st, self.cropped.0, self.cropped.1));
             let r = p.crop(crop);
             let geom = shape(&p, r);
             let v = &e.value;
@@ -593,8 +640,8 @@ impl Controls {
                 // the picture moves inside the crop, which stays where it is
                 let d = v.center - geom.center;
                 let l = div(turn(d, -p.rotation), p.zoom);
-                let n = [crop[0] - l.x, crop[1] + l.x, crop[2] - l.y, crop[3] + l.y].map(|x| x.max(0.0));
-                json!({"crop": n.map(|x| round(x, 1)), "position": pair(p.pos + d, 2)})
+                let n = if stays { crop } else { [crop[0] - l.x, crop[1] + l.x, crop[2] - l.y, crop[3] + l.y].map(|x| x.max(0.0)) };
+                json!({"crop": n.map(|x| round(x, 1)), "position": pair(from + d, 2)})
             } else {
                 let h = r;
                 // a side moves alone, a corner with its opposite
@@ -625,7 +672,7 @@ impl Controls {
                 self.start = None;
             }
         }
-        self.behind(ui, s, &o, Obj::Clip(id), |_| (false, &["crop"]));
+        self.behind(ui, s, &o, Obj::Clip(id), |p| (false, if matches!(p, OscPart::Softness(_)) { &["crop_soft"] } else { &["crop"] }));
         o.busy
     }
     fn title(&mut self, ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, id: Id) -> bool {
@@ -637,8 +684,13 @@ impl Controls {
         let look = OscLook { locked: why, off: !c.enabled, ..self.look(s, &c.name, &addr, true) };
         let targets = self.snap_targets(s, q, g, id);
         let g = g.clone().targets(targets);
-        let geom = title_geom(&p, &b);
-        let o = g.boxed(ui, "title", &geom, &BoxOpts::transform(look, vec2(0.0, 0.0)));
+        let (tsc, lt) = (schemas::title(), c.local_time(s.f.t));
+        let of = |id: &str| tsc.find(id).map_or([0.0; 4], |i| c.gen_params.get(tsc, i, lt));
+        // the box behind the words, or that of the first line, on the frame, and how many of its pixels a point of its roundness is
+        let placed = |r: Rect| BoxGeom { center: p.to_frame(r.center() - p.frame * 0.5), size: mul(vec2(r.w, r.h), p.scale()), rotation: p.rotation, ..Default::default() };
+        let round_box = b.round.filter(|_| !p.turned).map(|(r, k)| (placed(r), k * p.scale().x.max(1e-4)));
+        let geom = BoxGeom { radius: round_box.map_or(0.0, |x| of("box_radius")[0] * x.1), ..title_geom(&p, &b) };
+        let o = g.boxed(ui, "title", &geom, &BoxOpts { round: round_box.map(|x| x.0), ..BoxOpts::transform(look, vec2(0.0, 0.0)) });
         self.under(ui, s, q, &g, o.clicked, id);
         if let Some(e) = &o.edit {
             if e.phase.starts() {
@@ -650,11 +702,26 @@ impl Controls {
             let param = |id: &str| sc.find(id).map_or([0.0; 4], |i| c.gen_params.get(sc, i, lt));
             let name = |id: &str| format!("{} · {}", sc.def(id).map_or("", param_name), c.name);
             match e.part {
+                OscPart::Radius => {
+                    let k = round_box.map_or(1.0, |x| x.1);
+                    self.content(ui, s, e.phase, &name("box_radius"), id, json!({"box_radius": round((v.radius / k).clamp(0.0, 500.0), 2)}), c.gen_params.animated("box_radius"));
+                }
                 OscPart::Body | OscPart::Anchor => {
                     // the place that the text is aligned to, in the layer before the clip's own transform
                     let at = st.to_layer(g0.anchor + (v.center - g0.center) + if e.part == OscPart::Anchor { v.anchor - g0.anchor } else { vec2(0.0, 0.0) });
                     let pos = vec2(at.x / p.frame.x + 0.5, at.y / p.frame.y + 0.5);
                     self.content(ui, s, e.phase, &name("position"), id, json!({"position": pair(pos, 5)}), c.gen_params.animated("position"));
+                }
+                OscPart::Edge(0 | 2) if sb.frame.is_some() => {
+                    let x = v.size.y / st.scale().y.max(1e-3);
+                    let vertical = sb.vertical;
+                    let values = if vertical { json!({"max_width": round((x / p.frame.y).clamp(0.05, 4.0), 4)}) } else { json!({"frame_height": round((x / p.frame.y).clamp(0.01, 4.0), 4)}) };
+                    let id_ = if vertical { "max_width" } else { "frame_height" };
+                    self.content(ui, s, e.phase, &name(id_), id, values, c.gen_params.animated(id_));
+                }
+                OscPart::Edge(1 | 3) if sb.frame.is_some() && sb.vertical => {
+                    let x = v.size.x / st.scale().x.max(1e-3) / p.frame.x;
+                    self.content(ui, s, e.phase, &name("frame_height"), id, json!({"frame_height": round(x.clamp(0.01, 4.0), 4)}), c.gen_params.animated("frame_height"));
                 }
                 OscPart::Corner(_) | OscPart::Edge(0 | 2) => {
                     let k = if e.part == OscPart::Edge(0) || e.part == OscPart::Edge(2) { v.size.y / g0.size.y.max(1.0) } else { v.size.x / g0.size.x.max(1.0) };
@@ -679,6 +746,7 @@ impl Controls {
                 (self.start, self.bounds) = (None, None);
             }
         }
+        let framed = b.frame.is_some() && !b.vertical;
         // the cross lies on the words
         if o.open || o.typed == Some(OscPart::Anchor) {
             let at = ui.input.mouse;
@@ -689,6 +757,8 @@ impl Controls {
             OscPart::Rotate => (false, &["rotation"]),
             OscPart::Body | OscPart::Anchor => (true, &["position"]),
             OscPart::Edge(1 | 3) => (true, &["max_width"]),
+            OscPart::Edge(0 | 2) if framed => (true, &["frame_height"]),
+            OscPart::Radius => (true, &["box_radius"]),
             _ => (true, &["size"]),
         });
         o.busy
@@ -751,6 +821,18 @@ impl Controls {
             }
         };
         let back = |p: Vec2| vec2(p.x / size.x - tp[0], p.y / size.y - tp[1]);
+        // the track of this frame instead of the window (the tracker's choice)
+        let frame = subject && crate::desk::tracker::settings(ui).drag == 1 && matches!(w.kind, WindowType::Circle | WindowType::Linear | WindowType::Gradient);
+        let correct = |ui: &mut Ui, s: &mut Session, phase: EditPhase, what: Value| {
+            let mut a = json!({"op": "frame_mode", "target": addr, "at": "playhead"});
+            if let (Some(a), Value::Object(w)) = (a.as_object_mut(), what) {
+                a.extend(w)
+            }
+            s.set(ui, phase, &format!("{} · {name}", tr("desk.drag_frame").text), "motion_track", a);
+            if phase != EditPhase::Cancel {
+                ui.set_hint(tr("viewer.hint_key").text);
+            }
+        };
         // the copy of an ⌥-drag
         let duplicate = json!({"tool": "grade_node", "args": {"op": "window_duplicate", "window": addr}});
         let copy_label = format!("{} · {name}", ui.cmds.label("object.duplicate"));
@@ -764,12 +846,22 @@ impl Controls {
         match w.kind {
             WindowType::Circle | WindowType::Linear => {
                 let shape = if w.kind == WindowType::Circle { BoxShape::Ellipse } else { BoxShape::Rect };
-                let geom = BoxGeom { center, size: mul(vec2(h[0], h[1]), size) * (2.0 * ts), rotation, anchor: center, soft };
+                let geom = BoxGeom { center, size: mul(vec2(h[0], h[1]), size) * (2.0 * ts), rotation, anchor: center, soft, ..Default::default() };
                 let o = g.boxed(ui, &key, &geom, &BoxOpts::window(look, shape));
                 self.behind(ui, s, &o, Obj::Window(0, 0, w.id), |p| (false, window_params(p)));
                 if let Some(e) = &o.edit {
                     let v = &e.value;
                     match e.part {
+                        OscPart::Body | OscPart::Anchor if frame && !e.copy => {
+                            let p = if matches!(e.part, OscPart::Body) { v.center } else { v.anchor };
+                            correct(ui, s, e.phase, json!({"center": pair(div(p, size), 5)}))
+                        }
+                        OscPart::Corner(_) | OscPart::Edge(_) | OscPart::Rim if frame => {
+                            let n = div(v.size * 0.5, size);
+                            let k = ((n.x / h[0].max(1e-6)) * (n.y / h[1].max(1e-6))).max(0.0).sqrt();
+                            correct(ui, s, e.phase, json!({"factor": round(k.clamp(0.05, 20.0), 4)}))
+                        }
+                        OscPart::Rotate if frame => correct(ui, s, e.phase, json!({"angle": round(v.rotation - f("rotation")[0], 2)})),
                         OscPart::Body if e.copy => {
                             let a = self.copy(ui, s, e.phase, &copy_label, duplicate, moved(json!({"center": pair(back(v.center), 5)})));
                             subject_now(s, a)
@@ -795,6 +887,8 @@ impl Controls {
                 if let Some(e) = &o.edit {
                     let v = &e.value;
                     match e.part {
+                        OscPart::Rotate if frame => correct(ui, s, e.phase, json!({"angle": round(v.rotation - f("rotation")[0], 2)})),
+                        p if frame && !matches!(p, OscPart::Softness(_)) => correct(ui, s, e.phase, json!({"center": pair(div(v.center, size), 5)})),
                         OscPart::Rotate => set(ui, s, e.phase, "rotation", json!({"rotation": round(v.rotation - tr_, 2)})),
                         OscPart::Softness(_) => {
                             // both halves keep their share
@@ -810,14 +904,19 @@ impl Controls {
             }
             WindowType::Polygon | WindowType::Bezier => {
                 let bezier = w.kind == WindowType::Bezier;
-                let track = PathTrack::new(&w.points, bezier, size, vec2(tp[0], tp[1]), ts, tr_);
-                let pts = path_points(&w.points, bezier, |p| track.forward(p));
+                let now = w.points_at(t);
+                let keyed = w.params.animated(pn_model::shapes::POINTS);
+                let track = PathTrack::new(&now, bezier, size, vec2(tp[0], tp[1]), ts, tr_);
+                let pts = path_points(&now, bezier, |p| track.forward(p));
                 let a: Arc<str> = addr.clone().into();
                 let key_of = |i: usize| Obj::Point(a.clone(), i as u32);
                 let before: Vec<Obj> = s.sub.to_vec();
                 let mut sel = std::mem::replace(&mut s.sub, Selection::with_kind(Obj::kind_key));
-                let o = g.path(ui, &key, &pts, bezier, &mut sel, &key_of, &look);
+                // a distance in heights of the frame, whatever tracking has made of the shape
+                let opts = PathOpts { soft: Some([soft[0] * size.y, soft[1] * size.y]), turns: true };
+                let o = g.path_with(ui, &key, &pts, bezier, &mut sel, &key_of, &look, &opts);
                 s.sub = sel;
+                self.behind_parts(ui, s, (o.typed.filter(|p| matches!(p, OscPart::Softness(_))), o.dragged), Obj::Window(0, 0, w.id), |p| (false, window_params(p)));
                 self.beside = o.beside.or(self.beside);
                 // without points the shape itself is the subject again
                 if subject && s.sub.is_empty() && !before.is_empty() {
@@ -828,15 +927,27 @@ impl Controls {
                     let (pts, phase, copy) = match x {
                         PathAct::Set { pts, phase } => (pts, *phase, false),
                         PathAct::Moved { pts, phase, copy } => (pts, *phase, *copy),
+                        PathAct::Soft { soft: n, part, phase } => {
+                            // the one that is drawn, the others as they were
+                            let k = (*part == OscPart::Softness(5)) as usize;
+                            let mut v = soft;
+                            v[k] = round((n[k] / size.y).clamp(0.0, 4.0), 5);
+                            set(ui, s, *phase, "softness", json!({"softness": v}));
+                            continue;
+                        }
                     };
-                    let points: Vec<Value> = model_points(pts, bezier, |p| track.inverse(p)).into_iter().map(|p| json!([round(p[0], 5), round(p[1], 5)])).collect();
+                    let points: Vec<Value> = track.back(pts, bezier).into_iter().map(|p| json!([round(p[0], 5), round(p[1], 5)])).collect();
                     let l = format!("{} · {name}", tr("viewer.shape").text);
                     if copy {
                         let then = json!({"tool": "grade_node", "args": {"op": "window_set", "window": "$0.window", "points": points}});
                         let a = self.copy(ui, s, phase, &copy_label, duplicate.clone(), then);
                         subject_now(s, a);
                     } else {
-                        s.set(ui, phase, &l, "grade_node", json!({"op": "window_set", "window": addr, "points": points}));
+                        let mut a = json!({"op": "window_set", "window": addr, "points": points});
+                        if keyed {
+                            a["at"] = json!("playhead")
+                        }
+                        s.set(ui, phase, &l, "grade_node", a);
                     }
                 }
                 o.busy
@@ -979,11 +1090,11 @@ impl Controls {
         let own = |p: [f32; 2]| mul(vec2(p[0] - 0.5, p[1] - 0.5), placed.natural);
         let all: Vec<Vec2> = on.iter().flatten().map(|p| own(p.p)).collect();
         let Some(first) = all.first().copied() else { return false };
-        let mid = all.iter().fold(vec2(0.0, 0.0), |a, p| a + *p) * (1.0 / all.len() as f32);
+        let mid = e.outlines_middle(t).map_or(first, |m| own(m));
         let there = |p: Vec2| mid + mul(vec2(d[0], d[1]), placed.natural) + turn(p - mid, turned) * k;
         let map = |p: Vec2| g.map.to_screen(placed.to_frame(there(p)));
-        // the curves themselves
-        for shape in &on {
+        // the curves themselves, where their points have no handles (`fx_outlines`)
+        for shape in on.iter().filter(|_| placed.turned) {
             let n = shape.len();
             let pts: Vec<Vec2> = (0..n)
                 .flat_map(|i| {
@@ -999,8 +1110,15 @@ impl Controls {
         }
         let (lo, hi) = all.iter().fold((first, first), |(a, b), p| (vec2(a.x.min(p.x), a.y.min(p.y)), vec2(b.x.max(p.x), b.y.max(p.y))));
         let center = placed.to_frame(there((lo + hi) * 0.5));
-        let geom = BoxGeom { center, size: mul((hi - lo) * k, placed.scale()), rotation: placed.rotation + turned, anchor: center, ..Default::default() };
-        let o = g.boxed(ui, &format!("fx.outline.{}", e.id), &geom, &BoxOpts { sides: false, anchor: false, line: false, soft: Soft::None, ..BoxOpts::window(look.clone(), BoxShape::Rect) });
+        let mut size = mul((hi - lo) * k, placed.scale());
+        // a corner of the box that lies on a point of an outline goes out of its way
+        let corners = [lo, vec2(hi.x, lo.y), hi, vec2(lo.x, hi.y)].map(|p| map(p));
+        if all.iter().any(|p| corners.iter().any(|c| (*c - map(*p)).len() < 10.0)) {
+            let away = 2.0 * 14.0 / (g.map.to_screen(center + vec2(1.0, 0.0)) - g.map.to_screen(center)).len().max(1e-3);
+            size = size + vec2(away, away)
+        }
+        let geom = BoxGeom { center, size, rotation: placed.rotation + turned, anchor: center, ..Default::default() };
+        let o = g.boxed(ui, &format!("fx.outline.{}", e.id), &geom, &BoxOpts { sides: false, anchor: false, line: false, body: placed.turned, soft: Soft::None, ..BoxOpts::window(look.clone(), BoxShape::Rect) });
         if let Some(x) = &o.edit {
             let v = &x.value;
             let moved = || {
@@ -1079,7 +1197,12 @@ impl Controls {
             }
             let hid = ui.make_id(("motion.key", i));
             let key = format!("motion.key.{i}");
-            if let Some(n) = self.pulled(ui, s, g, hid, &key, tr("viewer.motion_key").text, HandleKind::Diamond, at, &label, &|n| ("keyframe", edit(k, json!({"v": pair(n - mid, 2)})))) {
+            if let Some(n) = self.pulled(ui, s, g, hid, &key, tr("viewer.motion_key").text, HandleKind::Diamond, at, &label, &|n, from| {
+                // (an axis that was not pulled stays what it is, also where it has no keyframe)
+                let v = pair(n - mid, 2);
+                let v = [(n.x, from.x), (n.y, from.y)].iter().enumerate().map(|(c, (n, from))| if (n - from).abs() < 1e-3 { Value::Null } else { v[c].clone() }).collect::<Vec<_>>();
+                ("keyframe", edit(k, json!({"v": v})))
+            }) {
                 busy |= n.busy;
                 if n.clicked {
                     s.place_playhead(when(k), false);
@@ -1096,7 +1219,7 @@ impl Controls {
                 ui.cased_line(&[g.map.to_screen(base), g.map.to_screen(p)], false, 1.0, ui.theme.osc_line, None);
                 let hid = ui.make_id(("motion.arm", n));
                 let key = format!("motion.{word}");
-                if let Some(x) = self.pulled(ui, s, g, hid, &key, tr("viewer.motion_arm").text, HandleKind::Arm, p, &label, &|p| ("keyframe", edit(k, json!({"handles": {word: pair(p - base, 2)}})))) {
+                if let Some(x) = self.pulled(ui, s, g, hid, &key, tr("viewer.motion_arm").text, HandleKind::Arm, p, &label, &|p, _| ("keyframe", edit(k, json!({"handles": {word: pair(p - base, 2)}})))) {
                     busy |= x.busy;
                 }
             }
@@ -1105,7 +1228,7 @@ impl Controls {
     }
     /// A handle at a place of the frame that is pulled: what it runs for the place it comes to. None: nothing to pull.
     #[allow(clippy::too_many_arguments)]
-    fn pulled(&mut self, ui: &mut Ui, s: &mut Session, g: &Gizmos, id: pn_ui::core::Id, key: &str, name: &str, kind: HandleKind, at: Vec2, label: &str, call: &dyn Fn(Vec2) -> (&'static str, Value)) -> Option<Moved> {
+    fn pulled(&mut self, ui: &mut Ui, s: &mut Session, g: &Gizmos, id: pn_ui::core::Id, key: &str, name: &str, kind: HandleKind, at: Vec2, label: &str, call: &dyn Fn(Vec2, Vec2) -> (&'static str, Value)) -> Option<Moved> {
         let live = self.moved.as_ref().is_some_and(|m| m.0 == id);
         let r = g.handle(ui, id, key, name, kind, g.map.to_screen(at), 0.0, live);
         if r.drag_started && r.button == MouseButton::Left {
@@ -1116,24 +1239,24 @@ impl Controls {
                 self.moved = None;
                 ui.release();
                 if x.began {
-                    let (tool, a) = call(x.start);
+                    let (tool, a) = call(x.start, x.start);
                     s.set(ui, EditPhase::Cancel, label, tool, a);
                 }
             } else if !r.held {
                 self.moved = None;
                 if x.began {
-                    let (tool, a) = call(at);
+                    let (tool, a) = call(at, x.start);
                     s.set(ui, EditPhase::End, label, tool, a);
                 }
             } else if r.delta != vec2(0.0, 0.0) {
                 let k = if grammar::careful(ui.input.mods) { grammar::FINE } else { 1.0 };
                 x.travel = x.travel + if r.drag_started { r.total } else { r.delta } * k;
-                let mut n = x.start + g.map.travel(x.travel);
+                let mut n = x.start + g.map.travel_whole(g.map.to_screen(x.start), x.travel);
                 let look = self.look(s, name, "", true);
                 n = n + g.settle(ui, id, &[n.x], &[n.y], &look);
                 let phase = if x.began { EditPhase::Change } else { EditPhase::Begin };
                 x.began = true;
-                let (tool, a) = call(n);
+                let (tool, a) = call(n, x.start);
                 s.set(ui, phase, label, tool, a);
                 let mid = g.map.size * 0.5;
                 ui.drag_plate(&format!("{name}  {:.0}, {:.0}", n.x - mid.x, n.y - mid.y).replace('-', "−"), false);
@@ -1234,7 +1357,7 @@ fn flat_rect(w: &Window, t: Time, size: Vec2) -> Option<Rect> {
         }
         WindowType::Gradient | WindowType::Matte | WindowType::Unknown => None,
         _ => {
-            let p: Vec<Vec2> = w.points.iter().map(|p| mul(vec2(p[0] + tp[0], p[1] + tp[1]), size)).collect();
+            let p: Vec<Vec2> = w.points_at(t).iter().map(|p| mul(vec2(p[0] + tp[0], p[1] + tp[1]), size)).collect();
             let (x, y) = (p.iter().map(|p| p.x), p.iter().map(|p| p.y));
             let (x0, x1) = (x.clone().fold(f32::MAX, f32::min), x.fold(f32::MIN, f32::max));
             let (y0, y1) = (y.clone().fold(f32::MAX, f32::min), y.fold(f32::MIN, f32::max));
@@ -1256,7 +1379,8 @@ fn param_at_start(s: &Session, c: &Clip, id: &str) -> Option<f32> {
 }
 /// Box of a title: its background, else its glyphs; the anchor is what the text is aligned to.
 pub fn title_geom(p: &Placed, b: &TitleBounds) -> BoxGeom {
-    let r = b.background.unwrap_or(b.ink);
+    // (a frame is what the text stands in, whatever of it there is)
+    let r = b.frame.or(b.background).unwrap_or(b.ink);
     let r = if r.w < 1.0 || r.h < 1.0 { b.text.inset(-4.0) } else { r };
     let half = p.frame * 0.5;
     BoxGeom { center: p.to_frame(r.center() - half), size: mul(vec2(r.w, r.h), p.scale()), rotation: p.rotation, anchor: p.to_frame(b.anchor - half), ..Default::default() }
@@ -1285,14 +1409,16 @@ impl PathTrack {
         let d = mul(vec2(p[0], p[1]) - self.mid, self.size);
         mul(self.mid + self.pos, self.size) + turn(d * self.scale, self.rot)
     }
-    fn inverse(&self, f: Vec2) -> [f32; 2] {
-        if self.still() {
-            let p = div(f, self.size);
-            return [p.x, p.y];
-        }
-        let d = turn(f - mul(self.mid + self.pos, self.size), -self.rot) * (1.0 / self.scale.max(1e-4));
-        let p = self.mid + div(d, self.size);
-        [p.x, p.y]
+    /// The shape that lies at these places of the frame. Tracking turns and scales a shape about its own middle, so one that is pulled moves that too: it is
+    /// where the middle of the places is, without the way that tracking adds.
+    fn back(&self, pts: &[PathPoint], bezier: bool) -> Vec<[f32; 2]> {
+        let seen = path_middle(pts, bezier);
+        let mid = seen - mul(self.pos, self.size);
+        model_points(pts, bezier, |f| {
+            let p = if self.still() { f } else { mid + turn(f - seen, -self.rot) * (1.0 / self.scale.max(1e-4)) };
+            let p = div(p, self.size);
+            [p.x, p.y]
+        })
     }
     fn still(&self) -> bool {
         self.pos == vec2(0.0, 0.0) && self.scale == 1.0 && self.rot == 0.0
@@ -1352,11 +1478,26 @@ mod tests {
     }
     #[test]
     fn tracked_paths_go_there_and_back() {
-        let pts = [[0.2, 0.2], [0.6, 0.25], [0.4, 0.7]];
-        let t = PathTrack::new(&pts, false, vec2(1920.0, 1080.0), vec2(0.1, -0.05), 1.3, 20.0);
-        for p in pts {
-            let b = t.inverse(t.forward(p));
-            assert!((b[0] - p[0]).abs() < 1e-4 && (b[1] - p[1]).abs() < 1e-4, "{p:?} {b:?}");
+        let corners: Vec<[f32; 2]> = vec![[0.2, 0.2], [0.6, 0.25], [0.4, 0.7]];
+        let curve: Vec<[f32; 2]> = vec![[0.18, 0.5], [0.2, 0.4], [0.24, 0.3], [0.5, 0.2], [0.6, 0.24], [0.7, 0.3], [0.5, 0.7], [0.4, 0.72], [0.3, 0.7]];
+        let size = vec2(1920.0, 1080.0);
+        for (pts, bezier) in [(corners, false), (curve, true)] {
+            let t = PathTrack::new(&pts, bezier, size, vec2(0.1, -0.05), 1.3, 20.0);
+            let seen = path_points(&pts, bezier, |p| t.forward(p));
+            for (a, b) in pts.iter().zip(t.back(&seen, bezier)) {
+                assert!((b[0] - a[0]).abs() < 1e-4 && (b[1] - a[1]).abs() < 1e-4, "{a:?} {b:?}");
+            }
+            // a point that is moved, the whole, the whole turned: it is seen where it was put
+            let one: Vec<PathPoint> = seen.iter().enumerate().map(|(i, p)| if i == 1 { PathPoint { p: p.p + vec2(90.0, -40.0), hin: p.hin + vec2(90.0, -40.0), hout: p.hout + vec2(90.0, -40.0) } } else { *p }).collect();
+            let all: Vec<PathPoint> = seen.iter().map(|p| PathPoint { p: turn(p.p, 33.0) + vec2(50.0, 9.0), hin: turn(p.hin, 33.0) + vec2(50.0, 9.0), hout: turn(p.hout, 33.0) + vec2(50.0, 9.0) }).collect();
+            for want in [one, all] {
+                let m = t.back(&want, bezier);
+                let t = PathTrack::new(&m, bezier, size, vec2(0.1, -0.05), 1.3, 20.0);
+                let got = path_points(&m, bezier, |p| t.forward(p));
+                for (a, b) in want.iter().zip(&got) {
+                    assert!([a.p - b.p, a.hin - b.hin, a.hout - b.hout].iter().all(|d| d.len() < 0.3) || !bezier && (a.p - b.p).len() < 0.3, "{bezier}: {a:?} {b:?}");
+                }
+            }
         }
     }
     #[test]

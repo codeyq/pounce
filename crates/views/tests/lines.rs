@@ -781,6 +781,46 @@ fn speed_boundaries_leave_what_follows() {
         }
     }
 }
+/// The first boundary of a ramp whose head was trimmed: what is seen of its stretch becomes longer and stays what is seen; one of a stretch that was trimmed
+/// away is not there.
+#[test]
+fn boundaries_of_a_trimmed_ramp() {
+    for k in [1.0, 2.0] {
+        for (trimmed, seg) in [(10i64, 0usize), (55, 1)] {
+            let mut t = T::new(k);
+            t.ramp();
+            t.call("trim", json!({"op": "resize", "clip": "clip:12", "edge": "head", "delta": format!("{trimmed}f"), "linked": false}));
+            t.frames(2);
+            let l = t.speed_lane();
+            let was = t.clip(12);
+            let src = |c: &Clip, n: i64| c.source_time(c.start + f(n)).secs();
+            let first = src(&was, 0);
+            let (from, boundary) = (200 + trimmed, if seg == 0 { 240 } else { 320 });
+            assert_eq!(t.span(12), (from, 320));
+            let seen = boundary - from;
+            let p = vec2(t.x(boundary) - 1.0, l.cy());
+            for d in [8i64, -8] {
+                t.gesture(&format!("trimmed by {trimmed}, {d}"), p, t.px(d), "", |t| {
+                    let now = t.clip(12);
+                    assert_eq!(t.span(12), (from, 320 + d), "{trimmed} {d}");
+                    assert!((src(&now, 0) - first).abs() < 1e-4, "{trimmed} {d}: its first frame stays: {} for {first}", src(&now, 0));
+                    assert!((src(&now, seen + d) - src(&was, seen)).abs() < 1e-4, "{trimmed} {d}: what was at the boundary is there");
+                    let want = was.speed_at(was.start + f(2)) * seen as f64 / (seen + d) as f64;
+                    assert!((now.speed_at(now.start + f(2)) - want).abs() < 1e-3, "{trimmed} {d}: {} for {want}", now.speed_at(now.start + f(2)));
+                    if seg == 0 {
+                        assert!((now.speed_at(now.start + f(seen + d + 5)) - 0.5).abs() < 1e-3, "{trimmed} {d}: the next one keeps its speed");
+                    }
+                });
+            }
+            // at the head of the second stretch there is nothing to take: the first one was trimmed away
+            if seg == 1 {
+                t.to(vec2(t.x(from) + 1.0, l.cy()));
+                t.frames(2);
+                assert!(!t.hl.ui.hint().contains("changes the speed"), "{}", t.hl.ui.hint());
+            }
+        }
+    }
+}
 /// Linked sound becomes longer with its picture: its neighbour counts for the room too.
 #[test]
 fn speed_boundaries_respect_the_sound() {
@@ -1035,4 +1075,47 @@ fn one_act_has_one_name() {
         t.drag(vec2(t.x(30), y(-6.0)), vec2(0.0, 8.0), "");
         assert!(last(&t).starts_with(&format!("{moved} · ")) && last(&t).contains("A1"), "{}", last(&t));
     }
+}
+
+/// The keyframes of a vector lie on a line in the clip: where its axes have keyframes of their own one that is pulled along takes what every axis has there, with the way on
+/// of each, and so does a copy; what the axes have elsewhere stays.
+#[test]
+fn keyframes_of_axes_are_pulled_along_in_the_clip() {
+    let mut t = T::new(1.0);
+    t.video_lanes();
+    for (n, v) in [(30, [0, 100]), (60, [200, -80]), (90, [40, 10])] {
+        t.key("clip:10", "position", n, json!(v));
+    }
+    t.call("keyframe", json!({"op": "separate", "target": "clip:10", "param": "position"}));
+    t.call("keyframe", json!({"op": "edit", "edits": [{"target": "clip:10", "param": "position_x", "at": f(60).secs(), "ease": [0.9, 0, 0.1, 1]}, {"target": "clip:10", "param": "position_y", "at": f(60).secs(), "interp": "hold"}, {"target": "clip:10", "param": "position_y", "at": f(40).secs(), "add": true, "v": 7}]}));
+    t.sh.s.sel.set([Obj::Clip(10)]);
+    t.sh.s.set_sub(Obj::Param("clip:10.position".into()));
+    t.frames(3);
+    let own = |t: &T| {
+        let c = t.clip(10);
+        let l = |x: &Vec<Keyframe>| x.iter().map(|k| (rate().to_frame_round(c.start - c.key_origin + k.t), k.v[0], k.interp)).collect::<Vec<_>>();
+        c.video.axes("position").map(|a| (l(&a[0]), l(&a[1]))).expect("the axes have keyframes of their own no more")
+    };
+    use Interp::*;
+    let was = own(&t);
+    assert_eq!(was.1, [(30, 100.0, Linear), (40, 7.0, Linear), (60, -80.0, Hold), (90, 10.0, Linear)]);
+    let r = t.rect(10);
+    let body = rect(r.x, r.y + 15.0, r.w, r.h - 15.0);
+    let p = vec2(t.on_line(10, false, 60).x, body.cy());
+    t.click(p);
+    let (before, n) = (t.json(), t.steps());
+    t.carry(p, t.px(6), "");
+    t.release();
+    let now = own(&t);
+    assert_eq!(now.0, [(30, 0.0, Linear), (66, 200.0, Bezier), (90, 40.0, Linear)]);
+    assert_eq!(now.1, [(30, 100.0, Linear), (40, 7.0, Linear), (66, -80.0, Hold), (90, 10.0, Linear)]);
+    assert_eq!(t.steps(), n + 1, "one step");
+    t.undo();
+    assert_eq!(t.json(), before);
+    // a copy
+    t.carry(p, t.px(6), "alt");
+    t.release();
+    let now = own(&t);
+    assert_eq!(now.0.iter().map(|k| (k.0, k.2)).collect::<Vec<_>>(), [(30, Linear), (60, Bezier), (66, Bezier), (90, Linear)]);
+    assert_eq!(now.1.iter().map(|k| (k.0, k.2)).collect::<Vec<_>>(), [(30, Linear), (40, Linear), (60, Hold), (66, Hold), (90, Linear)]);
 }

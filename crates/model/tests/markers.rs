@@ -100,7 +100,7 @@ fn they_go_with_the_picture() {
     assert_eq!(marks(&g)[4..8], [(100, 100), (115, 115), (149, 130), (150, 130)], "{}", g.show());
     let (mut g, ..) = film();
     trim(&mut g.p, s, x[1].0, true, f(10), false, true).unwrap();
-    let at = |t: i64, src: i64| RemapPoint { t: f(t), src: f(src), interp: Interp::Linear };
+    let at = |t: i64, src: i64| RemapPoint { t: f(t), src: f(src), interp: Interp::Linear, ..Default::default() };
     set_remap_len(&mut g.p, s, x[1].0, vec![at(10, 310), at(30, 320), at(40, 350)], true, None).unwrap();
     assert_eq!(marks(&g)[4..8], [(100, 100), (115, 115), (149, 140), (150, 140)], "{}", g.show());
     // an insert in the middle of B

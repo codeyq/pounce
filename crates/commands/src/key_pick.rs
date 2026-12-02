@@ -52,7 +52,9 @@ pub fn key_color(sp: ColorSpace, to_key: &Mat3, c: [f32; 3]) -> KeyColor {
         })
     };
     let h = rgb_to_hsv(rgb);
-    KeyColor { rgb, h: h[0], s: h[1], l: luma(rgb) }
+    // (a black that is one by a step of 8 bits has no hue)
+    let x = ((h[2] * 255.0 - 1.0) as f64).clamp(0.0, 1.0) as f32;
+    KeyColor { rgb, h: h[0], s: h[1] * x * x * (3.0 - 2.0 * x), l: luma(rgb) }
 }
 
 // ------------------------------------------------------------------ the picture
@@ -316,6 +318,59 @@ impl Ranges {
     }
 }
 
+// ------------------------------------------------------------------ the volume
+/// Colours that stand for a stroke: the farthest from each other, until none is farther from them than this, or there are so many.
+const NEAR: f32 = 0.015;
+const STROKE: usize = 24;
+pub fn stroke(k: &[KeyColor]) -> Vec<[f32; 3]> {
+    let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+    let Some(first) = k.first() else { return vec![] };
+    let round = |c: [f32; 3]| c.map(round4);
+    let mut out = vec![round(first.rgb)];
+    let mut far: Vec<f32> = k.iter().map(|x| dist(x.rgb, first.rgb)).collect();
+    while out.len() < STROKE {
+        let Some((i, d)) = far.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+        if d < NEAR {
+            break;
+        }
+        out.push(round(k[i].rgb));
+        far.iter_mut().zip(k).for_each(|(f, x)| *f = f.min(dist(x.rgb, k[i].rgb)));
+    }
+    out
+}
+/// The key by volume (mirror of `volume_key` in layer.metal).
+pub struct Volume {
+    pub space: usize,
+    pub size: f32,
+    pub soft: f32,
+    add: Vec<[f32; 3]>,
+    sub: Vec<[f32; 3]>,
+}
+impl Volume {
+    pub fn new(strokes: &[KeyStroke], v: impl Fn(&str) -> [f32; 4]) -> Volume {
+        let space = v("qual_space")[0] as usize;
+        let of = |sub: bool| strokes.iter().filter(|x| x.sub == sub).flat_map(|x| x.colors.iter().map(|c| pn_render::grade::key_axes(space, *c))).collect();
+        Volume { space, size: v("qual_size")[0], soft: v("qual_soft")[0], add: of(false), sub: of(true) }
+    }
+    pub fn strength(&self, k: &KeyColor) -> f32 {
+        let sm = |a: f32, b: f32, x: f32| {
+            let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let x = pn_render::grade::key_axes(self.space, k.rgb);
+        let near = |v: &[[f32; 3]]| v.iter().map(|p| (0..3).map(|i| (p[i] - x[i]).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min).sqrt();
+        if self.add.is_empty() {
+            return 0.0;
+        }
+        let a = near(&self.add);
+        let q = 1.0 - sm(self.size, self.size + self.soft + 1e-4, a);
+        if self.sub.is_empty() {
+            return q;
+        }
+        let w = 0.5 * self.soft + 1e-4;
+        q * sm(-w, w, near(&self.sub) - a)
+    }
+}
 // ------------------------------------------------------------------ the command
 /// Places of one pick: a place, what lies between two corners, or a way.
 fn places(a: &Args, src: &Source) -> Result<Vec<[f32; 2]>> {
@@ -405,8 +460,20 @@ pub fn pick(app: &App, a: &Args, seq: &SequenceRef, owner: Id, node: Option<Id>)
     let had = now("qual_on")[0] > 0.5;
     let how = if had { asked } else { Pick::Replace };
     let next = base.picked(how, &keys);
-    let mut values = next.json();
+    let volume = base.mode == 3;
+    let mut values = if volume { Map::new() } else { next.json() };
     values.insert("qual_on".into(), json!(true));
+    // a key by volume keeps the strokes
+    let was: Vec<KeyStroke> = graph.as_ref().and_then(|g| g.node(n)).filter(|_| had).map(|x| x.strokes.clone()).unwrap_or_default();
+    let drawn = |was: &[KeyStroke]| -> Vec<KeyStroke> {
+        let s = KeyStroke { sub: how == Pick::Subtract, colors: stroke(&keys) };
+        if how == Pick::Replace { vec![s] } else { was.iter().cloned().chain([s]).collect() }
+    };
+    let strokes = drawn(&was);
+    ensure!(!volume || strokes.iter().any(|s| !s.sub), "there is nothing in the key to take this out of: a stroke that is in it comes first");
+    let (va, vb) = (Volume::new(&was, now), Volume::new(&strokes, now));
+    let old = |k: &KeyColor| if volume { va.strength(k) } else { base.strength(k) };
+    let new = |k: &KeyColor| if volume { vb.strength(k) } else { next.strength(k) };
     let (_, info) = app.mutate(a, "Pick key", |p| {
         for (o, m) in &targets {
             let t = time(*o, *m);
@@ -415,6 +482,9 @@ pub fn pick(app: &App, a: &Args, seq: &SequenceRef, owner: Id, node: Option<Id>)
                 let x = g.node_mut(id).context("no such node")?;
                 for (k, v) in &values {
                     x.params.set_json(s, k, v, Some(t))?
+                }
+                if volume {
+                    x.strokes = strokes.clone();
                 }
                 Ok(())
             })?
@@ -426,17 +496,17 @@ pub fn pick(app: &App, a: &Args, seq: &SequenceRef, owner: Id, node: Option<Id>)
         0 => made.seq(seq.id).and_then(|s| s.clip(owner)).and_then(|c| c.grade.as_ref()?.nodes.iter().find(|n| n.kind == NodeType::Corrector).map(|n| n.id)).unwrap_or(0),
         n => n,
     };
-    let share = |r: &Ranges, list: &mut dyn Iterator<Item = KeyColor>| {
+    let share = |f: &dyn Fn(&KeyColor) -> f32, list: &mut dyn Iterator<Item = KeyColor>| {
         let (mut on, mut all) = (0usize, 0usize);
         for k in list {
-            on += (r.strength(&k) > 0.5) as usize;
+            on += (f(&k) > 0.5) as usize;
             all += 1;
         }
         (on as f64 / all.max(1) as f64 * 1e4).round() / 1e4
     };
     // a part of the pixels is enough to say how much of the picture it is
     let picture = || src.px.iter().step_by(7).filter(|c| c[3] >= THERE).map(|c| src.key(*c));
-    let before = |x: &dyn Fn(&Ranges) -> f64| if had { x(&base) } else { 0.0 };
+    let before = |x: &dyn Fn(&dyn Fn(&KeyColor) -> f32) -> f64| if had { x(&old) } else { 0.0 };
     let span = |f: &dyn Fn(&KeyColor) -> f32| {
         let v = span(keys.iter().map(f));
         [num(round4(v.0)), num(round4(v.1))]
@@ -445,14 +515,17 @@ pub fn pick(app: &App, a: &Args, seq: &SequenceRef, owner: Id, node: Option<Id>)
         "node": format!("node:{owner}/{id}"), "mode": how.id(), "qualifier": s.def("qual_mode").and_then(|d| d.choices.get(base.mode)),
         "picked": {"at": time_json(seq, at), "places": places.len(), "red": span(&|k| k.rgb[0]), "green": span(&|k| k.rgb[1]), "blue": span(&|k| k.rgb[2]), "saturation": span(&|k| k.s), "luma": span(&|k| k.l), "hue": hue_arc(&keys).map(|(c, w)| [num(round4((c - w * 0.5).rem_euclid(1.0))), num(round4((c + w * 0.5).rem_euclid(1.0)))])},
         "set": values,
-        "picked_in_key": {"before": before(&|r| share(r, &mut keys.iter().copied())), "after": share(&next, &mut keys.iter().copied())},
+        "picked_in_key": {"before": before(&|r| share(r, &mut keys.iter().copied())), "after": share(&new, &mut keys.iter().copied())},
     });
     // (a hand sees it, and waits for nothing)
     if pn_model::actor() != "person" {
-        out["picture_in_key"] = json!({"before": before(&|r| share(r, &mut picture())), "after": share(&next, &mut picture())});
+        out["picture_in_key"] = json!({"before": before(&|r| share(r, &mut picture())), "after": share(&new, &mut picture())});
     }
-    if had {
+    if had && !volume {
         out["was"] = json!(base.json());
+    }
+    if volume {
+        out["strokes"] = json!({"in": strokes.iter().filter(|s| !s.sub).count(), "out": strokes.iter().filter(|s| s.sub).count(), "colors": strokes.iter().map(|s| s.colors.len()).sum::<usize>(), "was": was.len()});
     }
     if how != asked {
         out["note"] = json!(format!("the node had no key: the pick is its key, there was nothing to {} it {}", asked.id(), if asked == Pick::Add { "to" } else { "from" }));

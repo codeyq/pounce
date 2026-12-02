@@ -31,6 +31,12 @@ enum Ask {
     Transcript(Id),
     /// A bin from a file, into this bin.
     Bin(Id),
+    /// A list of metadata.
+    Metadata,
+    /// A folder that is watched, into this bin.
+    Watched(Id),
+    /// A template of titles and compositions, for the library.
+    Template,
     Favourite,
     Sounds,
     CopyTo,
@@ -52,6 +58,8 @@ pub enum After {
     Transcodes,
     /// LUTs are out of the library: their keys, for taking it back.
     LutsRemoved(Vec<String>),
+    /// What a checksum list says of its folder.
+    Verified,
     /// A volume went out, or why it stays.
     Ejected(Box<pn_engine::files::Volume>),
     /// A file took the place of an item: what is different is said.
@@ -136,6 +144,13 @@ impl State {
     pub fn ask(&self) -> std::rc::Rc<std::cell::Cell<bool>> {
         self.add.clone()
     }
+    /// A template that is asked for; a file that something is kept in.
+    pub fn ask_template(&mut self, t: Ticket<Vec<PathBuf>>, here: Here) {
+        self.asks.push((Ask::Template, t, here));
+    }
+    pub fn save_as(&mut self, cmd: &'static str, of: Id, t: Ticket<Option<PathBuf>>, here: Here) {
+        self.saves.push((cmd, of, t, here));
+    }
     pub fn asked(&self) -> bool {
         self.add.take()
     }
@@ -186,6 +201,9 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     s.app.engine.thumbs.set_quiet(s.f.playing || s.app.engine.source.is_playing());
     asks(s, ui);
     finished(s, ui);
+    crate::ingest_presets::frame(s, ui);
+    crate::scenes::frame(s, ui);
+    crate::scenes::update(s, ui);
     poll(s, ui);
     note(s, ui);
     why(s, ui);
@@ -204,6 +222,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("media.subclip", some(marked || media.is_empty() && !shots.is_empty(), if any { "cut.no_range" } else { "reason.no_source" }));
     ui.cmds.enable("media.subclipLift", some(media.iter().any(|i| s.f.p.media.get(i).is_some_and(|m| m.limit.is_some())), "reason.no_subclip"));
     ui.cmds.enable("bin.save", some(own_bin(s).is_some(), "reason.no_bin"));
+    ui.cmds.enable("bin.window", some(!bins_meant(s).is_empty(), "reason.no_bin"));
+    ui.cmds.set_on("media.watch", !s.app.engine.watched.folders().is_empty());
+    for id in ["media.importList", "media.exportList"] {
+        ui.cmds.enable(id, some(!s.f.p.media.is_empty(), "reason.no_media"));
+    }
     for (id, order) in [("reel.name", "name"), ("reel.timecode", "timecode"), ("reel.camera", "camera"), ("reel.duration", "duration")] {
         ui.cmds.enable(id, some(!s.f.p.media.is_empty(), "reason.no_media"));
         let shown = s.source.reel.as_ref().is_some_and(|r| r.order == order && Some(r.bin) == reel_bin(s));
@@ -217,6 +240,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     super::eject::update(s, ui);
     ui.cmds.enable("media.asOneClip", some(s.media.alike.as_ref().is_some_and(|a| a.2.is(&s.app.engine.doc)), "reason.no_numbered"));
     ui.cmds.enable("media.ingest", some(!files.is_empty(), "reason.no_files"));
+    let preset = crate::ingest_presets::chosen(ui).is_some();
+    let card = !crate::ingest_presets::cards(s).is_empty();
+    ui.cmds.enable("media.ingestCard", some(card && preset, if card { "reason.no_ingest_preset" } else { "reason.no_card" }));
+    ui.cmds.enable("media.verifyCopies", some(listed(s).is_some(), "reason.no_list"));
     ui.cmds.enable("media.show", some(shown_paths(s).next().is_some(), "reason.nothing_selected"));
     let tl = some(s.seq().is_some(), "reason.no_timeline");
     for id in ["timeline.save", "subtitle.import", "subtitle.save"] {
@@ -417,7 +444,7 @@ fn finished(s: &mut Session, ui: &mut Ui) {
             }
         };
         // what it did, it did there: ids mean something else here
-        if !d.here.is(&s.app.engine.doc) && !matches!(d.after, After::LutsRemoved(_)) {
+        if !d.here.is(&s.app.engine.doc) && !matches!(d.after, After::LutsRemoved(_) | After::Verified) {
             continue;
         }
         match d.after {
@@ -426,6 +453,7 @@ fn finished(s: &mut Session, ui: &mut Ui) {
                 take_made(s, ui, &json!({"bins": out["bins"]}));
                 differs(s, ui, &name, &out, Against::File);
             }
+            After::Verified => verified(s, ui, &out),
             After::Scenes => {
                 let n = out["results"].as_array().and_then(|r| r.last()).map_or(&out, |x| x)["cuts"].as_u64().or(out["cuts"].as_u64()).unwrap_or(0);
                 s.toast(ui, Toast::new(ToastKind::Ok, trf("browser.n_scenes", &[("n", &(n + 1).to_string())])));
@@ -561,7 +589,7 @@ fn asks(s: &mut Session, ui: &mut Ui) {
         let v: Vec<String> = v.into_iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let Some(first) = v.first().cloned() else { continue };
         // the items and the bin are of the project that was open when the panel was
-        if !matches!(ask, Ask::Lut | Ask::Favourite | Ask::CopyTo) && !s.meant(ui, &here) {
+        if !matches!(ask, Ask::Lut | Ask::Template | Ask::Favourite | Ask::CopyTo) && !s.meant(ui, &here) {
             continue;
         }
         match ask {
@@ -595,6 +623,17 @@ fn asks(s: &mut Session, ui: &mut Ui) {
                 background_then(s, ui, &label, "import", "transcript", a, After::Corrected);
             }
             Ask::Bin(bin) => import_bin(s, ui, first, bin),
+            Ask::Metadata => super::object::open_metadata(s, ui, &first),
+            Ask::Watched(bin) => {
+                let mut a = json!({"watch": first});
+                if bin != 0 {
+                    a["bin"] = json!(format!("bin:{bin}"));
+                }
+                if s.run(ui, "media_import", a).is_some() {
+                    ui.set_hint(&trf("media.watched", &[("name", &pn_base::file_name(&first))]));
+                }
+            }
+            Ask::Template => super::title::import(s, ui, &first),
             Ask::Favourite => add_favourite(ui, &first),
             Ask::Sounds => index_sounds(s, ui, vec![first.clone()]),
             Ask::CopyTo | Ask::Ingest => {
@@ -622,6 +661,19 @@ fn asks(s: &mut Session, ui: &mut Ui) {
             continue;
         }
         let label = format!("{} · {}", ui.cmds.label(id), pn_base::file_name(&p.to_string_lossy()));
+        if id == "template.export" {
+            super::title::export(s, ui, bin, &p.to_string_lossy());
+            continue;
+        }
+        if id == "media.exportList" {
+            let ids: Vec<String> = s.ids(Kind::Media).iter().map(|i| format!("media:{i}")).collect();
+            let mut a = json!({"op": "export", "path": p, "overwrite": true});
+            if !ids.is_empty() {
+                a["ids"] = json!(ids);
+            }
+            background(s, ui, &label, "save", "media_table", a);
+            continue;
+        }
         if id == "transcript.save" {
             let mut a = json!({"op": "export", "path": p, "overwrite": true});
             if bin != 0 {
@@ -685,6 +737,15 @@ pub fn load_transcript(s: &mut Session, ui: &mut Ui, media: Id) {
     let t = ui.plat.open_panel(o);
     s.media.asks.push((Ask::Transcript(media), t, s.app.here()));
 }
+/// The bins that are chosen, else the open one.
+fn bins_meant(s: &Session) -> Vec<Id> {
+    let mut v = s.ids(Kind::Bin);
+    if v.is_empty() {
+        v.extend(own_bin(s));
+    }
+    v.retain(|b| s.f.p.bins.iter().any(|x| x.id == *b));
+    v
+}
 pub fn ask_favourite(s: &mut Session, ui: &mut Ui) {
     let t = ui.plat.open_panel(OpenPanel::folder());
     s.media.asks.push((Ask::Favourite, t, s.app.here()));
@@ -713,13 +774,16 @@ pub fn ingest(s: &mut Session, ui: &mut Ui) {
     if v.is_empty() {
         return ui.set_hint(tr("reason.no_files").text);
     }
-    if s.media.copy_to.as_os_str().is_empty() {
+    if s.media.copy_to.as_os_str().is_empty() && crate::ingest_presets::chosen(ui).is_none_or(|p| p.values.get("to").is_none()) {
         let t = ui.plat.open_panel(OpenPanel { multiple: true, ..OpenPanel::folder() });
         s.media.asks.push((Ask::Ingest, t, s.app.here()));
         return;
     }
     let to = s.media.copy_to.to_string_lossy().into_owned();
     let label = format!("{} · {}", ui.cmds.label("media.ingest"), trf("browser.n_files", &[("n", &v.len().to_string())]));
+    if let Some(p) = crate::ingest_presets::chosen(ui) {
+        return by_preset(s, ui, &label, json!({"paths": v}), &p.name);
+    }
     let mut a = json!({"paths": v, "to": to, "verify": s.media.verify.id(), "label": label});
     if !s.media.copy_also.is_empty() {
         a["also"] = json!(s.media.copy_also);
@@ -729,6 +793,43 @@ pub fn ingest(s: &mut Session, ui: &mut Ui) {
     }
     let after = After::Imported(s.sel.to_vec());
     s.media.copying = Some(background_then(s, ui, &label, "memory_card", "media_ingest", a, after));
+}
+/// Copies by a preset; where it does not say where to, or into which bin, what the files view says counts.
+fn by_preset(s: &mut Session, ui: &mut Ui, label: &str, mut a: Value, name: &str) {
+    (a["op"], a["preset"], a["label"]) = (json!("ingest"), json!(name), json!(label));
+    let p = crate::ingest_presets::chosen(ui);
+    if p.as_ref().is_some_and(|p| p.values.get("to").is_none()) && !s.media.copy_to.as_os_str().is_empty() {
+        a["to"] = json!(s.media.copy_to);
+    }
+    let after = After::Imported(s.sel.to_vec());
+    s.media.copying = Some(background_then(s, ui, label, "memory_card", "media_manage", a, after));
+}
+pub fn scenes_timeline(s: &mut Session, ui: &mut Ui, label: &str, ops: Value) {
+    background_then(s, ui, label, "film", "batch", json!({"ops": ops, "label": label}), After::Scenes);
+}
+/// Folders and lists that `media.verifyCopies` holds against each other: what is chosen, else the folder that is shown.
+fn listed(s: &Session) -> Option<String> {
+    let one = |f: &str| pn_base::file_ext(f).eq_ignore_ascii_case("mhl") || std::path::Path::new(f).is_dir();
+    match &files(s)[..] {
+        [f] => Some(f.clone()).filter(|f| one(f)),
+        [] => Some(s.media.folder.to_string_lossy().into_owned()).filter(|f| !f.is_empty()),
+        _ => None,
+    }
+}
+fn verified(s: &mut Session, ui: &mut Ui, out: &Value) {
+    let n = |v: &Value| v.as_u64().unwrap_or(0);
+    let (all, bad) = (n(&out["files"]), n(&out["bad_count"]));
+    let more: u64 = out["lists"].as_array().into_iter().flatten().map(|l| n(&l["not_listed_count"])).min().unwrap_or(0);
+    let mut text = if bad == 0 {
+        trf("verify.same", &[("n", &all.to_string())])
+    } else {
+        let names: Vec<&str> = out["bad"].as_array().into_iter().flatten().take(3).filter_map(|b| b["file"].as_str()).collect();
+        trf("verify.bad", &[("n", &bad.to_string()), ("all", &all.to_string()), ("names", &names.join(", "))])
+    };
+    if more > 0 {
+        text = format!("{text} · {}", trf("verify.more", &[("n", &more.to_string())]));
+    }
+    s.toast(ui, Toast::new(if bad == 0 && out["ok"] == true { ToastKind::Ok } else { ToastKind::Error }, text));
 }
 /// Bring an object into view in the pool; pages without a pool give way to the Edit page.
 pub fn reveal(s: &mut Session, ui: &mut Ui, o: Obj) {
@@ -776,6 +877,24 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             }
         }
         "media.ingest" => ingest(s, ui),
+        "media.ingestCard" => match crate::ingest_presets::chosen(ui) {
+            Some(p) => by_preset(s, ui, &ui.cmds.label(id).to_string(), json!({}), &p.name),
+            None => ui.set_hint(tr("reason.no_ingest_preset").text),
+        },
+        "media.ingestPresets" | "ingest.back" => _ = crate::ingest_presets::run(s, ui, id),
+        "media.showCard" => {
+            if let Some(c) = crate::ingest_presets::cards(s).pop() {
+                s.media.folder = PathBuf::from(c.0);
+                if s.page != Page::Media {
+                    s.last_page = s.page;
+                    s.page = Page::Media;
+                }
+            }
+        }
+        "media.verifyCopies" => match listed(s) {
+            Some(f) => _ = background_then(s, ui, &format!("{} · {}", ui.cmds.label(id), pn_base::file_name(&f)), "check", "media_manage", json!({"op": "verify", "path": f}), After::Verified),
+            None => ui.set_hint(tr("reason.no_list").text),
+        },
         "bin.new" => {
             let parent = s.media.bin;
             let mut a = json!({"op": "bin_create", "name": tr("browser.new_bin").text, "label": ui.cmds.label(id)});
@@ -824,13 +943,16 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             background(s, ui, &label, "waveform", "audio_process", json!({"op": "renew", "ids": v}));
         }
         "media.scenes" => {
-            let name = what(s);
-            let ops = json!([
-                {"tool": "timeline", "args": {"op": "from_media", "media": addr, "name": name}},
-                {"tool": "media_analyze", "args": {"op": "split_at_cuts", "clips": ["all"]}},
-            ]);
-            background_then(s, ui, &label, "film", "batch", json!({"ops": ops, "label": label}), After::Scenes);
+            let Some(m) = ids.iter().copied().find(|i| s.f.p.media.get(i).is_some_and(|m| m.info.has_video() && !m.info.is_still())) else {
+                ui.set_hint(tr("reason.no_source").text);
+                return true;
+            };
+            s.click(Obj::Media(m), None);
+            crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
+            ui.persist.set_bool("section/media/scenes", true);
+            crate::scenes::look(s, ui, m, 0.5)
         }
+        "media.sceneSubclips" | "media.sceneTimeline" => return crate::scenes::run(s, ui, id),
         "media.conform" => {
             let v = conformable(s);
             let rate = conform_rate(s);
@@ -892,6 +1014,34 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let name = format!("{}.{}", s.seq().map(|q| q.name.clone()).unwrap_or_default(), if subs { "srt" } else { "fcpxml" });
             let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name, extensions: ext, ..Default::default() });
             s.media.saves.push((if subs { "subtitle.save" } else { "timeline.save" }, 0, t, s.app.here()));
+        }
+        "bin.window" => {
+            for b in bins_meant(s) {
+                if !s.win.bins.contains(&b) {
+                    s.win.bins.push(b);
+                }
+            }
+            ui.relayout();
+        }
+        "media.watch" => {
+            let on = s.app.engine.watched.folders();
+            if on.is_empty() {
+                let t = ui.plat.open_panel(OpenPanel::folder());
+                let bin = s.media.bin;
+                s.media.asks.push((Ask::Watched(bin), t, s.app.here()));
+            } else {
+                for f in on {
+                    s.run(ui, "media_import", json!({"watch": f.path, "stop": true}));
+                }
+            }
+        }
+        "media.importList" => {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["csv", "tsv", "txt"]));
+            s.media.asks.push((Ask::Metadata, t, s.app.here()));
+        }
+        "media.exportList" => {
+            let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name: format!("{}.csv", s.f.p.name), extensions: vec!["csv".into()], ..Default::default() });
+            s.media.saves.push(("media.exportList", 0, t, s.app.here()));
         }
         "bin.import" => {
             let bin = s.media.bin;
@@ -1323,7 +1473,7 @@ pub fn object_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) -> bool {
         // out of the favourites; what is delivered stays, what is one's own goes
         ("object.remove" | "object.removeClose", Kind::Preset) if !v.iter().any(|o| matches!(o, Obj::Preset(x) if x.starts_with(crate::favourites::GRADE))) => {
             let starred = crate::browser::apply::starred(ui);
-            let own: Vec<String> = keys_of(v).into_iter().filter(|k| k.starts_with("own:")).collect();
+            let own: Vec<String> = keys_of(v).into_iter().filter(|k| k.starts_with("own:") || k.strip_prefix("generator:").is_some_and(|x| x.starts_with(crate::objects::TEMPLATE))).collect();
             let mut done = false;
             for o in v.iter().filter(|o| crate::browser::apply::key_of(o).is_some_and(|k| starred.contains(&k))) {
                 crate::browser::apply::star(ui, o);

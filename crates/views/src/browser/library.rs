@@ -6,6 +6,7 @@ use crate::moving::By;
 use crate::objects::*;
 use crate::session::Session;
 use pn_engine::thumbs::Prio;
+use pn_model::graphics::MAGNIFIER;
 use pn_model::{ParamSchema, schemas};
 use pn_ui::prelude::*;
 use std::collections::HashMap;
@@ -32,6 +33,9 @@ impl What {
         [&["fx:", "afx:"][..], &["transition:"], &["title:"], &["generator:"]][self as usize]
     }
     fn entries(self) -> Vec<Entry> {
+        pn_ui::text::latin::together(|| self.made())
+    }
+    fn made(self) -> Vec<Entry> {
         let of = |p: &str, v: &'static [ParamSchema], sound: bool| {
             v.iter()
                 .map(|f| {
@@ -51,6 +55,7 @@ impl What {
                     let c = tr(cat_key(cat)).text;
                     v.extend(schemas::FX_PRESETS.iter().filter(|p| p.fx() == f.id).map(|p| Entry { obj: Obj::Preset(format!("fx:{}", p.id).into()), cat, words: find::words_of(&[p.zh, p.en, f.zh, f.en, p.id, c]) }));
                 }
+                v.extend(graphics("fx").filter(|g| g.0 == MAGNIFIER).map(|g| g.1));
                 v.extend(of("afx", schemas::AUDIO_FX, true));
                 v
             }
@@ -62,11 +67,19 @@ impl What {
             What::Generators => {
                 let mut v = of("generator", schemas::GENERATORS, false);
                 let name = tr("browser.adjustment").text;
+                v.extend(graphics("generator").filter(|g| g.0 != MAGNIFIER).map(|g| g.1));
                 v.push(Entry { obj: Obj::Preset("generator:adjustment".into()), cat: "utility", words: find::words_of(&["调整片段", "Adjustment clip", name]) });
                 v
             }
         }
     }
+}
+/// Shapes and callouts, by their ids.
+fn graphics(kind: &'static str) -> impl Iterator<Item = (&'static str, Entry)> {
+    pn_model::graphics::GRAPHICS.iter().map(move |g| {
+        let words = find::words_of(&[g.zh, g.en, g.id, tr(cat_key(g.cat)).text]);
+        (g.id, Entry { obj: Obj::Preset(format!("{kind}:{}", g.id).into()), cat: g.cat, words })
+    })
 }
 /// How long a generator is that is placed without another length (`SourceSpec`).
 pub const LENGTH: pn_base::Time = pn_base::Time(5 * pn_base::FLICKS);
@@ -78,8 +91,8 @@ pub fn generators() -> Vec<(Obj, String)> {
 }
 /// Asked for each frame: the words that they are found by are not made for it.
 pub fn how_many() -> usize {
-    // (with the adjustment clip)
-    schemas::GENERATORS.len() + 1 + pn_engine::library::shelf().own.iter().filter(|o| o.kind == "generator").count()
+    // (with the adjustment clip; the magnifier is an effect)
+    schemas::GENERATORS.len() + pn_model::graphics::GRAPHICS.len() - 1 + 1 + pn_engine::library::shelf().own.iter().filter(|o| o.kind == "generator").count()
 }
 /// Another number when they may be others, or are called otherwise.
 pub fn stamp() -> u64 {
@@ -97,6 +110,8 @@ pub(crate) fn cat_key(c: &str) -> &'static str {
         "color" => "cat.color",
         "matte" => "cat.matte",
         "restore" => "cat.restore",
+        "art" => "cat.art",
+        "time" => "cat.time",
         "dissolve" => "cat.dissolve",
         "wipe" => "cat.wipe",
         "motion" => "cat.motion",
@@ -111,6 +126,8 @@ pub(crate) fn cat_key(c: &str) -> &'static str {
         "social" => "cat.social",
         "credits" => "cat.credits",
         "info" => "cat.info",
+        "shape" => "cat.shape",
+        "callout" => "cat.callout",
         _ => "cat.other",
     }
 }
@@ -124,9 +141,14 @@ pub const STRINGS: &[pn_ui::i18n::Entry] = &[
     ("cat.color", "Colour", "色彩"),
     ("cat.matte", "Matte and shape", "遮罩与形状"),
     ("cat.restore", "Restore", "修复"),
+    ("cat.art", "Artistic", "艺术"),
+    ("cat.time", "Time", "时间"),
     ("cat.dissolve", "Dissolve", "溶解"),
     ("cat.wipe", "Wipe", "划像"),
     ("cat.motion", "Motion", "运动"),
+    ("cat.template", "Templates", "模板"),
+    ("cat.shape", "Shapes", "形状"),
+    ("cat.callout", "Callouts", "标注"),
     ("cat.test", "Test patterns", "测试图"),
     ("cat.texture", "Texture", "纹理"),
     ("cat.utility", "Utility", "实用"),
@@ -191,9 +213,13 @@ impl Library {
             v.sort_by_key(|o| apply::key_of(o).map_or(u32::MAX, |k| shelf.place(&k)));
             v
         };
-        let own: Vec<Obj> = shelf.own.iter().filter(|o| what.prefixes().iter().any(|p| p.strip_suffix(':') == Some(o.kind.as_str())) && find::matches(&q, &find::words_of(&[&o.name, &o.base]))).map(|o| Obj::Preset(o.key().into())).collect();
+        let own: Vec<Obj> = shelf.own.iter().filter(|o| what.prefixes().iter().any(|p| p.strip_suffix(':') == Some(o.kind.as_str())) && (q.is_empty() || find::matches(&q, &find::words_of(&[&o.name, &o.base])))).map(|o| Obj::Preset(o.key().into())).collect();
+        let templates: Vec<Obj> = match what {
+            What::Titles => pn_commands::tools::templates().iter().filter(|t| q.is_empty() || find::matches(&q, &find::words_of(&[&t.name, tr("cat.template").text]))).map(|t| Obj::Preset(format!("generator:{TEMPLATE}{}", t.name).into())).collect(),
+            _ => vec![],
+        };
         let known = |o: &Obj| entries.iter().any(|e| e.obj == *o);
-        let mine = |v: Vec<String>| -> Vec<Obj> { v.into_iter().map(|k| apply::from_key(&k)).filter(|o| own.contains(o) || known(o)).filter(|o| q.is_empty() || own.contains(o) || entries.iter().any(|e| e.obj == *o && find::matches(&q, &e.words))).collect() };
+        let mine = |v: Vec<String>| -> Vec<Obj> { v.into_iter().map(|k| apply::from_key(&k)).filter(|o| own.contains(o) || templates.contains(o) || known(o)).filter(|o| q.is_empty() || own.contains(o) || templates.contains(o) || entries.iter().any(|e| e.obj == *o && find::matches(&q, &e.words))).collect() };
         section(&mut list, &self.closed, key("favourites"), tr("library.favourites").text, mine(apply::starred(ui)));
         let recent = self.recent.entry(what).or_default().get(ui);
         if q.is_empty() {
@@ -202,6 +228,7 @@ impl Library {
             section(&mut list, &self.closed, key("recent"), tr("library.recent").text, v);
         }
         section(&mut list, &self.closed, key("own"), tr("library.own").text, placed(own.clone()));
+        section(&mut list, &self.closed, key("template"), tr("cat.template").text, templates);
         let mut cats: Vec<&'static str> = vec![];
         for e in entries.iter() {
             if !cats.contains(&e.cat) {
@@ -449,7 +476,8 @@ pub fn star(ui: &mut Ui, c: &mut Rect, o: &Obj, it: &ItemOut, on: bool) {
     let b = c.cut_r(20.0);
     c.cut_r(4.0);
     let id = it.resp.id.child("star");
-    let so = ui.interact(b, id, Sense::CLICK);
+    // (of the row that is chosen it is a stop of the keyboard)
+    let so = ui.interact(b, id, if it.lit { Sense::PART } else { Sense::CLICK });
     let ink = if so.hovered { t.text_1 } else if on { t.text_2 } else if it.resp.hovered || it.lit { t.text_3 } else { t.text_4 };
     ui.draw.icon(b, if on { "star_filled" } else { "star" }, 12.0, ink);
     let text = tr(if on { "browser.unstar" } else { "browser.star" }).text;

@@ -1,7 +1,8 @@
 //! Speed, freeze frames, speed ramps, transitions.
 use super::primitives::{after_cut, before_cut, fresh_ids, refresh_src_in, trim_tail};
+use super::ripple::{Closed, Step, words_at};
 use super::source::{SLOP, Src, check_speed, handle_head, handle_tail};
-use super::transaction::{Ed, MAX_TIMELINE, Tr, tx};
+use super::transaction::{Ed, MAX_TIMELINE, Tr, in_place, tx};
 use crate::model::*;
 use crate::params::*;
 use crate::schemas;
@@ -9,7 +10,7 @@ use pn_base::*;
 use std::sync::Arc;
 
 /// Every parameter set of a clip that can carry keyframes, with its schema.
-fn each_params(c: &mut Clip, f: &mut dyn FnMut(Option<&'static ParamSchema>, &mut ParamSet)) {
+pub(super) fn each_params(c: &mut Clip, f: &mut dyn FnMut(Option<&'static ParamSchema>, &mut ParamSet)) {
     f(Some(schemas::clip_video()), &mut c.video);
     f(Some(schemas::clip_audio()), &mut c.audio);
     let own = match c.kind {
@@ -19,7 +20,10 @@ fn each_params(c: &mut Clip, f: &mut dyn FnMut(Option<&'static ParamSchema>, &mu
         _ => schemas::generator(&c.generator),
     };
     f(own, &mut c.gen_params);
-    c.fx.iter_mut().for_each(|e| f(schemas::video_fx(&e.kind), &mut e.params));
+    for e in &mut c.fx {
+        f(schemas::video_fx(&e.kind), &mut e.params);
+        f(Some(schemas::window()), &mut e.mask_params);
+    }
     c.afx.iter_mut().for_each(|e| f(schemas::audio_fx(&e.kind), &mut e.params));
     for g in c.grade.iter_mut().chain(&mut c.versions) {
         let moving = |n: &Node| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated());
@@ -39,10 +43,38 @@ fn retime_keys(c: &mut Clip, old_dur: Time, k: f64, mirror: bool) {
     let (o, end) = (c.key_origin, c.key_origin + old_dur);
     let map = |t: Time| o + if mirror { end - t } else { t - o }.mul_f64(k);
     each_params(c, &mut |s, p| p.retime_keys_in(s, map, mirror));
+    for m in c.fx.iter_mut().flat_map(|e| &mut e.masks).filter(|m| m.animated()) {
+        Arc::make_mut(m).retime(map, mirror)
+    }
     c.markers.iter_mut().for_each(|m| {
         let (a, b) = (map(m.t), map(m.t + m.dur));
         (m.t, m.dur) = (a.min(b), (b - a).abs());
     });
+    c.markers.sort_by_key(|m| m.t);
+}
+/// Markers stay on their content where a clip runs otherwise than it did; one whose content is not shown any more keeps its place.
+pub(super) fn markers_go(c: &mut Clip, was: &Clip) {
+    if c.markers.is_empty() {
+        return;
+    }
+    let now = c.clone();
+    let place = |local: Time| -> Option<Time> {
+        let t = was.start + (local - was.key_origin);
+        let shown = t >= was.start && t < was.end();
+        let src = shown.then(|| was.source_time(t))?;
+        // (what is shown from the head on is not passed)
+        let at = if now.source_time(now.start) == src { now.start } else { *now.moments(src).first()? };
+        Some(at - now.start + now.key_origin)
+    };
+    for m in &mut c.markers {
+        let Some(t) = place(m.t) else { continue };
+        if m.dur.0 > 0 && let Some(end) = place(m.t + m.dur - Time(1)) {
+            let (a, b) = (t.min(end), t.max(end) + Time(1));
+            (m.t, m.dur) = (a, b - a);
+            continue;
+        }
+        m.t = t;
+    }
     c.markers.sort_by_key(|m| m.t);
 }
 /// Freezes animated parameters at their value at local time t.
@@ -54,6 +86,9 @@ fn hold_params(c: &mut Clip, t: Time) {
             }
         }
     });
+    for m in c.fx.iter_mut().flat_map(|e| &mut e.masks).filter(|m| m.animated()) {
+        Arc::make_mut(m).hold(t)
+    }
 }
 
 impl Ed<'_> {
@@ -94,13 +129,95 @@ impl Ed<'_> {
         }
         Ok(())
     }
+    /// The captions linked to a clip that lie over it, as they are.
+    fn captions_of(&self, tr: Tr, i: usize) -> Vec<ClipRef> {
+        let c = self.c(tr, i);
+        if !self.links || c.link == 0 || tr.0 == TrackKind::Subtitle {
+            return vec![];
+        }
+        let over = |x: &ClipRef| x.link == c.link && x.start < c.end() && c.start < x.end();
+        self.all().into_iter().filter(|t| t.0 == TrackKind::Subtitle).flat_map(|t| self.t(t).clips.iter().filter(|x| over(x)).cloned().collect::<Vec<_>>()).collect()
+    }
+    /// Captions stay with what they say when their clip runs otherwise (G-97 h); what reaches past the clip keeps its length. On a track where they would lie
+    /// over each other they stay as they are, and it is named.
+    fn retime_captions(&mut self, them: &[ClipRef], was: &Clip, now: &Clip) -> Result<()> {
+        if them.is_empty() {
+            return Ok(());
+        }
+        let fd = self.fd();
+        // where what was shown at a time of the clip is shown now
+        let inside = |t: Time| {
+            let s = was.source_time(t.clamp(was.start, was.end()));
+            now.moments(s).first().copied().unwrap_or_else(|| {
+                let (a, b) = (now.source_time(now.start), now.source_time(now.end() - Time(1)));
+                if (a - s).abs() <= (b - s).abs() { now.start } else { now.end() }
+            })
+        };
+        // (in front of the head and behind the tail nothing runs otherwise; what is turned round has neither)
+        let turned = now.source_time(now.start) > now.source_time(now.end() - Time(1)) && was.source_time(was.start) <= was.source_time(was.end() - Time(1));
+        for tr in self.all().into_iter().filter(|t| t.0 == TrackKind::Subtitle) {
+            let mut set: Vec<(Id, Time, Time)> = vec![];
+            for c in self.t(tr).clips.iter().filter_map(|x| them.iter().find(|c| c.id == x.id)) {
+                let (x, y) = (inside(c.start), inside(c.end()));
+                let hang = |d: Time| if turned { Time::ZERO } else { d.max(Time::ZERO) };
+                // (sound may begin and end between two frames, captions do not)
+                let (a, b) = (self.snap(x.min(y) - hang(was.start - c.start)), self.snap(x.max(y) + hang(c.end() - was.end())));
+                set.push((c.id, a.max(Time::ZERO), b));
+            }
+            if set.is_empty() {
+                continue;
+            }
+            set.sort_by_key(|x| (x.1, x.2));
+            // each has a frame, within the clip
+            for i in 1..set.len() {
+                set[i].1 = set[i].1.max(set[i - 1].1 + fd)
+            }
+            let mut end = self.s.rate.snap_down(now.end());
+            for x in set.iter_mut().rev() {
+                x.1 = x.1.min(end - fd);
+                x.2 = x.2.max(x.1 + fd);
+                end = x.1
+            }
+            // and what reaches into the next one ends there
+            let mut at: Vec<(Time, Time, Id, bool)> = self.t(tr).clips.iter().map(|c| (c.start, c.end(), c.id, false)).filter(|x| set.iter().all(|s| s.0 != x.2)).collect();
+            at.extend(set.iter().map(|s| (s.1, s.2, s.0, true)));
+            at.sort();
+            let room = at[0].0.0 >= 0 && at.windows(2).all(|w| w[0].1 <= w[1].0 || w[1].0 - w[0].0 >= fd);
+            if !room {
+                let id = self.t(tr).id;
+                self.report.stay(id);
+                continue;
+            }
+            for i in 0..at.len() {
+                let (a, mut b, id, mine) = at[i];
+                if let Some(n) = at.get(i + 1).filter(|n| n.0 < b) {
+                    b = n.0;
+                    self.report.shorten(id);
+                }
+                let (_, k) = self.find(id)?;
+                if mine {
+                    let old = them.iter().find(|c| c.id == id).cloned();
+                    let c = self.cm(tr, k);
+                    (c.start, c.dur) = (a, b - a);
+                    // (what stands past an end of the clip is said as far behind it as it was)
+                    if let Some(o) = old.filter(|o| !o.words.is_empty()) {
+                        words_at(c, &o, |t| inside(t) + if turned { Time::ZERO } else { (t - was.end()).max(Time::ZERO) - (was.start - t).max(Time::ZERO) });
+                    }
+                } else if b < at[i].1 {
+                    self.end_caption(id, b);
+                }
+            }
+            self.tm(tr).clips.sort_by_key(|c| c.start);
+        }
+        Ok(())
+    }
     /// Gives time to or takes it from every ripple track behind `at`; `own` tracks from their own point.
-    fn ripple_by(&mut self, at: Time, d: Time, own: &[(Tr, Time)], change: impl FnOnce(&mut Self)) -> Result<()> {
+    fn ripple_by(&mut self, at: Time, d: Time, own: &[(Tr, Time)], change: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         if d.0 > 0 {
             self.open_time(at, d, own)?;
-            change(self);
+            change(self)?;
         } else {
-            change(self);
+            change(self)?;
             if d.0 < 0 {
                 self.close_own(at + d, at, own)?;
             }
@@ -184,7 +301,16 @@ impl Retime {
         c.src_in = c.src_in.max(Time::ZERO);
         if constant(old) {
             let (k, mirror) = (old.speed.abs() / c.speed, old.reverse != c.reverse);
-            retime_keys(&mut c, old.dur, k, mirror);
+            match c.keys_go {
+                KeysGo::Content => retime_keys(&mut c, old.dur, k, mirror),
+                _ => {
+                    // (markers are on the content, whatever keyframes are)
+                    let was = c.clone();
+                    retime_keys(&mut c, old.dur, k, mirror);
+                    super::keys_go::restore(&mut c, &was);
+                    super::keys_go::go(&mut c, old.key_origin, old.dur);
+                }
+            }
         }
         Ok(c)
     }
@@ -236,11 +362,19 @@ pub fn set_speed(
         let own: Vec<(Tr, Time)> = ends.iter().map(|x| (x.0, x.1)).collect();
         let d = ends.iter().map(|x| x.2 - x.1).max().filter(|_| ripple).unwrap_or_default();
         let at = own.iter().map(|o| o.1).min().unwrap_or_default();
+        let captions = if change.keep { vec![] } else { e.captions_of(tr, i) };
+        let now = changed.iter().find(|c| c.id == clip).cloned().unwrap_or_else(|| first.clone());
         e.ripple_by(at, d, &own, |e| {
             for ((tr, i), c) in all.iter().zip(changed) {
                 e.tm(*tr).clips[*i] = Arc::new(c);
             }
             own.iter().for_each(|(tr, _)| e.tm(*tr).clips.sort_by_key(|c| c.start));
+            e.retime_captions(&captions, &first, &now)?;
+            if d.0 < 0 {
+                let step = Step { at, d: e.whole(d), own: own.clone() };
+                e.close_captions(&[], &[(at + d, at)], &[step], &[], if captions.is_empty() { 0 } else { first.link })?;
+            }
+            Ok(())
         })?;
         e.fits(&ids)
     })
@@ -300,7 +434,9 @@ pub fn insert_freeze(p: &mut Project, seq: Id, clip: Id, t: Time, dur: Time) -> 
         hold_params(&mut f, c.local_time(shown));
         fresh_ids(e.p, &mut f);
         let mut own = vec![(tr, t)];
-        for s in e.companions(tr, i).into_iter().filter(|s| s.tr != tr && !e.t(s.tr).locked).collect::<Vec<_>>() {
+        // (where something lies over it that is not linked to the clip, nothing is cut: G-97 c)
+        let others = |e: &Ed, tr: Tr| e.t(tr).at(t).is_some_and(|(_, x)| x.start < t && x.link != c.link);
+        for s in e.companions(tr, i).into_iter().filter(|s| s.tr != tr && !e.t(s.tr).locked && !others(e, s.tr)).collect::<Vec<_>>() {
             if !own.contains(&(s.tr, t)) {
                 own.push((s.tr, t));
             }
@@ -316,6 +452,10 @@ pub fn set_remap(p: &mut Project, seq: Id, clip: Id, pts: Vec<RemapPoint>, rippl
 }
 /// The same; the clip gets a length of its own. Without a ripple what follows stays, so there has to be room.
 pub fn set_remap_len(p: &mut Project, seq: Id, clip: Id, pts: Vec<RemapPoint>, ripple_to_fit: bool, len: Option<Time>) -> Result<()> {
+    set_remap_with(p, seq, clip, pts, ripple_to_fit, len, false)
+}
+/// The same; `sounds`: its linked sound of the same recording will take the ramp too, so that its captions go with it.
+pub fn set_remap_with(p: &mut Project, seq: Id, clip: Id, pts: Vec<RemapPoint>, ripple_to_fit: bool, len: Option<Time>, sounds: bool) -> Result<()> {
     tx(p, seq, |e| {
         let (tr, i) = e.target(clip)?;
         e.timed(tr, i, false)?;
@@ -339,6 +479,7 @@ pub fn set_remap_len(p: &mut Project, seq: Id, clip: Id, pts: Vec<RemapPoint>, r
             }
             for p in &c.remap {
                 ensure!(p.t.abs() <= MAX_TIMELINE, "ramp point time {} is out of range", p.t.clock());
+                ensure!(p.ease_sound(), "the curve of a ramp point is four numbers from 0 to 1 (x1, y1, x2, y2): inside of a stretch the source goes one way");
                 ensure!(p.src.0 >= 0 && p.src <= end + SLOP, "ramp point {} is outside the media (0 to {})", p.src.clock(), end.clock());
             }
             if let Some(d) = len {
@@ -359,13 +500,25 @@ pub fn set_remap_len(p: &mut Project, seq: Id, clip: Id, pts: Vec<RemapPoint>, r
             end.clock()
         );
         c.src_in = c.src_in.max(Time::ZERO);
+        super::keys_go::go(&mut c, old.key_origin, old.dur);
+        markers_go(&mut c, &old);
         let d = c.dur - old.dur;
+        // linked sound that keeps its speed keeps the captions of its words; where there is none they go with the picture (G-97 h)
+        let captions = {
+            let partners = e.partners(tr, i);
+            let sound = partners.iter().filter(|s| s.tr.0 == TrackKind::Audio).map(|s| e.c(s.tr, s.i));
+            let along = |x: &Clip| sounds && x.media == old.media && x.start - x.key_origin == old.start - old.key_origin;
+            let keeps = sound.clone().any(|x| !along(x)) && !sound.clone().any(along);
+            if keeps || d.0 == 0 { vec![] } else { e.captions_of(tr, i) }
+        };
         if !ripple_to_fit || d.0 == 0 {
+            e.retime_captions(&captions, &old, &c)?;
             e.tm(tr).clips[i] = Arc::new(c);
             return e.fits(&[clip]);
         }
         let (end, new_end) = (old.end(), c.end());
-        let edges = e.edges(tr, i, false, true);
+        // (captions that end with the clip are no edges of it)
+        let edges: Vec<_> = e.edges(tr, i, false, true).into_iter().filter(|x| x.0.0 != TrackKind::Subtitle).collect();
         // linked sound keeps its speed and its own edit: what follows it on its track moves from there. One that ends before the picture
         // and has silence behind it is no edit: there the picture's end counts, unless something else lies over it.
         let early = |e: &Ed, x: &(Tr, usize, bool)| e.c(x.0, x.1).end() < end && e.t(x.0).adjacent_next(x.1).is_none();
@@ -378,10 +531,13 @@ pub fn set_remap_len(p: &mut Project, seq: Id, clip: Id, pts: Vec<RemapPoint>, r
         let at = own.iter().map(|o| o.1).min().unwrap_or(end);
         if d.0 > 0 {
             e.open_time(at, d, &own)?;
+            e.retime_captions(&captions, &old, &c)?;
             e.tm(tr).clips[i] = Arc::new(c);
             return e.fits(&[clip]);
         }
+        e.retime_captions(&captions, &old, &c)?;
         e.tm(tr).clips[i] = Arc::new(c);
+        let mut closed: Vec<Closed> = vec![];
         for (tr, i, _) in edges.into_iter().filter(|x| x.0 != tr) {
             let (was, split) = (e.c(tr, i).end(), e.t(tr).adjacent_next(i).is_some());
             // a split edit keeps its distance to the picture's end; sound that has silence behind it is only cut where the picture ends
@@ -390,11 +546,17 @@ pub fn set_remap_len(p: &mut Project, seq: Id, clip: Id, pts: Vec<RemapPoint>, r
             let cut = if tr.0 == TrackKind::Audio { cut } else { e.whole(cut) };
             if e.c(tr, i).dur > -cut {
                 let src = e.src(tr, e.c(tr, i));
+                if tr.0 == TrackKind::Audio && cut.0 < 0 && e.c(tr, i).link != 0 && captions.is_empty() {
+                    closed.push((e.c(tr, i).link, was + cut, was));
+                }
                 trim_tail(e.cm(tr, i), cut, &src);
             }
         }
         let d = -e.can_give(&own, -d);
         if d.0 < 0 {
+            let but = captions.first().map_or(0, |c| c.link);
+            let step = Step { at, d: e.whole(d), own: own.clone() };
+            e.close_captions(&closed, &[(at + d, at)], &[step], &[], but)?;
             e.close_own(at + d, at, &own)?;
         }
         e.fits(&[clip])
@@ -412,7 +574,7 @@ pub fn held_edges(p: &Project, s: &Sequence, track: &Track, i: usize) -> Vec<Str
 /// None removes. The duration is clamped to the clips; missing handles are allowed (the engine holds edge frames). Both are
 /// reported, one sentence each.
 pub fn set_transition(p: &mut Project, seq: Id, clip: Id, head: bool, tr: Option<Transition>) -> Result<Vec<String>> {
-    tx(p, seq, |e| {
+    in_place(p, seq, |e| {
         let (pos, i) = e.target(clip)?;
         let Some(mut t) = tr else {
             let c = e.cm(pos, i);

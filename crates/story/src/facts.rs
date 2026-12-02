@@ -226,7 +226,7 @@ pub fn analyze(src: &Arc<dyn VideoSource>, m: &MediaItem, o: &Options, ctl: &Ctl
         let mut k = quality::judge(f.index, g, f.pixels.as_ref().context("no pixels")?, Some(p), space, &q)?;
         let (taste, utility) = apple::aesthetics(p)?;
         k.aesthetics = Some(taste);
-        seen.push(look(k, utility, p, m.info.fingerprint)?);
+        seen.push(look(k, utility, p, m.pictured())?);
         Ok(true)
     })?;
     for s in &mut shots {
@@ -244,7 +244,7 @@ pub fn analyze(src: &Arc<dyn VideoSource>, m: &MediaItem, o: &Options, ctl: &Ctl
             .collect();
     }
     let i = src.info();
-    Ok(Facts { version: VERSION, fingerprint: m.info.fingerprint, fps, frames: n, aspect: i.width.max(1) as f64 / i.height.max(1) as f64, shots })
+    Ok(Facts { version: VERSION, fingerprint: m.pictured(), fps, frames: n, aspect: i.width.max(1) as f64 / i.height.max(1) as f64, shots })
 }
 fn name_of(m: Move) -> String {
     serde_json::to_value(m).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
@@ -447,17 +447,17 @@ impl Shelf {
     fn file(&self, m: &MediaItem) -> PathBuf {
         // the same picture read as another colour space looks different
         let h = hash64(format!("{}/{:?}", m.color_space(), m.full_range()).as_bytes(), VERSION as u64);
-        self.0.join(format!("{:016x}-{:08x}.json", m.info.fingerprint, h as u32))
+        self.0.join(format!("{:016x}-{:08x}.json", m.pictured(), h as u32))
     }
     pub fn known(&self, m: &MediaItem) -> Option<Facts> {
-        if m.info.fingerprint == 0 {
+        if m.pictured() == 0 {
             return None;
         }
         let f: Facts = serde_json::from_slice(&std::fs::read(self.file(m)).ok()?).ok()?;
-        (f.version == VERSION && f.fingerprint == m.info.fingerprint).then_some(f)
+        (f.version == VERSION && f.fingerprint == m.pictured()).then_some(f)
     }
     pub fn keep(&self, m: &MediaItem, f: &Facts) -> Result<()> {
-        if m.info.fingerprint == 0 {
+        if m.pictured() == 0 {
             return Ok(());
         }
         std::fs::create_dir_all(&self.0)?;

@@ -1017,6 +1017,9 @@ impl Stretcher {
     /// Speech-like material goes through WSOLA: the splice quality is sampled along the clip.
     fn decide(&mut self, id: &Identity, rate: u32, sg: f64, fetch: Fetch) {
         use crate::dsp::wsola::{SPLICE_SEG, splice_quality};
+        if id.stretch != 0 {
+            return self.be(if id.stretch == 1 { Mode::Grains } else { Mode::Voc }, rate);
+        }
         let k = (rate as usize / 48000).max(1);
         let n = SPLICE_SEG * k;
         let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
@@ -1034,7 +1037,10 @@ impl Stretcher {
             v.push(splice_quality(&l));
             g += 1.0;
         }
-        self.mode = if crate::dsp::wsola::prefers_splicing(&v) { Mode::Grains } else { Mode::Voc };
+        self.be(if crate::dsp::wsola::prefers_splicing(&v) { Mode::Grains } else { Mode::Voc }, rate);
+    }
+    fn be(&mut self, mode: Mode, rate: u32) {
+        self.mode = mode;
         if self.mode == Mode::Grains {
             self.za = rate as f64 * 0.020;
             self.zb = rate as f64 * 0.012;

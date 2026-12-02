@@ -137,6 +137,8 @@ pub enum Surround {
     Dim,
     Grey10,
     Grey18,
+    /// Two greys in squares.
+    Checker,
 }
 /// Playback resolution: how much of the visible size is rendered while playing.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +178,8 @@ pub struct State {
     pub line: WipeLine,
     /// 0 = target, 1 = reference.
     pub mix: f32,
+    #[serde(skip)]
+    pub nodes: super::nodes::NodeViews,
     #[serde(skip)]
     pub tiles: Tiles,
     pub with: pn_commands::tiles::With,
@@ -223,12 +227,39 @@ pub struct State {
     /// Characters of a title that were selected in the picture: what the Inspector's characters section styles.
     #[serde(skip)]
     pub chars: Option<super::text::Chars>,
+    /// Where the caret stood last in a title.
+    #[serde(skip)]
+    pub caret: Option<crate::verbs::title::Caret>,
     /// Copied characters with their looks.
     #[serde(skip)]
     pub copied: Option<(String, Vec<pn_model::TextRun>)>,
     /// `play.around`: where the playhead returns, the axis, and the last frame of the stretch.
     #[serde(skip)]
     pub around: Option<(Time, Axis, Time)>,
+    /// An outline that is being drawn.
+    #[serde(skip)]
+    pub pen: Option<super::controls::pen::Drawing>,
+    /// A shape that is being drawn on a marker.
+    #[serde(skip)]
+    pub annotate: Option<super::annotate::Making>,
+    /// Every recording of the moment beside each other.
+    #[serde(skip)]
+    pub synced: bool,
+    /// A guide that is being dragged.
+    #[serde(skip)]
+    pub guide: Option<super::rulers::Drag>,
+    /// Rulers count in hundredths of the frame, else in its pixels.
+    pub ruler_percent: bool,
+    /// Cells of a page of the angle grid: 0 (as many as there are angles, up to 25), 2, 4, 9, 16 or 25.
+    pub grid: u8,
+    #[serde(skip)]
+    pub grid_page: u32,
+    /// The whole display shows the grid.
+    #[serde(skip)]
+    pub grid_full: bool,
+    /// `play.loopEdit`: the edit that is played around, where it was when that began or began again, and whether looping was on before.
+    #[serde(skip)]
+    pub edit_loop: Option<(Id, crate::objects::Edge, Time, bool)>,
 }
 /// What the readout reads: the picture that is shown, or the recording under it in the camera's own code values.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,29 +275,37 @@ pub struct WipeLine {
     pub x: f32,
     pub y: f32,
     pub angle: f32,
+    /// How far to both sides one picture becomes the other, as a share of the picture's height.
+    #[serde(default)]
+    pub soft: f32,
 }
 impl Default for WipeLine {
     fn default() -> Self {
-        WipeLine { x: 0.5, y: 0.5, angle: 0.0 }
+        WipeLine { x: 0.5, y: 0.5, angle: 0.0, soft: 0.0 }
     }
 }
 impl From<WipeLine> for WipeGeom {
     fn from(l: WipeLine) -> Self {
-        WipeGeom { pos: vec2(l.x, l.y), angle: l.angle }
+        WipeGeom { pos: vec2(l.x, l.y), angle: l.angle, soft: l.soft }
     }
 }
 impl From<WipeGeom> for WipeLine {
     fn from(g: WipeGeom) -> Self {
-        WipeLine { x: g.pos.x, y: g.pos.y, angle: g.angle }
+        WipeLine { x: g.pos.x, y: g.pos.y, angle: g.angle, soft: g.soft }
     }
 }
 impl Default for State {
     fn default() -> Self {
         State {
+            annotate: None,
+            synced: false,
+            guide: None,
+            ruler_percent: false,
             reference: Reference::default(),
             wipe: Wipe::default(),
             line: WipeLine::default(),
             mix: 0.5,
+            nodes: Default::default(),
             tiles: Tiles::default(),
             with: Default::default(),
             parts: false,
@@ -293,9 +332,15 @@ impl Default for State {
             kept: false,
             track: TrackDots::default(),
             chars: None,
+            caret: None,
             copied: None,
             text: None,
             around: None,
+            pen: None,
+            grid: 0,
+            grid_page: 0,
+            grid_full: false,
+            edit_loop: None,
         }
     }
 }

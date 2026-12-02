@@ -411,3 +411,74 @@ fn the_mute_button_writes_automation() {
     }
     assert!(!r.seq().audio[0].muted, "the button of the strip is not pressed");
 }
+/// sub-link-convert in the window: subtitles are linked to the clips under them, unlinked, made titles and back, one step each; what cannot be says why.
+#[test]
+fn captions_are_linked_and_converted_by_hand() {
+    let mut r = Rig::new("convert", Page::Edit, 1800.0, 1200.0, &[("song", song(8))]);
+    let run = |r: &mut Rig, id: &str| {
+        r.h.ui.run(id);
+        r.settle();
+    };
+    let why = |r: &mut Rig, id: &str| { r.settle(); r.h.ui.cmds.reason(id).map(|x| x.to_string()) };
+    assert!(why(&mut r, "subtitle.link").is_some() && why(&mut r, "subtitle.toTitles").is_some() && why(&mut r, "subtitle.fromTitles").is_some());
+    for (a, t) in [(0.5, "one two"), (3.0, "three four"), (9.0, "beyond")] {
+        r.call("subtitle", json!({"op": "add", "text": t, "at": a, "dur": 1.0}));
+    }
+    let before = r.seq();
+    run(&mut r, "subtitle.link");
+    let q = r.seq();
+    let links: Vec<Id> = q.subs[0].clips.iter().map(|c| c.link).collect();
+    assert!(links[0] != 0 && links[0] == links[1] && links[0] == q.audio[0].clips[0].link && links[2] == 0, "{links:?}");
+    assert!(r.sh.s.notices.iter().any(|n| n.text.contains("2 subtitles linked") && n.text.contains('1')), "{:?}", r.sh.s.notices.iter().map(|n| n.text.clone()).collect::<Vec<_>>());
+    // only the chosen one
+    let second = q.subs[0].clips[1].id;
+    r.choose(&[Obj::Clip(second)]);
+    run(&mut r, "subtitle.unlink");
+    assert_eq!(r.seq().subs[0].clips.iter().map(|c| c.link != 0).collect::<Vec<_>>(), [true, false, false]);
+    run(&mut r, "edit.undo");
+    run(&mut r, "edit.undo");
+    assert_eq!(r.seq(), before, "one step each");
+    // a title of one of them, over everything, and back
+    r.choose(&[Obj::Clip(second)]);
+    run(&mut r, "subtitle.toTitles");
+    let q = r.seq();
+    assert_eq!((q.subs[0].clips.len(), q.video.len(), q.video.last().unwrap().clips[0].kind, q.video.last().unwrap().clips[0].gen_params.text("text").to_string()), (2, 1, ClipKind::Title, "three four".into()));
+    r.choose(&[Obj::Clip(q.video[0].clips[0].id)]);
+    assert!(why(&mut r, "subtitle.fromTitles").is_none());
+    run(&mut r, "subtitle.fromTitles");
+    let q = r.seq();
+    assert_eq!((q.subs[0].clips.len(), q.video[0].clips.len()), (3, 0));
+    assert_eq!(q.subs[0].clips[1].gen_params.text("text"), "three four");
+}
+/// aud-checkerboard in the window: by shot, as one step; what cannot be parted says why in the words of the window.
+#[test]
+fn dialogue_is_parted_by_hand() {
+    let mut r = Rig::new("part", Page::Edit, 1800.0, 1200.0, &[("song", song(8))]);
+    let said = |r: &Rig| r.sh.s.notices.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("|");
+    r.choose(&[Obj::Clip(30)]);
+    for (id, words) in [("by_speaker", "told apart"), ("by_shot", "no cut")] {
+        r.run("click process");
+        r.run(&format!("click popup/{id}"));
+        r.until(id, |r| said(r).to_lowercase().contains(words));
+        assert!(!said(&r).contains("op=") && r.seq().audio.len() == 1, "{}", said(&r));
+        r.sh.s.notices.clear();
+    }
+    r.sh.s.app.engine.doc.edit("shots", "", |p| {
+        let q = p.active_sequence;
+        let of = |id: Id, a: f64, b: f64| Arc::new(Clip { id, media: 7, start: Time::from_secs(a), dur: Time::from_secs(b - a), ..Default::default() });
+        p.seq_mut(q)?.video.push(Arc::new(Track { id: 900, kind: TrackKind::Video, clips: vec![of(901, 0.0, 2.0), of(902, 2.0, 5.0), of(903, 5.0, 8.0)], ..Default::default() }));
+        Ok(())
+    }).unwrap();
+    r.settle();
+    let before = r.seq();
+    r.choose(&[Obj::Clip(30)]);
+    r.run("click process");
+    r.run("click popup/by_shot");
+    r.until("parted", |r| r.seq().audio.len() == 2);
+    let q = r.seq();
+    assert_eq!(q.audio.iter().map(|t| t.clips.len()).collect::<Vec<_>>(), [2, 1]);
+    let near = |t: Time, s: f64| (t.secs() - s).abs() < 0.011;
+    assert!(near(q.audio[1].clips[0].start, 2.0) && near(q.audio[1].clips[0].end(), 5.0) && near(q.audio[0].clips[1].start, 5.0));
+    r.run("key cmd+z");
+    assert_eq!(r.seq(), before, "one step");
+}

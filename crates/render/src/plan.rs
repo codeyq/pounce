@@ -54,6 +54,8 @@ pub struct RenderOpts {
     pub bypass_comps: bool,
     /// Show the key of a node (clip, node; clip 0 = the timeline's grade) as grey instead of the picture.
     pub key: Option<(Id, Id)>,
+    /// Of compositions only this part is made (x, y, width, height, 0..1 of the frame); beside it there is nothing.
+    pub roi: Option<[f32; 4]>,
     pub hide_subtitles: bool,
     /// This subtitle track and no other one, hidden or not (0 = none).
     pub subtitles_of: Option<Id>,
@@ -81,6 +83,7 @@ impl RenderOpts {
             bypass_fx: false,
             bypass_comps: false,
             key: None,
+            roi: None,
             hide_subtitles: false,
             subtitles_of: None,
             hide_watermark: false,
@@ -195,6 +198,8 @@ pub struct Layer {
     pub notes: Vec<String>,
     /// A vector graphic that is larger than it is by itself.
     pub sharp: Option<Sharp>,
+    /// External mattes of its nodes, by node: their picture as it lies over this one.
+    pub mattes: Vec<(Id, Arc<Layer>)>,
 }
 impl Plan {
     /// The same moment without layers, at a reduced size (`w` px wide) and draft quality: measuring neighbouring frames.
@@ -236,6 +241,7 @@ impl Layer {
             comps: vec![],
             notes: vec![],
             sharp: None,
+            mattes: vec![],
         }
     }
     /// What is left to do with a picture of `l` that lies in the frame and in node space: its output stage.
@@ -315,15 +321,17 @@ pub struct Rendering {
     pub white: f32,
     /// Of the rendering, against that of its look.
     pub contrast: f32,
+    /// Colours stay in this part of the gamut of the output.
+    pub limit: Option<Gamut>,
 }
 impl Default for Rendering {
     fn default() -> Rendering {
-        Rendering { drt: Drt::Pounce, peak: 100.0, white: HDR_WHITE_NITS as f32, contrast: 1.0 }
+        Rendering { drt: Drt::Pounce, peak: 100.0, white: HDR_WHITE_NITS as f32, contrast: 1.0, limit: None }
     }
 }
 impl Rendering {
     pub fn params(&self, from: Gamut, out: ColorSpace) -> DrtParams {
-        DrtParams::new(self.drt, from, out, self.peak as f64).contrast(self.contrast as f64).white(self.white as f64)
+        DrtParams::new(self.drt, from, out, self.peak as f64).contrast(self.contrast as f64).white(self.white as f64).limited(self.limit)
     }
 }
 #[derive(Clone, Debug)]
@@ -336,7 +344,11 @@ pub struct Plan {
     pub working: ColorSpace,
     pub drt: Drt,
     pub peak: f32,
+    /// Over the whole picture at the end; a picture that is a part of another has none.
+    pub ends: Option<crate::ends::Ends>,
     pub items: Vec<Item>,
+    /// Items from here on are subtitles: they lie on the sized picture (`sizing::output_of`).
+    pub(crate) texts: usize,
     pub needs: Vec<Need>,
     /// Parts of vector graphics at the size they are seen at (`Layer::sharp`); until they are there, what is needed stands in.
     pub wishes: Vec<Need>,
@@ -344,6 +356,17 @@ pub struct Plan {
     pub(crate) over: Option<(ClipRef, Time)>,
 }
 impl Plan {
+    /// What it is drawn into. Where no kernel ends in it (`Renderer::render`: the effects or the transition of the only thing there is) the GPU keeps it
+    /// compressed.
+    pub fn target(&self, q: &pn_gpu::Queue, f: pn_gpu::Fmt) -> pn_gpu::Tex {
+        let ends = match &self.items[..] {
+            [Item::Layer(l)] => l.clip.fx.iter().any(|f| f.enabled) || matches!(l.content, Content::Comp(_)),
+            [Item::Transition { .. }] => true,
+            _ => false,
+        };
+        let (w, h) = (self.opts.w, self.opts.h);
+        if ends && f == pn_gpu::fmt::RGBA16F { q.texture(w, h, f) } else { q.drawn(w, h, f) }
+    }
     pub fn build(p: &ProjectRef, seq: &SequenceRef, t: Time, o: &RenderOpts) -> Plan {
         Plan::build_depth(p, seq, t, o, 0, None, None)
     }
@@ -369,7 +392,9 @@ impl Plan {
             working: find_space(&p.color.working).map_or(DAVINCI, |d| d.space),
             drt: Drt::parse(&p.color.drt),
             peak: display_peak(&own, out, o.peak_nits),
+            ends: crate::ends::Ends::of(&p.color, out).filter(|_| depth == 0 && !holds_scene(out) && !o.raw && o.key.is_none()),
             items: vec![],
+            texts: 0,
             needs: vec![],
             wishes: vec![],
             over,
@@ -386,6 +411,7 @@ impl Plan {
             pl.track(tr, t, depth);
         }
         pl.whole(t, depth);
+        pl.texts = pl.items.len();
         if !o.hide_subtitles {
             for tr in &seq.subs {
                 if o.subtitles_of.map_or(!tr.muted, |x| x == tr.id) {
@@ -419,7 +445,7 @@ impl Plan {
         }
         // A track with effects is a picture of its own, like a compound clip; they work on that, in the time of the timeline.
         let own = |pl: &Plan, t: Time| {
-            let mut p = Plan { seq: Arc::new(Sequence { grade: None, ..(*pl.seq).clone() }), t, items: vec![], needs: vec![], wishes: vec![], ..pl.clone() };
+            let mut p = Plan { seq: Arc::new(Sequence { grade: None, ..(*pl.seq).clone() }), t, ends: None, items: vec![], needs: vec![], wishes: vec![], ..pl.clone() };
             p.opts.transparent = true;
             p.shown_on(tr, t, depth);
             p
@@ -660,7 +686,8 @@ impl Plan {
         let mut stand_in = None;
         let content = match c.kind {
             ClipKind::Media => match &media {
-                Some(m) if m.info.has_video() && !m.offline => {
+                // (of a recording that is away the proxy is shown, where proxies are)
+                Some(m) if m.info.has_video() && (!m.offline || self.opts.proxy && !m.proxy().is_empty() && !(c.input.raw.is_some() && m.is_raw())) => {
                     src_space = space(m.color_space());
                     let still = m.info.is_still();
                     // (what was made of it is developed as the medium is)
@@ -802,8 +829,12 @@ impl Plan {
             comps: vec![],
             notes,
             sharp: None,
+            mattes: vec![],
         };
         l.sharp = self.sharp(&l, c);
+        if !echo && !self.opts.bypass_grades && !self.opts.raw {
+            self.external(tr, c, &mut l, t, depth)
+        }
         for f in c.fx.iter().filter(|f| f.enabled && f.kind == "comp") {
             let space = self.fx_light(&l, f);
             let of = crate::comp::For { clip: c, fx: Some(f), seq_t: t, depth, space, echo };
@@ -812,6 +843,36 @@ impl Plan {
             }
         }
         Some(l)
+    }
+    /// The external mattes of the nodes of a layer: frame by frame beside its own picture, and where that lies.
+    fn external(&mut self, tr: &TrackRef, c: &ClipRef, l: &mut Layer, t: Time, depth: u32) {
+        let Some(g) = l.grade.clone() else { return };
+        for n in g.nodes.iter().filter(|n| n.enabled) {
+            let Some(m) = pn_model::mattes::matte(n).and_then(|id| self.project.media.get(&id)).filter(|m| m.info.has_video() && !m.offline).cloned() else { continue };
+            let fd = m.info.video.first().filter(|v| v.rate.fps() > 0.0).map_or(Time::ZERO, |v| v.rate.frame_dur());
+            let by = fd * n.params.i(schemas::node(), schemas::np::MATTE_OFFSET, l.graded.1) as i64;
+            let kept = ["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "fit", "filter", "distort", "stab_strength", "stab_zoom"];
+            let mut video = c.video.clone();
+            let gone: Vec<String> = video.iter().map(|p| p.id.to_string()).filter(|i| !kept.contains(&i.as_str()) && !i.starts_with("input_")).collect();
+            gone.iter().for_each(|i| video.reset(i));
+            let mut k = Clip { kind: ClipKind::Media, media: m.id, stream: 0, input: Default::default(), takes: vec![], fx: vec![], grade: None, versions: vec![], group: 0, video, head: None, tail: None, ..Clip::clone(c) };
+            (k.fade_in, k.fade_out, k.retime) = (Time::ZERO, Time::ZERO, RetimeMode::Nearest);
+            // (one that begins later than its clip: up to there its first frame stays, as its last one does behind its end)
+            if c.is_nested() || c.kind == ClipKind::Media {
+                k.src_in += by
+            } else {
+                (k.src_in, k.speed, k.freeze, k.reverse) = (by, 1.0, false, false)
+            }
+            if k.remap.len() > 1 {
+                k.remap.iter_mut().for_each(|p| p.src += by)
+            }
+            if let Some(mut x) = self.layer_at(tr, &Arc::new(k), t, depth, true, None) {
+                // as it is in the file: a key does not depend on the output
+                x.pipeline = ColorPipeline { mode: PipelineMode::Bypass, ..Default::default() };
+                (x.grade, x.opacity, x.blend) = (None, 1.0, 0);
+                l.mattes.push((n.id, Arc::new(x)))
+            }
+        }
     }
     /// How the interlaced frame `need` is shown; asks for the frames around it unless a draft will do.
     fn woven(&mut self, v: &VideoStream, (top_first, how): (bool, pn_model::decode::Deinterlace), need: usize) -> Woven {
@@ -840,7 +901,13 @@ impl Plan {
         let v = m.info.video.first().filter(|v| drawn && v.width > 0 && v.height > 0 && v.rotation % 360 == 0)?;
         let (own, shape) = (v.width.max(v.height) as f64, [v.width as f64, v.height as f64]);
         let (s, lt, ow, oh) = (schemas::clip_video(), l.local_t, self.opts.w, self.opts.h);
-        let geo = geometry(c, lt, shape[0], shape[1], &self.seq, ow, oh);
+        let mut geo = geometry(c, lt, shape[0], shape[1], &self.seq, ow, oh);
+        if let Some(m) = crate::sizing::to_picture(c, lt, &self.seq, shape[0], shape[1]) {
+            geo.inv = m.mul(&geo.inv);
+            if let Some(x) = crate::sizing::Sizing::input(c, lt) {
+                geo.size = (geo.size.0 * x.zoom[0].abs(), geo.size.1 * x.zoom[1].abs())
+            }
+        }
         let seen = geo.size.0.max(geo.size.1);
         if !(seen > own * 1.001 && seen.is_finite()) {
             return None;
@@ -920,6 +987,7 @@ impl Plan {
             p.layers().for_each(|l| self.visit_layer(l, f))
         }
         l.comps.iter().flat_map(|c| c.1.layers()).for_each(|l| self.visit_layer(l, f));
+        l.mattes.iter().for_each(|m| self.visit_layer(&m.1, f));
     }
     /// Every part of a vector graphic that is wished for (`wishes`), including nested sequences.
     pub fn all_wishes(&self) -> Vec<&Need> {
@@ -996,10 +1064,14 @@ impl Plan {
     /// Whether the light of `src` is rendered for the display (with the project's rendering, if it has one).
     pub(crate) fn rendered(&self, src: ColorSpace) -> bool {
         // HDR video says itself how many nits it means: it is converted to the other HDR encoding, and rendered only for SDR
-        !self.scene_out() && if is_hdr(src) { !is_hdr(self.out) } else { src.scene_referred() }
+        !self.scene_out() && if is_hdr(src) { !is_hdr(self.out) && self.project.color.hdr_to_sdr != "bt2408" } else { src.scene_referred() }
+    }
+    /// The light of the recording is compressed into AP1 as it comes: that of a camera, where it is colour managed.
+    pub(crate) fn compresses(&self, l: &Layer) -> bool {
+        self.project.color.gamut_compress && l.media.is_some() && matches!(l.pipeline.mode, PipelineMode::Managed | PipelineMode::Inherit) && l.stages.is_none() && l.src_space.scene_referred() && !is_hdr(l.src_space) && !self.opts.raw
     }
     pub fn rendering(&self) -> Rendering {
-        Rendering { drt: self.drt, peak: self.peak, white: self.project.color.paper_white, contrast: self.project.color.contrast }
+        Rendering { drt: self.drt, peak: self.peak, white: self.project.color.paper_white, contrast: self.project.color.contrast, limit: crate::ends::limit_of(&self.project.color, self.out) }
     }
     /// The rendering of a layer's light. SDR white is where its camera clips (`Transfer::sensor_clip`, moved by the exposure of the media).
     pub(crate) fn rendering_of(&self, l: &Layer, from: Gamut) -> DrtParams {
@@ -1014,7 +1086,14 @@ impl Plan {
     /// nominal display.
     pub(crate) fn converted(&self, src: ColorSpace, node: Gamut) -> DrtU {
         let mut u = DrtU::new(&Rendering { drt: Drt::None, ..self.rendering() }.params(node, self.out));
+        let c = &self.project.color;
         u.light = match src.tf {
+            t @ (Transfer::Hlg | Transfer::Pq) if !is_hdr(self.out) && !self.scene_out() && c.hdr_to_sdr == "bt2408" => {
+                // (BT.2408 annex 5: what the recording was made for -> SDR, its reference white where that of SDR is)
+                let k = 100.0 / c.paper_white;
+                u.ts = [HLG_PEAK as f32 * k, k * HDR_WHITE_NITS as f32, (t == Transfer::Hlg) as u8 as f32, 0.0];
+                light::TO_SDR
+            }
             Transfer::Hlg if self.out.tf == Transfer::Hlg || !is_hdr(self.out) => light::CODED,
             Transfer::Hlg => light::HLG,
             t if t.scene_referred() => light::CODED,
@@ -1022,9 +1101,19 @@ impl Plan {
         };
         if u.light == light::DISPLAY {
             let k = self.white_gain(src);
-            u.to_display = node.to(self.out.gamut).mul(&Mat3::diag(k, k, k)).msl()
+            u.to_display = node.to(self.out.gamut).mul(&Mat3::diag(k, k, k)).msl();
+            if let Some(x) = self.expands(src) {
+                u.light = light::EXPANDED;
+                u.ts = [x.sdr as f32, x.hdr as f32, k as f32, 0.0]
+            }
         }
         u
+    }
+    /// How SDR becomes HDR where it is not shown as it is.
+    pub(crate) fn expands(&self, src: ColorSpace) -> Option<Expansion> {
+        let white = self.project.color.paper_white.min(self.peak) as f64;
+        let on = self.project.color.sdr_to_hdr == "expand" && is_hdr(self.out) && !src.scene_referred() && !is_hdr(src);
+        on.then(|| Expansion::new(white)).filter(|x| x.white > 100.0)
     }
     /// Display light of `src` in units of the output's: reference white moves everything that has no nits of its own.
     pub(crate) fn white_gain(&self, src: ColorSpace) -> f64 {
@@ -1091,9 +1180,8 @@ pub struct Geometry {
     /// Pitch or yaw: the sampling rate varies across the layer.
     pub persp: bool,
 }
-/// `sw, sh`: source display size (pixels). Output is seq size scaled to opts.w × opts.h.
-pub fn geometry(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence, ow: u32, oh: u32) -> Geometry {
-    let s = schemas::clip_video();
+/// The size of a picture in the frame, before its transform.
+pub fn fitted(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence) -> (f64, f64) {
     let (w, h) = (seq.width as f64, seq.height as f64);
     let (kx, ky) = match seq.scaling_of(c, lt) {
         1 => {
@@ -1107,20 +1195,20 @@ pub fn geometry(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence, ow: u32, o
             (k, k)
         }
     };
-    let (lw, lh) = (sw * kx, sh * ky);
+    (sw * kx, sh * ky)
+}
+/// `sw, sh`: source display size (pixels). Output is seq size scaled to opts.w × opts.h.
+pub fn geometry(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence, ow: u32, oh: u32) -> Geometry {
+    let s = schemas::clip_video();
+    let (w, h) = (seq.width as f64, seq.height as f64);
+    let (lw, lh) = fitted(c, lt, sw, sh, seq);
     let (pos, zoom, anchor) = (c.video.v2(s, cv::POSITION, lt), c.video.v2(s, cv::ZOOM, lt), c.video.v2(s, cv::ANCHOR, lt));
-    let (rot, pitch, yaw) = (
-        ((c.video.f(s, cv::ROTATION, lt) + pn_model::curves::turn_along(&c.video, lt)) as f64).to_radians(),
-        (c.video.f(s, cv::PITCH, lt) as f64).to_radians(),
-        (c.video.f(s, cv::YAW, lt) as f64).to_radians(),
-    );
+    let rot = (c.video.f(s, cv::ROTATION, lt) + pn_model::curves::turn_along(&c.video, lt)) as f64;
+    let (pitch, yaw) = (c.video.f(s, cv::PITCH, lt) as f64, c.video.f(s, cv::YAW, lt) as f64);
     let (fx, fy) = (if c.video.b(s, cv::FLIP_H, lt) { -1.0 } else { 1.0 }, if c.video.b(s, cv::FLIP_V, lt) { -1.0 } else { 1.0 });
     let tr = |x: f64, y: f64| Mat3([1., 0., x, 0., 1., y, 0., 0., 1.]);
     // 3D rotation (z, then x, then y) projected with the camera two frame heights away
-    let (cz, sz, cx, sx, cy, sy) = (rot.cos(), rot.sin(), pitch.cos(), pitch.sin(), yaw.cos(), yaw.sin());
-    let r = [[cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz], [cx * sz, cx * cz], [-sy * cz + cy * sx * sz, sy * sz + cy * sx * cz]];
-    let d = 2.0 * h;
-    let persp = Mat3([r[0][0], r[0][1], 0., r[1][0], r[1][1], 0., -r[2][0] / d, -r[2][1] / d, 1.]);
+    let persp = crate::sizing::turned(rot, pitch, yaw, h);
     let m = Mat3::diag(ow as f64 / w, oh as f64 / h, 1.0)
         .mul(&tr(w * 0.5 + pos.x as f64, h * 0.5 + pos.y as f64))
         .mul(&persp)

@@ -20,19 +20,24 @@ Pounce 不绑定任何一种尺寸或帧率。下面的表说明能读、能写�
 | DJI Mini 4 Pro | 4K 到 60 与 100、FHD 到 200、竖拍 2.7K；H.265、H.264 | D-Log M（近似）、HLG、普通 |
 | iPhone 及其他 ProRes 相机 | 1080p 到 4K 120；ProRes 与 H.265 | Apple Log、Apple Log 2、HLG、杜比视界 8.4（基础层）、可变帧率 |
 
-DJI 的低分辨率副本（LRF）和其他相机放在旁边的副本，画面帧一致时会找到并用作代理。分段的录制（GoPro 分段、DJI 的 4 GB 分段、AVCHD、P2）是一个媒体。
+DJI 的低分辨率副本（LRF）和其他相机放在旁边的副本，画面帧一致时会找到并用作代理。分段的录制（GoPro 分段、DJI 的 4 GB 分段、AVCHD、P2）是一个媒体。厂商对录制格式有名称的（XAVC S、XAVC Intra、XDCAM HD422、XF-AVC、AVC-Intra 等），检查器会显示。
+
+相机竖着、倒着或镜像录制的素材按原意显示，尺寸也是那样。媒体的“旋转”在此基础上再转（见[媒体](media.md)）。
 
 ## 读取
 
 | | |
 |---|---|
-| H.264 | 8 位 4:2:0，10 位 4:2:0 与 4:2:2 |
+| H.264 | 8 位 4:2:0，10 位 4:2:0 与 4:2:2；隔行也可，包括 AVC-Intra 50、100、200，XAVC Intra 与 Long，XF-AVC。隔行的 10 位和 4:2:2 由 Pounce 在处理器上解码：播放不流畅时请生成代理 |
 | H.265 | 8 与 10 位 4:2:0，10 位 4:2:2 与 4:4:4，Alpha；12 位用软件解码 |
 | ProRes | 全部类型，含 Alpha |
 | ProRes RAW、RAW HQ | 由 Pounce 显影，可调曝光、色温、色调、高光；用生成文件测量过，还没有用真实素材 |
-| AV1、VP9、MPEG-2、MPEG-4 Simple Profile、Motion JPEG | 8 位，编码支持的还有 10 位 |
-| DNxHD、DNxHR | 由 Pounce 解码；不含 Alpha |
-| 照片与图像 | JPEG、PNG、TIFF、HEIC、EXR、DPX，相机 RAW（NEF、ARW、DNG 及 macOS 能显影的其他格式），PSD 与 PSB、SVG、PDF |
+| AV1、VP9、MPEG-4 Simple Profile、Motion JPEG | 8 位，编码支持的还有 10 位 |
+| MPEG-2 | 4:2:0 与 4:2:2：XDCAM 与 XDCAM HD422、HDV、节目流与传输流 |
+| DV | DV、DVCPRO、DVCPRO 50；DVCPRO HD 需系统有解码器 |
+| 无压缩 | MOV：v210、2vuy、yuvs。AVI：v210、UYVY、YUY2、I420、YV12、RGB（1 到 32 位）|
+| DNxHD、DNxHR | 4:2:2、4:4:4 与 RGB，8 到 12 位，由 Pounce 解码，含 Alpha（写在行内的 Alpha 只用生成的文件试过） |
+| 照片与图像 | JPEG、PNG、TIFF、HEIC、EXR、DPX（8 到 16 位）、Cineon，相机 RAW（NEF、ARW、DNG 及 macOS 能显影的其他格式），PSD 与 PSB、SVG、PDF |
 | 序列 | 编号的图片，作为静帧或一个片段；最多十个缺号会写明 |
 | 动图 | GIF、APNG、WebP |
 | 声音 | AAC、PCM 16 位到 32 位浮点、ALAC、MP3、FLAC、Opus、AC-3；8 到 192 kHz，单声道到 7.1 |
@@ -61,9 +66,10 @@ AV1 和 VP9 需要芯片能解码的 Mac，或系统里的解码器。`pounce ca
 | Nikon N-RAW（NEV）与 R3D NE | 同上。请用相机的 H.265、ProRes 或 N-Log 录制 |
 | RED R3D | 同上 |
 | ARRIRAW、Canon Cinema RAW Light、X-OCN 及其他电影 RAW | 还没做 |
-| CineForm、DVCPRO HD、XDCAM HD422、AVC-Intra 100 | Pounce 没有解码器；Apple 的专业视频格式或系统媒体扩展可能提供 |
+| DNxHR 4:2:0、Motion JPEG B、AVI 里的 RLE 与 Y800 | 还没做；打开时会写明 |
+| CineForm、DVCPRO HD | Pounce 没有解码器；Apple 的专业视频格式或系统媒体扩展可能提供 |
 | 带 B 帧、四分之一像素运动或 MPEG 量化的 MPEG-4（DivX、Xvid） | 没有解码器；打开时拒绝并说明原因 |
-| JPEG 2000、FFV1、Cineon、深度 EXR、DTS | 还没做 |
+| JPEG 2000、FFV1、深度 EXR、DTS | 还没做 |
 | 加密或受保护的媒体 | 还没做 |
 
 macOS 的媒体扩展如果能解码其中某种编码，装好并打开后也许可用；RAW 格式没有试过。

@@ -120,11 +120,11 @@ fn arming_and_recording_say_what_is_missing() {
     let mut r = Rig { s: session(), h: Headless::new(700.0, 480.0, 1.0) };
     let mut m = mixer();
     r.run("wait 0.1\nclick strip.A2/arm", &mut m);
-    assert_eq!(r.s.audio.voice.armed, Some(11));
+    assert_eq!(r.s.audio.voice.armed.iter().map(|x| x.track).collect::<Vec<_>>(), [11]);
     // (whether this program may use the microphone depends on the Mac: that a track is armed is no longer what is missing)
     r.run("wait 0.2", &mut m);
     assert_ne!(r.h.ui.cmds.reason("audio.record"), Some(pn_ui::prelude::tr("voice.arm_first").text));
     r.run("click strip.A2/arm", &mut m);
-    assert_eq!(r.s.audio.voice.armed, None);
+    assert!(r.s.audio.voice.armed.is_empty());
     assert_eq!(r.h.ui.cmds.reason("audio.record"), Some(pn_ui::prelude::tr("voice.arm_first").text));
 }

@@ -326,6 +326,15 @@ impl Ui {
     pub fn run(&mut self, id: &str) {
         self.run_phase(id, CmdPhase::Press);
     }
+    /// `[` or `]` on what has the keyboard, whatever key they have now.
+    pub(crate) fn step_now(&mut self, up: bool) {
+        let id = if up { "object.nudgeForward" } else { "object.nudgeBack" };
+        if self.part_is_subject(id) {
+            self.m.cmd.later = Some(id);
+        } else {
+            self.run(id);
+        }
+    }
     /// Commands that were started since the last call, by a key, a menu, a button or the palette.
     pub fn take_used(&mut self) -> Vec<String> {
         std::mem::take(&mut self.m.cmd.used)

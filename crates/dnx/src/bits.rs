@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 /// Most significant bit first reader with a 64-bit reservoir. Past the end it supplies zeros and goes on counting, so a decoder runs on without checks
 /// and asks `overrun` when it is done. Copied into locals by the hot loop; nothing there takes its address, so that it lives in registers.
 #[derive(Copy, Clone)]

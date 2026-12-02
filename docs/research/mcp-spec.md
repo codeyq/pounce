@@ -18,14 +18,19 @@ not make them, that is `replace` (the window asks for files). Everything else wr
 | `project` | close | another project takes the place of this one | project | none |
 | `project_package` | restore | another project takes the place of this one | project | none |
 | `project_manager` | library_restore | none: new files only | nothing | none |
+| `mask` | wipe | none: new files only | nothing | none |
 | `project_manager` | library_remove | files of Pounce's own | nothing | none |
 | `lut` | remove, restore | files of Pounce's own | nothing | none |
 | `color_manage` | unregister, keep | files of Pounce's own | nothing | none |
 | `grade` | saved_remove | files of Pounce's own | nothing | none |
+| `grade_node` | preset_remove | files of Pounce's own | nothing | none |
+| `sizing` | preset_remove | files of Pounce's own | nothing | none |
+| `sizing` | reset | none: a part of the project | nothing | none |
 | `library` | reset, remove, restore | files of Pounce's own | nothing | none |
 | `render_preset` | remove, restore | files of Pounce's own | nothing | none |
 | `project_template` | remove, preset_remove | files of Pounce's own | nothing | none |
 | `macro` | cancel, rename, remove | files of Pounce's own | nothing | none |
+| `media_manage` | ingest_remove, ingest_restore | files of Pounce's own | nothing | none |
 | `recipe` | remove | files of Pounce's own | nothing | none |
 | `shared_bin` | remove, delete | files of Pounce's own | nothing | none |
 | `keywords` | remove | files of Pounce's own | nothing | none |
@@ -36,6 +41,7 @@ not make them, that is `replace` (the window asks for files). Everything else wr
 | `media_proxy` | clear | files of Pounce's own | nothing | none |
 | `mask` | remove | files of Pounce's own | nothing | none |
 | `audio_record` | cancel | files of Pounce's own | nothing | none |
+| `audio_monitor` | speakers_remove | files of Pounce's own | nothing | none |
 | `render` | cancel | files of Pounce's own | nothing | none |
 | `tasks` | cancel | files of Pounce's own | nothing | none |
 | `collab` | release | files of Pounce's own | nothing | none |
@@ -61,21 +67,21 @@ not make them, that is `replace` (the window asks for files). Everything else wr
 | `pan_zoom` | clear | none: a part of the project | nothing | none |
 | `transition` | replace, remove | none: a part of the project | nothing | none |
 | `title` | replace | none: a part of the project | nothing | none |
-| `subtitle` | clear, unpair, replace | none: a part of the project | nothing | none |
+| `subtitle` | clear, unpair, unlink, replace | none: a part of the project | nothing | none |
 | `transcript` | remove, delete, move | none: a part of the project | nothing | none |
 | `keyframe` | remove, clear, move | none: a part of the project | nothing | none |
 | `fx` | remove, move, reset, clear | none: a part of the project | nothing | none |
 | `motion_track` | clear | none: a part of the project | nothing | none |
 | `stabilize` | remove | none: a part of the project | nothing | none |
-| `mask` | delete | none: a part of the project | nothing | none |
+| `mask` | delete, paint_clear | none: a part of the project | nothing | none |
 | `privacy` | remove | none: a part of the project | nothing | none |
 | `audio_process` | remove_silence | none: a part of the project | nothing | none |
-| `audio_bus` | remove, move, send_remove, group_remove | none: a part of the project | nothing | none |
+| `audio_bus` | remove, move, send_remove, group_remove, unlink | none: a part of the project | nothing | none |
 | `audio_automation` | clear | none: a part of the project | nothing | none |
 | `color_manage` | rule_remove | none: a part of the project | nothing | none |
 | `lut` | clear, relink | none: a part of the project | nothing | none |
 | `grade` | reset | none: a part of the project | nothing | none |
-| `grade_node` | remove, move, window_remove | none: a part of the project | nothing | none |
+| `grade_node` | remove, move, window_remove, rename, unlink | none: a part of the project | nothing | none |
 | `grade_version` | remove, rename, move | none: a part of the project | nothing | none |
 | `grade_group` | remove, rename | none: a part of the project | nothing | none |
 | `still` | remove | none: a part of the project | nothing | none |
@@ -85,7 +91,7 @@ not make them, that is `replace` (the window asks for files). Everything else wr
 | `variant` | detach | none: a part of the project | nothing | none |
 | `multicam` | remove_angle | none: a part of the project | nothing | none |
 | `take` | remove | none: a part of the project | nothing | none |
-| `comp` | delete, remove, move, shape_remove, reset | none: a part of the project | nothing | none |
+| `comp` | delete, remove, move, shape_remove, reset, version_remove | none: a part of the project | nothing | none |
 | `link` | remove | none: a part of the project | nothing | none |
 
 ### 6.16 Where files are written, moved and removed `[D]`
@@ -106,9 +112,10 @@ of another one.
 | `base/src/lib.rs` | `fs::rename(` | 1 | own: the log when it is long |
 | `base/src/lib.rs` | `remove_dir_all(` | 1 | own: the home of a test, made by it |
 | `base/src/lib.rs` | `write_output(` | 1 | write_atomic itself: who calls it |
-| `base/src/output.rs` | `Output::create(` | 1 | a part with a name that only Pounce makes, created new |
+| `base/src/output.rs` | `Output::create(` | 2 | parts with a name that only Pounce makes, created new |
+| `base/src/output.rs` | `fs::copy(` | 1 | a part with a name that only Pounce makes, free a moment ago: a clone of the file that it stands for |
 | `base/src/output.rs` | `fs::rename(` | 1 | chosen: over what has the name with Taken::Replace; with Taken::Only over the very file that was agreed about; never over one that is read-only or locked |
-| `base/src/output.rs` | `remove_file(` | 2 | own parts: of this process; of one that ended, by its whole name and this Mac, not when read-only |
+| `base/src/output.rs` | `remove_file(` | 3 | own parts: of this process (the empty one whose name a clone takes); of one that ended, by its whole name and this Mac, not when read-only |
 | `base/src/output.rs` | `rename_new(` | 3 | chosen: never over anything |
 | `base/src/sys.rs` | `fs::rename(` | 2 | over the empty file, or the empty folder, that took the name a moment ago (file systems without an exclusive rename) |
 | `base/src/sys.rs` | `remove_dir(` | 1 | that empty folder, when it is still empty |
@@ -127,7 +134,7 @@ of another one.
 | `commands/src/tools/color.rs` | `save_image(` | 2 | library: names that nothing has |
 | `commands/src/tools/color.rs` | `write_output(` | 2 | library: numbered when the name is taken (a saved grade by asking for the next name: its name is in it) |
 | `commands/src/tools/comp.rs` | `write_atomic(` | 1 | library, which may hold a person's files: over a macro of that name only with overwrite=true |
-| `commands/src/tools/graphics.rs` | `write_atomic(` | 1 | library, which may hold a person's files: over a template of that name only with overwrite=true |
+| `commands/src/tools/comp_more.rs` | `write_atomic(` | 1 | library, which may hold a person's files: over a node of that name only with overwrite=true |
 | `commands/src/tools/library.rs` | `write_output(` | 2 | library: numbered when the name is taken |
 | `commands/src/tools/macros.rs` | `remove_file(` | 1 | library: the file of a macro that was written under another name just now |
 | `commands/src/tools/macros.rs` | `rename_new(` | 1 | library, which may hold a person's files: aside, never over anything |
@@ -137,24 +144,33 @@ of another one.
 | `commands/src/tools/manager.rs` | `rename_new(` | 3 | chosen: projects of the person and the states beside them, never over anything; rights::needed (move), going |
 | `commands/src/tools/manager.rs` | `write_atomic(` | 3 | own: the list of libraries, the cache of what is known; chosen: the name inside of the project that was renamed just now; rights::needed (move) |
 | `commands/src/tools/manager.rs` | `write_output(` | 4 | chosen: never over anything (Taken::Fail); files::admit |
+| `commands/src/tools/node_presets.rs` | `write_atomic(` | 1 | own: presets of parts of nodes, in the library; a list that cannot be read is not written over |
 | `commands/src/tools/packages.rs` | `write_atomic(` | 1 | own: where the media of a hand-off are at home, in the library |
 | `commands/src/tools/prefs.rs` | `remove_file(` | 1 | library, which may hold a person's files: the preset of settings that is named; its values are in the answer |
 | `commands/src/tools/produce.rs` | `remove_file(` | 1 | own: the sound that a bounce has just made under a free name, when nothing came of it |
 | `commands/src/tools/project.rs` | `save_project(` | 1 | chosen: admitted before; what is replaced goes into the backups |
 | `commands/src/tools/review.rs` | `remove_file(` | 1 | the movie that this call rendered for the page, when the page holds it or could not be written |
 | `commands/src/tools/settings_files.rs` | `write_atomic(` | 1 | library, which may hold a person's files: over a preset of settings of that name only with overwrite=true |
+| `commands/src/tools/sizing.rs` | `write_atomic(` | 1 | own: the presets of sizing, in the library |
 | `commands/src/tools/snapshots.rs` | `remove_file(` | 1 | own: timeline backups beyond 40, in the folder of kept states |
 | `commands/src/tools/snapshots.rs` | `write_atomic(` | 1 | own: a timeline backup, named by its second |
+| `commands/src/tools/story/eval.rs` | `write_atomic(` | 1 | own: recordings that tasks of the evaluation are made of, in the cache |
 | `commands/src/tools/story/recipe.rs` | `rename_new(` | 1 | library, which may hold a person's files: aside, never over anything |
 | `commands/src/tools/story/recipe.rs` | `write_atomic(` | 1 | library, which may hold a person's files: over a recipe of that id only with overwrite=true |
 | `commands/src/tools/story/reviews.rs` | `write_atomic(` | 1 | own: what was reviewed on this Mac, in the library |
 | `commands/src/foreign_facts.rs` | `write_atomic(` | 1 | own: what a project from elsewhere said when it was opened, in the library |
+| `engine/src/drawn.rs` | `fs::rename(` | 1 | own: the same, beside its name until it is whole |
+| `engine/src/drawn.rs` | `fs::write(` | 1 | own: a picture of what is drawn on a marker, for a render, in the folder of the system for what may go |
 | `engine/src/chosen.rs` | `write_atomic(` | 1 | own: which folders were chosen on this Mac, in the library |
 | `commands/src/tools/templates.rs` | `rename_new(` | 1 | library, which may hold a person's files: aside, never over anything |
 | `commands/src/tools/templates.rs` | `write_atomic(` | 1 | own: the list of project presets |
 | `commands/src/tools/templates.rs` | `write_output(` | 2 | library: never over anything (Taken::Fail) |
+| `commands/src/tools/title_templates.rs` | `rename_new(` | 2 | library, which may hold a person's files: aside and back, never over anything |
+| `commands/src/tools/title_templates.rs` | `write_atomic(` | 1 | library, which may hold a person's files: over a template of that name only with overwrite=true, when it comes in as a newer version of it, or as an older one that is not there; what it replaces stays as an older version |
 | `commands/src/tools/usage.rs` | `write_atomic(` | 2 | own: the words of one's own, shared bins, in the library |
 | `commands/src/tools/vision/mask.rs` | `remove_file(` | 1 | the cache: masks that were named, by whole names of Pounce's |
+| `commands/src/tools/vision/wipe.rs` | `remove_file(` | 1 | the picture of a wipe that was just written, when the step that uses it is not made |
+| `commands/src/tools/vision/wipe.rs` | `write_output(` | 1 | beside the project, in Wipes: never over anything (Taken::Number) |
 | `commands/src/versions.rs` | `fs::rename(` | 1 | own: the folder of kept states of a project that moved, to a name that nothing has |
 | `commands/src/versions.rs` | `remove_dir(` | 1 | folders that a failed archive made, when they are empty |
 | `commands/src/versions.rs` | `remove_file(` | 2 | own: restore points by their number, beyond the newest and those of days and weeks; files that a failed archive made |
@@ -184,9 +200,12 @@ of another one.
 | `engine/src/export.rs` | `remove_file(` | 2 | beside a render that replaced one: its report of damage, by its first line; a copy of media that this job just made and that is of neither recording |
 | `engine/src/export.rs` | `write_atomic(` | 1 | own: results of the queue, in the library |
 | `engine/src/export.rs` | `write_output(` | 3 | chosen: pictures over the very files that were agreed about; a report over a report of Pounce's only, else numbered |
+| `engine/src/export/through.rs` | `remove_dir_all(` | 1 | own: the folder of the parts of this job, made by it with a name that only Pounce makes |
 | `engine/src/ingest.rs` | `remove_dir(` | 1 | folders that a cancelled copy made, when they are empty |
 | `engine/src/ingest.rs` | `remove_file(` | 4 | own parts: of this process; of one of this Mac that ended, by the whole name |
 | `engine/src/ingest.rs` | `rename_new(` | 1 | chosen: never over anything |
+| `engine/src/ingest_presets.rs` | `fs::rename(` | 2 | own: a preset of an ingest, to the folder of those that were removed and back to a name that nothing has |
+| `engine/src/ingest_presets.rs` | `write_atomic(` | 1 | own: a preset of an ingest, in the library; over one of that name only with overwrite=true |
 | `engine/src/ingest.rs` | `write_atomic(` | 1 | a part with a name that only Pounce makes |
 | `engine/src/job_log.rs` | `write_atomic(` | 1 | own: the logs of the jobs of a project, in the library beside their results |
 | `engine/src/library.rs` | `write_atomic(` | 1 | own: presets |
@@ -197,6 +216,7 @@ of another one.
 | `engine/src/sounds.rs` | `write_atomic(` | 1 | own: the list of sounds |
 | `engine/src/spaces.rs` | `rename_new(` | 1 | library: a colour space that is taken away is kept aside, never over anything |
 | `engine/src/spaces.rs` | `write_atomic(` | 1 | library: colour spaces, by an id that was checked; another one of that id is refused before |
+| `engine/src/speakers.rs` | `write_atomic(` | 1 | own: the sets of loudspeakers of this Mac, in the library |
 | `engine/src/subtitles.rs` | `write_output(` | 1 | chosen: over the very files that were there when the render was started, and only when that was agreed, else numbered; files::admit, rights::needed |
 | `engine/src/takes.rs` | `remove_file(` | 1 | chosen: a recording that this session made new and that was cancelled before it was finished |
 | `mcp/src/http.rs` | `remove_file(` | 1 | own: a token that is too short, in the library |
@@ -213,6 +233,7 @@ of another one.
 | `media/src/imp/write/animation.rs` | `Output::create(` | 1 | chosen: as the writer was told (Taken) |
 | `media/src/imp/write/mux.rs` | `Output::create(` | 1 | chosen: as the writer was told (Taken) |
 | `media/src/imp/write/passes.rs` | `remove_file(` | 1 | a file that was made anew a moment ago, of a name that only Pounce makes: it goes on without one |
+| `media/src/imp/write/patch.rs` | `Output::clone_of(` | 1 | chosen: the movie whose pictures are replaced, as it was agreed (Taken); files::admit, rights::needed |
 | `media/src/imp/write/sound.rs` | `Output::create(` | 1 | chosen: as the writer was told (Taken) |
 | `media/src/imp/write/wav.rs` | `write_atomic(` | 1 | write_wav: only tests and examples call it |
 | `media/src/lib.rs` | `create_writer(` | 1 | handed on |
@@ -248,6 +269,7 @@ of another one.
 | `model/src/unsaved.rs` | `write_atomic(` | 1 | own: which folder of the library has journals, in `Unsaved` there |
 | `pounce/src/gui.rs` | `write_output(` | 1 | chosen: pictures of `pounce shot`, over what is there only with --overwrite |
 | `pounce/src/main.rs` | `fs::write(` | 1 | the folder for temporary files, with the number of the process |
+| `render/src/comp/disk.rs` | `write_atomic(` | 1 | the cache: a name of Pounce's |
 | `speech/src/apple.rs` | `remove_file(` | 1 | the cache: sound for the recogniser that this call wrote |
 | `speech/src/apple.rs` | `write_wav(` | 1 | the cache: a name of Pounce's, of this process |
 | `speech/src/store.rs` | `write_atomic(` | 1 | the cache: a name of Pounce's |

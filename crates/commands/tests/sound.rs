@@ -1011,8 +1011,10 @@ fn audio_units_are_listed_looked_at_and_used() {
     assert!(l["units"].as_array().unwrap().iter().any(|u| u["id"] == "aufx:lpas:appl"), "{l}");
     // without a helper nothing is opened, and it says so (this test binary cannot host)
     if l["hosting"] == false {
-        let e = format!("{:#}", r.call("audio_units", json!({"op": "look", "id": "aufx:lpas:appl"})).unwrap_err());
-        assert!(e.contains("helper") || r.call("audio_units", json!({"op": "look", "id": "aufx:lpas:appl"})).is_ok(), "{e}");
+        // (one that was looked at before on this Mac is known without one)
+        if let Err(e) = r.call("audio_units", json!({"op": "look", "id": "aufx:lpas:appl"})) {
+            assert!(format!("{e:#}").contains("helper"), "{e:#}")
+        }
         let c = r.lay("A1", "x", &noise(1, 0.1, 48000), 1);
         assert!(r.call("fx", json!({"op": "add", "target": c, "type": "au:aufx:none:none"})).is_err());
     }
@@ -1073,6 +1075,19 @@ fn the_window_of_a_plug_in_is_opened_by_command() {
     }
     assert!(!control::shown(num(&gain)));
     r.run("audio_units", json!({"op": "window", "fx": gain, "show": false}));
+    // one that takes its time to open is waited for, and is not told to have no window
+    let slow = add("au:test:slow");
+    let o = r.run("audio_units", json!({"op": "window", "fx": slow}));
+    assert!(o["shown"] == true && control::shown(num(&slow)), "{o}");
+    r.run("audio_units", json!({"op": "window", "fx": slow, "show": false}));
+    // one that does not come is told to be on its way, or not to be
+    let slower = add("au:test:slower");
+    let id = num(&slower);
+    let hurried = move || control::opening(id);
+    let e = format!("{:#}", r.app.call(&Ctx { cancelled: &hurried, ..Ctx::none() }, "audio_units", json!({"op": "window", "fx": slower})).map(|o| o.json).unwrap_err());
+    assert!(e.contains("still being opened") && control::opening(id) && !control::ready(id), "{e}");
+    let e = format!("{:#}", r.call("audio_units", json!({"op": "window", "fx": add("au:test:refuses")})).unwrap_err());
+    assert!(e.contains("could not be opened"), "{e}");
     for (kind, words) in [("au:test:late", "no window of its own"), ("au:aufx:lpas:appl", "no window of its own"), ("reverb", "no Audio Unit")] {
         let f = add(kind);
         let e = format!("{:#}", r.call("audio_units", json!({"op": "window", "fx": f})).unwrap_err());
@@ -1085,6 +1100,35 @@ fn the_window_of_a_plug_in_is_opened_by_command() {
     let s = r.seq();
     assert_eq!(s.audio[0].afx[0].params.text("state"), pn_base::base64_encode(&(-12.0f32).to_le_bytes()));
     assert!(r.call("audio_units", json!({"op": "keep", "fx": gain, "state": "%"})).is_err());
+}
+/// aud-loudness, aud-surround: in 7.1 the pair at the sides counts 1.41 and the one behind 1.00 (BS.1770-4, annex 3, table 5: M+090, M+135), wherever its loudness is
+/// told: measured, brought to a target, checked for a delivery.
+#[test]
+fn the_pair_behind_of_7_1_counts_as_much_as_the_front() {
+    let r = Rig::new("behind");
+    let x: Vec<f32> = (0..SR as usize * 8).map(|i| (std::f32::consts::TAU * 997.0 * i as f32 / SR as f32).sin() * 0.1).collect();
+    r.lay("A1", "one", &x, 1);
+    r.run("track", json!({"op": "set", "track": "master", "values": {"format": "7.1"}}));
+    // (a tone of -20 dBFS that one loudspeaker plays 3 dB up)
+    for (depth, name, want) in [(0, "Lss", -20.0 + 10.0 * 1.41f64.log10()), (100, "Lrs", -20.0)] {
+        r.run("param_set", json!({"target": "track:A1", "values": {"pan": -100, "pan_depth": depth}}));
+        let measured = || r.run("audio_measure", json!({"op": "loudness", "from": 1, "to": 7}));
+        let o = measured();
+        assert_eq!(o["format"], "7.1", "{o}");
+        let playing: Vec<&str> = o["channels"].as_array().unwrap().iter().filter(|c| c["rms_dbfs"].as_f64().is_some_and(|v| v > -60.0)).map(|c| c["channel"].as_str().unwrap()).collect();
+        assert_eq!(playing, [name], "{o}");
+        assert!((o["integrated_lufs"].as_f64().unwrap() - want).abs() < 0.06, "{name}: {} and {want:.2}", o["integrated_lufs"]);
+        let job = r.run("render", json!({"op": "add", "start": false, "path": r.dir.join(format!("{name}.wav")), "settings": {"kind": "audio_only", "audio": "pcm24", "audio_channels": 8}}))["job"].clone();
+        let c = r.run("render", json!({"op": "check", "job": job, "deep": true}));
+        let f = c["findings"].as_array().unwrap().iter().find(|f| f["kind"] == "loudness").unwrap_or_else(|| panic!("{c}"));
+        assert!((f["value"].as_f64().unwrap() - want).abs() < 0.2, "{name}: {f} and {want:.2}");
+        r.run("audio_process", json!({"op": "normalize", "target": "master", "mode": "lufs", "level": -23}));
+        let o = measured();
+        assert!((o["integrated_lufs"].as_f64().unwrap() + 23.0).abs() < 0.1, "{name}: {}", o["integrated_lufs"]);
+        let back = o["stereo"]["integrated_lufs"].as_f64().unwrap();
+        assert!((back - (-23.0 - (want + 20.0) - 10.0 * 2f64.log10())).abs() < 0.1, "{name}: {back}, the stereo of it has the gain of the whole");
+        r.run("history", json!({"op": "undo"}));
+    }
 }
 #[test]
 fn nothing_records_from_a_device_without_devices() {

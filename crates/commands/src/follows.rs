@@ -34,7 +34,7 @@ pub(crate) fn of(before: &Project, after: &Project) -> Follows {
     for j in &after.queue {
         let Some(old) = before.queue.iter().find(|o| o.id == j.id).filter(|o| (&o.params, &o.preset, o.sequence) == (&j.params, &j.preset, j.sequence)) else { continue };
         // (the timeline that it is of is the same object, the colour of the project too: nothing to calculate)
-        let same = before.color == after.color && pn_engine::job::sequence(before, old).zip(pn_engine::job::sequence(after, j)).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
+        let same = before.color.rendered() == after.color.rendered() && pn_engine::job::sequence(before, old).zip(pn_engine::job::sequence(after, j)).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
         if same {
             continue;
         }

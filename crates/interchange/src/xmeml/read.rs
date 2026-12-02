@@ -400,7 +400,7 @@ impl<'x> Reader<'_, 'x, '_> {
             c.remap = remap
                 .graph
                 .iter()
-                .filter_map(|g| Some(RemapPoint { t: frame_time(rate, g.0 - span.first)?, src: src(g.1), interp: Interp::Linear }))
+                .filter_map(|g| Some(RemapPoint { t: frame_time(rate, g.0 - span.first)?, src: src(g.1), interp: Interp::Linear, ..Default::default() }))
                 .collect();
             c.src_in = c.source_time(c.start).max(Time::ZERO);
             return span.first;

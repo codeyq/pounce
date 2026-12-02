@@ -106,7 +106,7 @@ fn a_ramp_on_sound_of_odd_length_keeps_its_picture_on_the_grid() {
     let s = g.s;
     // its length is no whole number of frames: something was put over its tail
     longer(&mut g, v[1].1, -BIT);
-    let pts = [(0, 300), (20, 340)].map(|(t, x)| RemapPoint { t: R24.from_frame(t), src: R24.from_frame(x), interp: Default::default() });
+    let pts = [(0, 300), (20, 340)].map(|(t, x)| RemapPoint { t: R24.from_frame(t), src: R24.from_frame(x), interp: Default::default(), ..Default::default() });
     let key = g.c(v[1].1).key_origin;
     let pts = pts.map(|p| RemapPoint { t: p.t + key, ..p }).to_vec();
     set_remap(&mut g.p, s, v[1].1, pts, true).unwrap();

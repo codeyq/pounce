@@ -877,10 +877,10 @@ fn words_of_the_interface_are_never_cut() {
     let words: BTreeSet<String> = pn_views::strings::tables().into_iter().flatten().flat_map(|e| [e.1.to_string(), e.2.to_string()]).collect();
     let mut bad = BTreeSet::new();
     for lang in [Lang::Zh, Lang::En] {
-        for (w, h, scale) in [(1440.0, 900.0, 1.0), (1728.0, 1117.0, 1.0), (2560.0, 1440.0, 1.5)] {
+        for (w, h, scale, density) in [(1440.0, 900.0, 1.0, 0), (1728.0, 1117.0, 1.0, 0), (2560.0, 1440.0, 1.5, 0), (1440.0, 900.0, 1.0, 1), (1728.0, 1117.0, 1.0, 1)] {
             let mut r = Rig::new(w, h);
             let mut p = r.sh.s.prefs.clone();
-            (p.ui_scale, p.language) = (scale, if lang == Lang::Zh { 1 } else { 2 });
+            (p.ui_scale, p.density, p.language) = (scale, density, if lang == Lang::Zh { 1 } else { 2 });
             r.sh.s.set_prefs(p);
             set_thread_lang(Some(lang));
             let c = clip(&r, 0);
@@ -892,8 +892,10 @@ fn words_of_the_interface_are_never_cut() {
                 r.step();
                 r.step();
                 for s in r.h.ui.draw.text.cut.take().unwrap_or_default() {
-                    if words.contains(&s) {
-                        bad.insert(format!("{lang:?} {w}x{h} at {:.0} % {}: {s}", scale * 100.0, page.id()));
+                    // (and what is made of digits)
+                    let number = s.chars().any(|c| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || " .:;%°+-−×/∞dBLUFSTP".contains(c));
+                    if words.contains(&s) || number {
+                        bad.insert(format!("{lang:?} {w}x{h} at {:.0} % density {density} {}: {s}", scale * 100.0, page.id()));
                     }
                 }
             }
@@ -950,7 +952,7 @@ fn gestures_of_agents_do_not_change_the_persons_settings() {
         assert_eq!(value("contrast"), "system");
         press(&size);
         assert_eq!(value("contrast"), "on", "the gestures of this test change nothing at all");
-        a.call(&ctx, "ui_control", json!({"op": "script", "value": "scroll edit/inspector/body/scroll 0 -4000\nwait 0.3"})).unwrap();
+        a.call(&ctx, "ui_control", json!({"op": "script", "value": "scroll edit/inspector/body/scroll 0 -4000\nwait 0.3\nscroll edit/inspector/body/scroll 0 110\nwait 0.3"})).unwrap();
         // the person's own: the gesture is answered by what it did not do (V-6)
         let told = |v: Value| format!("{:#}", a.call(&ctx, "ui_control", v).err().expect("an answer like a success"));
         for p in &pressed {
@@ -1001,8 +1003,16 @@ fn the_offset_of_the_output_device_is_a_setting() {
     assert_eq!(p.offset(), 120.0);
     // into sight, wherever it lies among the settings: a hand presses what it sees
     let group = row.split("/group.").next().unwrap().to_string() + "/playback";
-    r.run(&format!("scroll {group} 0 -220"));
-    r.settle();
+    let page = row.split("/group.").next().unwrap().rsplit_once('/').unwrap().0.to_string();
+    for _ in 0..8 {
+        let seen = |p: &str| r.h.tree().find(p).is_some_and(|n| n.visible.h >= 10.0);
+        if seen(&row) {
+            break;
+        }
+        let over = if seen(&group) { group.clone() } else { r.h.tree().nodes.iter().find(|n| n.path.starts_with(&page) && n.visible.h >= 10.0).map(|n| n.path.to_string()).unwrap() };
+        r.run(&format!("scroll {over} 0 -160"));
+        r.settle();
+    }
     assert!(!r.h.dump().lines().any(|l| l.starts_with(&row) && l.contains("offscreen")), "{}", r.h.dump());
     // while the hand is down only the number moves; the sound starts again once
     let at = r.h.tree().find(&row).unwrap().rect.center();

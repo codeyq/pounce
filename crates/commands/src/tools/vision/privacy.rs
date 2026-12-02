@@ -1,4 +1,4 @@
-//! `privacy`: faces and number plates are found and followed, shown for review, and covered by ordinary nodes with windows that follow them.
+//! `privacy`: faces, number plates and screens are found and followed, shown for review, and covered by ordinary nodes with windows that follow them.
 use super::*;
 use pn_vision::apple;
 use pn_vision::faces::{self, FaceTracker};
@@ -10,15 +10,20 @@ use std::collections::BTreeMap;
 
 pub(crate) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "privacy", title: "Cover faces and plates", zh: "隐私打码", core: false, ro: false, destr: false, idem: false, ops: &["find", "apply", "check", "list", "remove"],
-            desc: "Makes people and number plates unrecognisable, after a review. op=find(clips, kinds: [faces, plates]) looks at every frame (every second one above 40 fps), follows what it finds and returns a review (\"review:2\") with one entry per person (person:1 is the same person in all clips, as far as that can be told) and per plate, when each is seen, and a numbered picture of each: look at it, nothing is changed ; apply(review, exclude: [\"person:1\"], only?, style=mosaic|blur, strength 0..100, margin) adds a node per entry and clip whose window follows it and is closed where it is not seen; ordinary nodes, one undoable step ; check(clips, kinds?) judges every finished picture by itself, with places that it reads in the same pictures without the covers: faces, and plates where one is covered, of which something is still seen; pass only when every picture was judged (not_judged says which were not, and why; step > 1 is never a pass): do this before delivery ; list(clips) what is covered ; remove(clips) takes these nodes out. Detectors miss things (profiles, small or blurred faces, unusual plates): the review says what was found, not what is there.",
-            schema: || obj(json!({"clips": clips_s(), "kinds": strs("faces, plates (default faces)."), "review": st("review:<n> of find."), "exclude": strs("Entries that stay visible: person:1, plate:2."), "only": strs("Only these entries."), "style": en(&["mosaic", "blur"], "How it is covered (default mosaic)."), "strength": num("0..100, default 60."), "margin": num("Room around, share of the size (default 0.45)."), "step": int("find and check: every n-th frame."), "timeline": tl_s()})), run }.into(),
+        D { name: "privacy", title: "Cover faces, plates and screens", zh: "隐私打码", core: false, ro: false, destr: false, idem: false, ops: &["find", "apply", "check", "list", "remove"],
+            desc: "Makes people, number plates and what screens show unrecognisable, after a review. op=find(clips, kinds: [faces, plates, screens]) looks at every frame (every second one above 40 fps), follows what it finds and returns a review (\"review:2\") with one entry per person (person:1 is the same person in all clips, as far as that can be told), per plate and per screen (a monitor, a telephone, a television set that shows something), when each is seen, and a numbered picture of each: look at it, nothing is changed; maybe:1 is flat and shows something, and may be a screen without a dark frame, a sheet of paper, a poster or a sign ; apply(review, exclude: [\"person:1\"], only? (what may be a screen is covered when it is named here), style=mosaic|blur, strength 0..100, margin) adds a node per entry and clip whose window follows it and is closed where it is not seen; ordinary nodes, one undoable step ; check(clips, kinds?) judges every finished picture by itself, with places that it reads in the same pictures without the covers: faces, and plates and screens where one is covered, of which something is still seen; pass only when every picture was judged (not_judged says which were not, where and why: also what may be a screen or a plate and is seen; step > 1 is never a pass): do this before delivery ; list(clips) what is covered ; remove(clips) takes these nodes out. Detectors miss things (profiles, small or blurred faces, unusual plates, screens at a flat angle or out of focus), and take a framed picture for a screen: the review says what was found, not what is there.",
+            schema: || obj(json!({"clips": clips_s(), "kinds": strs("faces, plates, screens (default faces)."), "review": st("review:<n> of find."), "exclude": strs("Entries that stay visible: person:1, plate:2, screen:1."), "only": strs("Only these entries (also maybe:1, which is left out otherwise)."), "style": en(&["mosaic", "blur"], "How it is covered (default mosaic)."), "strength": num("0..100, default 60."), "margin": num("Room around, share of the size (default 0.45, of screens 0.08)."), "step": int("find and check: every n-th frame."), "timeline": tl_s()})), run }.into(),
     ]
 }
 /// Nodes of this command are known by their label.
 const MARK: &str = "Privacy: ";
 /// Nodes of one clip.
 const MOST: usize = 24;
+/// Entries that may be screens: covered when they are named.
+const MAYBE: &str = "maybe:";
+const WHAT_IT_MAY_BE: &str = "it is flat and shows something: a screen without a dark frame, a sheet of paper, a poster or a sign";
+/// In so many pictures that were looked at something that may be a screen is seen at least: what is there in one or two is a pattern.
+const LASTS: usize = 3;
 
 /// Something that is followed through a clip: places in the source picture by number of the shown frame.
 #[derive(Clone)]
@@ -55,7 +60,7 @@ fn plate(t: &apple::TextLine, aspect: f32) -> bool {
 fn kinds_of(a: &Args) -> Result<Vec<String>> {
     let kinds = a.strings("kinds");
     for k in &kinds {
-        ensure!(matches!(k.as_str(), "faces" | "plates"), "kinds: there is no '{k}'; faces and plates can be found");
+        ensure!(matches!(k.as_str(), "faces" | "plates" | "screens"), "kinds: there is no '{k}'; faces, plates and screens can be found");
     }
     Ok(kinds)
 }
@@ -80,16 +85,18 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     ensure!(!shots.is_empty(), "none of the clips shows footage: {}", skipped.join("; "));
     let mut tracks: Vec<(usize, faces::FaceTrack)> = vec![];
     let mut read_plates: Vec<(usize, covering::Path)> = vec![];
+    let mut glass: Vec<(usize, covering::Path, bool)> = vec![];
     let work = shares(shots.iter().map(|s| {
         let (first, last) = s.used();
         (last - first) as f64
     }));
     for ((i, s), (from, to)) in shots.iter().enumerate().zip(work) {
-        let part = Part { c, what: format!("looking for faces in {}", s.f.media.name), from, to };
+        let part = Part { c, what: format!("looking for {} in {}", if kinds.is_empty() { "faces".into() } else { kinds.join(" and ") }, s.f.media.name), from, to };
         let (first, last) = s.used();
         let step = a.u32("step").unwrap_or(if s.f.fps() > 40.0 { 2 } else { 1 });
-        let mut t = FaceTracker::new(s.f.media.info.fingerprint);
+        let mut t = FaceTracker::new(s.f.media.pictured());
         let mut text: Vec<(i64, Vec<apple::TextLine>)> = vec![];
+        let mut lit: Vec<(i64, Vec<apple::TextLine>)> = vec![];
         let aspect = (s.f.size().0 / s.f.size().1) as f32;
         part.run(|ctl| {
             read(&s.f.src, Order::new(first, last).every(step), &Want::picture(1920, s.f.view()), ctl, |f| {
@@ -101,6 +108,9 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 if on("plates") {
                     text.push((f.index, apple::text(&p, &["en-US", "zh-Hans"], true, None)?));
                 }
+                if on("screens") {
+                    lit.push((f.index, pn_vision::screens::flats(&p)?.iter().map(covering::screen).collect()));
+                }
                 Ok(true)
             })
         })?;
@@ -109,6 +119,13 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             // one reading of little confidence is a pattern
             if o.at.len() > 1 || o.sure >= 0.5 {
                 read_plates.push((i, o));
+            }
+        }
+        // what looks like one in a single picture is a pattern, if it does not look much like one
+        for o in covering::paths(s.f.fps(), &lit, |_| true) {
+            let is = o.is_screen();
+            if is && (o.at.len() > 1 || o.sure >= 0.8) || !is && o.at.len() >= lit.len().min(LASTS) {
+                glass.push((i, o, is));
             }
         }
     }
@@ -137,6 +154,15 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             seen.push(Seen { clip: s.clip.id, entry: format!("plate:{n}"), at, confidence: o.sure, text: o.text });
         }
     }
+    for (i, o, is) in glass {
+        let s = &shots[i];
+        let at = on_clip(s, &covering::complete(s, &o.at, &ctl)?);
+        if !at.is_empty() {
+            let of = if is { "screen:" } else { MAYBE };
+            let n = seen.iter().filter(|x| x.entry.starts_with(of)).count() + 1;
+            seen.push(Seen { clip: s.clip.id, entry: format!("{of}{n}"), at, confidence: o.sure, text: String::new() });
+        }
+    }
     let images = sheet(&shots, &seen)?;
     let mut by: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for x in &seen {
@@ -152,7 +178,9 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         by.entry(x.entry.clone()).or_default().push(o);
     }
-    let entries: Vec<Value> = by.into_iter().map(|(k, v)| json!({"entry": k, "seen": v})).collect();
+    let entries: Vec<Value> = by.into_iter().map(|(k, v)| if maybe(&k) { json!({"entry": k, "seen": v, "what": WHAT_IT_MAY_BE}) } else { json!({"entry": k, "seen": v}) }).collect();
+    let covers: std::collections::BTreeSet<String> = seen.iter().map(|x| x.entry.clone()).filter(|e| !maybe(e)).collect();
+    let entries_maybe = seen.iter().any(|x| maybe(&x.entry));
     let n = {
         let mut l = REVIEWS.lock();
         l.0 += 1;
@@ -164,7 +192,10 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         n
     };
-    let mut o = json!({"review": format!("review:{n}"), "entries": entries, "clips": shots.len(), "note": "Nothing was changed. Look at the pictures; privacy(op=apply, review, exclude) covers the entries. Grouping by person is a suggestion: what is covered is decided per entry."});
+    let mut o = json!({"review": format!("review:{n}"), "entries": entries, "covers": covers, "clips": shots.len(), "note": "Nothing was changed. Look at the pictures; privacy(op=apply, review, exclude) covers the entries. Grouping by person is a suggestion: what is covered is decided per entry."});
+    if entries_maybe {
+        o["note"] = json!(format!("{} What may be a screen (maybe:1) is covered when only names it.", o["note"].as_str().unwrap_or_default()));
+    }
     if !skipped.is_empty() {
         o["skipped"] = json!(skipped);
     }
@@ -252,12 +283,19 @@ fn apply(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     }
     let strength = a.f64("strength").unwrap_or(60.0);
     ensure!((0.0..=100.0).contains(&strength), "strength: {strength} is outside 0 to 100");
-    let margin = a.f64("margin").unwrap_or(0.45);
-    ensure!((0.0..=3.0).contains(&margin), "margin: {margin} is outside 0 to 3");
+    let margin = a.f64("margin");
+    ensure!(margin.is_none_or(|m| (0.0..=3.0).contains(&m)), "margin: {} is outside 0 to 3", margin.unwrap_or(0.0));
+    let margin = |entry: &str| margin.unwrap_or(if screen(entry) { 0.08 } else { 0.45 }) as f32;
     let blur = a.str("style") == Some("blur");
-    let todo: Vec<&Seen> = r.seen.iter().filter(|x| !out.contains(&x.entry) && (only.is_empty() || only.contains(&x.entry))).collect();
-    ensure!(!todo.is_empty(), "nothing is left to cover");
+    let todo: Vec<&Seen> = r.seen.iter().filter(|x| !out.contains(&x.entry) && if only.is_empty() { !maybe(&x.entry) } else { only.contains(&x.entry) }).collect();
+    let left: std::collections::BTreeSet<&String> = r.seen.iter().map(|x| &x.entry).filter(|e| maybe(e) && only.is_empty() && !out.contains(e)).collect();
+    let named = left.iter().map(|e| e.as_str()).collect::<Vec<_>>().join(", ");
+    ensure!(!todo.is_empty() || !left.is_empty(), "nothing is left to cover");
+    ensure!(!todo.is_empty(), "nothing is left to cover but what may be a screen: look at the pictures of the review, and name in only what is one ({named})");
     let mut notes = vec![];
+    if !left.is_empty() {
+        notes.push(format!("{named}: {WHAT_IT_MAY_BE}; not covered, only=[…] covers what is named"));
+    }
     // what is written, worked out before anything is touched
     struct Make {
         clip: Id,
@@ -277,9 +315,9 @@ fn apply(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         ensure!(same, "clip:{id} shows something else than when it was reviewed: find again");
         let mut by: BTreeMap<&str, Vec<(Window, f32)>> = BTreeMap::new();
         for x in own {
-            let b = boxes(&s, x, margin as f32);
+            let b = boxes(&s, x, margin(&x.entry));
             for part in stretches(&b, (s.seq.rate.fps() * 0.7) as usize) {
-                let w = window(&s, &part)?;
+                let w = window(&s, &part, screen(&x.entry))?;
                 by.entry(x.entry.as_str()).or_default().push(w);
             }
         }
@@ -325,10 +363,16 @@ fn apply(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         notes.push("an entry that comes and goes has a node for every time it is seen".to_string());
     }
     notes.push("check the finished pictures: privacy(op=check, clips)".to_string());
-    Ok(with(info, json!({"nodes": nodes, "entries": todo.iter().map(|x| x.entry.clone()).collect::<std::collections::BTreeSet<_>>(), "left_visible": out, "notes": notes})).into())
+    Ok(with(info, json!({"nodes": nodes, "entries": todo.iter().map(|x| x.entry.clone()).collect::<std::collections::BTreeSet<_>>(), "left_visible": out.iter().chain(left).collect::<Vec<_>>(), "notes": notes})).into())
 }
-/// A circle that follows a stretch of boxes, open a moment before it and after it; with the greatest height of what it covers.
-fn window(s: &Shot, v: &[(usize, Box2)]) -> Result<(Window, f32)> {
+fn screen(entry: &str) -> bool {
+    entry.starts_with("screen:") || maybe(entry)
+}
+fn maybe(entry: &str) -> bool {
+    entry.starts_with(MAYBE)
+}
+/// A circle (of a screen a rectangle) that follows a stretch of boxes, open a moment before it and after it; with the greatest height of what it covers.
+fn window(s: &Shot, v: &[(usize, Box2)], flat: bool) -> Result<(Window, f32)> {
     let (first, last) = (v[0].0, v[v.len() - 1].0);
     let (from, to) = (first, last);
     let at = |i: usize| -> Box2 {
@@ -366,12 +410,13 @@ fn window(s: &Shot, v: &[(usize, Box2)]) -> Result<(Window, f32)> {
     let keys = plane.window_keys(&keys, WindowBase::default(), 2e-3);
     let b = wide[mid];
     let sc = schemas::window();
-    let mut w = Window { kind: WindowType::Circle, ..Default::default() };
+    let mut w = Window { kind: if flat { WindowType::Linear } else { WindowType::Circle }, ..Default::default() };
     let c = b.center();
     w.params.set(sc, "center", [c[0], c[1], 0.0, 0.0], None)?;
     // a circle around the box
-    w.params.set(sc, "size", [b.w * 0.5 * 1.2, b.h * 0.5 * 1.2, 0.0, 0.0], None)?;
-    w.params.set(sc, "softness", [0.12, 0.12, 0.12, 0.12], None)?;
+    let (around, soft) = if flat { (1.0, 0.02) } else { (1.2, 0.12) };
+    w.params.set(sc, "size", [b.w * 0.5 * around, b.h * 0.5 * around, 0.0, 0.0], None)?;
+    w.params.set(sc, "softness", [soft; 4], None)?;
     keys.apply(&mut w, Dof { rotate: false, ..Dof::SIMILARITY })?;
     if from > 0 || to + 1 < s.shows.len() {
         let hold = |t: Time, v: f32| Keyframe::new(t, v).with(Interp::Hold);
@@ -405,12 +450,28 @@ fn covered(c: &Clip) -> Vec<String> {
     c.grade.iter().flat_map(|g| &g.nodes).filter(|n| n.label.starts_with(MARK)).map(|n| n.label[MARK.len()..].to_string()).collect()
 }
 /// A text that could be a plate, for who judges what another has found: shorter and longer than `plate`, of any form.
-fn maybe(t: &apple::TextLine, aspect: f32) -> bool {
+fn perhaps_plate(t: &apple::TextLine, aspect: f32) -> bool {
     let s: String = t.text.chars().filter(|c| c.is_alphanumeric()).collect();
     let digits = s.chars().filter(|c| c.is_ascii_digit()).count();
     let upper = !t.text.chars().any(|c| c.is_ascii_lowercase());
     let k = t.bounds.w * aspect / t.bounds.h.max(1e-4);
     plate(t, aspect) || (4..=14).contains(&s.chars().count()) && digits >= 2 && digits < s.chars().count() && upper && (1.0..16.0).contains(&k)
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Kind {
+    Face,
+    Plate,
+    Screen,
+    /// What may be a screen.
+    Maybe,
+}
+/// What is not judged: the clip, the first and the last of its frames, why, and where (thousandths, as none has a name).
+type Open = (Id, i64, i64, String, Option<[i32; 4]>);
+const MAY_BE_A_SCREEN: &str = "something flat that shows something is seen: a screen without a dark frame, a sheet of paper, a poster or a sign; look at it";
+const WRITING: &str = "lines of writing are seen: a page or a screen of which not all sides are in the picture; look at it";
+/// Something that is seen in frames and that nobody can say what it is.
+fn seen_in(id: Id, at: impl Iterator<Item = (i64, Box2)>, why: &str) -> Vec<Open> {
+    at.map(|(f, b)| (id, f, f, why.to_string(), Some([b.x, b.y, b.w, b.h].map(|v| (v * 1000.0).round() as i32)))).collect()
 }
 /// The finished pictures are judged by themselves: what is to be covered is read in the same pictures without the covers, in every one of them, and
 /// where it is there the finished picture must show nothing of it. Nothing that `find` wrote down is used.
@@ -419,8 +480,9 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let ids = a.need_clips("clips", app, &seq)?;
     let kinds = kinds_of(a)?;
     // without a word: faces, and plates where one is covered
-    let covers = || ids.iter().filter_map(|i| seq.clip(*i)).any(|k| covered(k).iter().any(|e| e.starts_with("plate:")));
-    let (faces, plates) = (kinds.is_empty() || kinds.iter().any(|k| k == "faces"), kinds.iter().any(|k| k == "plates") || kinds.is_empty() && covers());
+    let covers = |kind: &str| ids.iter().filter_map(|i| seq.clip(*i)).any(|k| covered(k).iter().any(|e| e.starts_with(kind)));
+    let (faces, plates) = (kinds.is_empty() || kinds.iter().any(|k| k == "faces"), kinds.iter().any(|k| k == "plates") || kinds.is_empty() && covers("plate:"));
+    let screens = kinds.iter().any(|k| k == "screens") || kinds.is_empty() && (covers("screen:") || covers(MAYBE));
     let (w, h) = pn_engine::Engine::fit_size(&seq, 1280, 1280);
     let step = a.i64("step").unwrap_or(1);
     let bare = {
@@ -430,7 +492,9 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         p.seq(seq.id).cloned().context("the timeline is gone")?
     };
-    let (mut found, mut read, mut open, mut looked_at) = (vec![], vec![], vec![], 0);
+    let (mut found, mut read, mut shown, mut looked_at) = (vec![], vec![], vec![], 0);
+    let mut open: Vec<Open> = vec![];
+    let sparse = format!("only one picture of {step} was looked at");
     let place = |b: &Box2| json!([round(b.x as f64, 3), round(b.y as f64, 3), round(b.w as f64, 3), round(b.h as f64, 3)]);
     let picture = |img: &pn_media::Image| {
         let rgb: Vec<u8> = img.px.iter().flat_map(|p| [0, 1, 2].map(|k| (p[k].clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
@@ -453,7 +517,9 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         // what there is to cover, and what can still be read
         let mut texts: Vec<(i64, Vec<apple::TextLine>)> = vec![];
         let mut heads: Vec<(i64, Vec<apple::TextLine>)> = vec![];
-        let mut told: Vec<(i64, bool, Box2)> = vec![];
+        let mut lit: Vec<(i64, Vec<apple::TextLine>)> = vec![];
+        let mut wrote: Vec<(i64, Box2)> = vec![];
+        let mut told: Vec<(i64, Kind, Box2)> = vec![];
         for f in (0..n).step_by(step as usize) {
             ensure!(!(c.cancelled)(), "cancelled");
             said(f, 0.0);
@@ -463,14 +529,18 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let plain = if hidden { picture(&shot(&bare, f)?) } else { done.clone() };
             if plates {
                 for x in apple::text(&done, &["en-US", "zh-Hans"], true, None)?.into_iter().filter(|x| plate(x, aspect)) {
-                    told.push((f, true, x.bounds));
+                    told.push((f, Kind::Plate, x.bounds));
                     read.push(json!({"clip": cid(*id), "at": time_json(&seq, at(f)), "text": x.text, "box": place(&x.bounds)}));
                 }
                 texts.push((f, apple::text(&plain, &["en-US", "zh-Hans"], true, None)?));
             }
+            if screens {
+                lit.push((f, pn_vision::screens::flats(&plain)?.iter().map(covering::screen).collect()));
+                wrote.extend(pn_vision::screens::writing(&done).into_iter().map(|b| (f, b)));
+            }
             if faces {
                 for x in apple::faces(&done, false, false)?.into_iter().filter(|x| x.confidence >= 0.5) {
-                    told.push((f, false, x.bounds));
+                    told.push((f, Kind::Face, x.bounds));
                     found.push(json!({"clip": cid(*id), "at": time_json(&seq, at(f)), "box": place(&x.bounds), "confidence": round(x.confidence as f64, 2)}));
                 }
                 // (a head is told from another by its place)
@@ -479,24 +549,46 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
         }
         if step > 1 {
-            open.push((*id, 0, n - 1, format!("only one picture of {step} was looked at")));
+            open.push((*id, 0, n - 1, sparse.clone(), None));
         }
+        let glass = covering::paths(fps, &lit, |_| true);
+        // writing in the finished picture, but for what is told or judged as a flat thing anyway
+        let within = |o: &Box2, b: &Box2| o.intersect(b).area() > 0.6 * b.area();
+        let judged = |f: i64, b: &Box2| {
+            glass.iter().filter(|p| p.at.len() >= lit.len().min(2)).any(|p| p.at.iter().any(|x| x.0 == f && within(&x.1, b)))
+                || !hidden && lit.iter().any(|l| l.0 == f && l.1.iter().any(|x| x.confidence >= pn_vision::screens::SURE && within(&x.bounds, b)))
+        };
+        open.extend(seen_in(*id, wrote.into_iter().filter(|x| !judged(x.0, &x.1)), WRITING));
         if !hidden {
+            // (nothing is covered here: what is seen is seen, and what may be what is looked for is named)
+            for (f, x) in lit.iter().flat_map(|l| l.1.iter().map(move |x| (l.0, x))).filter(|x| x.1.confidence >= pn_vision::screens::SURE) {
+                shown.push(json!({"clip": cid(*id), "at": time_json(&seq, at(f)), "box": place(&x.bounds), "confidence": round(x.confidence as f64, 2)}));
+            }
+            for p in glass.iter().filter(|p| p.at.len() >= lit.len().min(2)) {
+                let own = p.at.iter().filter(|x| !lit.iter().any(|l| l.0 == x.0 && l.1.iter().any(|y| y.bounds == x.1 && y.confidence >= pn_vision::screens::SURE))).copied();
+                open.extend(seen_in(*id, own, MAY_BE_A_SCREEN));
+            }
+            let aspect = w as f32 / h.max(1) as f32;
+            for p in covering::paths(fps, &texts, |x| perhaps_plate(x, aspect)) {
+                let own = p.at.iter().filter(|x| texts.iter().any(|l| l.0 == x.0 && l.1.iter().any(|y| y.bounds == x.1 && !plate(y, aspect)))).copied();
+                open.extend(seen_in(*id, own, &format!("a text that may be a number plate is read: {}", p.text)));
+            }
             continue;
         }
         // where it is, whoever found it
         let aspect = w as f32 / h.max(1) as f32;
-        let mut things: Vec<(bool, covering::Path)> = covering::paths(fps, &texts, |x| maybe(x, aspect)).into_iter().map(|p| (true, p)).collect();
-        things.extend(covering::paths(fps, &heads, |_| true).into_iter().map(|p| (false, p)));
+        let mut things: Vec<(Kind, covering::Path)> = covering::paths(fps, &texts, |x| perhaps_plate(x, aspect)).into_iter().map(|p| (Kind::Plate, p)).collect();
+        things.extend(covering::paths(fps, &heads, |_| true).into_iter().map(|p| (Kind::Face, p)));
+        things.extend(glass.into_iter().filter(|p| p.at.len() >= lit.len().min(2)).map(|p| (if p.is_screen() { Kind::Screen } else { Kind::Maybe }, p)));
         struct Thing {
-            plate: bool,
+            kind: Kind,
             at: Vec<(i64, Box2, bool, i64)>,
             speed: [f32; 2],
             floor: f32,
             look: Vec<f32>,
             text: String,
         }
-        let mut things: Vec<Thing> = things.into_iter().map(|(plate, p)| Thing { plate, speed: covering::fastest(&p.at), at: covering::to_judge(&p, n, fps, step), floor: 0.0, look: vec![], text: p.text }).collect();
+        let mut things: Vec<Thing> = things.into_iter().map(|(kind, p)| Thing { kind, speed: covering::fastest(&p.at), at: covering::to_judge(&p, n, fps, step), floor: 0.0, look: vec![], text: p.text }).collect();
         let grey = |i: &pn_media::Image| -> Vec<f32> { i.px.iter().map(|p| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]).collect() };
         let pair = |f: i64| -> Result<covering::Pair> {
             let (a, b) = (shot(&bare, f)?, shot(&seq, f)?);
@@ -506,7 +598,8 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         for x in &mut things {
             if let Some(y) = x.at.iter().find(|y| y.2) {
                 let p = pair(y.0)?;
-                (x.floor, x.look) = ((0.35 * p.contrast(&y.1)).max(0.012), p.look(&y.1));
+                let floor = if matches!(x.kind, Kind::Screen | Kind::Maybe) { 0.35 * p.fine().contrast(&y.1) } else { 0.35 * p.contrast(&y.1) };
+                (x.floor, x.look) = (floor.max(0.012), p.look(&y.1));
             }
         }
         for f in (0..n).step_by(step as usize) {
@@ -516,6 +609,7 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             ensure!(!(c.cancelled)(), "cancelled");
             said(f, 0.5);
             let p = pair(f)?;
+            let fine = things.iter().any(|x| matches!(x.kind, Kind::Screen | Kind::Maybe)).then(|| p.fine());
             for x in &mut things {
                 let Some((_, b, seen, far)) = x.at.iter().find(|y| y.0 == f).copied() else { continue };
                 if seen {
@@ -524,53 +618,69 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                         x.look = l
                     }
                 }
-                let of = covering::Subject { plate: x.plate, floor: x.floor, look: &x.look, speed: x.speed };
+                let of = covering::Subject { plate: x.kind == Kind::Plate, fine: fine.as_ref().filter(|_| matches!(x.kind, Kind::Screen | Kind::Maybe)), floor: x.floor, look: &x.look, speed: x.speed };
                 let b = match p.judge(&of, &b, aspect, seen, far) {
                     covering::Verdict::Covered => continue,
                     covering::Verdict::Unknown => {
-                        open.push((*id, f, f, "something that was seen before or after was not recognised here, and not all of where it can be is covered".into()));
+                        open.push((*id, f, f, "something that was seen before or after was not recognised here, and not all of where it can be is covered".into(), None));
                         continue;
                     }
                     covering::Verdict::Shown(b) => b,
                 };
+                if x.kind == Kind::Maybe {
+                    open.extend(seen_in(*id, [(f, b)].into_iter(), MAY_BE_A_SCREEN));
+                    continue;
+                }
                 // what a reader told already is not told twice
-                if told.iter().any(|y| y.0 == f && y.1 == x.plate && y.2.intersect(&b).area() > 0.2 * y.2.area().min(b.area())) {
+                if told.iter().any(|y| y.0 == f && y.1 == x.kind && y.2.intersect(&b).area() > 0.2 * y.2.area().min(b.area())) {
                     continue;
                 }
                 let mut o = json!({"clip": cid(*id), "at": time_json(&seq, at(f)), "box": place(&b), "part": "the picture shows some of it"});
-                if x.plate {
-                    o["text"] = json!(x.text);
-                    read.push(o)
-                } else {
-                    found.push(o)
+                match x.kind {
+                    Kind::Plate => {
+                        o["text"] = json!(x.text);
+                        read.push(o)
+                    }
+                    Kind::Face => found.push(o),
+                    Kind::Screen | Kind::Maybe => shown.push(o),
                 }
             }
         }
     }
     open.sort();
     open.dedup();
-    // frame after frame, as ranges
-    let mut ranges: Vec<(Id, i64, i64, String)> = vec![];
+    // frame after frame, as ranges; of something that is followed with the place of where it is largest
+    let mut ranges: Vec<Open> = vec![];
     for x in open {
-        match ranges.last_mut().filter(|y| y.0 == x.0 && y.3 == x.3 && x.1 <= y.2 + 1) {
-            Some(y) => y.2 = y.2.max(x.2),
+        match ranges.iter_mut().rev().find(|y| y.0 == x.0 && y.3 == x.3 && x.1 <= y.2 + step) {
+            Some(y) => {
+                y.2 = y.2.max(x.2);
+                y.4 = [y.4, x.4].into_iter().flatten().max_by_key(|b| b[2] as i64 * b[3] as i64);
+            }
             None => ranges.push(x),
         }
     }
     // (of one picture of so many the others are not judged)
-    let unjudged: i64 = ranges.iter().map(|x| x.2 - x.1 + 1 - if step > 1 && x.1 == 0 { (x.2 + step) / step } else { 0 }).sum();
+    let unjudged: std::collections::BTreeSet<(Id, i64)> = ranges.iter().flat_map(|x| { let thin = x.3 == sparse; (x.1..=x.2).filter(move |f| !thin || f % step != 0).map(move |f| (x.0, f)) }).collect();
     let list: Vec<Value> = ranges
         .iter()
         .take(20)
-        .filter_map(|(id, a, b, why)| {
+        .filter_map(|(id, a, b, why, at)| {
             let s = seq.clip(*id)?.start;
-            Some(json!({"clip": cid(*id), "from": time_json(&seq, s + seq.rate.from_frame(*a)), "to": time_json(&seq, s + seq.rate.from_frame(*b)), "why": why}))
+            let mut o = json!({"clip": cid(*id), "from": time_json(&seq, s + seq.rate.from_frame(*a)), "to": time_json(&seq, s + seq.rate.from_frame(*b)), "why": why});
+            if let Some(b) = at {
+                o["box"] = json!(b.map(|v| round(v as f64 / 1000.0, 3)));
+            }
+            Some(o)
         })
         .collect();
     let n = found.len();
-    let mut o = json!({"pass": n == 0 && read.is_empty() && ranges.is_empty(), "faces_found": n, "pictures_looked_at": looked_at, "faces": found.into_iter().take(20).collect::<Vec<_>>(), "not_judged": list, "frames_not_judged": unjudged, "note": "Entries that were left visible on purpose are found as well. What is not judged is no pass: look at those frames"});
+    let mut o = json!({"pass": n == 0 && read.is_empty() && shown.is_empty() && ranges.is_empty(), "faces_found": n, "pictures_looked_at": looked_at, "faces": found.into_iter().take(20).collect::<Vec<_>>(), "not_judged": list, "frames_not_judged": unjudged.len(), "note": "Entries that were left visible on purpose are found as well. What is not judged is no pass: look at those frames"});
     if plates {
         (o["plates_found"], o["plates"]) = (json!(read.len()), json!(read.into_iter().take(20).collect::<Vec<_>>()));
+    }
+    if screens {
+        (o["screens_found"], o["screens"]) = (json!(shown.len()), json!(shown.into_iter().take(20).collect::<Vec<_>>()));
     }
     Ok(o.into())
 }

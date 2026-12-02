@@ -61,7 +61,7 @@ fn the_part_of_a_ramp_is_the_part_that_is_silent() {
     let c = r.clip(0, m, 0.0, 8.0, 0.0);
     let at = Time::from_secs;
     let points = [(0.0, 0.0), (1.0, 1.0), (2.0, 101.0), (3.0, 102.0), (4.0, 102.0), (5.0, 103.0), (6.0, 103.015), (7.0, 104.0), (8.0, 105.0)];
-    r.edit(c, |c| c.remap = points.iter().map(|p| RemapPoint { t: at(p.0), src: at(p.1), interp: Interp::Linear }).collect());
+    r.edit(c, |c| c.remap = points.iter().map(|p| RemapPoint { t: at(p.0), src: at(p.1), interp: Interp::Linear, ..Default::default() }).collect());
     let y = left(&r.render(0, 48000 * 8));
     let k = r.p.seq(r.seq).unwrap().audio[0].clips[0].clone();
     let parts = heard::parts(&k, FrameRate::new(25, 1));

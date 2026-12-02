@@ -23,7 +23,7 @@ objc2-core-foundation.workspace = true
 objc2-core-video.workspace = true
 objc2-vision = { workspace = true, features = [
     "objc2-core-foundation", "objc2-core-video", "VNCalculateImageAestheticsScoresRequest", "VNClassifyImageRequest",
-    "VNDetectFaceCaptureQualityRequest", "VNDetectFaceLandmarksRequest", "VNDetectFaceRectanglesRequest", "VNDetectHumanRectanglesRequest",
+    "VNDetectFaceCaptureQualityRequest", "VNDetectFaceLandmarksRequest", "VNDetectFaceRectanglesRequest", "VNDetectHumanRectanglesRequest", "VNDetectRectanglesRequest",
     "VNFaceLandmarks", "VNFaceObservationAccepting", "VNGenerateAttentionBasedSaliencyImageRequest", "VNGenerateForegroundInstanceMaskRequest",
     "VNGenerateImageFeaturePrintRequest", "VNGeneratePersonInstanceMaskRequest", "VNGeneratePersonSegmentationRequest", "VNObservation",
     "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNStatefulRequest", "VNTrackObjectRequest", "VNTrackingRequest", "VNTypes",

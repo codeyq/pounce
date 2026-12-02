@@ -15,13 +15,15 @@ use serde_json::{Value, json};
 pub const STRINGS: &[Entry] = &[
     ("trans.none", "No transition here", "此处没有转场"),
     ("trans.enough", "No media is missing", "素材充足"),
+    ("trans.not_saved", "Save the project first: the picture of the wipe lies beside it", "请先存储项目：划像的画面放在项目旁边"),
     ("trans.no_cut_in", "It does not lie between two clips", "转场不在两个片段之间"),
     ("trans.now_cut", "Cut", "剪切"),
     ("trans.is_default", "Default transition: {name}", "默认转场:{name}"),
     ("trans.short_many", "{n} of {m} transitions have too little media", "{m} 个转场中有 {n} 个素材余量不足"),
 ];
-const IDS: [&str; 9] = [
+const IDS: [&str; 10] = [
     "transition.toggle", "transition.short", "transition.fit", "transition.trim", "transition.alignStart", "transition.alignCenter", "transition.alignEnd", "transition.replaceAll", "transition.makeDefault",
+    "transition.wipe",
 ];
 /// Transitions that are meant: the selected ones, else those on the selected edits, else the one on the nearest edit.
 fn meant(s: &Session) -> Vec<(Id, Edge)> {
@@ -60,6 +62,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["transition.alignStart", "transition.alignCenter", "transition.alignEnd"] {
         ui.cmds.enable(id, on_cut);
     }
+    // what passes is found in the recording before the cut
+    let before = v.first().and_then(|(c, _)| s.seq()?.find(*c).and_then(|(k, i, _)| k.adjacent_prev(i).cloned()));
+    let film = before.is_some_and(|c| c.kind == pn_model::ClipKind::Media && s.is_video(c.id));
+    let wipe = on_cut.and(if film { Ok(()) } else { Err(tr("vision.no_footage").text) }).and(if s.f.p.path.is_empty() { Err(tr("trans.not_saved").text) } else { Ok(()) });
+    ui.cmds.enable("transition.wipe", wipe);
     let short = on_cut.and(if lacks(s, &v) { Ok(()) } else { Err(tr("trans.enough").text) });
     for id in ["transition.fit", "transition.trim"] {
         ui.cmds.enable(id, short);
@@ -157,6 +164,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let a: Vec<String> = v.iter().map(|(c, e)| format!("transition:{c}.{}", e.id())).collect();
             let l = named(ui, id, &what(&v));
             s.run(ui, "param_set", json!({"targets": a, "values": {"align": x}, "label": l}));
+        }
+        "transition.wipe" => {
+            let v = meant(s);
+            let Some((c, e)) = v.first().copied() else { return true };
+            let l = named(ui, id, &what(&v[..1]));
+            let a = json!({"op": "wipe", "target": format!("transition:{c}.{}", e.id()), "label": l});
+            super::grade::background(s, ui, &l, "transition", "mask", a, |_| None);
         }
         "transition.replaceAll" => {
             let Some((c, e)) = meant(s).first().copied() else { return true };

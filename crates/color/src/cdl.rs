@@ -22,16 +22,23 @@ impl Cdl {
         o.map(|x| l + self.sat * (x - l))
     }
     pub fn to_cc(&self, id: &str) -> String {
-        let j = |v: &[f64; 3]| format!("{:.6} {:.6} {:.6}", v[0], v[1], v[2]);
+        let j = |v: &[f64; 3]| format!("{} {} {}", number(v[0]), number(v[1]), number(v[2]));
         format!(
-            "<ColorCorrection id=\"{}\">\n  <SOPNode>\n    <Slope>{}</Slope>\n    <Offset>{}</Offset>\n    <Power>{}</Power>\n  </SOPNode>\n  <SatNode>\n    <Saturation>{:.6}</Saturation>\n  </SatNode>\n</ColorCorrection>\n",
+            "<ColorCorrection id=\"{}\">\n  <SOPNode>\n    <Slope>{}</Slope>\n    <Offset>{}</Offset>\n    <Power>{}</Power>\n  </SOPNode>\n  <SatNode>\n    <Saturation>{}</Saturation>\n  </SatNode>\n</ColorCorrection>\n",
             id.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;"),
             j(&self.slope),
             j(&self.offset),
             j(&self.power),
-            self.sat
+            number(self.sat)
         )
     }
+}
+/// Six decimals, or seven where a number has them: what is read again is the same to a ten-millionth, and the noise of 32 bits is not written.
+fn number(v: f64) -> String {
+    let text = format!("{v:.7}");
+    let keep = text.find('.').map_or(text.len(), |p| p + 7);
+    let (head, more) = text.split_at(keep);
+    format!("{head}{}", more.trim_end_matches('0'))
 }
 pub fn write_ccc(list: &[(String, Cdl)]) -> String {
     let body: String = list.iter().map(|(i, c)| c.to_cc(i)).collect();

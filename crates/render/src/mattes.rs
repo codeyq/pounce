@@ -3,7 +3,7 @@
 use crate::grade::Compiled;
 use crate::layer::{Prepared, Src};
 use crate::*;
-pub use pn_vision::mask::piece;
+pub use pn_vision::mask::{depth, piece};
 use pn_vision::mask::{Mask, MaskTrack, is_open};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
@@ -24,6 +24,10 @@ pub struct Request {
     pub outline: Option<Outline>,
     /// Width of the edge, frame heights.
     pub soft: f32,
+    /// What is done to it before that; None: nothing.
+    pub(crate) fine: Option<fx::spatial::Finesse>,
+    /// What was mended by hand.
+    pub paint: Vec<Arc<MaskStroke>>,
     /// Index into `Compiled::wins`.
     pub win: usize,
 }
@@ -61,12 +65,26 @@ fn store() -> parking_lot::MutexGuard<'static, Store> {
 
 /// Where the mask of an outline is (of the piece with the first frame, when it has no end).
 pub fn place(o: &Outline, m: &MediaItem, stream: u32) -> std::path::PathBuf {
-    pn_vision::mask::file(m.info.fingerprint, stream, &piece(o, 0))
+    pn_vision::mask::file(m.pictured(), stream, &piece(o, 0))
+}
+/// Something of a clip goes by how near things are: an effect, an effect that is a node (of its own grade or its group's). Whatever the moment.
+pub fn by_depth(p: &Project, c: &Clip) -> bool {
+    let wants = |kind: &str, set: &ParamSet| {
+        let Some(s) = schemas::video_fx(kind) else { return false };
+        let at = std::iter::once(Time::ZERO).chain(set.keys("focus").into_iter().flat_map(|k| k.iter().map(|k| k.t).collect::<Vec<_>>()));
+        at.into_iter().any(|t| fx::depth::wanted(kind, &fx::P::new(s, set, t)))
+    };
+    let of = |g: &Grade| g.nodes.iter().any(|n| n.kind == NodeType::Fx && wants(&n.fx, &n.params));
+    let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+    c.fx.iter().any(|f| wants(&f.kind, &f.params)) || c.grade.iter().any(|g| of(g)) || group.is_some_and(|g| g.pre.iter().chain(&g.post).any(|g| of(g)))
 }
 /// The mask of an outline in a media stream, read once and again when its file has changed.
 pub(crate) fn track(o: &Outline, media: u64, stream: u32) -> Result<Arc<Track>> {
     let file = pn_vision::mask::file(media, stream, o);
     let Some(modified) = std::fs::metadata(&file).and_then(|m| m.modified()).ok() else {
+        if o.of == OutlineOf::Depth {
+            bail!("how near things are has not been guessed yet (mask op=make)")
+        }
         bail!("the mask has to be made again (mask op=object)")
     };
     {
@@ -173,6 +191,61 @@ fn shown(p: &Prepared) -> Option<i64> {
         Src::Dst => None,
     }
 }
+/// Middle of a mask and its size (the root of what it covers), 0..1.
+fn lies(m: &Mask) -> Option<([f32; 2], f32)> {
+    let (mut s, mut x, mut y) = (0f64, 0f64, 0f64);
+    for (i, v) in m.v.iter().enumerate().filter(|v| *v.1 >= 128) {
+        s += *v as f64;
+        x += *v as f64 * (i as u32 % m.w) as f64;
+        y += *v as f64 * (i as u32 / m.w) as f64;
+    }
+    (s > 0.0).then(|| ([((x / s + 0.5) / m.w as f64) as f32, ((y / s + 0.5) / m.h as f64) as f32], ((s / 255.0) / (m.w * m.h) as f64).sqrt() as f32))
+}
+/// A mask with the strokes of frame `i` over it. In another frame than its own a stroke lies where the mask went, and is as much larger as that became.
+fn painted(t: &Arc<Track>, m: &Arc<Mask>, i: i64, strokes: &[Arc<MaskStroke>], aspect: f32) -> Mask {
+    let mut out = Mask::clone(m);
+    if out.w < 64 {
+        // nothing was found here: what is added by hand is all there is
+        let (w, h) = (960, (960.0 / aspect.max(0.01)).round().clamp(1.0, 4096.0) as u32);
+        out = Mask::empty(w, h)
+    }
+    let (w, h) = (out.w as f32, out.h as f32);
+    let here = lies(m);
+    for s in strokes.iter().filter(|s| (s.first..=s.last).contains(&i) && !s.points.is_empty()) {
+        let then = (s.frame != i).then(|| frame(t, s.frame).and_then(|x| lies(&x))).flatten();
+        let (from, to, k) = match (then, here) {
+            (Some(a), Some(b)) => (a.0, b.0, (b.1 / a.1).clamp(0.25, 4.0)),
+            _ => ([0.0; 2], [0.0; 2], 1.0),
+        };
+        let p: Vec<[f32; 2]> = s.points.iter().map(|p| [(to[0] + (p[0] - from[0]) * k) * w, (to[1] + (p[1] - from[1]) * k) * h]).collect();
+        let r = (s.radius * k * h).max(0.5);
+        // a soft rim, at least as wide as a pixel
+        let rim = (r * s.soft).max(1.0);
+        let edge = |f: fn(f32, f32) -> f32, c: usize, d: f32| p.iter().map(|p| p[c]).fold(p[0][c], f) + d;
+        let (x0, x1) = ((edge(f32::min, 0, -r - 1.0).floor().max(0.0)) as u32, (edge(f32::max, 0, r + 1.0).ceil().clamp(0.0, w)) as u32);
+        let (y0, y1) = ((edge(f32::min, 1, -r - 1.0).floor().max(0.0)) as u32, (edge(f32::max, 1, r + 1.0).ceil().clamp(0.0, h)) as u32);
+        for y in y0..y1.min(out.h) {
+            for x in x0..x1.min(out.w) {
+                let q = [x as f32 + 0.5, y as f32 + 0.5];
+                let d = p.windows(2).map(|s| away(q, s[0], s[1])).fold(if p.len() == 1 { away(q, p[0], p[0]) } else { f32::MAX }, f32::min);
+                let c = ((r - d) / rim + if rim <= 1.0 { 0.5 } else { 0.0 }).clamp(0.0, 1.0);
+                if c > 0.0 {
+                    let v = &mut out.v[(y * out.w + x) as usize];
+                    let was = *v as f32;
+                    *v = (was + (if s.erase { 0.0 } else { 255.0 } - was) * c).round() as u8;
+                }
+            }
+        }
+    }
+    out
+}
+/// From a point to a piece of a line.
+fn away(q: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (d, e) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
+    let n = d[0] * d[0] + d[1] * d[1];
+    let k = if n > 0.0 { ((e[0] * d[0] + e[1] * d[1]) / n).clamp(0.0, 1.0) } else { 0.0 };
+    (e[0] - d[0] * k).hypot(e[1] - d[1] * k)
+}
 impl Renderer {
     /// Makes the masks of a compiled grade. A mask that cannot be had covers nothing, and says so.
     pub(crate) fn mattes(
@@ -204,14 +277,49 @@ impl Renderer {
         comp.matte_files = list;
         Ok(())
     }
+    /// What lays a mask over the frame depends on how the picture lies (a lens, a stabilisation) and on nothing else of a layer.
+    fn matte_pso(&self, bits: u32) -> Result<ComputePso> {
+        use crate::layer::bit;
+        let c = [0, 1, 2, 3, 4, 5].map(|i| (i, Const::Uint(0))).into_iter().chain([(6, Const::Uint(bits & (bit::DISTORT | bit::STEADY)))]);
+        gpu().compute_pipeline(&self.ext_lib()?, "matte_cs", &c.collect::<Vec<_>>())
+    }
+    /// The usual one, ahead of its first use.
+    pub(crate) fn warm_mattes(&self) -> Result<()> {
+        self.matte_pso(0).map(|_| ())
+    }
+    /// How near everything in the picture of a layer is, over the frame, 1 what is nearest: the guess of its recording. None: there is none, which is said.
+    pub(crate) fn depth(&self, cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderInfo) -> Result<Option<Tex>> {
+        let p = match l.content {
+            // (of two that are mixed the one that is more to be seen)
+            Content::Frame { need, blend } => {
+                let n = blend.filter(|b| b.1 > 0.5).map_or(need, |b| b.0);
+                match self.prepare_frame(cmd, env, l, n, None, info)? {
+                    Some(p) => p,
+                    None => return Ok(None),
+                }
+            }
+            _ => {
+                complain("depth: it is guessed of a recording; what is shown here is none".into(), info);
+                return Ok(None);
+            }
+        };
+        let r = Request { outline: Some(pn_vision::mask::depth()), soft: 0.0, fine: None, paint: vec![], win: 0 };
+        match self.matte(cmd, env, l, &p, &r) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) => {
+                complain(format!("depth: {e:#}"), info);
+                Ok(None)
+            }
+        }
+    }
     fn matte(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: &Prepared, r: &Request) -> Result<Tex> {
         let m = l.media.as_ref().context("a mask belongs to the picture of a clip; there is none here")?;
         let i = shown(p).context("a mask belongs to the picture of a clip; there is none here")?;
         let whole = r.outline.as_ref().context("no subject was chosen")?;
         let o = &piece(whole, i);
-        let t = track(o, m.info.fingerprint, l.clip.stream)?;
+        let t = track(o, m.pictured(), l.clip.stream)?;
         if is_open(whole) && o.last - i < 2 * AHEAD {
-            ahead(piece(whole, o.last + 1), m.info.fingerprint, l.clip.stream)
+            ahead(piece(whole, o.last + 1), m.pictured(), l.clip.stream)
         }
         ensure!(
             (o.first..=o.last).contains(&i),
@@ -221,11 +329,14 @@ impl Renderer {
         );
         let o = &env.plan.opts;
         // where the subject is not seen there is nothing
-        let mask = frame(&t, i).unwrap_or_else(|| Arc::new(Mask::empty(8, 8)));
+        let mut mask = frame(&t, i).unwrap_or_else(|| Arc::new(Mask::empty(8, 8)));
+        if r.paint.iter().any(|s| (s.first..=s.last).contains(&i)) {
+            mask = Arc::new(painted(&t, &mask, i, &r.paint, m.info.video.get(l.clip.stream as usize).or(m.info.video.first()).map_or(16.0 / 9.0, |v| v.width.max(1) as f32 / v.height.max(1) as f32)))
+        }
         let tex = env.q.texture_from(mask.w, mask.h, fmt::R8, &mask.v);
         let out = env.q.texture(o.w, o.h, fmt::R16F);
         let set = self.setup(env.plan, l, p, o.w, o.h).context("not visible")?;
-        let pso = gpu().compute_pipeline(&self.ext_lib()?, "matte_cs", &set.constants(0))?;
+        let pso = self.matte_pso(set.bits)?;
         cmd.compute("matte", |e| {
             e.pipeline(&pso);
             e.data(0, &[set.u]);
@@ -234,6 +345,10 @@ impl Renderer {
             e.tex(24, &out);
             e.dispatch(o.w as usize, o.h as usize);
         });
+        let out = match &r.fine {
+            Some(f) => fx::spatial::matte(&mut fx::Ctx::new(cmd, env, l.local_t, env.plan.stages(l).node), &out, f)?,
+            None => out,
+        };
         if r.soft <= 0.0 {
             return Ok(out);
         }

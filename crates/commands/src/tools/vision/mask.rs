@@ -2,7 +2,7 @@
 use super::*;
 use crate::tools::color::find_window;
 use pn_vision::frames::{Want, grab};
-use pn_vision::mask::{self, Mask, MaskTrack, SegmentOptions, Subject, chosen, file, pick, pieces, segment, subject_at};
+use pn_vision::mask::{self, Mask, MaskTrack, Named, SegmentOptions, Subject, asked, chosen, file, named, pick, pieces, segment, subject_at};
 use pn_vision::object::{BoxSample, BoxTrack};
 use pn_vision::track::{Dof, PlaneSample, PlaneTrack, Status, WindowBase};
 use std::path::PathBuf;
@@ -12,7 +12,10 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "add" if a.str("shape") == Some("face") => super::face::add(app, c, a),
         "add" | "set" | "delete" | "place" | "get" => super::super::graphics::fx_mask(app, a),
         "object" => object(app, c, a),
+        "wipe" => super::wipe::run(app, c, a),
         "make" => again(app, c, a),
+        "paint" => paint(app, a),
+        "paint_clear" => paint_clear(app, a),
         "list" => list(app, a),
         _ => remove(a),
     }
@@ -56,7 +59,7 @@ fn outlines(p: &Project, c: &Clip) -> Vec<Through> {
     v
 }
 fn at_home(f: &Footage, o: &Outline) -> PathBuf {
-    file(f.media.info.fingerprint, f.stream, o)
+    file(f.media.pictured(), f.stream, o)
 }
 /// Masks of an outline that a clip needs and this Mac has not.
 fn missing(s: &Shot, o: &Outline) -> Vec<Outline> {
@@ -72,7 +75,7 @@ fn produce(c: &Ctx, todo: &[(Shot, Outline)]) -> Result<()> {
         if at_home(&s.f, o).is_file() {
             continue;
         }
-        let (src, media, stream, view) = (&s.f.src, s.f.media.info.fingerprint, s.f.stream, s.f.view());
+        let (src, media, stream, view) = (&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view());
         // a piece is what a name without a place and of a fixed length says; everything else has to be found
         let of_group = o.at.is_none() && o.last - o.first + 1 == mask::PIECE && o.first % mask::PIECE == 0;
         part.run(
@@ -105,7 +108,7 @@ fn members(app: &App, seq: &SequenceRef, group: Id) -> Result<Vec<Shot>> {
 fn list(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
     let s = Shot::open(app, &seq, a.clip("clip", app, &seq)?)?;
-    let pre = format!("{:016x}-{}-", s.f.media.info.fingerprint, s.f.stream);
+    let pre = format!("{:016x}-{}-", s.f.media.pictured(), s.f.stream);
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder())
         .into_iter()
         .flatten()
@@ -116,7 +119,7 @@ fn list(app: &App, a: &Args) -> Result<Out> {
     files.sort();
     let files: Vec<Value> = files
         .iter()
-        .map(|f| match MaskTrack::load(f, s.f.media.info.fingerprint) {
+        .map(|f| match MaskTrack::load(f, s.f.media.pictured()) {
             Ok(t) => about(&s.f, &t, f),
             Err(e) => json!({"file": f, "error": format!("{e:#}")}),
         })
@@ -126,6 +129,34 @@ fn list(app: &App, a: &Args) -> Result<Out> {
         .map(|x| json!({"window": format!("window:{}", x.window), "node": format!("node:{}/{}", x.owner, x.node), "outline": x.outline, "missing": !missing(&s, &x.outline).is_empty()}))
         .collect();
     Ok(json!({"clip": cid(s.clip.id), "windows": windows, "files": files}).into())
+}
+/// How near everything in the pictures of a clip is, guessed: as windows of a node, when there is one.
+fn of_depth(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>) -> Result<Out> {
+    ensure!(
+        ["point", "text", "from", "to", "handles", "size"].iter().all(|k| a.get(k).is_none()) && matches!(a.str("shape"), None | Some("outline")),
+        "the depth is of everything in the picture: subject=depth takes clip, target and at"
+    );
+    let o = mask::depth();
+    if a.bool("dry_run") != Some(true) {
+        let todo: Vec<(Shot, Outline)> = missing(s, &o).into_iter().map(|o| (s.clone(), o)).collect();
+        produce(c, &todo)?;
+        app.engine.playback.invalidate()
+    }
+    let seq = s.seq.clone();
+    let at = s.index(app, a, "at")?;
+    let map = MaskTrack::load(&at_home(&s.f, &mask::piece(&o, s.shows[at].2)), s.f.media.pictured()).ok().and_then(|t| t.get(s.shows[at].2));
+    let images = match &map {
+        Some(m) => vec![overlay(&s.f, s.shows[at].2, std::slice::from_ref(m), format!("depth at {}, a guess: the brighter the nearer", tc(&seq, s.shows[at].0)))?],
+        None => vec![],
+    };
+    let mut res = json!({"clip": cid(s.clip.id), "subject": OutlineOf::Depth, "source": "guess", "at": s.time(at), "outline": o, "note": "a guess from the pictures (what moves more when the camera moves, what stands lower, what lies in haze): it orders what is near and far and measures no distances"});
+    if let Some(node) = node {
+        let (w, info) = windows(app, a, &seq, s.clip.id, vec![o], node)?;
+        let id = w.first().and_then(|w| w.strip_prefix("window:")).and_then(parse_id);
+        let home = id.and_then(|w| find_window(&app.project(), &*app.seq(a).ok()?, w).ok()).map(|x| x.1);
+        res = with(with(info, res), json!({"window": w.first(), "windows": w, "node": home}));
+    }
+    Ok(Out { json: res, images })
 }
 /// Masks that are not on this Mac, from what the windows say.
 fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
@@ -145,6 +176,14 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             todo.extend(parts.into_iter().map(|o| (s.clone(), o)))
         }
+        // the depth that its effects go by, or that was asked for
+        if a.str("subject") == Some("depth") || pn_render::mattes::by_depth(&p, &s.clip) {
+            let parts = missing(s, &mask::depth());
+            if !parts.is_empty() {
+                made.push(format!("depth of {}", cid(s.clip.id)))
+            }
+            todo.extend(parts.into_iter().map(|o| (s.clone(), o)))
+        }
     }
     made.sort();
     made.dedup();
@@ -156,8 +195,8 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
 /// An outline window in the grade of a group: everything of a kind in each of its clips.
 fn of_group(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, group: Id, node: Id) -> Result<Out> {
     ensure!(
-        a.get("point").is_none() && a.get("from").is_none() && a.get("to").is_none(),
-        "the window of a group is the outline of everybody (or everything) in each of its clips: point, from and to choose in one clip; use a node of that clip"
+        ["point", "text", "from", "to"].iter().all(|k| a.get(k).is_none()),
+        "the window of a group is the outline of everybody (or everything) in each of its clips: point, text, from and to choose in one clip; use a node of that clip"
     );
     ensure!(
         matches!(a.str("shape"), None | Some("outline")),
@@ -166,9 +205,10 @@ fn of_group(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, group: Id, node: Id
     let of = match a.str("subject") {
         Some("each_person") => OutlineOf::EachPerson,
         Some("objects") => OutlineOf::Objects,
+        Some("depth") => OutlineOf::Depth,
         _ => OutlineOf::People,
     };
-    let o = mask::open(of, a.u32("size").unwrap_or(960));
+    let o = if of == OutlineOf::Depth { mask::depth() } else { mask::open(of, a.u32("size").unwrap_or(960)) };
     let shots = members(app, seq, group)?;
     ensure!(!shots.is_empty(), "no clip of this group shows footage");
     if a.bool("dry_run") != Some(true) {
@@ -212,6 +252,9 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     }
     let s = Shot::open(app, &seq, a.clip("clip", app, &seq)?)?;
     let node = a.str("target").map(|t| node_of(app, &seq, t, s.clip.id)).transpose()?;
+    if a.str("subject") == Some("depth") {
+        return of_depth(app, c, a, &s, node);
+    }
     let point = match a.get("point") {
         Some(_) => {
             let v: Vec<f64> = a.list("point").iter().filter_map(Value::as_f64).collect();
@@ -224,6 +267,12 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let at = s.index(app, a, "at")?.clamp(first, end);
     let here = s.shows[at].2;
     let place = point.map(|p| geom::apply(&s.to_source(at), p).map(|v| v as f32));
+    let h = (a.dur("handles", seq.rate)?.unwrap_or(Time::ZERO).max(Time::ZERO).secs() * s.f.fps()).round() as i64;
+    let shown = s.shows[first..=end].iter().map(|x| x.2);
+    let (lo, hi) = ((shown.clone().min().unwrap_or(0) - h).max(0), (shown.max().unwrap_or(0) + h).min(s.f.src.frame_count() - 1));
+    if let Some(text) = a.str("text") {
+        return by_name(app, c, a, &s, node, text, (first, at, end), (lo, hi));
+    }
     let of = match (a.str("subject"), place) {
         (Some("each_person"), _) => OutlineOf::EachPerson,
         (Some("objects"), _) => OutlineOf::Objects,
@@ -234,27 +283,25 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         },
         _ => OutlineOf::People,
     };
-    let h = (a.dur("handles", seq.rate)?.unwrap_or(Time::ZERO).max(Time::ZERO).secs() * s.f.fps()).round() as i64;
-    let shown = s.shows[first..=end].iter().map(|x| x.2);
     let o = Outline {
         of,
         at: place,
         frame: if point.is_some() { here } else { 0 },
-        first: (shown.clone().min().unwrap_or(0) - h).max(0),
-        last: (shown.max().unwrap_or(0) + h).min(s.f.src.frame_count() - 1),
+        first: lo,
+        last: hi,
         size: a.u32("size").unwrap_or(960),
     };
     let dry = a.bool("dry_run") == Some(true);
     let one = of == OutlineOf::People || point.is_some();
     // made before?
-    let known = one.then(|| MaskTrack::load(&at_home(&s.f, &o), s.f.media.info.fingerprint).ok()).flatten();
+    let known = one.then(|| MaskTrack::load(&at_home(&s.f, &o), s.f.media.pictured()).ok()).flatten();
     let found: Vec<(Outline, MaskTrack)> = match known {
         Some(t) => vec![(o.clone(), t)],
         None => {
             let part = Part { c, what: "segmenting".into(), from: 0.0, to: 1.0 };
             let set = SegmentOptions { subject: of.into(), size: o.size, ..Default::default() };
             let tracks =
-                part.run(|ctl| segment(&s.f.src, s.f.media.info.fingerprint, s.f.stream, o.first, o.last, s.f.view(), &set, ctl))?;
+                part.run(|ctl| segment(&s.f.src, s.f.media.pictured(), s.f.stream, o.first, o.last, s.f.view(), &set, ctl))?;
             let v: Vec<(Outline, MaskTrack)> = match (point, one) {
                 (Some(p), _) => {
                     let masks: Vec<Mask> = tracks.iter().map(|t| t.get(here).unwrap_or_else(|| Mask::empty(t.w, t.h))).collect();
@@ -279,6 +326,11 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             v
         }
     };
+    finish(app, a, &s, node, of, found, (first, at, end))
+}
+/// What was found: told, shown, and put into a node.
+fn finish(app: &App, a: &Args, s: &Shot, node: Option<Id>, of: OutlineOf, found: Vec<(Outline, MaskTrack)>, (first, at, end): (usize, usize, usize)) -> Result<Out> {
+    let (seq, here) = (s.seq.clone(), s.shows[at].2);
     let mut out = vec![];
     for (o, t) in &found {
         let present = (o.first..=o.last).step_by(((o.last - o.first) / 400 + 1) as usize).map(|i| t.get(i)).collect::<Vec<_>>();
@@ -303,7 +355,7 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         let (w, info) = match a.str("shape") {
             Some("circle" | "linear") => {
                 ensure!(found.len() == 1, "{} subjects were found; point chooses the one that gets the window", found.len());
-                let (w, info) = window(app, a, &s, &found[0].1, (first, at, end), node)?;
+                let (w, info) = window(app, a, s, &found[0].1, (first, at, end), node)?;
                 (vec![w], info)
             }
             _ => {
@@ -327,6 +379,135 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         res = with(with(info, res), json!({"window": w.first(), "windows": w, "node": home}));
     }
     Ok(Out { json: res, images })
+}
+/// What is called so: each thing that stands in the frame is looked at by the classifier of the system, and those that it calls so are followed.
+#[allow(clippy::too_many_arguments)]
+fn by_name(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>, text: &str, span: (usize, usize, usize), (lo, hi): (i64, i64)) -> Result<Out> {
+    let words = asked(text);
+    ensure!(!words.is_empty(), "text: say what is to be found, in one or two words (person, dog, car)");
+    let (at, size) = (span.1, a.u32("size").unwrap_or(960));
+    let here = s.shows[at].2;
+    let all: Vec<Named> = named(&s.f.src, here, s.f.view(), size)?;
+    let sure = |n: &Named| n.is(&words);
+    let best = all.iter().map(sure).fold(0.0, f32::max);
+    // what is nearly as sure as the surest is meant as well
+    let hits: Vec<&Named> = all.iter().filter(|n| sure(n) > 0.04 && sure(n) >= best * 0.3).collect();
+    if hits.is_empty() {
+        let seen: Vec<String> = all.iter().map(|n| n.labels.iter().take(3).map(|l| l.0.replace('_', " ")).collect::<Vec<_>>().join(" / ")).filter(|x| !x.is_empty()).collect();
+        let time = tc(&s.seq, s.shows[at].0);
+        ensure!(!seen.is_empty(), "nothing stands out from the background in the frame {time}");
+        bail!("nothing in the frame {time} is called '{text}'; what stands there is called {}; point=[x, y] picks one whatever it is called", seen.join("; "))
+    }
+    let mut found: Vec<(Outline, MaskTrack)> = vec![];
+    let dry = a.bool("dry_run") == Some(true);
+    let kinds = [(Subject::EachPerson, OutlineOf::EachPerson), (Subject::Objects, OutlineOf::Objects)];
+    let todo: Vec<_> = kinds.into_iter().filter(|k| hits.iter().any(|n| n.subject == k.0)).collect();
+    for (i, (subject, of)) in todo.iter().enumerate() {
+        let list: Vec<Outline> = hits
+            .iter()
+            .filter(|n| n.subject == *subject)
+            .filter_map(|n| Some(Outline { of: *of, at: Some(inner(&n.mask, all.iter().filter(|x| !std::ptr::eq(*x, *n)).map(|x| &x.mask))?), frame: here, first: lo, last: hi, size }))
+            .collect();
+        let part = Part { c, what: "segmenting".into(), from: i as f64 / todo.len() as f64, to: (i + 1) as f64 / todo.len() as f64 };
+        let set = SegmentOptions { subject: *subject, size, ..Default::default() };
+        let tracks = part.run(|ctl| segment(&s.f.src, s.f.media.pictured(), s.f.stream, lo, hi, s.f.view(), &set, ctl))?;
+        found.extend(list.into_iter().filter_map(|o| chosen(tracks.clone(), &o).map(|t| (o, t))));
+    }
+    s.f.src.unchanged()?;
+    for (o, t) in found.iter().filter(|_| !dry) {
+        t.keep(o)?
+    }
+    let of = if todo.iter().any(|k| k.0 == Subject::Objects) { OutlineOf::Objects } else { OutlineOf::EachPerson };
+    let mut o = finish(app, a, s, node, of, found, span)?;
+    o.json["text"] = json!(text);
+    o.json["called"] = json!(hits.iter().map(|n| n.labels.iter().find(|l| words.iter().any(|w| l.0 == *w || l.0.split('_').any(|p| p == w))).map(|l| json!([l.0, round(l.1 as f64, 3)]))).collect::<Vec<_>>());
+    Ok(o)
+}
+/// A place that only this mask covers, near the middle of those.
+fn inner<'a>(m: &Mask, others: impl Iterator<Item = &'a Mask> + Clone) -> Option<[f32; 2]> {
+    let place = |i: usize| [((i as u32 % m.w) as f32 + 0.5) / m.w as f32, ((i as u32 / m.w) as f32 + 0.5) / m.h as f32];
+    let own: Vec<[f32; 2]> = (0..m.v.len()).filter(|i| m.v[*i] >= 250).map(place).filter(|p| others.clone().all(|x| x.at(*p) < 0.4)).collect();
+    let n = own.len().max(1) as f32;
+    let mid = own.iter().fold([0.0f32; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+    let d = |p: &[f32; 2]| (p[0] - mid[0]).powi(2) + (p[1] - mid[1]).powi(2);
+    own.into_iter().min_by(|a, b| d(a).total_cmp(&d(b)))
+}
+/// The outline window of a clip that strokes are painted over.
+fn outline_window(app: &App, a: &Args) -> Result<(SequenceRef, Id, Id, Window)> {
+    let seq = app.seq(a)?;
+    let t = a.need("target")?;
+    let id = t.strip_prefix("window:").and_then(parse_id).with_context(|| format!("target: '{t}' is not a window; use window:<id> (grade op=get lists them)"))?;
+    let (owner, node) = find_window(&app.project(), &seq, id)?;
+    let c = seq.clip(owner).with_context(|| format!("window:{id} belongs to several clips: strokes are painted over the pictures of one, in the grade of a clip"))?;
+    let w = c.grade.iter().flat_map(|g| &g.nodes).flat_map(|n| &n.windows).find(|w| w.id == id).cloned().context("no such window")?;
+    ensure!(w.kind == WindowType::Matte, "window:{id} is no outline: its shape is changed with grade_node(op=window_set)");
+    Ok((seq, owner, node, w))
+}
+fn paint(app: &App, a: &Args) -> Result<Out> {
+    let p = points(a, "points")?;
+    ensure!(!p.is_empty(), "points: the stroke, [x, y] each");
+    let (seq, owner, node, w) = outline_window(app, a)?;
+    let s = Shot::open(app, &seq, owner)?;
+    let at = s.index(app, a, "at")?;
+    ensure!(p.len() <= MaskStroke::POINTS, "points: at most {} of one stroke", MaskStroke::POINTS);
+    ensure!(w.paint.len() < MaskStroke::MOST, "window:{} has {} strokes already: paint_clear takes them away", w.id, w.paint.len());
+    let m = s.to_source(at);
+    let (sw, sh) = s.f.size();
+    let own = sw / sh.max(1.0);
+    let r = a.f64("radius").unwrap_or(0.02);
+    ensure!((0.0005..=1.0).contains(&r), "radius: 0.0005 to 1 heights of the frame");
+    // as wide in the picture of the media as it is in the frame
+    let (x, y) = (geom::apply(&m, p[0]), geom::apply(&m, [p[0][0], p[0][1] + r]));
+    let radius = ((y[0] - x[0]) * own).hypot(y[1] - x[1]) as f32;
+    let here = s.shows[at].2;
+    let (first, last) = match a.get("from").is_some() || a.get("to").is_some() {
+        true => {
+            let (i, j) = s.range(app, a)?;
+            let f = s.shows[i..=j].iter().map(|x| x.2);
+            (f.clone().min().unwrap_or(here).min(here), f.max().unwrap_or(here).max(here))
+        }
+        false => (here, here),
+    };
+    let stroke = Arc::new(MaskStroke {
+        erase: a.bool("erase").unwrap_or(false),
+        radius,
+        soft: a.f64("soft").unwrap_or(0.5) as f32,
+        frame: here,
+        first,
+        last,
+        points: p.iter().map(|p| geom::apply(&m, *p).map(|v| v as f32)).collect(),
+    });
+    let (_, info) = app.mutate(a, "Paint over mask", |p| {
+        bound::same(p, seq.id, &s.clip, bound::Same::Part)?;
+        ed::mutate_graph(p, seq.id, owner, node, |g| {
+            let x = g.nodes.iter_mut().flat_map(|n| n.windows.iter_mut()).find(|x| x.id == w.id).context("the window is gone")?;
+            x.paint.push(stroke.clone());
+            Ok(())
+        })
+    })?;
+    Ok(with(info, json!({"window": format!("window:{}", w.id), "at": s.time(at), "strokes": w.paint.len() + 1, "frames": s.f.span(first, last)})).into())
+}
+fn paint_clear(app: &App, a: &Args) -> Result<Out> {
+    let (seq, owner, node, w) = outline_window(app, a)?;
+    let frame = match a.get("at") {
+        Some(_) => {
+            let s = Shot::open(app, &seq, owner)?;
+            let at = s.index(app, a, "at")?;
+            Some(s.shows[at].2)
+        }
+        None => None,
+    };
+    let stays = |x: &Arc<MaskStroke>| frame.is_some_and(|f| x.frame != f);
+    let gone = w.paint.iter().filter(|x| !stays(x)).count();
+    ensure!(gone > 0, "window:{} has no strokes{}", w.id, if frame.is_some() { " that were painted in that frame" } else { "" });
+    let (_, info) = app.mutate(a, "Clear mask strokes", |p| {
+        ed::mutate_graph(p, seq.id, owner, node, |g| {
+            let x = g.nodes.iter_mut().flat_map(|n| n.windows.iter_mut()).find(|x| x.id == w.id).context("the window is gone")?;
+            x.paint.retain(stays);
+            Ok(())
+        })
+    })?;
+    Ok(with(info, json!({"window": format!("window:{}", w.id), "removed": gone, "strokes": w.paint.len() - gone})).into())
 }
 /// Outline windows in a node.
 fn windows(app: &App, a: &Args, seq: &Sequence, owner: Id, list: Vec<Outline>, node: Id) -> Result<(Vec<String>, Value)> {

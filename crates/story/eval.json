@@ -1,0 +1,15 @@
+{
+ "close_gaps": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "exact_length": {"score": 1.0, "told": 1.0, "found": 0.0},
+ "open_with_title": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "mark_the_cuts": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "duck_the_music": {"score": 1.0, "told": 1.0, "found": 0.0},
+ "remove_b_keep_over": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "vertical_version": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "write_a_recipe": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "half_speed": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "rough_cut": {"score": 1.0, "told": 1.0, "found": 0.0},
+ "match_the_second": {"score": 1.0, "told": 1.0, "found": 1.0},
+ "find_and_mend": {"score": 1.0, "told": 1.0, "found": 0.5},
+ "versions_by_recipe": {"score": 1.0, "told": 1.0, "found": 1.0}
+}

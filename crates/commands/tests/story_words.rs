@@ -97,7 +97,30 @@ fn the_evaluation_runs_without_network_and_tells_good_from_nothing() {
     for t in l.iter().filter(|t| !t["score"].is_null()) {
         assert!(t["score"] == 1.0 && t["without_work"].as_f64().unwrap() < 0.7, "{t}");
     }
-    assert!(l.len() >= 10 && o["scripted_score"] == 1.0 && o["score_without_work"].as_f64().unwrap() < 0.45, "{o}");
+    assert!(l.len() >= 14 && o["scripted_score"] == 1.0 && o["score_without_work"].as_f64().unwrap() < 0.45, "{o}");
+    for suite in ["rough_cut", "match", "qc", "recipes"] {
+        assert!(l.iter().any(|t| t["suite"] == suite && t["score"] == 1.0), "{suite}: {o}");
+        let one = call(&app, "recipe", json!({"op": "eval", "suite": suite})).unwrap();
+        assert!(one["tasks"].as_array().unwrap().iter().all(|t| t["suite"] == suite) && one["scripted_score"] == 1.0, "{one}");
+    }
+    // what a client is told of the commands is enough for every call of every task, and nothing is worse than it was written down
+    for t in l.iter().filter(|t| !t["score"].is_null()) {
+        assert!(t["told"] == 1.0 && t.get("not_told").is_none(), "{t}");
+    }
+    let kept: Value = serde_json::from_str(include_str!("../../story/eval.json")).unwrap();
+    let worse = o["worse_than_before"].as_array().unwrap();
+    assert!(worse.iter().all(|w| w["what"] == "found"), "{worse:?}");
+    let mut was = vec![];
+    for t in l.iter().filter(|t| !t["score"].is_null()) {
+        let k = &kept[t["task"].as_str().unwrap()];
+        assert!(k["score"] == 1.0 && k["told"] == 1.0, "crates/story/eval.json: {}: {k}", t["task"]);
+        was.push(k["found"].as_f64().unwrap());
+    }
+    // (where the words of a request lead hangs on the words of all the others: one task may change its place, not many)
+    let mean = was.iter().sum::<f64>() / was.len() as f64;
+    assert!(o["found"].as_f64().unwrap() >= mean - 0.1, "the requests lead to their tools less than before ({mean:.2}): {worse:?}");
+    // the open project is another one
+    assert!(app.project().sequences.is_empty() && app.project().media.is_empty());
     // an agent solves one through the commands
     call(&app, "recipe", json!({"op": "setup", "task": "close_gaps"})).unwrap();
     assert!(call(&app, "recipe", json!({"op": "score", "task": "close_gaps"})).unwrap()["score"].as_f64().unwrap() < 0.5);

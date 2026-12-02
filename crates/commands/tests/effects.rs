@@ -118,7 +118,7 @@ fn seen(app: &App, from: f64, to: f64) -> (Vec<u64>, String) {
 #[test]
 fn what_is_taken_has_an_effect() {
     // of the clip as an object, not of its picture or sound
-    const OWN: &[&str] = &["name", "label", "note"];
+    const OWN: &[&str] = &["name", "label", "note", "role", "keys_go"];
     let st = stage("clips");
     let app = &st.app;
     let (mut n, mut seen_effects, mut bad) = (0, 0, vec![]);

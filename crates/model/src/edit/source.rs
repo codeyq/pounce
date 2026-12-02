@@ -249,12 +249,9 @@ fn describe(e: &Ed, s: &SourceSpec, c: &mut Clip) -> Result<(String, Option<u32>
             let has = |l: &[TrackRef]| l.iter().any(|t| !t.clips.is_empty());
             let src = Src { rate: Some(n.rate), end: Some(n.duration()), ..Default::default() };
             ensure!(n.duration().0 > 0, "timeline '{}' is empty", n.name);
-            Ok((
-                n.name.clone(),
-                (s.want_video && has(&n.video)).then_some(0),
-                if s.want_audio && has(&n.audio) { vec![0] } else { vec![] },
-                src,
-            ))
+            // (of a multicam clip each recorded track can be a sound of its own)
+            let sounds = if s.kind == ClipKind::Multicam { super::multicam::sounds(e.p, n) } else { vec![0] };
+            Ok((n.name.clone(), (s.want_video && has(&n.video)).then_some(0), if s.want_audio && has(&n.audio) { sounds } else { vec![] }, src))
         }
         ClipKind::Title => {
             let id = if s.generator.is_empty() { "basic" } else { &s.generator };

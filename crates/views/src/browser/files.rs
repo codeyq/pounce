@@ -524,6 +524,19 @@ impl Files {
             }
             c.cut_r(6.0);
         }
+        // the preset says where to and how it is checked
+        let kept = pn_engine::ingest_presets::shelf();
+        if !kept.is_empty() && c.w > 120.0 {
+            let mut names = vec![Choice::new("", tr("ingest.none").text)];
+            names.extend(kept.iter().map(|p| Choice::new(&p.name, &p.name)));
+            let now = crate::ingest_presets::chosen(ui).map_or(String::new(), |p| p.name);
+            let mut i = kept.iter().position(|p| p.name == now).map_or(0, |i| i + 1);
+            let b = c.cut_r(112.0);
+            if Dropdown::new(Caption::keyed("ingest-preset", tr("ingest.preset").text), &names).at(b).show(ui, &mut i).changed {
+                crate::ingest_presets::choose(ui, names[i].key)
+            }
+            c.cut_r(6.0);
+        }
         let hashes: Vec<Choice> = Verify::ALL.iter().map(|v| Choice::new(v.id(), v.name())).collect();
         if c.w > 150.0 {
             let b = c.cut_r(92.0);

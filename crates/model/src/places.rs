@@ -82,7 +82,14 @@ fn heard(v: &mut [Effect], see: &mut See) -> bool {
     }
     hit
 }
+/// A grade that names a file; nearly none does.
+fn names(g: &Grade) -> bool {
+    !g.pipeline.lut.is_empty() || !g.pipeline.look.is_empty() || g.nodes.iter().any(|x| !x.lut.is_empty() || x.fx == "lut")
+}
 fn grade(g: &mut Arc<Grade>, see: &mut See) -> bool {
+    if !names(g) {
+        return false;
+    }
     let mut n = Grade::clone(g);
     let mut hit = pipeline(&mut n.pipeline, see);
     for x in &mut n.nodes {
@@ -112,7 +119,7 @@ fn runs(v: &mut [crate::rich::TextRun], see: &mut See) -> bool {
     hit
 }
 fn clip(c: &mut ClipRef, see: &mut See) -> bool {
-    if c.grade.is_none() && c.versions.is_empty() && c.runs.iter().all(|r| r.image.is_empty()) && !c.fx.iter().any(|e| e.kind == "lut") && !c.afx.iter().any(|e| e.kind == "convolution") {
+    if !c.grade.iter().chain(&c.versions).any(|g| names(g)) && c.runs.iter().all(|r| r.image.is_empty()) && !c.fx.iter().any(|e| e.kind == "lut") && !c.afx.iter().any(|e| e.kind == "convolution") {
         return false;
     }
     let mut n = Clip::clone(c);
@@ -235,6 +242,9 @@ fn each(p: &mut Project, see: &mut See) {
         pipeline(&mut r.pipeline, see);
     }
     pipeline(&mut p.color.defaults, see);
+    for m in ColorSettings::MONITORS {
+        p.color.monitor_lut_mut(m).into_iter().for_each(|l| _ = text(Place::Lut, l, see))
+    }
     for d in &mut p.lut_dirs {
         text(Place::LutFolder, d, see);
     }
@@ -258,6 +268,15 @@ pub fn list(p: &Project) -> BTreeMap<(Place, String), usize> {
         None
     });
     out
+}
+/// One of them counts from the file, or is in nobody's folder.
+fn any_relative(p: &Project) -> bool {
+    let mut any = false;
+    each(&mut p.clone(), &mut |_, s| {
+        any |= !s.starts_with('/');
+        None
+    });
+    any
 }
 /// Gives places new names; None keeps the old one. Returns how many changed.
 pub fn rename(p: &mut Project, f: impl Fn(Place, &str) -> Option<String>) -> usize {
@@ -319,8 +338,15 @@ fn noted(file: &str) -> BTreeMap<String, Value> {
         #[serde(default)]
         places: BTreeMap<String, Value>,
     }
-    if !file.contains("\"places\"") {
+    if !crate::watch::noted() {
         return BTreeMap::new();
+    }
+    // as Pounce writes it, it is found without reading all of the file once more (a string holds no line break: this is a key of the file itself)
+    if file.starts_with("{\n  \"format\"")
+        && let Some(at) = file.rfind("\n  \"places\": {")
+        && let Some(Ok(m)) = serde_json::Deserializer::from_str(&file[at + 13..]).into_iter().next()
+    {
+        return m;
     }
     serde_json::from_str::<File>(file).map(|f| f.places).unwrap_or_default()
 }
@@ -328,7 +354,7 @@ fn noted(file: &str) -> BTreeMap<String, Value> {
 /// the file says they were and where the rules of this Mac say their volume is.
 pub(crate) fn settle(p: &mut Project, file: &str, base: Option<&Path>) {
     let (noted, rules) = (noted(file), rules());
-    if noted.is_empty() && rules.is_empty() && !list(p).keys().any(|(_, s)| !s.starts_with('/')) {
+    if noted.is_empty() && rules.is_empty() && !any_relative(p) {
         return;
     }
     let fresh = p.up_to_date();

@@ -136,7 +136,7 @@ pub(super) fn filters(c: &Clip, audio: bool, f: &Frame, clock: KeyClock, at: &st
                 Some(p) => params.extend(parameter(s, p, f, clock, at, notes)),
                 // the format starts from the media's own pixels, so a scaled clip has to say so
                 None if s.id == "zoom" && f.scale != 1.0 => {
-                    let one = ParamValue { id: "zoom".into(), comps: 2, v: [1.0, 1.0, 0.0, 0.0], keys: None, around: Around::STAY, text: None };
+                    let one = ParamValue { id: "zoom".into(), comps: 2, v: [1.0, 1.0, 0.0, 0.0], keys: None, around: Around::STAY, text: None, axes: None };
                     params.extend(parameter(s, &one, f, clock, at, notes));
                 }
                 None => {}
@@ -264,7 +264,7 @@ fn folded_fades(c: &Clip, f: &Frame, clock: KeyClock, at: &str, notes: &mut Note
         keys.extend([Keyframe::new(b - c.fade_out, level * ((x.after + c.fade_out).0 as f32 / all)), Keyframe::new(b, level * (x.after.0 as f32 / all))]);
     }
     keys.dedup_by_key(|k| k.t);
-    let p = ParamValue { id: "opacity".into(), comps: 1, v: [level, 0.0, 0.0, 0.0], keys: Some(keys.into()), around: Around::STAY, text: None };
+    let p = ParamValue { id: "opacity".into(), comps: 1, v: [level, 0.0, 0.0, 0.0], keys: Some(keys.into()), around: Around::STAY, text: None, axes: None };
     parameter(&OPACITY.params[0], &p, f, clock, at, notes)
 }
 
@@ -322,20 +322,20 @@ fn store(p: &Element, s: &Spec, c: &mut Clip, audio: bool, f: &Frame, clock: Key
         .collect();
     rows.sort_by_key(|r| r.0);
     rows.dedup_by_key(|r| r.0);
+    let mut axes = s.comp..=s.comp + (s.point || s.id == "zoom") as usize;
     let result = if rows.is_empty() {
         let Some(v) = p.child("value").and_then(read) else { return };
         let mut x = set.value(schema, s.id, clock.origin);
         put(&mut x, v);
-        set.set(schema, s.id, x, None)
+        // (the other sides have keyframes already: those stay)
+        if def.ty.comps() > 1 && set.animated(s.id) { axes.try_for_each(|c| set.put_axis_still(schema, s.id, c, x[c])) } else { set.set(schema, s.id, x, None) }
     } else {
-        // components of one parameter come as separate parameters (crop sides): keep what the others have
-        let old: Vec<Keyframe> = set.keys(s.id).map(|k| k.to_vec()).unwrap_or_default();
+        // components of one parameter come as separate parameters (crop sides): the others keep what they have
         let still = set.find(s.id).map_or(def.def, |p| p.v);
-        let base = |t: Time| if old.is_empty() { still } else { eval_keys(&old, t, false) };
         let mut keys: Vec<Keyframe> = vec![];
         for (i, (when, v, k)) in rows.iter().enumerate() {
             let t = clock.time(*when);
-            let mut key = Keyframe::vec(t, base(t));
+            let mut key = Keyframe::vec(t, still);
             put(&mut key.v, *v);
             if let Some((next, w, n)) = rows.get(i + 1) {
                 if let Some(ease) = ease((next - when) as f64, raw_delta(s, f, *v, *w), k, n) {
@@ -344,14 +344,11 @@ fn store(p: &Element, s: &Spec, c: &mut Clip, audio: bool, f: &Frame, clock: Key
             }
             keys.push(key);
         }
-        let mine = keys.clone();
-        for o in old.into_iter().filter(|o| mine.iter().all(|m| m.t != o.t)) {
-            let mut key = o;
-            let v = eval_keys(&mine, o.t, false);
-            key.v[s.comp] = v[s.comp];
-            keys.push(key);
+        if !set.animated(s.id) {
+            set.set_keys(schema, s.id, keys)
+        } else {
+            axes.try_for_each(|c| set.put_axis_list(schema, s.id, c, keys.iter().map(|k| pn_model::params::of_axis(k, c)).collect()))
         }
-        set.set_keys(schema, s.id, keys)
     };
     if let Err(e) = result {
         notes.dropped(&format!("setting '{}' that is not a number", s.param), format!("{at}: {e}"));

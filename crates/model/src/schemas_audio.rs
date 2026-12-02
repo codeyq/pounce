@@ -137,11 +137,79 @@ static DE_HUM: [ParamDef; 5] = [
     f("q", "Q", "Q", 60., [2., 200.], [5., 100.], "", "hum"),
     on("track", "Track Drift", "跟踪频率漂移", true, "hum"),
 ];
-static DE_CLICK: [ParamDef; 4] = [
+static DE_CLICK: [ParamDef; 5] = [
     pct("sensitivity", "Sensitivity", "灵敏度", 50., "click"),
     ms("width", "Max Click Width", "最大爆音宽度", 2., [0.05, 20.], [0.1, 10.], "click"),
     on("crackle", "Crackle", "去除细碎爆裂声", false, "click"),
     on("listen", "Listen to Clicks", "监听爆音", false, "output"),
+    pct("amount", "Amount", "强度", 100., "click"),
+];
+static DE_REVERB: [ParamDef; 4] = [
+    pct("amount", "Amount", "强度", 70., "reverb"),
+    f("decay", "Reverb Time", "混响时间", 0.6, [0.1, 5.], [0.1, 3.], "s", "reverb"),
+    db("depth", "Max Reduction", "最大衰减", 24., [0., 40.], "reverb"),
+    on("listen", "Listen to Reverb", "监听混响", false, "output"),
+];
+static DE_CLIP: [ParamDef; 3] = [
+    // where the recording was cut off
+    f("threshold", "Clipped Above", "削波电平", -0.5, [-40., 0.], [-24., 0.], "dBFS", "clip"),
+    pct("amount", "Amount", "强度", 100., "clip"),
+    on("listen", "Listen to Difference", "监听差异", false, "output"),
+];
+static DE_PLOSIVE: [ParamDef; 4] = [
+    db("amount", "Max Reduction", "最大衰减", 30., [0., 48.], "plosive"),
+    pct("sensitivity", "Sensitivity", "灵敏度", 50., "plosive"),
+    f("freq", "Below", "频率上限", 150., [60., 400.], [80., 300.], "Hz", "plosive"),
+    on("listen", "Listen to Plosives", "监听喷麦", false, "output"),
+];
+static DE_BREATH: [ParamDef; 3] = [
+    db("amount", "Reduction", "衰减量", 24., [0., 48.], "breath"),
+    db("floor", "Ignore Below", "忽略低于", -60., [-80., -20.], "breath"),
+    on("listen", "Listen to Breaths", "监听呼吸声", false, "output"),
+];
+const THROUGH: &[&str] = &["telephone", "radio", "next_room", "television", "megaphone"];
+const LISTEN_BAND: &[&str] = &["all", "low", "low_mid", "high_mid", "high"];
+macro_rules! band {
+    ($on:literal, $t:literal, $r:literal, $a:literal, $rel:literal, $g:literal, $group:literal, $att:expr, $release:expr) => {
+        [
+            on($on, "On", "启用", true, $group),
+            db($t, "Threshold", "阈值", -24., [-60., 0.], $group),
+            f($r, "Ratio", "压缩比", 2., [1., 20.], [1., 10.], ":1", $group),
+            ms($a, "Attack", "起始", $att, [0.05, 500.], [0.1, 100.], $group),
+            ms($rel, "Release", "释放", $release, [5., 5000.], [10., 1000.], $group),
+            db($g, "Band Gain", "频段增益", 0., [-24., 24.], $group),
+        ]
+    };
+}
+const B1: [ParamDef; 6] = band!("band1_on", "band1_threshold", "band1_ratio", "band1_attack", "band1_release", "band1_gain", "band1", 30., 200.);
+const B2: [ParamDef; 6] = band!("band2_on", "band2_threshold", "band2_ratio", "band2_attack", "band2_release", "band2_gain", "band2", 15., 150.);
+const B3: [ParamDef; 6] = band!("band3_on", "band3_threshold", "band3_ratio", "band3_attack", "band3_release", "band3_gain", "band3", 8., 120.);
+const B4: [ParamDef; 6] = band!("band4_on", "band4_threshold", "band4_ratio", "band4_attack", "band4_release", "band4_gain", "band4", 4., 90.);
+static MULTIBAND: [ParamDef; 31] = [
+    hz("freq1", "Low to Low Mid", "低 / 中低分频", 120., "crossover"),
+    hz("freq2", "Low Mid to High Mid", "中低 / 中高分频", 800., "crossover"),
+    hz("freq3", "High Mid to High", "中高 / 高分频", 5000., "crossover"),
+    c(&B1[0]), c(&B1[1]), c(&B1[2]), c(&B1[3]), c(&B1[4]), c(&B1[5]),
+    c(&B2[0]), c(&B2[1]), c(&B2[2]), c(&B2[3]), c(&B2[4]), c(&B2[5]),
+    c(&B3[0]), c(&B3[1]), c(&B3[2]), c(&B3[3]), c(&B3[4]), c(&B3[5]),
+    c(&B4[0]), c(&B4[1]), c(&B4[2]), c(&B4[3]), c(&B4[4]), c(&B4[5]),
+    db("knee", "Knee", "拐点", 6., [0., 24.], "crossover"),
+    ch("listen", "Listen to", "监听频段", LISTEN_BAND, 0, "output"),
+    OUT,
+    MIX,
+];
+static SOFT_CLIP: [ParamDef; 5] = [
+    db("drive", "Drive", "驱动", 0., [0., 24.], "drive"),
+    f("ceiling", "Ceiling", "上限", -1., [-24., 0.], [-12., 0.], "dBFS", "drive"),
+    db("softness", "Softness", "柔化", 6., [0.1, 24.], "drive"),
+    OUT,
+    MIX,
+];
+static HEARD_THROUGH: [ParamDef; 4] = [
+    ch("through", "Through", "媒介", THROUGH, 0, "voice"),
+    pct("grit", "Grit", "粗糙度", 50., "voice"),
+    OUT,
+    MIX,
 ];
 static LEVELER: [ParamDef; 10] = [
     f("target", "Target Loudness", "目标响度", -18., [-40., -6.], [-30., -10.], "LUFS", "level"),
@@ -230,6 +298,23 @@ static VOICE_ISOLATION: [ParamDef; 3] = [
     pct("room", "Room Removal", "去混响", 0., "voice"),
 ];
 
+/// The curve that makes one sound like another, thirds of an octave (`audio_process op=match`).
+static MATCH_EQ: [ParamDef; 4] = [
+    txt("curve", "Curve", "曲线", "match"),
+    pct("amount", "Amount", "强度", 100., "match"),
+    OUT,
+    MIX,
+];
+static SAMPLE_REPAIR: [ParamDef; 1] = [
+    // places and values, see `crate::samples`
+    txt("edits", "Samples", "采样点", "repair"),
+];
+static ROOM_TONE: [ParamDef; 3] = [
+    txt("profile", "Noise Profile", "底噪谱", "match"),
+    db("level", "Level", "电平", 0., [-60., 24.], "match"),
+    pct("amount", "Amount", "强度", 100., "match"),
+];
+
 macro_rules! table { ($($id:literal, $en:literal, $zh:literal, $cat:literal, $defs:ident;)*) => { &[$(ParamSchema { id: $id, en: $en, zh: $zh, category: $cat, defs: &$defs, flags: 0 }),*] } }
 pub static AUDIO_FX: &[ParamSchema] = table! {
     "eq", "Equaliser", "均衡器", "eq", EQ;
@@ -256,4 +341,14 @@ pub static AUDIO_FX: &[ParamSchema] = table! {
     "vibrato", "Vibrato", "颤音", "modulation", VIBRATO;
     "voice_isolation", "Voice Isolation", "人声隔离", "voice", VOICE_ISOLATION;
     "convolution", "Convolution Reverb", "卷积混响", "space", CONVOLUTION;
+    "de_reverb", "De-Reverb", "去混响", "restore", DE_REVERB;
+    "de_clip", "De-Clip", "去削波", "restore", DE_CLIP;
+    "de_plosive", "De-Plosive", "去喷麦", "restore", DE_PLOSIVE;
+    "de_breath", "Breath Control", "呼吸声控制", "restore", DE_BREATH;
+    "multiband", "Multiband Compressor", "多段压缩器", "dynamics", MULTIBAND;
+    "soft_clip", "Soft Clip", "软削波", "dynamics", SOFT_CLIP;
+    "heard_through", "Heard Through", "传声效果", "voice", HEARD_THROUGH;
+    "match_eq", "Match EQ", "匹配均衡", "eq", MATCH_EQ;
+    "room_tone", "Room Tone", "环境底噪", "utility", ROOM_TONE;
+    "sample_repair", "Sample Repair", "采样点修复", "restore", SAMPLE_REPAIR;
 };

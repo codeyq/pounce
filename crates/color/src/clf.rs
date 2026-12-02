@@ -160,7 +160,7 @@ impl Tag<'_> {
         self.attrs.iter().find(|a| a.0 == k).map(|a| a.1.as_str())
     }
     fn number(&self, k: &str) -> Result<Option<f64>> {
-        self.attr(k).map(|t| t.trim().parse::<f64>().ok().filter(|v| v.is_finite()).with_context(|| format!("{} {k} is no number: {t}", self.name))).transpose()
+        self.attr(k).map(|t| t.trim().parse::<f64>().ok().filter(|v| v.is_finite()).with_context(|| format!("the value of {} {k} is no number: {t}", self.name))).transpose()
     }
 }
 fn plain(s: &str) -> String {
@@ -193,8 +193,8 @@ fn children(text: &str) -> Result<Vec<Tag<'_>>> {
         while let Some(eq) = a.find('=') {
             let k = a[..eq].trim();
             let v = a[eq + 1..].trim_start();
-            let q = v.chars().next().filter(|c| *c == '"' || *c == '\'').with_context(|| format!("{name} {k} has no quotes"))?;
-            let end = v[1..].find(q).with_context(|| format!("{name} {k} does not end"))?;
+            let q = v.chars().next().filter(|c| *c == '"' || *c == '\'').with_context(|| format!("the value of {name} {k} has no quotes"))?;
+            let end = v[1..].find(q).with_context(|| format!("the value of {name} {k} does not end"))?;
             attrs.push((local(k), plain(&v[1..1 + end])));
             a = v[end + 2..].trim_start()
         }
@@ -207,7 +207,7 @@ fn children(text: &str) -> Result<Vec<Tag<'_>>> {
         // the end of this element: elements of its name may stand in it
         let (mut depth, mut p) = (1, start);
         let end = loop {
-            let j = text[p..].find('<').map(|j| j + p).with_context(|| format!("{name} does not end"))?;
+            let j = text[p..].find('<').map(|j| j + p).with_context(|| format!("the element {name} does not end"))?;
             let r = &text[j..];
             let stop = |r: &str, n: &str| r.strip_prefix(n).is_some_and(|x| x.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/'));
             if r.strip_prefix("</").is_some_and(|r| stop(r, name)) {
@@ -221,12 +221,12 @@ fn children(text: &str) -> Result<Vec<Tag<'_>>> {
             p = j + 1
         };
         out.push(Tag { name: local(name), attrs, body: &text[start..end] });
-        at = end + text[end..].find('>').with_context(|| format!("{name} does not end"))? + 1
+        at = end + text[end..].find('>').with_context(|| format!("the element {name} does not end"))? + 1
     }
     Ok(out)
 }
 fn numbers(s: &str) -> Result<Vec<f64>> {
-    s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite()).with_context(|| format!("'{t}' is no number"))).collect()
+    s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite()).with_context(|| format!("the list holds '{t}', which is no number"))).collect()
 }
 fn depth(t: &Tag, k: &str) -> Result<f64> {
     Ok(match t.attr(k).unwrap_or("32f") {
@@ -235,12 +235,12 @@ fn depth(t: &Tag, k: &str) -> Result<f64> {
         "12i" => 4095.0,
         "16i" => 65535.0,
         "16f" | "32f" => 1.0,
-        other => bail!("{} {k}={other}: 8i, 10i, 12i, 16i, 16f and 32f are known", t.name),
+        other => bail!("the value of {} {k} is {other}: 8i, 10i, 12i, 16i, 16f and 32f are known", t.name),
     })
 }
 fn array(t: &Tag) -> Result<(Vec<usize>, Vec<f64>)> {
     let list = children(t.body)?;
-    let a = list.iter().find(|x| x.name == "Array").with_context(|| format!("{} has no Array", t.name))?;
+    let a = list.iter().find(|x| x.name == "Array").with_context(|| format!("the process {} has no Array", t.name))?;
     let dim: Vec<usize> = a.attr("dim").with_context(|| format!("the Array of {} has no dim", t.name))?.split_whitespace().filter_map(|x| x.parse().ok()).collect();
     Ok((dim, numbers(a.body)?))
 }
@@ -260,7 +260,7 @@ fn curve(t: &Tag) -> Result<[Curve; 3]> {
             let slope = num("linearSlope", c * a / ((a * at + b) * base.ln()))?;
             log(forward, Some((at, slope)))
         };
-        let g = || p.map(|p| p.number("exponent")).transpose().map(|v| v.flatten()).and_then(|v| v.with_context(|| format!("{style} needs an exponent")));
+        let g = || p.map(|p| p.number("exponent")).transpose().map(|v| v.flatten()).and_then(|v| v.with_context(|| format!("the style {style} needs an exponent")));
         Ok(match style.as_str() {
             "log10" => Curve::Plain(10.0, true),
             "antiLog10" => Curve::Plain(10.0, false),
@@ -279,10 +279,10 @@ fn curve(t: &Tag) -> Result<[Curve; 3]> {
             "monCurveFwd" | "monCurveRev" | "monCurveMirrorFwd" | "monCurveMirrorRev" => {
                 let (g, o) = (g()?, num("offset", 0.0)?);
                 let forward = style.ends_with("Fwd");
-                ensure!(g >= 1.0 && o >= 0.0, "{style}: exponent {g} and offset {o} make no curve");
+                ensure!(g >= 1.0 && o >= 0.0, "the exponent {g} and the offset {o} of {style} make no curve");
                 if o == 0.0 || g == 1.0 { Curve::Pow(g, style.contains("Mirror") as u8, forward) } else { Curve::Mon(g, o, forward, style.contains("Mirror")) }
             }
-            other => bail!("{} style '{other}' is not known", t.name),
+            other => bail!("the style '{other}' of {} is not known", t.name),
         })
     };
     let one = |c: &str| of(params.iter().find(|p| p.attr("channel") == Some(c)).or(params.iter().find(|p| p.attr("channel").is_none())).copied());
@@ -296,7 +296,7 @@ fn ops(t: &Tag) -> Result<Vec<Op>> {
     Ok(vec![match t.name {
         "Range" => {
             let list = children(t.body)?;
-            let get = |k: &str| -> Result<Option<f64>> { list.iter().find(|x| x.name == k).map(|x| numbers(x.body).and_then(|v| v.first().copied().with_context(|| format!("{k} is empty")))).transpose() };
+            let get = |k: &str| -> Result<Option<f64>> { list.iter().find(|x| x.name == k).map(|x| numbers(x.body).and_then(|v| v.first().copied().with_context(|| format!("the element {k} is empty")))).transpose() };
             let (a, b, c, d) = (get("minInValue")?, get("maxInValue")?, get("minOutValue")?, get("maxOutValue")?);
             let clamp = t.attr("style").is_none_or(|s| !s.eq_ignore_ascii_case("noClamp"));
             let (mut scale, mut lo, mut hi) = ([1.0, 0.0], None, None);
@@ -361,7 +361,7 @@ fn ops(t: &Tag) -> Result<Vec<Op>> {
             let forward = match style {
                 "Fwd" | "v1.2_Fwd" | "FwdNoClamp" | "noClampFwd" => true,
                 "Rev" | "v1.2_Rev" | "RevNoClamp" | "noClampRev" => false,
-                other => bail!("ASC_CDL style '{other}' is not known"),
+                other => bail!("the style '{other}' of ASC_CDL is not known"),
             };
             let (slope, offset, power) = (three("Slope", 1.0)?, three("Offset", 0.0)?, three("Power", 1.0)?);
             ensure!(forward || sat > 0.0 && slope.iter().chain(&power).all(|v| *v > 0.0), "an ASC_CDL with a 0 cannot be turned round");

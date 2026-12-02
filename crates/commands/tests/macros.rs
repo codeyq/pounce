@@ -113,3 +113,15 @@ fn drags_and_failures() {
     assert!(k.no("macro", json!({"op": "stop", "name": n})).contains("nothing was recorded"));
     assert!(k.no("macro", json!({"op": "stop", "name": n})).contains("no macro is being recorded"));
 }
+/// A parameter that stands twice in a text, and one whose value is in Chinese: both places have it (script-macro, "replay with parameters").
+#[test]
+fn a_parameter_stands_in_several_places() {
+    let k = fresh("macro-twice");
+    let n = format!("t{}", std::process::id());
+    k.ok("macro", json!({"op": "set", "name": n, "steps": [{"tool": "marker", "args": {"op": "add", "at": "{at}", "name": "{who}, {who} & {at}", "note": "{who}"}}], "params": [{"name": "who", "default": "A"}, {"name": "at", "default": "7f"}]}));
+    k.ok("macro", json!({"op": "run", "name": n, "values": {"who": "乙"}}));
+    k.ok("macro", json!({"op": "run", "name": n, "values": {"at": "9f"}}));
+    let m: Vec<(String, String)> = k.p().active().unwrap().markers.iter().map(|m| (m.name.to_string(), m.note.to_string())).collect();
+    assert!(m.contains(&("乙, 乙 & 7f".into(), "乙".into())) && m.contains(&("A, A & 9f".into(), "A".into())), "{m:?}");
+    k.ok("macro", json!({"op": "remove", "name": n}));
+}

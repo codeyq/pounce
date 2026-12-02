@@ -23,6 +23,8 @@ const AUDIO_PENDING: usize = 64 << 20;
 /// What an encoder gives back. (Tests have units that other programs made.)
 enum Unit {
     Real(Encoded),
+    /// Taken over from another movie as it is.
+    Copied(super::through::Packet),
     #[cfg(test)]
     Made(tests::Made),
 }
@@ -30,6 +32,7 @@ impl Unit {
     fn frame(&self) -> i64 {
         match self {
             Unit::Real(e) => e.frame,
+            Unit::Copied(e) => e.frame,
             #[cfg(test)]
             Unit::Made(e) => e.frame,
         }
@@ -37,6 +40,7 @@ impl Unit {
     fn sync(&self) -> bool {
         match self {
             Unit::Real(e) => e.sync,
+            Unit::Copied(e) => e.sync,
             #[cfg(test)]
             Unit::Made(e) => e.sync,
         }
@@ -44,6 +48,7 @@ impl Unit {
     fn atoms(&self) -> Vec<(String, Vec<u8>)> {
         match self {
             Unit::Real(e) => e.atoms(),
+            Unit::Copied(e) => e.atoms.to_vec(),
             #[cfg(test)]
             Unit::Made(e) => e.atoms.clone(),
         }
@@ -51,6 +56,7 @@ impl Unit {
     fn with_bytes<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Result<R> {
         match self {
             Unit::Real(e) => e.with_bytes(f),
+            Unit::Copied(e) => Ok(f(&e.data)),
             #[cfg(test)]
             Unit::Made(e) => Ok(f(&e.data)),
         }
@@ -360,9 +366,11 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     ensure!(!s.two_passes || s.split.is_none(), "two passes are of one encoder");
     let mut enc = Lanes { split: s.split, make, open: vec![] };
     // what cannot be encoded is told before anything is rendered
-    let first = enc.of(0)?;
-    if s.two_passes {
-        first.1.begin_pass(false)?
+    if !s.copies {
+        let first = enc.of(0)?;
+        if s.two_passes {
+            first.1.begin_pass(false)?
+        }
     }
     Ok(Box::new(Writer::new(s, m, rx, sh, enc, audio, brand, (scale, unit))))
 }
@@ -422,6 +430,10 @@ impl MovieWriter for Writer {
             self.sh.st.lock().inflight -= 1
         }
         r
+    }
+    fn append_packet(&mut self, p: super::through::Packet) -> Result<()> {
+        self.admit()?;
+        self.send(Msg::Video(Unit::Copied(p)))
     }
     fn next_pass(&mut self) -> Result<Option<Vec<(i64, i64)>>> {
         self.sh.check()?;
@@ -557,6 +569,7 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
     let mut light = None;
     let mut stitch = s.split.map(|x| Stitch::new(x.segment));
     let mut first_of = -1;
+    let mut said: Option<super::through::Atoms> = None;
     let mut kept = if s.two_passes { Some(Kept::new(m.path())?) } else { None };
     let frame_bytes = match s.audio {
         AudioCodec::Pcm16 => 2,
@@ -620,7 +633,14 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
                 for e in ready {
                     // every encoder may say its own configuration
                     let segment = s.split.map_or(0, |x| x.segment_of(e.frame()));
-                    if segment != first_of {
+                    let other = match &e {
+                        Unit::Copied(p) => said.as_ref().is_none_or(|a| !Arc::ptr_eq(a, &p.atoms) && **a != *p.atoms),
+                        _ => false,
+                    };
+                    if let Unit::Copied(p) = &e {
+                        said = Some(p.atoms.clone());
+                    }
+                    if segment != first_of || other {
                         first_of = segment;
                         let entry = video_entry(s, brand, &e.atoms());
                         m.describe(0, entry);
@@ -629,7 +649,7 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
                     let t = pts as f64 / scale;
                     flush(&mut m, &mut queue, &mut waiting, t)?;
                     e.with_bytes(|d| {
-                        if hdr && e.sync() {
+                        if hdr && e.sync() && !matches!(e, Unit::Copied(_)) {
                             m.light_in_next(&encoder::light_places(d));
                         }
                         m.sample(0, d, pts, e.sync())

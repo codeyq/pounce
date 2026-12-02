@@ -303,6 +303,11 @@ impl Walk<'_> {
                     }
                 }
             }
+            if let Some(m) = m.filter(|_| pn_render::mattes::by_depth(self.p, c)) {
+                if masks(m, c, &pn_render::mattes::depth()).iter().any(|f| !f.is_file()) {
+                    self.say("mask", Level::Error, "depth", "how near things are has not been guessed in {n} clips, their effects that go by it do nothing: {names}; mask(op=make, clip=...) guesses it".into(), who.clone(), at)
+                }
+            }
             if c.kind == ClipKind::Title {
                 let font = pn_render::titles::params(s, c).text("font").to_string();
                 if !known_font(&font) {
@@ -356,7 +361,7 @@ fn masks(m: &MediaItem, c: &Clip, o: &Outline) -> Vec<std::path::PathBuf> {
     let r = m.info.video.get(c.stream as usize).or(m.info.video.first()).map(|v| v.rate).unwrap_or_default();
     let (lo, hi) = c.source_range();
     let (first, last) = (r.to_frame(lo), r.to_frame((hi - Time(1)).max(lo)));
-    pn_render::mask_files(m.info.fingerprint, c.stream, o, first, last)
+    pn_render::mask_files(m.pictured(), c.stream, o, first, last)
 }
 /// Empty = automatic. Families are known by their name, their name in the language of the system, and "Family Weight".
 pub fn known_font(name: &str) -> bool {

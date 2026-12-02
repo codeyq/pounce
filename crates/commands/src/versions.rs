@@ -24,8 +24,9 @@ pub struct Point {
 fn key(uuid: &str, path: &str) -> String {
     if path.is_empty() { uuid.to_string() } else { format!("{uuid}-{:08x}", hash64(path.as_bytes(), 0) as u32) }
 }
+/// (Only said where it is, for every call that asks what is kept there: whoever writes there makes it.)
 fn projects() -> PathBuf {
-    support_dir().join("Projects")
+    support_path().join("Projects")
 }
 /// Folder for what belongs to a project but not into its file: journal, steps, restore points, view.
 pub fn home(p: &Project) -> PathBuf {

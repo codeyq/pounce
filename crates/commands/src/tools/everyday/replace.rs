@@ -48,7 +48,10 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         _ => ed::ReplaceAlign::Head,
     };
     let k = keep(a);
-    let (r, info) = edited(app, a, &seq, "Replace", "", |p| ed::replace_clip(p, seq.id, id, &spec, align, k))?;
+    let (r, info) = edited(app, a, &seq, "Replace", "", |p| {
+        let spec = super::super::graphics::filled(p, &spec)?;
+        ed::replace_clip(p, seq.id, id, &spec, align, k)
+    })?;
     Ok(with(info, placed(&seq, &r)).into())
 }
 /// Every use of an item, with the same source times.
@@ -104,6 +107,8 @@ fn media(app: &App, a: &Args) -> Result<Out> {
                 x.afx.clear()
             }
         }
+        let on: std::collections::BTreeSet<Id> = uses.iter().map(|u| u.0).collect();
+        on.into_iter().for_each(|s| pn_model::edit::settle_sequence(p, s));
         Ok(uses.len())
     })?;
     Ok(with(info, json!({"replaced": n, "clips": uses.iter().map(|u| cid(u.1.id)).collect::<Vec<_>>()})).into())

@@ -16,6 +16,8 @@ use pn_ui::prelude::*;
 use serde_json::json;
 
 pub const STRINGS: &[Entry] = &[
+    ("bar.top", "Top bar", "顶栏"),
+    ("bar.bottom", "Bottom bar", "底栏"),
     ("bar.unsaved", "Unsaved changes", "未存储的更改"),
     ("bar.saved_at", "Saved at {t}", "已于 {t} 存储"),
     ("bar.changed_at", "Last change at {t}", "最后更改于 {t}"),
@@ -26,6 +28,12 @@ pub const STRINGS: &[Entry] = &[
     ("bar.journaled", "Every change is in the journal", "每次更改都已写入日志"),
     ("bar.auto", "Auto", "自动"),
     ("bar.hdr_on", "HDR output · the display shows HDR", "HDR 输出 · 显示器正在显示 HDR"),
+    ("bar.hdr_peak", "Peak of the display", "显示器峰值"),
+    ("bar.hdr_peak_is", "×{m} · {n} nits", "×{m} · {n} nits"),
+    ("bar.reference", "Reference mode", "参考模式"),
+    ("bar.reference_on", "On · exact up to ×{m}", "已开启 · ×{m} 以内准确"),
+    ("bar.reference_off", "Off", "未开启"),
+    ("bar.reference_why", "Without a reference mode the display's brightness decides how bright white is.", "不在参考模式时，白色的亮度由显示器亮度决定。"),
     ("bar.hdr_off", "HDR output · the display is not in HDR mode", "HDR 输出 · 显示器未处于 HDR 模式"),
     ("bar.rate", "Frame rate", "帧率"),
     ("bar.resolution", "Playback resolution", "播放分辨率"),
@@ -58,6 +66,7 @@ pub const STRINGS: &[Entry] = &[
     ("bar.left", "{t} left", "剩余 {t}"),
     ("bar.status", "Status", "状态"),
     ("bar.second", "Second display", "第二显示器"),
+    ("bar.pages", "Pages in this bar", "此栏中的页面"),
     ("bar.panels", "Panels", "面板"),
     ("bar.app", "Pounce", "Pounce"),
     ("bar.project", "Project", "项目"),
@@ -491,7 +500,7 @@ impl Bars {
         VirtualList::new("list", v.len(), 24.0).show(ui, area, |ui, i, r| {
             let q = &v[i];
             let id = ui.make_id("row");
-            let o = ui.interact(r, id, Sense::CLICK);
+            let o = ui.press_row("timelines", r, id);
             let on = q.id == p.active_sequence;
             if o.hovered || (i == 0 && !self.find.is_empty()) {
                 ui.draw.rrect(r, R3, t.bg_sel);
@@ -620,7 +629,8 @@ impl Bars {
             cx += 24.0;
         }
         let left = self.cluster(s, ui, r);
-        let hx = r.x + if compact { 648.0 } else { 788.0 };
+        // behind the toggles, however many there are
+        let hx = cx + 12.0;
         self.hint(s, ui, rect(hx, r.y, 0.0, r.h), left - 16.0);
         let o = Response::new(ui.id_of("notices"), rect(hx, r.y + 4.0, 1.0, r.h - 8.0));
         self.pop(s, ui, Pop::Notices, &o, 400.0, 0.0, |_, s, ui| notices_pop(s, ui));
@@ -631,7 +641,7 @@ impl Bars {
         let hair = ui.draw.hair();
         let pw = if compact { 72.0 } else { 100.0 };
         let mut x = r.x;
-        for p in PAGES {
+        for p in crate::layout::pages_shown(ui, s.page) {
             let b = rect(x, r.y + hair, pw, r.h - hair);
             x += pw;
             let cid = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver"][p as usize];
@@ -674,6 +684,27 @@ impl Bars {
             });
             if o.clicked {
                 ui.run(cid);
+            }
+            let there = ui.make_id(("page-menu", cid));
+            if o.right_clicked {
+                ui.open_context_menu(there);
+            }
+            if !ui.popup_open(there) {
+                continue;
+            }
+            let all = [tr("page.media"), tr("page.edit"), tr("page.color"), tr("page.audio"), tr("page.deliver")];
+            let last = PAGES.iter().filter(|q| !crate::layout::page_hidden(ui, **q)).count() == 1;
+            let shown: Vec<bool> = PAGES.iter().map(|q| !crate::layout::page_hidden(ui, *q)).collect();
+            let pick = ui.context_menu_at(there, || {
+                let m = PAGES.iter().fold(Menu::new().section(tr("bar.pages").text), |m, q| {
+                    let on = shown[*q as usize];
+                    m.item(q.id(), all[*q as usize].text).checked(on).unavailable((on && last).then(|| tr("layout.last_page").text))
+                });
+                m.sep().cmds(&["page.hide", "page.showAll"])
+            });
+            if let Some(q) = pick.as_deref().and_then(crate::session::Page::parse) {
+                let on = shown[q as usize];
+                let _ = crate::layout::hide_page(ui, q, on);
             }
         }
     }
@@ -973,6 +1004,16 @@ fn hdr_pop(s: &mut Session, ui: &mut Ui) {
     pair(ui, tr("pipe.output").text, &short_space(&s.f.p.color_shown().output));
     pair(ui, tr("pipe.peak").text, &format!("{:.0} nits", s.f.p.color_shown().peak_nits));
     pair(ui, "EDR", &format!("×{:.1}", ui.plat.headroom()));
+    // the display that the window is on, as it is now: its preset may have been changed
+    let Some(d) = ui.plat.displays().into_iter().find(|d| d.main) else { return };
+    let peak = trf("bar.hdr_peak_is", &[("m", &format!("{:.1}", d.headroom)), ("n", &format!("{:.0}", d.headroom as f64 * pn_color::HDR_WHITE_NITS))]);
+    pair(ui, tr("bar.hdr_peak").text, &peak);
+    let on = d.reference > 1.0;
+    let said = if on { trf("bar.reference_on", &[("m", &format!("{:.1}", d.reference))]) } else { tr("bar.reference_off").text.to_string() };
+    pair(ui, tr("bar.reference").text, &said);
+    if !on && d.headroom > 1.02 {
+        note(ui, tr("bar.reference_why").text);
+    }
 }
 pub fn resolution_text(s: &Session) -> String {
     match s.viewer.resolution.divisor() {
@@ -1100,7 +1141,7 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
 fn job_row(ui: &mut Ui, r: Rect, key: &str, icon: &str, name: &str, word: &str, c: Color, sub: &str, p: Option<f32>) -> (bool, bool) {
     let t = ui.theme;
     let id = ui.make_id(key);
-    let o = ui.interact(r, id, Sense::CLICK);
+    let o = ui.press_row("jobs", r, id);
     if o.hovered {
         ui.draw.rrect(r, R3, t.bg_sel);
     }
@@ -1145,7 +1186,7 @@ fn notices_pop(s: &mut Session, ui: &mut Ui) {
     VirtualList::new("list", n, 24.0).show(ui, area, |ui, i, r| {
         let x = &s.notices[n - 1 - i];
         let id = ui.make_id("notice");
-        let o = ui.interact(r, id, Sense::CLICK);
+        let o = ui.press_row("notices", r, id);
         if o.hovered {
             ui.draw.rrect(r, R3, t.bg_sel);
         }

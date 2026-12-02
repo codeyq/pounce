@@ -13,8 +13,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "The timeline as a list. op=events: every clip (and gap, with gaps=true) with source and record timecode, speed, transition, effects, remarks; only= filters by remark: gap, through (a cut that continues), offline, repeated (shows frames that are shown elsewhere too), flagged, disabled, speed, effects, transition, graded, ungraded, titles, marked, commented; text= searches like the media pool (cam:zf rating:>=3 scene:12, words match names, notes, titles); tracks, label, from, to, sort (record, source, name, duration, media), from row offset, limit ; markers: of the timeline and its clips, filtered by text, color, from, to ; find(text?, what?): clips, gaps, offline clips, flagged ones, repeated frames (these four without words too), markers, comments, captions, nested timelines of every timeline (or timeline=), each with the address and the time to go to.",
             schema: || obj(json!({"timeline": tl_s(), "text": st("Search."), "only": {"type": "array", "items": {"type": "string", "enum": REMARKS}, "description": "All of these."}, "gaps": boolean("Gaps of picture tracks too."), "tracks": strs("V1, A2 ..."), "label": st("Label colour."), "color": st("Marker colour."), "from": time_s(), "to": time_s(), "sort": en(&["record", "source", "name", "duration", "media"], "Order."), "offset": int("First row."), "limit": int("Most rows (default 200)."), "what": {"type": "array", "items": {"type": "string", "enum": ["clips", "gaps", "offline", "flagged", "repeated", "markers", "comments", "captions", "timelines"]}, "description": "find: kinds (default clips, markers, comments, captions, timelines)."}, "columns": strs("events: only these columns.")})), run: index }.into(),
         D { name: "report", title: "Reports", zh: "报表", core: false, ro: false, destr: false, idem: true, ops: &["lists", "write"],
-            desc: "Lists as files. op=lists: what there is ; write(list, path): events, shots, markers, comments, media, effects, music (cue sheet), captions, as .csv .tsv .json .html or .pdf by the extension; events, shots, markers and media as .ale too. stills puts a picture beside every row (events, shots, markers, comments, media; html and pdf; on for shots). The filters of timeline_index apply to events, shots and markers; columns chooses columns; language zh|en ; paths=true writes whole paths, otherwise only names of files are written ; music_tracks says which tracks are music (default: tracks named so, and media with the keyword music). Nothing is written over unless overwrite=true.",
-            schema: || obj(json!({"list": en(&["events", "shots", "markers", "comments", "media", "effects", "music", "captions"], "What."), "path": st("File."), "stills": boolean("Pictures."), "columns": strs("Columns, in order."), "language": en(&["zh", "en"], "Headings."), "paths": boolean("Whole paths."), "encoding": en(&["utf8", "utf8_bom", "utf16le", "gb18030"], "Text encoding of csv and tsv."), "overwrite": boolean("Replace an existing file."), "music_tracks": strs("A3 ..."), "timeline": tl_s(), "text": st("Search."), "only": strs("Remarks, see timeline_index."), "gaps": boolean("Gaps too."), "tracks": strs("V1 ..."), "label": st("Label colour."), "color": st("Marker colour."), "from": time_s(), "to": time_s(), "sort": en(&["record", "source", "name", "duration", "media"], "Order."), "what": en(&["all", "used", "unused"], "media: which.")})), run: report }.into(),
+            desc: "Lists as files. op=lists: what there is ; write(list, path): events, shots, markers, comments, media, effects, music (cue sheet), captions, flashes (what qc op=flash finds in the timeline), vfx (the count sheet of its VFX pulls), as .csv .tsv .json .html or .pdf by the extension; events, shots, markers and media as .ale too. stills puts a picture beside every row (events, shots, markers, comments, media; html and pdf; on for shots). The filters of timeline_index apply to events, shots and markers; columns chooses columns; language zh|en ; paths=true writes whole paths, otherwise only names of files are written ; music_tracks says which tracks are music (default: tracks named so, and media with the keyword music). Nothing is written over unless overwrite=true.",
+            schema: || obj(json!({"list": en(&["events", "shots", "markers", "comments", "media", "effects", "music", "captions", "flashes", "vfx"], "What."), "path": st("File."), "stills": boolean("Pictures."), "columns": strs("Columns, in order."), "language": en(&["zh", "en"], "Headings."), "paths": boolean("Whole paths."), "encoding": en(&["utf8", "utf8_bom", "utf16le", "gb18030"], "Text encoding of csv and tsv."), "overwrite": boolean("Replace an existing file."), "music_tracks": strs("A3 ..."), "timeline": tl_s(), "text": st("Search."), "only": strs("Remarks, see timeline_index."), "gaps": boolean("Gaps too."), "tracks": strs("V1 ..."), "label": st("Label colour."), "color": st("Marker colour."), "from": time_s(), "to": time_s(), "sort": en(&["record", "source", "name", "duration", "media"], "Order."), "what": en(&["all", "used", "unused"], "media: which.")})), run: report }.into(),
     ]
 }
 pub(super) fn help_tools() -> Vec<ToolDef> {
@@ -78,7 +78,7 @@ pub(crate) fn answers(p: &Project, c: &Clip, q: &Query) -> bool {
 }
 fn has(e: &Event, s: &Sequence, what: &str) -> Result<bool> {
     let c = e.clip;
-    let graded = |c: &Clip| c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| !n.params.is_empty() || !n.lut.is_empty() || n.curves != Curves::default()));
+    let graded = |c: &Clip| c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| !n.params.is_empty() || !n.lut.is_empty() || n.bends()));
     Ok(match what {
         "gap" => c.is_none(),
         "through" => e.through,
@@ -319,6 +319,16 @@ fn report(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         ("music", Some(s)) => {
             o.music = tracks(a, "music_tracks", s)?;
             lists::music_table(&p, s, &o)
+        }
+        ("vfx", Some(s)) => {
+            let (t, at) = super::vfx::sheet(&p, s);
+            times = at;
+            t
+        }
+        ("flashes", Some(_)) => {
+            let (t, at) = super::story::qc_flash::table(app, c, a)?;
+            times = at;
+            t
         }
         (_, Some(s)) => lists::captions_table(&p, s),
         _ => bail!("no timeline"),

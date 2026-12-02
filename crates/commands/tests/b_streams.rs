@@ -91,6 +91,16 @@ fn tracks_buses_and_roles_are_files() {
     has(&part("other"), &[1500.0], "other");
     null(&mix, &["dialogue", "music", "sfx", "other"].map(part), "roles");
     assert!(read(&d.join("mix.wav")) == mix, "the mix beside them is the mix");
+    // a clip with a role of its own is in that stem, whatever its track is called; together they are the mix as before
+    k.ok("edit", json!({"op": "set", "clips": ["track:A5"], "role": "ambience"}));
+    k.ok("edit", json!({"op": "set", "clips": ["track:A4"], "role": "dialogue"}));
+    let (d, names) = write(&k, json!({"audio_tracks": "roles"}));
+    assert_eq!(names, ["mix - ambience.wav", "mix - dialogue.wav", "mix - music.wav"]);
+    let part = |n: &str| read(&d.join(format!("mix - {n}.wav")));
+    has(&part("dialogue"), &[300.0, 400.0, 1100.0], "dialogue and what became it");
+    has(&part("ambience"), &[1500.0], "ambience");
+    null(&mix, &["dialogue", "music", "ambience"].map(part), "roles of clips");
+    k.ok("edit", json!({"op": "set", "clips": ["track:A4 or track:A5"], "role": "none"}));
     // as loud as in the mix: 6 dB down on the track, 3 up on the bus
     let l = level(&part("dialogue"), 300.0) / level(&part("dialogue"), 400.0);
     assert!((l - 10f64.powf(-6.0 / 20.0)).abs() < 0.003, "{l}");

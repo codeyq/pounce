@@ -11,8 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod finish;
+mod named;
 mod segment;
 pub use finish::{Plate, finish};
+pub use named::{Named, asked, named};
 pub use segment::{Follower, SegmentOptions, pick, segment, subject_at};
 
 /// 8-bit coverage picture.
@@ -71,6 +73,9 @@ impl Mask {
         }
         if u == 0 { 1.0 } else { i as f32 / u as f32 }
     }
+    pub(crate) fn of(m: &RawMask, w: u32, h: u32) -> Mask {
+        Mask::from_raw(m, w, h)
+    }
     fn from_raw(m: &RawMask, w: u32, h: u32) -> Mask {
         // area average: the source is usually larger
         let (kx, ky) = (m.w as f32 / w as f32, m.h as f32 / h as f32);
@@ -105,6 +110,8 @@ pub enum Subject {
     EachPerson,
     /// One mask per thing that stands out from the background.
     Objects,
+    /// How near everything is, guessed from the pictures (`depth`): no cover but a map, 255 what is nearest.
+    GuessedDepth,
 }
 impl From<pn_model::OutlineOf> for Subject {
     fn from(o: pn_model::OutlineOf) -> Subject {
@@ -112,6 +119,7 @@ impl From<pn_model::OutlineOf> for Subject {
             pn_model::OutlineOf::People => Subject::People,
             pn_model::OutlineOf::EachPerson => Subject::EachPerson,
             pn_model::OutlineOf::Objects => Subject::Objects,
+            pn_model::OutlineOf::Depth => Subject::GuessedDepth,
         }
     }
 }
@@ -136,6 +144,10 @@ impl MaskTrack {
 /// Outlines in the grade of a group are those of whatever each of its clips shows: they name no frames (`first` after `last`), and their masks are
 /// made in pieces of so many frames, which clips of the same media share and which stay when a clip is trimmed.
 pub const PIECE: i64 = 128;
+/// The depth of a recording: no clip has its own, and its pieces are made as they are needed.
+pub fn depth() -> pn_model::Outline {
+    open(pn_model::OutlineOf::Depth, crate::depth::SIZE)
+}
 /// The outline of a group: everything of a kind in every clip.
 pub fn open(of: pn_model::OutlineOf, size: u32) -> pn_model::Outline {
     pn_model::Outline { of, at: None, frame: 0, first: 0, last: -1, size }
@@ -163,6 +175,12 @@ pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
     let end = src.frame_count() - 1;
     ensure!(o.first <= o.last && o.first <= end, "frames {} to {} are not in the media", o.first, o.last);
     let s = SegmentOptions { subject: o.of.into(), size: o.size.clamp(128, 3840), ..Default::default() };
+    if s.subject == Subject::GuessedDepth {
+        let t = crate::depth::guess(src, media, stream, o.first, o.last.min(end), view, ctl)?;
+        src.unchanged()?;
+        t.keep(o)?;
+        return Ok(t);
+    }
     // the neighbours steady its ends, so that nothing jumps from one piece to the next
     let (a, b) = ((o.first - segment::REACH).max(0), (o.last + segment::REACH).min(end));
     let tracks = segment(src, media, stream, a, b, view, &s, ctl)?;
@@ -176,6 +194,9 @@ pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
 }
 /// Segments what an outline asks for and keeps its mask. `view` must be a display view.
 pub fn make(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<MaskTrack> {
+    if o.of == pn_model::OutlineOf::Depth {
+        return make_piece(src, media, stream, view, o, ctl);
+    }
     let last = src.frame_count() - 1;
     ensure!(o.first <= o.last && o.first <= last, "frames {} to {} are not in the media", o.first, o.last);
     let s = SegmentOptions { subject: o.of.into(), size: o.size.clamp(128, 3840), ..Default::default() };

@@ -568,8 +568,9 @@ impl<'a> KeyLanes<'a> {
             let hid = ui.id_of(("height", ri));
             let grip = rect(rr.x, rr.b() - 3.0, LEFT, 6.0);
             let o = ui.interact(grip, hid, Sense::DRAG).cursor(ui, crate::core::Cursor::ResizeV);
-            if o.dragging && o.delta.y != 0.0 {
-                acts.push(KeyAct::Graph(ri, Some((h + o.delta.y).clamp(64.0, 320.0))));
+            let pulled = ui.edge(hid, grip);
+            if o.dragging && o.delta.y != 0.0 || pulled != 0.0 {
+                acts.push(KeyAct::Graph(ri, Some((h + if pulled != 0.0 { pulled } else { o.delta.y }).clamp(64.0, 320.0))));
             }
             let seg = format!("height.{}", row.seg);
             ui.node(hid, seg.as_str(), grip, Role::Splitter, tr("ui.graph_height").text, |n| {

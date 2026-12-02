@@ -7,7 +7,7 @@ use pn_color::{Gamut, Transfer};
 use pn_engine::export::ExportSettings;
 use pn_engine::playback::ViewerFrame;
 use pn_model::*;
-use pn_render::viewer::{Compare as Mode, ViewerParams, Zebra};
+use pn_render::viewer::{Compare as Mode, MonitorLut, ViewerParams, Zebra};
 use pn_ui::core::{Id as Wid, WindowId};
 use pn_ui::i18n::Entry;
 use pn_ui::prelude::*;
@@ -18,9 +18,13 @@ pub mod compare;
 pub mod controls;
 pub mod drops;
 pub mod header;
+pub mod nodes;
+pub mod annotate;
 pub mod overlay;
 pub mod pan;
 pub mod picture;
+pub mod rulers;
+pub mod synced;
 pub mod readout;
 pub mod renders;
 pub mod tiles;
@@ -28,7 +32,7 @@ pub mod state;
 pub mod text;
 pub mod transport;
 pub mod trim;
-pub use state::{Reference, State, Wipe};
+pub use state::{Reference, State, Wipe, WipeLine};
 
 use angles::Angles;
 use compare::Compare;
@@ -39,7 +43,7 @@ use picture::{Painter, Pic, Side, shot_of};
 use renders::{Renders, Want};
 use state::*;
 use transport::{Bar, player};
-use trim::Trim;
+use trim::{Shown, Trim};
 
 /// Panels lower than this have no transport (Audio page).
 const LOW: f32 = 280.0;
@@ -50,6 +54,7 @@ const THUMB: u32 = 8;
 
 #[derive(Default)]
 pub struct Viewer {
+    synced: synced::Synced,
     sides: [Side; 2],
     renders: Option<Renders>,
     compare: Compare,
@@ -59,8 +64,9 @@ pub struct Viewer {
     readout: Readout,
     source_side: readout::SourceSide,
     trim: Trim,
-    angles: Angles,
+    pub angles: Angles,
     tiles: tiles::Grid,
+    nodes: nodes::Views,
     navigators: [Painter; 2],
     thumb: Painter,
     loupe: Painter,
@@ -88,6 +94,15 @@ pub fn surround(t: &Theme, s: Surround) -> Color {
         Surround::Dim => t.bg_surround,
         Surround::Grey10 => t.surround_10,
         Surround::Grey18 => t.surround_18,
+        Surround::Checker => t.checker_0,
+    }
+}
+/// What lies around the picture where it is no colour alone.
+fn squares(ui: &mut Ui, s: &Session, r: Rect) {
+    if s.viewer.surround == Surround::Checker {
+        let t = ui.theme;
+        ui.draw.checker(r, 0.0, 8.0, t.checker_0, t.checker_1);
+        ui.node(Wid::NONE, "checker", r, Role::Custom, tr("viewer.sur_checker").text, |_| {});
     }
 }
 /// The log curve that what is shown was recorded with: of the source, or of the uppermost clip under the playhead that is a recording.
@@ -100,11 +115,18 @@ fn camera(s: &Session, axis: Axis) -> Option<pn_color::Transfer> {
     let up = q.video.iter().rev().filter(|t| !t.muted).filter_map(|t| t.clips.iter().find(|c| c.enabled && c.start <= s.f.t && s.f.t < c.end()));
     up.filter(|c| c.kind == ClipKind::Media).find_map(|c| s.f.p.read_by(c)).and_then(|m| of(m.color_space()))
 }
+/// The LUT of a surface (cm-monitor-lut): the viewers, the picture on other displays, the scopes. None: there is none, or it is not read yet.
+pub fn monitor_lut(ui: &Ui, s: &Session, surface: &str) -> Option<MonitorLut> {
+    let id = s.f.p.color.monitor_lut(surface).filter(|l| !l.is_empty())?;
+    let w = ui.waker();
+    pn_render::luts::LutStore::global().soon(id, move || w.wake())?.ok().map(MonitorLut)
+}
 /// How the display shader shows pictures now; rects are filled in where it draws.
-fn look(s: &Session, axis: Axis) -> ViewerParams {
+fn look(ui: &Ui, s: &Session, axis: Axis) -> ViewerParams {
     let (o, v) = (&s.overlays, &s.viewer);
     let mut p = ViewerParams::new([0.0; 4], [0.0; 4]);
     p.split_line = false;
+    p.lut = monitor_lut(ui, s, "viewer");
     p.channel = v.channel;
     p.false_color = o.false_color.then_some(v.false_color);
     p.camera = camera(s, axis);
@@ -233,6 +255,20 @@ impl Viewer {
         self.commands(ui, s);
         ui.draw.rect(area, ui.theme.bg_black);
         let axis = s.viewer_axis();
+        // the angles of a multicam clip on the whole display
+        if let (true, Some(c)) = (s.viewer.grid_full, angles::target(s)) {
+            let base = look(ui, s, Axis::Timeline);
+            let mut r = area;
+            let cap = r.cut_t(CAPTION);
+            ui.scope("viewer", |ui| {
+                if let Some(x) = &self.renders {
+                    self.angles.show(ui, s, x, &c, cap, r, &base);
+                }
+                self.last = [None, None];
+                self.hidden_timecode(ui, s, r);
+            });
+            return;
+        }
         ui.scope("viewer", |ui| {
             let key = if axis == Axis::Source { "source" } else { "program" };
             let pic = self.pane(ui, s, &Pane { axis, key, area, driven: true, pad: 0.0 });
@@ -274,6 +310,7 @@ impl Viewer {
             let mut plain = ViewerParams::new([0.0; 4], [0.0; 4]);
             plain.split_line = false;
             plain.video = video;
+            plain.lut = monitor_lut(ui, s, "feed");
             p.draw(ui, &shot_of(&x, &s.f.p.color), None, &plain, r, area);
             // only while the picture needs it
             ui.plat.set_edr(light && is_hdr(&x));
@@ -297,6 +334,16 @@ impl Viewer {
             s.toggles.compare = true;
             let name = format!("{} · {}", ui.cmds.label("viewer.wipe"), tr(s.viewer.wipe.key()).text);
             ui.set_hint(&name);
+        }
+        if ui.command("viewer.nodes") {
+            s.viewer.nodes.on = !s.viewer.nodes.on;
+            // the node that is chosen is shown at once
+            let chosen = s.sub.iter().find_map(|o| if let Obj::CompNode(c, n) = o { Some((*c, *n)) } else { None });
+            let v = &mut s.viewer.nodes;
+            if let (true, Some(n), true) = (v.on, chosen, v.views.iter().all(|x| x.node().is_none())) {
+                s.viewer.show_node(0, n)
+            }
+            ui.repaint();
         }
         for (id, t) in [("viewer.tiles", Tiles::Compare), ("viewer.lightbox", Tiles::Lightbox)] {
             if ui.command(id) {
@@ -393,11 +440,13 @@ impl Viewer {
         let mut area = area;
         self.banner(ui, s, &mut area);
         // with an edge selected, playing shows the program
-        if s.trim.is_some() && (!s.f.playing || s.dragging()) {
-            let base = look(s, Axis::Timeline);
+        if s.trim.is_some() {
+            let base = look(ui, s, Axis::Timeline);
             if let Some(r) = &self.renders {
-                if self.trim.show(ui, s, r, area, &base) {
-                    return ([None, None], None);
+                match self.trim.show(ui, s, r, area, &base, s.f.playing && !s.dragging()) {
+                    Shown::Pictures => return ([None, None], None),
+                    Shown::Below(rest) => area = rest,
+                    Shown::Nothing => {}
                 }
             }
         }
@@ -418,9 +467,8 @@ impl Viewer {
             let cap = r.cut_t(CAPTION);
             let driven = s.axis() == a;
             if let (Axis::Source, Some(c), Some(x)) = (a, &many, &self.renders) {
-                let t = ui.theme;
-                ui.draw.text_elided(cap.inset2(8.0, 0.0), &c.name, T11, t.text_2, Align::Left, Elide::Middle);
-                self.angles.show(ui, s, x, c, r, &look(s, a));
+                let base = look(ui, s, a);
+                self.angles.show(ui, s, x, c, cap, r, &base);
                 continue;
             }
             self.caption(ui, s, a, cap, driven);
@@ -538,14 +586,35 @@ impl Viewer {
         let upto = (timeline && s.viewer.node && key.is_none() && job.is_none()).then(|| shown_node(s)).flatten();
         let (frame, late, draft) = self.sides[i].update(ui, s, &pb, r, size, alone, upto, job.clone());
         let frame = frame.filter(|f| fits(f, r));
-        let mut pic = Pic { area: p.area, rect: r, size, zoom, fit: self.sides[i].fitted(), frame, late, draft };
+        // what lies in the picture goes where the output sizing takes it (handles, masks, picks)
+        let sized = if timeline { pn_render::sizing::seen(&q, frame.as_ref().map_or(s.f.t, |f| f.t)).and_then(Warp::new) } else { None };
+        let mut pic = Pic { area: p.area, rect: r, size, zoom, fit: self.sides[i].fitted(), frame, late, draft, sized };
         let vis = pic.visible();
+        squares(ui, s, p.area);
         ui.draw.rect(vis, t.bg_black);
-        let mut base = look(s, p.axis);
+        let mut base = look(ui, s, p.axis);
         let mut sides: Option<(String, String)> = None;
+        if timeline && s.viewer.nodes.on && job.is_none() {
+            if let (Some(f), Some(r)) = (pic.frame.clone(), &self.renders) {
+                ui.draw.rect(p.area, surround(t, s.viewer.surround));
+                self.nodes.show(ui, s, r, &q, &f, p.area, &base);
+            }
+            ui.draw.pop_clip();
+            return Some(pic);
+        }
+        if let Some(r) = self.renders.as_ref().filter(|_| timeline) {
+            self.nodes.forget(r);
+        }
+        if timeline && s.viewer.synced && key.is_none() && job.is_none() {
+            ui.draw.rect(p.area, surround(t, s.viewer.surround));
+            self.synced.show(ui, s, &q, p.area);
+            ui.draw.pop_clip();
+            return Some(pic);
+        }
         if timeline && s.viewer.tiles != Tiles::Off && !s.toggles.compare && key.is_none() && job.is_none() {
             if let (Some(f), Some(r)) = (pic.frame.clone(), &self.renders) {
                 ui.draw.rect(p.area, surround(t, s.viewer.surround));
+                squares(ui, s, p.area);
                 let order = crate::shots::order(ui);
                 self.tiles.show(ui, s, r, &q, &f, p.area, &base, &mut self.compare, order);
             }
@@ -564,14 +633,14 @@ impl Viewer {
                 let pair = self.compare.pair(r, compare::KEY, Compare::want_key(s, seq, &f, k), &f, playing);
                 (shown, other) = (pair.frame, pair.other);
                 base.compare = match s.viewer.key {
-                    KeyStyle::Split => Mode::Wipe { at: [0.5, 0.5], angle: 180.0 },
+                    KeyStyle::Split => Mode::Wipe { at: [0.5, 0.5], angle: 180.0, soft: 0.0 },
                     _ => Mode::Matte { outside: 0.25 },
                 };
             } else if timeline && s.split && s.preview.is_some() && alone.is_none() && job.is_none() && !playing {
                 // what is previewed stands: what it was before, at the left
                 let pair = self.compare.pair(r, compare::REFERENCE, Compare::want_before(s, seq, &f), &f, playing);
                 (shown, other) = (pair.frame, pair.other);
-                base.compare = Mode::Wipe { at: [0.5, 0.5], angle: compare::BEFORE };
+                base.compare = Mode::Wipe { at: [0.5, 0.5], angle: compare::BEFORE, soft: 0.0 };
                 sides = Some((tr("viewer.before").text.to_string(), tr("viewer.after").text.to_string()));
             } else if timeline && s.toggles.compare && alone.is_none() && job.is_none() {
                 match self.compare.want(s, seq, &f) {
@@ -610,15 +679,19 @@ impl Viewer {
         let playing = pb.is_playing();
         let handled = may_be_handled(s, ui);
         let mut busy = false;
-        if timeline && text::show(ui, s, &q, &pic) {
+        if timeline && s.viewer.annotate.is_some() {
+            busy = annotate::draw(ui, s, &q, &pic);
+        } else if timeline && text::show(ui, s, &q, &pic) {
             busy = true;
-        } else if timeline && handled && (!playing || s.prefs.osc_playing) {
+        } else if timeline && (s.viewer.pen.is_some() || handled && (!playing || s.prefs.osc_playing)) {
             text::marks(ui, s, &q, &pic);
             busy = self.controls.show(ui, s, &q, &pic);
             if let Some(o) = self.controls.beside.take() {
                 body = o;
             }
         }
+        // rulers and guides lie on top of what is in the picture
+        busy |= handled && rulers::show(ui, s, p.axis, &q, &pic);
         if timeline && s.split && s.preview.is_some() && key.is_none() {
             if let Some((a, b)) = sides.as_ref().filter(|x| !x.1.is_empty()) {
                 let w = (ui.draw.text.width(b, T11) + 12.0).ceil();
@@ -652,9 +725,13 @@ impl Viewer {
         Some(pic)
     }
     fn overlays(&mut self, ui: &mut Ui, s: &mut Session, p: &Pane, q: &Sequence, pic: &Pic, pb: &Arc<pn_engine::playback::Playback>) {
+        if s.overlays.annotations && p.axis == Axis::Timeline {
+            annotate::paint(ui, q, pb.peeked().unwrap_or(pb.position()), pic);
+        }
         if s.overlays.guides_on(p.axis) {
             overlay::guides(ui, s, pic);
         }
+        rulers::paint(ui, s, p.axis, q, pic);
         if s.overlays.safe_on(p.axis) {
             overlay::safe_areas(ui, s, pic);
         }
@@ -672,15 +749,19 @@ impl Viewer {
         let mut busy = false;
         if s.viewer.wipe.line() {
             let name = tr(s.viewer.wipe.key()).text;
-            let g = Gizmos::new(pic.map(), pic.area);
+            let g = Gizmos::new(pic.flat(), pic.area);
             let look = OscLook { snap: s.toggles.snap, ..OscLook::new(name, "viewer.wipe") };
             let o = g.wipe(ui, "wipe", &s.viewer.line.into(), &look);
             if let Some(e) = &o.edit {
                 s.viewer.line = e.value.into();
             }
             busy = o.busy || o.hovered;
-            if busy && ui.command("object.reset") {
-                s.viewer.center_line();
+            if busy {
+                // also where nothing is chosen that could be reset
+                ui.cmds.enable("object.reset", Ok(()));
+                if ui.command("object.reset") {
+                    s.viewer.center_line();
+                }
             }
             // it is the viewer's own object, not a parameter of the project
             let other: Vec<Subject> = ui.drain::<Subject>().into_iter().filter(|m| m.0 != "viewer.wipe").collect();
@@ -749,7 +830,7 @@ impl Viewer {
         }
         // ---------------------------------------------------------------- readout
         let inside = vis.contains(m) && ui.over(vis) && pic.rect.contains(m);
-        let picking = timeline && crate::desk::pick::in_viewer(ui, s, p.area, pic.rect);
+        let picking = timeline && crate::desk::pick::in_viewer(ui, s, p.area, pic);
         if picking && inside {
             self.magnifier(ui, s, pic, m);
         }
@@ -1024,6 +1105,8 @@ pub const STRINGS: &[Entry] = &[
     ("viewer.zebra", "Zebra", "斑马纹"),
     ("viewer.gamut", "Gamut", "色域"),
     ("viewer.limits", "Limits", "限值"),
+    ("viewer.lut", "LUT {name}", "LUT {name}"),
+    ("viewer.lut_gone", "LUT is missing: {name}", "缺少 LUT：{name}"),
     ("viewer.illegal", "Illegal", "非法值"),
     ("viewer.crushed", "Crushed", "死黑"),
     ("viewer.clipped", "Clipped", "过曝"),
@@ -1074,6 +1157,11 @@ pub const STRINGS: &[Entry] = &[
     ("viewer.res_half", "Half", "二分之一"),
     ("viewer.res_quarter", "Quarter", "四分之一"),
     ("viewer.surround", "Surround", "底色"),
+    ("viewer.stopped_on_drop", "Stopped: a frame was dropped", "已停止：发生丢帧"),
+    ("viewer.timecode", "Timecode", "时间码"),
+    ("viewer.data_file", "File", "文件"),
+    ("viewer.data_info", "Format", "格式"),
+    ("viewer.sur_checker", "Checker", "棋盘格"),
     ("viewer.sur_black", "Black", "黑"),
     ("viewer.sur_dim", "Dim", "微暗"),
     ("viewer.key_style", "Key view", "键的显示"),
@@ -1135,6 +1223,8 @@ pub const STRINGS: &[Entry] = &[
     ("viewer.no_free_track", "No free track above for a copy", "上方没有可放副本的空轨道"),
     ("viewer.n_clips", "{what} · {n} clips", "{what} · {n} 个片段"),
     ("viewer.shape", "Shape", "形状"),
+    ("viewer.stroke", "Stroke", "笔画"),
+    ("viewer.pick_thing", "Pick what is there", "拾取此处"),
     ("viewer.track_point", "Track point", "跟踪点"),
     ("reason.empty_timeline", "The timeline is empty", "时间线是空的"),
     ("reason.not_playing", "Nothing plays", "没有在播放"),

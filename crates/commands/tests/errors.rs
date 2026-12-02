@@ -74,6 +74,7 @@ fn a_wrong_value_is_answered_with_what_is_expected() {
                 // (of an operation that takes it: of another one the argument is refused)
                 let of = |o: &[&str]| { let args = call(o, json!({k: v})); (run(&a, tool, args.clone()), args) };
                 let (r, args) = (0..ops.len().max(1)).map(|i| of(&ops[i.min(ops.len())..])).find(|(r, _)| !r.as_ref().is_err_and(|e| e.contains("does not take"))).unwrap_or_else(|| of(&ops));
+                unchanged(&a, rev, &format!("{tool} {args}"));
                 // (nobody has read yet what it uses: it takes what it has no use for)
                 if pn_commands::unread(tool, args["op"].as_str().unwrap_or("")) {
                     continue;

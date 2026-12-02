@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later. After files of FFmpeg, see NOTICE.md.
 //! Hostile and damaged frames: no panic, no hang, and what is not damaged stays exact. `FUZZ_N` overrides the number of mutations.
 mod common;
 use common::*;

@@ -68,6 +68,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         "media.importSequence",
         "bin.new",
         "bin.import",
+        "media.watch",
     ] {
         ui.cmds.enable(id, open);
     }
@@ -112,6 +113,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     reopen(s, ui);
     crate::settings_presets::frame(s, ui);
     crate::recipes::frame(s, ui);
+    crate::macros::frame(s, ui);
     crate::render_presets::frame(s, ui);
     crate::browser::preset_files::frame(s, ui);
     crate::posters::frame(s, ui);
@@ -507,6 +509,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "project.settings" => inspect(s, ui, Obj::Project),
         "app.settings" => inspect(s, ui, Obj::App),
+        "app.manual" => return crate::manual::run(s, ui, id),
+        "app.guide" => return crate::guide::run(s, ui, id),
+        id if id.starts_with("workspace.") => return crate::workspaces::run(s, ui, id),
+        id if id.starts_with("macro.") => return crate::macros::run(s, ui, id),
         id if id.starts_with("settings.") => return crate::settings_presets::run(s, ui, id),
         "app.about" => {
             s.win.show_about = true;

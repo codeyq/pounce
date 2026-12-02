@@ -1,7 +1,7 @@
 //! Waveforms, hatches and dots in one instanced draw call each time a batch is flushed.
 use super::wave::{Piece, UNIT};
-use pn_base::{Rect, loge};
-use pn_gpu::{Blend, Buf, PipelineDesc, Prim, Slice, gpu};
+use pn_base::{Rect, Result, loge};
+use pn_gpu::{Blend, Buf, Fmt, PipelineDesc, Prim, RenderPso, Slice, gpu};
 use pn_ui::prelude::Color;
 use pn_ui::render::Painter;
 use std::sync::OnceLock;
@@ -158,10 +158,7 @@ impl Batch {
         self.insts.clear();
         let peaks = peaks.unwrap_or_else(|| gpu().main.buffer(256));
         d.hook(area, move |h| {
-            let pso = gpu()
-                .compile("timeline", source())
-                .and_then(|lib| gpu().render_pipeline(&lib, &PipelineDesc { vs: "tl_vs", fs: "tl_fs", color: &[h.format], blend: Blend::Premul, constants: &[] }));
-            match pso {
+            match pso(h.format) {
                 Ok(p) => {
                     h.enc.pipeline(&p);
                     let (i, k) = (Slice::whole(&buf), Slice::whole(&peaks));
@@ -177,12 +174,19 @@ impl Batch {
         });
     }
 }
+fn pso(f: Fmt) -> Result<RenderPso> {
+    let lib = gpu().compile("timeline", source())?;
+    gpu().render_pipeline(&lib, &PipelineDesc { vs: "tl_vs", fs: "tl_fs", color: &[f], blend: Blend::Premul, constants: &[] })
+}
+/// Ahead of the first timeline of a window of this format.
+pub fn warm(f: Fmt) -> Result<()> {
+    pso(f).map(drop)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn shader_compiles() {
-        let lib = gpu().compile("timeline", source()).unwrap();
-        gpu().render_pipeline(&lib, &PipelineDesc { vs: "tl_vs", fs: "tl_fs", color: &[pn_gpu::fmt::RGBA8], blend: Blend::Premul, constants: &[] }).unwrap();
+        warm(pn_gpu::fmt::RGBA8).unwrap();
     }
 }

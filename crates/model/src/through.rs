@@ -1,5 +1,5 @@
 //! What a cut leaves of a clip: fades that go on in the next part, transitions that reach over it, and which clips are parts of one.
-use crate::edit::content_goes_on;
+use crate::edit::{after_cut, before_cut, content_goes_on};
 use crate::model::*;
 use crate::validate::MAX_T;
 use pn_base::*;
@@ -25,6 +25,17 @@ pub fn last_part(t: &Track, i: usize) -> usize {
         k += 1
     }
     k
+}
+/// What the clip at `i` is a part of: where the transition at its beginning ends, and where the one at its end begins (those that are off are none).
+pub(crate) fn reach(t: &Track, i: usize) -> (Option<Time>, Option<Time>) {
+    let (f, l) = (first_part(t, i), last_part(t, i));
+    let on = |x: &'_ Option<Transition>| x.clone().filter(|h| !h.off && h.dur.0 > 0);
+    let head = on(&t.clips[f].head).map(|h| t.clips[f].start + if t.adjacent_prev(f).is_some() { after_cut(&h) } else { h.dur });
+    let tail = match t.adjacent_next(l) {
+        Some(n) => on(&n.head).map(|h| n.start - before_cut(&h)),
+        None => on(&t.clips[l].tail).map(|h| t.clips[l].end() - h.dur),
+    };
+    (head, tail)
 }
 /// Both sides of a cut show the same fades on: none lies on it, or the one that does goes on.
 pub fn fades_go_on(l: &Clip, r: &Clip) -> bool {
@@ -85,29 +96,40 @@ impl Clip {
             ..Default::default()
         }
     }
+    /// What lies behind the beginning of a fade-in that a cut fell into is shown as far as the clip goes, up to its fade-out.
+    pub(crate) fn rest_of_fade_in(&mut self) {
+        if self.fade_in_part != Beyond::default() {
+            let rest = self.fade_in + self.fade_in_part.after;
+            self.fade_in = rest.min((self.dur - self.fade_out.max(Time::ZERO)).max(Time::ZERO));
+            self.fade_in_part.after = rest - self.fade_in;
+            if self.fade_in.0 == 0 {
+                self.fade_in_part = Beyond::default()
+            }
+        }
+    }
+    /// And what lies in front of the end of a fade-out, as far as the clip goes, up to its fade-in.
+    pub(crate) fn rest_of_fade_out(&mut self) {
+        if self.fade_out_part != Beyond::default() {
+            let rest = self.fade_out + self.fade_out_part.before;
+            self.fade_out = rest.min((self.dur - self.fade_in.max(Time::ZERO)).max(Time::ZERO));
+            self.fade_out_part.before = rest - self.fade_out;
+            if self.fade_out.0 == 0 {
+                self.fade_out_part = Beyond::default()
+            }
+        }
+    }
     /// Fades that fit into it: whole ones become shorter, of one that a cut fell into as much is shown as there is room for. True: nothing changed.
     pub(crate) fn fit_fades(&mut self) -> bool {
         let was = (self.fade_in, self.fade_in_part, self.fade_out, self.fade_out_part, self.life);
-        let whole = |x: Beyond| x == Beyond::default();
         for x in [&mut self.fade_in_part, &mut self.fade_out_part, &mut self.life] {
             (x.before, x.after) = (x.before.clamp(Time::ZERO, MAX_T), x.after.clamp(Time::ZERO, MAX_T))
         }
         let dur = self.dur.max(Time::ZERO);
-        // what lies behind the beginning of a fade-in is shown as far as the clip goes
         self.fade_in = self.fade_in.max(Time::ZERO);
-        if !whole(self.fade_in_part) {
-            let rest = self.fade_in + self.fade_in_part.after;
-            self.fade_in = rest.min((dur - self.fade_out.max(Time::ZERO)).max(Time::ZERO));
-            self.fade_in_part.after = rest - self.fade_in;
-        }
+        self.rest_of_fade_in();
         self.fade_in = self.fade_in.min(dur);
-        // and what lies in front of the end of a fade-out
         self.fade_out = self.fade_out.max(Time::ZERO);
-        if !whole(self.fade_out_part) {
-            let rest = self.fade_out + self.fade_out_part.before;
-            self.fade_out = rest.min(dur - self.fade_in);
-            self.fade_out_part.before = rest - self.fade_out;
-        }
+        self.rest_of_fade_out();
         self.fade_out = self.fade_out.min(dur - self.fade_in);
         if self.fade_in.0 == 0 {
             self.fade_in_part = Beyond::default()

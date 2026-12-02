@@ -147,7 +147,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
 fn row(s: &mut Session, ui: &mut Ui, cmd: &'static str, r: Rect) {
     let t = ui.theme;
     let id = ui.make_id(cmd);
-    let o = ui.interact(r, id, Sense::CLICK);
+    let o = ui.press_row("keys", r, id);
     let on = s.win.record.as_deref() == Some(cmd);
     let lit = ui.row_fill(r, on, o.hovered, false);
     let d = ui.cmds.get(cmd).copied();
@@ -159,7 +159,7 @@ fn row(s: &mut Session, ui: &mut Ui, cmd: &'static str, r: Rect) {
     if s.prefs.keys.contains_key(cmd) {
         let b = c.cut_r(20.0);
         let mid = id.child("modified");
-        let m = ui.interact(b, mid, Sense::CLICK);
+        let m = ui.interact(b, mid, Sense::PART);
         ui.draw.circle(vec2(b.cx(), b.cy()), if m.hovered { 2.5 } else { 2.0 }, if m.hovered { t.text_1 } else { t.text_2 });
         ui.tooltip(&m, tr("keys.reset").text, None, None);
         ui.node(mid, (cmd, "reset"), b, Role::Button, tr("keys.reset").text, |_| {});

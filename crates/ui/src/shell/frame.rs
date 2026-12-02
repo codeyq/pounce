@@ -57,6 +57,7 @@ impl Core {
             self.present_other(id);
         }
         self.app.after_frame(&mut self.ui, &mut self.renderer);
+        super::ax::after(&self.ui);
         self.ui.stats.frames += 1;
         self.ui.stats.hz = v.hz;
     }

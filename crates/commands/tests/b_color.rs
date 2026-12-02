@@ -65,8 +65,9 @@ fn random(seed: u32) -> impl Fn(u32, u32) -> [f32; 3] {
         [0, 1, 2].map(h)
     }
 }
-/// color-lut-export, criterion: a LUT against the grade on random colours, in CIEDE2000. No colour by more than 1 at 65 points; a table of 33 or 17 points is
-/// coarse where a camera's highlights roll off: of those 99 of 100 colours, and the mean.
+/// color-lut-export, criterion: a LUT against the grade on random colours, in CIEDE2000: no colour by more than 1 at 65 points (what is written when no size is
+/// said), and none at 33 with curves in front of it. A table of 33 points by itself is within 1 for 99 of 100 colours, one of 17 for 19 of 20, with curves or
+/// without: the rendering has an edge where a highlight rolls off into white, which a point every half stop does not meet.
 #[test]
 fn a_lut_is_its_grade_on_random_colours() {
     for (space, output) in [("slog3-sgamut3cine", "rec709"), ("dlog-dgamut", "rec709"), ("rec709", "rec709")] {
@@ -77,12 +78,17 @@ fn a_lut_is_its_grade_on_random_colours() {
         r.ok("grade", json!({"op": "set_curve", "clip": format!("clip:{id}"), "curve": "y", "points": [[0, 0.02], [0.4, 0.42], [1, 0.98]]}));
         let shown = r.picture(1.0);
         let lab = Lab::of(output);
-        for size in [17u32, 33, 65] {
-            let f = r.dir.join(format!("{size}.cube"));
-            let o = r.ok("lut", json!({"op": "export", "clip": format!("clip:{id}"), "path": f, "size": size}));
-            assert_eq!(o["size"], size, "{o}");
+        for (size, shaper) in [(None, false), (Some(33u32), true), (Some(33), false), (Some(17), true), (Some(17), false)] {
+            let f = r.dir.join(format!("{}{shaper}.cube", size.unwrap_or(65)));
+            let mut a = json!({"op": "export", "clip": format!("clip:{id}"), "path": f, "shaper": shaper});
+            if let Some(n) = size {
+                a["size"] = json!(n);
+            }
+            let o = r.ok("lut", a);
+            let size = size.unwrap_or(65);
+            assert_eq!((o["size"].clone(), o["shaper"].clone()), (json!(size), json!(shaper)), "{o}");
             let l = pn_color::Lut::load(&f).unwrap();
-            assert_eq!(l.n as u32, size);
+            assert_eq!((l.n as u32, !l.shaper.is_empty()), (size, shaper));
             let (mut worst, mut all) = ((0.0f64, [0.0f32; 3]), vec![]);
             for y in (1..H).step_by(2) {
                 for x in (1..W).step_by(2) {
@@ -97,10 +103,11 @@ fn a_lut_is_its_grade_on_random_colours() {
                 }
             }
             all.sort_by(f64::total_cmp);
-            let (mean, most) = (all.iter().sum::<f64>() / all.len() as f64, all[all.len() * 99 / 100]);
-            let what = format!("{space} {size}: mean {mean:.3}, 99 of 100 {most:.3}, worst {:.3} at {:?}", worst.0, worst.1);
+            let of = |share: f64| all[((all.len() - 1) as f64 * share) as usize];
+            let mean = all.iter().sum::<f64>() / all.len() as f64;
+            let what = format!("{space} {size} {shaper}: mean {:.3}, 19 of 20 {:.3}, 99 of 100 {:.3}, worst {:.3} at {:?}", mean, of(0.95), of(0.99), worst.0, worst.1);
             println!("{what}");
-            assert!(match size { 65 => worst.0 <= 1.0, 33 => most <= 1.0, _ => mean <= 1.0 }, "{what}");
+            assert!(match (size, shaper) { (65, _) | (33, true) => worst.0 <= 1.0, (33, _) => of(0.99) <= 1.0 && worst.0 <= 1.1, _ => of(0.95) <= 1.0 && worst.0 <= 2.4 }, "{what}");
         }
     }
 }
@@ -601,4 +608,107 @@ fn a_perturbed_picture_is_matched() {
         said.push((name, was, is));
     }
     assert!(said.iter().all(|s| s.1 > 2.5 && s.2 <= 2.0), "{said:?}");
+}
+/// color-match, "contrast": the same picture with four fifths and six fifths of its contrast about grey is matched within 2, and by its contrast.
+#[test]
+fn a_flatter_and_a_harder_picture_are_matched() {
+    let patch = |x: u32, y: u32| -> [f32; 3] {
+        let k = y / 8 * 8 + x / 8;
+        let l = 0.04 + 0.4 * ((k * 7 % 48) as f32 / 47.0);
+        let a = k as f32 * 2.399;
+        let s = if k % 3 == 0 { 0.0 } else { 0.2 };
+        [l * (1.0 + s * a.cos()), l * (1.0 + s * (a + 2.1).cos()), l * (1.0 + s * (a + 4.2).cos())]
+    };
+    let code = |l: [f32; 3]| l.map(|v| v.clamp(0.0, 1.0).powf(1.0 / 2.4));
+    let mut said = vec![];
+    for (name, slope) in [("flatter", 0.8f32), ("harder", 1.2)] {
+        let (r, a) = Rig::new(&format!("contrast-{name}"), "rec709", |x, y| code(patch(x, y)));
+        let b = r.still("other", "rec709", |x, y| code(patch(x, y).map(|v| 0.18 * (v / 0.18).powf(slope))));
+        let lab = Lab::of(&r.app.project().color.output);
+        let apart = |p: &Image, q: &Image| -> f64 {
+            let v: Vec<f64> = (0..48u32).map(|k| ((k / 8 * 8 + 4) * W + k % 8 * 8 + 4) as usize).map(|i| de2000(lab.at(p.px[i]), lab.at(q.px[i]))).collect();
+            v.iter().sum::<f64>() / v.len() as f64
+        };
+        let (want, before) = (r.picture(1.0), r.picture(3.0));
+        let o = r.ok("grade", json!({"op": "match", "clips": [format!("clip:{b}")], "reference": format!("clip:{a}")}));
+        let (was, is) = (apart(&before, &want), apart(&r.picture(3.0), &want));
+        let c = o["matched"][0]["contrast"].as_f64().unwrap();
+        println!("{name}: {was:.2} before, {is:.2} after, contrast {c}");
+        said.push((name, was, is, c, 1.0 / slope as f64));
+    }
+    assert!(said.iter().all(|s| s.1 > 2.0 && s.2 <= 1.0 && (s.3 > 1.0) == (s.4 > 1.0) && (s.3 - 1.0).abs() > 0.05), "{said:?}");
+}
+/// color-match, "palette": a reference whose hues were turned, taken out and lifted by hue, which no exposure or white can follow, is matched within 2 of
+/// CIEDE2000 by hue curves in a node of its own, which a second match takes the place of. "Statistics in working space": of a log clip against another, in the codes
+/// of the space that the nodes work in; what is said is that space.
+#[test]
+fn a_palette_is_matched_in_the_working_space() {
+    let patch = |x: u32, y: u32| -> [f32; 3] {
+        // skin, leaves, sky, brick, sand and grey, each in eight tones: what a place has
+        let k = y / 8 * 8 + x / 8;
+        let l = 0.08 + 0.35 * ((k / 6) as f32 / 7.0);
+        let (hue, s) = [(0.06f32, 0.35f32), (0.30, 0.5), (0.58, 0.5), (0.0, 0.6), (0.12, 0.45), (0.0, 0.0)][(k % 6) as usize];
+        let a = (hue + 0.01 * ((k / 6) as f32 - 3.5) / 3.5) * std::f32::consts::TAU;
+        [l * (1.0 + s * a.cos()), l * (1.0 + s * (a - 2.094).cos()), l * (1.0 + s * (a + 2.094).cos())]
+    };
+    let code = |l: [f32; 3]| l.map(|v| v.clamp(0.0, 1.0).powf(1.0 / 2.4));
+    let mut said = vec![];
+    for (name, values) in [
+        ("hues", json!([["hue_hue", [[0.05, 0.62], [0.3, 0.36], [0.58, 0.64]]]])),
+        ("saturation", json!([["hue_sat", [[0.05, 0.3], [0.3, 0.75], [0.58, 0.3]]]])),
+        ("all", json!([["hue_hue", [[0.05, 0.6], [0.3, 0.4], [0.58, 0.55]]], ["hue_sat", [[0.05, 0.4], [0.3, 0.65], [0.58, 0.4]]], ["hue_lum", [[0.05, 0.53], [0.3, 0.5], [0.58, 0.45]]]])),
+    ] {
+        let (r, a) = Rig::new(&format!("palette-{name}"), "rec709", |x, y| code(patch(x, y)));
+        let b = r.still("other", "rec709", |x, y| code(patch(x, y)));
+        r.ok("grade_node", json!({"op": "add", "clip": format!("clip:{a}")}));
+        for c in values.as_array().unwrap() {
+            r.ok("grade", json!({"op": "set_curve", "clip": format!("clip:{a}"), "curve": c[0], "points": c[1]}));
+        }
+        let lab = Lab::of(&r.app.project().color.output);
+        let apart = |p: &Image, q: &Image| -> f64 {
+            let v: Vec<f64> = (0..48u32).map(|k| ((k / 8 * 8 + 4) * W + k % 8 * 8 + 4) as usize).map(|i| de2000(lab.at(p.px[i]), lab.at(q.px[i]))).collect();
+            v.iter().sum::<f64>() / v.len() as f64
+        };
+        let (want, before) = (r.picture(1.0), apart(&r.picture(3.0), &r.picture(1.0)));
+        // without the palette it stays apart
+        r.ok("grade", json!({"op": "match", "clips": [format!("clip:{b}")], "reference": format!("clip:{a}")}));
+        let basic = apart(&r.picture(3.0), &want);
+        r.ok("history", json!({"op": "undo"}));
+        let pos = r.app.engine.doc.position().0;
+        let o = r.ok("grade", json!({"op": "match", "clips": [format!("clip:{b}")], "reference": format!("clip:{a}"), "method": "palette"}));
+        assert_eq!(r.app.engine.doc.position().0, pos + 1, "one step");
+        let is = apart(&r.picture(3.0), &want);
+        // what is set can be edited: curves of a node with a name; a second match takes its place
+        let nodes = |r: &Rig| r.clip(b).grade.clone().unwrap().nodes.iter().filter(|n| n.label == "Palette match").cloned().collect::<Vec<_>>();
+        assert!(nodes(&r).len() == 1 && nodes(&r)[0].curves != Curves::default() && o["matched"][0]["palette"]["families"].as_u64().unwrap() >= 3, "{o}");
+        assert!(o["taken"].as_str().unwrap().contains("working space (davinci-intermediate)"), "{o}");
+        r.ok("grade", json!({"op": "match", "clips": [format!("clip:{b}")], "reference": format!("clip:{a}"), "method": "palette"}));
+        assert_eq!(nodes(&r).len(), 1);
+        println!("{name}: {before:.2} before, {basic:.2} without the palette, {is:.2} with it; {}", o["matched"][0]);
+        said.push((name, before, basic, is));
+    }
+    assert!(said.iter().all(|s| s.1 > 2.0 && s.3 <= 2.0 && s.3 < s.2 * 0.6), "{said:?}");
+}
+/// The same two log pictures against each other: by the numbers of the working space, which the answer says, and by those of the display when that is asked.
+#[test]
+fn a_match_says_whose_numbers_it_took() {
+    let log = |x: u32, y: u32, gain: f32| random(5)(x / 8, y / 8).map(|v| pn_color::space("slog3-sgamut3cine").tf.encode((0.02 + 0.6 * v as f64) * gain as f64) as f32);
+    let (r, a) = Rig::new("match-log", "slog3-sgamut3cine", |x, y| log(x, y, 1.0));
+    let b = r.still("other", "slog3-sgamut3cine", |x, y| log(x, y, 0.5));
+    let call = |v: Value| r.ok("grade", json!({"op": "match", "clips": [format!("clip:{b}")], "reference": format!("clip:{a}"), "space": v}));
+    let e = |r: &Rig| r.clip(b).grade.as_ref().unwrap().nodes[0].params.value(schemas::node(), "exposure", Time::ZERO)[0];
+    let o = call(json!("working"));
+    assert!(o["taken"].as_str().unwrap().contains("in the working space (davinci-intermediate)") && (e(&r) - 1.0).abs() < 0.05, "a stop of light: {} {o}", e(&r));
+    // a stop of light is as far in the codes of that space, and in no other: 0.0733 in DaVinci Intermediate
+    let far = |o: &Value| o["matched"][0]["distance_before"].as_f64().unwrap();
+    let di = far(&o);
+    assert!((0.066..0.082).contains(&di), "{o}");
+    r.ok("color_manage", json!({"op": "set", "values": {"working": "acescct"}}));
+    let o = call(json!("working"));
+    assert!((far(&o) - di).abs() > 0.02, "{di} {o}");
+    assert!(o["taken"].as_str().unwrap().contains("in the working space (acescct)") && (e(&r) - 1.0).abs() < 0.05, "{} {o}", e(&r));
+    let o = call(json!("shown"));
+    assert!(o["taken"].as_str().unwrap().contains("as they are shown"), "{o}");
+    let no = r.app.call(&Ctx { actor: "cli", ..Ctx::none() }, "grade", json!({"op": "match", "clips": [format!("clip:{b}")], "reference": format!("clip:{a}"), "space": "shown", "method": "palette"})).map(|o| o.json);
+    assert!(no.is_err_and(|e| format!("{e:#}").contains("method=palette is of the working space")));
 }

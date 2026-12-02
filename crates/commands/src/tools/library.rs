@@ -7,15 +7,17 @@ use std::path::{Path, PathBuf};
 
 pub fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "library", title: "Looks and presets", zh: "风格与预设", core: false, ro: false, destr: false, idem: false, ops: &["list", "save", "set", "reset", "order", "duplicate", "remove", "restore", "export", "import", "default"],
-            desc: "What a person keeps about looks and presets, the same for every project. Keys: lut:<path>, lut:builtin:<id>, fx:<effect>, afx:<audio effect>, transition:<id>, title:<preset>, generator:<id>, own:<n> (a preset of one's own). op=list(kind?, text?) own presets and everything that was changed; save(name, from: fx:88 | clip:12 (title, generator; kind=fx or afx: all its effects, kept as one preset) | track:A1, track:V1, timeline, group:5, master (all of theirs) | track:S1 (look of captions) | transition of clip:12 with edge, or type: fx:gaussian_blur with values) makes a preset of one's own (effects with their keyframes, from the beginning of the clip, and their outlines), which is used by its key: fx(op=add, type), transition(op=preset_apply, preset), title(op=add or set, preset), subtitle(op=style, preset), place(source: preset or generator) ; set(keys, name?, mix? strength a LUT is applied with, values? of own presets) ; reset(keys) as delivered; order(keys in their new order) inside a list; duplicate(keys, folder?, name?) LUT files are copied in Pounce's library, presets become presets of one's own; remove(keys) own presets and LUT files of Pounce's library are kept aside, other LUTs are only out of the lists, built-in presets stay; restore(keys?) puts back what was removed; export(keys, path .pouncepresets) own presets as a file, import(path, defaults? also takes over what they are the defaults of); default(keys: own:3 = its effect starts with it, fx:gaussian_blur = as delivered again).",
-            schema: || obj(json!({"keys": strs("Library items."), "name": st("Name."), "mix": super::num("0..1"), "values": free("Parameters of an own preset."), "from": st("fx:88, clip:12, track:S1."), "edge": en(&["head", "tail"], "Transition of a clip."), "type": st("fx:gaussian_blur, title:lower_third, caption:karaoke ..."), "kind": st("Only this kind."), "text": st("Filter by name."), "folder": st("Folder of Pounce's LUT library for copies."), "path": st("File of presets."), "overwrite": boolean("Replace an existing file."), "defaults": boolean("import: take over the defaults of the file too."), "timeline": tl_s()})), run }.into(),
+        D { name: "library", title: "Looks and presets", zh: "风格与预设", core: false, ro: false, destr: false, idem: false, ops: &["list", "save", "apply", "set", "reset", "order", "duplicate", "remove", "restore", "export", "import", "default"],
+            desc: "What a person keeps about looks and presets, the same for every project. Keys: lut:<path>, lut:builtin:<id>, fx:<effect>, afx:<audio effect>, transition:<id>, title:<preset>, generator:<id>, own:<n> (a preset of one's own). op=list(kind?, text?) own presets and everything that was changed; save(name, from: fx:88 | clip:12 (title, generator; kind=fx or afx: all its effects, kept as one preset) | track:A1, track:V1, timeline, group:5, master (all of theirs) | track:S1 (look of captions) | transition of clip:12 with edge | clip:12 with kind=section and section: one section of its inspector, with its keyframes | or type: fx:gaussian_blur with values) makes a preset of one's own (effects with their keyframes, from the beginning of the clip, and their outlines), which is used by its key: fx(op=add, type), transition(op=preset_apply, preset), title(op=add or set, preset), subtitle(op=style, preset), place(source: preset or generator), a section: apply(keys, clips) writes it into clips: they have then what it says, and of that section nothing else ; set(keys, name?, mix? strength a LUT is applied with, values? of own presets) ; reset(keys) as delivered; order(keys in their new order) inside a list; duplicate(keys, folder?, name?) LUT files are copied in Pounce's library, presets become presets of one's own; remove(keys) own presets and LUT files of Pounce's library are kept aside, other LUTs are only out of the lists, built-in presets stay, a template of titles and graphics (generator:template:<name>) is kept aside; restore(keys?) puts back what was removed; export(keys, path .pouncepresets) own presets as a file, import(path, defaults? also takes over what they are the defaults of); default(keys: own:3 = its effect starts with it, fx:gaussian_blur = as delivered again).",
+            schema: || obj(json!({"keys": strs("Library items."), "name": st("Name."), "mix": super::num("0..1"), "values": free("Parameters of an own preset."), "from": st("fx:88, clip:12, track:S1."), "edge": en(&["head", "tail"], "Transition of a clip."), "type": st("fx:gaussian_blur, title:lower_third, caption:karaoke ..."), "kind": st("Only this kind."), "section": st("transform, crop, composite, lens, stabilization, volume, pitch ..."), "clips": clips_s(), "text": st("Filter by name."), "folder": st("Folder of Pounce's LUT library for copies."), "path": st("File of presets."), "overwrite": boolean("Replace an existing file."), "defaults": boolean("import: take over the defaults of the file too."), "timeline": tl_s()})), run }.into(),
     ]
 }
+/// How a template of the library is called among its keys.
+const TEMPLATE: &str = "generator:template:";
 fn library_folder() -> PathBuf {
     pn_engine::looks::library_folder()
 }
-fn in_library(p: &Path) -> bool {
+pub(super) fn in_library(p: &Path) -> bool {
     p.starts_with(library_folder()) && !p.starts_with(library_folder().join(".Removed"))
 }
 fn own_json(s: &Shelf, o: &Own) -> Value {
@@ -30,7 +32,7 @@ fn own_json(s: &Shelf, o: &Own) -> Value {
     v
 }
 /// What Pounce calls a preset; Err when there is none.
-fn delivered(key: &str) -> Result<(String, String, String)> {
+pub(super) fn delivered(key: &str) -> Result<(String, String, String)> {
     let (k, id) = key.split_once(':').with_context(|| format!("'{key}' is not a key like fx:gaussian_blur"))?;
     if let Some(o) = lib::delivered().iter().find(|o| o.key() == key) {
         return Ok((o.kind.clone(), o.base.clone(), o.name.clone()));
@@ -55,6 +57,14 @@ fn checked(kind: &str, base: &str, v: &Map<String, Value>) -> Result<Map<String,
         "afx" => schemas::audio_fx(base),
         "transition" => schemas::transition(base),
         "generator" => schemas::generator(base),
+        "section" => {
+            let (s, group) = section_of(base)?;
+            if let Some(k) = v.keys().find(|k| s.def(k).is_none_or(|d| d.group != group)) {
+                bail!("{k} is not in the section {group}")
+            }
+            Some(s)
+        }
+        "lens" => Some(lens_schema()),
         _ => Some(schemas::title()),
     }
     .with_context(|| format!("there is no {kind} {base}"))?;
@@ -75,14 +85,105 @@ fn checked(kind: &str, base: &str, v: &Map<String, Value>) -> Result<Map<String,
     }
     Ok(out)
 }
-/// Effects are kept with their keyframes, counted from the beginning of what is seen of the clip. What is drawn by itself (titles, generators, transitions) is
-/// kept as values.
+/// Effects and sections are kept with their keyframes, counted from the beginning of what is seen of the clip. What is drawn by itself (titles, generators,
+/// transitions) is kept as values.
 fn has_keys(kind: &str) -> bool {
-    matches!(kind, "fx" | "afx")
+    matches!(kind, "fx" | "afx" | "section")
+}
+/// Sections of the inspector of a clip: ("picture.transform" | "sound.volume"): the table and the group in it.
+fn section_of(base: &str) -> Result<(&'static ParamSchema, &'static str)> {
+    let (half, group) = base.split_once('.').unwrap_or(("", base));
+    let s = match half {
+        "picture" => schemas::clip_video(),
+        "sound" => schemas::clip_audio(),
+        _ => bail!("'{base}' is no section: picture.transform, sound.volume ..."),
+    };
+    let g = s.defs.iter().find(|d| d.group == group).map(|d| d.group).with_context(|| format!("there is no section '{group}': {}", sections(s).join(", ")))?;
+    Ok((s, g))
+}
+fn sections(s: &ParamSchema) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = vec![];
+    s.defs.iter().map(|d| d.group).for_each(|g| {
+        if !v.contains(&g) {
+            v.push(g)
+        }
+    });
+    v
+}
+/// One section of a clip as a preset.
+fn section(app: &App, a: &Args, from: &str) -> Result<Taken> {
+    let q = app.seq(a)?;
+    let id = match super::params::resolve(app, &q, from)? {
+        super::params::Target::Clip(id) => id,
+        _ => bail!("a section is one of a clip: {from} is none"),
+    };
+    let (t, _, c) = q.find(id).context("clip")?;
+    let name = a.need("section")?;
+    let sound = t.kind == TrackKind::Audio;
+    let (s, set) = if sound { (schemas::clip_audio(), &c.audio) } else { (schemas::clip_video(), &c.video) };
+    let g = sections(s).into_iter().find(|g| *g == name).with_context(|| format!("{} has no section '{name}': {}", cid(id), sections(s).join(", ")))?;
+    let mut v = values(&moved(set, Time::ZERO - c.local_time(c.start)), s, true);
+    v.retain(|k, _| s.def(k).is_some_and(|d| d.group == g));
+    let title = c.name.trim();
+    Ok(Taken::plain("section", &format!("{}.{g}", if sound { "sound" } else { "picture" }), v, &format!("{g} · {}", if title.is_empty() { "clip" } else { title })))
+}
+/// Clips get what presets of sections say, and of those sections nothing else.
+fn apply(app: &App, a: &Args) -> Result<Value> {
+    let q = app.seq(a)?;
+    let (keys, clips) = (need_keys(a)?, a.need_clips("clips", app, &q)?);
+    let shelf = lib::shelf();
+    let list = keys
+        .iter()
+        .map(|k| {
+            let o = shelf.own(k).with_context(|| format!("there is no preset {k}"))?;
+            ensure!(o.kind == "section", "{k} is a preset of a {}: op=apply is for sections (fx, transition, title and place use the others)", o.kind);
+            let (s, g) = section_of(&o.base)?;
+            Ok((o.name.clone(), o.base.starts_with("sound."), s, g, o.values.clone()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let sound = |id: Id| q.find(id).is_some_and(|f| f.0.kind == TrackKind::Audio);
+    for (name, of_sound, ..) in &list {
+        ensure!(clips.iter().any(|c| sound(*c) == *of_sound), "'{name}' is of {}, and none of the clips is", if *of_sound { "sound" } else { "a picture" });
+    }
+    let (done, info) = app.mutate(a, "Apply preset", |p| {
+        let mut done = vec![];
+        for id in &clips {
+            for (_, of_sound, s, g, v) in list.iter().filter(|l| l.1 == sound(*id)) {
+                let c = p.clip_mut(q.id, *id)?;
+                let from = c.local_time(c.start);
+                let mut set = ParamSet::default();
+                for (k, x) in v {
+                    crate::value::set(&mut set, s, k, x, None, None)?
+                }
+                let set = moved(&set, from);
+                let own = if *of_sound { &mut c.audio } else { &mut c.video };
+                s.defs.iter().filter(|d| d.group == *g).for_each(|d| own.reset(d.id));
+                own.merge(&set);
+                done.push(cid(*id))
+            }
+        }
+        Ok(done)
+    })?;
+    Ok(with(info, json!({"applied": done})))
+}
+/// What a lens does to a picture.
+pub(super) fn lens_schema() -> &'static ParamSchema {
+    use pn_model::ParamDef;
+    static DEFS: std::sync::LazyLock<Vec<ParamDef>> = std::sync::LazyLock::new(|| {
+        let of = |s: &'static ParamSchema, id: &str| s.def(id).cloned();
+        let fringe = schemas::video_fx("chromatic_correction");
+        let mut v: Vec<ParamDef> = of(schemas::clip_video(), "distort").into_iter().collect();
+        v.extend(fringe.into_iter().flat_map(|s| ["red", "blue", "purple", "green", "radius"].into_iter().filter_map(move |k| of(s, k))));
+        let text = |id: &'static str, en: &'static str, zh: &'static str| ParamDef { id, en, zh, ty: ParamType::Str, ..v[0].clone() };
+        v.extend([text("camera", "Camera", "摄影机"), text("lens", "Lens", "镜头"), text("focal_length", "Focal length", "焦距")].map(|d| ParamDef { def: [0.0; 4], ..d }));
+        v
+    });
+    static S: std::sync::LazyLock<ParamSchema> = std::sync::LazyLock::new(|| ParamSchema { id: "lens", en: "Lens", zh: "镜头", category: "lens", flags: 0, defs: DEFS.as_slice() });
+    &S
 }
 /// Values that differ from the default, as a preset keeps them: with keyframes, or with the value at their first.
 fn values(p: &ParamSet, s: &'static ParamSchema, keys: bool) -> Map<String, Value> {
-    let plain = |v: Value| if !keys && v.get("keys").is_some() { v["value"].clone() } else { v };
+    let plain = |v: Value| if !keys && (v.get("keys").is_some() || v.get("axes").is_some()) { v["value"].clone() } else { v };
     let mut m: Map<String, Value> = p.to_view(s, None).as_object().cloned().unwrap_or_default().into_iter().map(|(k, v)| (k, plain(v))).filter(|x| !x.1.is_null()).collect();
     // a link names things of its project
     for v in m.values_mut().filter(|v| v.get("link").is_some()) {
@@ -92,23 +193,22 @@ fn values(p: &ParamSet, s: &'static ParamSchema, keys: bool) -> Map<String, Valu
     m
 }
 /// Keyframes that count from another moment.
-fn moved(p: &ParamSet, s: &'static ParamSchema, by: Time) -> ParamSet {
+fn moved(p: &ParamSet, by: Time) -> ParamSet {
     let mut q = p.clone();
     if by != Time::ZERO {
-        for d in s.defs.iter().filter(|d| p.animated(d.id)) {
-            let k = p.keys(d.id).into_iter().flat_map(|k| k.iter()).map(|k| Keyframe { t: k.t + by, ..k.clone() }).collect();
-            if let Err(e) = q.set_keys(s, d.id, k) {
-                logw!("library", "{}.{}: {e:#}", s.id, d.id)
-            }
-        }
+        q.map_key_times(|t| t + by)
     }
     q
 }
 /// An effect as a preset keeps it. `from`: the moment its keyframes count from.
 fn part_of(e: &Effect, audio: bool, from: Time) -> Result<lib::Part> {
+    // (repaired samples are of a recording: by its number in this project nothing is found elsewhere)
+    let mut own = e.clone();
+    pn_model::samples::renamed(std::slice::from_mut(&mut own), &mut |_| None, &mut |_| None);
+    let e = &own;
     let s = if audio { schemas::audio_fx(&e.kind) } else { schemas::video_fx(&e.kind) };
     let s = s.with_context(|| if e.kind == "comp" { "a composition is kept with title op=template_save, not as a preset of an effect".to_string() } else { format!("there is no effect '{}' here", e.kind) })?;
-    let place = moved(&e.mask_params, schemas::window(), Time::ZERO - from);
+    let place = moved(&e.mask_params, Time::ZERO - from);
     let masks = e
         .masks
         .iter()
@@ -119,7 +219,7 @@ fn part_of(e: &Effect, audio: bool, from: Time) -> Result<lib::Part> {
             serde_json::to_value(m)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(lib::Part { base: e.kind.clone(), off: !e.enabled, values: values(&moved(&e.params, s, Time::ZERO - from), s, true), masks, place: values(&place, schemas::window(), true) })
+    Ok(lib::Part { base: e.kind.clone(), off: !e.enabled, values: values(&moved(&e.params, Time::ZERO - from), s, true), masks, place: values(&place, schemas::window(), true) })
 }
 /// The effect a part of a preset makes, on a clip whose picture begins at `from` of its own time. Ids of outlines are new.
 pub(super) fn effect_of(p: &mut Project, x: &lib::Part, audio: bool, from: Time) -> Result<Effect> {
@@ -129,12 +229,12 @@ pub(super) fn effect_of(p: &mut Project, x: &lib::Part, audio: bool, from: Time)
     for (k, v) in &x.values {
         crate::value::set(&mut set, s, k, v, None, None)?
     }
-    e.params = moved(&set, s, from);
+    e.params = moved(&set, from);
     let mut place = ParamSet::default();
     for (k, v) in &x.place {
         crate::value::set(&mut place, schemas::window(), k, v, None, None)?
     }
-    e.mask_params = moved(&place, schemas::window(), from);
+    e.mask_params = moved(&place, from);
     for v in &x.masks {
         let m: pn_model::vector::VShape = serde_json::from_value(v.clone()).context("an outline of the preset cannot be read")?;
         let mut m = m.repaired().context("the preset has a damaged outline")?;
@@ -191,6 +291,8 @@ fn taken(app: &App, a: &Args, from: &str) -> Result<Taken> {
         None | Some("") => None,
         Some("fx") => Some(false),
         Some("afx") => Some(true),
+        Some("section") => return section(app, a, from),
+        Some("lens") => bail!("a profile of a lens is kept with lens(op=save, clip)"),
         Some(k @ ("transition" | "title" | "generator" | "caption")) => {
             ensure!(!from.starts_with("fx:"), "{from} is an effect, not a {k}");
             None
@@ -403,7 +505,7 @@ fn need_keys(a: &Args) -> Result<Vec<String>> {
     Ok(v)
 }
 /// A copy of a LUT as a file of the library: beside it, or in a folder of the library.
-fn copy_lut(path: &str, folder: Option<&str>) -> Result<PathBuf> {
+pub(super) fn copy_lut(path: &str, folder: Option<&str>) -> Result<PathBuf> {
     let root = library_folder();
     let from = if path.starts_with("builtin:") { PathBuf::from(path) } else { abs_path(path) };
     let dir = match folder {
@@ -465,6 +567,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let s = lib::shelf();
             own_json(&s, s.own(&key).context("not saved")?)
         }
+        "apply" => apply(app, a)?,
         "export" => export(app, a)?,
         "import" => import(a)?,
         "default" => default(a)?,
@@ -569,11 +672,17 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "remove" => {
             let keys = need_keys(a)?;
-            let (mut removed, mut hidden, mut files) = (vec![], vec![], vec![]);
+            let (mut removed, mut hidden, mut files, mut templates) = (vec![], vec![], vec![], vec![]);
             for k in &keys {
                 match k.strip_prefix("lut:") {
                     Some(p) if !p.starts_with("builtin:") && in_library(&abs_path(p)) => files.push(p.to_string()),
                     Some(_) => hidden.push(k.clone()),
+                    None if k.starts_with(TEMPLATE) => {
+                        super::title_templates::has(&k[TEMPLATE.len()..])?;
+                        if !templates.contains(k) {
+                            templates.push(k.clone())
+                        }
+                    }
                     None => {
                         ensure!(k.starts_with("own:"), "{k} is built in and stays; it can be switched off");
                         removed.push(k.clone())
@@ -592,7 +701,13 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 Ok(())
             })?;
+            for k in &templates {
+                super::title_templates::take_out(&k[TEMPLATE.len()..])?
+            }
             let mut o = json!({"removed_presets": removed, "hidden": hidden});
+            if !templates.is_empty() {
+                o["templates"] = json!(templates)
+            }
             if !files.is_empty() {
                 o["removed"] = app.call(&Ctx::none(), "lut", json!({"op": "remove", "paths": files}))?.json["removed"].clone();
             }
@@ -600,6 +715,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "restore" => {
             let keys = a.strings("keys");
+            // (first: what cannot be done is refused before anything else comes back)
+            let names: Vec<&str> = keys.iter().filter_map(|k| k.strip_prefix(TEMPLATE)).collect();
+            let templates = super::title_templates::bring_back((!keys.is_empty()).then_some(&names))?;
             let wanted = |k: &str| keys.is_empty() || keys.iter().any(|x| x == k);
             let (own, shown) = lib::edit(|s| {
                 let (back, rest): (Vec<Own>, Vec<Own>) = std::mem::take(&mut s.removed).into_iter().partition(|o| wanted(&o.key()));
@@ -616,6 +734,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             })?;
             let files: Vec<&str> = keys.iter().filter_map(|k| k.strip_prefix("lut:")).filter(|p| !p.starts_with("builtin:") && in_library(Path::new(p))).collect();
             let mut o = json!({"presets": own, "shown": shown});
+            if !templates.is_empty() {
+                o["templates"] = json!(templates.iter().map(|n| format!("{TEMPLATE}{n}")).collect::<Vec<_>>())
+            }
             if keys.is_empty() || !files.is_empty() {
                 let mut b = json!({"op": "restore"});
                 if !files.is_empty() {

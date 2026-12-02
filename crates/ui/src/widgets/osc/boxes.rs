@@ -10,8 +10,11 @@ pub struct BoxGeom {
     /// Degrees, clockwise.
     pub rotation: f32,
     pub anchor: Vec2,
-    /// Softness: ellipse [inside, outside], rectangle [left, right, top, bottom], as a share of the half size.
+    /// Softness: ellipse [inside, outside], rectangle [left, right, top, bottom], as a share of the half size; the same on every side
+    /// (`Soft::Even`): how far it reaches in picture pixels, to the inside and to the outside.
     pub soft: [f32; 4],
+    /// How round the corners of `BoxOpts::round` are, in picture pixels.
+    pub radius: f32,
 }
 impl BoxGeom {
     pub fn corner(&self, i: u8) -> Vec2 {
@@ -32,6 +35,8 @@ pub enum Soft {
     Radial,
     /// One value per side (rectangle).
     Sides,
+    /// One value for all sides, to both hands of the outline (crop).
+    Even,
 }
 /// Which handles a box has.
 #[derive(Copy, Clone, Debug)]
@@ -41,22 +46,26 @@ pub struct BoxOpts<'a> {
     pub sides: bool,
     pub rotate: bool,
     pub anchor: bool,
+    /// Its inside and its outline are pressed. Otherwise they belong to what lies in it, and only the handles are its own.
+    pub body: bool,
     /// A pull of the outline moves the side that is pulled (of an ellipse: both axes). Otherwise the outline belongs to the body.
     pub line: bool,
     /// The sides and corners that are pulled land on the targets too, not only what is moved.
     pub land: bool,
     pub soft: Soft,
+    /// The box whose corners are round (`BoxGeom::radius`), drawn as dashed arcs with a diamond.
+    pub round: Option<BoxGeom>,
     /// Size at 100 %: ⌘ lands on 25, 50, 75, 100, 150, 200 % of it.
     pub natural: Vec2,
     pub look: OscLook<'a>,
 }
 impl<'a> BoxOpts<'a> {
     pub fn transform(look: OscLook<'a>, natural: Vec2) -> Self {
-        BoxOpts { shape: BoxShape::Rect, corners: true, sides: true, rotate: true, anchor: true, line: false, land: false, soft: Soft::None, natural, look }
+        BoxOpts { shape: BoxShape::Rect, corners: true, sides: true, rotate: true, anchor: true, body: true, line: false, land: false, soft: Soft::None, round: None, natural, look }
     }
     pub fn window(look: OscLook<'a>, shape: BoxShape) -> Self {
         let soft = if shape == BoxShape::Ellipse { Soft::Radial } else { Soft::Sides };
-        BoxOpts { shape, corners: true, sides: true, rotate: true, anchor: true, line: true, land: false, soft, natural: vec2(0.0, 0.0), look }
+        BoxOpts { shape, corners: true, sides: true, rotate: true, anchor: true, body: true, line: true, land: false, soft, round: None, natural: vec2(0.0, 0.0), look }
     }
 }
 #[cfg(test)]
@@ -157,12 +166,21 @@ pub fn box_drag(s: &BoxGeom, part: OscPart, from: Vec2, to: Vec2, turn: f32, ste
             match i {
                 4 => g.soft[0] = (s.soft[0] - radial(s, from, to)).clamp(0.0, 1.0),
                 5 => g.soft[1] = (s.soft[1] + radial(s, from, to)).max(0.0),
+                6 | 7 => {
+                    // how far it is out of the nearest side
+                    let out = |p: Vec2| {
+                        let l = rot(p - s.center, -s.rotation);
+                        (l.x.abs() - h.x).max(l.y.abs() - h.y)
+                    };
+                    let d = out(to) - out(from);
+                    g.soft[0] = (s.soft[0] + if i == 6 { -d } else { d }).max(0.0);
+                }
                 0 => g.soft[0] = (s.soft[0] - dl.x / h.x.max(1.0)).max(0.0),
                 1 => g.soft[1] = (s.soft[1] + dl.x / h.x.max(1.0)).max(0.0),
                 2 => g.soft[2] = (s.soft[2] - dl.y / h.y.max(1.0)).max(0.0),
                 _ => g.soft[3] = (s.soft[3] + dl.y / h.y.max(1.0)).max(0.0),
             }
-            if stepped {
+            if stepped && !matches!(i, 6 | 7) {
                 for x in &mut g.soft {
                     *x = (*x * 20.0).round() / 20.0;
                 }
@@ -171,6 +189,14 @@ pub fn box_drag(s: &BoxGeom, part: OscPart, from: Vec2, to: Vec2, turn: f32, ste
         _ => {}
     }
     g
+}
+/// Which of the numbers of a softness a part is.
+fn soft_index(i: u8) -> usize {
+    match i {
+        4 | 6 | 7 => 0,
+        5 => 1,
+        i => i as usize & 3,
+    }
 }
 impl Gizmos {
     /// Box with corners, sides, rotation, anchor and softness.
@@ -215,8 +241,8 @@ impl Gizmos {
         let locked = o.look.locked.is_some();
         let m = ui.input.mouse;
         let path = self.outline(g, o.shape, 1.0, 1.0, ui.draw.scale);
-        let near = path_distance(&path, true, m).0 <= 6.0;
-        let inside = inside_poly(&path, m);
+        let near = o.body && path_distance(&path, true, m).0 <= 6.0;
+        let inside = o.body && inside_poly(&path, m);
         if near && !o.look.subject {
             self.sibling.set(true);
         }
@@ -256,8 +282,8 @@ impl Gizmos {
         }
         let live = dragged_part::<BoxGeom>(ui, id);
         let mut parts = vec![(OscPart::Body, body)];
-        for l in lines.iter().filter(|l| matches!(l.part, OscPart::Softness(_)) && !l.pts.is_empty()) {
-            self.soft(ui, &l.pts, l.closed);
+        for l in lines.iter().filter(|l| matches!(l.part, OscPart::Softness(_) | OscPart::Radius)) {
+            l.pieces().for_each(|p| self.soft(ui, p, l.closed));
         }
         for (p, r) in self.pulled(ui, id, &lines) {
             out.hovered |= r.hovered;
@@ -270,7 +296,7 @@ impl Gizmos {
         let hs = vec2((g.size.x * 0.5 * sc.x).max(18.0) / sc.x, (g.size.y * 0.5 * sc.y).max(18.0) / sc.y);
         let at = |p: Vec2| self.map.to_screen(g.center + rot(p, g.rotation));
         let angle = g.rotation;
-        if o.soft != Soft::None {
+        if o.soft != Soft::None || o.round.is_some() {
             self.box_soft(ui, g, o, live, &mut parts);
         }
         if o.sides {
@@ -357,9 +383,12 @@ impl Gizmos {
             |s| s.anchor,
             |ui, s, part, pull| {
                 // the place is that of the frame, also where the plane is tilted; everything else lies on the plane
-                let map = if matches!(part, OscPart::Body | OscPart::Anchor) { PictureMap { warp: None, ..self.map } } else { self.map };
+                let map = if matches!(part, OscPart::Body | OscPart::Anchor) { PictureMap { warp: self.map.view, ..self.map } } else { self.map };
                 let (from, to) = (map.to_picture(pull.from), map.to_picture(pull.to));
                 let mut n = box_drag(s, part, from, to, pull.turn, grammar::stepped(pull.mods), o.natural);
+                if let (OscPart::Radius, Some(b)) = (part, &o.round) {
+                    n.radius = round_drag(&BoxGeom { radius: s.radius, ..*b }, from, to);
+                }
                 if part == OscPart::Body {
                     let b = bounds(&self.outline(&n, BoxShape::Rect, 1.0, 1.0, 1.0));
                     let (p0, p1) = (self.map.to_picture(vec2(b.x, b.y)), self.map.to_picture(vec2(b.r(), b.b())));
@@ -388,7 +417,8 @@ impl Gizmos {
                 OscPart::Corner(_) | OscPart::Edge(_) | OscPart::Rim => format!("{:.0} × {:.0}", now.size.x, now.size.y),
                 OscPart::Rotate => format!("{:.1}°", now.rotation),
                 OscPart::Anchor => format!("{:.0}, {:.0}", now.anchor.x, now.anchor.y),
-                OscPart::Softness(i) => format!("{:.3}", now.soft[if i >= 4 { i as usize - 4 } else { i as usize }]),
+                OscPart::Softness(i) => format!("{:.3}", now.soft[soft_index(i)]),
+                OscPart::Radius => format!("{:.0}", now.radius),
                 _ => String::new(),
             };
             let s = format!("{}  {}", part_name(p), s.replace('-', "−"));
@@ -438,14 +468,14 @@ impl Gizmos {
         let mut v = vec![];
         match o.shape {
             _ if !o.line => {}
-            BoxShape::Ellipse => v.push(line(OscPart::Rim, path.to_vec(), true, "ui.size")),
-            BoxShape::Rect => v.extend((0..4).map(|i| line(OscPart::Edge(i as u8), vec![path[i], path[(i + 1) % 4]], false, "ui.size"))),
+            BoxShape::Ellipse => v.push(line(OscPart::Rim, vec![path.to_vec()], true, "ui.size")),
+            BoxShape::Rect => v.extend((0..4).map(|i| line(OscPart::Edge(i as u8), vec![vec![path[i], path[(i + 1) % 4]]], false, "ui.size"))),
         }
         let s = g.soft;
         match o.soft {
             Soft::Radial => {
                 for (i, k, name) in [(4u8, (1.0 - s[0]).max(0.0), "ui.soft_in"), (5, 1.0 + s[1], "ui.soft_out")] {
-                    let pts = if (k - 1.0).abs() > 1e-3 { self.outline(g, o.shape, k, k, scale) } else { vec![] };
+                    let pts = if (k - 1.0).abs() > 1e-3 { vec![self.outline(g, o.shape, k, k, scale)] } else { vec![] };
                     v.push(line(OscPart::Softness(i), pts, true, name));
                 }
             }
@@ -455,11 +485,23 @@ impl Gizmos {
                 let (l, r, t, b) = (-h.x * (1.0 + s[0]), h.x * (1.0 + s[1]), -h.y * (1.0 + s[2]), h.y * (1.0 + s[3]));
                 let ends = [(vec2(l, t), vec2(l, b)), (vec2(r, t), vec2(r, b)), (vec2(l, t), vec2(r, t)), (vec2(l, b), vec2(r, b))];
                 for (i, (a, c)) in ends.into_iter().enumerate() {
-                    let pts = if s[i] > 1e-3 { vec![at(a), at(c)] } else { vec![] };
+                    let pts = if s[i] > 1e-3 { vec![vec![at(a), at(c)]] } else { vec![] };
                     v.push(line(OscPart::Softness(i as u8), pts, false, "ui.softness"));
                 }
             }
+            Soft::Even => {
+                let h = g.size * 0.5;
+                for (i, k) in [(6u8, -1.0f32), (7, 1.0)] {
+                    let e = vec2(h.x + k * s[0], h.y + k * s[0]);
+                    let drawn = s[0] * sc.x.max(sc.y) > 0.5 && e.x > 0.0 && e.y > 0.0;
+                    let pts = if drawn { vec![self.outline(&BoxGeom { size: e * 2.0, ..*g }, BoxShape::Rect, 1.0, 1.0, scale)] } else { vec![] };
+                    v.push(line(OscPart::Softness(i), pts, true, "ui.softness"));
+                }
+            }
             Soft::None => {}
+        }
+        if let Some(b) = &o.round {
+            v.push(line(OscPart::Radius, round_corners(b, g.radius, &self.map, scale), false, "ui.radius"));
         }
         v
     }
@@ -505,7 +547,30 @@ impl Gizmos {
                     parts.push((OscPart::Softness(i as u8), r));
                 }
             }
+            Soft::Even => {
+                let (h, sc) = (g.size * 0.5, self.map.scale());
+                let near = 2.0 * g.soft[0] * sc.x < 14.0;
+                for (i, k) in [(6u8, -1.0f32), (7, 1.0)] {
+                    let key = if i == 6 { "softIn" } else { "softOut" };
+                    let id = ui.id_of(key);
+                    // the two never sit on each other
+                    let p = self.map.to_screen(g.center + rot(vec2((h.x + k * g.soft[0]).max(0.0), h.y * 0.5), g.rotation));
+                    let p = if near { p + rot(vec2(k * 7.0, 0.0), g.rotation) } else { p };
+                    let r = self.handle(ui, id, key, tr("ui.softness").text, HandleKind::Diamond, p, 0.0, live == Some(OscPart::Softness(i)));
+                    parts.push((OscPart::Softness(i), r));
+                }
+            }
             Soft::None => {}
+        }
+        if let Some(b) = &o.round {
+            let (h, sc) = (b.size * 0.5, self.map.scale());
+            // in the middle of the arc, and never on the corner
+            let least = 11.0 / sc.x.min(sc.y).max(1e-6);
+            let t = (g.radius.min(h.x).min(h.y) * (1.0 - std::f32::consts::FRAC_1_SQRT_2)).max(least);
+            let p = self.map.to_screen(b.center + rot(vec2(h.x - t, t - h.y), b.rotation));
+            let id = ui.id_of("radius");
+            let r = self.handle(ui, id, "radius", tr("ui.radius").text, HandleKind::Diamond, p, 0.0, live == Some(OscPart::Radius));
+            parts.push((OscPart::Radius, r));
         }
     }
     fn box_type(&self, ui: &mut Ui, pid: Id, g: &BoxGeom, o: &BoxOpts, out: &mut OscOut<BoxGeom>) {
@@ -529,10 +594,17 @@ impl Gizmos {
                 p
             }
             OscPart::Softness(i) => {
-                let k = if i >= 4 { i as usize - 4 } else { i as usize };
-                let mut f = [(tr("ui.softness").text, g.soft[k] * 100.0, "%")];
+                let k = soft_index(i);
+                let (one, unit) = if o.soft == Soft::Even { (1.0, "px") } else { (100.0, "%") };
+                let mut f = [(tr("ui.softness").text, g.soft[k] * one, unit)];
                 let p = type_numbers(ui, pid, anchor, &mut f);
-                n.soft[k] = (f[0].1 / 100.0).max(0.0);
+                n.soft[k] = (f[0].1 / one).max(0.0);
+                p
+            }
+            OscPart::Radius => {
+                let mut f = [(tr("ui.radius").text, g.radius, "px")];
+                let p = type_numbers(ui, pid, anchor, &mut f);
+                n.radius = f[0].1.max(0.0);
                 p
             }
             _ => {
@@ -612,6 +684,21 @@ impl Gizmos {
                 );
                 parts.push((OscPart::Edge(i), r));
             }
+            // beyond the middle of the first edge: it turns with the corners
+            {
+                let (foot, mid) = ((scr[0] + scr[1]) * 0.5, self.map.to_screen(pin_middle(q)));
+                let d = foot - mid;
+                let d = if d.len() > 1.0 { d * (24.0 / d.len()) } else { vec2(0.0, -24.0) };
+                let room = self.area.inset(6.0);
+                let p = if !room.contains(foot + d) && room.contains(foot - d) { foot - d } else { foot + d };
+                let t = ui.theme;
+                for (w, color) in [(3.0, t.osc_casing), (1.0, t.osc_line)] {
+                    ui.draw.line_butt(foot, p, w, color)
+                }
+                let pid = ui.id_of("rotate");
+                let r = self.handle(ui, pid, "rotate", tr("ui.rotation").text, HandleKind::Disc, p, 0.0, live == Some(OscPart::Rotate));
+                parts.push((OscPart::Rotate, r));
+            }
             for i in 0..4u8 {
                 let k = ["topLeft", "topRight", "bottomRight", "bottomLeft"][i as usize];
                 let pid = ui.id_of(k);
@@ -634,9 +721,15 @@ impl Gizmos {
                 id,
                 &parts,
                 q,
-                |s| s[0],
+                pin_middle,
                 |ui, s, part, pull| {
                     let mut n = *s;
+                    if part == OscPart::Rotate {
+                        let turn = if grammar::stepped(pull.mods) { (pull.turn / 15.0).round() * 15.0 } else { pull.turn };
+                        let c = pin_middle(s);
+                        ui.drag_plate(&format!("{}  {turn:.1}°", tr("ui.rotation").text).replace('-', "−"), false);
+                        return s.map(|p| c + rot(p - c, turn));
+                    }
                     let which: &[usize] = match part {
                         OscPart::Corner(i) => &[0, 1, 2, 3][i as usize..i as usize + 1],
                         OscPart::Edge(0) => &[0, 1],
@@ -657,7 +750,7 @@ impl Gizmos {
                     n
                 },
             );
-            if let (Some(p), Some(e)) = (dragged_part::<[Vec2; 4]>(ui, id), &out.edit) {
+            if let (Some(p), Some(e)) = (dragged_part::<[Vec2; 4]>(ui, id).filter(|p| *p != OscPart::Rotate), &out.edit) {
                 let c = match p {
                     OscPart::Corner(i) => e.value[i as usize],
                     _ => e.value[0],
@@ -673,6 +766,10 @@ impl Gizmos {
         }
         out
     }
+}
+/// What the corners of a pin turn about.
+fn pin_middle(q: &[Vec2; 4]) -> Vec2 {
+    (q[0] + q[1] + q[2] + q[3]) * 0.25
 }
 pub(super) fn bounds(p: &[Vec2]) -> Rect {
     let (mut lo, mut hi) = (vec2(f32::MAX, f32::MAX), vec2(f32::MIN, f32::MIN));
@@ -699,7 +796,7 @@ pub(super) fn inside_poly(p: &[Vec2], m: Vec2) -> bool {
 mod tests {
     use super::*;
     fn g() -> BoxGeom {
-        BoxGeom { center: vec2(100.0, 100.0), size: vec2(80.0, 40.0), rotation: 0.0, anchor: vec2(100.0, 100.0), soft: [0.0; 4] }
+        BoxGeom { center: vec2(100.0, 100.0), size: vec2(80.0, 40.0), rotation: 0.0, anchor: vec2(100.0, 100.0), ..Default::default() }
     }
     #[test]
     fn ellipses_are_round_at_every_size() {
@@ -775,7 +872,7 @@ mod tests {
     }
     #[test]
     fn of_several_lines_the_nearest_is_taken() {
-        let l = |part, x: f32, reach| PullLine { part, pts: vec![vec2(x, 0.0), vec2(x, 100.0)], closed: false, name: "", reach };
+        let l = |part, x: f32, reach| PullLine { part, pts: vec![vec![vec2(x, 0.0), vec2(x, 100.0)]], closed: false, name: "", reach };
         let v = [l(OscPart::Edge(1), 50.0, 6.0), l(OscPart::Softness(1), 53.0, 6.0), l(OscPart::Softness(0), 80.0, 6.0)];
         let at = |x: f32| nearest(&v, vec2(x, 40.0)).map(|i| v[i].part);
         assert_eq!([40.0, 45.0, 51.4, 51.6, 58.0, 60.0, 78.0].map(at), [None, Some(OscPart::Edge(1)), Some(OscPart::Edge(1)), Some(OscPart::Softness(1)), Some(OscPart::Softness(1)), None, Some(OscPart::Softness(0))]);

@@ -1,4 +1,6 @@
 //! What is measured about shots, on footage with planted defects; and the highlights of a long recording with planted moments.
+#[path = "../../vision/tests/common/displays.rs"]
+mod displays;
 use pn_base::*;
 use pn_commands::{App, Ctx};
 use pn_engine::Engine;
@@ -286,6 +288,17 @@ fn an_interview_is_cut_by_what_is_said() {
     for w in bites.windows(2) {
         assert!(over.iter().any(|c| c.start < w[0].end() && c.end() > w[0].end() && c.media != id), "the joint at {:.2} s is seen: {o}", w[0].end().secs());
     }
+    // what lies over a joint has the next best shots as takes: in the same place, as long, and back
+    for c in &over {
+        assert!(c.takes.len() == 3 && c.take == 0, "{:?}", c.takes);
+        assert!(c.takes.iter().all(|t| t.dur >= c.dur - s.rate.frame_dur()) && c.takes[1..].iter().all(|t| t.media != id && t.note.contains("another shot")), "{:?}", c.takes);
+    }
+    let one = over[0];
+    call(&app, "take", json!({"op": "next", "clips": [format!("clip:{}", one.id)]}));
+    let now = app.project().active().unwrap().clip(one.id).unwrap().clone();
+    assert!(now.take == 1 && (now.start, now.dur) == (one.start, one.dur) && now.media == one.takes[1].media && now.media != one.media, "{now:?}");
+    assert!(validate::validate(&app.project()).is_empty());
+    assert!(app.engine.doc.undo());
     // the name, once, when she is first seen; and why each sentence is there
     let titles: Vec<String> = s.video.iter().flat_map(|t| &t.clips).filter(|c| c.kind == ClipKind::Title).map(|c| format!("{} {}", c.name, serde_json::to_string(&c.gen_params).unwrap())).collect();
     assert!(titles.len() == 1 && titles[0].contains("Ada"), "{titles:?}");
@@ -429,7 +442,7 @@ fn every_bundled_recipe_goes_step_by_step() {
     let mut voice = footage.clone();
     voice.push(music.clone());
     // in an order in which each finds what it works on
-    let runs: [(&str, Value); 7] = [
+    let runs: [(&str, Value); 9] = [
         ("organise_footage", json!({"footage": footage, "kinds": ["rate", "quality", "unused"]})),
         ("beat_montage", json!({"music": music, "secs": 12, "footage": footage, "size": [640, 360]})),
         ("balance_and_match", json!({"strength": 0.5})),
@@ -437,7 +450,28 @@ fn every_bundled_recipe_goes_step_by_step() {
         ("check_before_delivery", json!({})),
         ("highlight_reel", json!({"footage": footage[..2], "secs": 5, "size": [640, 360]})),
         ("narrated_film", json!({"voice": voice, "lines": lines, "size": [640, 360]})),
+        ("rough_cut", json!({"media": voice, "lines": lines, "brief": "\"the light comes\"", "target_dur": 6.4})),
+        ("privacy", json!({"clips": ["track:V1 and first"], "kinds": ["screens"]})),
     ];
+    // a screen in a room, for the one that covers it
+    let screen = dir().join("screen-2.mp4");
+    if !screen.is_file() {
+        let tmp = dir().join(format!("screen-{}.mp4", std::process::id()));
+        let c = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "640x360", "-r", "25", "-i", "-", "-c:v", "libx264", "-threads", "2", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p"])
+            .arg(&tmp)
+            .stdin(std::process::Stdio::piped())
+            .spawn();
+        let Ok(mut c) = c else { return skips::missing("ffmpeg") };
+        let s = displays::Screen { c: [320.0, 170.0], size: [260.0, 150.0], frame: 8.0, turn: 0.0, away: 0.0, shows: displays::Shows::Page, light: 1.0 };
+        let px = displays::drawn(640, 360, displays::Room::Wall, &[s], 0.0);
+        for _ in 0..25 {
+            std::io::Write::write_all(c.stdin.as_mut().unwrap(), &px).unwrap();
+        }
+        drop(c.stdin.take());
+        assert!(c.wait().unwrap().success());
+        std::fs::rename(&tmp, &screen).unwrap();
+    }
     let list = call(&app, "recipe", json!({"op": "list"}));
     let mut bundled: Vec<String> = list["recipes"].as_array().unwrap().iter().filter(|r| r["in"] == "pounce" || r["bundled"] == true || r["author"] == "Pounce").map(|r| r["id"].as_str().unwrap().to_string()).collect();
     bundled.sort();
@@ -446,6 +480,10 @@ fn every_bundled_recipe_goes_step_by_step() {
     assert_eq!(bundled, here, "{list}");
     let mut looks = 0;
     for (id, params) in runs {
+        if id == "privacy" {
+            let m = call(&app, "media_import", json!({"paths": [screen]}))["imported"][0]["id"].clone();
+            call(&app, "timeline", json!({"op": "from_media", "media": [m], "name": "Screen"}));
+        }
         let r = call(&app, "recipe", json!({"op": "get", "id": id}))["recipe"].clone();
         let steps: Vec<String> = r["steps"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_string()).collect();
         // rehearsed as a whole: it changes nothing
@@ -479,9 +517,15 @@ fn every_bundled_recipe_goes_step_by_step() {
         assert_eq!(went.last().map(String::as_str), Some("end"), "{id}: {went:?}");
         // (a step that is for something that was not given is none)
         let met = |x: &&Value| {
-            let Some(k) = x["when"].as_str().map(|w| w.trim_start_matches("${").trim_end_matches('}')) else { return true };
+            let Some(w) = x["when"].as_str() else { return true };
+            let k = w.trim_start_matches('!').trim_start_matches("${").trim_end_matches('}');
+            // (what a step before found: here each finds something)
+            if k.contains('.') {
+                return true;
+            }
             let given = params.get(k).cloned().or_else(|| r["params"].as_array().unwrap().iter().find(|p| p["id"] == json!(k)).map(|p| p["default"].clone())).unwrap_or_default();
-            !(given.is_null() || given == json!("") || given == json!(false))
+            let set = !(given.is_null() || given == json!("") || given == json!(false) || given == json!([]));
+            set != w.starts_with('!')
         };
         let want: Vec<String> = r["steps"].as_array().unwrap().iter().filter(met).map(|x| x["id"].as_str().unwrap().to_string()).collect();
         assert_eq!(went[..went.len() - 1], want[..], "{id}: every step, in order");
