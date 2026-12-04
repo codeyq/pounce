@@ -18,6 +18,11 @@ const PER: usize = 100;
 /// The counts and the folder are those of the process.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Pictures of this program alone are counted: other test programs that run at the same time make pictures of their films, and take them away
+/// (`film::forget`), in the cache that all of them share.
+fn own_cache() {
+    pn_base::set_cache_dir(Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/thumb_fill")));
+}
 fn files() -> Vec<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../media/kit/Patterns");
     ["counter-24.mp4", "counter-25.mp4", "counter-30.mp4", "counter-50.mp4"].iter().map(|f| d.join(f)).filter(|f| f.exists()).collect()
@@ -26,6 +31,7 @@ fn files() -> Vec<PathBuf> {
 fn a_thousand_clips_fill_while_the_window_draws() {
     let files = files();
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    own_cache();
     if files.is_empty() {
         pn_base::skips::missing("media/kit");
         return;
@@ -164,6 +170,7 @@ fn a_thousand_clips_fill_while_the_window_draws() {
 fn a_picture_that_failed_is_tried_again() {
     let Some(file) = files().first().map(|f| f.canonicalize().unwrap()) else { return };
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    own_cache();
     let info = pn_media::probe(&file).unwrap();
     let dir = std::env::temp_dir().join(format!("pn-fill-again-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

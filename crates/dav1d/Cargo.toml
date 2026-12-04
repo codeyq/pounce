@@ -1,0 +1,12 @@
+[package]
+name = "pn-dav1d"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+links = "pn_dav1d"
+[lints]
+workspace = true
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+# the source of dav1d 1.5.4 as it was published, and nothing else
+hwcodec-dav1d-src = "=0.1.0"

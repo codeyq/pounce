@@ -10,8 +10,8 @@ use std::path::PathBuf;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "media_import", title: "Import media", zh: "导入媒体", core: true, ro: false, destr: false, idem: true, ops: &[],
-            desc: "Import files and folders (recursive) into the media pool. Probes codec, size, rate, audio, timecode, camera metadata, sidecars (DJI .LRF becomes the proxy) and detects the log/gamut color space with evidence. Already imported files are returned as existing. The first footage of a project whose rate and size nobody chose decides those of new timelines (in the diff); chosen ones stay. Folders stay folders, as bins inside the bin (bins=false: everything flat). Recordings that a camera wrote as several files (GoPro chapters, DJI and AVCHD pieces, the sound files of P2) are one item. Numbered pictures are stills (listed as alike); as_sequence=true, or a pattern as a path (a.%04d.png, a.####.png), makes one clip of them (time-lapses, camera RAW too; one file named: of all beside it; holes of up to 10 numbers are in sequence.missing and show a neighbour, pictures of another shape in sequence.other_shape). EXR and DPX in numbers, and photographs taken at equal intervals (24 and more of one shape: lapses), are clips unless as_sequence=false. watch=<folder> (bin?, proxy?) instead of paths: what is written into it from now on is imported, each file once, when it has not changed for 2 s and can be read; stop=true ends it; watched lists them.",
-            schema: || obj(json!({"watch": st("A folder: what is written into it from now on is imported when it is whole (media_proxy op=watch: proxies of it)."), "stop": boolean("watch: no more."), "paths": strs("Absolute paths of files or folders (~ allowed)."), "as_sequence": boolean("Numbered pictures are one clip."), "parts": boolean("Every layer of a Photoshop document and every page of a PDF as an item of its own (blend mode and opacity of a layer are in its metadata)."), "rate": st("Frame rate of image sequences (24, 23.976, 60000/1001); default: what the files say, else the timeline's."), "bin": st("Bin id to import into."), "bins": boolean("Folders become bins, as they are nested (default true).")})), run: import }.into(),
+            desc: "Import files and folders (recursive) into the media pool. Probes codec, size, rate, audio, timecode, camera metadata, sidecars (DJI .LRF becomes the proxy) and detects the log/gamut color space with evidence. Already imported files are returned as existing. The first footage of a project whose rate and size nobody chose decides those of new timelines (in the diff); chosen ones stay. Folders stay folders, as bins inside the bin (bins=false: everything flat). Recordings that a camera wrote as several files (GoPro chapters, DJI and AVCHD pieces, the sound files of P2) are one item. Numbered pictures are stills (listed as alike); as_sequence=true, or a pattern as a path (a.%04d.png, a.####.png), makes one clip of them (time-lapses, camera RAW too; one file named: of all beside it; holes of up to 10 numbers are in sequence.missing and show a neighbour, pictures of another shape in sequence.other_shape). EXR and DPX in numbers, and photographs taken at equal intervals (24 and more of one shape: lapses), are clips unless as_sequence=false. watch=<folder> (bin?, proxy?, wait?) instead of paths: what is written into it from now on is imported, each file once, when it has not changed for 2 s and is there to its end (longer when it does not say its length: 5 s, 30 s), or for wait seconds when that is longer; numbered pictures that a program writes one by one (renders, EXR, DPX) come as one sequence when the newest are whole; a writer that pauses longer than that brings a part, which is taken up again whole in a step of its own and marked grew (media_get); another recording saved under a name that came is a new item; stop=true ends it; watched lists them with their wait, what is there and waits: rests, incomplete, room (taken, not written), no_end (does not say its length), zeros (ends with zeros), written (open in another program), sequence (more pictures come), unreadable.",
+            schema: || obj(json!({"watch": st("A folder: what is written into it from now on is imported when it is whole (media_proxy op=watch: proxies of it)."), "stop": boolean("watch: no more."), "wait": num("watch: seconds a file stands still at least before it comes (default 2; 0 = the default; at most 3600)."), "paths": strs("Absolute paths of files or folders (~ allowed)."), "as_sequence": boolean("Numbered pictures are one clip."), "parts": boolean("Every layer of a Photoshop document and every page of a PDF as an item of its own (blend mode and opacity of a layer are in its metadata)."), "rate": st("Frame rate of image sequences (24, 23.976, 60000/1001); default: what the files say, else the timeline's."), "bin": st("Bin id to import into."), "bins": boolean("Folders become bins, as they are nested (default true).")})), run: import }.into(),
         D { name: "media_get", title: "Media info", zh: "媒体信息", core: true, ro: true, destr: false, idem: true, ops: &[],
             desc: "Query media pool items: filter by ids, text, camera, space, bin, kind (video/audio/still), unused=true. text is the search language of the pool: words match names, metadata, notes, keywords; field:value terms cam, space, codec, fps, res, iso, lens, label, rating, used, kind, dur, date, reel, note, key, bin, offline, proxy, sure, person, meta (meta:iso=800) with >= <= > < (e.g. \"cam:zf fps:60 rating:>=3 -used:0\"); a | b either, (…) groups, -(…) not. fields: basic (default), streams, meta, color, usage, layers (of ids: OpenEXR, Photoshop), peaks (of ids: lowest and highest sample of each of bins (100) equal parts of the first stream of sound, between from and to (seconds); 400 values in all at most; with rms the RMS as a third; not_yet while the sound is made ready), rms. Durations in seconds. as=tape lays what was found end to end as one clip (order: name, timecode, camera, duration, date, bin): at names the clip and its time at a second of the tape, from/to gives the sources of a stretch, ready for place(sources).",
             schema: || obj(json!({"ids": strs("media:7 ..."), "text": st("Search."), "camera": st("Camera make/model contains."), "space": st("Color space id."), "bin": st("Bin id or name; bin:0 the main one; a smart bin gives what it shows; bins that Pounce fills: bin:all, bin:unused, bin:offline, bin:rejected, bin:unsure, bin:camera-1a2b."), "kind": en(&["video", "audio", "still"], "Media kind."), "unused": boolean("Only items not used in any timeline."), "offline": boolean("Only missing files."), "fields": strs("basic, streams, meta, color, usage, layers, peaks, rms"), "limit": int("Max items (default 100)."), "offset": int("Skip items."), "bins": int("Parts of the sound."), "max_tokens": int("Answer no longer than this; left_out says what is missing."), "as": en(&["list", "tape"], "How it is shown."), "order": en(super::story::reel::ORDERS, "as=tape: order."), "at": num("as=tape: second of the tape."), "from": num("Seconds."), "to": num("Seconds.")})), run: get }.into(),
@@ -33,7 +33,34 @@ pub(super) fn tools() -> Vec<ToolDef> {
 fn watch(app: &App, a: &Args) -> Result<Out> {
     let path = abs_path(a.need("watch")?);
     ensure!(a.get("paths").is_none(), "paths are imported now, a folder is watched from now on: give one of them");
-    let told = |app: &App| json!({"watched": app.engine.watched.folders().iter().map(|f| json!({"path": f.path, "bin": f.bin, "proxy": f.proxy})).collect::<Vec<_>>()});
+    // what is there and has not come yet, and why
+    let waits = |path: &std::path::Path| {
+        let l = app.engine.watched.waiting(path);
+        let one = |(p, why): &(std::path::PathBuf, pn_engine::watched::Why)| json!({"path": p, "why": why.id()});
+        (l.len(), l.iter().take(50).map(one).collect::<Vec<_>>())
+    };
+    let told = |app: &App| {
+        let one = |f: &pn_engine::watched::Folder| {
+            let (n, l) = waits(&f.path);
+            let wait = f.wait.unwrap_or(pn_engine::watched::REST).max(pn_engine::watched::REST).as_secs_f64();
+            let mut v = json!({"path": f.path, "bin": f.bin, "proxy": f.proxy, "wait": wait});
+            if n > 0 {
+                (v["waiting"], v["waits"]) = (json!(n), json!(l))
+            }
+            v
+        };
+        json!({"watched": app.engine.watched.folders().iter().map(one).collect::<Vec<_>>()})
+    };
+    // how long a file stands still before it comes: of this folder
+    let wait = match a.get("wait") {
+        None => None,
+        Some(v) => {
+            // (the schema holds it to 0..=3600: check::RANGES)
+            let w = v.as_f64().unwrap_or(0.0).clamp(0.0, pn_engine::watched::LONGEST.as_secs_f64());
+            ensure!(a.bool("stop") != Some(true), "wait is for a folder that is watched, not with stop");
+            Some((w > 0.0).then(|| std::time::Duration::from_secs_f64(w)))
+        }
+    };
     if a.bool("stop") == Some(true) {
         let n = app.engine.watched.end(Some(&path));
         ensure!(n > 0, "{} is not watched", path.display());
@@ -43,6 +70,9 @@ fn watch(app: &App, a: &Args) -> Result<Out> {
     let bin = a.get("bin").map_or(Ok(0), |v| place_of(&app.project(), v))?;
     if a.bool("dry_run") != Some(true) {
         app.engine.watched.begin(app.engine.doc.opened(), &path, bin);
+        if let Some(w) = wait {
+            app.engine.watched.wait(&path, w);
+        }
         pn_engine::watched::run(&app.engine);
     }
     Ok(told(app).into())
@@ -52,11 +82,12 @@ fn import(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         return watch(app, a);
     }
     ensure!(a.get("stop").is_none(), "stop is for watch");
+    ensure!(a.get("wait").is_none(), "wait is for watch: how long a file in a watched folder stands still before it comes");
     ensure!(a.get("paths").is_some(), "paths is required: files or folders");
     let bin = a.get("bin").map_or(Ok(0), |v| place_of(&app.project(), v))?;
     (c.progress)(0.0, "probing");
     let dry = a.bool("dry_run") == Some(true);
-    let w = Watch { progress: &|n, all, name| (c.progress)(n as f64 / all.max(1) as f64, name), cancelled: c.cancelled, dry, opened: bound::opened(), then: None };
+    let w = Watch { progress: &|n, all, name| (c.progress)(n as f64 / all.max(1) as f64, name), cancelled: c.cancelled, dry, opened: bound::opened(), ..Watch::none() };
     let rate = a.get("rate").map(|v| crate::reasons::frame_rate(&v.as_str().map_or_else(|| v.to_string(), str::to_string), "rate")).transpose()?;
     if let Some(r) = rate.filter(|r| !(0.1..=1000.0).contains(&r.fps())) {
         bail!("rate: {r} pictures a second are not possible; use 24, 23.976 or 60000/1001")
@@ -106,11 +137,32 @@ fn imported(app: &App, rep: &pn_engine::import::ImportReport) -> Value {
         notes.push(format!("and {} more rows of numbered stills", alike.len() - 10))
     }
     notes.extend(said(rep));
+    // curves without a formula: which LUT they go through
+    let mut curves: std::collections::BTreeMap<String, usize> = Default::default();
+    for (id, _) in &rep.closed {
+        if let Some(t) = p.media.get(id).and_then(|m| closed::said(m, &p.resolve_pipeline(None, Some(m)))) {
+            *curves.entry(t["text"].as_str().unwrap_or("").to_string()).or_default() += 1
+        }
+    }
+    notes.extend(curves.into_iter().map(|(t, n)| if n > 1 { format!("{t} ({n} recordings)") } else { t }));
     for m in rep.imported.iter().filter_map(|i| p.media.get(i)) {
         if let Some(s) = pn_engine::reached::parts(m).filter(|s| !s.shapes.is_empty()) {
             let size = m.info.video.first().map_or(String::new(), |v| format!("{} x {}", v.width, v.height));
             let l: Vec<&str> = s.shapes.iter().map(|x| &x.1[..]).collect();
             notes.push(format!("of the {} pictures of {} {} {} of another shape than its {size}: shown whole in the middle of that, with nothing around", s.pictures, m.name, few(&l), are(l.len())))
+        }
+    }
+    // what a file says of everything around that is more than one whole picture of one eye
+    for m in rep.imported.iter().filter_map(|i| p.media.get(i)) {
+        let t = m.sphere_told(0);
+        if !t.is_empty() {
+            notes.push(format!("{}: {t}", m.name))
+        }
+    }
+    // of an animation: what is in its file and is not drawn
+    for m in rep.imported.iter().filter_map(|i| p.media.get(i)) {
+        if let Some(l) = m.info.meta.get("lottie.left_out") {
+            notes.push(format!("{}: not drawn: {l}", m.name))
         }
     }
     let brief = |ids: &[Id]| ids.iter().filter_map(|i| p.media.get(i)).map(|m| basic(m)).collect::<Vec<_>>();
@@ -199,6 +251,9 @@ pub(crate) fn basic(m: &MediaItem) -> Value {
             o[k] = json!(n)
         }
     }
+    if let Some(n) = m.info.meta.get("sound.unheard") {
+        o["not_heard"] = json!(n)
+    }
     if let Some(n) = m.info.meta.get("sequence.holes") {
         o["holes"] = json!(format!("no files for {n}; the picture before stands in"))
     }
@@ -216,6 +271,9 @@ pub(crate) fn basic(m: &MediaItem) -> Value {
     }
     if let Some(t) = pn_engine::reached::replaced(m) {
         o["replaced"] = json!(its(m, &t))
+    }
+    if let Some(g) = m.grew {
+        o["grew"] = json!({"was_s": (g.was.secs() * 1e3).round() / 1e3, "waited_s": (g.wait.secs() * 1e3).round() / 1e3, "text": format!("it grew after it came: its writer paused longer than the watched folder waited ({:.1} s); media_import watch wait= waits longer", g.wait.secs())})
     }
     if let Some(s) = pn_engine::reached::parts(m) {
         let mut q = json!({"pictures": s.pictures, "first": s.first, "last": s.last});
@@ -354,7 +412,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 && smart.as_ref().is_none_or(|q| q.matches(m, &around))
                 && camera.is_none_or(|n| looks::CameraKey::of(m).is_some_and(|k| k.number() == n))
                 && a.str("camera").is_none_or(|c| Query::parse(&format!("cam:\"{c}\"")).matches(m, &around))
-                && a.str("space").is_none_or(|s| pn_color::find_space(s).map_or(s, |d| d.id) == m.color_space())
+                && a.str("space").is_none_or(|s| pn_color::input_space(s).map_or(s, |d| d.id) == m.color_space())
                 && a.str("kind").is_none_or(|k| Query::parse(&format!("kind:{k}")).matches(m, &around))
                 && (a.bool("unused") != Some(true) || around.used == 0)
                 && (a.bool("offline") != Some(true) || around.offline)
@@ -417,7 +475,12 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
             }
             if has("color") {
-                o["color"] = json!({"detected": m.info.color_space, "reason": m.info.color_reason, "confidence": m.info.color_confidence, "override": m.color_space_override, "range": m.range_override, "exposure": m.exposure, "own_transform": m.pipeline, "pipeline": p.resolve_pipeline(None, Some(m))})
+                o["color"] = json!({"detected": m.info.color_space, "curve": closed::said(m, &p.resolve_pipeline(None, Some(m))), "reason": m.info.color_reason, "confidence": m.info.color_confidence, "override": m.color_space_override, "range": m.range_override, "exposure": m.exposure, "own_transform": m.pipeline, "pipeline": p.resolve_pipeline(None, Some(m))})
+            }
+            if !m.mattes.is_empty() {
+                // by what it lies beside it: both clocks, numbers, the first frames or frames that were given
+                let by = |a: &pn_model::mattes::Attached| p.media.get(&a.media).map(|x| m.matte_by(a, x)).map(|(b, t)| json!({"by": b.id(), "frames": x_frames(m, t)}));
+                o["mattes"] = json!(m.mattes.iter().map(|a| json!({"media": mid(a.media), "channel": if a.channel.is_empty() { "luma" } else { &a.channel }, "offset": a.offset, "lies": by(a)})).collect::<Vec<_>>())
             }
             if has("layers") {
                 o["layers"] = layers(m)?
@@ -511,7 +574,22 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     }
                 }
                 let own = custom(p, Some(theirs))?;
+                let mattes = v.remove("mattes").map(|x| attached(p, &ids, &x)).transpose()?;
                 for id in &ids {
+                    if let Some(x) = &mattes {
+                        p.media_mut(*id)?.mattes = x.clone();
+                        let own = p.media.get(id).cloned().context("media")?;
+                        for a in x {
+                            let Some(m) = p.media.get(&a.media) else { continue };
+                            let (by, t) = own.matte_by(a, m);
+                            let why = if m.clock().is_none() { "has no timecode" } else { "has a timecode, and the recording has none" };
+                            if by == pn_model::mattes::By::First && (own.clock().is_some() || m.clock().is_some()) {
+                                crate::value::warn(format!("'{}' {why}: it lies beside '{}' from the first picture of both; offset moves it", m.name, own.name))
+                            } else if by == pn_model::mattes::By::Timecode && t != Time::ZERO {
+                                crate::value::warn(format!("'{}' lies beside '{}' by both timecodes, {} frames later in it", m.name, own.name, x_frames(m, t)))
+                            }
+                        }
+                    }
                     let m = p.media_mut(*id)?;
                     for (k, x) in &own {
                         if x.is_empty() { drop(m.fields.remove(k)) } else { drop(m.fields.insert(k.clone(), x.clone())) }
@@ -520,9 +598,17 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         Some(x) => decode::with_pulldown(&v, x),
                         None => v.clone(),
                     };
+                    let was = m.color_space().to_string();
+                    let before = m.clone();
                     for (k, x) in &v {
                         crate::applies::check_media(m, k)?;
                         set_one(m, k, x)?
+                    }
+                    if m.decode.turn != before.decode.turn {
+                        super::photo::crops_go(p, *id, &before)?;
+                    }
+                    if v.contains_key("color_space") {
+                        closed::settle(p, &[(*id, was)], None);
                     }
                 }
             }
@@ -803,7 +889,7 @@ fn empty_trash(p: &mut Project) -> Result<Value> {
     if timelines.contains(&p.active_sequence) {
         p.active_sequence = p.sequences.values().find(|s| !bins.contains(&s.bin)).or(p.sequences.values().next()).map_or(0, |s| s.id)
     }
-    let sounds = p.media.values().flat_map(|m| m.synced.iter().map(|s| s.media));
+    let sounds = p.media.values().flat_map(|m| m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media)));
     let clips = p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| t.clips.iter());
     let loaded = p.comps.values().filter(|g| !bins.contains(&g.bin)).flat_map(|g| g.sources().0);
     let used: HashSet<Id> = clips.flat_map(|c| media_of(p, c)).chain(pn_engine::carry::needs::uses(p, &[]).into_keys()).chain(sounds).chain(loaded).collect();
@@ -1020,6 +1106,42 @@ fn custom(p: &Project, v: Option<Value>) -> Result<Vec<(String, String)>> {
         })
         .collect()
 }
+/// Media that are mattes of others: `["media:7", {"media": "media:8", "channel": "alpha", "offset": 12}]`.
+/// A time of a recording in its frames.
+fn x_frames(m: &MediaItem, t: Time) -> i64 {
+    m.info.video.first().map(|v| v.rate).filter(|r| r.num > 0).map_or(0, |r| r.to_frame_round(t))
+}
+fn attached(p: &Project, to: &[Id], x: &Value) -> Result<Vec<pn_model::mattes::Attached>> {
+    let one = |x: &Value| -> Result<pn_model::mattes::Attached> {
+        let o = x.as_object();
+        if let Some(k) = o.and_then(|o| o.keys().find(|k| !["media", "channel", "offset"].contains(&k.as_str()))) {
+            bail!("mattes has no '{k}': media, channel, offset")
+        }
+        let said = o.map_or(x, |o| o.get("media").unwrap_or(&Value::Null));
+        let id = said.as_u64().or(said.as_str().and_then(|s| s.trim().strip_prefix("media:").unwrap_or(s).parse().ok())).with_context(|| format!("mattes: {x} is no media item (media:7)"))?;
+        let m = p.media.get(&id).with_context(|| format!("media:{id} is not in this project"))?;
+        ensure!(m.info.has_video(), "'{}' (media:{id}) has no picture: it is no matte", m.name);
+        ensure!(!to.contains(&id), "'{}' (media:{id}) cannot be a matte of itself", m.name);
+        let channel = o.and_then(|o| o.get("channel")).and_then(Value::as_str).unwrap_or("");
+        ensure!(channel.is_empty() || pn_model::mattes::CHANNELS.contains(&channel), "channel '{channel}' is none of {}", pn_model::mattes::CHANNELS.join(", "));
+        let offset = match o.and_then(|o| o.get("offset")) {
+            None | Some(Value::Null) => None,
+            Some(n) => Some(n.as_i64().filter(|n| n.abs() < 10_000_000).with_context(|| format!("offset: {n} is no number of frames"))?),
+        };
+        Ok(pn_model::mattes::Attached { media: id, channel: channel.into(), offset })
+    };
+    let list: Vec<Value> = match x {
+        Value::Null => vec![],
+        Value::Array(l) => l.clone(),
+        x => vec![x.clone()],
+    };
+    let out: Vec<pn_model::mattes::Attached> = list.iter().map(one).collect::<Result<_>>()?;
+    for (i, m) in out.iter().enumerate() {
+        ensure!(!out[..i].iter().any(|o| o.media == m.media && o.channel == m.channel), "media:{} is named twice", m.media)
+    }
+    ensure!(out.len() <= 16, "a recording has at most 16 mattes, not {}", out.len());
+    Ok(out)
+}
 pub(super) fn set_one(m: &mut MediaItem, k: &str, x: &Value) -> Result<()> {
     let s = || x.as_str().with_context(|| format!("{k} must be a string"));
     match k {
@@ -1041,7 +1163,7 @@ pub(super) fn set_one(m: &mut MediaItem, k: &str, x: &Value) -> Result<()> {
             let id = s()?;
             m.color_space_override = match id {
                 "" | "auto" => String::new(),
-                id => crate::reasons::space(id)?.id.into(),
+                id => crate::reasons::input_space(id)?.id.into(),
             }
         }
         "range" => {
@@ -1340,7 +1462,7 @@ fn browse(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let mut keys: Vec<looks::CameraKey> =
                 ids.iter().filter_map(|i| p.media.get(i)).filter_map(|m| looks::CameraKey::of(m)).collect();
             if let Some(s) = a.str("space") {
-                let d = crate::reasons::space(s)?;
+                let d = crate::reasons::input_space(s)?;
                 keys.push(looks::CameraKey { model: a.str("camera").unwrap_or("").into(), space: d.id.into() })
             }
             ensure!(!keys.is_empty(), "give ids (media) or space");

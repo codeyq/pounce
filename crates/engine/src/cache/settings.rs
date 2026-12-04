@@ -48,6 +48,30 @@ impl Scale {
         (seq.width.div_ceil(d).max(16), seq.height.div_ceil(d).max(16))
     }
 }
+/// How kept pictures are written: the fewer bits, the smaller they are. What is played again from memory is whole in any of them.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Format {
+    /// Half floats, bit for bit what rendering gives.
+    #[default]
+    #[serde(rename = "half_float")]
+    HalfFloat,
+    /// No value is farther from that than half a step of 10 bits.
+    #[serde(rename = "10_bit")]
+    Ten,
+    /// Nor than half a step of 8 bits.
+    #[serde(rename = "8_bit")]
+    Eight,
+}
+impl Format {
+    /// Last bits of a half that are left out.
+    pub fn shift(self) -> u32 {
+        match self {
+            Format::HalfFloat => 0,
+            Format::Ten => 1,
+            Format::Eight => 3,
+        }
+    }
+}
 /// Frames [from, to).
 pub type Range = [i64; 2];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,6 +79,7 @@ pub type Range = [i64; 2];
 pub struct Settings {
     pub mode: Mode,
     pub scale: Scale,
+    pub format: Format,
     /// Render without a power supply too.
     pub on_battery: bool,
     /// Media that is hard to play on this Mac gets proxies by itself.
@@ -67,6 +92,8 @@ pub struct Settings {
     pub folder: String,
     /// Ranges that were chosen: project, timeline, frames.
     pub ranges: BTreeMap<String, BTreeMap<u64, Vec<Range>>>,
+    /// Parts that are kept by themselves (`pn_render::parts`): project, timeline.
+    pub parts: BTreeMap<String, BTreeMap<u64, std::collections::BTreeSet<pn_render::parts::PartOf>>>,
     /// Of the application's settings (cache_gb, memory_gb), not of this file; 0 = automatic.
     #[serde(skip)]
     pub limit_bytes: u64,
@@ -78,12 +105,14 @@ impl Default for Settings {
         Settings {
             mode: Mode::Smart,
             scale: Scale::Auto,
+            format: Format::HalfFloat,
             on_battery: false,
             auto_proxies: false,
             decode: BTreeMap::new(),
             days: 30,
             folder: String::new(),
             ranges: BTreeMap::new(),
+            parts: BTreeMap::new(),
             limit_bytes: 0,
             memory_bytes: 0,
         }
@@ -134,6 +163,28 @@ impl Settings {
     }
     pub fn ranges_of(&self, project: &str, seq: u64) -> &[Range] {
         self.ranges.get(project).and_then(|p| p.get(&seq)).map_or(&[], Vec::as_slice)
+    }
+    /// Parts of a timeline that are kept by themselves, or not any more.
+    pub fn keep(&mut self, project: &str, seq: u64, of: &[pn_render::parts::PartOf], on: bool) {
+        let v = self.parts.entry(project.into()).or_default().entry(seq).or_default();
+        for x in of {
+            if on {
+                v.insert(*x);
+            } else {
+                v.remove(x);
+            }
+        }
+        if v.is_empty()
+            && let Some(p) = self.parts.get_mut(project)
+        {
+            p.remove(&seq);
+            if p.is_empty() {
+                self.parts.remove(project);
+            }
+        }
+    }
+    pub fn parts_of(&self, project: &str, seq: u64) -> Option<&std::collections::BTreeSet<pn_render::parts::PartOf>> {
+        self.parts.get(project)?.get(&seq)
     }
     /// Adds (or takes away) frames; what touches becomes one range.
     pub fn mark(&mut self, project: &str, seq: u64, r: Range, on: bool) {

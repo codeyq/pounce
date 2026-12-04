@@ -64,6 +64,16 @@ pub struct RenderOpts {
     /// Render with another output space than the project's.
     pub output: Option<String>,
     pub peak_nits: Option<f32>,
+    /// Without what a finished picture ends with (`ends`): it goes into one that does.
+    pub unfinished: bool,
+    /// Who keeps pictures inside of this one (`parts`); None: nobody is asked.
+    pub parts: Option<Arc<dyn crate::parts::Parts>>,
+    /// Of a timeline that shows everything around: a flat view of it, to the right, up and how wide, in degrees.
+    pub look: Option<[f32; 3]>,
+    /// Which eye of spatial recordings: 0 = the one that a flat picture shows, 1 the left, 2 the right one.
+    pub eye: u8,
+    /// What clips have for this target is with their grades ("" = nothing). Of a plan that is built it is that of its timeline (`trims`).
+    pub target: String,
 }
 impl RenderOpts {
     pub fn new(w: u32, h: u32) -> Self {
@@ -89,6 +99,11 @@ impl RenderOpts {
             hide_watermark: false,
             output: None,
             peak_nits: None,
+            unfinished: false,
+            parts: None,
+            look: None,
+            eye: 0,
+            target: String::new(),
         }
     }
 }
@@ -167,6 +182,8 @@ pub enum Content {
     Offline,
     /// The picture of a composition.
     Comp(Box<crate::comp::CompPlan>),
+    /// A picture that is kept.
+    Kept(crate::parts::Held),
 }
 #[derive(Clone, Debug)]
 pub struct Layer {
@@ -200,6 +217,10 @@ pub struct Layer {
     pub sharp: Option<Sharp>,
     /// External mattes of its nodes, by node: their picture as it lies over this one.
     pub mattes: Vec<(Id, Arc<Layer>)>,
+    /// The picture of a node that is kept: the grade goes on from there.
+    pub kept_node: Option<(Id, crate::parts::Held)>,
+    /// How near everything is, as it was recorded: index into Plan.needs, and whether more is farther away.
+    pub deep: Option<(usize, bool)>,
 }
 impl Plan {
     /// The same moment without layers, at a reduced size (`w` px wide) and draft quality: measuring neighbouring frames.
@@ -219,6 +240,14 @@ impl Plan {
     }
 }
 impl Layer {
+    /// Of this layer what frames of its recording (`needs`) are read by: the recording, how fields of them are put together, how motion in it is found; nothing of what
+    /// is done to the picture then, nor of when that is. What is made of frames alone and kept is drawn by this, and found by what this is (`identity::of_frames`).
+    pub(crate) fn read(&self, plan: &Plan, needs: &[usize]) -> Layer {
+        let c = &*self.clip;
+        let clip = Arc::new(Clip { kind: c.kind, media: c.media, stream: c.stream, retime: c.retime, flow: c.flow, ..Clip::default() });
+        let woven = self.woven.iter().filter(|w| needs.contains(&w.need)).copied().collect();
+        Layer { clip, media: self.media.clone(), src_space: self.src_space, woven, seq_t: Time::ZERO, local_t: Time::ZERO, graded: (0, Time::ZERO), ..Layer::flat(plan) }
+    }
     /// A whole-frame layer in the plan's output space without any clip properties.
     pub(crate) fn flat(plan: &Plan) -> Layer {
         Layer {
@@ -242,6 +271,8 @@ impl Layer {
             notes: vec![],
             sharp: None,
             mattes: vec![],
+            kept_node: None,
+            deep: None,
         }
     }
     /// What is left to do with a picture of `l` that lies in the frame and in node space: its output stage.
@@ -368,6 +399,18 @@ impl Plan {
         if ends && f == pn_gpu::fmt::RGBA16F { q.texture(w, h, f) } else { q.drawn(w, h, f) }
     }
     pub fn build(p: &ProjectRef, seq: &SequenceRef, t: Time, o: &RenderOpts) -> Plan {
+        // (an eye is of a timeline of both)
+        if o.eye > 0 && !seq.stereo {
+            return Plan::build(p, seq, t, &RenderOpts { eye: 0, ..o.clone() });
+        }
+        if let Some(look) = o.look.filter(|_| seq.sphere) {
+            let (p, s) = looked(p, seq, look, o);
+            return Plan::build(&p, &s, t, &RenderOpts { look: None, ..o.clone() });
+        }
+        // for a target it is another project and another timeline
+        if let Some((p, s, o)) = crate::trims::seen(p, seq, o) {
+            return Plan::build_depth(&p, &s, t, &o, 0, None, None);
+        }
         Plan::build_depth(p, seq, t, o, 0, None, None)
     }
     fn build_depth(p: &ProjectRef, seq: &SequenceRef, t: Time, o: &RenderOpts, depth: u32, angle: Option<u32>, over: Option<(ClipRef, Time)>) -> Plan {
@@ -392,7 +435,7 @@ impl Plan {
             working: find_space(&p.color.working).map_or(DAVINCI, |d| d.space),
             drt: Drt::parse(&p.color.drt),
             peak: display_peak(&own, out, o.peak_nits),
-            ends: crate::ends::Ends::of(&p.color, out).filter(|_| depth == 0 && !holds_scene(out) && !o.raw && o.key.is_none()),
+            ends: crate::ends::Ends::of(&p.color, out).filter(|_| depth == 0 && !holds_scene(out) && !o.raw && !o.unfinished && o.key.is_none()),
             items: vec![],
             texts: 0,
             needs: vec![],
@@ -439,13 +482,17 @@ impl Plan {
     fn reach(&self, t: Time) -> Time {
         self.seq.duration().max(t) + Time::SECOND
     }
-    fn track(&mut self, tr: &TrackRef, t: Time, depth: u32) {
+    pub(crate) fn track(&mut self, tr: &TrackRef, t: Time, depth: u32) {
+        if depth == 0 && self.opts.parts.is_some() && tr.kind == TrackKind::Video && let Some(l) = self.kept_track(tr, t) {
+            self.items.push(Item::Layer(l));
+            return;
+        }
         if tr.kind != TrackKind::Video || !self.shows_fx(&tr.fx) {
             return self.shown_on(tr, t, depth);
         }
         // A track with effects is a picture of its own, like a compound clip; they work on that, in the time of the timeline.
         let own = |pl: &Plan, t: Time| {
-            let mut p = Plan { seq: Arc::new(Sequence { grade: None, ..(*pl.seq).clone() }), t, ends: None, items: vec![], needs: vec![], wishes: vec![], ..pl.clone() };
+            let mut p = Plan { seq: Arc::new(Sequence { grade: None, sizing: ParamSet::default(), ..(*pl.seq).clone() }), t, ends: None, items: vec![], needs: vec![], wishes: vec![], ..pl.clone() };
             p.opts.transparent = true;
             p.shown_on(tr, t, depth);
             p
@@ -479,7 +526,7 @@ impl Plan {
         let clip = Arc::new(Clip { id: tr.id, kind: ClipKind::Compound, dur: self.reach(t), fx: tr.fx.clone(), ..Default::default() });
         let layer = |pl: &Plan, p: Plan, t: Time| Layer { clip: clip.clone(), content: Content::Nested(Box::new(p)), seq_t: t, local_t: t, graded: (0, t), src_space: space("rec709"), blend, ..Layer::flat(pl) };
         let mut l = layer(self, p, t);
-        for k in crate::fx::temporal_offsets(&tr.fx, t, self.seq.rate) {
+        for k in crate::fx::temporal_offsets(&tr.fx, t, self.seq.rate, &|k| Some(k as i64), false) {
             let et = t + self.seq.rate.frame_dur() * k as i64;
             let mut p = own(self, et);
             if !p.items.is_empty() {
@@ -580,9 +627,22 @@ impl Plan {
         };
         let (ha, hb) = (a.and_then(|i| hole(self, i, true)), b.and_then(|i| hole(self, i, false)));
         let la = a.and_then(|i| self.layer(tr, &tr.clips[i].clone(), t, depth, ha.map(|h| (h, how))));
-        let lb = b.and_then(|i| self.layer(tr, &tr.clips[i].clone(), t, depth, hb.map(|h| (h, how))));
+        let mut la = la;
+        let mut lb = b.and_then(|i| self.layer(tr, &tr.clips[i].clone(), t, depth, hb.map(|h| (h, how))));
         if la.is_none() && lb.is_none() {
             return;
+        }
+        // one that is a composition: its own time runs over the transition, at the middle of each frame
+        if x.comp != 0 {
+            let c = Arc::new(Clip { kind: ClipKind::Comp, comp: x.comp, start: first - Time(half as i64), dur: t1 - t0, gen_params: x.params.clone(), ..Default::default() });
+            let space = crate::comp::Light::new(self.out, false, None);
+            let of = crate::comp::For { clip: &c, fx: None, seq_t: t, depth, space, echo: false, sides: true };
+            if let Some(g) = self.comp(tr, x.comp, &of)
+                && let Some(l) = lb.as_mut().or(la.as_mut())
+            {
+                // (no effect has the number 0)
+                l.comps.push((0, Arc::new(g)))
+            }
         }
         let matte = self.matte(tr, &x, first, t, depth).map(Box::new);
         let seed = b.filter(|_| lb.is_some()).or(a).map_or(0, |i| tr.clips[through::first_part(tr, i)].id);
@@ -606,11 +666,22 @@ impl Plan {
     }
     /// `hole`: media that a transition lacks, and what is shown instead.
     fn layer(&mut self, tr: &TrackRef, c: &ClipRef, t: Time, depth: u32, hole: Option<(Hole, Missing)>) -> Option<Layer> {
+        if depth == 0 && self.opts.parts.is_some() && hole.is_none() && tr.kind == TrackKind::Video && c.enabled && let Some(l) = self.kept_layer(tr, c, t) {
+            return Some(l);
+        }
+        self.layer_whole(tr, c, t, depth, hole)
+    }
+    pub(crate) fn layer_whole(&mut self, tr: &TrackRef, c: &ClipRef, t: Time, depth: u32, hole: Option<(Hole, Missing)>) -> Option<Layer> {
         let mut l = self.layer_at(tr, c, t, depth, false, hole)?;
         // temporal effects look at the same clip a few frames away
-        for k in crate::fx::temporal_offsets(&l.clip.fx, l.local_t, self.seq.rate) {
+        let one = self.seq.rate.frame_dur();
+        let offsets = {
+            let shows = |k: i32| crate::fx::repair::source_frame(&self.project, &self.seq, &l.clip, t + one * k as i64);
+            crate::fx::temporal_offsets(&l.clip.fx, l.local_t, self.seq.rate, &shows, !l.echoes.is_empty())
+        };
+        for k in offsets {
             // (also before the timeline begins: it may be one that begins in the middle of another)
-            let et = t + self.seq.rate.frame_dur() * k as i64;
+            let et = t + one * k as i64;
             if let Some(e) = self.layer_at(tr, c, et, depth, true, hole) {
                 l.echoes.push((k, Arc::new(e)))
             }
@@ -635,6 +706,21 @@ impl Plan {
         };
         let s = schemas::clip_video();
         let lt = c.local_time(t);
+        // both eyes: what is shifted inwards is nearer
+        let shifted;
+        let c = match self.opts.eye {
+            0 => c,
+            e => match c.video.f(s, cv::CONVERGENCE, lt) {
+                0.0 => c,
+                by => {
+                    let by = by / 200.0 * self.seq.width as f32 * if e == 2 { -1.0 } else { 1.0 };
+                    let mut x = Clip::clone(c);
+                    x.video.map_values(s, "position", lt, &|_, v| [v[0] + by, v[1], v[2], v[3]]);
+                    shifted = Arc::new(x);
+                    &shifted
+                }
+            },
+        };
         let mut opacity = c.video.f(s, cv::OPACITY, lt) / 100.0;
         let curve = c.video.i(s, cv::FADE_CURVE, lt);
         let shape = |x: f32| fade_shape(curve, x);
@@ -674,6 +760,32 @@ impl Plan {
             c
         };
         let media = if c.kind == ClipKind::Media { self.project.read_by(c) } else { None };
+        // what is no picture of everything around, in a timeline that is none either, has no view of it (`pn_commands::applies` says so)
+        let flat;
+        let round = |c: &Clip| self.seq.sphere || if c.kind == ClipKind::Media { media.as_ref().is_some_and(|m| m.around(c.stream) > 0.0) } else { self.project.seq(c.sequence).is_some_and(|s| s.sphere) };
+        let c = if c.video.find("sphere").is_some() && !round(c) {
+            let mut x = Clip::clone(c);
+            x.video.reset("sphere");
+            flat = Arc::new(x);
+            &flat
+        } else {
+            c
+        };
+        // the aperture of footage with depth, before its other effects
+        let opened;
+        let open = !keyed && !self.opts.bypass_fx && media.as_ref().is_some_and(|m| m.depth_track().is_some()) && c.video.f(s, cv::APERTURE, lt) > 0.0;
+        let c = if open {
+            let mut e = Effect::new(c.id ^ (1 << 62), "focus");
+            for id in ["aperture", "point"] {
+                e.params.take(id, &c.video)
+            }
+            let mut v = vec![e];
+            v.extend(c.fx.iter().cloned());
+            opened = Arc::new(Clip { fx: v, ..(**c).clone() });
+            &opened
+        } else {
+            c
+        };
         // the grade of a multicam clip that replaces its angle's is made where the recording is
         let (own, own_t) = self.over.clone().filter(|_| c.kind == ClipKind::Media).unwrap_or_else(|| (c.clone(), lt));
         // in a group but without one of its own: the group's, around that of the recording
@@ -682,7 +794,7 @@ impl Plan {
             "bt2111_bars" if c.kind == ClipKind::Generator => crate::fx::bars_space(&c.gen_params),
             _ => space("rec709"),
         };
-        let (mut near, mut woven) = (vec![], vec![]);
+        let (mut near, mut woven, mut beside) = (vec![], vec![], vec![]);
         let mut stand_in = None;
         let content = match c.kind {
             ClipKind::Media => match &media {
@@ -692,6 +804,13 @@ impl Plan {
                     let still = m.info.is_still();
                     // (what was made of it is developed as the medium is)
                     let otherwise = c.input.raw.is_some() && m.is_raw();
+                    // one eye of a recording of both: what was made of it has one picture
+                    let eye = match self.opts.eye {
+                        0 => 0,
+                        e if m.both_eyes(c.stream) => if c.video.b(s, cv::SWAP_EYES, lt) { 3 - e.min(2) } else { e },
+                        _ => 0,
+                    };
+                    let otherwise = otherwise || eye > 0;
                     let proxy = self.opts.proxy && !otherwise && !m.proxy().is_empty();
                     let light = if self.opts.optimised && !otherwise && !proxy && c.stream == 0 { crate::optimised::of(m.info.fingerprint) } else { None };
                     let (path, proxy) = match light {
@@ -716,7 +835,7 @@ impl Plan {
                         // what was imported counts: where a shorter recording has taken its place it ends too early
                         end: timed.filter(|_| !proxy).map_or(Time::ZERO, |v| m.imported().video.get(c.stream as usize).map_or(v.duration, |o| o.duration.max(v.duration))),
                         // (a movie of a sensor is developed by the renderer: its decoder is the same one whatever is set)
-                        decode: if proxy { Decode::default() } else if m.is_raw_movie() { Decode { raw: Default::default(), ..m.source() } } else { m.source() },
+                        decode: Decode { eye, ..if proxy { Decode::default() } else if m.is_raw_movie() { Decode { raw: Default::default(), ..m.source() } } else { m.source() } },
                         levels: m.range_override,
                         view: Default::default(),
                         scale: if timed.is_some_and(|v| !v.raw && !v.interlaced && m.fields(v).is_none() && m.decode.pulldown == 0 && v.codec.starts_with("prores")) { self.opts.decode.max(1) } else { 1 },
@@ -738,7 +857,7 @@ impl Plan {
                         woven.push(Woven { need, later: false, top_first, how: Weave::Pair, near: Some((o, o)) });
                     }
                     let blend = match (c.retime, timed) {
-                        (RetimeMode::Blend | RetimeMode::OpticalFlow, Some(v)) if film.is_none() => {
+                        (RetimeMode::Blend | RetimeMode::OpticalFlow | RetimeMode::Ml, Some(v)) if film.is_none() => {
                             // moments of interlaced material are its fields
                             let per = if fields.is_some_and(|f| f.1.1 != pn_model::decode::Deinterlace::Blend) { 2 } else { 1 };
                             let mix = shown.mix(&even(v, per));
@@ -761,7 +880,7 @@ impl Plan {
                     let n = if timed.is_none() || film.is_some() || self.opts.bypass_grades || self.opts.raw || echo {
                         0
                     } else {
-                        crate::groups::grade_of(&self.project, &own).map(|g| crate::grade::temporal_frames(&g, own_t)).unwrap_or(0)
+                        crate::groups::grade_of(&self.project, &own, &self.opts.target).map(|g| crate::grade::temporal_frames(&g, own_t)).unwrap_or(0)
                     };
                     for k in (1..=n).flat_map(|k| [-k, k]) {
                         if timed.is_some_and(|v| !v.vfr && shown.near(&even(v, 1), k as i64).is_none()) {
@@ -771,6 +890,16 @@ impl Plan {
                         woven.extend(fields.map(|(v, f)| self.woven(v, f, n)));
                         near.push((k, n));
                     }
+                    // the frames of the recording beside it, for what compares with them
+                    if let Some(v) = timed.filter(|_| film.is_none() && !echo && crate::fx::repair::compares(&c.fx, lt)) {
+                        let there = |k: i32| v.vfr || shown.near(&even(v, 1), k as i64).is_some();
+                        for (at, k) in [crate::fx::repair::BEFORE, crate::fx::repair::BEHIND].into_iter().zip(crate::fx::repair::beside(shown.speed < 0.0, blend.is_some(), there)) {
+                            let Some(k) = k else { continue };
+                            let n = self.need(Need { step: k, ..wanted.clone() });
+                            woven.extend(fields.map(|(v, f)| self.woven(v, f, n)));
+                            beside.push((at, n));
+                        }
+                    }
                     Content::Frame { need, blend }
                 }
                 _ => Content::Offline,
@@ -779,11 +908,19 @@ impl Plan {
                 let project = self.project.clone();
                 let space = self.comp_light(project.comps.get(&c.comp)?);
                 src_space = space.code;
-                let of = crate::comp::For { clip: c, fx: None, seq_t: t, depth, space, echo };
+                let of = crate::comp::For { clip: c, fx: None, seq_t: t, depth, space, echo, sides: false };
                 match self.comp(tr, c.comp, &of) {
                     Some(p) => Content::Comp(Box::new(p)),
                     None => Content::Offline,
                 }
+            }
+            ClipKind::Title if crate::titles::body::is_body(&c.gen_params) => {
+                let space = crate::comp::Light::new(self.out, false, None);
+                src_space = space.code;
+                let of = crate::comp::For { clip: c, fx: None, seq_t: t, depth, space, echo, sides: false };
+                let seq = self.seq.clone();
+                let p = crate::titles::params(&seq, c).into_owned();
+                Content::Comp(Box::new(self.title_body(tr, &of, &p)))
             }
             ClipKind::Title => Content::Title,
             ClipKind::Generator => Content::Generator,
@@ -818,7 +955,7 @@ impl Plan {
             local_t: lt,
             opacity,
             blend: if keyed { 0 } else { c.video.i(s, cv::BLEND, lt).max(0) as u32 },
-            grade: if c.kind == ClipKind::Multicam && c.angle_grade == AngleGrade::Replace { None } else { crate::groups::grade_of(&self.project, &own) },
+            grade: if c.kind == ClipKind::Multicam && c.angle_grade == AngleGrade::Replace { None } else { crate::groups::grade_of(&self.project, &own, &self.opts.target) },
             graded: (own.id, own_t),
             pipeline,
             src_space,
@@ -830,41 +967,56 @@ impl Plan {
             notes,
             sharp: None,
             mattes: vec![],
+            kept_node: None,
+            deep: None,
         };
+        l.deep = self.deep(&l);
         l.sharp = self.sharp(&l, c);
         if !echo && !self.opts.bypass_grades && !self.opts.raw {
             self.external(tr, c, &mut l, t, depth)
         }
-        for f in c.fx.iter().filter(|f| f.enabled && f.kind == "comp") {
+        for f in c.fx.iter().filter(|f| f.enabled && f.composed()) {
             let space = self.fx_light(&l, f);
-            let of = crate::comp::For { clip: c, fx: Some(f), seq_t: t, depth, space, echo };
+            let of = crate::comp::For { clip: c, fx: Some(f), seq_t: t, depth, space, echo, sides: false };
             if let Some(p) = self.comp(tr, f.comp, &of) {
                 l.comps.push((f.id, Arc::new(p)))
             }
         }
+        l.echoes = beside.into_iter().map(|(k, need)| (k, Arc::new(Layer { content: Content::Frame { need, blend: None }, opacity: 1.0, near: vec![], ..l.clone() }))).collect();
         Some(l)
+    }
+    /// The recorded depth of the picture of a layer, where something of it goes by that.
+    fn deep(&mut self, l: &Layer) -> Option<(usize, bool)> {
+        let Content::Frame { need, blend } = l.content else { return None };
+        let m = l.media.as_ref().filter(|m| !m.offline)?;
+        let (track, far) = m.depth_track()?;
+        let wants = |f: &Effect| crate::fx::goes_by(f, l.local_t).iter().any(|o| o.of == OutlineOf::Depth);
+        let node = |n: &pn_model::Node| n.enabled && n.kind == NodeType::Fx && wants(&Effect { params: n.params.clone(), ..Effect::new(0, &n.fx) });
+        if !l.clip.fx.iter().any(wants) && !l.grade.as_ref().is_some_and(|g| g.nodes.iter().any(node)) {
+            return None;
+        }
+        // (of two that are mixed the one that is more to be seen)
+        let n = self.needs[blend.filter(|b| b.1 > 0.5).map_or(need, |b| b.0)].clone();
+        Some((self.need(Need { path: m.path.clone(), stream: pn_model::around::DEPTH | track, decode: Decode::default(), levels: None, view: Default::default(), scale: 1, ..n }), far))
     }
     /// The external mattes of the nodes of a layer: frame by frame beside its own picture, and where that lies.
     fn external(&mut self, tr: &TrackRef, c: &ClipRef, l: &mut Layer, t: Time, depth: u32) {
         let Some(g) = l.grade.clone() else { return };
         for n in g.nodes.iter().filter(|n| n.enabled) {
             let Some(m) = pn_model::mattes::matte(n).and_then(|id| self.project.media.get(&id)).filter(|m| m.info.has_video() && !m.offline).cloned() else { continue };
-            let fd = m.info.video.first().filter(|v| v.rate.fps() > 0.0).map_or(Time::ZERO, |v| v.rate.frame_dur());
-            let by = fd * n.params.i(schemas::node(), schemas::np::MATTE_OFFSET, l.graded.1) as i64;
+            let timed = pn_model::mattes::beside(&self.project, c, &m, n.params.i(schemas::node(), schemas::np::MATTE_OFFSET, l.graded.1) as i64);
             let kept = ["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "fit", "filter", "distort", "stab_strength", "stab_zoom"];
             let mut video = c.video.clone();
             let gone: Vec<String> = video.iter().map(|p| p.id.to_string()).filter(|i| !kept.contains(&i.as_str()) && !i.starts_with("input_")).collect();
             gone.iter().for_each(|i| video.reset(i));
-            let mut k = Clip { kind: ClipKind::Media, media: m.id, stream: 0, input: Default::default(), takes: vec![], fx: vec![], grade: None, versions: vec![], group: 0, video, head: None, tail: None, ..Clip::clone(c) };
+            let mut k = Clip { input: Default::default(), video, ..timed };
             (k.fade_in, k.fade_out, k.retime) = (Time::ZERO, Time::ZERO, RetimeMode::Nearest);
-            // (one that begins later than its clip: up to there its first frame stays, as its last one does behind its end)
-            if c.is_nested() || c.kind == ClipKind::Media {
-                k.src_in += by
-            } else {
-                (k.src_in, k.speed, k.freeze, k.reverse) = (by, 1.0, false, false)
-            }
-            if k.remap.len() > 1 {
-                k.remap.iter_mut().for_each(|p| p.src += by)
+            // beyond the ends of a matte there is none
+            if !m.info.is_still() && self.project.shown(&k, tr.kind, t).held != pn_model::shown::Held::No {
+                if !l.notes.iter().any(|n| n == pn_model::mattes::BEYOND) {
+                    l.notes.push(pn_model::mattes::BEYOND.into())
+                }
+                continue;
             }
             if let Some(mut x) = self.layer_at(tr, &Arc::new(k), t, depth, true, None) {
                 // as it is in the file: a key does not depend on the output
@@ -897,7 +1049,8 @@ impl Plan {
     pub(crate) fn sharp(&mut self, l: &Layer, c: &Clip) -> Option<Sharp> {
         let Content::Frame { need, blend: None } = l.content else { return None };
         let (m, n) = (l.media.as_ref()?, self.needs.get(need)?);
-        let drawn = n.still && n.decode.long_side == 0 && n.decode.turn == 0 && l.stand_in.is_none() && pn_media::is_vector(std::path::Path::new(&n.path));
+        let film = m.info.video.first().is_some_and(|v| v.fourcc == "Lottie");
+        let drawn = (n.still || film) && n.decode.long_side == 0 && n.decode.turn == 0 && l.stand_in.is_none() && (film || pn_media::is_vector(std::path::Path::new(&n.path)));
         let v = m.info.video.first().filter(|v| drawn && v.width > 0 && v.height > 0 && v.rotation % 360 == 0)?;
         let (own, shape) = (v.width.max(v.height) as f64, [v.width as f64, v.height as f64]);
         let (s, lt, ow, oh) = (schemas::clip_video(), l.local_t, self.opts.w, self.opts.h);
@@ -1028,7 +1181,7 @@ impl Plan {
         if self.opts.raw {
             return Stages { node: l.src_space, convert: false, out: OutStage::None };
         }
-        let nested = matches!(l.content, Content::Nested(_));
+        let nested = matches!(l.content, Content::Nested(_) | Content::Kept(_));
         if nested || matches!(l.content, Content::Adjustment) {
             return Stages { node: self.out, convert: false, out: OutStage::None };
         }
@@ -1069,6 +1222,10 @@ impl Plan {
     /// The light of the recording is compressed into AP1 as it comes: that of a camera, where it is colour managed.
     pub(crate) fn compresses(&self, l: &Layer) -> bool {
         self.project.color.gamut_compress && l.media.is_some() && matches!(l.pipeline.mode, PipelineMode::Managed | PipelineMode::Inherit) && l.stages.is_none() && l.src_space.scene_referred() && !is_hdr(l.src_space) && !self.opts.raw
+    }
+    /// The view of an OpenColorIO configuration that renders light of `node`, where one does. The error: why Pounce renders it all the same.
+    pub(crate) fn ocio(&self, node: Gamut) -> Option<Result<Arc<crate::ocio::Program>, String>> {
+        (self.project.color.drt == "ocio" && !self.scene_out()).then(|| crate::ocio::view(&self.project.color, node, self.out).map_err(|e| format!("{e:#}")))
     }
     pub fn rendering(&self) -> Rendering {
         Rendering { drt: self.drt, peak: self.peak, white: self.project.color.paper_white, contrast: self.project.color.contrast, limit: crate::ends::limit_of(&self.project.color, self.out) }
@@ -1137,7 +1294,7 @@ impl Plan {
     }
 }
 /// Frames of a stream by its rate, `per` moments each.
-fn even(v: &VideoStream, per: i32) -> Even {
+pub(crate) fn even(v: &VideoStream, per: i32) -> Even {
     let count = if v.frames > 0 { v.frames * per as i64 } else { i64::MAX / 2 };
     Even { rate: FrameRate::new(v.rate.num * per, v.rate.den), count }
 }
@@ -1183,6 +1340,10 @@ pub struct Geometry {
 /// The size of a picture in the frame, before its transform.
 pub fn fitted(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence) -> (f64, f64) {
     let (w, h) = (seq.width as f64, seq.height as f64);
+    // what has to do with everything around fills the frame, whatever shape its picture has
+    if c.video.i(schemas::clip_video(), cv::SPHERE, lt) != 0 {
+        return (w, h);
+    }
     let (kx, ky) = match seq.scaling_of(c, lt) {
         1 => {
             let k = (w / sw).max(h / sh);
@@ -1196,6 +1357,26 @@ pub fn fitted(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence) -> (f64, f64
         }
     };
     (sw * kx, sh * ky)
+}
+/// A view into a timeline that shows everything around, as a timeline: the size and the rate of the first, its picture as one clip.
+fn looked(p: &ProjectRef, seq: &SequenceRef, look: [f32; 3], o: &RenderOpts) -> (ProjectRef, SequenceRef) {
+    let mut q = Project::clone(p);
+    let (clip, track, id) = (q.new_id(), q.new_id(), q.new_id());
+    let dur = seq.duration().max(seq.rate.frame_dur());
+    let mut c = Clip { id: clip, kind: ClipKind::Compound, sequence: seq.id, dur, ..Default::default() };
+    let s = schemas::clip_video();
+    let shape = o.w.max(1) as f32 / o.h.max(1) as f32;
+    for (k, v) in [("sphere", 1.0), ("look_yaw", look[0]), ("look_pitch", look[1]), ("look_fov", look[2])] {
+        let _ = c.video.set_f(s, k, v);
+    }
+    let track = Track { id: track, kind: TrackKind::Video, clips: vec![Arc::new(c)], ..Default::default() };
+    let height = seq.height.max(2);
+    let view = Sequence { id, name: seq.name.clone(), rate: seq.rate, width: ((height as f32 * shape).round() as u32).max(2), height, output: seq.output.clone(), peak_nits: seq.peak_nits, stereo: seq.stereo, video: vec![Arc::new(track)], ..Default::default() };
+    let view = Arc::new(view);
+    q.sequences.insert(id, view.clone());
+    // (what is seen may be a state that the project does not have)
+    q.sequences.insert(seq.id, seq.clone());
+    (Arc::new(q), view)
 }
 /// `sw, sh`: source display size (pixels). Output is seq size scaled to opts.w × opts.h.
 pub fn geometry(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence, ow: u32, oh: u32) -> Geometry {

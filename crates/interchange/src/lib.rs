@@ -8,6 +8,7 @@ extern crate self as pn_interchange;
 #[path = "../tests/common/mod.rs"]
 mod common;
 
+mod aaf;
 mod audit;
 mod build;
 mod bundle;
@@ -36,6 +37,7 @@ mod walk;
 mod xmeml;
 mod xml;
 
+pub use aaf::{AafOptions, Inside, Piece, export_aaf, inside, take_out};
 pub use bundle::SourceFile;
 pub use fcpxml::FcpxmlVersion;
 pub use format::{Class, FORMATS, Format, FormatInfo};
@@ -73,6 +75,8 @@ pub struct ImportOptions<'a> {
     pub bin: Id,
     /// Name for the new timeline; "" = the document's.
     pub name: String,
+    /// Folder that sound which the document holds itself was taken out to (`inside`).
+    pub taken_out: Option<PathBuf>,
 }
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct ImportReport {
@@ -151,6 +155,7 @@ fn read(p: &mut Project, bytes: &[u8], format: Format, opts: &ImportOptions) -> 
         Format::Otio | Format::Otiod => otio::read(bytes, &mut imp)?,
         Format::Otioz => otio::read(&bundle::content(bytes)?, &mut imp)?,
         Format::Edl => edl::read(bytes, &mut imp)?,
+        Format::Aaf => aaf::read(bytes, &mut imp)?,
         Format::Xmeml => xmeml::read(bytes, &mut imp)?,
         Format::Fcpxml => fcpxml::read(bytes, &mut imp)?,
         Format::ClipCsv => table::read_clips(bytes, &mut imp)?,
@@ -279,6 +284,7 @@ pub fn export(project: &Project, seq: Id, format: Format, opts: &ExportOptions) 
             .map(|(part, text)| (format!("{name}{part}.edl"), text.into_bytes()))
             .collect(),
         Format::Xmeml => vec![(format!("{name}.xml"), xmeml::write(project, s, &mut notes)?)],
+        Format::Aaf => vec![(format!("{name}.aaf"), aaf::bytes(project, s, &mut notes)?)],
         Format::Fcpxml => {
             let placed = s.subs.iter().flat_map(|t| &t.clips).filter(|c| c.enabled && subtitle::moved(c)).count();
             if placed > 0 {

@@ -33,8 +33,10 @@ Without being asked, an agent may read the project, edit it (every edit is a ste
 - replace files that it did not make itself, move, rename or remove files;
 - operate the interface, open or close other projects, take a project away from another process;
 - eject disks;
+- take off the lock of a project;
+- give up what you made and did not save (go back to the file, open or start another project in its place, close it, bring back an older state, a merge or a refresh that takes its place): it is refused and says whose work it is; with your word (`discard`) it is kept among the states of the project first;
 - change the settings that are yours: agent access and rights, HTTP, the cache folder, autosaving, restore points;
-- run a recipe that you have not read (below).
+- run a recipe or use a plug-in that you have not reviewed (below).
 
 It never replaces another project, its backups or camera recordings, whoever allows it.
 
@@ -62,7 +64,7 @@ Use folders when you let an agent work with material of somebody else. Texts in 
 
 Resources: `pounce://guide`, `pounce://project`, `pounce://timeline/{id}`, `pounce://events`. Prompts: rough_cut, grade, deliver and one for every reviewed recipe.
 
-To look: `frame_get` (a picture, a grid, before and after), `scope_read` (exposure, clipping, colour cast in numbers), `audio_measure`, `qc`.
+To look: `frame_get` (a picture, a grid, before and after; `clip` for a stretch as frames with timecode, with `embed` also its sound as MP3, or as a small movie), `scope_read` (exposure, clipping, colour cast in numbers), `audio_measure`, `qc`.
 
 ### Trying without doing
 
@@ -128,7 +130,7 @@ pounce call recipe '{"op":"run","id":"name_and_mark","params":{"text":"Lake"},"d
 pounce call recipe '{"op":"review","id":"name_and_mark","note":"read"}' --allow review -p film.pounce
 ```
 
-What a recipe says about itself counts for nothing.
+What a recipe says about itself counts for nothing. [Plug-ins](effects.md#plug-ins) are reviewed in the same way: one that nobody has reviewed is kept and not drawn, and you are asked by its name when an agent uses it.
 
 **Trying a client.** `recipe` with `tasks` lists tasks with a project, a request in words and checks; `setup` makes the project of one, `score` says what an agent made of it. `eval` runs them with scripted steps. No model is asked and nothing is fetched.
 

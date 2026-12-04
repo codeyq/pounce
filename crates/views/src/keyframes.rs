@@ -11,6 +11,7 @@ use pn_ui::i18n::Entry;
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 pub const STRINGS: &[Entry] = &[
     ("keys.empty", "No keyframes · press A to set one", "没有关键帧 · 按 A 设定"),
@@ -65,7 +66,26 @@ struct Lane {
     /// Shown value = stored value × k.
     k: f32,
     limits: (f32, f32),
+    /// What its expression makes, over time (shown values).
+    made: Option<Rc<Made>>,
 }
+/// What an expression makes of a parameter: values of every axis at even steps of frames.
+struct Made {
+    from: f64,
+    step: f64,
+    v: Vec<[f32; 4]>,
+}
+impl Made {
+    fn at(&self, f: f64, c: usize) -> f32 {
+        let x = ((f - self.from) / self.step).clamp(0.0, (self.v.len().max(1) - 1) as f64);
+        let i = x.floor() as usize;
+        let of = |i: usize| self.v.get(i).map_or(0.0, |v| v[c]);
+        let (a, b) = (of(i), of((i + 1).min(self.v.len().max(1) - 1)));
+        a + (b - a) * (x - i as f64) as f32
+    }
+}
+/// As many values as a line is drawn of.
+const MADE: usize = 512;
 /// What a drag began with.
 struct Held {
     lanes: Vec<Lane>,
@@ -86,11 +106,13 @@ pub struct Keyframes {
     /// Width of the time that was shown last, and where a fit has put it: who has not moved it has it fitted to another width.
     size: f32,
     fit: (f64, f64),
+    /// Lines of expressions, as long as nothing changes.
+    made: std::cell::RefCell<HashMap<String, (u64, Option<Rc<Made>>)>>,
     /// The table instead of the lanes.
     table: crate::keyframes_sheet::Sheet,
 }
 /// Every list of parameters that belongs to what the Inspector shows: (object, table, group title or "" = by schema group).
-fn sources(s: &Session) -> Vec<(Obj, Table, String)> {
+pub(crate) fn sources(s: &Session) -> Vec<(Obj, Table, String)> {
     let What::Objects(kind, objs) = What::shown(s) else { return vec![] };
     let Some(q) = s.seq() else { return vec![] };
     let mut v: Vec<(Obj, Table, String)> = vec![];
@@ -181,8 +203,31 @@ fn time_of(s: &Session, f: f64) -> Time {
 fn column(l: &Lane) -> crate::keyframes_sheet::Column {
     crate::keyframes_sheet::Column { addr: l.addr.clone(), target: l.target.clone(), param: l.param.clone(), comp: l.comp, comps: l.comps, name: l.name.clone(), off: l.off, keys: l.keys.clone(), around: l.around, k: l.k, limits: l.limits }
 }
+type Cell = std::cell::RefCell<HashMap<String, (u64, Option<Rc<Made>>)>>;
+/// The line of an expression over the clip; made anew when anything is another.
+fn line_of(s: &Session, o: &Obj, table: Table, addr: &str, id: &str, k: f32, cache: &Cell) -> Option<Rc<Made>> {
+    if let Some(x) = cache.borrow().get(addr).filter(|x| x.0 == s.f.rev) {
+        return x.1.clone();
+    }
+    let (from, to) = match s.clip_of(o) {
+        Some(c) => (c.start, c.end()),
+        None => (Time::ZERO, s.seq()?.duration()),
+    };
+    let (a, b) = (frame_of(s, from), frame_of(s, to).max(frame_of(s, from) + 1.0));
+    let n = ((b - a).ceil() as usize + 1).clamp(2, MADE);
+    let step = (b - a) / (n - 1) as f64;
+    let times: Vec<Time> = (0..n).map(|i| time_of(s, a + step * i as f64).min(to - Time(1)).max(from)).collect();
+    let v = crate::params::made(s, o, table, id, &times)?;
+    let m = Some(Rc::new(Made { from: a, step, v: v.into_iter().map(|v| v.map(|x| x * k)).collect() }));
+    let mut c = cache.borrow_mut();
+    if c.len() > 64 {
+        c.clear()
+    }
+    c.insert(addr.to_string(), (s.f.rev, m.clone()));
+    m
+}
 /// Everything animated in the target, in the order of the Inspector. `graphs` decides which vectors show their components.
-fn collect(s: &Session, graphs: &HashMap<String, f32>) -> (Vec<Params>, Vec<Lane>) {
+fn collect(s: &Session, graphs: &HashMap<String, f32>, made: &Cell) -> (Vec<Params>, Vec<Lane>) {
     let subject = subject_param(s);
     let (mut sets, mut lanes) = (vec![], vec![]);
     for (o, table, title) in sources(s) {
@@ -200,7 +245,7 @@ fn collect(s: &Session, graphs: &HashMap<String, f32>) -> (Vec<Params>, Vec<Lane
             let of = |d: &pn_model::ParamDef| r.set.keys(d.id).filter(|k| !k.is_empty()).map(|k| (k.to_vec(), r.set.around(d.id)));
             let list: Vec<_> = r.schema.defs.iter().filter(|d| d.ty.comps() > 0).filter_map(|d| match of(d) {
                 Some(k) => Some((d.id.to_string(), k)),
-                None => (sub.as_deref() == Some(d.id)).then(|| (d.id.to_string(), Default::default())),
+                None => (sub.as_deref() == Some(d.id) || r.set.link(d.id).is_some()).then(|| (d.id.to_string(), Default::default())),
             }).collect();
             (list.iter().map(|x| x.0.clone()).collect(), list.into_iter().collect())
         };
@@ -242,7 +287,10 @@ fn collect(s: &Session, graphs: &HashMap<String, f32>) -> (Vec<Params>, Vec<Lane
                 pace: false,
                 k,
                 limits: (d.min, d.max),
+                made: None,
             };
+            let linked = s.table_ref(&o, table).is_some_and(|r| r.set.link(def.id).is_some() && !r.set.is_off(def.id));
+            let base = if linked { Lane { made: line_of(s, &o, table, &addr, def.id, k, made), ..base } } else { base };
             let open = graphs.contains_key(&addr);
             lanes.push(base.clone());
             if let Some(axes) = own.remove(def.id) {
@@ -266,7 +314,7 @@ fn collect(s: &Session, graphs: &HashMap<String, f32>) -> (Vec<Params>, Vec<Lane
         let keys: Vec<Keyframe> = c.remap.iter().map(|p| Keyframe { interp: p.interp, ease: p.ease, ..Keyframe::new(p.t, p.src.secs() as f32) }).collect();
         let marks = keys.iter().map(|k| mark_of(s, k, off, 0, 1.0)).collect();
         let g = ("ramp".to_string(), tr_("keys.speed"));
-        let lane = |of: &str, name: &'static str, keys, marks, limits, pace| Lane { addr: format!("clip:{}.{of}", c.id), target: format!("clip:{}", c.id), param: of.into(), comp: Some(0), comps: 1, name: tr_(name), group: g.clone(), off, keys, around: Around::STAY, marks, at: None, ramp: Some(c.id), pace, k: 1.0, limits };
+        let lane = |of: &str, name: &'static str, keys, marks, limits, pace| Lane { addr: format!("clip:{}.{of}", c.id), target: format!("clip:{}", c.id), param: of.into(), comp: Some(0), comps: 1, name: tr_(name), group: g.clone(), off, keys, around: Around::STAY, marks, at: None, ramp: Some(c.id), pace, k: 1.0, limits, made: None };
         lanes.push(lane("remap", "keys.ramp", keys, marks, (0.0, f32::MAX), false));
         // a ramp whose speed goes evenly from point to point is a curve of speeds too
         if let Some(v) = pn_model::edit::ramps::speeds(&c.remap) {
@@ -298,7 +346,7 @@ fn mark_of(s: &Session, k: &Keyframe, off: Time, c: usize, f: f32) -> KeyMark {
 }
 /// Is there anything to show?
 pub fn any(s: &Session) -> bool {
-    !collect(s, &HashMap::new()).1.is_empty()
+    !collect(s, &HashMap::new(), &Cell::default()).1.is_empty()
 }
 
 impl Keyframes {
@@ -307,7 +355,7 @@ impl Keyframes {
         for m in ui.drain::<OpenGraph>() {
             self.graphs.entry(m.0).or_insert(96.0);
         }
-        let (mut sets, all) = collect(s, &self.graphs);
+        let (mut sets, all) = collect(s, &self.graphs, &self.made);
         let mut groups: Vec<(String, String)> = vec![];
         for l in &all {
             if !groups.contains(&l.group) {
@@ -458,6 +506,10 @@ impl Keyframes {
                     let f = move |f: f64| (pn_model::edit::ramps::pace(&v, Time((f * frame).round() as i64) - off) * 100.0) as f32;
                     return Box::new(f) as Box<dyn Fn(f64) -> f32>;
                 }
+                // what is drawn is what is made; the keyframes are what it begins with
+                if let Some(m) = l.made.clone() {
+                    return Box::new(move |f: f64| m.at(f, c)) as Box<dyn Fn(f64) -> f32>;
+                }
                 // (of the whole of separate axes there is no one line)
                 if keys.iter().any(|k| k.gathered) {
                     return Box::new(|_| 0.0f32) as Box<dyn Fn(f64) -> f32>;
@@ -492,6 +544,13 @@ impl Keyframes {
                 let (a, b) = if l.around.stays() { (a, b) } else { (a.min(range.0), b.max(range.1)) };
                 let (lo, hi) = (0..=64).map(|i| curves[n](a + (b - a) * i as f64 / 64.0)).fold(row.range, |r, v| (r.0.min(v), r.1.max(v)));
                 row.range = (lo, hi);
+            }
+            if let Some(m) = l.made.as_ref().filter(|_| l.comp.is_some()) {
+                let c = l.comp.unwrap_or(0);
+                row.value = Some(&*curves[n]);
+                let (lo, hi) = m.v.iter().map(|v| v[c]).chain(l.marks.iter().map(|k| k.v)).fold((f32::MAX, f32::MIN), |r, v| (r.0.min(v), r.1.max(v)));
+                let pad = ((hi - lo) * 0.15).max(0.01);
+                row.range = (lo - pad, hi + pad);
             }
             if let Some((d, v)) = &descs[n] {
                 if l.comp.is_some() {

@@ -1,5 +1,6 @@
 //! The virtual camera of one shot: how the crop has to move in every frame so that the result looks as if shot from a tripod, a dolly or a fluid head.
 use super::{CORNERS, Method, Settings};
+use crate::gyro::{self, Gyro};
 use crate::camera::*;
 use crate::geom::*;
 use crate::path::*;
@@ -30,14 +31,18 @@ fn sim_of(m: &Mat3, model: Model) -> Sim {
 fn mat_of(s: Sim) -> Mat3 {
     similarity(s[0], s[1], [s[2], s[3]])
 }
-pub(super) fn solve_shot(path: &CameraPath, a: usize, b: usize, s: &Settings, fps: f64) -> Result<Vec<Mat3>> {
+pub(super) fn solve_shot(path: &CameraPath, gyro: Option<&Gyro>, a: usize, b: usize, s: &Settings, fps: f64) -> Result<Vec<Mat3>> {
     let n = b - a;
     if n < 3 {
         return Ok(vec![Mat3::ID; n]);
     }
     // motion[i] belongs to frame a + i; the first one comes from another shot
     let motion: Vec<Sim> = (0..n).map(|i| if i == 0 { [1.0, 0.0, 0.0, 0.0] } else { sim_of(&path.motion[a + i].m, s.model) }).collect();
-    let fixed = if s.lock { locked(&motion, path.aspect, s) } else { None };
+    let fixed = match (s.lock, gyro) {
+        (false, _) => None,
+        (true, None) => locked(&motion, path.aspect, s),
+        (true, Some(g)) => held(g, a, b, path.aspect, s),
+    };
     let sims = match (fixed, s.method) {
         (Some(f), _) => f,
         (None, Method::Cinematic) => {
@@ -46,11 +51,51 @@ pub(super) fn solve_shot(path: &CameraPath, a: usize, b: usize, s: &Settings, fp
         (None, Method::Gaussian { .. }) if s.lock => cinematic(&motion, path.aspect, s, Smoothness::LOCKED, fps)?,
         (None, Method::Gaussian { seconds }) => gaussian_path(&motion, path.aspect, s, seconds * fps),
     };
+    if let Some(g) = gyro {
+        return Ok(sims.iter().enumerate().map(|(i, c)| turned(g, a + i, c)).collect());
+    }
     let mut pull: Vec<Mat3> = sims.into_iter().map(mat_of).collect();
     if s.model == Model::Perspective {
         remove_wobble(path, a, &mut pull, fps);
     }
     Ok(pull)
+}
+/// A shift and a roll of the crop as the turn of a camera that does the same to the middle of its picture.
+fn turned(g: &Gyro, i: usize, c: &Sim) -> Mat3 {
+    let f = g.focal[i] as f64;
+    let d = gyro::ray(g.lens.as_ref(), [c[2] / f, c[3] / f]);
+    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    // from straight ahead to there, about an axis in the picture
+    let (s, a) = (d[0].hypot(d[1]), (d[2] / n).clamp(-1.0, 1.0).acos());
+    let lean = if s > 1e-12 { gyro::turn([-d[1] / s * a, d[0] / s * a, 0.0]) } else { [1.0, 0.0, 0.0, 0.0] };
+    let roll = gyro::turn([0.0, 0.0, c[1].atan2(c[0])]);
+    gyro::seen(&gyro::matrix(gyro::times(lean, roll)), f, f)
+}
+/// The same for a camera whose turns were recorded: it looks the way it looked on the whole, when the crop allows it.
+fn held(g: &Gyro, a: usize, b: usize, aspect: f64, s: &Settings) -> Option<Vec<Sim>> {
+    let q = |i: usize| g.turns[i].map(|v| v as f64);
+    let mut mean = [0.0; 4];
+    for i in a..b {
+        let x = q(i);
+        let k = if x.iter().zip(q(a)).map(|(x, y)| x * y).sum::<f64>() < 0.0 { -1.0 } else { 1.0 };
+        (0..4).for_each(|c| mean[c] += x[c] * k);
+    }
+    let n = mean.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if n < 1e-9 {
+        return None;
+    }
+    let mean = mean.map(|v| v / n);
+    let out: Option<Vec<Sim>> = (a..b)
+        .map(|i| {
+            let (m, f) = (gyro::matrix(gyro::times(q(i), gyro::back(mean))), g.focal[i] as f64);
+            let p = gyro::point(g.lens.as_ref(), m.apply([0.0, 0.0, 1.0]))?;
+            // what is left when the lean is taken back is the roll
+            let lean = turned(g, i, &[1.0, 0.0, p[0] * f, p[1] * f]);
+            let roll = gyro::axis_of(&gyro::unseen(&lean, f).inverse().mul(&m))[2];
+            Some([roll.cos(), roll.sin(), p[0] * f, p[1] * f])
+        })
+        .collect();
+    out.filter(|o| o.iter().all(|b| room(b, aspect, s.max_zoom) >= 1.0))
 }
 /// A camera that does not move at all, when the crop allows it.
 fn locked(motion: &[Sim], aspect: f64, s: &Settings) -> Option<Vec<Sim>> {

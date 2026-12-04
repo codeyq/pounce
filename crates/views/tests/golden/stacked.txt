@@ -1,0 +1,6 @@
+edit/timeline/stack/choose 8 644 72 22
+edit/timeline/stack/close 1633 644 22 22
+edit/timeline/stack/lanes 40 668 1623 147
+edit/timeline/stack/pane 0 642 1663 178
+edit/timeline/stack/place.insert 1457 644 71 22
+edit/timeline/stack/place.overwrite 1534 644 93 22

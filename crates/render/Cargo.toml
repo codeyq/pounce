@@ -10,6 +10,7 @@ pn-base.workspace = true
 pn-model.workspace = true
 pn-color.workspace = true
 pn-gpu.workspace = true
+pn-three.workspace = true
 pn-media.workspace = true
 pn-vision.workspace = true
 parking_lot.workspace = true

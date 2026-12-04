@@ -38,6 +38,12 @@ pub struct VideoDesc {
     pub premultiplied: bool,
     /// Apple HEVC stereo video: both eyes are in the stream.
     pub spatial: bool,
+    /// Its first layer is the right eye.
+    pub crossed: bool,
+    /// How they were recorded, as far as the file says.
+    pub stereo: Option<pn_model::around::Stereo>,
+    /// What the picture shows of everything around: "equirect", "half_equirect"; "" = it is a picture.
+    pub projection: String,
     /// The light that a movie of a sensor was balanced for, in kelvin; 0 = not said.
     pub raw_kelvin: u16,
     /// The container says what black and white are (MXF, Matroska).
@@ -84,7 +90,7 @@ pub struct Track {
     pub joins: Vec<(usize, i64)>,
     /// Frame rate stated by the container or codec when timestamps are too coarse to tell (Matroska default duration, TS sequence headers).
     pub nominal_rate: Option<FrameRate>,
-    /// MPEG-TS only: sample data is scattered over transport packets, use `Container::read_sample`.
+    /// MPEG-TS and Ogg: sample data is scattered over packets or pages, use `Container::read_sample`.
     pub ts: Option<TsLayout>,
 }
 pub use mpa::{MPEG_LATE, MpaFrames, mpa_frames, mpeg_sound};
@@ -128,11 +134,9 @@ impl Reader {
     pub fn joined(paths: &[std::path::PathBuf]) -> Result<Reader> {
         let (mut parts, mut len) = (vec![], 0u64);
         for p in paths {
-            let f = std::fs::File::open(p).with_context(|| format!("cannot open {}", p.display()))?;
-            let m = f.metadata()?;
-            ensure!(m.is_file(), "{} is not a file", p.display());
+            let (f, n) = pn_base::bounded::open(p).with_context(|| format!("cannot open {}", p.display()))?;
             parts.push((len, f));
-            len += m.len();
+            len += n;
         }
         Ok(Reader { parts: Arc::new(parts), len })
     }
@@ -195,6 +199,7 @@ impl Container {
     /// of `offset`/`size`, which may also be done directly.
     pub fn read_sample(&self, t: &Track, s: &Sample) -> Result<Vec<u8>> {
         match t.ts {
+            Some(l) if l.packet == 0 => ogg::read(&self.reader, t.atom(ogg::PAGES).unwrap_or(&[]), s.offset, s.size as usize),
             Some(l) => mpegts::read(&self.reader, l, s.offset, s.size as usize),
             None if t.atom("icpf").is_some() => Ok([&(s.size.saturating_add(8)).to_be_bytes()[..], b"icpf", &self.reader.read_vec(s.offset, s.size as usize)?].concat()),
             None => self.reader.read_vec(s.offset, s.size as usize),
@@ -217,8 +222,11 @@ mod meta;
 mod mpa;
 mod mpegts;
 mod mxf;
+pub mod ogg;
 mod order;
-pub use codec::dv_header;
+pub mod around;
+pub use audio::ac3_places;
+pub use codec::{aac_config, av1_config, av1_sequence, dv_header};
 /// How large a JPEG picture says it is.
 pub fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
     codec::jpeg_header(d).map(|x| (x.2, x.3))
@@ -229,6 +237,7 @@ mod probe;
 pub mod refs;
 pub mod whole;
 mod vendor;
+pub mod motion;
 pub mod spans;
 pub mod texts;
 
@@ -251,6 +260,7 @@ pub(crate) fn open_alone(path: &Path) -> Result<Container> {
         Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip" | b"pnot" | b"uuid" | b"styp" | b"moof" | b"sidx" | b"meta" | b"udta") => isobmff::open(r)?,
         _ if h.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => matroska::open(r)?,
         _ if h.starts_with(&[6, 14, 0x2b, 0x34]) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mxf")) => mxf::open(r)?,
+        _ if h.starts_with(b"OggS") => ogg::open(r)?,
         _ if audio::known(&h) => audio::open(r, &h)?,
         _ => match mpegts::sniff(&h) {
             Some(l) => mpegts::open(r, l)?,

@@ -157,6 +157,9 @@ impl Source {
                 (kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFImageDescription),
                 (kCGImagePropertyPNGDictionary, kCGImagePropertyPNGDescription),
                 (kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCaptionAbstract),
+                // (where the description is a person's)
+                (kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFSoftware),
+                (kCGImagePropertyPNGDictionary, kCGImagePropertyPNGSoftware),
             ]
             .iter()
             .find_map(|(d, k)| sub(&self.props, d).and_then(|d| get_str(&d, k)).filter(|s| s.contains(TAG)))
@@ -240,10 +243,10 @@ impl Picture {
         ensure!(f.len > 0, "the file is empty");
         let head = f.read(0, f.len.min(1 << 16) as usize)?;
         if cineon::is_cineon(head.bytes()) {
-            return Ok(Picture::of(cineon::read(&std::fs::read(path)?)?, Depth::U16));
+            return Ok(Picture::of(cineon::read(&pn_base::bounded::read(path, pn_base::bounded::PICTURE)?)?, Depth::U16));
         }
         if dpx::is_dpx(head.bytes()) {
-            return Ok(Picture::of(dpx::read(&std::fs::read(path)?)?, Depth::U16));
+            return Ok(Picture::of(dpx::read(&pn_base::bounded::read(path, pn_base::bounded::PICTURE)?)?, Depth::U16));
         }
         if exr::is_exr(head.bytes()) {
             let e = exr::header(head.bytes()).unwrap_or_default();
@@ -252,7 +255,14 @@ impl Picture {
         let s = Source::open(path)?;
         let space = s.tagged_space();
         if super::layers::is_layered(path) {
-            if let Some((f, depth)) = super::layers::flat(path)? {
+            if let Some((f, depth, srgb)) = super::layers::flat(path)? {
+                if srgb {
+                    // (its grey by the tone curve of its profile)
+                    let o = s.orientation();
+                    let (w, h) = (f.width, f.height);
+                    let (uw, uh) = if o >= 5 { (h, w) } else { (w, h) };
+                    return Ok(Picture { w: uw, h: uh, space: "srgb".into(), depth, sw: w as usize, sh: h as usize, orientation: o, pix: Pix::Rgba(f.px) });
+                }
                 return Self::flattened(f, depth, &s);
             }
         }
@@ -602,6 +612,15 @@ pub fn jpeg(data: &[u8]) -> Result<PixelBuffer> {
     let image = unsafe { CGImageSource::with_data(&cfdata(data), None).and_then(|s| s.image_at_index(0, None)) };
     Picture::decode(&*image.context("damaged JPEG picture")?, Some("srgb"), None, false, 1)?.buffer()
 }
+/// A picture in memory, values as they are stored, whatever profile says otherwise; none of more than `most` pixels (a small file may be a large picture).
+pub fn stored(data: &[u8], most: usize) -> Result<Image> {
+    // SAFETY: ImageIO copies what it needs while the data object lives.
+    let image = unsafe { CGImageSource::with_data(&cfdata(data), None).and_then(|s| s.image_at_index(0, None)) };
+    let image = image.context("a damaged picture, or of a kind that is not read")?;
+    let (w, h) = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
+    ensure!(w.checked_mul(h).is_some_and(|n| n <= most), "image size {w}x{h} is not supported");
+    Ok(Picture::decode(&image, Some("srgb"), None, false, 1).or_else(|_| Picture::decode(&image, None, None, false, 1))?.into_image())
+}
 pub fn load(path: &Path) -> Result<Image> {
     let _p = perf::scope("media.load_image");
     Ok(Picture::open(path).with_context(|| format!("loading {}", path.display()))?.into_image())
@@ -622,6 +641,32 @@ pub struct Facts {
 }
 pub fn facts(path: &Path) -> Result<Facts> {
     facts_as(path, &Decode::default())
+}
+/// The same of a picture of a run (`run`): a DNG that says that it is of a film is one of a sensor.
+pub fn facts_in(path: &Path, d: &Decode, run: bool) -> Result<Facts> {
+    if run && super::cdng::is_film(path) && let Some(f) = super::cdng::frame(&pn_base::bounded::read(path, pn_base::bounded::PICTURE)?)? {
+        let mut meta: std::collections::BTreeMap<String, String> = f.meta.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+        if let Some(t) = f.timecode.and_then(|t| super::stamp::of_bytes(t, f.rate)) {
+            meta.insert("timecode".into(), t);
+        }
+        if f.kelvin > 0.0 {
+            meta.insert("raw.kelvin".into(), format!("{:.0}", f.kelvin));
+        }
+        meta.insert("raw.compression".into(), if f.lossless { "lossless" } else { "none" }.into());
+        return Ok(Facts {
+            w: f.crop[2] as u32,
+            h: f.crop[3] as u32,
+            bits: f.bits,
+            alpha: false,
+            kind: super::cdng::KIND.into(),
+            space: d.raw.space_id(),
+            reason: "camera RAW, developed into this space".into(),
+            rate: f.rate,
+            meta,
+            raw: true,
+        });
+    }
+    facts_as(path, d)
 }
 pub fn facts_as(path: &Path, d: &Decode) -> Result<Facts> {
     if super::raw::is_raw(path) {
@@ -775,6 +820,34 @@ fn plain_facts(path: &Path, part: u16) -> Result<Facts> {
     Ok(Facts { w, h, bits: s.depth(), alpha: s.has_alpha(), kind, space, reason, rate: None, meta: s.camera(), raw: false })
 }
 impl Source {
+    /// What a person wrote into it, beside what its camera did.
+    fn written(&self) -> std::collections::BTreeMap<String, String> {
+        let mut m = std::collections::BTreeMap::new();
+        // SAFETY: constant keys.
+        unsafe {
+            if let Some(i) = sub(&self.props, kCGImagePropertyIPTCDictionary) {
+                let words = |k: &CFString| i.get(k).map(|v| match v.downcast_ref::<CFArray>() {
+                    Some(a) => (&*(a as *const CFArray as *const CFArray<CFType>)).iter().filter_map(|x| as_string(&x)).collect::<Vec<_>>().join(", "),
+                    None => as_string(&v).unwrap_or_default(),
+                });
+                for (k, n) in [("keywords", kCGImagePropertyIPTCKeywords), ("artist", kCGImagePropertyIPTCByline), ("copyright", kCGImagePropertyIPTCCopyrightNotice), ("title", kCGImagePropertyIPTCObjectName), ("caption", kCGImagePropertyIPTCCaptionAbstract)] {
+                    if let Some(w) = words(n).filter(|w| !w.is_empty()) {
+                        m.insert(k.to_string(), w);
+                    }
+                }
+                if let Some(r) = get_f64(&i, kCGImagePropertyIPTCStarRating) {
+                    m.insert("rating".into(), format!("{r}"));
+                }
+            }
+            if let Some(g) = sub(&self.props, kCGImagePropertyGPSDictionary) {
+                if let (Some(a), Some(b)) = (get_f64(&g, kCGImagePropertyGPSLatitude), get_f64(&g, kCGImagePropertyGPSLongitude)) {
+                    let sign = |k: &CFString, c: &str| if get_str(&g, k).is_some_and(|s| s == c) { -1.0 } else { 1.0 };
+                    m.insert("gps".into(), format!("{:+.4}{:+.4}/", a * sign(kCGImagePropertyGPSLatitudeRef, "S"), b * sign(kCGImagePropertyGPSLongitudeRef, "W")));
+                }
+            }
+        }
+        m
+    }
     /// EXIF in the vocabulary movies use.
     fn camera(&self) -> std::collections::BTreeMap<String, String> {
         let mut m = std::collections::BTreeMap::new();
@@ -788,7 +861,7 @@ impl Source {
             if let Some(t) = sub(&self.props, kCGImagePropertyTIFFDictionary) {
                 put("camera.make", get_str(&t, kCGImagePropertyTIFFMake));
                 put("camera.model", get_str(&t, kCGImagePropertyTIFFModel));
-                put("encoder", get_str(&t, kCGImagePropertyTIFFSoftware));
+                put("encoder", get_str(&t, kCGImagePropertyTIFFSoftware).map(|s| s.split_once(&format!("; {TAG}")).map_or(s.clone(), |x| x.0.to_string())));
             }
             if let Some(e) = sub(&self.props, kCGImagePropertyExifDictionary) {
                 put("date", get_str(&e, kCGImagePropertyExifDateTimeOriginal));
@@ -814,6 +887,9 @@ pub fn thumbnail(path: &Path, max_w: u32, max_h: u32, d: &Decode) -> Result<(u32
         (w, h) = super::convert::fit(r.w as f64, r.h as f64, max_w, max_h);
         let reduce = (r.w / w.max(1)).clamp(1, 16) as u8;
         img = r.image(&pn_model::Develop { reduce, ..d.raw })?;
+    } else if super::lottie::is_lottie(path) {
+        img = super::lottie::Film::open(path, d.part)?.poster((max_w.max(max_h) * 2).clamp(64, 2048) as u16)?;
+        (w, h) = super::convert::fit(img.w as f64, img.h as f64, max_w, max_h);
     } else if super::vector::is_vector(path) || d.part > 0 || super::layers::is_layered(path) || super::exr_read::is_file(path) {
         let long_side = if super::vector::is_vector(path) { (max_w.max(max_h) * 2).clamp(64, 2048) as u16 } else { 0 };
         img = Picture::open_as(path, &Decode { long_side, ..*d })?.into_image();
@@ -911,8 +987,66 @@ fn cg_image_in(img: &Image, bits: usize, alpha: bool, cs: Option<CFRetained<CGCo
 pub fn encode(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
     encode_as(img, f, quality, false)
 }
+pub fn encode_said(img: &Image, f: ImageFormat, quality: f32, said: &Said) -> Result<Vec<u8>> {
+    encode_with(img, f, quality, false, Some(said))
+}
 /// `alpha`: a channel of transparency also where everything is opaque.
 pub fn encode_as(img: &Image, f: ImageFormat, quality: f32, alpha: bool) -> Result<Vec<u8>> {
+    encode_with(img, f, quality, alpha, None)
+}
+/// The parts of `said` that the file of the picture has: (the dictionary that they are in, name, value).
+fn said_of(said: &Said) -> Vec<(&'static CFString, Vec<(CFRetained<CFString>, CFRetained<CFType>)>)> {
+    let from = said.from.as_ref().and_then(|p| Source::open(p).ok());
+    let text = |s: &str| -> CFRetained<CFType> { CFRetained::from(&*cfstr(s)) };
+    let list = |v: &[String]| -> CFRetained<CFType> { let v: Vec<CFRetained<CFString>> = v.iter().map(|k| cfstr(k)).collect(); CFRetained::from(CFArray::from_retained_objects(&v).as_opaque()) };
+    // SAFETY: constant keys.
+    let (exif, tiff, gps, iptc) = unsafe { (kCGImagePropertyExifDictionary, kCGImagePropertyTIFFDictionary, kCGImagePropertyGPSDictionary, kCGImagePropertyIPTCDictionary) };
+    let own = |d: &'static CFString, keep: &dyn Fn(&str) -> bool| -> Vec<(CFRetained<CFString>, CFRetained<CFType>)> {
+        let Some(x) = from.as_ref().and_then(|s| sub(&s.props, d)) else { return vec![] };
+        let (k, v) = x.to_vecs();
+        k.into_iter().zip(v).filter(|(k, _)| keep(&k.to_string())).collect()
+    };
+    let mut out = vec![];
+    // what is about the pixels of the file it is from, or that only its maker reads, stays there
+    out.push((exif, own(exif, &|k| !k.starts_with("Pixel") && k != "MakerNote" && k != "ColorSpace" && !k.starts_with("ComponentsConfiguration"))));
+    let mut t = own(tiff, &|k| matches!(k, "Make" | "Model" | "DateTime" | "Artist" | "Copyright"));
+    if said.place {
+        out.push((gps, own(gps, &|_| true)))
+    }
+    let mut i: Vec<(CFRetained<CFString>, CFRetained<CFType>)> = vec![];
+    let set = |v: &mut Vec<(CFRetained<CFString>, CFRetained<CFType>)>, k: &CFString, x: CFRetained<CFType>| {
+        v.retain(|(a, _)| **a != *k);
+        v.push((CFRetained::from(k), x))
+    };
+    // SAFETY: constant keys.
+    unsafe {
+        if !said.artist.is_empty() {
+            set(&mut t, kCGImagePropertyTIFFArtist, text(&said.artist));
+            set(&mut i, kCGImagePropertyIPTCByline, list(std::slice::from_ref(&said.artist)))
+        }
+        if !said.copyright.is_empty() {
+            set(&mut t, kCGImagePropertyTIFFCopyright, text(&said.copyright));
+            set(&mut i, kCGImagePropertyIPTCCopyrightNotice, text(&said.copyright))
+        }
+        if !said.title.is_empty() {
+            set(&mut i, kCGImagePropertyIPTCObjectName, text(&said.title))
+        }
+        if !said.caption.is_empty() {
+            set(&mut i, kCGImagePropertyIPTCCaptionAbstract, text(&said.caption))
+        }
+        if !said.keywords.is_empty() {
+            set(&mut i, kCGImagePropertyIPTCKeywords, list(&said.keywords))
+        }
+        if let Some(r) = said.rating.filter(|r| *r != 0) {
+            set(&mut i, kCGImagePropertyIPTCStarRating, CFRetained::from(&*cfnum(r as i64)))
+        }
+    }
+    out.push((tiff, t));
+    out.push((iptc, i));
+    out.retain(|(_, v)| !v.is_empty());
+    out
+}
+fn encode_with(img: &Image, f: ImageFormat, quality: f32, alpha: bool, said: Option<&Said>) -> Result<Vec<u8>> {
     let _p = perf::scope("media.encode_image");
     let alpha = alpha || img.px.iter().any(|p| p[3] < 1.0);
     let (uti, bits, alpha) = match f {
@@ -932,21 +1066,38 @@ pub fn encode_as(img: &Image, f: ImageFormat, quality: f32, alpha: bool) -> Resu
     let _encoder = (f == ImageFormat::Heic).then(super::write::encoder::exclusive).transpose()?;
     let i = cg_image(img, bits, alpha)?;
     let q = cfnumf(quality.clamp(0., 1.) as f64);
-    let tag = cfstr(&format!("{TAG}{}", img.color_space));
-    let soft = cfstr("Pounce");
+    // what a person says of a picture is its description; the colour space is then beside the name of the program
+    let tag = match said {
+        None => format!("{TAG}{}", img.color_space),
+        Some(s) => s.caption.clone(),
+    };
+    let soft = if said.is_some() { format!("Pounce; {TAG}{}", img.color_space) } else { "Pounce".into() };
+    let described = !tag.is_empty();
+    let (tag, soft) = (cfstr(&tag), cfstr(&soft));
     let lzw = cfnum32(5);
     let out = CFMutableData::new(None, 0).context("out of memory")?;
     // SAFETY: constant keys; all values are valid CF objects that outlive the calls.
     let ok = unsafe {
-        let tiff = match f {
-            ImageFormat::Tiff8 | ImageFormat::Tiff16 => dict(&[
-                (kCGImagePropertyTIFFSoftware, soft.as_ref()),
-                (kCGImagePropertyTIFFImageDescription, tag.as_ref()),
-                (kCGImagePropertyTIFFCompression, lzw.as_ref()),
-            ]),
-            _ => dict(&[(kCGImagePropertyTIFFSoftware, soft.as_ref()), (kCGImagePropertyTIFFImageDescription, tag.as_ref())]),
-        };
-        let png = dict(&[(kCGImagePropertyPNGDescription, tag.as_ref())]);
+        let told = said.map(said_of).unwrap_or_default();
+        let mut tiff: Vec<(&CFString, &CFType)> = vec![(kCGImagePropertyTIFFSoftware, soft.as_ref())];
+        if described {
+            tiff.push((kCGImagePropertyTIFFImageDescription, tag.as_ref()))
+        }
+        if matches!(f, ImageFormat::Tiff8 | ImageFormat::Tiff16) {
+            tiff.push((kCGImagePropertyTIFFCompression, lzw.as_ref()))
+        }
+        let others: Vec<(&CFString, CFRetained<Dict>)> =
+            told.iter().filter(|(d, _)| **d != *kCGImagePropertyTIFFDictionary).map(|(d, v)| (*d, dict(&v.iter().map(|(k, v)| (&**k, &**v)).collect::<Vec<_>>()))).collect();
+        tiff.extend(told.iter().filter(|(d, _)| **d == *kCGImagePropertyTIFFDictionary).flat_map(|(_, v)| v.iter().map(|(k, v)| (&**k, &**v))));
+        let tiff = dict(&tiff);
+        let mut png: Vec<(&CFString, &CFType)> = vec![];
+        if described {
+            png.push((kCGImagePropertyPNGDescription, tag.as_ref()))
+        }
+        if said.is_some() {
+            png.push((kCGImagePropertyPNGSoftware, soft.as_ref()))
+        }
+        let png = dict(&png);
         let mut p: Vec<(&CFString, &CFType)> = vec![];
         if matches!(f, ImageFormat::Jpeg | ImageFormat::Heic) {
             p.push((kCGImageDestinationLossyCompressionQuality, q.as_ref()))
@@ -956,6 +1107,10 @@ pub fn encode_as(img: &Image, f: ImageFormat, quality: f32, alpha: bool) -> Resu
         } else {
             p.push((kCGImagePropertyTIFFDictionary, tiff.as_ref()))
         }
+        if said.is_some() && matches!(f, ImageFormat::Png8 | ImageFormat::Png16) {
+            p.push((kCGImagePropertyTIFFDictionary, tiff.as_ref()))
+        }
+        p.extend(others.iter().map(|(k, d)| (*k, d.as_ref())));
         let props = dict(&p);
         let dst = CGImageDestination::with_data(&out, &cfstr(uti), 1, None).with_context(|| format!("this Mac cannot write {uti}"))?;
         dst.add_image(&i, Some(untyped(&props)));
@@ -963,6 +1118,13 @@ pub fn encode_as(img: &Image, f: ImageFormat, quality: f32, alpha: bool) -> Resu
     };
     ensure!(ok && !out.is_empty(), "encoding the image failed");
     Ok(if system_space(&img.color_space).is_some() { out.to_vec() } else { icc::undated(out.to_vec(), &img.color_space) })
+}
+/// What a picture file says of itself: its camera, and what a person wrote into it.
+pub fn says(path: &Path) -> Result<std::collections::BTreeMap<String, String>> {
+    let s = Source::open(path)?;
+    let mut m = s.camera();
+    m.extend(s.written());
+    Ok(m)
 }
 pub fn save(path: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()> {
     write_atomic(path, &encode(img, f, quality)?)

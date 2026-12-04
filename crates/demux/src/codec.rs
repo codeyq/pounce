@@ -996,9 +996,12 @@ pub fn peek_video(v: &mut VideoDesc, codec: &mut String, atoms: &mut Vec<(String
             }
         }
         "vp9" => {
-            if let Some((profile, bits, chroma, full)) = vp9_key_header(head) {
+            if let Some((profile, bits, chroma, full, space)) = vp9_key_header(head) {
                 (v.bit_depth, v.chroma, v.profile) = (bits, chroma, format!("Profile {profile}"));
                 v.tags.full_range |= full;
+                // (color_space: VP9 Bitstream and Decoding Process Specification 0.6, 7.2.2; it says nothing of the transfer)
+                let (primaries, matrix) = [(2, 2), (6, 6), (1, 1), (6, 6), (7, 7), (9, 9), (2, 2), (1, 0)][space as usize & 7];
+                fill_tags(&mut v.tags, primaries, 2, matrix, None);
             }
         }
         "mpeg2" | "mpeg1" => {
@@ -1105,7 +1108,7 @@ pub fn prores_header(d: &[u8]) -> Option<ProRes> {
     Some(ProRes { w: be16(h, 8) as u32, h: be16(h, 10) as u32, is444: h[12] >> 6 == 3, interlace: h[12] >> 2 & 3, prim: h[14] as u16, trc: h[15] as u16, mtx: h[16] as u16, alpha: h[17] & 15 != 0 })
 }
 #[derive(Clone, Debug, Default)]
-pub struct Av1 { pub profile: u8, pub bits: u8, pub chroma: u16, pub w: u32, pub h: u32, pub prim: u16, pub trc: u16, pub mtx: u16, pub full: bool, pub fps: Option<(u32, u32)> }
+pub struct Av1 { pub profile: u8, pub level: u8, pub tier: u8, pub siting: u8, pub high: bool, pub twelve: bool, pub bits: u8, pub chroma: u16, pub w: u32, pub h: u32, pub prim: u16, pub trc: u16, pub mtx: u16, pub full: bool, pub fps: Option<(u32, u32)> }
 /// First sequence header OBU in low-overhead OBU data.
 pub fn av1_sequence(d: &[u8]) -> Option<Av1> {
     let mut c = Cur::new(d);
@@ -1144,7 +1147,7 @@ fn av1_seq_body(d: &[u8]) -> Option<Av1> {
     b.u1();
     let reduced = b.u1();
     if reduced {
-        b.u(5);
+        s.level = b.u(5) as u8;
     } else {
         let mut decoder_model = false;
         let mut delay_len = 0;
@@ -1161,10 +1164,12 @@ fn av1_seq_body(d: &[u8]) -> Option<Av1> {
             }
         }
         let initial_delay = b.u1();
-        for _ in 0..b.u(5) + 1 {
+        for k in 0..b.u(5) + 1 {
             b.u(12);
-            if b.u(5) > 7 {
-                b.u1();
+            let level = b.u(5) as u8;
+            let tier = level > 7 && b.u1();
+            if k == 0 {
+                (s.level, s.tier) = (level, tier as u8);
             }
             if decoder_model && b.u1() {
                 b.skip(delay_len as usize * 2 + 1);
@@ -1197,8 +1202,10 @@ fn av1_seq_body(d: &[u8]) -> Option<Av1> {
     b.u(3);
     // color_config
     let high = b.u1();
+    s.high = high;
     if s.profile == 2 && high {
-        s.bits = if b.u1() { 12 } else { 10 };
+        s.twelve = b.u1();
+        s.bits = if s.twelve { 12 } else { 10 };
     } else if high {
         s.bits = 10;
     }
@@ -1220,8 +1227,18 @@ fn av1_seq_body(d: &[u8]) -> Option<Av1> {
             _ if s.bits == 12 => if b.u1() { if b.u1() { 420 } else { 422 } } else { 444 },
             _ => 422,
         };
+        if s.chroma == 420 {
+            s.siting = b.u(2) as u8;
+        }
     }
     (b.ok && s.w > 0).then_some(s)
+}
+/// The configuration that a file has of a stream of AV1, of its sequence header unit (AV1 Codec ISO Media File Format Binding 1.2.0, 2.3.3).
+pub fn av1_config(sequence: &[u8]) -> Option<Vec<u8>> {
+    let s = av1_sequence(sequence)?;
+    let (mono, sx, sy) = (s.chroma == 400, s.chroma != 444, matches!(s.chroma, 400 | 420));
+    let bits = s.tier << 7 | (s.high as u8) << 6 | (s.twelve as u8) << 5 | (mono as u8) << 4 | (sx as u8) << 3 | (sy as u8) << 2 | s.siting & 3;
+    Some([&[0x81, s.profile << 5 | s.level & 31, bits, 0], sequence].concat())
 }
 fn apply_av1(v: &mut VideoDesc, s: &Av1) {
     (v.bit_depth, v.chroma) = (s.bits, s.chroma);
@@ -1231,8 +1248,8 @@ fn apply_av1(v: &mut VideoDesc, s: &Av1) {
     }
     fill_tags(&mut v.tags, s.prim, s.trc, s.mtx, Some(s.full));
 }
-/// (profile, bits, chroma, full range) of a VP9 key frame.
-fn vp9_key_header(d: &[u8]) -> Option<(u32, u8, u16, bool)> {
+/// (profile, bits, chroma, full range, color_space) of a VP9 key frame.
+fn vp9_key_header(d: &[u8]) -> Option<(u32, u8, u16, bool, u32)> {
     let mut b = Bits::new(d);
     if b.u(2) != 2 {
         return None;
@@ -1256,7 +1273,7 @@ fn vp9_key_header(d: &[u8]) -> Option<(u32, u8, u16, bool)> {
         full = b.u1();
         chroma = if profile & 1 == 1 { match (b.u1(), b.u1()) { (true, true) => 420, (true, false) => 422, _ => 444 } } else { 420 };
     }
-    b.ok.then_some((profile, bits, chroma, full))
+    b.ok.then_some((profile, bits, chroma, full, cs))
 }
 #[derive(Clone, Debug, Default)]
 pub struct Mpeg2 { pub w: u32, pub h: u32, pub chroma: u16, pub progressive: bool, pub rate: Option<(u32, u32)>, pub aspect: u8, pub prim: u16, pub trc: u16, pub mtx: u16, pub tff: bool, pub profile: String, pub mpeg1: bool }
@@ -1443,6 +1460,11 @@ fn desc_len(c: &mut Cur) -> usize {
     n
 }
 /// ES descriptor (esds payload without version/flags).
+/// The configuration of AAC in the descriptor that MP4 has of it.
+pub fn aac_config(d: &[u8]) -> Option<Vec<u8>> {
+    let d = if d.len() > 4 && d[..4] == [0; 4] && d[4] == 3 { &d[4..] } else { d };
+    esds(d).map(|e| e.dsi.to_vec()).filter(|c| c.len() >= 2)
+}
 pub fn esds(d: &[u8]) -> Option<Esds<'_>> {
     let mut c = Cur::new(d);
     if c.u8() == 3 {
@@ -1615,6 +1637,10 @@ pub fn describe_audio(o: &mut Desc, a: &mut AudioDesc, es: Option<&[u8]>, enda: 
             a.cookie = raw.to_vec();
             (a.bits, a.frames_per_packet, a.bytes_per_frame) = (0, 1024, 0);
             if let Some(s) = asc(x.dsi) {
+                // (Extended HE AAC: audio object type 42 of ISO/IEC 14496-3 is MPEG-D USAC)
+                if s.aot == 42 {
+                    o.codec = "usac".into();
+                }
                 let implicit = !s.sbr && s.rate <= 24000 && ts == s.rate as i64 * 2;
                 let (sbr, rate) = (s.sbr || implicit, if implicit { s.rate * 2 } else { s.out_rate });
                 if rate > 0 {
@@ -1725,7 +1751,7 @@ pub fn cbr_layout(codec: &str, f: &[u8; 4], a: &AudioDesc, (spp, bpp, bpf): (u32
     match codec {
         "pcm" | "mulaw" | "alaw" => (a.bytes_per_frame > 0).then_some((a.bytes_per_frame, 1)),
         "ima4" => Some((34 * a.channels.max(1), 64)),
-        "aac" | "alac" | "opus" | "flac" => None,
+        "aac" | "usac" | "alac" | "opus" | "flac" => None,
         _ if ver == 1 && spp > 1 && bpf > 0 && !matches!(f, b"mp4a" | b"ac-3" | b"ec-3") => Some((bpf.max(bpp), spp)),
         _ => None,
     }

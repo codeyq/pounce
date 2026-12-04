@@ -102,6 +102,10 @@ struct Worker {
     /// Keeps the project of `seen` alive, so that its address means something.
     project: Option<ProjectRef>,
     survey: Survey,
+    /// Frames of which a part is not kept yet (`parts`).
+    parts: std::collections::VecDeque<i64>,
+    /// And how far each of them is.
+    counts: Vec<parts::PartStatus>,
     task: Option<Task>,
     current: Option<Key>,
     looked: Option<Instant>,
@@ -167,21 +171,27 @@ impl Worker {
             let project = sight.project;
             let newer = || Arc::as_ptr(&c.doc.snapshot()) as usize != project || c.quit.load(Acquire);
             let Some(found) = c.survey(&p, &seq, &newer) else { return Duration::ZERO };
+            let Some(parts) = c.parts_in(&p, &seq, 0..seq.frame_count(), &newer) else { return Duration::ZERO };
+            let failed = c.failed.lock().clone();
+            self.parts = parts.iter().filter(|x| !parts::there(&store, &x.1) && !failed.contains_key(&x.1.key)).map(|x| x.0).collect();
+            self.counts = c.counted(&p, &seq, &parts, &store, &failed);
+            drop(parts);
+            self.parts.make_contiguous().sort_unstable();
             self.survey = found;
             // what stands in the way may be gone
             c.work.lock().full = None;
             (self.seen, self.project) = (Some(sight), Some(p.clone()));
             self.memory = (c.ram.rev.load(Relaxed), Some(Instant::now()));
-            c.publish(c.status_of(&p, &seq, &self.survey));
+            c.publish(Status { parts: self.counts.clone(), ..c.status_of(&p, &seq, &self.survey) });
         } else if self.memory.0 != c.ram.rev.load(Relaxed) && self.memory.1.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
             // what is in memory changes all the time while something plays
             self.memory = (c.ram.rev.load(Relaxed), Some(Instant::now()));
-            c.publish(c.status_of(&p, &seq, &self.survey));
+            c.publish(Status { parts: self.counts.clone(), ..c.status_of(&p, &seq, &self.survey) });
         }
         // ---------------------------------------------------------------- what is to be done
         let missing = self.survey.wanted.iter().any(|w| w.what == What::Missing);
         let full = c.work.lock().full.is_some();
-        if self.survey.unknown.is_empty() && (!missing || full) || self.refused.is_some() && self.refused == self.seen {
+        if self.survey.unknown.is_empty() && (!missing && self.parts.is_empty() || full) || self.refused.is_some() && self.refused == self.seen {
             self.idle();
             // playing changes what is in memory
             return Duration::from_secs(if self.memory.0 == c.ram.rev.load(Relaxed) { 10 } else { 1 });
@@ -233,6 +243,36 @@ impl Worker {
             // looking at everything again is worth it when there is something to do, or nothing more to measure
             if cost.heavy() || self.survey.unknown.is_empty() {
                 c.measured.fetch_add(1, Relaxed);
+            }
+            return Duration::ZERO;
+        }
+        // parts that were chosen: whole pictures are drawn on nothing but the recordings
+        if let Some(f) = self.parts.pop_front().filter(|_| !full) {
+            for (_, part) in c.parts_in(&p, &seq, f..f + 1, &|| false).unwrap_or_default() {
+                self.current = Some(part.key);
+                task.progress(-1.0, "parts");
+                match autorelease(|| c.press_part(reader, &part, &store, self.survey.since, &|| !task.free() || !quiet() || c.quit.load(Acquire))) {
+                    Ok(true) => {
+                        store.own(&p.uuid, &p.name, &parts::files(part.of, part.key));
+                        self.counts.iter_mut().filter(|x| x.of == Some(part.of)).for_each(|x| x.kept += 1);
+                        if let Some(st) = c.status() {
+                            c.publish(Status { parts: self.counts.clone(), ..(*st).clone() })
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(NotMade::Cancelled) => self.parts.push_front(f),
+                    Err(NotMade::Later) => {
+                        self.parts.push_back(f);
+                        self.later = Some(Instant::now() + Duration::from_secs(1))
+                    }
+                    Err(NotMade::Full(x)) => c.work.lock().full = Some(x),
+                    Err(NotMade::Never(e)) => drop(c.failed.lock().insert(part.key, e)),
+                }
+                self.current = None;
+            }
+            if self.parts.is_empty() {
+                // (counted again: two parts may have had one picture)
+                c.touched.fetch_add(1, Relaxed);
             }
             return Duration::ZERO;
         }
@@ -295,7 +335,7 @@ impl Worker {
         }
         store.own(&p.uuid, &p.name, &made);
         drop(press);
-        let st = c.status_of(&p, &seq, &self.survey);
+        let st = Status { parts: self.counts.clone(), ..c.status_of(&p, &seq, &self.survey) };
         task.progress(st.kept as f32 / st.wanted.max(1) as f32, &format!("{} of {}", st.kept, st.wanted));
         c.publish(st);
         if n == 0 { Duration::from_millis(100) } else { Duration::ZERO }
@@ -395,7 +435,7 @@ impl Cache {
                     Ok(true) => {
                         m.made += 1;
                         if let Ok(i) = Plan::build(&p, seq, seq.rate.from_frame(f), &o).identity() {
-                            store.own(&p.uuid, &p.name, &[i.key])
+                            store.own(&p.uuid, &p.name, &[self.on_disk(i.key)])
                         }
                     }
                     Ok(false) => m.had += 1,
@@ -452,11 +492,12 @@ impl Cache {
             autorelease(|| -> Result<()> {
                 let plan = Plan::build(&p, seq, seq.rate.from_frame(f), &o);
                 let Ok(id) = plan.identity() else { return Ok(()) };
-                let Some(kept) = store.get(id.key, &gpu().background) else { return Ok(()) };
+                let k = self.on_disk(id.key);
+                let Some(kept) = store.get(k, &gpu().background) else { return Ok(()) };
                 n += 1;
                 if !same(&reader, &plan, &kept)? {
-                    loge!("cache", "frame {f} is not what it was: {}", id.key);
-                    store.remove(id.key);
+                    loge!("cache", "frame {f} is not what it was: {k}");
+                    store.remove(k);
                     self.ram.clear();
                     bad.push(f);
                 }
@@ -486,7 +527,7 @@ pub(super) fn same(reader: &crate::frames::Reader, plan: &Plan, kept: &Packed) -
     let mut cmd = q.cmd("cache verify");
     let info = Renderer::global().render(&mut cmd, plan, &reader.lookup(&set), &tex, q)?;
     cmd.commit().wait()?;
-    Ok(info.final_() && (kept.w, kept.h) == (plan.opts.w, plan.opts.h) && pack::pack(q, &tex)?.parts() == kept.parts())
+    Ok(info.final_() && (kept.w, kept.h) == (plan.opts.w, plan.opts.h) && pack::pack_as(q, &tex, kept.shift)?.parts() == kept.parts())
 }
 /// Renders frames and keeps them, a few at a time: while the GPU draws one, the next is decoded and the last is written.
 struct Press<'a> {
@@ -562,8 +603,9 @@ impl<'a> Press<'a> {
         }
         let plan = self.plan(f);
         let id = plan.identity().map_err(|e| NotMade::Never(format!("{e:?}")))?;
-        if self.store.there(id.key) {
-            self.store.touch(id.key);
+        let k = self.c.on_disk(id.key);
+        if self.store.there(k) {
+            self.store.touch(k);
             return Ok(None);
         }
         if !id.rested {
@@ -603,11 +645,13 @@ impl<'a> Press<'a> {
             Ok(now) if now.key == x.id.key && now.rested => {}
             _ => return Err(NotMade::Later),
         }
-        let packed = pack::pack(&gpu().background, &x.tex).map_err(never)?;
+        // (written as it is written now, and called that)
+        let (k, shift) = (self.c.on_disk(x.id.key), self.c.settings().format.shift());
+        let packed = pack::pack_as(&gpu().background, &x.tex, shift).map_err(never)?;
         if self.c.quit.load(Acquire) {
             return Err(NotMade::Cancelled);
         }
-        match self.store.put(x.id.key, &packed, self.since) {
+        match self.store.put(k, &packed, self.since) {
             Ok(Ok(())) => Ok(true),
             Ok(Err(full)) => Err(NotMade::Full(full)),
             Err(e) => Err(never(e)),

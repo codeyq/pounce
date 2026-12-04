@@ -318,8 +318,7 @@ fn assemble(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let script = match a.str("path") {
         Some(f) => {
             let path = abs_path(f);
-            let bytes = std::fs::read(&path).with_context(|| path.display().to_string())?;
-            ensure!(bytes.len() < 10_000_000, "{}: too large for a script", path.display());
+            let bytes = pn_base::bounded::read(&path, 10 << 20).with_context(|| path.display().to_string())?;
             Some(String::from_utf8(bytes).with_context(|| format!("{}: not a text file in UTF-8", path.display()))?)
         }
         None => a.str("text").map(String::from),

@@ -1,0 +1,157 @@
+# A configuration of these tests, written for them. Not one of anybody's.
+ocio_profile_version: 2.4
+
+name: pounce-tests
+description: |
+  Every kind of transform that is read,
+  once.
+environment:
+  SHOT: warm
+  DIR: luts
+search_path: "${DIR}:."
+strictparsing: true
+luma: [0.2126, 0.7152, 0.0722]
+
+roles:
+  aces_interchange: ACES2065-1
+  cie_xyz_d65_interchange: CIE XYZ-D65
+  color_timing: ACEScct
+  compositing_log: ACEScct
+  data: Raw
+  default: "sRGB - Texture"
+  scene_linear: ACEScg
+
+file_rules:
+  - !<Rule> {name: Default, colorspace: default}
+
+shared_views:
+  - !<View> {name: Un-tone-mapped, view_transform: Un-tone-mapped, display_colorspace: <USE_DISPLAY_NAME>}
+displays:
+  sRGB - Display:
+    - !<View> {name: Raw, colorspace: Raw}
+    - !<View> {name: ACES 1.0, view_transform: SDR video, display_colorspace: sRGB - Display}
+    - !<View> {name: ACES 1.0 warm, view_transform: SDR video, display_colorspace: sRGB - Display, looks: "+Warm, -Contrast"}
+    - !<View> {name: "Film, printed", colorspace: Film print, looks: Warm}
+    - !<Views> [Un-tone-mapped]
+  Rec.1886 Rec.709 - Display:
+    - !<View> {name: ACES 2.0, view_transform: SDR 2, display_colorspace: Rec.1886 Rec.709 - Display}
+    - !<Views> [Un-tone-mapped]
+  Rec.2100-PQ - Display:
+    - !<View> {name: ACES 1.1 - HDR 1000, view_transform: HDR video, display_colorspace: Rec.2100-PQ - Display}
+  Rec.2100-HLG - Display:
+    - !<View> {name: ACES 1.1 - HDR 1000, view_transform: HDR video, display_colorspace: Rec.2100-HLG - Display}
+  P3 cinema:
+    - !<View> {name: by name, view_transform: Grey, display_colorspace: sRGB - Display}
+
+active_displays: [sRGB - Display, Rec.1886 Rec.709 - Display]
+active_views: [ACES 1.0, ACES 1.0 warm, ACES 2.0, Un-tone-mapped, Raw]
+inactive_colorspaces: [Hidden]
+
+default_view_transform: Un-tone-mapped
+view_transforms:
+  - !<ViewTransform>
+    name: Un-tone-mapped
+    from_scene_reference: !<BuiltinTransform> {style: UTILITY - ACES-AP0_to_CIE-XYZ-D65_BFD}
+  - !<ViewTransform>
+    name: SDR video
+    from_scene_reference: !<BuiltinTransform> {style: ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - SDR-VIDEO_1.0}
+  - !<ViewTransform>
+    name: SDR 2
+    from_scene_reference: !<BuiltinTransform> {style: ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - SDR-100nit-REC709_2.0}
+  - !<ViewTransform>
+    name: HDR video
+    from_scene_reference: !<BuiltinTransform> {style: ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - HDR-VIDEO-1000nit-15nit-REC2020lim_1.1}
+
+looks:
+  - !<Look>
+    name: Warm
+    process_space: ACEScct
+    transform: !<CDLTransform> {slope: [1.1, 1, 0.9], offset: [0.02, 0, -0.01], power: [1.05, 1, 0.97], sat: 1.15}
+  - !<Look>
+    name: Contrast
+    process_space: ACEScct
+    transform: !<GroupTransform>
+      children:
+        - !<LogAffineTransform> {base: 10, log_side_slope: 1.2, lin_side_offset: 0.01}
+        - !<MatrixTransform> {offset: [0.1, 0.1, 0.1, 0]}
+    inverse_transform: !<MatrixTransform> {matrix: [1.3, 0, 0, 0, 0, 1.3, 0, 0, 0, 0, 1.3, 0, 0, 0, 0, 1], offset: [-0.1, -0.1, -0.1, 0]}
+  - !<Look>
+    name: Corrected
+    process_space: ACEScct
+    transform: !<FileTransform> {src: "${SHOT}.ccc", cccid: shot2}
+  - !<Look>
+    name: Not there
+    process_space: ACEScct
+    transform: !<FileTransform> {src: nowhere.cube}
+
+colorspaces:
+  - !<ColorSpace>
+    name: ACES2065-1
+    aliases: [lin_ap0]
+    family: ACES
+    encoding: scene-linear
+    description: the reference
+  - !<ColorSpace>
+    name: ACEScg
+    family: ACES
+    to_scene_reference: !<BuiltinTransform> {style: ACEScg_to_ACES2065-1}
+  - !<ColorSpace>
+    name: ACEScct
+    family: ACES
+    encoding: log
+    to_scene_reference: !<BuiltinTransform> {style: ACEScct_to_ACES2065-1}
+  - !<ColorSpace>
+    name: Raw
+    isdata: true
+  - !<ColorSpace>
+    name: sRGB - Texture
+    aliases: [srgb_tx]
+    from_scene_reference: !<GroupTransform>
+      children:
+        - !<MatrixTransform> {matrix: [2.52168618674388, -1.13413098823972, -0.387555198504164, 0, -0.276479914229922, 1.37271908766826, -0.096239173438334, 0, -0.0153780649660342, -0.152975335867399, 1.16835340083343, 0, 0, 0, 0, 1]}
+        - !<ExponentWithLinearTransform> {gamma: 2.4, offset: 0.055, direction: inverse}
+  - !<ColorSpace>
+    name: Camera
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform> {base: 10, log_side_slope: 0.25, log_side_offset: 0.4, lin_side_slope: 5.2, lin_side_offset: 0.05, lin_side_break: 0.011, direction: inverse}
+        - !<MatrixTransform> {matrix: [0.7, 0.2, 0.1, 0, 0.1, 0.8, 0.1, 0, 0, 0.1, 0.9, 0, 0, 0, 0, 1]}
+  - !<ColorSpace>
+    name: Film
+    to_reference: !<FileTransform> {src: film.spi1d, interpolation: linear}
+  - !<ColorSpace>
+    name: Film print
+    from_scene_reference: !<GroupTransform>
+      children:
+        - !<ColorSpaceTransform> {src: ACES2065-1, dst: ACEScct}
+        - !<FileTransform> {src: print.cube, interpolation: tetrahedral}
+  - !<ColorSpace>
+    name: Hidden
+    from_scene_reference: !<FileTransform> {src: turn.spimtx}
+
+display_colorspaces:
+  - !<ColorSpace>
+    name: CIE XYZ-D65
+    encoding: display-linear
+  - !<ColorSpace>
+    name: sRGB - Display
+    encoding: sdr-video
+    from_display_reference: !<BuiltinTransform> {style: DISPLAY - CIE-XYZ-D65_to_sRGB}
+  - !<ColorSpace>
+    name: Rec.1886 Rec.709 - Display
+    from_display_reference: !<GroupTransform>
+      children:
+        - !<BuiltinTransform> {style: DISPLAY - CIE-XYZ-D65_to_REC.1886-REC.709}
+        - !<RangeTransform> {min_in_value: 0, max_in_value: 1, min_out_value: 0, max_out_value: 1}
+  - !<ColorSpace>
+    name: Rec.2100-PQ - Display
+    from_display_reference: !<BuiltinTransform> {style: DISPLAY - CIE-XYZ-D65_to_REC.2100-PQ}
+  - !<ColorSpace>
+    name: Rec.2100-HLG - Display
+    from_display_reference: !<BuiltinTransform> {style: DISPLAY - CIE-XYZ-D65_to_REC.2100-HLG-1000nit}
+
+named_transforms:
+  - !<NamedTransform>
+    name: Grey
+    aliases: [gray]
+    transform: !<MatrixTransform> {matrix: [0.3, 0.6, 0.1, 0, 0.3, 0.6, 0.1, 0, 0.3, 0.6, 0.1, 0, 0, 0, 0, 1]}

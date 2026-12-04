@@ -6,6 +6,7 @@ mod audio;
 mod auto_key;
 mod automate;
 mod bins;
+pub(crate) mod together_files;
 mod burnins;
 mod cache;
 mod chart;
@@ -14,22 +15,34 @@ pub mod by_code;
 mod closeup;
 pub mod color;
 pub mod comp;
+pub(crate) mod comp_code;
 mod comp_more;
 mod comp_own;
+pub(crate) mod comp_space;
 mod compare;
 mod curves;
 mod conform;
 mod conform_more;
+mod closed;
+mod ocio;
+mod daw;
+mod trace;
+mod trims;
 pub(crate) mod decode;
 mod assist;
 mod diagnostics;
 mod edit;
 pub(crate) mod graphics;
+mod title_data;
+mod title_slots;
 mod title_templates;
 pub(crate) mod everyday;
 /// Ready-made speed ramps: (part of the source, speed) of each.
 pub use everyday::retime::PRESETS as RAMPS;
+mod immersive;
 mod index;
+mod photo;
+pub(crate) use photo::ending as photo_ending;
 mod ingest;
 mod inplace;
 pub(crate) mod interchange;
@@ -39,6 +52,7 @@ pub(crate) mod macros;
 pub mod luts;
 mod manage;
 mod manager;
+mod layers;
 mod light;
 mod screen;
 pub(crate) mod found;
@@ -75,6 +89,7 @@ mod repair;
 mod review;
 mod scope_more;
 mod differ;
+mod formulas;
 mod frame_own;
 mod key_tables;
 pub mod node_presets;
@@ -98,6 +113,7 @@ mod sounds;
 pub(crate) mod render;
 mod patch_movie;
 mod speech;
+pub mod spelling;
 mod subtitles;
 pub use subtitles::{look_of as subtitle_look_of, looks as subtitle_looks, own_look_of as subtitle_own_look_of, own_looks as subtitle_own_looks};
 pub(crate) use subtitles::{burn_track, burnt};
@@ -112,8 +128,9 @@ mod vision;
 pub use pn_story::recipe::Recipe;
 pub use story::{Run, bundled_recipes, own_recipes, reviews, runs, unread_recipes};
 pub use graphics::shown as graphic;
-pub use title_templates::{Listed as Template, listed as templates};
+pub use title_templates::{Listed as Template, Use as TemplateUse, listed as templates, transition_of as template_transition};
 pub use vision::live::{Live, tracking};
+pub mod plug;
 use crate::*;
 
 pub fn all() -> &'static [ToolDef] {
@@ -177,6 +194,8 @@ pub fn all() -> &'static [ToolDef] {
             takes::tools,
             comp::tools,
             graphics::tools,
+            immersive::tools,
+            photo::tools,
         ] {
             v.extend(f())
         }
@@ -199,6 +218,10 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("project_manager", "list" | "info" | "library_list") | ("project_template", "list" | "preset_list") | ("media_location", "get" | "check") => (true, true),
         ("project_template", "preset_apply") | ("media_location", "set" | "apply") => (true, true),
         ("help", op) => (op != "write", op != "write"),
+        ("photo", "export") => (false, false),
+        ("photo", "list" | "get") | ("immersive", "view" | "get") => (true, true),
+        // where the viewer of the app looks
+        ("immersive", "viewer") => (false, true),
         ("conform", "edl") => (false, false),
         ("macro", "run") => (true, false),
         ("macro", "state" | "list" | "get") => (true, true),
@@ -219,7 +242,7 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
 }
 /// May run longer than a client waits.
 pub(crate) fn slow(tool: &str) -> bool {
-    matches!(tool, "project_package" | "project_manager" | "media_manage" | "report" | "review" | "still_export")
+    matches!(tool, "project_package" | "project_manager" | "media_manage" | "report" | "review" | "still_export" | "photo")
 }
 // ---- schema helpers
 pub(crate) fn obj(props: Value) -> Value {

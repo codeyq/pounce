@@ -9,6 +9,8 @@ mod gen_;
 pub(crate) mod ir;
 mod keyer;
 pub(crate) mod outline;
+mod cloud;
+pub mod particles;
 pub(crate) mod raster;
 pub(crate) mod shapes;
 
@@ -21,6 +23,19 @@ pub use cache::{purge, size as kept};
 pub use disk::{clear as clear_disk, finish as finish_disk, size as kept_on_disk};
 use gen_::{Program, Step};
 use ir::*;
+
+/// What the compiler is given of the program of a custom node (`pixel_code`).
+pub fn code_source(p: &pn_model::pixel_code::Program) -> String {
+    gen_::custom_source(p)
+}
+/// Has the kernel of a program of a custom node made in a process of its own, as it would be made for a picture (`pn_gpu::apart`).
+pub fn code_check(p: &pn_model::pixel_code::Program, limits: pn_gpu::apart::Limits) -> std::result::Result<pn_gpu::apart::Took, pn_gpu::apart::Refused> {
+    pn_gpu::apart::compile(&code_source(p), &["cx_main".to_string()], limits)
+}
+/// Makes it here, before it is asked for. A person has reviewed it (or wrote it here), and it was compiled apart before.
+pub fn code_compile(p: &pn_model::pixel_code::Program) -> Result<()> {
+    gen_::custom(p).map(drop)
+}
 
 /// What the numbers of a graph mean.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -37,7 +52,7 @@ pub struct Light {
 /// Brightest light a swatch stands for: a 250th below display white, and far from what blurs and soft edges cannot carry.
 const SWATCH_MAX: f64 = 16.0;
 impl Light {
-    fn new(code: ColorSpace, scene: bool, clip: Option<f64>) -> Light {
+    pub(crate) fn new(code: ColorSpace, scene: bool, clip: Option<f64>) -> Light {
         Light { space: ColorSpace { tf: Transfer::Linear, ..code }, code, scene, clip }
     }
     /// Straight light of a colour that looks like a swatch.
@@ -176,6 +191,7 @@ impl CompPlan {
                 Op::Grade(g, _) => v.extend(g.nodes.iter().map(|n| n.lut.clone())),
                 Op::Fx(f, _) => v.extend(schemas::video_fx(&f.kind).into_iter().flat_map(|s| s.defs).filter(|d| d.ty == ParamType::Str).map(|d| f.params.text(d.id).to_string())),
                 Op::Crypto(p) => v.push(p.path.clone()),
+                Op::Space(j) => v.extend(j.files.iter().cloned()),
                 _ => {}
             }
         }
@@ -247,6 +263,8 @@ struct Run<'a, 'e> {
     plan: &'a CompPlan,
     l: &'a Layer,
     input: Option<&'a Tex>,
+    /// Of a transition: the picture behind it.
+    after: Option<&'a Tex>,
     want: Vec<Option<Area>>,
     pics: HashMap<Vid, Pic>,
     info: &'a mut RenderInfo,
@@ -277,6 +295,18 @@ impl Renderer {
         input: Option<&Tex>,
         info: &mut RenderInfo,
     ) -> Result<Tex> {
+        self.comp_of(cmd, env, plan, l, [input, None], info)
+    }
+    /// The same of two pictures: a transition.
+    pub(crate) fn comp_of(
+        &self,
+        cmd: &mut Cmd,
+        env: &Env,
+        plan: &CompPlan,
+        l: &Layer,
+        [input, after]: [Option<&Tex>; 2],
+        info: &mut RenderInfo,
+    ) -> Result<Tex> {
         let _p = perf::scope("comp.encode");
         for w in &plan.warnings {
             info.warn("comp", format!("{}: {w}", plan.name))
@@ -291,6 +321,7 @@ impl Renderer {
             plan,
             l,
             input,
+            after,
             want,
             pics: HashMap::new(),
             info,
@@ -519,6 +550,14 @@ impl Run<'_, '_> {
                 keyer::grow(&mut Ctx::new(cmd, self.env, self.l.local_t, self.plan.space.space), &t, *r)?
             }
             Op::Raster(j) => raster::draw(&mut Ctx::new(cmd, self.env, self.l.local_t, self.plan.space.space), j, rect)?,
+            Op::Particles(c) => {
+                let pictures = x.ins.iter().map(|i| self.whole(cmd, *i)).collect::<Result<Vec<_>>>()?;
+                cloud::draw(&mut Ctx::new(cmd, self.env, self.l.local_t, self.plan.space.space), c, rect, &pictures)?
+            }
+            Op::Space(j) => {
+                let pictures = x.ins.iter().map(|i| self.whole(cmd, *i)).collect::<Result<Vec<_>>>()?;
+                crate::three::draw(&mut Ctx::new(cmd, self.env, self.l.local_t, self.plan.space.space), j, rect, &pictures)?
+            }
             Op::Fill => {
                 let t = self.over(cmd, x.ins[0], rect, false)?;
                 fx::filled(&mut Ctx::new(cmd, self.env, self.l.local_t, self.plan.space.space), t)?
@@ -735,6 +774,7 @@ impl Run<'_, '_> {
         let code = self.plan.space.code;
         let tex = match echo {
             None => self.input.cloned(),
+            Some(AFTER) => self.after.cloned(),
             Some(i) => {
                 let l = self.plan.ir.echoes[i].clone();
                 let fx = self.plan.fx.unwrap_or(0);

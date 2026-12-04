@@ -88,7 +88,7 @@ const BESIDE: &[(Kind, &[&str])] = &[
     (Kind::Still, &["grade.match"]),
     (Kind::Lut, &["media.show"]),
     (Kind::File, &["media.import", "media.show"]),
-    (Kind::Param, &["keyframe.prev", "keyframe.next"]),
+    (Kind::Param, &["keyframe.prev", "keyframe.next", "param.expression"]),
     // the menu of the mark in the top bar
     (Kind::App, &["project.new", "project.open", "project.save", "project.saveCopy", "project.versions", "project.archive", "project.close", "app.settings", "app.help", "app.about"]),
 ];
@@ -123,20 +123,20 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
                 "trim" | "gap" | "flag" | "object" => true,
                 _ if words => matches!(*id, "cut.split" | "cut.join" | "clip.swap" | "clip.swapPrevious"),
                 "multicam" => multi,
-                "pan" | "crop" | "ramp" | "version" | "grade" | "still" | "fx" if sound => false,
+                "pan" | "crop" | "ramp" | "version" | "grade" | "still" | "fx" | "deliverable" if sound => false,
                 "sound" | "audio" => sound,
                 "title" => !sound && c.is_some_and(|c| matches!(c.kind, ClipKind::Title | ClipKind::Comp | ClipKind::Generator)),
                 "template" => !sound && c.is_some_and(|c| matches!(c.kind, ClipKind::Title | ClipKind::Comp)),
                 _ => match *id {
                     "clip.decompose" => group,
-                    "clip.stabilize" | "clip.unstabilize" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
+                    "clip.stabilize" | "clip.stabilizeRecorded" | "clip.unstabilize" | "clip.splitLayers" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
                     _ => true,
                 },
             });
         }
         Obj::Media(i) => {
             let video = p.media.get(i).is_some_and(|m| m.info.has_video());
-            let picture = ["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
+            let picture = ["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.album", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
             let sound = p.media.get(i).is_some_and(|m| m.info.has_audio());
             v.retain(|id| (video || !picture.contains(id)) && (sound || !matches!(*id, "media.renewSound" | "media.listen")));
         }

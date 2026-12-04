@@ -150,6 +150,7 @@ struct Trak<'a> {
     st: Stbl<'a>,
     external: bool,
     premultiplied: bool,
+    projection: String,
     reel: String,
     trex: Trex,
     samples: Vec<Sample>,
@@ -234,6 +235,7 @@ fn parse_trak<'a>(d: &'a [u8]) -> Trak<'a> {
                     }
                 }
             }
+            b"uuid" => crate::around::uuid(b.d, &mut t.projection),
             b"tref" => t.refs = Boxes(b.d).take(64).map(|x| (x.t, x.d.as_chunks::<4>().0.iter().take(256).map(|c| be32(c, 0)).collect())).collect(),
             b"mdia" => {
                 for m in Boxes(b.d) {
@@ -330,7 +332,7 @@ fn video_entry(b: Bx, t: &Trak, mmat: &[f64; 4]) -> Desc {
         ext = ext.get(8 + (be16(ext, 6) as usize + 1) * 8..).unwrap_or(&[]);
     }
     let mut o = Desc { fourcc: b.t, ..Default::default() };
-    let mut v = VideoDesc { coded_w: w, coded_h: h, par: (1, 1), premultiplied: t.premultiplied, ..Default::default() };
+    let mut v = VideoDesc { coded_w: w, coded_h: h, par: (1, 1), premultiplied: t.premultiplied, projection: t.projection.clone(), ..Default::default() };
     (v.rotation, v.mirrored) = orientation(&t.matrix, mmat);
     for x in Boxes(ext) {
         let d = x.d;
@@ -357,8 +359,7 @@ fn video_entry(b: Bx, t: &Trak, mmat: &[f64; 4]) -> Desc {
                     }
                 }
             }
-            // video extended usage: eyes, their stereo view information, its bits for the left and the right one
-            b"vexu" => v.spatial = child(d, b"eyes").and_then(|e| child(e, b"stri")).and_then(|s| s.get(4)).is_some_and(|b| b & 3 == 3),
+            b"vexu" | b"hfov" | b"sv3d" | b"st3d" => crate::around::entry(&x.t, d, &mut v),
             b"colr" => codec::colr(d, &mut v.tags),
             b"logs" => v.tags.log_transfer = text(d),
             b"mdcv" => codec::mdcv(d, &mut v.tags),

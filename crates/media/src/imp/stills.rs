@@ -4,7 +4,7 @@ use super::image::{self, Picture};
 use super::ident;
 use super::track::FileId;
 use super::wait::{self, Done, Ticket, Waiter, cancelled, finish};
-use super::{animated, exec, exr_read, format, raw, runs, vector};
+use super::{animated, cdng, exec, exr_read, format, raw, runs, vector};
 use crate::*;
 use parking_lot::{Condvar, Mutex};
 use pn_base::numbered::{self, Numbered};
@@ -23,10 +23,10 @@ const IMAGES: &[&str] = &[
 /// Formats of film and effects, one picture a file.
 const FILM: &[&str] = &["exr", "dpx", "cin"];
 pub fn is_film(p: &Path) -> bool {
-    FILM.contains(&file_ext(&p.to_string_lossy()).as_str())
+    FILM.contains(&file_ext(&p.to_string_lossy()).as_str()) || cdng::is_film(p)
 }
 pub fn is_image(p: &Path) -> bool {
-    IMAGES.contains(&file_ext(&p.to_string_lossy()).as_str())
+    IMAGES.contains(&file_ext(&p.to_string_lossy()).as_str()) || super::lottie::is_lottie(p)
 }
 /// The files behind a path: one for a still, the pictures of a sequence.
 pub struct Files {
@@ -61,7 +61,7 @@ pub fn meant(p: &Path, d: &Decode) -> Result<How> {
     if let Some((n, k)) = Numbered::of(p).filter(|_| is_film(p) && d.numbered != Asked::Single) {
         let all = n.members();
         let run = numbered::around(&all, k, 0);
-        let size = |k: i64| image::facts(&n.path(k)).ok().map(|x| (x.w, x.h));
+        let size = |k: i64| cdng::size(&n.path(k)).or_else(|| image::facts(&n.path(k)).ok().map(|x| (x.w, x.h)));
         if let Some(own) = size(k).filter(|_| run.len() > 1) {
             let at = run.partition_point(|x| *x < k);
             let before = run[..at].iter().rev().take_while(|k| size(**k).is_none_or(|s| s == own)).count();
@@ -109,7 +109,7 @@ fn of_first(f: &Files, d: &Decode) -> Result<(PathBuf, image::Facts)> {
     let mut first = None;
     let mut last = None;
     for p in f.list.iter().filter(|p| last.replace(*p) != Some(*p)) {
-        match image::facts_as(p, d) {
+        match image::facts_in(p, d, f.sequence) {
             Ok(x) => return Ok((p.clone(), x)),
             Err(e) => drop(first.get_or_insert(e)),
         }
@@ -125,7 +125,30 @@ fn common(d: &Decode, how: How, x: &image::Facts) -> (FrameRate, (u32, u32)) {
 pub fn common_of(path: &Path, how: How, d: &Decode) -> Result<(FrameRate, (u32, u32))> {
     Ok(common(d, how, &of_first(&files_of(path, how)?, d)?.1))
 }
+/// What a Lottie file is.
+fn animated_drawing(path: &Path, d: &Decode) -> Result<MediaInfo> {
+    let film = super::lottie::Film::open(path, d.part)?;
+    let id = FileId::of(path)?;
+    let v = film.stream();
+    Ok(MediaInfo {
+        container: "animation".into(),
+        duration: v.duration,
+        file_size: id.size,
+        mtime_ns: id.mtime_ns,
+        fingerprint: pn_demux::fingerprint(&pn_demux::Reader::open(path)?),
+        meta: film.meta(),
+        color_space: "srgb".into(),
+        color_reason: "drawn by the system".into(),
+        color_confidence: 0.9,
+        range_hint: 1,
+        video: vec![v],
+        ..Default::default()
+    })
+}
 pub fn probe(path: &Path, d: &Decode) -> Result<MediaInfo> {
+    if super::lottie::is_lottie(path) {
+        return animated_drawing(path, d);
+    }
     let how = meant(path, d)?;
     let f = files_of(path, how)?;
     let (file, x) = of_first(&f, d)?;
@@ -234,7 +257,7 @@ pub fn other_shapes(path: &Path, info: &MediaInfo) -> Vec<(i64, (u32, u32))> {
 }
 fn stream(f: &Files, x: &image::Facts, shape: (u32, u32), rate: FrameRate, duration: Time) -> VideoStream {
     VideoStream {
-        codec: "image".into(),
+        codec: if x.kind == cdng::KIND { cdng::CODEC } else { "image" }.into(),
         profile: format!("{} {}-bit", x.kind, x.bits),
         fourcc: x.kind.clone(),
         width: shape.0,
@@ -349,6 +372,9 @@ const MAX_QUEUE: usize = 64;
 impl Stills {
     pub fn open(id: u32, path: &Path, how: How, f: Files, o: &OpenOptions) -> Result<Stills> {
         let d = &o.decode;
+        if !f.sequence && super::lottie::is_lottie(&f.list[0]) {
+            return Ok(Stills::of(id, Box::new(super::lottie::Moving::new(&f.list[0], d, o.view)?)));
+        }
         if !f.gaps.is_empty() {
             logw!("media", "{}: {} frames of the sequence are missing; the one before stands in", path.display(), f.gaps.len())
         }
@@ -635,9 +661,17 @@ impl Pictures for Run {
         }
     }
 }
+/// A picture as it was read.
+struct Loaded {
+    pb: PixelBuffer,
+    planes: Vec<Tex>,
+    crop: [f32; 4],
+    layout: Layout,
+    color: FrameColor,
+}
 impl Run {
     /// The picture, and where the whole of it lies in it.
-    fn load(&self, i: i64) -> Result<(PixelBuffer, Vec<Tex>, [f32; 4])> {
+    fn load(&self, i: i64) -> Result<Loaded> {
         let p = &self.files[i as usize];
         // a picture of another shape lies whole in that of its sequence
         let shape = (self.info.width, self.info.height);
@@ -647,6 +681,12 @@ impl Run {
             None => Ok(pb),
         };
         let mut part = None;
+        if self.info.codec == cdng::CODEC {
+            return self.sensor(p).with_context(|| format!("loading {}", p.display())).map_err(|e| match pn_base::bounded::read(p, pn_base::bounded::PICTURE) {
+                Err(io) => anyhow!(crate::unreached(p, &io)),
+                Ok(_) => e,
+            });
+        }
         let made = if raw::is_raw(p) {
             raw::Raw::open(p).and_then(|r| r.buffer(&self.decode.raw)).and_then(framed)
         } else if vector::is_vector(p) {
@@ -664,19 +704,32 @@ impl Run {
                 }),
             })
         };
-        let pb = made.with_context(|| format!("loading {}", p.display())).map_err(|e| match std::fs::read(p) {
+        let pb = made.with_context(|| format!("loading {}", p.display())).map_err(|e| match pn_base::bounded::read(p, pn_base::bounded::PICTURE) {
             // the system's decoders do not tell what was wrong
             Err(io) => anyhow!(crate::unreached(p, &io)),
             Ok(_) => e,
         })?;
         let planes = format::planes(&pb)?;
         let crop = part.unwrap_or([0., 0., pb.width() as f32, pb.height() as f32]);
-        Ok((pb, planes, crop))
-    }
-    fn frame(&self, i: i64, (pb, planes, crop): (PixelBuffer, Vec<Tex>, [f32; 4]), concealed: bool) -> VideoFrame {
         let color = FrameColor { matrix: 0, full_range: true, siting: 1, ..Default::default() };
+        Ok(Loaded { pb, planes, crop, layout: Layout::Rgba, color })
+    }
+    /// A frame of a film of a sensor: its mosaic, which the renderer develops.
+    fn sensor(&self, p: &Path) -> Result<Loaded> {
+        let d = pn_base::bounded::read(p, pn_base::bounded::PICTURE)?;
+        let f = cdng::frame(&d)?.context("it is a DNG of another kind than its film is of")?;
+        ensure!((f.crop[2] as u32, f.crop[3] as u32) == (self.info.width, self.info.height), "it has another size than its film");
+        let (w, h) = f.size();
+        let mut pb = PixelBuffer::new(w, h, u32::from_be_bytes(*b"bp16"))?;
+        pb.map_write(0, |to, row| f.mosaic(&d, to, row))??;
+        let pb = pb.freeze();
+        let planes = format::planes(&pb)?;
+        let color = FrameColor { matrix: 0, full_range: true, siting: 1, raw_gain: f.gain, raw_matrix: f.matrix, raw_levels: f.levels(), raw_kelvin: f.kelvin, ..Default::default() };
+        Ok(Loaded { pb, planes, crop: f.crop, layout: Layout::Bayer { pattern: f.pattern }, color })
+    }
+    fn frame(&self, i: i64, x: Loaded, concealed: bool) -> VideoFrame {
         let dur = if self.sequence { self.pts(i + 1) - self.pts(i) } else { STILL };
-        VideoFrame { index: i, pts: self.pts(i), dur, crop, layout: Layout::Rgba, color, planes, pb, concealed }
+        VideoFrame { index: i, pts: self.pts(i), dur, crop: x.crop, layout: x.layout, color: x.color, planes: x.planes, pb: x.pb, concealed }
     }
 }
 

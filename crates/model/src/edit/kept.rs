@@ -122,7 +122,7 @@ pub fn look_of(p: &Project, seq: Id, clip: Id) -> Result<(Look, Vec<Behind>)> {
     // a composition that is an effect comes along, unless it shows a medium or a timeline
     for f in &c.fx {
         let g = p.comp(f.comp);
-        if f.kind == "comp" && g.is_none_or(|g| { let (m, s) = g.sources(); !m.is_empty() || !s.is_empty() }) {
+        if f.composed() && g.is_none_or(|g| { let (m, s) = g.sources(); !m.is_empty() || !s.is_empty() }) {
             lost.push(Behind::Effect(g.map_or("", |g| &g.name).into()));
             continue;
         }
@@ -154,11 +154,12 @@ pub fn look_of(p: &Project, seq: Id, clip: Id) -> Result<(Look, Vec<Behind>)> {
     let fx: Vec<Id> = l.fx.iter().map(|f| f.id).collect();
     let nodes: Vec<Id> = l.grade.iter().flat_map(|g| &g.nodes).map(|n| n.id).collect();
     let mine = |w: Who| match w {
-        Who::This | Who::OwnClip | Who::OwnNode(_) => true,
+        // (what is heard of its own clip is heard of any)
+        Who::This | Who::OwnClip | Who::OwnNode(_) | Who::Timeline => true,
         Who::Clip(x) | Who::Title(x) | Who::Generator(x) => x == clip,
         Who::Fx(f) => fx.contains(&f),
         Who::Node(x, n) => x == clip && nodes.contains(&n),
-        Who::Comp(..) => false,
+        Who::Comp(..) | Who::Track(_) | Who::Score(_) => false,
     };
     let mut free = |set: &mut ParamSet| {
         let gone: Vec<String> = set.links().filter(|(_, e)| e.refs().iter().any(|r| !mine(r.who))).map(|x| x.0.to_string()).collect();
@@ -200,13 +201,13 @@ pub fn looked(p: &mut Project, c: &mut Clip, look: &Look) -> Result<()> {
     (c.fade_in_part, c.fade_out_part) = (part(c.fade_in, look.fade_in_part), part(c.fade_out, look.fade_out_part));
     c.fx = look.fx.clone();
     for f in &mut c.fx {
-        if f.kind == "comp" {
+        if f.composed() {
             f.comp = *comps.get(&f.comp).context("the template lacks the composition of an effect")?
         }
         fresh_fx(p, f)
     }
     c.grade = look.grade.as_ref().map(|g| Arc::new(fresh_grade(p, g)));
-    let short = |t: &Option<Transition>| t.as_ref().map(|t| Transition { dur: t.dur.min(c.dur), ..t.clone() });
+    let short = |t: &Option<Transition>| t.as_ref().filter(|t| t.comp == 0).map(|t| Transition { dur: t.dur.min(c.dur), ..t.clone() });
     (c.head, c.tail) = (short(&look.head), short(&look.tail));
     let was = Clip { id: look.clip, fx: look.fx.clone(), grade: look.grade.clone(), ..Default::default() };
     crate::links::follow_copies(vec![(&was, c)]);

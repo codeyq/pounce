@@ -360,14 +360,27 @@ impl Ui {
     fn link_glyph(&mut self, r: Rect, d: &ParamDesc, v: &ParamVal, show: bool, acts: &mut Vec<ParamAct>) {
         let t = self.theme;
         let linked = matches!(v.source, Source::Link(_));
-        if matches!(v.source, Source::Expr(_)) {
-            self.draw.text_in(r, "fx", T10, t.info, Align::Center);
-            return;
-        }
-        if !(show || linked) || !self.is_enabled() || d.kind == ParamKind::Text {
+        if let Source::Expr(e) = v.source {
+            let id = self.id_of("link");
+            let hit = r.centered(20.0f32.min(r.w + 6.0), 20.0);
+            let o = self.interact(hit, id, Sense::PART);
+            self.draw.text_in(r, "fx", T10, if o.hovered { t.text_1 } else { t.info }, Align::Center);
+            if o.clicked {
+                acts.push(ParamAct::GoToSource)
+            }
+            let tip = tr("ui.go_to_expression");
+            self.tooltip(&o, tip.text, None, Some(e));
+            self.node(id, "link", r, Role::Button, tip.text, |n| {
+                n.min_hit = 14.0;
+                n.hit = hit;
+            });
             return;
         }
         let id = self.id_of("link");
+        // (a drag that begins fast has left the row before it is seen)
+        if !(show || linked || self.active() == id) || !self.is_enabled() || d.kind == ParamKind::Text {
+            return;
+        }
         // (what is not linked is a thing to drag, not to press)
         let sense = if linked { Sense::PART } else { Sense::CLICK };
         let o = self.interact(r.centered(20.0f32.min(r.w + 6.0), 20.0), id, sense | Sense::DRAG);
@@ -955,7 +968,9 @@ impl Ui {
             .local("keyframe.prev")
             .unavailable(no_anim.or((!v.prev).then_some(none)))
             .local("keyframe.next")
-            .unavailable(no_anim.or((!v.next).then_some(none)));
+            .unavailable(no_anim.or((!v.next).then_some(none)))
+            .local("param.expression")
+            .unavailable(no_anim.filter(|_| d.kind != ParamKind::Text));
         let menu = Menu::object(tr("ui.kind_param").text, d.name, addr, &avail, extra);
         self.context_menu_at(pid, || menu)
     }
@@ -963,7 +978,7 @@ impl Ui {
     fn param_verbs(&mut self, d: &ParamDesc, v: &ParamVal, num: Id, comp: usize, acts: &mut Vec<ParamAct>) {
         let Some((c, CmdPhase::Press | CmdPhase::Tap)) = self.peek_command() else { return };
         let c = c.to_string();
-        const MINE: &[&str] = &["keyframe.set", "keyframe.prev", "keyframe.next"];
+        const MINE: &[&str] = &["keyframe.set", "keyframe.prev", "keyframe.next", "param.expression"];
         if !(c.starts_with("object.") || MINE.contains(&c.as_str())) {
             return;
         }
@@ -1063,6 +1078,7 @@ impl Ui {
             "object.remove" | "object.removeClose" if v.key == KeyState::None && v.source == Source::Own => {
                 refuse(self, tr("ui.no_drivers").text)
             }
+            "param.expression" => acts.push(ParamAct::Formula),
             "object.remove" | "object.removeClose" => acts.push(ParamAct::ClearDrivers),
             "object.why" => acts.push(ParamAct::Why),
             "object.address" => self.plat.set_clipboard_text(addr),

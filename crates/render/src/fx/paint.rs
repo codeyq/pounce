@@ -42,6 +42,11 @@ fn pass(c: &mut Ctx, kernel: &'static str, tone: i32, ins: &[&Tex], like: &Tex) 
 pub(crate) fn hdr_out(plan: &Plan) -> bool {
     pn_color::is_hdr(plan.out)
 }
+/// On this output one of these effects, where it works, sees the picture that an SDR timeline shows of the same: a picture that is there for this output alone
+/// is not what it asks for.
+pub(crate) fn asks_for_sdr(plan: &Plan, fx: &[Effect]) -> bool {
+    hdr_out(plan) && fx.iter().any(|f| f.enabled && matches!(recipe(&f.kind), Some(1 | 2)) || f.enabled && f.kind == "edge_detect")
+}
 /// How much of the picture an effect that gives every tone a new one replaces. None: it is none of those, or does nothing.
 fn tones(f: &Effect, t: Time) -> Option<f32> {
     const OUTLINE: i32 = 1;
@@ -65,7 +70,7 @@ fn last(env: &Env, l: &Layer, upto: usize) -> Option<(usize, f32)> {
         return None;
     }
     // LUTs and transforms on the finished picture are made for the codes of this output
-    let coded = |f: &Effect| matches!(f.kind.as_str(), "lut" | "color_space_transform");
+    let coded = |f: &Effect| matches!(f.kind.as_str(), "lut" | "color_space_transform" | "ocio");
     let on = l.clip.fx.iter().enumerate().take(upto).filter(|(_, f)| f.enabled);
     on.take_while(|(_, f)| !coded(f)).filter_map(|(i, f)| Some((i, tones(f, l.local_t)?))).last()
 }

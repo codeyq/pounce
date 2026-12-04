@@ -41,7 +41,7 @@ fn write_for_ever(d: PathBuf) -> ! {
     loop {
         let [a, b, c] = &all[n as usize];
         s.remove(key(n));
-        s.put_raw(key(n), &Raw { w: 64, h: 64, parts: [a, b, c] }, 0).unwrap().unwrap();
+        s.put_raw(key(n), &Raw { w: 64, h: 64, parts: [a, b, c], shift: Default::default() }, 0).unwrap().unwrap();
         s.own("a-project", "Film", &[key(n)]);
         n = (n + 1) % NAMES;
     }
@@ -94,10 +94,10 @@ fn killed_while_writing() {
     for n in 0..NAMES {
         let [a, b, c] = &want[n as usize];
         t.remove(key(n));
-        t.put_raw(key(n), &Raw { w: 64, h: 64, parts: [a, b, c] }, 0).unwrap().unwrap();
+        t.put_raw(key(n), &Raw { w: 64, h: 64, parts: [a, b, c], shift: Default::default() }, 0).unwrap().unwrap();
         let name = format!("{}.pnpic", key(n));
         let f = files(&d).into_iter().find(|f| f.file_name().is_some_and(|x| *x == *name)).unwrap();
-        assert!(std::fs::read(f).unwrap() == encode_raw(key(n), &Raw { w: 64, h: 64, parts: [a, b, c] }));
+        assert!(std::fs::read(f).unwrap() == encode_raw(key(n), &Raw { w: 64, h: 64, parts: [a, b, c], shift: Default::default() }));
     }
     assert_eq!(partial(&d), 0, "what killed writers left is swept away");
     eprintln!("12 kills, {left} left a partial file, {read} pictures read whole");

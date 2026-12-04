@@ -113,6 +113,28 @@ impl<'a, 'e> Ctx<'a, 'e> {
     pub fn pass<'c>(&'c mut self, m: &'static Module, kernel: &'static str) -> Pass<'c, 'a, 'e> {
         Pass { c: self, m, kernel, fc: vec![], ins: vec![], u: vec![0; 16], data: vec![], bufs: vec![], grid: Grid::Pixels }
     }
+    /// A kernel of somebody else (textures and uniforms as of `pass`), over bands of its output. The row that a band begins with is in `u[1].w`. `work`: what all of it
+    /// takes; no command has more than `most` of that, and what one band is beyond it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn plain(&mut self, label: &str, pso: &ComputePso, out: &Tex, ins: &[Tex], u: &mut [[f32; 4]], bands: u32, work: f64, most: f64) {
+        let (w, h, enc) = (out.width() as usize, out.height() as usize, self.enc);
+        let tall = h.div_ceil(bands.max(1) as usize).max(1);
+        for y in (0..h).step_by(tall) {
+            u[1][3] = y as f32;
+            self.cmd.compute(label, |e| {
+                e.pipeline(pso);
+                e.tex(0, out);
+                for (i, t) in ins.iter().enumerate() {
+                    e.tex(4 + i, t)
+                }
+                e.data(0, u);
+                e.data(1, &[enc]);
+                e.dispatch(w, tall.min(h - y));
+            });
+            self.cmd.did(work * tall.min(h - y) as f64 / h as f64, most)
+        }
+        self.profile(label, w, h);
+    }
     /// Kernels that do not need each other's results run beside each other (`Cmd::overlap`): encode what is independent side by side.
     pub fn overlap<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let was = self.cmd.overlap(true);

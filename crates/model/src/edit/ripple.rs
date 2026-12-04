@@ -630,17 +630,19 @@ impl Ed<'_> {
             }
         }
         for (tr, id, link) in hit {
+            let (_, i) = self.find(id)?;
+            let (from, to) = (self.c(tr, i).start, self.c(tr, i).end());
+            let there = &there[&link];
             let mine: Vec<(Time, Time)> = closed.iter().filter(|x| x.0 == link).map(|x| (x.1, x.2)).collect();
-            let edited = !mine.is_empty();
+            let over = |x: &(Time, Time)| x.1.min(to) - x.0.max(from);
+            // (of several clips it belongs to those that it lies over: where another one than these is edited it stays with them)
+            let edited = mine.iter().any(|x| over(x).0 > 0) || !mine.is_empty() && there.iter().all(|x| over(x).0 <= 0);
+            let mine = if edited { mine } else { vec![] };
             // (a locked track stays as it is, and is no reason to stop where its clip is not edited: G-97 e)
             if self.t(tr).locked && !edited {
                 continue;
             }
-            let (_, i) = self.find(id)?;
-            let (from, to) = (self.c(tr, i).start, self.c(tr, i).end());
-            let there = &there[&link];
             // (linked to captions alone it belongs to no clip; where its clip stays no time closes for it)
-            let over = |x: &(Time, Time)| x.1.min(to) - x.0.max(from);
             let of = there.iter().zip(along.get(&link).into_iter().flatten()).max_by_key(|(x, (tr, ..))| (over(x), tr.0 == TrackKind::Audio));
             let follows = self.follows(tr);
             if !edited && of.is_none_or(|(x, (_, goes, moves))| if over(x).0 > 0 || follows { !goes } else { !moves }) {
@@ -887,14 +889,11 @@ impl Ed<'_> {
         for (a, b, own) in ranges.iter().rev() {
             // (captions of what is cut there, by their links; a gap between captions is theirs alone)
             let shapes = own.iter().any(|tr| tr.0 != TrackKind::Subtitle);
-            let first = closed.len();
             closed.extend(links.iter().filter(|_| shapes).map(|l| (*l, *a, *b)));
             for tr in own.iter().filter(|tr| tr.0 != TrackKind::Subtitle) {
                 let t = self.t(*tr);
                 for c in t.clips[t.lower_bound(*a)..].iter().take_while(|c| c.start < *b).filter(|c| c.link != 0) {
-                    if !closed[first..].iter().any(|x| x.0 == c.link) {
-                        closed.push((c.link, *a, *b))
-                    }
+                    closed.push((c.link, c.start.max(*a), c.end().min(*b)))
                 }
             }
             own.iter().for_each(|tr| self.carve(*tr, *a, *b));

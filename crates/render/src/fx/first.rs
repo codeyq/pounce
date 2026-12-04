@@ -61,8 +61,26 @@ fn sizes() -> Result<()> {
     for over in [false, true] {
         matte::M.ahead("mk_comp", &[0, 0, 0], Some(over))?;
         color::M.ahead("cl_xform", &[], Some(over))?;
+        color::M.ahead("cl_ocio", &[], Some(over))?;
         (0..2).try_for_each(|i| color::M.ahead("cl_lut", &[i], Some(over)))?
     }
+    // what goes by what is found in a recording, or by other moments of it, has nothing of that here
+    let plain: [(&'static Module, &[&str]); 6] = [
+        (&repair::M, &["rp_spike", "rp_off", "rp_gone", "rp_small", "rp_level", "rp_stamps", "rp_hole", "rp_chain", "rp_both", "rp_both_masks", "rp_under", "rp_none", "rp_seam", "rp_down", "rp_up", "rp_told", "rp_heal", "rp_show", "rp_match", "rp_vote", "rp_take", "rp_gap", "rp_fill", "rp_finer", "rp_dead", "rp_patch", "rp_between", "rp_mix"]),
+        (&surface::M, &["sf_clear", "sf_cell", "sf_hidden"]),
+        (&sky::M, &["sk_made", "sk_weigh", "sk_half", "sk_air", "sk_lay"]),
+        (&face::M, &["fc_warp", "fc_show", "fc_retouch", "fc_copy"]),
+        (&relight::M, &["rl_begin", "rl_grow", "rl_relax", "rl_normal"]),
+        (&enlarge::M, &["en_slopes", "en_up", "en_miss", "en_back", "en_crisp", "en_tile", "en_mix", "en_cut", "en_edges"]),
+    ];
+    for (m, list) in plain {
+        list.iter().try_for_each(|k| m.ahead(k, &[], None))?
+    }
+    ["fl_hand", "fl_there", "fl_join"].iter().try_for_each(|k| flow::M.ahead(k, &[], None))?;
+    spatial::M.ahead("sp_luma", &[], None)?;
+    (0..2).try_for_each(|i| repair::M.ahead("rp_warp", &[i], None))?;
+    (0..5).try_for_each(|i| surface::M.ahead("sf_lay", &[i], None))?;
+    (0..3).try_for_each(|i| relight::M.ahead("rl_shade", &[i], None))?;
     Ok(())
 }
 pub(crate) fn warm() -> Result<()> {

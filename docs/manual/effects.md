@@ -20,17 +20,17 @@ Effects of sound are in [Audio](audio.md), transitions in [Editing in depth](edi
 |---|---|
 | Blur | Gaussian, box, directional, radial, zoom, motion vector, lens blur, tilt shift, soft focus, synthetic focus |
 | Sharpen | Sharpen, unsharp mask, detail recovery, motion deblur |
-| Stylize | Mosaic, chromatic aberration, edge detect, posterize, mirror, invert, glitch, scanlines, kaleidoscope, threshold, JPEG damage, emboss, prism |
+| Stylize | Mosaic, chromatic aberration, edge detect, posterize, mirror, invert, glitch, scanlines, kaleidoscope, threshold, JPEG damage, emboss, prism, surface graphic |
 | Artistic | Pencil, watercolor, abstraction, halftone, dither |
-| Light | Glow, light rays, sky gradient, diffusion filter, lens flare, atmospheric haze |
+| Light | Glow, light rays, sky gradient, diffusion filter, lens flare, atmospheric haze, sky replacement, relight |
 | Film | Halation, film grain, vignette, film look, old film, VHS tape |
 | Time | Echo, smear, stop motion, time displacement |
 | Distort | Lens distortion, corner pin, camera shake, warp (ripple, wave, pinch, twirl, fisheye, dent, vortex, ball), pin warp, curve warp |
 | Colour | Tint, colour space transform, LUT, gamut compress, split tone, monochrome, colour compression |
 | Matte and shape | Chroma key, luma key, shape mask, mask, matte tools, drop shadow, inner shadow, border, bevel and emboss, background fill, depth map, magnifier |
-| Restore | Deband, dehaze, noise reduction, flicker removal, beauty, clarity, chromatic correction |
+| Restore | Deband, dehaze, noise reduction, flicker removal, beauty, clarity, chromatic correction, dust removal, dead pixels, patch, frame repair, object removal, face retouch |
 
-A composition of your own can be an effect too.
+A composition of your own can be an effect too ([Compositions](compositions.md#templates)), and so can a plug-in (below).
 
 ## By depth
 
@@ -43,6 +43,21 @@ The depth is a **guess from the pictures**: what moves more when the camera move
 - **Synthetic Focus**: the focus is a point in the picture or a distance, with an aperture as an f-number and the shape of the blades. Keyframes on the point rack from one thing to the other.
 - **Atmospheric Haze**: density, where it begins, height, colour, light from a side, halos, turbulence.
 - **Depth Map** shows the depth, or makes a matte between two distances. In a grade, Depth window limits a node by it.
+
+## Repairs
+
+- **Dust Removal** finds specks that one frame has and the frames beside it have not, and takes them out; dark or bright dust alone, up to a size. Stamp marks: click a mark in the viewer to mend it in that frame, Shift-click takes a stamp away.
+- **Dead Pixels**: Find dead pixels looks for pixels of the recording that stand out in every frame; they are filled from what is beside them.
+- **Patch** covers what lies in its outline with another place of the picture, matched to its surroundings. The outline can follow the picture.
+- **Frame Repair**: Replace this frame makes a frame from the good ones beside it; By says how.
+- **Object Removal** takes out what lies in its outline (which can follow the picture), or people or things: press Find them. What other frames show behind it is put in its place; what no frame shows is made from what is around. Frames Away and Frames Looked At say how far it looks; it is slow.
+
+## Surfaces, skies, faces, light
+
+- **Surface Graphic**: Follow a surface, then click its four corners. It is followed as a mesh that bends, through the whole clip. Drop a medium on the effect: it lies on the surface, hidden by what passes before it. Show Mesh shows how it lies. What is too even to be followed is refused.
+- **Sky Replacement**: Find the sky first; it is found on this Mac, also with clouds, at dusk and through an opening. Show Mask shows what was found. The new sky is made (colours, clouds) or a composition; the foreground takes its light. An outline that follows the picture takes the sky along.
+- **Face Retouch**: Find the faces first (with the recognition of macOS). Skin, forehead, cheeks, eyes, lips, teeth, and the shape of the face. Nothing beyond the face changes.
+- **Relight**: up to three lights, as a picture or as a matte. The form of things is a **guess**: people and things from their outlines, the rest from the depth, which is guessed where the recording has none of its own. Press Guess the form first.
 
 ## Light
 
@@ -61,7 +76,7 @@ Echo shows earlier frames together (average, lighten, darken, behind), Smear dra
 pounce call media_transcode '{"op":"start","ids":["media:1"],"deblur":50}' -p film.pounce
 ```
 
-- **Shaky recordings** are steadied by Stabilise (menu Clip), not by an effect; its settings are in the Inspector under Stabilisation. Rolling shutter of a recording that was turned a quarter cannot be straightened.
+- **Shaky recordings** are steadied by Stabilise (menu Clip), not by an effect; its settings are in the Inspector under Stabilisation. Stabilise by recorded motion takes the turns that the camera recorded (Sony, DJI, GoPro, Insta360, or a `.gcsv` file beside the recording) with its lens and rolling shutter; a file without them says so. Rolling shutter of a recording that was turned a quarter is straightened with recorded motion only.
 - **Lenses**: Straighten lines finds the distortion from lines in the picture. Save lens profile keeps it under the camera, lens and focal length that the file names, Apply lens profile uses it. No profiles come with Pounce.
 - **Motion blur**: Motion Blur in the Inspector of a clip is that of its animated movement; the effect Motion Vector Blur blurs what moves in the footage itself.
 - **Reframe** (menu Clip) makes keyframes that keep the subject in a frame of another shape.
@@ -79,9 +94,32 @@ pounce call privacy '{"op":"check","clips":["track:V1"],"kinds":["faces","plates
 
 Detectors miss things: faces from the side, small or blurred ones, unusual plates, screens at a flat angle, faint writing, letters under about four points. They also take lit signs and framed pictures for screens. The list says what was found, not what is there.
 
+## Plug-ins
+
+Effects, transitions and generators of others, or of your own. A plug-in is a folder, or a single `.metal` file; [PLUGIN_FORMAT.md](../PLUGIN_FORMAT.md) says how one is written.
+
+1. **Install a plug-in** (menu Pounce, Plug-ins, or Settings, Plug-ins) copies it into the library. **Follow a plug-in** leaves it where it is: what is changed there is seen within about a second, and while it has a mistake the last version without one is used.
+2. **Review it.** Open it under Settings, Plug-ins: its description, its parameters and its kernels are shown. Press It is good. Before that it stands in the lists, cannot be chosen and is not drawn: Pounce has read its kernels and counted what they take, and nothing of them has reached the compiler. They are compiled when you press it, in a process of its own that is ended after 15 seconds or at 1 GB of memory; then the plug-in is refused, which its row says. A change of one character makes it a new one; for a plug-in that is followed, It is good, as it changes also holds for later changes.
+3. Use it like the others: in the Browser, the menus of effects and the nodes, with rows, keyframes, presets and commands. Effects also go on grade nodes and into compositions.
+
+- When an agent uses a plug-in that nobody has reviewed on this Mac, you are asked by its name.
+- An update takes the place of an older version with the same first number (1.2.0 for 1.0.0). With another first number it stands beside it, and projects keep the one they were made with. Pounce refuses an older version in place of a newer one, and an update without a parameter that was there.
+- A **sealed** plug-in shows no kernels. Its password is typed once on each Mac: Settings, Plug-ins, Open it.
+- A project whose plug-in is not on this Mac opens, says so, keeps the values, and shows the picture without it; the check before a render names it. Packages and archives hold no plug-ins: install them on the other Mac.
+- A plug-in works with its pictures and values alone. It reaches no files and no network. A heavy one can slow down playing and rendering.
+
+```sh
+pounce call fx '{"op":"new","to":"Mine.pounceplug","kind":"effect","name":"Mine"}'
+pounce call fx '{"op":"install","path":"Mine.pounceplug","follow":true}'
+pounce call fx '{"op":"add","target":"clip:8","type":"plug:own.mine"}' -p film.pounce
+pounce call fx '{"op":"seal","path":"Mine.pounceplug","to":"Mine sealed.pounceplug","password":"a long word"}'
+```
+
+`new` makes a folder to begin with, `seal` a copy whose kernels are encrypted. A single `.metal` file can be added in one step: `fx` with `add`, `type` `shader` and `path`.
+
 ## Known
 
-- Until the depth of a clip is guessed, the previews of effects that go by it show the clip as it is, and a render does not begin and names the clips.
+- Until the depth of a clip is guessed (recordings with depth of their own need no guess), the previews of effects that go by it show the clip as it is, and a render does not begin and names the clips.
 - Tint, invert, posterize and edge detect may have another brightness in HDR than in SDR in some places, such as behind a LUT.
 - Camera Shake may overshoot beside small bright lights.
 

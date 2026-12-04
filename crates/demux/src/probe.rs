@@ -111,6 +111,8 @@ fn video_stream(t: &Track) -> VideoStream {
         top_field_first: v.top_field_first,
         intra_only: ix.intra_only,
         spatial: v.spatial,
+        stereo: v.stereo.filter(|_| v.spatial),
+        projection: v.projection,
         raw: t.codec.starts_with("prores_raw") || matches!(t.codec.as_str(), "braw" | "canon_raw"),
         bitrate: if secs > 0. { bytes as f64 * 8. / secs } else { 0. },
         tags: v.tags,

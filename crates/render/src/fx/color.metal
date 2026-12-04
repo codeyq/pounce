@@ -21,3 +21,11 @@ kernel void cl_gamut(texture2d<float, access::write> o [[texture(0)]], texture2d
     if (all(d <= th)) { o.write(s, g); return; }
     o.write(float4(enc_encode(e, a - select(d, c, d > th) * a) * s.a, s.a), g);
 }
+// a transform of an OpenColorIO configuration
+struct OcioU { DrtU drt; float4 how; /* light comes in, light goes out */ };
+kernel void cl_ocio(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant OcioU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], constant float* rows [[buffer(2)]], uint2 g [[thread_position_in_grid]]) {
+    float4 s = t.read(g); if (s.a <= 1e-5f) { o.write(shown(s), g); return; }
+    float3 v = s.rgb / s.a; if (u.how.x > 0) v = enc_decode(e, v);
+    v = ocio_run(rows + u.drt.light, u.drt, rows, v); if (u.how.y > 0) v = enc_encode(e, v);
+    o.write(shown(float4(clamp(select(v, float3(0), isnan(v)), -65504.0f, 65504.0f) * s.a, s.a)), g);
+}

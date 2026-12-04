@@ -366,11 +366,15 @@ fn what_is_left_is_kept_to_its_last_edit() {
     let in_autosave = std::fs::read_dir(unsaved::folder()).map_or(0, |d| d.count());
     assert_eq!(in_autosave, 0, "it is in the journal, and nowhere else");
     unsaved::all().iter().for_each(|w| drop(unsaved::forget(&w.file).unwrap()));
-    // an agent opens something else in the window
+    // an agent opens something else in the window: what the person made and did not save is given up with their word only (nothing is changed
+    // without it), and is kept
     let mut w = Win::start();
     w.open(&f);
     let j = w.edit("ana");
-    let o = w.app.call(&Ctx { actor: "agent:lin", ..Ctx::none() }, "project", json!({"op": "new"})).unwrap().json;
+    let (agent, opened) = (Ctx { actor: "agent:lin", ..Ctx::none() }, w.doc().opened());
+    let e = w.app.call(&agent, "project", json!({"op": "new"})).map(drop).unwrap_err();
+    assert!(format!("{e:#}").contains("discard=true") && w.doc().opened() == opened && w.doc().snapshot().notes.to_string() == "ana", "{e:#}");
+    let o = w.app.call(&agent, "project", json!({"op": "new", "discard": true})).unwrap().json;
     let kept = PathBuf::from(o["previous_autosaved_to"].as_str().unwrap());
     let v = unsaved::of_file(&f);
     assert!(v.len() == 1 && v[0].file == kept && note(&kept) == "ana" && v[0].who == ["person"], "{v:?}");
@@ -567,16 +571,23 @@ fn a_window_and_agents_at_random() {
                     }
                 }
                 ("agent opens" | "agent throws away", Some(w), _) => {
-                    let (t, others) = (now(w.doc()), w.doc().unsaved_of_others("agent:in"));
+                    let (t, others, opened) = (now(w.doc()), w.doc().unsaved_of_others("agent:in"), w.doc().opened());
                     let discard = op == "agent throws away";
-                    let o = w.app.call(&Ctx { actor: "agent:in", ..Ctx::none() }, "project", json!({"op": "open", "path": f, "discard": discard})).unwrap().json;
-                    match t {
-                        Some(t) if discard && others.is_empty() => drop(words.insert(t)),
-                        Some(t) => {
-                            assert!(o["previous_autosaved_to"].as_str().is_some_and(|k| note(Path::new(k)) == t), "seed {seed} step {step}: {t} {o}");
-                            out.insert(t);
+                    let r = w.app.call(&Ctx { actor: "agent:in", ..Ctx::none() }, "project", json!({"op": "open", "path": f, "discard": discard}));
+                    // what others made here and did not save is given up with their word only (discard=true): without it nothing changes
+                    if !discard && !others.is_empty() {
+                        let e = r.map(drop).unwrap_err();
+                        assert!(format!("{e:#}").contains("discard=true") && w.doc().opened() == opened && now(w.doc()) == t, "seed {seed} step {step}: {e:#}");
+                    } else {
+                        let o = r.unwrap().json;
+                        match t {
+                            Some(t) if discard && others.is_empty() => drop(words.insert(t)),
+                            Some(t) => {
+                                assert!(o["previous_autosaved_to"].as_str().is_some_and(|k| note(Path::new(k)) == t), "seed {seed} step {step}: {t} {o}");
+                                out.insert(t);
+                            }
+                            None => {}
                         }
-                        None => {}
                     }
                 }
                 ("take up", Some(w), _) => {

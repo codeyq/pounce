@@ -29,6 +29,13 @@ pub fn space(id: &str) -> Result<&'static pn_color::SpaceDef> {
         None => format!("unknown color space '{id}'. Try: {}", crate::nearest(id, pn_color::spaces().iter().map(|s| s.id)).join(", ")),
     })
 }
+/// What a picture may have been recorded in: a colour space, or a curve without a published formula.
+pub fn input_space(id: &str) -> Result<&'static pn_color::SpaceDef> {
+    match pn_color::input_space(id).or_else(|| pn_color::unpublished(id).map(|u| &u.shown)) {
+        Some(d) => Ok(d),
+        None => space(id),
+    }
+}
 /// The one object that is called so: (id, name, what tells it apart). None: nobody is. Several of one name are refused with all of them and their
 /// ids; the first one of a list is never taken. (An id is looked for before this, so that a name that looks like one hides nothing.)
 pub fn called(kind: &str, name: &str, all: impl IntoIterator<Item = (Id, String, String)>) -> Result<Option<Id>> {

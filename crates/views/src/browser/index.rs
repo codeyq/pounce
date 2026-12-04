@@ -161,7 +161,7 @@ impl Index {
             self.sort = vec![("start".into(), false)];
         }
         if self.what == SUBTITLES {
-            self.look(ui, &q);
+            self.look(ui, s, &q);
             if self.replacing {
                 self.replace_row(ui, s, &q, &mut r)
             }
@@ -270,20 +270,23 @@ impl Index {
         }
     }
     /// Words that are in no dictionary, looked up in the background.
-    fn look(&mut self, ui: &mut Ui, q: &SequenceRef) {
+    fn look(&mut self, ui: &mut Ui, s: &Session, q: &SequenceRef) {
         if !self.spelling {
             return;
         }
         let mut h = StableHasher::default();
         let all: Vec<(pn_base::Id, String, String)> = q.subs.iter().flat_map(|t| t.clips.iter().map(|c| (c.id, t.language.clone(), c.gen_params.text("text").to_string()))).collect();
         all.hash(&mut h);
+        // (words that are right in this project)
+        let words = s.f.p.writing.words.clone();
+        words.hash(&mut h);
         let bg = self.spelled.get_or_insert_with(|| crate::bg::Bg::new("spelling", 1, 4));
         let (m, _) = bg.get(&q.id, h.finish(), &ui.waker(), move || {
             let mut out = std::collections::HashMap::new();
             for (id, language, text) in &all {
                 let l = if language.is_empty() { if pn_speech::language::looks_wide(text) { "zh" } else { "en" } } else { language };
                 let Some(d) = pn_speech::spell::dictionary(l) else { continue };
-                let w: Vec<String> = pn_speech::spell::check(text, &d, &[]).into_iter().map(|m| m.word).collect();
+                let w: Vec<String> = pn_speech::spell::check(text, &d, &words).into_iter().map(|m| m.word).collect();
                 if !w.is_empty() {
                     out.insert(*id, w.join(", "));
                 }

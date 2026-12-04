@@ -86,7 +86,7 @@ pub fn number_of(name: &str) -> u32 {
     if e == 0 || e == 0xff { h ^ 1 << 23 } else { h }
 }
 pub fn cryptomatte(path: &Path) -> Result<Cryptomatte> {
-    let d = std::fs::read(path).map_err(|e| anyhow!(MediaError::new(Fault::Unreadable, format!("{}: {e}", path.display()))))?;
+    let d = pn_base::bounded::read(path, pn_base::bounded::PICTURE).map_err(|e| anyhow!(MediaError::new(Fault::Unreadable, format!("{}: {e}", path.display()))))?;
     ensure!(pn_image::exr::is_exr(&d), "{} is no OpenEXR file: Cryptomatte is kept in those", path.display());
     let damaged = |e: String| anyhow!(MediaError::new(Fault::Damaged, format!("{}: {e}", path.display())));
     let x = Exr::open(&d).map_err(|e| damaged(e.to_string()))?;

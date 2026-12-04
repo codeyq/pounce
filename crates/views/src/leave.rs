@@ -53,6 +53,12 @@ pub enum To {
     },
     /// Work without a file, from its journal.
     Journal(PathBuf),
+    /// Beside the one that is open, which stays open.
+    Beside(PathBuf),
+    /// To be looked at.
+    ReadOnly(PathBuf),
+    /// Another one of those that are open.
+    Activate(u64),
     Quit,
 }
 #[derive(Default)]
@@ -219,7 +225,9 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
     let refused = s.files.error().filter(|e| e.0 == Path::new(&p.path));
     let older = doc.untouched() == Some(Unsaved::Older);
     let homeless = p.path.is_empty() || refused.is_some() || older;
-    if s.open && !s.files.read_only && doc.dirty() && homeless && !s.win.leave.drop {
+    // (one that stays open is not left)
+    let stays = matches!(to, To::Beside(_) | To::Activate(_));
+    if s.open && !s.files.read_only && doc.dirty() && homeless && !s.win.leave.drop && !stays {
         let body = match (&refused, doc.position().0) {
             _ if older => tr("leave.body_older").text.into(),
             (Some((path, why)), _) => trf("leave.body_failed", &[("path", &path.to_string_lossy()), ("reason", &crate::said::why(why))]),
@@ -269,7 +277,7 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
         }
     }
     s.keep_view();
-    let (write, drop) = (!s.files.read_only && !s.win.leave.drop, s.win.leave.drop);
+    let (write, drop) = (!s.files.read_only && !s.win.leave.drop && (!stays || s.prefs.autosave), s.win.leave.drop);
     let then = match to {
         To::Quit => {
             s.win.leave.since = Some(Instant::now());
@@ -288,6 +296,9 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
         To::OpenAnyway(path) => Then::Open { path, any_version: true },
         To::Version { path, version } => Then::Version { path, version },
         To::Journal(path) => Then::Journal(path),
+        To::Beside(path) => Then::Beside { path, readonly: false },
+        To::ReadOnly(path) => Then::Beside { path, readonly: true },
+        To::Activate(id) => Then::Activate(id),
     };
     s.files.leave(then, write, drop);
     s.win.leave.state = State::Going(s.files.done());

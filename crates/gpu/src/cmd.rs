@@ -46,6 +46,12 @@ pub struct Cmd {
     done: Done,
     chunk: Option<(Buf, usize)>,
     failed: Option<String>,
+    /// Work that was put in, as far as who encodes counts it: what is too much for one command is left out (kernels of others).
+    pub work: f64,
+    /// How much of it since the last `split`.
+    since: f64,
+    /// Parts of it that were handed over already.
+    parts: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     after: Vec<Fence>,
     /// What a test calls it: "gpu.<label>" goes wrong (`fault`).
     wrong: bool,
@@ -93,6 +99,11 @@ struct Ran {
     /// What it draws is only good if these were.
     after: Vec<Fence>,
     wrong: bool,
+    /// What was handed over of it before.
+    parts: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+}
+fn ms(cb: &ProtocolObject<dyn MTLCommandBuffer>) -> f64 {
+    (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3
 }
 /// Handle to wait for a committed command buffer.
 #[derive(Clone)]
@@ -112,7 +123,7 @@ impl Fence {
             let why = r.cb.error().map(|e| e.localizedDescription().to_string());
             bail!("GPU error: {}", why.unwrap_or_else(|| "injected".into()))
         }
-        Ok(GpuTiming { gpu_ms: (r.cb.GPUEndTime() - r.cb.GPUStartTime()) * 1e3, ok: true })
+        Ok(GpuTiming { gpu_ms: ms(&r.cb) + r.parts.iter().map(|p| ms(p)).sum::<f64>(), ok: true })
     }
     /// It, and everything it depends on, went well. None: it is not finished yet.
     pub fn verdict(&self) -> Option<bool> {
@@ -168,6 +179,9 @@ impl Cmd {
             done: vec![],
             chunk: None,
             failed: None,
+            work: 0.0,
+            since: 0.0,
+            parts: vec![],
             after: vec![],
             wrong,
             open: None,
@@ -340,6 +354,44 @@ impl Cmd {
         self.close();
         &self.cb
     }
+    /// Work that was put in, as `work` counts it: what is there since the last time is handed to the GPU when it is more than `most`, and what comes goes on
+    /// behind it. A command that takes too long is given up by the system; several short ones are not, and everybody else has a turn in between.
+    pub fn did(&mut self, work: f64, most: f64) {
+        self.work += work;
+        self.since += work;
+        if self.since > most {
+            self.split()
+        }
+    }
+    fn split(&mut self) {
+        self.close();
+        let Some(cb) = self.cb.commandQueue().commandBuffer().filter(|_| self.failed.is_none()) else { return };
+        cb.setLabel(self.cb.label().as_deref());
+        count::add(|w| w.buffers += 1);
+        self.since = 0.0;
+        // what it uses lives until it has finished, whatever becomes of the rest, and as long as the rest is there
+        let mut k = std::mem::take(&mut self.keep);
+        self.keep.writing = std::mem::take(&mut k.writing);
+        let k = Arc::new(Mutex::new(Payload(k, vec![], None)));
+        self.keep.any.push(Box::new(k.clone()));
+        let block = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            let _until_here = &k;
+            // SAFETY: Metal passes a valid command buffer to its completion handler.
+            let cb = unsafe { cb.as_ref() };
+            if let Some(e) = cb.error() {
+                loge!("gpu", "a part of a command failed: {}", e.localizedDescription())
+            }
+            BUSY_US.fetch_add((ms(cb) * 1e3).max(0.0) as u64, Ordering::Relaxed);
+        });
+        // SAFETY: the block is copied by Metal; its captures are Send.
+        unsafe { self.cb.addCompletedHandler(RcBlock::as_ptr(&block)) };
+        self.cb.commit();
+        let part = std::mem::replace(&mut self.cb, cb);
+        // (a test that lets a part of it go wrong: "gpu.<label>.part")
+        let wrong = fault::any() && fault::take(&format!("gpu.{}.part", part.label().map(|l| l.to_string()).unwrap_or_default()));
+        self.after.push(Fence(Ok(Arc::new(Ran { cb: part.clone(), after: vec![], wrong, parts: vec![] }))));
+        self.parts.push(part)
+    }
     pub(crate) fn raw_retained(&mut self) -> Retained<ProtocolObject<dyn MTLCommandBuffer>> {
         self.close();
         self.cb.clone()
@@ -353,6 +405,8 @@ impl Cmd {
         let done = std::mem::take(&mut self.done);
         let payload = Mutex::new(Some(Payload(std::mem::take(&mut self.keep), done, self.turn.take())));
         let (after, wrong) = (self.after.clone(), self.wrong);
+        let parts = std::mem::take(&mut self.parts);
+        let earlier = parts.clone();
         let block = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
             // SAFETY: Metal passes a valid command buffer to its completion handler.
             let cb = unsafe { cb.as_ref() };
@@ -365,8 +419,9 @@ impl Cmd {
             if let Some(Payload(mut k, done, _turn)) = payload.lock().take() {
                 // callbacks may finish the pictures
                 k.writing.clear();
-                let t = GpuTiming { gpu_ms: (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3, ok };
-                BUSY_US.fetch_add((t.gpu_ms * 1e3).max(0.0) as u64, Ordering::Relaxed);
+                let own = ms(cb);
+                let t = GpuTiming { gpu_ms: own + earlier.iter().map(|p| ms(p)).sum::<f64>(), ok };
+                BUSY_US.fetch_add((own * 1e3).max(0.0) as u64, Ordering::Relaxed);
                 finish(done, t);
                 drop(k);
             }
@@ -374,7 +429,7 @@ impl Cmd {
         // SAFETY: the block is copied by Metal; its captures are Send.
         unsafe { self.cb.addCompletedHandler(RcBlock::as_ptr(&block)) };
         self.cb.commit();
-        Fence(Ok(Arc::new(Ran { cb: self.cb.clone(), after: std::mem::take(&mut self.after), wrong: self.wrong })))
+        Fence(Ok(Arc::new(Ran { cb: self.cb.clone(), after: std::mem::take(&mut self.after), wrong: self.wrong, parts })))
     }
 }
 impl Drop for Cmd {

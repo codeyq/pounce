@@ -63,9 +63,14 @@ impl Unit {
     }
 }
 /// An encoder as the writer uses it.
-trait Machine: Send + Sync {
+pub trait Machine: Send + Sync {
     fn pixel_buffer(&self) -> Result<NewPixelBuffer>;
     fn encode(&self, frame: i64, pb: &PixelBuffer, pts: i64, unit: i64, scale: i64) -> Result<()>;
+    /// Both eyes of a frame.
+    fn encode_eyes(&self, frame: i64, left: &PixelBuffer, right: &PixelBuffer, pts: i64, unit: i64, scale: i64) -> Result<()> {
+        let _ = (left, right, pts, unit, scale);
+        bail!("this encoder takes one picture a frame: frame {frame} has two")
+    }
     fn complete(&self) -> Result<()>;
     /// Of two passes: one begins; one is over, and these frames (from, until) come again.
     fn begin_pass(&self, _last: bool) -> Result<()> {
@@ -82,6 +87,9 @@ impl Machine for Encoder {
     fn encode(&self, frame: i64, pb: &PixelBuffer, pts: i64, unit: i64, scale: i64) -> Result<()> {
         // the clock of the file itself, so that nothing is rounded
         pn_gpu::autorelease(|| Encoder::encode(self, frame, pb, cmtime(pts, scale as i32), cmtime(unit, scale as i32)))
+    }
+    fn encode_eyes(&self, frame: i64, left: &PixelBuffer, right: &PixelBuffer, pts: i64, unit: i64, scale: i64) -> Result<()> {
+        pn_gpu::autorelease(|| Encoder::encode_eyes(self, frame, left, right, cmtime(pts, scale as i32), cmtime(unit, scale as i32)))
     }
     fn complete(&self) -> Result<()> {
         Encoder::complete(self)
@@ -200,6 +208,11 @@ impl Output for Shared {
         }
     }
 }
+impl super::soft_enc::Feed for Shared {
+    fn came(&self, p: super::through::Packet) {
+        let _ = self.tx.send(Msg::Video(Unit::Copied(p)));
+    }
+}
 pub struct Writer {
     enc: Option<Lanes>,
     audio: Vec<Stream>,
@@ -241,6 +254,7 @@ fn video_entry(s: &WriterSettings, brand: Brand, atoms: &[(String, Vec<u8>)]) ->
             },
             (0, 0x3ff),
         ),
+        (_, false) if s.codec.is_soft() => (if s.codec.is_av1() { "AV1" } else { "VP9" }, (0, 0x200)),
         (_, false) => (if s.codec == VideoCodec::H264 { "H.264" } else { "HEVC" }, (0x200, 0x200)),
     };
     let mut o = Out::default()
@@ -261,21 +275,29 @@ fn video_entry(s: &WriterSettings, brand: Brand, atoms: &[(String, Vec<u8>)]) ->
     o = o.u8(n as u8).raw(&name.as_bytes()[..n]).zeros(31 - n).u16(if s.alpha.is_some() { 32 } else { 24 }).u16(0xffff);
     for (k, v) in atoms {
         if let Ok(t) = <[u8; 4]>::try_from(k.as_bytes()) {
-            if matches!(&t, b"avcC" | b"hvcC" | b"lhvC") {
+            if matches!(&t, b"avcC" | b"hvcC" | b"lhvC" | b"av1C" | b"vpcC") {
                 o = o.raw(bx(&t, v))
             }
         }
     }
     // QuickTime's nclc has no range flag: full-range video uses the ISO form everywhere
     let tags = Out::default().u16(s.primaries).u16(s.transfer).u16(s.matrix);
-    o = o.raw(if brand == Brand::Mov && (prores || !s.full_range) {
+    o = o.raw(if brand == Brand::Mov && (prores || !s.full_range) && !s.codec.is_soft() {
         bx(b"colr", [b"nclc".as_slice(), &tags.0].concat())
     } else {
         bx(b"colr", [b"nclx".as_slice(), &tags.0, &[if s.full_range && !prores { 0x80 } else { 0 }]].concat())
     });
-    o = o.raw(bx(b"fiel", [1, 0]));
+    if !s.codec.is_soft() {
+        o = o.raw(bx(b"fiel", [1, 0]));
+    }
     if s.par.0 != s.par.1 {
         o = o.raw(bx(b"pasp", Out::default().u32(s.par.0).u32(s.par.1).0));
+    }
+    if s.sphere {
+        o = o.raw(pn_demux::around::equirect())
+    }
+    if let Some(e) = &s.eyes {
+        o = o.raw(pn_demux::around::eyes(e))
     }
     if s.transfer == 16 {
         if let Some(m) = encoder::mastering(s) {
@@ -305,7 +327,7 @@ fn timecode_entry(s: &WriterSettings) -> Vec<u8> {
     )
 }
 /// What may be replaced when the movie is complete.
-fn taken(s: &WriterSettings) -> Taken {
+pub fn taken(s: &WriterSettings) -> Taken {
     match (s.replace, s.only) {
         (false, _) => Taken::Number,
         (true, None) => Taken::Replace,
@@ -317,7 +339,8 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let brand = match ext.as_str() {
         "mov" | "qt" => Brand::Mov,
         "mp4" | "m4v" => Brand::Mp4,
-        e => bail!("unknown movie extension '.{e}': use .mov or .mp4"),
+        "webm" | "mkv" | "m3u8" => return super::package::create(path, s),
+        e => bail!("unknown movie extension '.{e}': use .mov, .mp4, .webm, .mkv or .m3u8"),
     };
     ensure!(!(brand == Brand::Mp4 && s.codec.is_prores()), "ProRes needs a .mov file");
     ensure!(s.width <= 16384 && s.height <= 16384, "frame size {}x{} is too large", s.width, s.height);
@@ -329,6 +352,9 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     m.metadata = s.metadata.clone();
     m.tracks.push(Track::new(Media::Video { w: s.width, h: s.height }, scale, unit));
     m.tracks[0].par = s.par;
+    if s.sphere {
+        m.tracks[0].around = pn_demux::around::equirect_uuid()
+    }
     if s.codec.is_prores() && s.alpha == Some(true) {
         // ProRes does not say it, HEVC does: alpha premultiplied with black
         m.tracks[0].graphics = 0x102;
@@ -351,6 +377,7 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
                 t.unit = c.frames_per_packet;
                 t.roll = s.audio == AudioCodec::Aac
             }
+            audio_enc::Encoder::Opus(_) => t.unit = audio_enc::OPUS_FRAMES,
         }
         m.tracks.push(t);
         audio.push(Stream { enc: a, pending: vec![] });
@@ -358,11 +385,17 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let (tx, rx) = crossbeam_channel::bounded(256);
     let reorder = !s.codec.is_prores() && !s.all_intra;
     let many = s.split.map_or(1, |x| x.lanes.max(1) as usize);
-    let sh = Arc::new(Shared { st: Mutex::new(Flow { limit: if reorder { 16 } else { 8 } * many, ..Default::default() }), cv: Condvar::new(), tx });
+    // (an encoder of the processor has its own queue, and waits with the next picture where that is full)
+    let limit = if s.codec.is_soft() { usize::MAX / 2 } else if reorder { 16 * many } else { 8 * many };
+    let sh = Arc::new(Shared { st: Mutex::new(Flow { limit, ..Default::default() }), cv: Condvar::new(), tx });
     let make: Make = {
         let (sh, s) = (sh.clone(), s.clone());
-        Box::new(move |_| Ok(Box::new(Encoder::new(&s, sh.clone())?)))
+        match s.codec.is_soft() {
+            true => Box::new(move |_| Ok(Box::new(super::soft_enc::Soft::new(&s, sh.clone())?))),
+            false => Box::new(move |_| Ok(Box::new(Encoder::new(&s, sh.clone())?))),
+        }
     };
+    ensure!(!s.codec.is_soft() || !s.two_passes && s.split.is_none() && brand == Brand::Mp4, "AV1 and VP9 have one encoder and one pass, in MP4, WebM or MKV");
     ensure!(!s.two_passes || s.split.is_none(), "two passes are of one encoder");
     let mut enc = Lanes { split: s.split, make, open: vec![] };
     // what cannot be encoded is told before anything is rendered
@@ -406,14 +439,9 @@ impl Writer {
         }
     }
 }
-impl MovieWriter for Writer {
-    fn pixel_buffer(&self) -> Result<NewPixelBuffer> {
-        self.enc.as_ref().context("writer is closed")?.open.first().context("writer is closed")?.1.pixel_buffer()
-    }
-    fn pixel_buffer_of(&mut self, n: i64) -> Result<NewPixelBuffer> {
-        self.enc.as_mut().context("writer is closed")?.of(n)?.1.pixel_buffer()
-    }
-    fn append_video(&mut self, n: i64, pb: PixelBuffer) -> Result<()> {
+impl Writer {
+    /// A picture, or both of a frame of two eyes.
+    fn append(&mut self, n: i64, pb: PixelBuffer, other: Option<PixelBuffer>) -> Result<()> {
         self.admit()?;
         let (unit, scale) = (self.unit, self.scale);
         let mut add = || -> Result<()> {
@@ -423,13 +451,30 @@ impl MovieWriter for Writer {
             let lane = e.of(n)?;
             ensure!(n > lane.2, "frames must be appended in order: {n} after {}", lane.2);
             lane.2 = n;
-            lane.1.encode(n, &pb, at * unit, unit, scale)
+            match &other {
+                None => lane.1.encode(n, &pb, at * unit, unit, scale),
+                Some(right) => lane.1.encode_eyes(n, &pb, right, at * unit, unit, scale),
+            }
         };
         let r = add();
         if r.is_err() {
             self.sh.st.lock().inflight -= 1
         }
         r
+    }
+}
+impl MovieWriter for Writer {
+    fn pixel_buffer(&self) -> Result<NewPixelBuffer> {
+        self.enc.as_ref().context("writer is closed")?.open.first().context("writer is closed")?.1.pixel_buffer()
+    }
+    fn pixel_buffer_of(&mut self, n: i64) -> Result<NewPixelBuffer> {
+        self.enc.as_mut().context("writer is closed")?.of(n)?.1.pixel_buffer()
+    }
+    fn append_video(&mut self, n: i64, pb: PixelBuffer) -> Result<()> {
+        self.append(n, pb, None)
+    }
+    fn append_eyes(&mut self, n: i64, left: PixelBuffer, right: PixelBuffer) -> Result<()> {
+        self.append(n, left, Some(right))
     }
     fn append_packet(&mut self, p: super::through::Packet) -> Result<()> {
         self.admit()?;
@@ -649,7 +694,9 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
                     let t = pts as f64 / scale;
                     flush(&mut m, &mut queue, &mut waiting, t)?;
                     e.with_bytes(|d| {
-                        if hdr && e.sync() && !matches!(e, Unit::Copied(_)) {
+                        if hdr && s.codec.is_av1() {
+                            m.light_in_next(&encoder::light_places_av1(d));
+                        } else if hdr && e.sync() && !matches!(e, Unit::Copied(_)) {
                             m.light_in_next(&encoder::light_places(d));
                         }
                         m.sample(0, d, pts, e.sync())
@@ -686,7 +733,7 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
                     write_kept(k, &mut m, s, brand, hdr, unit as i64, f64::INFINITY, &mut |m, t| flush(m, &mut queue, &mut waiting, t))?;
                 }
                 flush(&mut m, &mut queue, &mut waiting, f64::INFINITY)?;
-                if matches!(s.audio, AudioCodec::Aac | AudioCodec::Alac) {
+                if matches!(s.audio, AudioCodec::Aac | AudioCodec::Alac | AudioCodec::Opus) {
                     for (k, x) in summary.iter().enumerate() {
                         m.tracks[1 + k].edit = Some((x.leading as i64, x.frames))
                     }
@@ -862,6 +909,7 @@ mod tests {
                 match &a {
                     audio_enc::Encoder::Pcm { bits, .. } => t.fixed = Some(bits / 8 * 2),
                     audio_enc::Encoder::Conv(c) => t.unit = c.frames_per_packet,
+                    audio_enc::Encoder::Opus(_) => unreachable!(),
                 }
                 m.tracks.push(t);
                 let (tx, rx) = crossbeam_channel::bounded(256);

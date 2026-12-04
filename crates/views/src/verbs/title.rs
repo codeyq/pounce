@@ -178,6 +178,9 @@ fn no(s: &Session, v: &[ClipRef], (marked, subject): (bool, &str), id: &str) -> 
 pub fn update(s: &Session, ui: &mut Ui) {
     ui.cmds.enable("title.picture", picture_of(s).map(drop));
     let (v, marked, subject) = (graphics(s), mark(s, ui), ui.subject().to_string());
+    for id in crate::writing::IDS {
+        ui.cmds.enable(id, crate::writing::why(s, id).map_or(Ok(()), Err));
+    }
     for id in IDS {
         ui.cmds.enable(id, no(s, &v, (marked, &subject), id).map_or(Ok(()), Err));
     }
@@ -215,6 +218,15 @@ fn region(s: &Session, c: &ClipRef) -> Value {
     json!([corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)])
 }
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
+    if crate::writing::IDS.contains(&id) {
+        if acts(phase) {
+            match crate::writing::why(s, id) {
+                Some(why) => ui.set_hint(why),
+                None => crate::writing::run(s, ui, id),
+            }
+        }
+        return true;
+    }
     if !IDS.contains(&id) {
         return false;
     }

@@ -65,6 +65,9 @@ pub struct Status {
     /// Why nothing more is kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full: Option<store::Full>,
+    /// What is kept by itself, as far as it is.
+    #[serde(skip)]
+    pub parts: Vec<parts::PartStatus>,
 }
 /// Frame ranges in which the same clips are drawn.
 pub fn pieces(seq: &Sequence) -> Vec<(i64, i64)> {
@@ -188,7 +191,8 @@ impl Cache {
                     return None;
                 }
                 let w = |key, what, why| Wanted { frame: f, key, what, fps, why };
-                out.wanted.push(match Plan::build(p, seq, seq.rate.from_frame(f), &o).identity() {
+                let named = Plan::build(p, seq, seq.rate.from_frame(f), &o).identity().map(|id| Identity { key: self.on_disk(id.key), ..id });
+                out.wanted.push(match named {
                     Err(no) => w(None, What::Never, Some(unkeyed(no).into())),
                     Ok(id) if store.touch(id.key) => w(Some(id.key), What::Kept, None),
                     Ok(id) => match self.failed.lock().get(&id.key) {
@@ -247,6 +251,7 @@ impl Cache {
             kept: s.wanted.iter().filter(|w| w.what == What::Kept).count() as i64,
             unmeasured: s.unmeasured,
             full: self.work.lock().full.clone(),
+            parts: vec![],
         }
     }
 }

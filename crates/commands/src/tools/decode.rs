@@ -1,6 +1,7 @@
 //! How the file of a media item is read, as parameters of the item (`pn_model::Decode`): alpha, pixel aspect, image sequences, parts of a file,
 //! development of camera RAW. The same table serves media_set, param_set and the inspector.
 use super::*;
+use pn_model::around::Around;
 use pn_model::decode::{Deinterlace, Demosaic, Develop, FieldOrder};
 use pn_model::params::{num, parse_value};
 use pn_model::schemas::{ch, f, int, on, txt};
@@ -49,7 +50,9 @@ pub const METHOD: ParamDef = ch("deinterlace", "Deinterlace", "去隔行", METHO
 pub const ORDER: ParamDef = ch("field_order", "Field order", "场序", ORDERS, 0, "decode");
 /// Film in the fields of 29.97, taken out again; "detect" looks for it.
 pub const PULL: ParamDef = ch("pulldown", "3:2 pulldown", "3:2 下拉", PULLS, 0, "decode");
-static ALL: [ParamDef; 23] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
+/// What the picture shows of everything around.
+pub const PROJECTION: ParamDef = ch("projection", "Projection", "投影方式", pn_model::around::Around::NAMES, 0, "decode");
+static ALL: [ParamDef; 24] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, PROJECTION, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
 
 pub fn ids() -> Vec<&'static str> {
     ALL.iter().map(|d| d.id).collect()
@@ -91,7 +94,7 @@ fn lacks(m: &MediaItem, id: &str) -> Option<&'static str> {
     let (ok, words) = match id {
         // whether HEVC carries one is known when it is decoded
         "alpha" => (v.is_some_and(|v| v.alpha || v.codec == "hevc" || v.codec.starts_with("prores_4444")), "its pictures have no alpha channel"),
-        "pixel_aspect" | "rotation" => (v.is_some(), "it has no picture"),
+        "pixel_aspect" | "rotation" | "projection" => (v.is_some(), "it has no picture"),
         "start_timecode" => (m.tc_rate().is_some(), "nothing says how many frames its seconds have"),
         "sequence_rate" => (m.info.container == "image_sequence", "it is no image sequence"),
         "conform_rate" => (v.is_some_and(|v| v.rate.num > 0) && !m.info.is_still() && m.info.container != "image_sequence", "it has no rate of its own"),
@@ -100,10 +103,10 @@ fn lacks(m: &MediaItem, id: &str) -> Option<&'static str> {
             (false, "film was spread over the fields of 29.97 frames a second, and it has another rate")
         }
         "deinterlace" | "field_order" | "pulldown" => (v.is_some_and(|v| v.rate.num > 0 && !v.raw) && !m.info.is_still() && m.info.container != "image_sequence", "its pictures are no fields"),
-        "part" => (matches!(kind(m), "PSD" | "PDF" | "OpenEXR"), "it has no layers or pages"),
+        "part" => (matches!(kind(m), "PSD" | "PDF" | "OpenEXR") || m.info.meta.contains_key("layers"), "it has no layers or pages"),
         "long_side" => (matches!(kind(m), "PDF" | "SVG"), "it is no vector graphic"),
         "raw_lens" if raw(m) => (m.info.meta.get("raw.lens").is_none_or(|l| l != "no"), "this version of macOS has no lens corrections for the file that could be switched"),
-        "raw_demosaic" => (m.is_raw_movie(), "it is no movie of a sensor (ProRes RAW)"),
+        "raw_demosaic" => (m.is_raw_movie(), "it is no movie of a sensor (ProRes RAW, CinemaDNG)"),
         "raw_space" | "raw_gamut" | "raw_exposure" | "raw_iso" | "raw_temperature" | "raw_tint" | "raw_highlights" => (m.is_raw(), "it is no camera RAW"),
         _ => (raw(m), "it is no camera RAW photograph"),
     };
@@ -143,6 +146,7 @@ pub fn get(m: &MediaItem, id: &str) -> Option<Value> {
         "pulldown" => pick(c.pulldown as usize)?,
         "part" => num(c.part as f32),
         "long_side" => num(c.long_side as f32),
+        "projection" => pick(c.around as usize)?,
         _ => return None,
     })
 }
@@ -254,6 +258,7 @@ pub fn set(m: &mut MediaItem, id: &str, x: [f32; 4], text: &str) -> Result<()> {
                 m.info = pn_engine::import::facts(m, std::path::Path::new(&m.path))?;
             }
         }
+        "projection" => m.decode.around = [Around::Auto, Around::Flat, Around::Equirect, Around::HalfEquirect][(n as usize).min(3)],
         _ => bail!("'{id}' cannot be set"),
     }
     Ok(())

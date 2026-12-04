@@ -143,7 +143,7 @@ fn check_kind(kind: &str) -> Result<comp_kinds::Kind> {
             "{} looks at other frames, which nodes cannot: use it as an effect of the clip",
             s.en
         );
-        ensure!(!comp_kinds::by_depth(s.id), "{} goes by the depth of a recording, which a composition has not: use it as an effect of the clip", s.en);
+        ensure!(!comp_kinds::by_depth(s.id), "{} goes by what is found in a recording, which a composition has not: use it as an effect of the clip", s.en);
     }
     comp_kinds::kind(kind).with_context(|| format!("there is no kind of node '{kind}': see comp(op=kinds)"))
 }
@@ -201,7 +201,9 @@ pub fn add_comp_node(p: &mut Project, comp: Id, n: &NewNode) -> Result<Id> {
             (Some((a, b, port)), _) => {
                 let to = g.node(b).with_context(|| format!("there is no node {b}"))?;
                 ensure!(to.input(port) == a, "there is no wire from node {a} to port {port} of node {b}");
-                let at = first.with_context(|| format!("{} has no input: it cannot be put into a wire", k.en))?;
+                let of = g.node(a).map_or(PortType::Image, CompNode::out);
+                let same = k.ports.iter().position(|x| x.ty == of).filter(|_| matches!(of, PortType::Particles | PortType::Scene | PortType::Material));
+                let at = same.or(first).with_context(|| format!("{} has no input: it cannot be put into a wire", k.en))?;
                 node.connect(at, a);
                 g.node_mut(b).context("node")?.connect(port, id);
                 Some(a)
@@ -211,6 +213,7 @@ pub fn add_comp_node(p: &mut Project, comp: Id, n: &NewNode) -> Result<Id> {
                 let from = g.node(a).map_or(PortType::Image, CompNode::out);
                 let at = match from {
                     PortType::Mask => k.ports.iter().position(|x| x.ty == PortType::Mask),
+                    PortType::Particles | PortType::Scene | PortType::Material => k.ports.iter().position(|x| x.ty == from),
                     PortType::Shape => k.ports.iter().position(|x| x.ty == PortType::Shape).or_else(|| k.ports.iter().position(|x| x.ty == PortType::Mask)),
                     _ => first,
                 };
@@ -310,9 +313,21 @@ pub fn connect_comp_nodes(p: &mut Project, comp: Id, from: Id, to: Id, port: usi
             let how = match (d.ty, made) {
                 (PortType::Image, PortType::Mask) => "put a Set Alpha node between them",
                 (PortType::Image, PortType::Shape) => "put a Draw Shape node between them",
+                (PortType::Image | PortType::Mask, PortType::Particles) => "put a Draw Particles node between them",
+                (PortType::Particles, _) => "only particle nodes make them",
+                (PortType::Image | PortType::Mask, PortType::Scene) => "put a Draw Scene node between them",
+                (PortType::Scene, PortType::Image) => "put an Image Plane node between them",
+                (PortType::Scene, _) => "only nodes of space make one",
+                (PortType::Material, PortType::Image) => "put a material between them",
+                (PortType::Material, _) => "only material nodes make one",
+                (_, PortType::Material) => "a material goes to a thing in space",
                 _ => "only shape nodes make one",
             };
-            let an = |t: PortType| if t == PortType::Image { "an image".to_string() } else { format!("a {}", t.word()) };
+            let an = |t: PortType| match t {
+                PortType::Image => "an image".to_string(),
+                PortType::Particles => "particles".to_string(),
+                t => format!("a {}", t.word()),
+            };
             ensure!(d.ty.takes(made), "'{}' of {} takes {} and {} makes {}: {how}", d.id, k.en, an(d.ty), f.title(), an(made));
         }
         g.node_mut(to).context("node")?.connect(port, from);

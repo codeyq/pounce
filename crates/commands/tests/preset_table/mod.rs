@@ -19,6 +19,9 @@ pub const MOVIES: &[Row] = &[
     ("hevc_4k", "mp4", "hevc", 10, 420, 3840, 2160, 0.0, None, SDR, "aac", 0),
     ("h264_4k", "mp4", "h264", 8, 420, 3840, 2160, 60.0, None, SDR, "aac", 0),
     ("h264_1080", "mp4", "h264", 8, 420, 1920, 1080, 20.0, None, SDR, "aac", 0),
+    ("av1_10", "mp4", "av1", 10, 420, 3840, 2160, 0.0, None, SDR, "aac", 0),
+    ("webm_vp9", "webm", "vp9", 8, 420, 3840, 2160, 0.0, None, SDR, "opus", 0),
+    ("hls_1080", "m3u8", "h264", 8, 420, 1920, 1080, 8.0, None, SDR, "aac", 0),
     // upright and square
     ("vertical_1080", "mp4", "hevc", 10, 420, 1080, 1920, 20.0, S, SDR, "aac", 0),
     ("vertical_4k", "mp4", "hevc", 10, 420, 2160, 3840, 60.0, S, SDR, "aac", 0),

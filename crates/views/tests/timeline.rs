@@ -97,6 +97,10 @@ impl T {
     fn json(&self) -> String {
         serde_json::to_string(&*self.sh.s.app.engine.doc.snapshot()).unwrap()
     }
+    /// What the project is, to be compared with another opening of it (`by_command`): who gave which number is not what it is.
+    fn is(&self) -> String {
+        unsaved::what_it_is(self.json().as_bytes()).unwrap()
+    }
     /// Labels of the steps up to the present state.
     fn steps(&self) -> Vec<String> {
         let doc = &self.sh.s.app.engine.doc;
@@ -2009,12 +2013,12 @@ fn a_range_of_time_is_chosen_and_edited() {
     assert!(range(&t).is_none());
 }
 // ------------------------------------------------------------------------------------------------ what the hand does is what the command does
-/// The project after a command on another copy of the same one.
+/// What the project is after a command on another copy of the same one: another opening, which names itself (`origins`), so it is compared with `T::is`.
 fn by_command(p: Project, tool: &str, args: serde_json::Value) -> String {
     let _home = pn_base::Home::new();
     let app = App::new(Engine::with(Document::new(p)));
     app.call(&Ctx::none(), tool, args.clone()).unwrap_or_else(|e| panic!("{tool} {args}: {e:#}"));
-    serde_json::to_string(&*app.engine.doc.snapshot()).unwrap()
+    unsaved::what_it_is(serde_json::to_string(&*app.engine.doc.snapshot()).unwrap().as_bytes()).unwrap()
 }
 /// No marks, so that places are those of the hand.
 fn unmarked() -> Project {
@@ -2068,7 +2072,7 @@ fn the_key_inserts_in_the_middle_of_a_clip() {
     let mut p = base();
     let m = Arc::make_mut(p.media.get_mut(&9).unwrap());
     (m.mark_in, m.mark_out) = (Some(f(10)), Some(f(40)));
-    assert_eq!(t.json(), by_command(p, "place", json!({"source": {"media": "media:9", "in": "10f", "out": "40f"}, "mode": "insert", "at": "110f"})), "the command does the same");
+    assert_eq!(t.is(), by_command(p, "place", json!({"source": {"media": "media:9", "in": "10f", "out": "40f"}, "mode": "insert", "at": "110f"})), "the command does the same");
     t.undo();
     assert_eq!(t.json(), before);
 }
@@ -2218,7 +2222,7 @@ fn several_clips_keep_their_layout() {
         assert_eq!(now, want, "{by} frames, {up} tracks");
         let (dt, dtrack) = (b.1 - 200, if up < 0 { 0 } else { up });
         let there = by_command(unmarked(), "edit", json!({"op": "move", "clips": ["clip:20", "clip:16"], "dt": format!("{by}f"), "dtrack": dtrack}));
-        assert_eq!(t.json(), there, "{by} frames, {up} tracks ({dt}): as the command");
+        assert_eq!(t.is(), there, "{by} frames, {up} tracks ({dt}): as the command");
     }
 }
 /// edit-split: B cuts the clip under the playhead on the target tracks, with its sound; ⇧B what lies under it on all tracks. Both are what the command does.
@@ -2249,7 +2253,7 @@ fn cutting_by_key() {
         t.frames(2);
         assert_eq!(cut(&t), want.iter().map(|w| (w.0.to_string(), w.1)).collect::<Vec<_>>(), "{key}");
         assert_eq!(t.steps().len(), n + 1);
-        assert_eq!(t.json(), by_command(base(), "edit", args), "{key}: as the command");
+        assert_eq!(t.is(), by_command(base(), "edit", args), "{key}: as the command");
     }
 }
 /// edit-snap: an edge that is dragged lands on the marks of the timeline, and on nothing of them where they are not set or snapping is off.
@@ -2390,7 +2394,7 @@ fn cards_of_the_pool_are_dropped_on_the_timeline() {
             t.release();
             t.frames(3);
             assert_eq!(t.steps().len(), 2, "{}: one step {:?}", c.step, t.steps());
-            assert_eq!(t.json(), by_command(unmarked(), c.tool, c.args.clone()), "{}: as the command", c.step);
+            assert_eq!(t.is(), by_command(unmarked(), c.tool, c.args.clone()), "{}: as the command", c.step);
         }
         let now = layout(&t);
         let of = |l: &[(String, Vec<(Id, i64, i64, i64)>)], k: &str| l.iter().find(|x| x.0 == k).map(|x| x.1.clone()).unwrap_or_default();

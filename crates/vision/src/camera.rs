@@ -22,6 +22,8 @@ pub enum Model {
     #[default]
     Similarity,
     Perspective,
+    /// Turns that the camera has recorded (`gyro`).
+    Gyro,
 }
 impl From<pn_model::StabModel> for Model {
     fn from(m: pn_model::StabModel) -> Model {
@@ -29,6 +31,7 @@ impl From<pn_model::StabModel> for Model {
             pn_model::StabModel::Translation => Model::Translation,
             pn_model::StabModel::Similarity => Model::Similarity,
             pn_model::StabModel::Perspective => Model::Perspective,
+            pn_model::StabModel::Gyro => Model::Gyro,
         }
     }
 }
@@ -36,7 +39,7 @@ impl Model {
     fn dof(self) -> Dof {
         match self {
             Model::Translation | Model::Similarity => Dof::SIMILARITY,
-            Model::Perspective => Dof::PERSPECTIVE,
+            Model::Perspective | Model::Gyro => Dof::PERSPECTIVE,
         }
     }
 }

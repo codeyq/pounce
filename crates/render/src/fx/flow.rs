@@ -101,6 +101,27 @@ fn both_ways_in(c: &mut Ctx, a: &[Tex], b: &[Tex], known: Option<[[f32; 4]; 2]>,
     let v = estimate_in(c, &[(a, b, known), (b, a, known.map(|[p, q]| [q, p]))], range)?;
     v.try_into().map_err(|_| anyhow!("no pyramid"))
 }
+/// How two pictures (upright, straight) move into each other, there and back, as a frame processor takes it: `size`, in its own pixels.
+/// And what is there at the new time (`at_time`).
+pub(crate) fn handed(c: &mut Ctx, a: &Tex, b: &Tex, how: Flow, (fw, fh): (u32, u32), into: [&Tex; 2], t: f32) -> Result<Tex> {
+    let (bw, bh) = size_for(a.width(), a.height(), how.quality);
+    c.overlap(|c| -> Result<Tex> {
+        let w = [0.2126, 0.7152, 0.0722, 1.0];
+        let bases = vec![luma(c, a, bw, bh, [0.0, 0.0, 1.0, 1.0], w)?, luma(c, b, bw, bh, [0.0, 0.0, 1.0, 1.0], w)?];
+        let p = pyramids(c, bases)?;
+        let both = both_ways_in(c, &p[0], &p[1], None, how.range)?;
+        for (i, o) in into.into_iter().enumerate() {
+            let there = c.pass(&M, "fl_there").ins(&[&both[i], &both[1 - i], &p[i][0], &p[1 - i][0]]).at(bw, bh, fmt::RGBA32F)?;
+            let f = filled(c, there)?;
+            c.pass(&M, "fl_hand").ins(&[&f]).u(&[[fw as f32 / bw as f32, fh as f32 / bh as f32, 0.0, 0.0]]).into(&[o])?
+        }
+        at_time(c, &p[0][0], &p[1][0], &both[0], &both[1], t)
+    })
+}
+/// Two frames and what a processor made between them, joined: what both show is brought there along its motion, what only one of them shows is the processor's.
+pub(crate) fn joined(c: &mut Ctx, (a, b): (&Tex, &Tex), made: &Tex, mid: &Tex, flow: &Tex, t: f32) -> Result<Tex> {
+    c.pass(&M, "fl_join").ins(&[a, b, made, mid, flow]).u(&[[t, 0.012, 0.045, 0.0]]).at(a.width(), a.height(), fmt::RGBA16F)
+}
 /// Motion a->b seen at time `t` between the frames (xy, validity 1), holes filled.
 pub(crate) fn at_time(c: &mut Ctx, a: &Tex, b: &Tex, ab: &Tex, ba: &Tex, t: f32) -> Result<Tex> {
     let (w, h) = (a.width(), a.height());
@@ -110,8 +131,12 @@ pub(crate) fn at_time(c: &mut Ctx, a: &Tex, b: &Tex, ab: &Tex, ba: &Tex, t: f32)
         let u = [[t, w as f32, h as f32, dir]];
         c.pass(&M, "fl_splat").ins(&[f, r, s, d]).u(&u).bufs(&[&z]).dispatch(&[], w as usize, h as usize)?;
     }
-    // push-pull hole filling
-    let mut lv = vec![c.pass(&M, "fl_resolve").ins(&[ab, ba]).bufs(&[&z]).at(w, h, fmt::RGBA32F)?];
+    let seen = c.pass(&M, "fl_resolve").ins(&[ab, ba]).bufs(&[&z]).at(w, h, fmt::RGBA32F)?;
+    filled(c, seen)
+}
+/// What is not known (validity 0) from what is around it: push-pull.
+pub(crate) fn filled(c: &mut Ctx, t: Tex) -> Result<Tex> {
+    let mut lv = vec![t];
     while lv.last().is_some_and(|x| x.width() > 2 && x.height() > 2) && lv.len() < 9 {
         let s = &lv[lv.len() - 1];
         lv.push(c.pass(&M, "fl_fill_down").ins(&[s]).at(s.width().div_ceil(2), s.height().div_ceil(2), fmt::RGBA32F)?);

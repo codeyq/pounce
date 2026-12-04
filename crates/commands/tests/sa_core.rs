@@ -672,7 +672,7 @@ fn a_difference_that_is_applied_gives_the_other_state() {
         let mut p = p.clone();
         (p.uuid, p.path) = Default::default();
         // (ids that were given in between stay given)
-        p.next_id = 0;
+        (p.next_id, p.origins) = Default::default();
         pn_model::serialize::project_bytes(&p, None).unwrap()
     };
     let steps = app.engine.doc.history().len();
@@ -778,7 +778,7 @@ fn a_difference_of_two_files_is_applied() {
     let whole = |p: &Project| {
         let mut p = p.clone();
         (p.uuid, p.path, p.ui) = Default::default();
-        p.next_id = 0;
+        (p.next_id, p.origins) = Default::default();
         pn_model::serialize::project_bytes(&p, None).unwrap()
     };
     for (x, y) in [(&a, &b), (&b, &a)] {

@@ -17,6 +17,7 @@ pub fn shift_ids(p: &mut Project, by: Id) {
         }
     });
     p.next_id += by;
+    p.origins.shift(by);
 }
 /// Ids of `from` and above go up.
 fn move_new_ids(p: &mut Project, from: Id, by: Id) {
@@ -44,7 +45,7 @@ fn map_links(s: &mut ParamSet, up: Up) {
     };
     s.map_links(&|e| {
         e.mapped(&|w| match w {
-            Who::This | Who::OwnClip => w,
+            Who::This | Who::OwnClip | Who::Timeline => w,
             Who::OwnNode(n) => Who::OwnNode(new(n)),
             Who::Clip(c) => Who::Clip(new(c)),
             Who::Fx(f) => Who::Fx(new(f)),
@@ -52,6 +53,8 @@ fn map_links(s: &mut ParamSet, up: Up) {
             Who::Generator(c) => Who::Generator(new(c)),
             Who::Node(c, n) => Who::Node(new(c), new(n)),
             Who::Comp(c, n) => Who::Comp(new(c), new(n)),
+            Who::Track(t) => Who::Track(new(t)),
+            Who::Score(s) => Who::Score(new(s)),
         })
     })
 }
@@ -128,7 +131,7 @@ pub fn unload(c: &mut CompRef) {
 }
 /// Compositions a clip shows: as its picture, and as effects.
 pub fn comps_of(c: &Clip) -> impl Iterator<Item = Id> {
-    [c.comp].into_iter().chain(c.fx.iter().map(|f| f.comp)).filter(|i| *i != 0)
+    [c.comp].into_iter().chain(c.fx.iter().map(|f| f.comp)).filter(|i| *i != 0).chain(c.transition_comps())
 }
 /// The same with what can stand in their place: takes have none, the clips that media were rendered from may.
 fn comps_kept(p: &Project) -> std::collections::BTreeSet<Id> {
@@ -154,6 +157,7 @@ pub(crate) fn map_clip(c: &mut ClipRef, up: Up) {
         map_links(&mut c.video, up);
         map_links(&mut c.gen_params, up);
         c.fx.iter_mut().chain(&mut c.afx).for_each(|e| map_effect(e, up));
+        c.transition_comps_mut().for_each(|i| up(i));
         if crate::samples::has(&c.afx) {
             let to = |mut i: Id| {
                 up(&mut i);
@@ -188,7 +192,7 @@ fn map_duck(p: &mut ParamSet, up: Up) {
         }
     }
 }
-fn map_ids(p: &mut Project, up: Up) {
+pub(crate) fn map_ids(p: &mut Project, up: Up) {
     let fresh = p.up_to_date();
     for mut m in std::mem::take(&mut p.media).into_inner().into_values() {
         changed(&mut m, |m| {
@@ -196,6 +200,7 @@ fn map_ids(p: &mut Project, up: Up) {
             up(&mut m.bin);
             m.original.iter_mut().for_each(|c| map_clip(c, up));
             m.synced.iter_mut().for_each(|s| up(&mut s.media));
+            m.mattes.iter_mut().for_each(|s| up(&mut s.media));
         });
         p.media.insert(m.id, m);
     }
@@ -233,6 +238,7 @@ fn map_ids(p: &mut Project, up: Up) {
     changed(&mut p.story, |s| {
         s.variants = std::mem::take(&mut s.variants).into_iter().map(|(k, v)| (new(k), map_variant(v, up))).collect();
     });
+    changed(&mut p.scores, |s| s.iter_mut().for_each(|s| up(&mut s.id)));
     p.renew(&fresh.into_iter().map(new).collect::<Vec<_>>());
 }
 /// What names these media names others from now on: clips, takes, sounds beside pictures, originals of rendered clips, variants.
@@ -251,6 +257,7 @@ pub fn redirect_media(p: &mut Project, to: &BTreeMap<Id, Id>) {
         changed(m, |m| {
             m.original.iter_mut().for_each(|c| map_clip(c, &up));
             m.synced.iter_mut().for_each(|s| up(&mut s.media));
+            m.mattes.iter_mut().for_each(|s| up(&mut s.media));
         });
     }
     for s in p.sequences.values_mut() {
@@ -260,7 +267,14 @@ pub fn redirect_media(p: &mut Project, to: &BTreeMap<Id, Id>) {
     changed(&mut p.story, |s| s.variants.values_mut().flat_map(|v| v.made.values_mut()).for_each(|c| map_clip(c, &up)));
     p.renew(&fresh);
 }
-fn map_sequence(s: &mut Sequence, up: Up) {
+pub(crate) fn map_sequence(s: &mut Sequence, up: Up) {
+    map_frame(s, up);
+    for t in s.tracks_mut() {
+        changed(t, |t| t.clips.iter_mut().for_each(|c| map_clip(c, up)))
+    }
+}
+/// A timeline without its clips.
+pub(crate) fn map_frame(s: &mut Sequence, up: Up) {
     up(&mut s.id);
     up(&mut s.bin);
     s.markers.iter_mut().for_each(|m| up(&mut m.id));
@@ -292,7 +306,6 @@ fn map_sequence(s: &mut Sequence, up: Up) {
             t.fx.iter_mut().for_each(|e| map_effect(e, up));
             map_feed(&mut t.feed, up);
             up(&mut t.folder);
-            t.clips.iter_mut().for_each(|c| map_clip(c, up));
         })
     }
 }
@@ -380,9 +393,16 @@ pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
             if !new.is_empty() {
                 Arc::make_mut(x).transcripts.extend(new);
             }
+            let measured: Vec<_> = m.measured.iter().filter(|h| !x.measured.iter().any(|o| o.stream == h.stream)).cloned().collect();
+            if !measured.is_empty() {
+                Arc::make_mut(x).measured.extend(measured);
+            }
             // sound that was recorded with it, where none is known here
             if x.synced.is_empty() && !m.synced.is_empty() {
                 Arc::make_mut(x).synced = m.synced.clone();
+            }
+            if x.mattes.is_empty() && !m.mattes.is_empty() {
+                Arc::make_mut(x).mattes = m.mattes.clone();
             }
             continue;
         }
@@ -422,11 +442,18 @@ pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
             s.variants.insert(*k, v.clone());
         }
     });
+    changed(&mut p.scores, |s| s.extend(other.scores.iter().cloned()));
     redirect_media(p, &same);
     p.renew(&fresh);
     remember(p, &other.luts);
     crate::own_spaces::remember(p, &other.spaces);
     crate::own_spaces::came(p, unknown);
+    // deliverables that its clips are trimmed for, where nothing here has their name
+    for t in &other.targets {
+        if p.target(&t.name).is_none() && p.targets.len() < crate::trims::MOST {
+            p.targets.push(t.clone())
+        }
+    }
     if p.active_sequence == 0 {
         p.active_sequence = other.active_sequence;
     }
@@ -475,10 +502,14 @@ pub fn come_home(ours: &mut Project, base: &Project, mut theirs: Project) -> Ret
     // ids that the other side gave out since it left may mean something else here by now
     let clash = ours.next_id > base.next_id;
     let offset = if clash { ours.next_id - base.next_id } else { 0 };
+    let given = theirs.next_id;
     if offset > 0 {
         move_new_ids(&mut theirs, base.next_id, offset);
     }
-    ours.next_id = ours.next_id.max(theirs.next_id);
+    if theirs.next_id > ours.next_id {
+        ours.origins.adopt(&theirs.origins, base.next_id, given, offset);
+        ours.next_id = theirs.next_id
+    }
     // media: what was judged about them travels, the files are those that are here
     for (id, t) in &theirs.media {
         match (ours.media.get(id).cloned(), base.media.get(id)) {
@@ -533,6 +564,16 @@ pub fn come_home(ours: &mut Project, base: &Project, mut theirs: Project) -> Ret
             ours.stills.push(s.clone());
         }
     }
+    if theirs.scores.iter().any(|s| !ours.scores.iter().any(|x| x.id == s.id)) {
+        let mine = ours.scores.clone();
+        Arc::make_mut(&mut ours.scores).extend(theirs.scores.iter().filter(|s| !mine.iter().any(|x| x.id == s.id)).cloned())
+    }
+    for f in &theirs.writing.fonts {
+        if !ours.writing.fonts.contains(f) && !base.writing.fonts.contains(f) {
+            ours.writing.fonts.push(f.clone())
+        }
+    }
+    theirs.writing.words.iter().filter(|w| !base.writing.knows(w)).for_each(|w| drop(ours.writing.teach(w, true)));
     remember(ours, &theirs.luts);
     crate::own_spaces::remember(ours, &theirs.spaces);
     crate::own_spaces::came(ours, crate::colour_ids::unknown(&theirs).into_iter().map(|u| u.id).collect::<Vec<_>>());
@@ -644,6 +685,7 @@ pub fn fresh(p: &mut Project, s: &mut Sequence) {
         }
     }
     crate::duck::follow(s, &now);
+    crate::links::follow_tracks(s, &now);
     crate::links::follow_timeline(&before, s);
 }
 #[cfg(test)]

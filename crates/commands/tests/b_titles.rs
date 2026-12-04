@@ -510,7 +510,7 @@ fn templates_give_the_picture_back() {
     // refused with a reason
     assert!(o.no("title", json!({"op": "template_apply", "path": file, "at": "00:00:10:00", "media": {"Nobody": own}})).contains("no loader 'Nobody'"));
     let mut later = v.clone();
-    later["version"] = json!(3);
+    later["version"] = json!(4);
     let l = path("later.pouncetemplate");
     std::fs::write(&l, serde_json::to_vec(&later).unwrap()).unwrap();
     assert!(o.no("title", json!({"op": "template_apply", "path": l, "at": "00:00:10:00"})).contains("later version"));

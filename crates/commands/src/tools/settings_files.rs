@@ -48,7 +48,7 @@ pub fn parse(d: &[u8], all: &[Value]) -> Result<(String, Values)> {
     Ok((v["name"].as_str().unwrap_or("").to_string(), values))
 }
 pub fn read(p: &Path, all: &[Value]) -> Result<(String, Values)> {
-    let d = std::fs::read(p).map_err(|e| anyhow!("{}: {}", p.display(), pn_engine::walk::why(&e)))?;
+    let d = pn_base::bounded::read(p, pn_base::bounded::DOCUMENT).map_err(|e| anyhow!("{}: {}", p.display(), pn_engine::walk::why(&e)))?;
     let (name, v) = parse(&d, all).map_err(|e| anyhow!("{}: {e:#}; nothing was changed", p.display()))?;
     Ok((if name.trim().is_empty() { file_stem(&p.to_string_lossy()).to_string() } else { name }, v))
 }

@@ -130,13 +130,14 @@ fn list(app: &App, a: &Args) -> Result<Out> {
         .collect();
     Ok(json!({"clip": cid(s.clip.id), "windows": windows, "files": files}).into())
 }
-/// How near everything in the pictures of a clip is, guessed: as windows of a node, when there is one.
-fn of_depth(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>) -> Result<Out> {
+/// How near everything in the pictures of a clip is, guessed, or the sky in them: as windows of a node, when there is one.
+fn of_whole(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>) -> Result<Out> {
     ensure!(
         ["point", "text", "from", "to", "handles", "size"].iter().all(|k| a.get(k).is_none()) && matches!(a.str("shape"), None | Some("outline")),
-        "the depth is of everything in the picture: subject=depth takes clip, target and at"
+        "the depth and the sky are of everything in the picture: subject=depth and sky take clip, target and at"
     );
-    let o = mask::depth();
+    let sky = a.str("subject") == Some("sky");
+    let o = if sky { mask::sky() } else { mask::depth() };
     if a.bool("dry_run") != Some(true) {
         let todo: Vec<(Shot, Outline)> = missing(s, &o).into_iter().map(|o| (s.clone(), o)).collect();
         produce(c, &todo)?;
@@ -146,10 +147,13 @@ fn of_depth(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>) -> Result<
     let at = s.index(app, a, "at")?;
     let map = MaskTrack::load(&at_home(&s.f, &mask::piece(&o, s.shows[at].2)), s.f.media.pictured()).ok().and_then(|t| t.get(s.shows[at].2));
     let images = match &map {
-        Some(m) => vec![overlay(&s.f, s.shows[at].2, std::slice::from_ref(m), format!("depth at {}, a guess: the brighter the nearer", tc(&seq, s.shows[at].0)))?],
+        Some(m) => vec![overlay(&s.f, s.shows[at].2, std::slice::from_ref(m), if sky { format!("sky at {}", tc(&seq, s.shows[at].0)) } else { format!("depth at {}, a guess: the brighter the nearer", tc(&seq, s.shows[at].0)) })?],
         None => vec![],
     };
-    let mut res = json!({"clip": cid(s.clip.id), "subject": OutlineOf::Depth, "source": "guess", "at": s.time(at), "outline": o, "note": "a guess from the pictures (what moves more when the camera moves, what stands lower, what lies in haze): it orders what is near and far and measures no distances"});
+    let mut res = json!({"clip": cid(s.clip.id), "subject": o.of, "source": if sky { "found" } else { "guess" }, "at": s.time(at), "outline": o, "note": if sky { "found by what every place and its surroundings look like, and by its colours: look at it" } else { "a guess from the pictures (what moves more when the camera moves, what stands lower, what lies in haze): it orders what is near and far and measures no distances" }});
+    if sky {
+        res["covers"] = json!(map.as_ref().map(|m| round(m.area() as f64, 3)))
+    }
     if let Some(node) = node {
         let (w, info) = windows(app, a, &seq, s.clip.id, vec![o], node)?;
         let id = w.first().and_then(|w| w.strip_prefix("window:")).and_then(parse_id);
@@ -176,11 +180,27 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             todo.extend(parts.into_iter().map(|o| (s.clone(), o)))
         }
-        // the depth that its effects go by, or that was asked for
-        if a.str("subject") == Some("depth") || pn_render::mattes::by_depth(&p, &s.clip) {
-            let parts = missing(s, &mask::depth());
+        // what its effects go by, or what was asked for
+        let mut wanted = pn_render::mattes::wanted(&p, &s.clip);
+        let asked = match a.str("subject") {
+            Some("depth") => Some(mask::depth()),
+            Some("sky") => Some(mask::sky()),
+            Some("faces") => Some(mask::faces()),
+            _ => None,
+        };
+        wanted.extend(asked.filter(|o| !wanted.contains(o)));
+        for o in wanted {
+            let parts = missing(s, &o);
             if !parts.is_empty() {
-                made.push(format!("depth of {}", cid(s.clip.id)))
+                let what = match o.of {
+                    OutlineOf::Depth => "depth",
+                    OutlineOf::Sky => "sky",
+                    OutlineOf::Faces => "faces",
+                    OutlineOf::Surface => "surface",
+                    OutlineOf::People => "people",
+                    _ => "things",
+                };
+                made.push(format!("{what} of {}", cid(s.clip.id)))
             }
             todo.extend(parts.into_iter().map(|o| (s.clone(), o)))
         }
@@ -206,9 +226,10 @@ fn of_group(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, group: Id, node: Id
         Some("each_person") => OutlineOf::EachPerson,
         Some("objects") => OutlineOf::Objects,
         Some("depth") => OutlineOf::Depth,
+        Some("sky") => OutlineOf::Sky,
         _ => OutlineOf::People,
     };
-    let o = if of == OutlineOf::Depth { mask::depth() } else { mask::open(of, a.u32("size").unwrap_or(960)) };
+    let o = if of == OutlineOf::Depth { mask::depth() } else if of == OutlineOf::Sky { mask::sky() } else { mask::open(of, a.u32("size").unwrap_or(960)) };
     let shots = members(app, seq, group)?;
     ensure!(!shots.is_empty(), "no clip of this group shows footage");
     if a.bool("dry_run") != Some(true) {
@@ -252,9 +273,10 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     }
     let s = Shot::open(app, &seq, a.clip("clip", app, &seq)?)?;
     let node = a.str("target").map(|t| node_of(app, &seq, t, s.clip.id)).transpose()?;
-    if a.str("subject") == Some("depth") {
-        return of_depth(app, c, a, &s, node);
+    if matches!(a.str("subject"), Some("depth" | "sky")) {
+        return of_whole(app, c, a, &s, node);
     }
+    ensure!(a.str("subject") != Some("faces"), "subject: the points of faces are no window; mask(op=make, subject=faces) finds them for the effect face");
     let point = match a.get("point") {
         Some(_) => {
             let v: Vec<f64> = a.list("point").iter().filter_map(Value::as_f64).collect();
@@ -290,6 +312,7 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         first: lo,
         last: hi,
         size: a.u32("size").unwrap_or(960),
+        quad: None,
     };
     let dry = a.bool("dry_run") == Some(true);
     let one = of == OutlineOf::People || point.is_some();
@@ -406,7 +429,7 @@ fn by_name(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>, text: &str,
         let list: Vec<Outline> = hits
             .iter()
             .filter(|n| n.subject == *subject)
-            .filter_map(|n| Some(Outline { of: *of, at: Some(inner(&n.mask, all.iter().filter(|x| !std::ptr::eq(*x, *n)).map(|x| &x.mask))?), frame: here, first: lo, last: hi, size }))
+            .filter_map(|n| Some(Outline { of: *of, at: Some(inner(&n.mask, all.iter().filter(|x| !std::ptr::eq(*x, *n)).map(|x| &x.mask))?), frame: here, first: lo, last: hi, size, quad: None }))
             .collect();
         let part = Part { c, what: "segmenting".into(), from: i as f64 / todo.len() as f64, to: (i + 1) as f64 / todo.len() as f64 };
         let set = SegmentOptions { subject: *subject, size, ..Default::default() };

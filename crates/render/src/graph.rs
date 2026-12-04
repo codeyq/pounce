@@ -30,6 +30,8 @@ pub(crate) enum Work {
     Size(crate::sizing::Sizing, bool),
     /// The external matte of a node, and which channel of it. Single channel; it is of the layer, not of its input.
     External(Id, i32),
+    /// Nothing: the picture of a node as it is, to be kept or taken from what is.
+    Keep,
 }
 impl Work {
     pub fn mono(&self) -> bool {

@@ -251,6 +251,12 @@ impl Session {
             }
         }
         match o {
+            // one that is a composition has what that publishes
+            Obj::Transition(i, e) if self.clip_ref(*i).and_then(|c| if *e == Edge::Head { c.head.as_ref() } else { c.tail.as_ref() }).is_some_and(|x| x.comp != 0) => {
+                let c = self.clip_ref(*i)?;
+                let x = if *e == Edge::Head { c.head.as_ref() } else { c.tail.as_ref() }?;
+                pn_model::transition::schema(&self.f.p, x).filter(|s| !s.defs.is_empty()).map(|schema| crate::params::ParamRef { schema, set: &x.params, t: c.local_time(self.f.t) })
+            }
             Obj::Clip(i) | Obj::Node(i, _) | Obj::Transition(i, _) => crate::params::of_clip(self.clip_ref(*i)?, o, self.f.t, audio),
             // of a composition as effect: what it offers
             Obj::Fx(_, f) if find_fx(seq, *f).is_some_and(|e| e.kind == "comp") => {

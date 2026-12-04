@@ -51,6 +51,12 @@ fn the_model_knows_the_spaces_of_the_picture() {
     for id in ours.iter().chain(&others).map(|s| s.to_string()).chain(["PQ".into(), " rec709 ".into(), "S-Log3".into(), "foo".into(), "".into()]) {
         assert_eq!(colour_ids::known_space(&id), pn_color::find_space(&id).is_some(), "{id}");
     }
+    // curves without a formula: inputs, and nothing else
+    let closed: Vec<&str> = pn_color::UNPUBLISHED.iter().map(|u| u.id).collect();
+    assert_eq!(closed, colour_ids::CLOSED);
+    for id in closed {
+        assert!(colour_ids::known_input(id) && !colour_ids::known_space(id) && pn_color::input_space(id).is_some() && pn_color::find_space(id).is_none(), "{id}");
+    }
     // curves and gamuts apart
     assert_eq!(pn_color::GAMUTS.iter().map(|g| g.0).collect::<Vec<_>>(), colour_ids::GAMUTS);
     for id in ours.iter().flat_map(|c| colour_ids::GAMUTS.iter().map(move |g| format!("{c}+{g}"))).chain(["nlog+".into(), "+ap1".into(), "nlog+xyz".into(), "n-log+ap1".into(), "NLog+AP1".into(), "nlog+ap1+ap0".into()]) {
@@ -65,7 +71,7 @@ fn the_model_knows_the_spaces_of_the_picture() {
     assert!(name("davinci-intermediate").starts_with(colour_ids::WORKING));
     assert_eq!(pn_color::space("foo"), pn_color::find_space("rec709").unwrap().space);
     for d in colour_ids::DRTS {
-        assert!(*d == "pounce" || pn_color::Drt::parse(d) != pn_color::Drt::Pounce, "{d}");
+        assert!(matches!(*d, "pounce" | "ocio") || pn_color::Drt::parse(d) != pn_color::Drt::Pounce, "{d}");
     }
     assert_eq!(pn_color::Drt::parse("foo"), pn_color::Drt::Pounce);
 }

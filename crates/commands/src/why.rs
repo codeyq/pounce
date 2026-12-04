@@ -48,6 +48,7 @@ pub fn address(seq: &Sequence, t: &Target) -> String {
         Target::Marker(i) => format!("marker:{i}"),
         Target::Bin(i) => format!("bin:{i}"),
         Target::Still(i) => format!("still:{i}"),
+        Target::Trim(i, t) => super::tools::params::trim_address(seq, *i, t),
         Target::Job(i) => format!("job:{i}"),
         Target::Comp(i) => format!("comp:{i}"),
         Target::CompNode(c, n) => format!("comp:{c}/{n}"),

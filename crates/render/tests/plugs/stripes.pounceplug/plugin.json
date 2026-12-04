@@ -1,0 +1,15 @@
+{
+  "pounce_plugin": 1,
+  "id": "sample.stripes",
+  "version": "2.0.0",
+  "kind": "generator",
+  "name": {"en": "Sample Stripes", "zh": "示例条纹"},
+  "category": "texture",
+  "animates": true,
+  "params": [
+    {"id": "width", "name": {"en": "Width", "zh": "宽度"}, "type": "float", "default": 80, "min": 4, "max": 1000, "unit": "px@1080"},
+    {"id": "a", "name": {"en": "Color A", "zh": "颜色 A"}, "type": "color", "default": [0.1, 0.2, 0.5, 1]},
+    {"id": "b", "name": {"en": "Color B", "zh": "颜色 B"}, "type": "color", "default": [0.9, 0.7, 0.2, 1]},
+    {"id": "speed", "name": {"en": "Speed", "zh": "速度"}, "type": "float", "default": 20, "min": -500, "max": 500, "unit": "px@1080"}
+  ]
+}

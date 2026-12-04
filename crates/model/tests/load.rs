@@ -218,6 +218,10 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     case!("media.limit", "range of the subclip was empty", |v, x| v["media"]["1"]["limit"] = json!([9, 9]), |p, x| p.media[&x.m].limit.is_none());
     case!("media.transcript", "1 of its transcripts had words", |v, x| { let t = v["media"]["1"]["transcripts"][0].clone(); v["media"]["1"]["transcripts"] = json!([t, t]) }, |p, x| p.media[&x.m].transcripts.len() == 1 && p.media[&x.m].transcripts[0].words.len() == 2);
     case!("media.transcript", "1 of its transcripts", |v, x| v["media"]["1"]["transcripts"][0]["speakers"] = json!([{"n": 1, "name": "A"}, {"n": 1, "name": "B"}]), |p, x| p.media[&x.m].transcripts[0].speakers.len() == 1);
+    case!("media.measured", "beats that do not follow each other", |v, _x| v["media"]["1"]["measured"] = json!([{"levels": "AAAA", "beats": [[900, 0], [100, 1]]}]), |p, x| p.media[&x.m].measured.is_empty());
+    case!("media.measured", "measured twice", |v, _x| v["media"]["1"]["measured"] = json!([{"levels": "AAAA"}, {"levels": "BBBB"}]), |p, x| p.media[&x.m].measured.len() == 1 && p.media[&x.m].measured[0].levels == [0, 0, 0]);
+    case!("project.writing", "stood there twice", |v, _x| v["writing"] = json!({"words": ["Pounce", "pounce", " "], "fonts": ["Menlo", "menlo"]}), |p, _x| p.writing.words == ["Pounce"] && p.writing.fonts == ["Menlo"]);
+    case!("project.scores", "notes that cannot be", |v, _x| v["scores"] = json!([{"id": 7001, "name": "s", "notes": [[0, 5, 200, 60, 100], [0, 5, 1, 60, 100]], "controls": [[-5, 0, 1, 1]]}]), |p, _x| p.scores.len() == 1 && p.scores[0].notes.len() == 1 && p.scores[0].controls.is_empty());
     case!("media.marks", "in and out points were impossible", |v, x| v["media"]["1"]["mark_out"] = json!(5), |p, x| p.media[&x.m].mark_in.is_none() && p.media[&x.m].mark_out.is_none());
     case!("groups.count", "2001 grade groups", |v, x| v["groups"] = json!((0..2001).map(|i| json!({"id": 5000 + i, "name": "g"})).collect::<Vec<_>>()), |_p, _x| true);
     // timelines
@@ -241,6 +245,7 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     case!("timeline.markers", "marker 'one': length was", |v, x| x.tl(v)["markers"][0]["dur"] = json!(i64::MAX), |p, x| p.sequences[&x.s].markers[0].dur.0 == i64::MAX / 4);
     // tracks
     case!("timeline.comments", "comments stood at impossible times", |v, x| x.tl(v)["comments"][0]["t"] = json!(-5), |p, x| p.sequences[&x.s].comments[0].t == Time::ZERO && p.sequences[&x.s].comments[0].text == "darker");
+    case!("trims", "trims that move, or are there twice", |v, x| x.tl(v)["trims"] = json!([{"target": "SDR"}, {"target": "SDR"}, {"target": ""}]), |p, x| p.sequences[&x.s].trims.len() == 1 && p.sequences[&x.s].trims[0].target == "SDR");
     case!("timeline.guides", "guides that lie far outside", |v, x| x.tl(v)["guides"] = json!([{"upright": true, "at": 0.25}, {"at": 1e9}]), |p, x| p.sequences[&x.s].guides.len() == 1 && p.sequences[&x.s].guides[0].at == 0.25);
     case!("project.fields", "fields of one's own without a name", |v, _x| v["media_fields"] = json!([{"name": "unit"}, {"name": " "}, {"name": "unit", "kind": "number"}]), |p, _x| p.media_fields.len() == 1 && p.media_fields[0].name == "unit");
     case!("timeline.mixer", "1 connections of its mixer", |v, x| { let id = x.tl(v)["buses"][0]["id"].clone(); x.tl(v)["buses"][0]["feed"] = json!({"out": id}) }, |p, x| p.sequences[&x.s].buses[0].feed.out == 0 && p.sequences[&x.s].audio[0].feed.out != 0);

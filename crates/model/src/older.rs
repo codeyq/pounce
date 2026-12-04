@@ -45,10 +45,29 @@ fn grade(g: &mut Arc<Grade>) {
         }
     }
 }
+/// Files before minor version 6 drew documents in grey with a colour profile without the tone curve of the profile: that they look otherwise now is said when
+/// such a file is opened, until it is saved.
+const GREY_BY_PROFILE: u32 = 6;
+static GREY: std::sync::OnceLock<fn(&std::path::Path) -> bool> = std::sync::OnceLock::new();
+/// Who tells whether a file is a document in grey that is drawn by the tone curve of its profile (`pn_media`).
+pub fn on_grey(f: fn(&std::path::Path) -> bool) {
+    let _ = GREY.set(f);
+}
+fn grey(p: &Project, minor: u32) -> Option<String> {
+    let by_profile = GREY.get().filter(|_| minor < GREY_BY_PROFILE)?;
+    let document = |m: &MediaItem| m.path.rsplit_once('.').is_some_and(|(_, x)| x.eq_ignore_ascii_case("psd") || x.eq_ignore_ascii_case("psb"));
+    let ids: Vec<String> = p.media.values().filter(|m| document(m) && by_profile(std::path::Path::new(&m.path))).map(|m| format!("media:{}", m.id)).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let more = if ids.len() > 8 { format!(" and {} more", ids.len() - 8) } else { String::new() };
+    Some(format!("{} document(s) in grey with a colour profile are drawn by the tone curve of their profile now, and look a little otherwise than when the project was saved: {}", ids.len(), ids[..ids.len().min(8)].join(", ") + &more))
+}
 /// Called with the minor version the file was written by. What is said of it.
-pub(crate) fn bring_up(p: &mut Project, minor: u32) -> Option<String> {
+pub(crate) fn bring_up(p: &mut Project, minor: u32) -> Vec<String> {
     looks(p, minor);
-    if minor < OWN_RANGE { crate::queue::opened(p) } else { None }
+    let queue = if minor < OWN_RANGE { crate::queue::opened(p) } else { None };
+    queue.into_iter().chain(grey(p, minor)).collect()
 }
 fn looks(p: &mut Project, minor: u32) {
     if minor >= DUCK_BY_ID {

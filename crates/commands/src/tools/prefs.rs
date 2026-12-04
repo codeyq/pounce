@@ -203,7 +203,7 @@ fn keymap(app: &App, h: &dyn PrefsHost, a: &Args) -> Result<Out> {
         _ => {
             let path = abs_path(a.need("path")?);
             let name = file_name(&path.to_string_lossy()).to_string();
-            let d = std::fs::read(&path).map_err(|e| anyhow!("{}: {}", path.display(), pn_engine::walk::why(&e)))?;
+            let d = pn_base::bounded::read(&path, pn_base::bounded::DOCUMENT).map_err(|e| anyhow!("{}: {}", path.display(), pn_engine::walk::why(&e)))?;
             let keys: Value = serde_json::from_slice(&d).map_err(|e| anyhow!("{name} is not a list of shortcuts: {e}. Nothing was changed"))?;
             h.keymap(&json!({"op": "import", "name": name, "keys": keys}))?
         }

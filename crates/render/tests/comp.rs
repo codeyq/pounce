@@ -647,11 +647,28 @@ fn every_kind_of_node_draws_something_finite() {
                 let from = match d.ty {
                     comp_kinds::PortType::Mask => m,
                     comp_kinds::PortType::Shape => add(p, g, "shape.star", json!({})),
+                    comp_kinds::PortType::Particles => add(p, g, "particle.emitter", json!({"rate": 200})),
+                    comp_kinds::PortType::Scene => add(p, g, "3d.shape", json!({})),
+                    comp_kinds::PortType::Material => add(p, g, "mat.pbr", json!({})),
                     _ => l,
                 };
                 connect_comp_nodes(p, g, from, n, i).unwrap()
             }
-            if k.out == comp_kinds::PortType::Shape {
+            if k.out == comp_kinds::PortType::Particles {
+                let r = add(p, g, "particle.render", json!({}));
+                wire(p, g, n, r, "particles");
+                out(p, g, r)
+            } else if matches!(k.out, comp_kinds::PortType::Scene | comp_kinds::PortType::Material) {
+                let mut n = n;
+                if k.out == comp_kinds::PortType::Material {
+                    let o = add(p, g, "3d.shape", json!({}));
+                    wire(p, g, n, o, "material");
+                    n = o
+                }
+                let r = add(p, g, "3d.render", json!({}));
+                wire(p, g, n, r, "scene");
+                out(p, g, r)
+            } else if k.out == comp_kinds::PortType::Shape {
                 let r = add(p, g, "shape.render", json!({}));
                 wire(p, g, n, r, "shape");
                 out(p, g, r)

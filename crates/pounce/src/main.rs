@@ -15,11 +15,11 @@ const HELP: &str = "pounce — professional editing and grading
   pounce [files]                  open the application (and projects or media in it)
   pounce shot <out> [-p project]  pictures of the interface without a window: --page --size WxH --scale --lang zh|en --script file --overwrite
   pounce mcp                      MCP server on stdio. Without a window nobody can be asked: what an agent does only with a person's word is
-                                  refused, unless the session is started with --allow replace,move,take_over,eject (or all): replace files
-                                  that the session did not make (other projects and recordings never), move, rename or remove files of the
-                                  person, take a project away from another process, eject disks. The setting agent_rights
-                                  (Settings > Agent) holds here too: allow gives all four, refuse none. With ask among them the
-                                  person is asked through the program, where it can show a question.
+                                  refused, unless the session is started with --allow replace,move,take_over,eject,unlock (or all): replace
+                                  files that the session did not make (other projects and recordings never), move, rename or remove files of
+                                  the person, take a project away from another process, eject disks, take off the lock of a project. The
+                                  setting agent_rights (Settings > Agent) holds here too: allow gives all five, refuse none.
+                                  With ask among them the person is asked through the program, where it can show a question.
                                   --scopes read,edit,render,files,delete: what its calls may do at all; --folders /a:/b: the only
                                   folders that they may name (both also in the settings, for each program by its name)
   pounce call <tool> ['{json}']   run one tool. What only a person says (a recipe is good, another program may be connected) is asked for at the
@@ -68,6 +68,10 @@ fn main() {
     if std::env::args().nth(1).is_some_and(|x| x == "au-host") {
         std::process::exit(pn_audio::au::host::run().is_err() as i32);
     }
+    // a helper process in which what a stranger has written is compiled
+    if std::env::args().nth(1).is_some_and(|x| x == "shader-host") {
+        pn_gpu::apart::host()
+    }
     // the translation of macOS wants a main thread of its own
     if std::env::args().nth(1).is_some_and(|x| x == "translate-host") {
         pn_speech::apple::translate::host();
@@ -75,6 +79,7 @@ fn main() {
     }
     if let Ok(me) = std::env::current_exe() {
         pn_speech::apple::translate::set_helper(me.clone(), &["translate-host"]);
+        pn_gpu::apart::set_helper(me.clone(), &["shader-host"]);
         // in the application a program of its own hosts plug-ins (it alone may load code of other makers)
         let own = me.with_file_name("pounce-au-host");
         if own.exists() { pn_audio::au::set_helper(own, &[]) } else { pn_audio::au::set_helper(me, &["au-host"]) }
@@ -433,6 +438,14 @@ fn at_the_terminal(app: &App, tool: &str, v: &Value) {
         let q = format!("Pounce writes into {} ({op} {id}). Go on?", shown["config"].as_str().unwrap_or("the settings of another program"));
         if asked(&q) == Some(true) {
             app.activity.grant("cli", &pn_commands::assistants::consent(op, id))
+        }
+    }
+    if tool == "fx" && op == "review" {
+        for u in pn_commands::tools::plug::unread_one(v["type"].as_str().unwrap_or("")) {
+            let q = format!("The plug-in {} ({}) has not been reviewed on this Mac. It is: {}. Do you find it good?", u.name[0], u.key, u.what.join("; "));
+            if asked(&q) == Some(true) {
+                app.activity.grant("cli", &u.token)
+            }
         }
     }
     if tool == "recipe" && matches!(op, "run" | "start" | "review") {

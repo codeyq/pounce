@@ -12,8 +12,12 @@ pub fn project_value(p: &Project) -> Result<serde_json::Value> {
     crate::foreign::restore(&mut v, &p.foreign);
     Ok(v)
 }
-/// Canonical bytes. With `base`, every media item also carries "rel", its path relative to that directory.
+/// Canonical bytes, sealed where the project is. With `base`, every media item also carries "rel", its path relative to that directory.
 pub fn project_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
+    crate::sealed::seal(plain_bytes(p, base)?, p)
+}
+/// The same as it can be read.
+pub fn plain_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
     if p.foreign.plain() {
         // timelines are most of a file: they are written as they are, beside a tree of values of the rest
         const HOLE: &str = "\n  \"sequences\": {}";
@@ -36,6 +40,9 @@ pub fn project_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
 /// Work that is in no file: `about` under its own key, before everything that a file has. It is written all the time, so it is as short as it can be, and
 /// no tree of values is made of it.
 pub fn journal_bytes(about: &serde_json::Value, p: &Project) -> Result<Vec<u8>> {
+    crate::sealed::seal_journal(plain_journal(about, p)?, about, p)
+}
+fn plain_journal(about: &serde_json::Value, p: &Project) -> Result<Vec<u8>> {
     if !p.foreign.plain() {
         return journal_tree(about, p);
     }
@@ -125,6 +132,10 @@ pub struct Prepared {
 }
 /// Writes everything but the name. `taken`: what happens to a file that has it.
 pub fn prepare(p: &Project, path: &Path, taken: Taken) -> Result<Prepared> {
+    prepare_at(p, path, taken, None)
+}
+/// The same, made at a place of the caller's.
+pub(crate) fn prepare_at(p: &Project, path: &Path, taken: Taken, at: Option<PathBuf>) -> Result<Prepared> {
     // through a link the file is written, the link stays
     let real = crate::guard::real(path)?;
     let path = real.as_path();
@@ -143,7 +154,10 @@ pub fn prepare(p: &Project, path: &Path, taken: Taken) -> Result<Prepared> {
     if taken == Taken::Replace {
         pn_base::output::changeable(path).with_context(|| format!("cannot write {}", path.display()))?;
     }
-    let out = Output::create(path, taken)?;
+    let out = match &at {
+        Some(at) => Output::create_at(path, taken, at)?,
+        None => Output::create(path, taken)?,
+    };
     out.write_all_at(text.as_bytes(), 0).with_context(|| format!("cannot write {}", path.display()))?;
     out.settle()?;
     (it.out, it.text) = (Some(out), text);
@@ -160,19 +174,36 @@ pub(crate) struct Own {
     pub from: Option<PathBuf>,
     /// What is replaced is not what this was made from: it is kept apart from the states that make room.
     pub apart: bool,
+    /// What was seen is replaced, or nothing is.
+    pub exactly: bool,
 }
+/// The file was written by somebody else in the moment in which it was to be replaced: nothing was written.
+#[derive(Debug)]
+pub(crate) struct Meanwhile;
+impl std::fmt::Display for Meanwhile {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the file was written by somebody else in this moment; nothing was written. save again")
+    }
+}
+impl std::error::Error for Meanwhile {}
 impl Prepared {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+    /// What is written.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.text.as_bytes()
     }
     /// Takes the name; what had it is in the backups then. `keep`: it is replaced only when it could be kept.
     pub fn commit(self, keep: bool) -> Result<()> {
         self.commit_by(keep, Saver::now(), None).map(drop)
     }
     /// `own`: the project of a document, of which is known who saved it last, and which file it was. Returns where the state is that was replaced, when
-    /// that was to be kept apart.
-    pub(crate) fn commit_by(mut self, keep: bool, by: Saver, own: Option<Own>) -> Result<Option<PathBuf>> {
+    /// that was to be kept apart; and which file it is now, which may not be the one that has its name when somebody looks.
+    pub(crate) fn commit_by(mut self, keep: bool, by: Saver, own: Option<Own>) -> Result<(Option<PathBuf>, Option<crate::lock::Disk>)> {
         let there = self.path.exists();
+        // (the file that is looked at is the one that is replaced)
+        let was = pn_base::Seen::of(&self.path);
         let film = Film { path: &self.path, uuid: &self.uuid, seen: own.as_ref().and_then(|o| o.seen), from: own.as_ref().and_then(|o| o.from.as_deref()) };
         let kept = match Backup::of(&film, self.text.as_bytes(), keep, own.as_ref().is_some_and(|o| o.apart)) {
             Ok(b) => b,
@@ -183,12 +214,17 @@ impl Prepared {
                 None
             }
         };
+        if let Some(o) = own.as_ref().filter(|o| o.exactly) {
+            let there = kept.as_ref().map(|b| b.seen().hash);
+            ensure!(there.is_some() && there == o.seen.map(|s| s.hash), Meanwhile);
+        }
         let out = self.out.take().context("not prepared")?;
         // (what is there is another film, whose folder stays its own)
         let another = own.as_ref().is_some_and(|o| o.another);
         if by.agent && (there || own.is_some()) && !another {
             backups::sign(&film, kept.as_ref(), self.text.as_bytes());
         }
+        let before = was;
         let was = kept.as_ref().filter(|b| b.is_of(&film)).map(|b| b.seen()).or(film.seen).filter(|_| !another);
         // (work that is done again and saved is in the film, also when this state has made room)
         let works = crate::unsaved::any(&self.uuid);
@@ -200,7 +236,11 @@ impl Prepared {
             saves::sign(d, &film, now, was)
         }
         ensure!(!(fault::any() && fault::take(&format!("named {}", self.path.display()))), "cannot write {}: the last step failed", self.path.display());
-        out.commit_exactly()?;
+        let disk = out.metadata().ok().map(|m| crate::lock::Disk::written(&self.path, &m, self.text.as_bytes()));
+        match before.filter(|_| own.as_ref().is_some_and(|o| o.exactly)) {
+            Some(before) => ensure!(out.commit_over(before)?, Meanwhile),
+            None => drop(out.commit_exactly()?),
+        }
         self.made.clear();
         if let Some(f) = SAVED.get() {
             f(&self.path, self.text.as_bytes())
@@ -229,7 +269,7 @@ impl Prepared {
         if let Some(d) = saves::own(&film).filter(|_| works) {
             crate::line::held(&d, old.into_iter().chain(crate::unsaved::state_of(self.text.as_bytes())))
         }
-        Ok(apart)
+        Ok((apart, disk))
     }
 }
 impl Drop for Prepared {
@@ -263,6 +303,11 @@ pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
 /// What a file says, with its damage: only for telling what is wrong with it.
 pub fn project_unrepaired(s: &str, base: Option<&Path>) -> Result<Project> {
     crate::load::check_size(s)?;
+    if let Some((text, key)) = crate::sealed::opened(s)? {
+        let mut p = project_unrepaired(&text, base)?;
+        p.sealed = Some(key.into());
+        return Ok(p);
+    }
     crate::watch::forget_noted();
     let mut p = match crate::foreign::open_known(s) {
         Some(p) => p,
@@ -297,6 +342,12 @@ pub(crate) fn holds(bytes: &[u8]) -> Held {
     #[cfg(test)]
     READ.set(READ.get() + 1);
     let Some(s) = std::str::from_utf8(bytes).ok().filter(|s| crate::load::check_size(s).is_ok()) else { return Held::Nothing };
+    let sealed = match crate::sealed::opened(s) {
+        Ok(t) => t,
+        // (whose key is not here is as whole as one of a newer version)
+        Err(e) => return if format!("{e:#}").contains("damaged") { Held::Nothing } else { Held::Whole },
+    };
+    let s = sealed.as_ref().map_or(s, |t| t.0.as_str());
     let Some(mut p) = crate::foreign::open_known(s).or_else(|| look_closer(s).ok()) else {
         #[derive(serde::Deserialize)]
         struct Head {
@@ -336,9 +387,16 @@ pub fn load_project(path: &Path) -> Result<Project> {
 pub fn load_as(file: &Path, path: &Path) -> Result<Project> {
     let cannot = || format!("cannot open {}", file.display());
     crate::load::check_bytes(std::fs::metadata(file).with_context(cannot)?.len()).with_context(cannot)?;
-    let s = std::fs::read_to_string(file).with_context(cannot)?;
+    let s = pn_base::bounded::text(file, crate::load::MAX_FILE as u64).with_context(cannot)?;
     let mut p = project_from_str(&s, path.parent())?;
     p.path = path.to_string_lossy().into_owned();
     crate::fence::admit(&p, file, path)?;
+    Ok(p)
+}
+/// What was read of the file of a project that is open.
+pub(crate) fn project_of(text: &str, path: &Path) -> Result<Project> {
+    let mut p = project_from_str(text, path.parent())?;
+    p.path = path.to_string_lossy().into_owned();
+    crate::fence::admit(&p, path, path)?;
     Ok(p)
 }

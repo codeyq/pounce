@@ -251,11 +251,12 @@ pub fn segment(
             (None, Subject::EachPerson) => {
                 apple::instance_masks(&p, Instances::Person)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).collect()
             }
+            (None, Subject::Sky) => vec![crate::sky::mask(&p)],
             (None, _) => apple::instance_masks(&p, Instances::Foreground)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).collect(),
         };
         let masks: Vec<Mask> = masks.into_iter().filter(|m| m.area() > 2e-4).collect();
-        let ids = if o.subject == Subject::People { vec![1; masks.len()] } else { follow.assign(&masks) };
-        if o.subject != Subject::Objects && (f.index - from) % WITNESS == 0 && ids.iter().any(|i| !confirmed.contains(i)) {
+        let ids = if matches!(o.subject, Subject::People | Subject::Sky) { vec![1; masks.len()] } else { follow.assign(&masks) };
+        if !matches!(o.subject, Subject::Objects | Subject::Sky) && (f.index - from) % WITNESS == 0 && ids.iter().any(|i| !confirmed.contains(i)) {
             let boxes = witnesses(&p)?;
             confirmed.extend(
                 ids.iter()
@@ -283,7 +284,7 @@ pub fn segment(
     let total = (to - from + 1) as usize;
     let least = (total / 20).clamp(1, 5);
     tracks.retain(|t| {
-        (o.subject == Subject::Objects || confirmed.contains(&t.instance)) && t.frames.iter().filter(|f| !f.is_empty()).count() >= least
+        (matches!(o.subject, Subject::Objects | Subject::Sky) || confirmed.contains(&t.instance)) && t.frames.iter().filter(|f| !f.is_empty()).count() >= least
     });
     let empty = Mask::empty(dims.0, dims.1);
     for t in &mut tracks {

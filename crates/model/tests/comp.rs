@@ -526,17 +526,40 @@ fn ports_match_the_kinds() {
         let mut p = Project::default();
         let c = new_comp(&mut p, "");
         let (i, m, o, n) = (add(&mut p, c, "color"), add(&mut p, c, "mask.rect"), add(&mut p, c, "shape.rect"), add(&mut p, c, &id));
+        let e = add(&mut p, c, "particle.emitter");
+        let (sc, mt) = (add(&mut p, c, "3d.shape"), add(&mut p, c, "mat.pbr"));
         for (at, d) in k.ports.iter().enumerate() {
             let from = match d.ty {
                 PortType::Mask => m,
                 PortType::Shape => o,
+                PortType::Particles => e,
+                PortType::Scene => sc,
+                PortType::Material => mt,
                 _ => i,
             };
             connect_comp_nodes(&mut p, c, from, n, at).unwrap_or_else(|e| panic!("{id}.{}: {e}", d.id));
             // and what does not fit is refused with the way out
             match d.ty {
                 PortType::Image => {
-                    for (bad, word) in [(m, "Set Alpha"), (o, "Draw Shape")] {
+                    for (bad, word) in [(m, "Set Alpha"), (o, "Draw Shape"), (e, "Draw Particles"), (sc, "Draw Scene"), (mt, "a material goes to a thing")] {
+                        let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
+                        assert!(e.contains(word), "{id}.{}: {e}", d.id)
+                    }
+                }
+                PortType::Particles => {
+                    for bad in [i, m, o] {
+                        let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
+                        assert!(e.contains("only particle nodes"), "{id}.{}: {e}", d.id)
+                    }
+                }
+                PortType::Scene => {
+                    for (bad, word) in [(i, "Image Plane"), (m, "only nodes of space"), (mt, "only nodes of space"), (e, "only nodes of space")] {
+                        let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
+                        assert!(e.contains(word), "{id}.{}: {e}", d.id)
+                    }
+                }
+                PortType::Material => {
+                    for (bad, word) in [(i, "put a material between"), (o, "only material nodes"), (sc, "only material nodes")] {
                         let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
                         assert!(e.contains(word), "{id}.{}: {e}", d.id)
                     }

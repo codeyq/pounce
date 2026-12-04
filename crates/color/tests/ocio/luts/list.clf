@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ProcessList id="made-for-a-test" compCLFversion="3">
+  <Matrix inBitDepth="32f" outBitDepth="32f"><Array dim="3 3">0.9 0.1 0 0.05 0.9 0.05 0 0.1 0.9</Array></Matrix>
+  <Log inBitDepth="32f" outBitDepth="32f" style="linToLog"><LogParams base="10" linSideSlope="4" linSideOffset="0.1" logSideSlope="0.3" logSideOffset="0.4"/></Log>
+  <Exponent inBitDepth="32f" outBitDepth="32f" style="basicFwd"><ExponentParams exponent="1.1"/></Exponent>
+  <LUT1D inBitDepth="32f" outBitDepth="32f"><Array dim="5 1">0 0.3 0.55 0.8 1.1</Array></LUT1D>
+  <LUT3D inBitDepth="32f" outBitDepth="32f" interpolation="tetrahedral"><Array dim="2 2 2 3">0 0 0  0 0 1  0 1 0  0 1 1  1 0 0  1 0 1  1 1 0  0.9 1 1</Array></LUT3D>
+</ProcessList>

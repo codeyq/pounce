@@ -367,8 +367,10 @@ pub enum ParamAct {
     ClearDrivers,
     /// Follow the parameter with this address (G-46).
     LinkTo(String),
-    /// Make the source of the link the subject.
+    /// Make the source of the link the subject; of an expression, its text.
     GoToSource,
+    /// Write an expression.
+    Formula,
     /// Keep the ratio of the first two components.
     Ratio(bool),
     /// Explain the value (G-48).

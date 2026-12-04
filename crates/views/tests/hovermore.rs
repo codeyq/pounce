@@ -735,9 +735,11 @@ fn states_of_the_project() {
     t.frames(2);
     pb.pause();
     t.frames(3);
+    // (playing moves the playhead as far as the clock went meanwhile, on a busy Mac further: that is no change by looking)
+    let played = t.state().3;
     t.away();
     t.frames(3);
-    assert_eq!(t.state(), before);
+    assert_eq!(t.state(), (before.0.clone(), before.1, before.2.clone(), played));
     // the second tab
     t.go("click edit/history/tabs");
     t.over("Restore points");
@@ -812,7 +814,8 @@ fn a_corner_is_seen_before_it_is_chosen() {
         let at = t.hl.tree().nodes.iter().find(|n| n.path.contains("timeline") && n.addr == format!("clip:{id}") && n.visible.w > 4.0).unwrap().clone();
         t.go(&format!("rclick {}", at.path));
         t.frames(2);
-        t.menu(&["Picture"]);
+        // (pictures in pictures and collages have a submenu of their own beside Picture)
+        t.menu(&["Picture in picture"]);
         t.pass(0.15);
         t.frames(2);
         let name = t.hl.tree().nodes.iter().find(|n| n.role == Role::MenuItem && n.path.ends_with(corner)).unwrap_or_else(|| panic!("{}", t.hl.dump())).label.clone();

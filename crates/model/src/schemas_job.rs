@@ -4,11 +4,11 @@ use crate::params::ParamDef;
 use crate::schemas::{ch, f, int, on, txt, v2};
 
 pub const KINDS: &[&str] = &["movie", "image_sequence", "audio_only", "still", "animation"];
-pub const CONTAINERS: &[&str] = &["mp4", "mov"];
-pub const CODECS: &[&str] = &["h264", "hevc", "hevc10", "hevc42210", "prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "prores4444_xq"];
+pub const CONTAINERS: &[&str] = &["mp4", "mov", "webm", "mkv", "m3u8"];
+pub const CODECS: &[&str] = &["h264", "hevc", "hevc10", "hevc42210", "prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "prores4444_xq", "av1", "av1_10", "vp9", "vp9_10"];
 pub const IMAGE_FORMATS: &[&str] = &["png8", "png16", "jpeg", "heic", "tiff8", "tiff16", "exr", "dpx10", "dpx12", "dpx16", "cineon"];
 pub const RATES: &[&str] = &["timeline", "12", "15", "18", "23.976", "24", "25", "29.97", "30", "47.952", "48", "50", "59.94", "60", "100", "119.88", "120", "12.5", "5", "8", "10"];
-pub const AUDIO_CODECS: &[&str] = &["none", "aac", "alac", "pcm16", "pcm24", "pcm32f"];
+pub const AUDIO_CODECS: &[&str] = &["none", "aac", "alac", "pcm16", "pcm24", "pcm32f", "opus"];
 pub const SAMPLE_RATES: &[&str] = &["44100", "48000", "88200", "96000", "22050", "32000", "176400", "192000"];
 /// How a picture of another shape fills the frame that is written.
 pub const FITS: &[&str] = &["fit", "fill", "stretch", "inside"];
@@ -45,7 +45,7 @@ pub const SIDECARS: &[&str] = &["none", "srt", "vtt", "ttml", "ass"];
 /// Files with sound alone.
 pub const SOUND_FILES: &[&str] = &["wav", "aiff", "m4a", "flac", "mp3"];
 
-pub(crate) static JOB: [ParamDef; 92] = [
+pub(crate) static JOB: [ParamDef; 93] = [
     txt("file_name", "File name", "文件名", "file"),
     txt("location", "Location", "存储位置", "file"),
     ch("range", "Render range", "渲染范围", RANGES, 0, "file"),
@@ -59,6 +59,7 @@ pub(crate) static JOB: [ParamDef; 92] = [
     f("bitrate_mbps", "Bit rate", "码率", 0., [0., 4000.], [0., 200.], "Mb/s", "video"),
     f("quality", "Quality", "质量", 75., [0., 100.], [0., 100.], "%", "video"),
     txt("color_space", "Output", "输出", "color"),
+    txt("target", "Target", "交付版本", "color"),
     on("full_range", "Full range", "全范围", false, "color"),
     on("excursions", "Keep sub-black and super-white", "保留超黑超白", false, "color"),
     f("peak_nits", "Peak luminance", "峰值亮度", 0., [0., 10000.], [0., 4000.], "nits", "color"),

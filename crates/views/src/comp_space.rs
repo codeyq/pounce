@@ -1,0 +1,144 @@
+//! Things in space in the graph of a composition: what is added stands in the scene at once, files are brought in, cameras are tracked and handed on.
+use crate::session::Session;
+use pn_model::comp::{Comp, CompNode};
+use pn_model::comp_kinds::{self, Kind, MAX_PORTS, PortType};
+use pn_ui::i18n::{Entry, trf};
+use pn_ui::prelude::*;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+type Id = pn_base::Id;
+pub const STRINGS: &[Entry] = &[
+    ("space.model", "Model from a file…", "从文件导入模型…"),
+    ("space.solve", "Track the camera of the footage", "从素材求解摄像机"),
+    ("space.export", "Export camera…", "导出摄像机…"),
+    ("space.solved", "Camera tracked: {error} px off in the mean, field of view {fov}°", "摄像机求解完成：平均误差 {error} 像素，视角 {fov}°"),
+    ("space.exported", "Camera written to {name}", "摄像机已写入 {name}"),
+];
+/// Answers of system panels that are waited for.
+#[derive(Default)]
+pub struct Asked {
+    open: Option<(Ticket<Vec<PathBuf>>, Id, Id, Option<[f32; 2]>)>,
+    save: Option<(Ticket<Option<PathBuf>>, Id, Id)>,
+}
+/// Operations behind the one that adds a node of space, so that it stands in what is drawn. `chosen`: the node that is chosen.
+pub fn join(g: &Comp, k: &Kind, chosen: Option<Id>, base: &Value) -> Vec<Value> {
+    let op = |v: Value| {
+        let mut a = base.clone();
+        if let (Some(a), Some(v)) = (a.as_object_mut(), v.as_object()) {
+            v.iter().for_each(|(k, x)| {
+                a.insert(k.clone(), x.clone());
+            })
+        }
+        json!({"tool": "comp", "args": a})
+    };
+    let wire = |from: Value, to: Value, port: usize| op(json!({"op": "connect", "from": from, "to": to, "port": port}));
+    let node = |id: Id| g.node(id);
+    if k.out == PortType::Material {
+        // onto the thing that is chosen
+        let to = chosen.and_then(node).and_then(|n| Some((n.id, n.info()?.ports.iter().position(|p| p.ty == PortType::Material)?)));
+        return to.map(|(id, port)| wire(json!("$0.node"), json!(id), port)).into_iter().collect();
+    }
+    if k.out != PortType::Scene || k.ports.iter().any(|p| p.ty == PortType::Scene) {
+        return vec![];
+    }
+    let mut out = vec![];
+    match g.nodes.iter().find(|n| n.kind == "3d.render") {
+        None => {
+            // drawn over what is shown
+            let below = chosen.and_then(node).filter(|n| n.out() == PortType::Image).map(|n| n.id).or((g.output != 0).then_some(g.output));
+            let mut a = json!({"op": "add", "kind": "3d.render"});
+            if let Some(b) = below.filter(|b| node(*b).is_some_and(|n| n.out() == PortType::Image)) {
+                a["after"] = json!(b)
+            }
+            out.push(op(a));
+            out.push(wire(json!("$0.node"), json!("$1.node"), 0))
+        }
+        Some(r) => {
+            let had = r.input(0);
+            match node(had) {
+                None => out.push(wire(json!("$0.node"), json!(r.id), 0)),
+                Some(m) if m.kind == "3d.merge" && (0..MAX_PORTS).any(|i| m.input(i) == 0) => {
+                    let free = (0..MAX_PORTS).find(|i| m.input(*i) == 0).unwrap_or(0);
+                    out.push(wire(json!("$0.node"), json!(m.id), free))
+                }
+                Some(m) => {
+                    out.push(op(json!({"op": "add", "kind": "3d.merge"})));
+                    out.push(wire(json!(m.id), json!("$1.node"), 0));
+                    out.push(wire(json!("$0.node"), json!("$1.node"), 1));
+                    out.push(wire(json!("$1.node"), json!(r.id), 0))
+                }
+            }
+        }
+    }
+    out
+}
+/// Items of the menu of a node.
+pub fn items(n: &CompNode, m: Menu) -> Menu {
+    match n.kind.as_str() {
+        "3d.camera" => m.sep().item("space.solve", tr("space.solve").text).item("space.export", tr("space.export").text),
+        "3d.render" | "3d.model" => m.sep().item("space.export", tr("space.export").text),
+        _ => m,
+    }
+}
+impl Asked {
+    /// The file of a model that is added.
+    pub fn model(&mut self, ui: &mut Ui, comp: Id, group: Id, pos: Option<[f32; 2]>) {
+        let t = ui.plat.open_panel(OpenPanel::file().types(pn_three::read::ENDINGS).title(tr("space.model").text.trim_end_matches('…')));
+        self.open = Some((t, comp, group, pos))
+    }
+    /// A choice of the menu of a node; false: it is none of these.
+    pub fn choice(&mut self, ui: &mut Ui, s: &mut Session, comp: Id, n: &CompNode, x: &str) -> bool {
+        match x {
+            "space.solve" => {
+                let name = tr("space.solve").text;
+                let args = json!({"op": "camera", "target": format!("comp:{comp}/{}", n.id), "label": format!("{name} · {}", n.title())});
+                crate::verbs::grade::background(s, ui, name, "track", "motion_track", args, |o| {
+                    let num = |k: &str| o[k].as_f64().map_or(String::new(), |v| format!("{v:.2}"));
+                    Some(trf("space.solved", &[("error", &num("error_px")), ("fov", &num("fov"))]))
+                })
+            }
+            "space.export" => {
+                let p = SavePanel { title: tr("space.export").text.trim_end_matches('…').into(), name: format!("{}.usda", n.title().replace(['/', ':'], " ")), extensions: vec!["usda".into(), "gltf".into()], ..Default::default() };
+                self.save = Some((ui.plat.save_panel(p), comp, n.id))
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// Once per pass.
+    pub fn frame(&mut self, ui: &mut Ui, s: &mut Session) -> Option<Id> {
+        let mut made = None;
+        if let Some(v) = self.open.as_ref().and_then(|t| t.0.poll()) {
+            let (_, comp, group, pos) = self.open.take()?;
+            for f in v {
+                // (its label is that of the node: the name of the file)
+                let mut a = json!({"op": "import_3d", "comp": comp, "path": f});
+                if group != 0 {
+                    a["group"] = json!(group)
+                }
+                if let Some(p) = pos {
+                    a["pos"] = json!(p)
+                }
+                if let Some(o) = s.run(ui, "comp", a) {
+                    made = o.json["node"].as_str().and_then(|n| n.rsplit('/').next()?.parse().ok())
+                }
+            }
+        }
+        if let Some(v) = self.save.as_ref().and_then(|t| t.0.poll()) {
+            let (_, comp, node) = self.save.take()?;
+            if let Some(f) = v
+                // (the panel asked whether an existing file is replaced)
+                && s.run(ui, "comp", json!({"op": "export_camera", "comp": comp, "node": node, "path": f, "overwrite": true})).is_some()
+            {
+                let n = pn_base::file_name(&f.to_string_lossy()).to_string();
+                s.toast(ui, Toast::new(ToastKind::Ok, trf("space.exported", &[("name", &n)])))
+            }
+        }
+        made
+    }
+}
+/// What is drawn by itself when it is looked at (a thing, a material) has a picture; see `comp/space.rs` of the renderer.
+pub fn has_picture(n: &CompNode) -> bool {
+    comp_kinds::kind(&n.kind).is_some_and(|k| matches!(k.out, PortType::Scene | PortType::Material))
+}

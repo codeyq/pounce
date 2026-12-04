@@ -28,7 +28,7 @@ impl GlyphI {
     }
 }
 const FAR: f32 = 1e6;
-const ALL: [f32; 4] = [-FAR, -FAR, FAR, FAR];
+pub(super) const ALL: [f32; 4] = [-FAR, -FAR, FAR, FAR];
 /// Modes of `title_glyph`.
 const NO_STROKE: f32 = 1.0;
 const LATER: f32 = 2.0;
@@ -42,10 +42,10 @@ const NEAR: f32 = 0.5;
 
 /// x' = a x + c y + e, y' = b x + d y + f.
 #[derive(Copy, Clone, Debug, PartialEq)]
-pub(super) struct Aff([f32; 6]);
+pub(super) struct Aff(pub [f32; 6]);
 impl Aff {
     const ID: Aff = Aff([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    fn at(&self, p: [f32; 2]) -> [f32; 2] {
+    pub fn at(&self, p: [f32; 2]) -> [f32; 2] {
         let m = &self.0;
         [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]]
     }
@@ -54,13 +54,13 @@ impl Aff {
         [m[0] * p[0] + m[2] * p[1], m[1] * p[0] + m[3] * p[1]]
     }
     /// First `o`, then this.
-    fn after(&self, o: &Aff) -> Aff {
+    pub fn after(&self, o: &Aff) -> Aff {
         let (x, y) = (self.dir([o.0[0], o.0[1]]), self.dir([o.0[2], o.0[3]]));
         let t = self.at([o.0[4], o.0[5]]);
         Aff([x[0], x[1], y[0], y[1], t[0], t[1]])
     }
     /// Scale and turn about a point, then move.
-    fn about(p: [f32; 2], sx: f32, sy: f32, rot: f32, mv: [f32; 2]) -> Aff {
+    pub fn about(p: [f32; 2], sx: f32, sy: f32, rot: f32, mv: [f32; 2]) -> Aff {
         if rot == 0.0 && sx == 1.0 && sy == 1.0 {
             return Aff([1.0, 0.0, 0.0, 1.0, mv[0], mv[1]]);
         }
@@ -76,13 +76,15 @@ impl Aff {
 }
 /// What happens to a part: where it is moved to, and the rest.
 #[derive(Copy, Clone, Debug)]
-struct Move {
-    m: Aff,
-    alpha: f32,
-    blur: f32,
-    wipe: Option<[f32; 4]>,
-    clip: [f32; 4],
-    swap: u32,
+pub(super) struct Move {
+    pub m: Aff,
+    pub alpha: f32,
+    pub blur: f32,
+    /// Visible range from, to, softness, axis (1 x, 2 y); px of the frame.
+    pub wipe: Option<[f32; 4]>,
+    /// Outside of it nothing is drawn.
+    pub clip: [f32; 4],
+    pub swap: u32,
 }
 impl Move {
     const NONE: Move = Move { m: Aff::ID, alpha: 1.0, blur: 0.0, wipe: None, clip: ALL, swap: 0 };
@@ -150,17 +152,20 @@ pub(super) struct Scene<'a> {
 }
 /// Values of the letters one by one at a moment.
 #[derive(Copy, Clone)]
-struct Letter {
+pub(super) struct Letter {
     offset: [f32; 2],
     scale: [f32; 2],
     rot: f32,
     alpha: f32,
     blur: f32,
+    /// In space: turned up and to the right, farther away (ems).
+    pub turn: [f32; 2],
+    pub away: f32,
 }
 
 impl Scene<'_> {
     /// Units of a title: how many, and which one a character belongs to.
-    fn who(&self, u: Unit, ch: &Char, c: f32) -> Who {
+    pub(super) fn who(&self, u: Unit, ch: &Char, c: f32) -> Who {
         let (i, n) = match u {
             Unit::Block => (0, 1),
             Unit::Line => (ch.line, self.lay.lines.len() as u32),
@@ -170,7 +175,7 @@ impl Scene<'_> {
         Who { i, n, c, line: ch.line }
     }
     /// Middle of a unit in pixels.
-    fn middle(&self, u: Unit, ch: &Char, ln: &Line) -> [f32; 2] {
+    pub(super) fn middle(&self, u: Unit, ch: &Char, ln: &Line) -> [f32; 2] {
         let (lay, pl) = (self.lay, self.pl);
         let (a, b) = match u {
             Unit::Block => return [pl.ox + pl.tw * 0.5, pl.oy + pl.th * 0.5],
@@ -221,7 +226,7 @@ impl Scene<'_> {
         })
     }
     /// Values of the letters, one per unit; empty: there are none.
-    fn letters(&self, n: u32) -> Vec<Letter> {
+    pub(super) fn letters(&self, n: u32) -> Vec<Letter> {
         if !self.st.letters {
             return vec![];
         }
@@ -243,12 +248,14 @@ impl Scene<'_> {
                     rot: get(UNIT_ROTATION, t)[0].to_radians(),
                     alpha: (get(UNIT_OPACITY, t)[0] / 100.0).clamp(0.0, 1.0) * shown,
                     blur: get(UNIT_BLUR, t)[0].max(0.0),
+                    turn: [get(UNIT_TURN, t)[0], get(UNIT_TURN, t)[1]],
+                    away: get(UNIT_AWAY, t)[0],
                 }
             })
             .collect()
     }
     /// What happens to a character.
-    fn motion(&self, ch: &Char, ln: &Line, letters: &[Letter]) -> Move {
+    pub(super) fn motion(&self, ch: &Char, ln: &Line, letters: &[Letter]) -> Move {
         let (st, lay, pl) = (self.st, self.lay, self.pl);
         let em = ln.size * pl.kk;
         let mut k = Move::NONE;
@@ -491,7 +498,7 @@ impl Scene<'_> {
         d
     }
     /// Another letter of the title in the place of this one: cell and origin.
-    fn other(&self, seed: u32, ch: &Char, ln: &Line, g: &super::layout::Glyph) -> (u32, [f32; 2]) {
+    pub(super) fn other(&self, seed: u32, ch: &Char, ln: &Line, g: &super::layout::Glyph) -> (u32, [f32; 2]) {
         let (lay, pl) = (self.lay, self.pl);
         let n = lay.glyphs.len() as u32;
         let o = &lay.glyphs[(anim::hash(seed, 3) * n as f32) as usize % n as usize];

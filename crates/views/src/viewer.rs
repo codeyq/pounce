@@ -679,7 +679,10 @@ impl Viewer {
         let playing = pb.is_playing();
         let handled = may_be_handled(s, ui);
         let mut busy = false;
-        if timeline && s.viewer.annotate.is_some() {
+        if timeline && q.sphere && pb.view().look.is_some() {
+            // looked around in: a drag turns
+            busy = around(ui, &pb, &pic, &body);
+        } else if timeline && s.viewer.annotate.is_some() {
             busy = annotate::draw(ui, s, &q, &pic);
         } else if timeline && text::show(ui, s, &q, &pic) {
             busy = true;
@@ -1241,3 +1244,14 @@ pub const STRINGS: &[Entry] = &[
     ("reason.no_edit", "No edit point in this direction", "这个方向没有剪辑点"),
     ("reason.no_stills", "No stills yet: press G to grab one", "还没有静帧：按 G 抓取"),
 ];
+
+/// Looking around in a picture of everything: what is under the pointer stays under it while it is dragged. True: it is.
+fn around(ui: &mut Ui, pb: &pn_engine::playback::Playback, pic: &Pic, body: &Response) -> bool {
+    let (Some([yaw, pitch, fov]), true) = (pb.view().look, body.dragging) else { return body.held };
+    let d = body.delta;
+    // degrees of a point in the middle
+    let k = fov / pic.rect.w.max(1.0);
+    pb.set_look(Some([(yaw - d.x * k).rem_euclid(360.0), (pitch + d.y * k).clamp(-90.0, 90.0), fov]), pb.view().eye);
+    ui.repaint();
+    true
+}

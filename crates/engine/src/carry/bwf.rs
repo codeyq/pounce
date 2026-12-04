@@ -62,18 +62,47 @@ fn header(rate: u32, channels: u32, d: Depth, frames: u64, reference: u64, ixml:
     h.extend(if large { u32::MAX } else { data as u32 }.to_le_bytes());
     h
 }
+/// Sound of a recording in a file of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub path: PathBuf,
+    /// Where the samples lie in it, and how many bytes they are.
+    pub data: (u64, u64),
+    pub channels: u32,
+    pub rate: u32,
+    pub bits: u32,
+    /// The sample of the recording, at that rate, that is its first.
+    pub first: i64,
+}
 /// One file for all streams of one rate; returns what was written.
 pub fn extract(m: &MediaItem, to: &Path, d: Depth, step: &mut dyn FnMut(f64) -> Result<()>) -> Result<PathBuf> {
     ensure!(m.info.has_audio(), "{} has no sound", m.name);
     let rate = m.info.audio[0].sample_rate.max(8000);
-    let assets: Vec<_> = (0..m.info.audio.len() as u32).map(|i| pn_media::open_audio(Path::new(&m.path), i, rate)).collect::<Result<_>>()?;
+    let all: Vec<u32> = (0..m.info.audio.len() as u32).collect();
+    let assets = open(m, &all, rate)?;
+    // the whole recording: as long as its longest stream
+    let whole = assets.iter().map(|a| a.frames()).max().unwrap_or(0).max(0);
+    Ok(write(m, &assets, rate, (0, whole), (to, Taken::Fail), d, step)?.path)
+}
+fn open(m: &MediaItem, streams: &[u32], rate: u32) -> Result<Vec<std::sync::Arc<dyn pn_media::AudioAsset>>> {
+    streams.iter().map(|i| pn_media::open_audio(Path::new(&m.path), *i, rate)).collect()
+}
+/// Samples [a, b) of these streams at this rate; what lies before the recording and behind it is silence.
+pub fn range(m: &MediaItem, streams: &[u32], rate: u32, (a, b): (i64, i64), (to, taken): (&Path, Taken), d: Depth, step: &mut dyn FnMut(f64) -> Result<()>) -> Result<Written> {
+    write(m, &open(m, streams, rate)?, rate, (a, b), (to, taken), d, step)
+}
+fn write(m: &MediaItem, assets: &[std::sync::Arc<dyn pn_media::AudioAsset>], rate: u32, (a, b): (i64, i64), (to, taken): (&Path, Taken), d: Depth, step: &mut dyn FnMut(f64) -> Result<()>) -> Result<Written> {
     let channels: u32 = assets.iter().map(|a| a.channels()).sum();
     ensure!((1..=64).contains(&channels), "{} has {channels} channels; up to 64 are written", m.name);
-    let frames = assets.iter().map(|a| a.frames()).max().unwrap_or(0).max(0);
-    let reference = match (m.info.start_tc, m.info.tc_rate.or(m.info.video.first().map(|v| v.rate))) {
-        (Some(tc), Some(r)) => r.from_frame(tc).to_scale(rate as i64).max(0) as u64,
+    let whole = assets.iter().map(|a| a.frames()).max().unwrap_or(0).max(0);
+    // (what lies before the recording and behind it is silence: what a transition plays there)
+    ensure!(b > a && b > 0 && a < whole, "{} has no sound there", m.name);
+    let frames = b - a;
+    let reference = (match (m.info.start_tc, m.info.tc_rate.or(m.info.video.first().map(|v| v.rate))) {
+        (Some(tc), Some(r)) => r.from_frame(tc).to_scale(rate as i64).max(0),
         _ => 0,
-    };
+    } + a)
+        .max(0) as u64;
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let tracks: String = (0..channels).map(|c| format!("<TRACK><CHANNEL_INDEX>{0}</CHANNEL_INDEX><INTERLEAVE_INDEX>{0}</INTERLEAVE_INDEX><NAME>{1} {0}</NAME></TRACK>", c + 1, "Channel")).collect();
     let field = |k: &str| esc(m.field(k));
@@ -84,17 +113,25 @@ pub fn extract(m: &MediaItem, to: &Path, d: Depth, step: &mut dyn FnMut(f64) -> 
         field("reel"),
         esc(&m.notes)
     );
-    let mut out = Output::create(to, Taken::Fail)?;
+    let mut out = Output::create(to, taken)?;
     let say = || format!("cannot write {}", to.display());
-    out.write_all(&header(rate, channels, d, frames as u64, reference, &ixml)).with_context(say)?;
+    let head = header(rate, channels, d, frames as u64, reference, &ixml);
+    out.write_all(&head).with_context(say)?;
+    let from = a;
     let mut bufs: Vec<Vec<f32>> = assets.iter().map(|a| vec![0.0; CHUNK * a.channels() as usize]).collect();
     let mut bytes = Vec::with_capacity(CHUNK * channels as usize * 4);
     let mut at = 0i64;
     while at < frames {
         let n = (frames - at).min(CHUNK as i64) as usize;
         for (a, b) in assets.iter().zip(&mut bufs) {
-            a.wait_ready((at + n as i64).min(a.frames())).with_context(|| format!("cannot read the sound of {}", m.name))?;
-            a.read(at, &mut b[..n * a.channels() as usize]);
+            let c = a.channels() as usize;
+            let (lo, hi) = ((from + at).clamp(0, a.frames()), (from + at + n as i64).clamp(0, a.frames()));
+            b[..n * c].fill(0.0);
+            if hi > lo {
+                a.wait_ready(hi).with_context(|| format!("cannot read the sound of {}", m.name))?;
+                let k = (lo - from - at) as usize;
+                a.read(lo, &mut b[k * c..(k + (hi - lo) as usize) * c]);
+            }
         }
         bytes.clear();
         for i in 0..n {
@@ -115,5 +152,7 @@ pub fn extract(m: &MediaItem, to: &Path, d: Depth, step: &mut dyn FnMut(f64) -> 
     if (frames as u64 * channels as u64 * if d == Depth::Int24 { 3 } else { 4 }) % 2 == 1 {
         out.write_all(&[0]).with_context(say)?;
     }
-    out.commit()
+    let bits = if d == Depth::Int24 { 24 } else { 32 };
+    let data = (head.len() as u64, frames as u64 * channels as u64 * bits as u64 / 8);
+    Ok(Written { path: out.commit()?, data, channels, rate, bits, first: from })
 }

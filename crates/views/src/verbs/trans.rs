@@ -6,7 +6,7 @@ use crate::inspector::transition::edits;
 use crate::objects::*;
 use crate::session::Session;
 use pn_base::Id;
-use pn_model::Transition;
+use pn_model::{Project, Transition};
 use pn_model::edit::{Room, frames_before};
 use pn_ui::i18n::Entry;
 use pn_ui::prelude::{CmdPhase, Toast, ToastKind, Ui, tr, trf};
@@ -73,14 +73,9 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     }
 }
 /// What a transition is, as arguments that make it again.
-fn again(t: &Transition) -> Value {
-    let mut a = json!({"type": t.kind, "dur": t.dur.secs().to_string(), "align": t.align});
-    if let Some(sc) = pn_model::schemas::transition(&t.kind) {
-        let v = t.params.to_view(sc, None);
-        if v.as_object().is_some_and(|o| !o.is_empty()) {
-            a["values"] = v;
-        }
-    }
+fn again(p: &Project, t: &Transition) -> Value {
+    let mut a = transition_again(p, t);
+    a["dur"] = json!(t.dur.secs().to_string());
     a
 }
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
@@ -144,7 +139,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let calls: Vec<(&'static str, Value)> = meant(s)
                 .into_iter()
                 .filter_map(|(c, e)| {
-                    let mut a = again(at(q.clip(c), e)?);
+                    let mut a = again(&s.f.p, at(q.clip(c), e)?);
                     (a["op"], a["edits"], a["handles"]) = (json!("set"), edits(&[(c, e)]), json!(if id == "transition.fit" { "fit" } else { "trim" }));
                     Some(("transition", a))
                 })
@@ -175,7 +170,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "transition.replaceAll" => {
             let Some((c, e)) = meant(s).first().copied() else { return true };
             let Some(t) = at(q.clip(c), e) else { return true };
-            let mut a = again(t);
+            let mut a = again(&s.f.p, t);
             (a["op"], a["everywhere"]) = (json!("replace"), json!(true));
             // length and place of the others stay theirs
             if let Some(m) = a.as_object_mut() {
@@ -189,7 +184,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let Some((c, e)) = meant(s).first().copied() else { return true };
             let Some(t) = at(q.clip(c), e) else { return true };
             let name = s.name(&Obj::Transition(c, e));
-            let mut a = again(t);
+            let mut a = again(&s.f.p, t);
             (a["op"], a["sound"]) = (json!("default"), json!(!s.is_video(c)));
             if s.run(ui, "transition", a).is_some() {
                 s.toast(ui, Toast::new(ToastKind::Info, trf("trans.is_default", &[("name", &name)])));

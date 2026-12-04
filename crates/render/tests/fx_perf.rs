@@ -27,6 +27,11 @@ fn budget(id: &str) -> f64 {
         "stop_motion" => 4.0,
         // (eight steps there and back; a copy of a recording takes twelve)
         "motion_deblur" => 30.0,
+        // (nothing is found in a recording here but what `deep` makes)
+        "dust" => 30.0,
+        "relight" => 20.0,
+        "sky" | "face" | "surface" => 16.0,
+        "patch" | "remove" | "repair_frame" | "dead_pixels" => 8.0,
         "depth" | "emboss" | "dither" | "halftone" | "pin_warp" => 4.0,
         "border" => 10.0,
         "noise_reduction" => 5.0,
@@ -78,13 +83,14 @@ fn settings(id: &str) -> Value {
         "corner_pin" => json!({"top_left": [0.1, 0.12], "bottom_right": [0.95, 0.8]}),
         "color_space_transform" => json!({"in_space": "rec709", "out_space": "slog3-sgamut3cine"}),
         "lut" => json!({"path": "builtin:teal_orange"}),
+        "ocio" => json!({"mode": "cdl", "slope": [1.2, 1.0, 0.8], "saturation": 0.7}),
         "camera_shake" => json!({"motion_blur": 50}),
         "noise_reduction" => json!({"frames": 0}),
         "border" => json!({"radius": 40}),
         "haze" => json!({"turbulence": 60, "rays": 50}),
         "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
         "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1]}),
-        _ => json!({}),
+        _ => found_active(id).unwrap_or(json!({})),
     }
 }
 fn ms(clip: impl Fn(&mut Setup), frames: &(dyn Fn(&Need) -> Option<FrameRef> + Sync), q: Quality) -> f64 {

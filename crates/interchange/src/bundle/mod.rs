@@ -1,6 +1,4 @@
 //! Documents that are more than one file: `.otioz` (zip), `.otiod` and `.fcpxmld` (folders).
-mod inflate;
-mod zip;
 
 use crate::Format;
 use pn_base::*;
@@ -50,7 +48,7 @@ impl SourceFile {
         }
         let size = std::fs::metadata(&file).with_context(|| format!("cannot read {}", file.display()))?.len();
         ensure!(size <= MAX_FILE, "{} has {size} bytes; documents of up to {MAX_FILE} bytes are read", file.display());
-        let bytes = std::fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+        let bytes = pn_base::bounded::read(&file, MAX_FILE as u64).with_context(|| format!("cannot read {}", file.display()))?;
         Ok(SourceFile {
             bytes,
             kind: file_ext(&file.to_string_lossy()),

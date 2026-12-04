@@ -278,6 +278,12 @@ const ERRORS: &[Line] = &[
 /// Why a colour space was recognised (pn_demux::detect).
 const EVIDENCE: &[Line] = &[
     (
+        "{} CaptureGammaEquation={}, CaptureColorPrimaries={}: the maker publishes no formula of this curve, its own LUT is right",
+        "",
+        "{0} CaptureGammaEquation={1}，CaptureColorPrimaries={2}：厂商没有公布这条曲线的公式，用其官方 LUT 才准确",
+    ),
+    ("{}: the maker publishes no formula of this curve, its own LUT is right", "", "{0}：厂商没有公布这条曲线的公式，用其官方 LUT 才准确"),
+    (
         "{} 10-bit with BT.2020 primaries and no HLG transfer: N-Log (the file has no plain picture-mode tag)",
         "",
         "{0} 10 bit，BT.2020 原色，没有 HLG 标记：N-Log（文件没有明确的画面模式标记）",
@@ -396,6 +402,7 @@ const EVIDENCE: &[Line] = &[
     ("container says {} range, the stream {} range (stream used)", "", "容器标记为{0}范围，码流标记为{1}范围（以码流为准）"),
     ("no colour information{}", "", "没有色彩信息"),
     ("the gamut is not Cinema Gamut, check the input", "", "色域不是 Cinema Gamut，请检查输入"),
+    // (projects from before say it)
     (
         "{}: Blackmagic has published the formula of Gen 5 only, which is shown; the LUT for this camera is right",
         "",
@@ -496,7 +503,8 @@ pub fn error(e: &str) -> Option<String> {
     }
     let mut rest = e.trim();
     loop {
-        let tables = [ERRORS, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED];
+        // (those of working together are more particular than what they are like)
+        let tables = [crate::refusals_together::REFUSED, ERRORS, crate::refusals_photo::REFUSED, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED];
         if let Some(t) = tables.iter().find_map(|l| find(l, rest, |p| short(p).to_string())) {
             return Some(match system(e) {
                 Some(w) => format!("{t}{}{w}", pn_ui::i18n::pick(": ", "：")),
@@ -511,7 +519,7 @@ pub fn error(e: &str) -> Option<String> {
     let mut rest = e.trim();
     loop {
         let (head, cause) = rest.split_once(": ").map_or((rest, None), |(h, c)| (h, Some(c)));
-        if let Some(t) = find(crate::refusals_deep::AROUND, head, |p| short(p).to_string()) {
+        if let Some(t) = find(crate::refusals_deep::AROUND, head, |p| short(p).to_string()).or_else(|| find(crate::refusals_exchange::AROUND, head, |p| short(p).to_string())) {
             return Some(match system(e) {
                 Some(w) => format!("{t}{}{w}", pn_ui::i18n::pick(": ", "：")),
                 None => t,
@@ -587,7 +595,7 @@ pub fn evidence(e: &str) -> String {
     while i < v.len() {
         // what one source says against another
         if let Some([a, b]) = take("but {} says {}", v[i]).as_deref() {
-            let b = pn_color::find_space(b).map_or(b.to_string(), |d| space(d).to_string());
+            let b = pn_color::input_space(b).map_or(b.to_string(), |d| space(d).to_string());
             out.extend(EVIDENCE.iter().find(|l| l.0 == "but {} says {}").map(|l| fill(l.2, &[evidence(a), b])));
             i += 1;
             continue;

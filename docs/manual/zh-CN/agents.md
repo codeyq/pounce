@@ -33,8 +33,9 @@ Pounce 开着时，助手在你看到的项目里工作。没开时，它有一�
 - 覆盖不是它自己做的文件，移动、重命名或删除文件；
 - 操作界面，打开或关闭其他项目，从另一个进程接管项目；
 - 推出磁盘；
+- 放弃你做了但还没有存储的工作（回到文件、在它的位置打开或新建另一个项目、关闭它、恢复旧状态、取代它的合并或刷新）：会被拒绝，并说明是谁的工作；有你的同意（`discard`）时，它先作为项目的一个状态保留下来；
 - 更改由你决定的设置：智能体访问与权限、HTTP、缓存文件夹、自动存储、还原点；
-- 运行你没有读过的工作流（见下）。
+- 运行你没有审核过的工作流，使用你没有审核过的插件（见下）。
 
 无论谁允许，它都不会覆盖别的项目、它们的备份或相机录制的文件。
 
@@ -62,7 +63,7 @@ pounce mcp --scopes read,edit --folders /Volumes/Film
 
 资源：`pounce://guide`、`pounce://project`、`pounce://timeline/{id}`、`pounce://events`。提示：rough_cut、grade、deliver，以及每个审核过的工作流各一个。
 
-看结果：`frame_get`（一张画面、网格、前后对比）、`scope_read`（曝光、削波、偏色的数字）、`audio_measure`、`qc`。
+看结果：`frame_get`（一张画面、网格、前后对比；`clip` 把一段作为带时间码的画面，加 `embed` 还有 MP3 声音，或作为小影片）、`scope_read`（曝光、削波、偏色的数字）、`audio_measure`、`qc`。
 
 ### 只试不做
 
@@ -128,7 +129,7 @@ pounce call recipe '{"op":"run","id":"name_and_mark","params":{"text":"Lake"},"d
 pounce call recipe '{"op":"review","id":"name_and_mark","note":"read"}' --allow review -p film.pounce
 ```
 
-工作流自己说自己怎样，一概不算数。
+工作流自己说自己怎样，一概不算数。[插件](effects.md#插件)同样要审核：没有审核过的会保留但不绘制，智能体使用它时会按名称询问你。
 
 **试用客户端。** `recipe` 的 `tasks` 列出任务，每个有项目、文字要求和检查；`setup` 建立任务的项目，`score` 评出智能体做得如何。`eval` 用写好的步骤跑一遍。不会询问任何模型，也不取用任何东西。
 

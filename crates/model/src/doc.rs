@@ -11,6 +11,12 @@ pub use crate::past::{Limits as UndoLimits, News as UndoNews, Room as UndoRoom};
 use crate::{guard, lock, saves, serialize};
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
+pub mod shared;
+mod shelf;
+mod undone;
+pub use undone::{Undone, kept_undone, whose};
+pub use shelf::OpenProject;
+use serde_json::json;
 use pn_base::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -36,7 +42,13 @@ struct Entry {
     version: u64,
     cost: usize,
 }
+/// Who makes the steps with which the changes of other computers come in.
+pub const OTHERS: &str = "others";
 impl Entry {
+    /// What others did: undo does not go behind it.
+    fn barrier(&self) -> bool {
+        self.actor == OTHERS
+    }
     fn new(p: ProjectRef, label: &str, key: &str) -> Entry {
         static SERIAL: AtomicU64 = AtomicU64::new(1);
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -100,6 +112,11 @@ struct Hist {
     known: std::cell::RefCell<Option<(Weak<Project>, Weak<Project>, bool)>>,
     /// States that were looked at without going there (by their version).
     looked: std::collections::VecDeque<(u64, ProjectRef)>,
+    /// Who gives the numbers of this opening, and the next one that is free of those that were given so.
+    giver: u64,
+    free: Option<Id>,
+    /// Its place in a film that is shared.
+    lane: std::ops::Range<Id>,
 }
 /// What belongs to the open file and this machine, not to the project: never undone, never part of a comparison of work. Published
 /// snapshots carry a copy for their readers (`Project::path`, `uuid`, a name taken from the file, `MediaItem::offline`).
@@ -146,6 +163,12 @@ struct Session {
     restored: Option<u64>,
     /// A copy of a thing that is kept: what is known of the film that it is of.
     begun: Option<Begun>,
+    /// It was opened to be looked at.
+    reading: bool,
+    /// The name of the key that its file is written with.
+    sealed: Option<Arc<str>>,
+    /// The film is open in several places at the same time.
+    shared: Option<Arc<shared::Shared>>,
 }
 impl Session {
     fn of(p: &Project) -> Session {
@@ -153,7 +176,7 @@ impl Session {
         let missing = p.media.values().filter(|m| m.offline).map(|m| m.path.clone()).collect();
         let gone = p.media.values().filter(|m| m.proxy_gone).map(|m| m.proxy_path.clone()).collect();
         let replaced = p.media.values().filter_map(|m| Some((Session::key(m), m.replaced.clone()?))).collect();
-        Session { path: p.path.clone(), uuid, missing, gone, replaced, opening: Opening::new(), ..Default::default() }
+        Session { path: p.path.clone(), sealed: p.sealed.clone(), uuid, missing, gone, replaced, opening: Opening::new(), ..Default::default() }
     }
     /// (parts of one file, and one that is read in two ways, have facts of their own)
     fn key(m: &MediaItem) -> (String, u64) {
@@ -194,6 +217,9 @@ impl Session {
         if p.uuid != self.uuid {
             p.uuid = self.uuid.clone()
         }
+        if p.sealed != self.sealed {
+            p.sealed = self.sealed.clone()
+        }
         if unnamed(&p.name) {
             p.name = self.name(&p.name)
         }
@@ -210,7 +236,7 @@ impl Session {
     }
     fn stamped(&self, p: &ProjectRef) -> ProjectRef {
         let named = !unnamed(&p.name) || self.name(&p.name) == p.name;
-        if p.path == self.path && p.uuid == self.uuid && named && p.media.values().all(|m| self.knows(m)) {
+        if p.path == self.path && p.uuid == self.uuid && p.sealed == self.sealed && named && p.media.values().all(|m| self.knows(m)) {
             return p.clone();
         }
         let mut q = Project::clone(p);
@@ -219,7 +245,7 @@ impl Session {
     }
     /// The same for the result of an edit; media the edit did not touch keep their mark.
     fn stamp_edit(&self, base: &Project, p: &mut Project) {
-        (p.path, p.uuid) = (self.path.clone(), self.uuid.clone());
+        (p.path, p.uuid, p.sealed) = (self.path.clone(), self.uuid.clone(), self.sealed.clone());
         // "Untitled" can be chosen
         if unnamed(&p.name) && (p.name == base.name || p.name.is_empty()) {
             p.name = self.name(&p.name)
@@ -307,6 +333,13 @@ struct Drag {
     label: String,
     pushed: bool,
     redo: Vec<Entry>,
+    /// Where its numbers come from.
+    numbers: Option<std::ops::Range<Id>>,
+}
+/// Where the numbers of an edit began, and what the counter was.
+struct Start {
+    lane: crate::origins::Lane,
+    next: Id,
 }
 impl Hist {
     fn begin(p: Project, saved: bool, older: bool, label: &str, limits: UndoLimits) -> (Hist, ProjectRef) {
@@ -326,9 +359,87 @@ impl Hist {
                 saved: (saved || older).then(|| p.clone()),
                 pending,
                 drag: None,
-                file, before_agent: None, theirs: false, own: false, past: Past::new(limits), known: Default::default(), looked: Default::default() },
+                file, before_agent: None, theirs: false, own: false, past: Past::new(limits), known: Default::default(), looked: Default::default(), giver: crate::origins::new_origin(), free: None, lane: 0..0 },
             p,
         )
+    }
+    /// Where the numbers of an edit come from. After an undo: behind all that were given. Where others edit the same film at the same time: from a place of one's own,
+    /// so that all of them call things by one number.
+    fn start(&mut self, base: &Project, p: &mut Project) -> Start {
+        let lane = match (&self.file.shared, self.free) {
+            (Some(_), _) => {
+                if self.lane.start >= self.lane.end && base.next_id < crate::validate::MAX_ID / 2 {
+                    self.lane = crate::origins::apart(base.next_id)
+                }
+                self.lane.clone()
+            }
+            (None, Some(n)) if n > base.next_id => n..n + crate::origins::BLOCK,
+            _ => 0..0,
+        };
+        self.put(base, p, lane)
+    }
+    fn put(&self, base: &Project, p: &mut Project, lane: std::ops::Range<Id>) -> Start {
+        p.lane = crate::origins::Lane { first: lane.start, next: lane.start, end: lane.end, below: base.next_id };
+        p.next_id = base.next_id.max(lane.end);
+        Start { lane: p.lane, next: p.next_id }
+    }
+    /// Who gave the numbers that it has given is noted. `again`: they are those of the same gesture, a moment ago.
+    fn finish(&mut self, base: &Project, p: &mut Project, s: &Start, again: bool) {
+        let lane = std::mem::take(&mut p.lane);
+        if lane.end != 0 && (lane.first, lane.end) != (s.lane.first, s.lane.end) {
+            // (a draft that was begun before others were given and undone: its numbers may be among them)
+            let (first, gave) = (base.next_id.max(lane.end), lane.next > lane.first);
+            if gave || p.next_id > first {
+                self.giver = crate::origins::new_origin()
+            }
+            if gave {
+                p.origins.lay(lane.first, lane.next, self.giver, lane.first)
+            }
+            match p.next_id > first {
+                true => p.origins.lay(first, p.next_id, self.giver, first),
+                false => p.next_id = base.next_id.max(lane.below).max(if gave { lane.next } else { 0 }),
+            }
+            return;
+        }
+        if s.lane.end == 0 || lane.end == 0 {
+            // (as they follow each other; a draft that was made elsewhere may have some that were given already)
+            if p.next_id > base.next_id {
+                if !again && self.free.is_some_and(|n| base.next_id < n) {
+                    self.giver = crate::origins::new_origin()
+                }
+                p.origins.settle(base.next_id, p.next_id, self.giver)
+            }
+            return;
+        }
+        let end = lane.next.max(s.lane.next);
+        let more = p.next_id > s.next;
+        if end > s.lane.next {
+            match self.file.shared.is_some() {
+                // (what came back has the numbers of who gave them)
+                true => p.origins.lay_rest(s.lane.next, end, self.giver),
+                // (those between are its own as well: what was undone)
+                false => p.origins.settle(base.next_id, end, self.giver),
+            }
+        }
+        match more {
+            true => p.origins.lay_rest(s.next, p.next_id, self.giver),
+            false => p.next_id = base.next_id.max(lane.below).max(if end > s.lane.next { end } else { 0 }),
+        }
+    }
+    /// The state is there for all to see, with the numbers that it has.
+    fn gave(&mut self, base: &Project, p: &Project, s: &Start) {
+        if p.next_id > base.next_id {
+            self.free = Some(self.free.unwrap_or(0).max(p.next_id))
+        }
+        if self.file.shared.is_some() && s.lane.end != 0 && self.lane.end == s.lane.end {
+            // (the first of one's own that nothing has)
+            self.lane.start = (self.lane.start..self.lane.end).find(|n| p.origins.of(*n).is_none_or(|o| o.0 != self.giver)).unwrap_or(self.lane.end)
+        }
+    }
+    /// What is only looked at stays as it is.
+    fn may_change(&self) -> Result<()> {
+        ensure!(!self.file.reading, "'{}' is open read-only; nothing was changed. project(op=save_as) makes a copy that can be changed, project(op=open) without readonly opens it to be worked on", self.cur().name);
+        Ok(())
     }
     /// The current state is always there.
     fn cur(&self) -> &ProjectRef {
@@ -584,8 +695,14 @@ pub struct Document {
     rev: AtomicU64,
     changes: AtomicU64,
     opened: AtomicU64,
-    /// The same, counted before the other project can be seen.
+    /// The last of them.
+    openings: AtomicU64,
+    /// Odd while another project takes the place.
     opening: AtomicU64,
+    /// Others that are open beside it, the last one that was seen at the end.
+    shelf: Mutex<Vec<shelf::Parked>>,
+    guard: std::sync::OnceLock<shared::Guard>,
+    watching: AtomicBool,
     hist: Arc<Mutex<Hist>>,
     /// That of `hist`.
     past: ArcSwap<Past>,
@@ -609,6 +726,8 @@ pub struct Document {
     last_look: Mutex<Turns>,
     /// The thread that looks for agents, for as long as there is one.
     asks: Mutex<Option<std::sync::mpsc::Sender<Ask>>>,
+    /// What was kept last of steps that were undone and were another's, until the window has said it.
+    undone: Mutex<Option<Undone>>,
 }
 /// (by their addresses, which no other item has for as long as they are held)
 type KnownItems = HashMap<usize, Arc<MediaItem>>;
@@ -760,12 +879,13 @@ pub struct Ready {
     of: Option<PathBuf>,
     begun: Option<Begun>,
     label: &'static str,
+    reading: bool,
 }
 impl Ready {
     /// As it is; with a path, the file that is there now is taken for its file.
     pub fn new(p: Project) -> Ready {
         let label = if p.path.is_empty() { NEW } else { "Open" };
-        Ready { disk: Disk::of(Path::new(&p.path)), p, saved: true, older: false, theirs: false, taken: None, apart: false, from: None, looked: None, of: None, begun: None, label }
+        Ready { disk: Disk::of(Path::new(&p.path)), p, saved: true, older: false, theirs: false, taken: None, apart: false, from: None, looked: None, of: None, begun: None, label, reading: false }
     }
     /// The project in a file. What Pounce keeps (a backup, a version, what is not saved or was thrown away) is opened as a copy without a file.
     pub fn read(path: &Path) -> Result<Ready> {
@@ -781,14 +901,18 @@ impl Ready {
         if let Some(d) = &disk {
             saves::seen(path, &p.uuid, d.seen(), None)
         }
-        Ok(Ready { p, saved: true, older: false, theirs: false, disk, taken: None, apart: false, from: None, looked: None, of: None, begun: None, label: "Open" })
+        Ok(Ready { p, saved: true, older: false, theirs: false, disk, taken: None, apart: false, from: None, looked: None, of: None, begun: None, label: "Open", reading: false })
+    }
+    /// To be looked at: nothing that it holds is changed, its file is not written and stays for others to open.
+    pub fn reading(self) -> Ready {
+        Ready { reading: true, ..self }
     }
     /// An older state of the file at `path` (a backup, a kept version) in its place: not written there before it is changed or saved.
     pub fn older(path: &Path, version: &Path) -> Result<Ready> {
         let path = &guard::real(path).with_context(|| format!("cannot open {}", path.display()))?;
         let disk = Disk::of(path);
         let from = version.parent().filter(|_| saves::inside(version)).map(Path::to_path_buf);
-        Ok(Ready { p: serialize::load_as(version, path)?, saved: false, older: true, theirs: false, disk, taken: None, apart: true, from, looked: None, of: None, begun: None, label: "Open" })
+        Ok(Ready { p: serialize::load_as(version, path)?, saved: false, older: true, theirs: false, disk, taken: None, apart: true, from, looked: None, of: None, begun: None, label: "Open", reading: false })
     }
     /// The work in an autosave, or another thing that is kept: without a file of its own.
     pub fn unsaved(path: &Path) -> Result<Ready> {
@@ -802,7 +926,7 @@ impl Ready {
         let from = path.parent().filter(|_| kept == Some(saves::Kept::Backup)).map(Path::to_path_buf);
         // (what was thrown away stays where it is, kept for a while as it is; and what somebody has put elsewhere is theirs)
         let taken = w.as_ref().filter(|_| kept == Some(saves::Kept::Work)).map(|_| TakenUp::new(path));
-        Ok(Ready { p, saved: false, older: false, theirs, disk: None, taken, apart: false, from, looked: Some(TakenUp::new(path)), of: film.flatten().or_else(|| w.and_then(|w| w.of)), begun, label: "Open" })
+        Ok(Ready { p, saved: false, older: false, theirs, disk: None, taken, apart: false, from, looked: Some(TakenUp::new(path)), of: film.flatten().or_else(|| w.and_then(|w| w.of)), begun, label: "Open", reading: false })
     }
     /// The work in an autosave or a journal, in its file: not written there before it is saved.
     pub fn again(work: &Path, file: &Path) -> Result<Ready> {
@@ -828,7 +952,7 @@ impl Draft {
     pub fn commit(self) -> Result<Ready> {
         let path = self.file.path().to_path_buf();
         self.file.commit(true)?;
-        Ok(Ready { disk: Disk::of(&path), p: self.p, saved: true, older: false, theirs: false, taken: None, apart: false, from: None, looked: None, of: None, begun: None, label: NEW })
+        Ok(Ready { disk: Disk::of(&path), p: self.p, saved: true, older: false, theirs: false, taken: None, apart: false, from: None, looked: None, of: None, begun: None, label: NEW, reading: false })
     }
 }
 /// The unsaved state of a document, written but for its name. Dropped, nothing is left of it.
@@ -911,7 +1035,11 @@ impl Document {
             rev: AtomicU64::new(1),
             changes: AtomicU64::new(1),
             opened: AtomicU64::new(1),
-            opening: AtomicU64::new(1),
+            openings: AtomicU64::new(1),
+            opening: AtomicU64::new(0),
+            shelf: Mutex::default(),
+            guard: Default::default(),
+            watching: Default::default(),
             hist: Arc::new(Mutex::new(h)),
             listeners: Mutex::new(vec![]),
             saving: Mutex::new(()),
@@ -925,6 +1053,7 @@ impl Document {
             known: Default::default(),
             last_look: Default::default(),
             asks: Default::default(),
+            undone: Mutex::new(None),
         }
     }
     pub fn snapshot(&self) -> ProjectRef {
@@ -943,7 +1072,8 @@ impl Document {
         let h = self.hist.lock();
         (h.cur().clone(), self.revision())
     }
-    /// Increments when another project takes this one's place (a Save As is still the same).
+    /// Which opening it is: another number when another project takes this one's place (a Save As is still the same), and the one that it had when one comes back
+    /// that was open beside it.
     pub fn opened(&self) -> u64 {
         self.opened.load(Ordering::Acquire)
     }
@@ -975,8 +1105,9 @@ impl Document {
     /// `opened` and how that project looks, of one moment.
     pub fn here(&self) -> (u64, ProjectRef) {
         loop {
+            let began = self.opening.load(Ordering::Acquire);
             let (n, p) = (self.opened(), self.snapshot());
-            if self.opening.load(Ordering::Acquire) == n {
+            if began % 2 == 0 && self.opening.load(Ordering::Acquire) == began {
                 return (n, p);
             }
             // another project is taking its place
@@ -990,6 +1121,17 @@ impl Document {
             Some(_) => Err(Elsewhere { now: Elsewhere::which(&p) }.into()),
             None => Ok(p),
         }
+    }
+    /// A draft of a state, to be edited elsewhere and then put in its place (`*p = draft`): its numbers are given as those of an edit.
+    pub fn draft_of(&self, base: &Project) -> Project {
+        let mut p = base.clone();
+        let mut h = self.hist.lock();
+        // (a gesture goes on giving the numbers that it gave)
+        match h.drag.as_ref().filter(|d| std::ptr::eq(&*d.base, base)).and_then(|d| d.numbers.clone()) {
+            Some(lane) => _ = h.put(base, &mut p, lane),
+            None => _ = h.start(base, &mut p),
+        }
+        p
     }
     /// `edit_if` of the project that was open at `opened` (`Document::opened`): refused (`Elsewhere`) when another one has taken its place,
     /// also the same file opened again or a copy of it with the same ids.
@@ -1017,13 +1159,37 @@ impl Document {
             }
             let base = h.cur().clone();
             let mut draft = (*base).clone();
+            let start = h.start(&base, &mut draft);
             let r = f(&mut draft)?;
+            if h.file.reading {
+                // (another timeline is looked at: no step, and nothing to save)
+                let mut looked = Project { active_sequence: draft.active_sequence, ui: draft.ui.clone(), ..(*base).clone() };
+                draft.lane = Default::default();
+                draft.next_id = base.next_id;
+                if differs(&draft, &looked) || !looked.sequences.contains_key(&looked.active_sequence) {
+                    h.may_change()?
+                }
+                if looked.active_sequence == base.active_sequence {
+                    return Ok((r, cur));
+                }
+                h.file.stamp_edit(&base, &mut looked);
+                let p = Arc::new(looked);
+                let pos = h.pos;
+                h.v[pos].p = Some(p.clone());
+                h.saved = Some(p.clone());
+                self.cur.store(p.clone());
+                let rev = self.bump();
+                drop(h);
+                self.notify(&p, rev);
+                return Ok((r, rev));
+            }
             something_open(&mut draft);
             crate::edit::spread_nodes(&base, &mut draft, false)?;
             crate::linked::spread(&base, &mut draft);
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
             h.file.stamp_edit(&base, &mut draft);
+            h.finish(&base, &mut draft, &start, false);
             if !differs(&draft, &base) {
                 return Ok((r, cur));
             }
@@ -1031,9 +1197,13 @@ impl Document {
             ensure!(errs.is_empty(), "'{label}' would break the project: {}", errs.join("; "));
             in_range(&base, &draft)?;
             crate::fence::check(&base, &draft)?;
+            self.guarded(&h, &base, &draft)?;
+            // (what was undone and was another's is kept before it goes)
+            self.keep_undone_in(&mut h)?;
             let p = Arc::new(draft);
             // (one whose request was cancelled meanwhile is not made)
             let rev = life::commit(|| {
+                h.gave(&base, &p, &start);
                 h.file.learn(&base, &p);
                 // an edit from elsewhere (an agent, a shortcut) ends an open gesture and keeps what it did
                 h.drag = None;
@@ -1067,10 +1237,13 @@ impl Document {
             if self.revision() != rev || h.drag.is_some() || h.pos + 1 != h.v.len() || h.pos == 0 {
                 return Ok(false);
             }
+            h.may_change()?;
             let base = h.cur().clone();
             let mut draft = (*base).clone();
+            let start = h.start(&base, &mut draft);
             f(&mut draft)?;
             h.file.stamp_edit(&base, &mut draft);
+            h.finish(&base, &mut draft, &start, false);
             if !differs(&draft, &base) {
                 return Ok(true);
             }
@@ -1078,8 +1251,10 @@ impl Document {
             ensure!(errs.is_empty(), "{}", errs.join("; "));
             in_range(&base, &draft)?;
             crate::fence::check(&base, &draft)?;
+            self.guarded(&h, &base, &draft)?;
             h.file.learn(&base, &draft);
             let p = Arc::new(draft);
+            h.gave(&base, &p, &start);
             let top = &h.v[h.pos];
             let e = Entry { key: String::new(), when: top.when, at: top.at, actor: top.actor.clone(), ..Entry::new(p.clone(), &top.label.clone(), "") };
             h.replace(e);
@@ -1089,11 +1264,18 @@ impl Document {
         self.notify(&p, rev);
         Ok(true)
     }
+    /// What others have locked stays as it is.
+    fn guarded(&self, h: &Hist, before: &Project, after: &Project) -> Result<()> {
+        match (&h.file.shared, self.guard.get()) {
+            (Some(s), Some(g)) => g(s, before, after),
+            _ => Ok(()),
+        }
+    }
     /// Start a direct-manipulation gesture. Until commit/cancel, use `gesture`.
     pub fn gesture_begin(&self, label: &str) {
         let mut h = self.hist.lock();
         let base = h.cur().clone();
-        h.drag = Some(Drag { base, label: label.into(), pushed: false, redo: vec![] });
+        h.drag = Some(Drag { base, label: label.into(), pushed: false, redo: vec![], numbers: None });
     }
     /// The state before the open gesture.
     pub fn gesture_base(&self) -> Option<ProjectRef> {
@@ -1103,9 +1285,17 @@ impl Document {
     pub fn gesture<R>(&self, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<R> {
         let (r, p, rev) = {
             let mut h = self.hist.lock();
+            h.may_change()?;
             let d = h.drag.as_ref().context("no gesture is open")?;
             let (base, label, pushed) = (d.base.clone(), d.label.clone(), d.pushed);
+            // (one gesture gives the same numbers as long as it goes on)
+            let numbers = d.numbers.clone();
+            let again = numbers.is_some();
             let mut draft = (*base).clone();
+            let start = match numbers {
+                Some(lane) => h.put(&base, &mut draft, lane),
+                None => h.start(&base, &mut draft),
+            };
             let r = f(&mut draft)?;
             something_open(&mut draft);
             crate::edit::spread_nodes(&base, &mut draft, false)?;
@@ -1113,22 +1303,29 @@ impl Document {
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
             h.file.stamp_edit(&base, &mut draft);
+            h.finish(&base, &mut draft, &start, again);
             let errs = crate::validate::validate_edit(&base, &draft);
             ensure!(errs.is_empty(), "{}", errs.join("; "));
             in_range(&base, &draft)?;
             crate::fence::check(&base, &draft)?;
+            self.guarded(&h, &base, &draft)?;
             h.file.learn(&base, &draft);
             let p = Arc::new(draft);
+            h.gave(&base, &p, &start);
             let e = Entry::new(p.clone(), &label, "");
             if pushed {
                 h.replace(e)
             } else {
+                self.keep_undone_in(&mut h)?;
                 let pos = h.pos;
                 let redo = h.part(pos + 1);
                 h.push(e);
                 if let Some(d) = h.drag.as_mut() {
                     (d.pushed, d.redo) = (true, redo)
                 }
+            }
+            if let Some(d) = h.drag.as_mut() {
+                d.numbers.get_or_insert(start.lane.next..start.lane.end);
             }
             self.cur.store(p.clone());
             (r, p, self.bump())
@@ -1212,6 +1409,13 @@ impl Document {
                 }
             }
             let from = h.pos;
+            if let Some(b) = (n + 1..=from).rev().find(|i| h.v[*i].barrier()) {
+                bail!("what others have saved came in with step {b}: undo does not go behind it. history(op=revert, index) takes back single steps of before")
+            }
+            if self.guard.get().is_some() && h.file.shared.is_some() {
+                let (a, b) = (h.cur().clone(), h.v[n].p.clone().context("the state")?);
+                self.guarded(&h, &a, &b)?
+            }
             let (p, rev) = life::commit(|| {
                 h.touched(&actor());
                 h.pos = n;
@@ -1247,14 +1451,21 @@ impl Document {
     pub fn step_if(&self, expect: Option<u64>, n: i64) -> Result<usize> {
         let done = std::cell::Cell::new(0);
         let went = self.go(expect, false, |h| {
-            let to = (h.pos as i64).saturating_add(n).clamp(0, h.v.len() as i64 - 1) as usize;
+            let stop = h.v[..=h.pos].iter().rposition(Entry::barrier).unwrap_or(0) as i64;
+            let to = (h.pos as i64).saturating_add(n).clamp(stop, h.v.len() as i64 - 1) as usize;
             done.set(to.abs_diff(h.pos));
             (done.get() > 0).then_some(to)
         })?;
         Ok(if went { done.get() } else { 0 })
     }
     pub fn can_undo(&self) -> bool {
-        self.hist.lock().pos > 0
+        let h = self.hist.lock();
+        h.pos > 0 && !h.v[h.pos].barrier()
+    }
+    /// The step that undo would take back is what others did.
+    pub fn undo_stops(&self) -> bool {
+        let h = self.hist.lock();
+        h.v[h.pos].barrier()
     }
     pub fn can_redo(&self) -> bool {
         let h = self.hist.lock();
@@ -1262,7 +1473,7 @@ impl Document {
     }
     pub fn undo_label(&self) -> Option<String> {
         let h = self.hist.lock();
-        (h.pos > 0).then(|| h.v[h.pos].label.clone())
+        (h.pos > 0 && !h.v[h.pos].barrier()).then(|| h.v[h.pos].label.clone())
     }
     pub fn redo_label(&self) -> Option<String> {
         let h = self.hist.lock();
@@ -1281,6 +1492,16 @@ impl Document {
                 version: e.version,
             })
             .collect()
+    }
+    /// Who has given numbers in this project, as far as its history goes (also what was undone), and those states of it that are in memory, the first one among them.
+    pub fn line(&self) -> (std::collections::BTreeSet<u64>, Vec<ProjectRef>) {
+        let first = self.state(0);
+        let h = self.hist.lock();
+        let mut states: Vec<ProjectRef> = first.into_iter().collect();
+        states.extend(h.v.iter().filter_map(|e| e.p.clone()));
+        let mut g: std::collections::BTreeSet<u64> = states.iter().flat_map(|p| p.origins.givers().collect::<Vec<_>>()).collect();
+        g.insert(h.giver);
+        (g, states)
     }
     /// Position in the history and the serial of the state there.
     pub fn position(&self) -> (usize, u64) {
@@ -1448,10 +1669,11 @@ impl Document {
     }
     /// The same. What was not saved is kept, or not wanted, up to revision `seen`: what somebody has changed after that is handed over (`keep_behind`).
     pub fn switch_from(&self, next: Ready, seen: u64) -> Option<Behind> {
-        let Ready { p, saved, older, theirs, disk, taken, apart, from, looked, of, begun: film_was, label } = next;
+        let Ready { p, saved, older, theirs, disk, taken, apart, from, looked, of, begun: film_was, label, reading } = next;
         // a save that is still writing belongs to the project before
         let _turn = self.saving.lock();
-        let there = disk.is_some().then(|| PathBuf::from(&p.path)).filter(|p| !p.as_os_str().is_empty());
+        // (what is only looked at is nobody's to write)
+        let there = (disk.is_some() && !reading).then(|| PathBuf::from(&p.path)).filter(|p| !p.as_os_str().is_empty());
         let (p, rev, behind, before) = {
             let mut h = self.hist.lock();
             let behind = (self.revision() > seen && h.pending.is_none_or(|_| h.changed())).then(|| self.unkept_of(&h)).flatten();
@@ -1460,14 +1682,15 @@ impl Document {
             self.past.store(h.past.clone());
             (h.file.disk, h.theirs) = (disk, theirs);
             (h.file.taken, h.file.seen, h.file.of, h.file.apart, h.file.from, h.file.begun) = (taken, looked, of, apart, from, film_was);
-            self.opening.fetch_add(1, Ordering::AcqRel);
-            self.cur.store(p.clone());
-            self.opened.fetch_add(1, Ordering::AcqRel);
+            h.file.reading = reading;
+            self.takes_place(&p, self.openings.fetch_add(1, Ordering::AcqRel) + 1);
             (p, self.bump(), behind.map(Behind), before)
         };
         // (it may be large, and have files; somebody may still be putting its states away)
         before.past.end();
         drop(before);
+        let shared = there.as_ref().is_some_and(|f| self.join_shared(f, ""));
+        self.lock.lock().share(shared.then(|| self.opening()));
         let other = match there {
             Some(f) => self.lock.lock().take(&f).is_some(),
             None => {
@@ -1488,6 +1711,8 @@ impl Document {
     /// Takes the file over from another process, which notices at its next save. Returns who had it.
     pub fn take_over(&self) -> Result<Option<Holder>> {
         let path = self.path().context("the project has no file yet")?;
+        // (what is only looked at is nobody's to write: whoever has it keeps it)
+        ensure!(!self.reading(), "'{}' is open read-only; nothing was changed. project(op=save_as) makes a copy that can be changed, project(op=open) without readonly opens it to be worked on", self.snapshot().name);
         let had = lock::holder(&path);
         self.lock.lock().seize(&path).with_context(|| format!("cannot take {} over: its lock cannot be written", path.display()))?;
         self.other.store(false, Ordering::Release);
@@ -1499,6 +1724,7 @@ impl Document {
             let _turn = self.saving.lock();
             self.follow();
         }
+        self.beat_beside();
         let h = self.lock.lock().beat(&self.path()?);
         self.taken_by(h)
     }
@@ -1798,7 +2024,16 @@ impl Document {
     }
     /// Begun, it is done to its end: the file, the backups and what is known of it belong together.
     fn write(&self, path: Option<&Path>, over: bool, itself: bool) -> Result<PathBuf> {
-        life::whole(|| self.write_all(path, over, itself))
+        life::whole(|| {
+            for n in 0..12u64 {
+                match self.write_all(path, over, itself) {
+                    // (somebody without a turn wrote in this very moment, or took the turn away: that comes in as well)
+                    Err(e) if e.is::<serialize::Meanwhile>() => std::thread::sleep(Duration::from_millis(n * 10 + std::process::id() as u64 % 10)),
+                    r => return r,
+                }
+            }
+            bail!("somebody else writes the file all the time; nothing was written")
+        })
     }
     fn write_all(&self, path: Option<&Path>, over: bool, itself: bool) -> Result<PathBuf> {
         let _turn = self.saving.lock();
@@ -1820,6 +2055,17 @@ impl Document {
             }
         };
         let same = !was.is_empty() && guard::same(Path::new(&was), &path);
+        // what others have saved is in what is written, and nobody else writes meanwhile
+        let shared = self.shared().filter(|_| same && self.whereabouts() != Whereabouts::Gone(None));
+        let turn = shared.as_ref().map(|s| self.begin_turn(s, over)).transpose()?.flatten();
+        let (snap, serial) = {
+            let h = self.hist.lock();
+            if turn.is_some() { (h.cur().clone(), h.v[h.pos].serial) } else { (snap, serial) }
+        };
+        ensure!(!same || !self.reading(), "{} is open read-only; nothing was written. project(op=save_as) writes another file", path.display());
+        if let Some(name) = self.beside_at(&path) {
+            bail!("{} is open here as well ('{name}'); nothing was written. choose another name, or close that one first (project op=close, id)", path.display())
+        }
         let gone = match self.whereabouts() {
             Whereabouts::Gone(trash) if same => Some(if trash.is_some() { "is in the Trash".to_string() } else { "is not there any more: it was deleted, or moved to another volume".into() }),
             Whereabouts::Aside { at, taken } if same => {
@@ -1861,6 +2107,10 @@ impl Document {
                 path.display()
             );
             if let Some(what) = self.changed_on_disk().filter(|_| !over) {
+                // (with the turn: somebody who has none wrote in this moment, which is brought in when it begins anew)
+                if turn.is_some() {
+                    return Err(serialize::Meanwhile.into());
+                }
                 bail!(
                     "{what}, after it was read here; nothing was written. project(op=open) reads it again, project(op=save_as) writes another file, project(op=save, overwrite=true) replaces it (what is there goes into the backups)"
                 );
@@ -1882,27 +2132,57 @@ impl Document {
             let base = h.file.taken.as_ref().and_then(|t| t.base).map(|hash| saves::Seen { ino: 0, hash });
             let disk = if same { h.file.disk.as_ref().map(|d| d.seen()) } else { base.filter(|_| was.is_empty()) };
             let from = h.file.from.clone().filter(|_| same || was.is_empty());
-            let other = || crate::identity::identity(&path).is_some_and(|i| i.0 == file_uuid) && std::fs::read(&path).is_ok_and(|b| h.file.taken.as_ref().and_then(|t| t.base) != Some(hash64(&b, 0)));
+            let other = || crate::identity::identity(&path).is_some_and(|i| i.0 == file_uuid) && pn_base::bounded::read(&path, pn_base::bounded::PROJECT).is_ok_and(|b| h.file.taken.as_ref().and_then(|t| t.base) != Some(hash64(&b, 0)));
             (if same { h.file.apart } else { was.is_empty() && other() }, disk, from, restored)
         };
         // (its file goes on under another name, and something else has the place: that is made from something else as well)
         let another = over && same && matches!(self.whereabouts(), Whereabouts::Aside { taken: true, .. });
         let apart = apart || restored || another || over && same && self.changed_on_disk().is_some();
-        let file_now = serialize::prepare(&out, &path, Taken::Replace)?;
+        let file_now = match serialize::prepare_at(&out, &path, Taken::Replace, turn.as_ref().map(|t| t.film())) {
+            // (the turn was taken away, and what was made in it with it)
+            Err(_) if turn.as_ref().is_some_and(|t| !t.still()) => return Err(serialize::Meanwhile.into()),
+            r => r?,
+        };
+        // (a save of those who share it: the film as it is written lies beside it first, for whoever has not seen it, and it says that it is going to be that)
+        let copy = match (&shared, &turn) {
+            (Some(_), Some(t)) if !t.still() => return Err(serialize::Meanwhile.into()),
+            (Some(s), Some(_)) => Some(s.saving(file_now.bytes())?),
+            _ => None,
+        };
         let (before, theirs, own) = {
             let mut h = self.hist.lock();
             // what is edited from now on is for the next save
             (h.before_agent.clone().flatten(), std::mem::take(&mut h.theirs), std::mem::take(&mut h.own))
         };
         let by = if itself { Saver { agent: theirs, asked: false } } else { Saver::now() };
+        if turn.as_ref().is_some_and(|t| !t.still()) {
+            if let (Some(s), Some((hash, was))) = (&shared, copy) {
+                s.not_saved(hash, was, false)
+            }
+            let mut h = self.hist.lock();
+            (h.theirs, h.own) = (h.theirs || theirs, h.own || own);
+            // (it was not heard of for a while: what the others have saved since comes in first)
+            return Err(serialize::Meanwhile.into());
+        }
+        fault::step("turn");
         // what changed on disk is replaced only when it could be kept
-        match file_now.commit_by(over && same || apart, by, Some(serialize::Own { seen: disk, another, from, apart })) {
-            Ok(to) => *self.apart.lock() = to,
+        let disk = match file_now.commit_by(over && same || apart, by, Some(serialize::Own { seen: disk, another, from, apart, exactly: turn.is_some() })) {
+            Ok((to, disk)) => {
+                *self.apart.lock() = to;
+                disk
+            }
             Err(e) => {
+                if let (Some(s), Some((hash, was))) = (&shared, copy) {
+                    s.not_saved(hash, was, turn.as_ref().is_some_and(|t| t.still()))
+                }
                 let mut h = self.hist.lock();
                 (h.theirs, h.own) = (h.theirs || theirs, h.own || own);
                 return Err(e);
             }
+        };
+        // (and says that the film is what it wrote)
+        if let (Some(s), Some((hash, _)), true) = (&shared, copy, turn.as_ref().is_some_and(|t| t.still())) {
+            s.saved(hash)
         }
         // what it was before an agent began is kept, however often is saved after; a save that fails has turned nothing out, and the next one tries again
         let mut kept = false;
@@ -1917,7 +2197,8 @@ impl Document {
                 backups::settled(&saves::Film::at(&path, &file_uuid))
             }
         }
-        let disk = Disk::of(&path);
+        // (what was written here: what somebody else has written since is found at the next look)
+        let disk = disk.or_else(|| Disk::of(&path));
         let other = self.lock.lock().take(&path).is_some();
         self.other.store(other, Ordering::Release);
         let mut h = self.hist.lock();
@@ -1927,7 +2208,7 @@ impl Document {
         } else if kept && h.before_agent.is_some() {
             h.before_agent = Some(None)
         }
-        (h.file.path, h.file.uuid, h.file.disk) = (file.path, file.uuid, disk);
+        (h.file.path, h.file.uuid, h.file.disk, h.file.reading) = (file.path, file.uuid, disk, false);
         // what was taken up from others is in the file
         (h.base, h.file.of) = (serial, None);
         let taken = h.file.taken.take();
@@ -1936,6 +2217,9 @@ impl Document {
         let current = Arc::ptr_eq(h.cur(), &snap);
         let p = h.restamp();
         h.pending = None;
+        if let Some(s) = shared.as_ref().filter(|_| turn.is_some()) {
+            s.was(h.saved.take())
+        }
         h.saved = Some(if current { p.clone() } else { h.file.stamped(&Arc::new(out)) });
         let told = !Arc::ptr_eq(&p, &self.cur.load());
         self.cur.store(p.clone());
@@ -1945,6 +2229,7 @@ impl Document {
             self.notify(&p, rev);
         }
         fault::step("saved");
+        drop(turn);
         self.drop_own();
         if let Some(t) = taken {
             t.done()
@@ -2017,7 +2302,12 @@ impl Document {
     /// Who else has made edits that are not in the file (what was taken up is still where it was).
     pub fn unsaved_of_others(&self, me: &str) -> Vec<String> {
         let h = self.hist.lock();
-        let who: std::collections::BTreeSet<&str> = h.steps().iter().map(|e| e.actor.as_str()).filter(|a| !a.is_empty() && *a != me).collect();
+        // (what was undone behind the state of the file is in the file)
+        if h.v.iter().position(|e| e.serial == h.base).is_some_and(|at| h.pos < at) {
+            return vec![];
+        }
+        // (what others saved and was brought in is in the file)
+        let who: std::collections::BTreeSet<&str> = h.steps().iter().map(|e| e.actor.as_str()).filter(|a| !a.is_empty() && *a != me && *a != OTHERS).collect();
         who.into_iter().map(String::from).collect()
     }
     pub fn open(&self, path: &Path) -> Result<()> {
@@ -2083,6 +2373,10 @@ impl Document {
     /// `autosave` for the thread that does it all the time (`keeper`): nothing is asked of the disk of the project.
     pub(crate) fn autosave_kept(&self) -> Result<Option<PathBuf>> {
         let _turn = self.keeping.lock();
+        // what was given up as it is now: another project is about to take its place
+        if self.hist.lock().file.given == self.revision() {
+            return Ok(None);
+        }
         // (also when it is what it was taken up from again)
         if !self.dirty() || self.hist.lock().as_found() {
             self.remove_own()

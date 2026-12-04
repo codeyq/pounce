@@ -219,3 +219,81 @@ fn keyframes_set_between_trims_are_kept_in_their_order() {
         }
     }
 }
+/// The place of a clip that is taken over alone (from a snapshot, a file) is what was done there: its keyframes go as they do when it is done by hand, there and back; and
+/// then nothing is told any more. The look taken over alone goes by its policy into the place that it finds.
+#[test]
+fn a_place_that_is_taken_over_is_an_edit() {
+    for ((name, edit), want) in table() {
+        for (k, go) in [KeysGo::Content, KeysGo::Edges, KeysGo::Stretch].into_iter().enumerate() {
+            let (g, c) = rig(go);
+            let (mut h, _) = (Rig { p: g.p.clone(), s: g.s, m: g.m, r: g.r }, 0);
+            edit(&mut h, c).unwrap();
+            let what = |to: &str| format!("{name}, {go:?}, {to}");
+            let take = |p: &Project, from: &Project, part: &str| -> Project {
+                let mut p = p.clone();
+                let (a, b) = (p.seq(g.s).unwrap().clone(), from.seq(g.s).unwrap().clone());
+                let mut keys: Vec<String> = compare(&a, &b).changes.iter().filter(|x| x.key.starts_with("clip:")).map(|x| format!("{}.{part}", x.key)).collect();
+                if keys.is_empty() {
+                    return p;
+                }
+                keys.dedup();
+                take_over(&mut p, g.s, &b, &keys).unwrap_or_else(|e| panic!("{}: {e:#}", what(part)));
+                p
+            };
+            let as_ = |p: Project| Rig { p, s: g.s, m: g.m, r: g.r };
+            let near = |r: &Rig, want: [f64; 6], what: &str| {
+                let now = at(r, c);
+                assert_eq!(now.iter().map(|x| x.0).collect::<Vec<_>>(), V, "{what}");
+                for ((v, t), w) in now.iter().zip(want) {
+                    assert!((t - w).abs() < 0.01, "{what}: the keyframe {v} is at {t}, not {w}");
+                }
+                let (fx, node) = others(r, c);
+                assert!((fx - want[2]).abs() < 0.01 && (node - want[2]).abs() < 0.01, "{what}: effect {fx}, node {node}");
+            };
+            // forth, and back
+            let there = as_(take(&g.p, &h.p, "place"));
+            near(&there, want[k], &what("the place of the edit"));
+            assert_eq!((there.c(c).start, there.c(c).dur, there.c(c).speed), (h.c(c).start, h.c(c).dur, h.c(c).speed));
+            near(&as_(take(&there.p, &g.p, "place")), HOME, &what("and back"));
+            near(&as_(take(&h.p, &g.p, "place")), HOME, &what("the place of before"));
+            // what was taken is not told again
+            let left = compare(there.p.seq(g.s).unwrap(), h.p.seq(g.s).unwrap());
+            assert!(left.changes.is_empty() || name.contains("fast") || name.contains('%') || left.changes.iter().all(|c| !c.place()), "{}: {:?}", what("told again"), left.changes);
+            // the look of before, in the place of now
+            near(&as_(take(&h.p, &g.p, "look")), want[k], &what("the look of before"));
+        }
+    }
+}
+/// The same backwards, also at another speed: each is on the moment of the recording that it was on, or as by hand.
+#[test]
+fn a_place_backwards_is_an_edit() {
+    for go in [KeysGo::Content, KeysGo::Edges, KeysGo::Stretch] {
+        for (speed, reverse) in [(1.0, true), (2.0, true), (1.25, true)] {
+            let (g, c) = rig(go);
+            let mut h = Rig { p: g.p.clone(), s: g.s, m: g.m, r: g.r };
+            set_speed(&mut h.p, g.s, c, speed, reverse, false, false, true).unwrap();
+            for (from, to, what) in [(&g, &h, "forth"), (&h, &g, "back")] {
+                let mut p = from.p.clone();
+                let b = to.p.seq(g.s).unwrap().clone();
+                take_over(&mut p, g.s, &b, &[format!("clip:{c}.place")]).unwrap();
+                let r = Rig { p, s: g.s, m: g.m, r: g.r };
+                let (is, by_hand) = (at(&r, c), at(to, c));
+                assert_eq!(is.len(), by_hand.len(), "{go:?} {speed} {what}");
+                for (a, b) in is.iter().zip(&by_hand) {
+                    assert!(a.0 == b.0 && (a.1 - b.1).abs() < 0.02, "{go:?} {speed} {what}: {is:?}, by hand {by_hand:?}");
+                }
+            }
+        }
+    }
+}
+/// Keyframes that lie at the same places are the same, whatever is remembered of where they were set.
+#[test]
+fn what_is_remembered_is_nothing_that_is_seen() {
+    let (mut g, c) = rig(KeysGo::Edges);
+    trim(&mut g.p, g.s, c, false, f(-10), false, true).unwrap();
+    let was = g.p.seq(g.s).unwrap().clone();
+    assert!(g.c(c).keys_from.is_some());
+    g.p.clip_mut(g.s, c).unwrap().keys_from = None;
+    let now = g.p.seq(g.s).unwrap().clone();
+    assert!(compare(&was, &now).changes.is_empty(), "{:?}", compare(&was, &now).changes);
+}

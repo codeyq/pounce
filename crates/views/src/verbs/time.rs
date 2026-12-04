@@ -3,7 +3,7 @@
 use super::acts;
 use crate::objects::*;
 use crate::params::{lookup, lookup_content};
-use crate::session::{Axis, FILE_ID, REEL_ID, Session};
+use crate::session::{Axis, FILE_ID, LINE_ID, REEL_ID, Session};
 use pn_base::*;
 use pn_engine::playback::Playback;
 use pn_model::*;
@@ -136,6 +136,11 @@ fn set_marks_as(s: &mut Session, ui: &mut Ui, axis: Axis, phase: EditPhase, i: O
         let name = s.seq().map(|x| x.name.clone()).unwrap_or_default();
         let l = format!("{what} · {name}");
         s.set(ui, phase, &l, "timeline", a);
+    } else if let Some(id) = s.source.line.as_ref().map(|l| l.0) {
+        let mut a = if i.is_none() && o.is_none() { json!({"op": "clear_range"}) } else { json!({"op": "set_range", "in": q(i), "out": q(o)}) };
+        a["timeline"] = json!(format!("timeline:{id}"));
+        let l = format!("{what} · {}", s.source_name());
+        s.set(ui, phase, &l, "timeline", a);
     } else if s.source.media == FILE_ID || s.source.media == REEL_ID {
         // not in the project (yet): kept with the session
         s.source.marks.insert(s.source.media, (i, o));
@@ -170,7 +175,7 @@ fn mark_sound(s: &mut Session, ui: &mut Ui, in_: bool) {
     if axis == Axis::Timeline {
         let name = s.seq().map(|x| x.name.clone()).unwrap_or_default();
         s.set(ui, EditPhase::Once, &format!("{what} · {name}"), "timeline", json!({"op": "set_range", "sound_in": q(i), "sound_out": q(o)}));
-    } else if s.source.media != 0 && s.source.media != FILE_ID && s.source.media != REEL_ID {
+    } else if s.source.media != 0 && s.source.media != FILE_ID && s.source.media != REEL_ID && s.source.media != LINE_ID {
         let name = s.source_item().map(|m| m.name.clone()).unwrap_or_default();
         let a = json!({"op": "mark", "ids": [format!("media:{}", s.source.media)], "sound_in": q(i), "sound_out": q(o)});
         s.set(ui, EditPhase::Once, &format!("{what} · {name}"), "media_set", a);

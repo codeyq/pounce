@@ -21,6 +21,25 @@ pub(crate) fn one(w: &Work) -> Value {
 }
 /// So many are named.
 const SHOW: usize = 10;
+/// Every door that gives up what is open here and not saved (revert, open, new or recover in its place, close, restore; refresh and merge ask of each thing that
+/// loses, `sharing` and `together_files`) goes through here: of an agent, what others have made here and not saved is given up with their word only
+/// (`discard=true`, as with forget and refresh), and is kept as a state of the film first. A person decides on their own. The state that was kept.
+pub(crate) fn given_up(app: &crate::App, a: &crate::Args, door: &str) -> Result<Option<Value>> {
+    let doc = &app.engine.doc;
+    let me = pn_model::actor();
+    let who = if me.starts_with("agent:") { doc.unsaved_of_others(&me) } else { vec![] };
+    if who.is_empty() {
+        return Ok(None);
+    }
+    let who = who.iter().map(|w| if w == "person" { "the person".to_string() } else { w.clone() }).collect::<Vec<_>>().join(", ");
+    ensure!(a.bool("discard") == Some(true), "{door} gives up what {who} made here and did not save: with their word only; nothing was changed. discard=true says that they have given it (it is kept as a state of the film first), project(op=save) puts it into the file");
+    if a.bool("dry_run") == Some(true) || doc.path().is_none() {
+        // (without a file it is kept as unsaved work, as anywhere)
+        return Ok(None);
+    }
+    let f = doc.keep_state(&doc.snapshot()).with_context(|| format!("what {who} made here and did not save could not be kept as a state of the film: nothing was changed"))?;
+    Ok(Some(crate::sharing::kept(app, &f, &who)))
+}
 /// What belongs to the file that was opened and is not in it.
 pub(crate) fn told(o: &mut Value, file: &Path) {
     unread(o);

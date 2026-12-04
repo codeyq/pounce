@@ -240,7 +240,9 @@ fn own(s: &Session, tool: &str, args: &Value) -> Vec<Off> {
         if is_group_switch(d) || d.group.is_empty() {
             continue;
         }
-        if let Some(sw) = r.schema.defs.iter().find(|x| x.group == d.group && is_group_switch(x)) {
+        // (the camera and the light of letters in space are there when those are)
+        let group = if d.group.starts_with("d3_") { "d3" } else { d.group };
+        if let Some(sw) = r.schema.defs.iter().find(|x| x.group == group && is_group_switch(x)) {
             // (unless the same step says what becomes of it)
             let said = edits.iter().any(|y| y.target == e.target && y.param == sw.id);
             if r.set.float(r.schema, sw.id, r.t) < 0.5 && !said {

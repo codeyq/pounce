@@ -99,7 +99,7 @@ fn reads(tool: &str, op: &str) -> bool {
     match (tool, op) {
         // they change what this session does, not the project
         ("playback" | "tasks" | "collab" | "audio_monitor" | "help", _) => op != "write",
-        ("cache", _) => op != "render" && op != "clear",
+        ("cache", _) => !matches!(op, "render" | "keep" | "clear"),
         _ => LOOKS.contains(&op),
     }
 }
@@ -113,7 +113,7 @@ pub(crate) fn renders(tool: &str, op: &str, a: &Value) -> bool {
         | ("media_manage", "transcode" | "extract_audio")
         | ("variant", "render")
         | ("audio_process", "bounce")
-        | ("cache", "render") => true,
+        | ("cache", "render" | "keep") => true,
         _ => false,
     }
 }

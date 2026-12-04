@@ -2,6 +2,8 @@
 //! same tables (`Lut::texels`, `lut3` in color.metal): a shaper or a wide domain is never resampled into another cube.
 use pn_base::*;
 
+/// How large a file of a table may be.
+pub const MOST: u64 = 256 << 20;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lut {
     pub title: String,
@@ -169,15 +171,19 @@ impl Lut {
     }
     /// With what of it a table does not hold exactly.
     pub fn load_noted(path: &std::path::Path) -> Result<(Lut, Option<&'static str>)> {
-        ensure!(
-            std::fs::metadata(path).with_context(|| format!("cannot open LUT {}", path.display()))?.len() < 256 << 20,
-            "LUT file too large"
-        );
-        let raw = std::fs::read(path)?;
-        let text = decode_text(&raw);
+        let raw = pn_base::bounded::read(path, MOST).with_context(|| format!("cannot open LUT {}", path.display()))?;
         let p = path.to_string_lossy();
+        let (mut l, note) = Lut::parse_as(&file_ext(&p), &raw)?;
+        if l.title.is_empty() {
+            l.title = file_stem(&p).to_string()
+        }
+        Ok((l, note))
+    }
+    /// The bytes of a file whose name ends so.
+    pub fn parse_as(ext: &str, raw: &[u8]) -> Result<(Lut, Option<&'static str>)> {
+        let text = decode_text(raw);
         let mut note = None;
-        let mut l = match file_ext(&p).as_str() {
+        let l = match ext {
             "cube" => parse_cube(&text)?,
             "3dl" => parse_3dl(&text)?,
             "spi3d" => parse_spi3d(&text)?,
@@ -192,9 +198,6 @@ impl Lut {
             }
             e => bail!("unsupported LUT format .{e}"),
         };
-        if l.title.is_empty() {
-            l.title = file_stem(&p).to_string()
-        }
         Ok((l, note))
     }
 }
@@ -489,6 +492,9 @@ pub fn guess_input(name: &str) -> Option<&'static str> {
         ["rec709", "bt709", "srgb", "709"].iter().any(|d| n.ends_with(d)) || n.ends_with("rec709gamma24")
     };
     let find = |r: std::ops::Range<usize>| r.into_iter().find_map(|i| Some((i, curve_at(&w, i)?)));
+    if crate::guess_unpublished(name).is_some() {
+        return None;
+    }
     // the formula of Blackmagic's Gen 5 is the only one there is: a LUT for another generation or camera takes the codes as they are
     if find(0..to).is_some_and(|x| x.1 == "bmdfilm5") {
         let n = w[..to].concat();

@@ -15,6 +15,8 @@ pub struct Reading {
     #[serde(skip_serializing_if = "crate::model::dflt")] pub alpha: crate::decode::AlphaMode,
     /// Camera RAW: how it is developed; None = as the medium is.
     #[serde(skip_serializing_if = "Option::is_none")] pub raw: Option<crate::decode::Develop>,
+    /// Texts and colours in the place of those that an animation holds, by their slots (`MediaInfo::slots`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub over: std::collections::BTreeMap<String, String>,
 }
 impl Reading {
     pub fn is_own(&self) -> bool { *self != Reading::default() }
@@ -33,6 +35,9 @@ impl Reading {
         if !to.is_raw() {
             r.raw = None
         }
+        // and what another animation has too
+        let has = to.info.slots();
+        r.over.retain(|k, _| has.iter().any(|s| s.id == *k));
         r
     }
 }
@@ -54,6 +59,7 @@ impl Project {
         if input.alpha != Default::default() {
             m.decode.alpha = input.alpha
         }
+        m.decode.over = crate::decode::Over::of(&input.over);
         if let Some(d) = input.raw.filter(|_| m.is_raw()) {
             let space = m.decode.raw.space_id() != d.space_id();
             m.decode.raw = d;

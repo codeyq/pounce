@@ -593,6 +593,18 @@ fn control(s: &mut Session, ui: &mut Ui, op: &str, a: &Value) -> Result<Value> {
             select(s, v);
             Ok(json!({"selected": s.sel.iter().map(|o| s.addr(o)).collect::<Vec<_>>()}))
         }
+        "stack" => {
+            let ids: Vec<Id> = a["seqs"].as_array().into_iter().flatten().map(|v| pn_commands::id_of(v).filter(|i| s.f.p.sequences.contains_key(i)).with_context(|| format!("no timeline {v}"))).collect::<Result<_>>()?;
+            ensure!(a["seqs"].is_null() || a["seqs"].is_array(), "seqs is a list: the source timeline, then the one that is edited");
+            ensure!(ids.len() < 3, "two timelines are stacked: the source, and the one that is edited");
+            let own = ids.get(1).copied().or_else(|| s.seq().map(|q| q.id));
+            ensure!(ids.is_empty() || own != Some(ids[0]), "the two are one timeline");
+            if let Some(o) = ids.get(1).filter(|o| s.seq().is_none_or(|q| q.id != **o)) {
+                s.run(ui, "timeline", json!({"op": "activate", "timeline": format!("timeline:{o}")}));
+            }
+            crate::stack::set(s, ui, ids.first().copied());
+            Ok(json!({"stacked": ids.first().map(|i| format!("timeline:{i}")), "edited": own.map(|i| format!("timeline:{i}"))}))
+        }
         "scopes" => crate::scopes::control(s, ui, &a["values"]),
         "split" => {
             use crate::viewer::state::Tiles;

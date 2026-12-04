@@ -1,6 +1,7 @@
 //! Parameters of titles and subtitles, their animations and their built-in presets. Append only, like every schema table.
 use crate::params::ParamDef;
-use crate::schemas::{TitlePreset, ang, ch, col, f, int, on, tt, txt, v2};
+use crate::params::ParamType::{Vec3, Vec4};
+use crate::schemas::{TitlePreset, ang, ch, col, f, int, on, p, tt, txt, v2};
 
 const U: [f32; 2] = [0., 1.];
 const ALIGN: &[&str] = &["left", "center", "right", "justify"];
@@ -113,6 +114,8 @@ const fn names<const N: usize>(t: &[TitleAnim]) -> [&'static str; N] {
     o
 }
 
+/// Shapes of the bevels of letters that are bodies.
+pub const D3_EDGE: &[&str] = &["flat", "round", "hollow", "step"];
 pub(crate) static TITLE: [ParamDef; tt::COUNT] = [
     txt("text", "Text", "文字", "text"),
     txt("font", "Font", "字体", "text"),
@@ -174,10 +177,10 @@ pub(crate) static TITLE: [ParamDef; tt::COUNT] = [
     col("glow_color", "Glow Color", "发光颜色", [0.35, 0.75, 1., 1.], "glow"),
     f("glow_radius", "Glow Radius", "发光半径", 24., [1., 300.], [2., 80.], "pt", "glow"),
     f("glow_strength", "Glow Strength", "发光强度", 100., [0., 400.], [0., 200.], "%", "glow"),
-    on("bevel", "Bevel", "浮雕", false, "bevel"),
-    f("bevel_size", "Bevel Size", "浮雕大小", 4., [0.5, 50.], [1., 20.], "pt", "bevel"),
-    ang("bevel_angle", "Bevel Light", "浮雕光角度", -120., "bevel"),
-    f("bevel_strength", "Bevel Strength", "浮雕强度", 60., [0., 100.], [0., 100.], "%", "bevel"),
+    on("bevel", "Bevel", "斜面", false, "bevel"),
+    f("bevel_size", "Bevel Size", "斜面大小", 4., [0.5, 50.], [1., 20.], "pt", "bevel"),
+    ang("bevel_angle", "Bevel Light", "斜面光角度", -120., "bevel"),
+    f("bevel_strength", "Bevel Strength", "斜面强度", 60., [0., 100.], [0., 100.], "%", "bevel"),
     ch("box_scope", "Background Around", "背景范围", BOX_SCOPE, 0, "box"),
     f("box_stroke", "Background Outline", "背景描边", 0., [0., 50.], [0., 10.], "pt", "box"),
     col("box_stroke_color", "Background Outline Color", "背景描边颜色", [1.; 4], "box"),
@@ -212,6 +215,35 @@ pub(crate) static TITLE: [ParamDef; tt::COUNT] = [
     // a frame that the text stands in; 0: it is as high as it is
     f("frame_height", "Frame Height", "文本框高度", 0., [0., 4.], U, "", "layout"),
     ch("frame_fit", "Too Much Text", "文字放不下时", FRAME_FIT, 0, "layout"),
+    // letters as bodies in space: what is drawn around flat letters (strokes, boxes, glow) is not drawn then
+    on("d3", "3D", "三维", false, "d3"),
+    f("d3_depth", "Extrusion Depth", "凸出深度", 60., [0., 4000.], [0., 300.], "px@1080", "d3"),
+    f("d3_bevel", "Bevel", "斜面", 4., [0., 400.], [0., 40.], "px@1080", "d3"),
+    ch("d3_edge", "Bevel Shape", "斜面形状", D3_EDGE, 1, "d3"),
+    on("d3_both", "Bevel at the Back Too", "背面也做斜面", false, "d3"),
+    col("d3_side", "Side Color", "侧面颜色", [0.55, 0.57, 0.6, 1.], "d3"),
+    col("d3_bevel_color", "Bevel Color", "斜面颜色", [0.9, 0.91, 0.93, 1.], "d3"),
+    col("d3_back", "Back Color", "背面颜色", [0.4, 0.42, 0.45, 1.], "d3"),
+    p("d3_rough", "Roughness: Front, Sides, Bevel, Back", "粗糙度：正面、侧面、斜面、背面", Vec4, [45., 45., 25., 60.], [0., 100.], [0., 100.], "%", "d3"),
+    p("d3_metal", "Metal: Front, Sides, Bevel, Back", "金属度：正面、侧面、斜面、背面", Vec4, [0., 0., 0., 0.], [0., 100.], [0., 100.], "%", "d3"),
+    p("d3_turn", "Rotation in Space", "空间旋转", Vec3, [0., 0., 0., 0.], [-36000., 36000.], [-180., 180.], "°", "d3"),
+    f("d3_away", "Farther Away", "纵深", 0., [-32768., 32768.], [-1000., 1000.], "px@1080", "d3"),
+    f("d3_fov", "Field of View", "视角", 40., [1., 150.], [10., 120.], "°", "d3_camera"),
+    f("d3_lens", "Diameter of the Lens (0 = all sharp)", "光圈直径（0 为全清晰）", 0., [0., 4000.], [0., 200.], "px@1080", "d3_camera"),
+    v2("d3_light", "Light From: Right, Above", "光来自：右方、上方", [-35., 40.], [-180., 180.], [-90., 90.], "°", "d3_light"),
+    col("d3_light_color", "Light Color", "灯光颜色", [1.; 4], "d3_light"),
+    f("d3_light_gain", "Light Strength", "灯光强度", 0.9, [0., 1000.], [0., 4.], "", "d3_light"),
+    f("d3_light_size", "Softness of Shadows", "阴影柔化", 4., [0., 90.], [0., 30.], "°", "d3_light"),
+    f("d3_ambient", "Light From Everywhere", "环境光", 25., [0., 400.], [0., 100.], "%", "d3_light"),
+    on("d3_shadow", "Shadows", "阴影", true, "d3_light"),
+    on("d3_wall", "Shadow on a Wall Behind", "投影到后方墙面", true, "d3_light"),
+    f("d3_wall_away", "Distance of the Wall", "墙面距离", 30., [0., 32768.], [0., 400.], "px@1080", "d3_light"),
+    f("d3_wall_dark", "Shadow on the Wall", "墙面阴影浓度", 55., [0., 100.], [0., 100.], "%", "d3_light"),
+    f("d3_mirror", "Surroundings in Them", "环境反射", 40., [0., 400.], [0., 100.], "%", "d3_light"),
+    v2("unit_turn", "Unit Turn in Space: Up, Right", "逐单位空间转动：上、右", [0., 0.], [-36000., 36000.], [-180., 180.], "°", "letters"),
+    f("unit_away", "Unit Farther Away", "逐单位纵深", 0., [-100., 100.], [-4., 4.], "em", "letters"),
+    int("d3_samples", "Samples per Pixel", "每像素采样", 32., [1., 1024.], "d3_camera"),
+    f("d3_blur", "Motion Blur (share of a frame)", "运动模糊（一帧的份额）", 0., [0., 4.], U, "", "d3_camera"),
 ];
 
 const fn preset(id: &'static str, en: &'static str, zh: &'static str, cat: &'static str, json: &'static str) -> TitlePreset {
@@ -276,6 +308,10 @@ pub const TITLE_PRESETS: &[TitlePreset] = &[
     preset("lower_bar", "Name Bar", "底框人名条", "lower", r#"{"text":"陈远\n摄影指导","size":58,"align":0,"valign":2,"position":[0.09,0.87],"line":1,"line_color":[0.2,0.62,1,1],"line_width":7,"box":1,"box_color":[0.05,0.06,0.08,0.78],"box_pad":[26,16],"box_radius":0,"anim_in":10,"anim_in_dur":0.7,"anim_out":10,"anim_out_dur":0.5,"second_weight":500,"second_opacity":90}"#)
         .tall(r#"{"size":68}"#)
         .square(r#"{"size":62}"#),
+    preset("solid", "Solid", "立体字", "title", r#"{"text":"立体","weight":900,"size":170,"d3":1,"d3_depth":70,"d3_bevel":4,"d3_turn":[-6,-16,0],"color":[1,1,1,1],"shadow":1,"shadow_offset":[0,3],"shadow_blur":24,"shadow_color":[0,0,0,0.85],"shadow_strength":800}"#)
+        .tall(r#"{"size":150,"max_width":0.72}"#),
+    preset("solid_gold", "Solid Gold", "立体金字", "title", r#"{"text":"金色年华","font":"Songti SC","weight":900,"size":180,"tracking":60,"d3":1,"d3_depth":50,"d3_bevel":7,"d3_turn":[-8,12,0],"color":[0.93,0.71,0.26,1],"d3_side":[0.6,0.4,0.12,1],"d3_bevel_color":[1,0.88,0.6,1],"d3_back":[0.5,0.34,0.1,1],"d3_metal":[100,100,100,100],"d3_rough":[28,40,16,50],"d3_mirror":80,"shadow":1,"shadow_offset":[0,3],"shadow_blur":24,"shadow_color":[0,0,0,0.92],"shadow_strength":900}"#)
+        .tall(r#"{"size":150,"max_width":0.72}"#),
     preset("lower_right", "Name at Right", "右侧人名条", "lower", r#"{"text":"周宁\n声音设计","size":58,"align":2,"valign":2,"position":[0.93,0.88],"line":1,"line_color":[1,0.62,0.2,1],"anim_in":4,"anim_in_dur":0.7,"anim_out":1,"second_weight":500,"second_opacity":90,"shadow":1,"shadow_offset":[0,2],"shadow_blur":15,"shadow_color":[0,0,0,0.72],"shadow_strength":1000}"#)
         .tall(r#"{"size":70,"shadow_blur":18}"#)
         .square(r#"{"size":62,"shadow_blur":16}"#),

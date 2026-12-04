@@ -20,7 +20,8 @@ pub enum Lang {
 /// What can be asked about: (id, English, Chinese).
 pub fn topics() -> Vec<(String, String, String)> {
     let mut v: Vec<(String, String, String)> = tools::all().iter().map(|t| (format!("command:{}", t.name), t.title.to_string(), t.title_zh.to_string())).collect();
-    for (k, l) in [("effect", schemas::VIDEO_FX), ("sound", schemas::AUDIO_FX), ("transition", schemas::TRANSITIONS), ("generator", schemas::GENERATORS)] {
+    let lists: [(&str, Vec<&ParamSchema>); 4] = [("effect", schemas::all_video_fx().collect()), ("sound", schemas::AUDIO_FX.iter().collect()), ("transition", schemas::all_transitions().collect()), ("generator", schemas::all_generators().collect())];
+    for (k, l) in lists {
         v.extend(l.iter().map(|s| (format!("{k}:{}", s.id), s.en.to_string(), s.zh.to_string())));
     }
     v

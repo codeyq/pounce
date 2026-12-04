@@ -54,6 +54,9 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("media.marks", Repaired, "in lies before out"),
     ("media.limit", Repaired, "a subclip has a range that is not empty"),
     ("media.transcript", Repaired, "words of a transcript have text and length and follow each other; one per stream and language"),
+    ("media.measured", Repaired, "beats follow each other; levels of one stream are there once"),
+    ("project.writing", Repaired, "words and fonts that a project knows stand there once"),
+    ("project.scores", Repaired, "notes and controllers are possible ones, in order"),
     ("groups.count", Refused, "at most 2,000 grade groups"),
     ("timeline.rate", Repaired, "a rate close to one that a timeline can have becomes that one"),
     ("timeline.rate.unknown", Refused, "the frame rate is one that a timeline can have"),
@@ -67,6 +70,7 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("timeline.markers", Repaired, "markers are in order and at possible times"),
     ("timeline.comments", Repaired, "comments are at possible times and their drawings can be drawn"),
     ("timeline.guides", Repaired, "guides lie in the frame or near it"),
+    ("trims", Repaired, "a clip and a timeline have one trim for a target, and nothing of it moves"),
     ("timeline.mixer", Repaired, "tracks and buses go to buses and groups that are there, and no bus feeds itself"),
     ("track.count", Refused, "at most 1,000 tracks of a kind"),
     ("track.kind", Repaired, "a track is of the kind of its list"),
@@ -108,7 +112,7 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
 ];
 
 // ------------------------------------------------------------------ limits
-const MAX_FILE: usize = 512 << 20;
+pub(crate) const MAX_FILE: usize = 512 << 20;
 const MAX_OBJECTS: usize = 4_000_000;
 const MAX_VALUES: usize = 40_000_000;
 const MAX_GROUPS: usize = limits::GROUPS;
@@ -655,7 +659,7 @@ fn whose(p: &Project, o: crate::links::Owner) -> String {
 }
 /// The compositions a clip uses.
 fn comps_of(c: &Clip) -> impl Iterator<Item = Id> + '_ {
-    [c.comp].into_iter().chain(c.fx.iter().map(|f| f.comp)).filter(|i| *i != 0)
+    [c.comp].into_iter().chain(c.fx.iter().map(|f| f.comp)).filter(|i| *i != 0).chain(c.transition_comps())
 }
 fn every_node(c: &mut crate::comp::Comp, f: &mut dyn FnMut(&mut crate::comp::CompNode)) {
     for n in &mut c.nodes {
@@ -896,6 +900,12 @@ impl<'n> Load<'n> {
         p.lut_dirs.iter_mut().for_each(|d| cut(self.n, d, NAME, &who, "LUT folder"));
         p.luts.iter_mut().for_each(|l| cut(self.n, &mut l.path, NAME, &who, "LUT"));
         own_spaces(self.n, &mut p.spaces);
+        if p.writing.errors() && self.n.fix("project.writing", || "words and fonts that stood there twice are gone".into()) {
+            p.writing.repair()
+        }
+        if p.scores.iter().any(|s| s.errors()) && self.n.fix("project.scores", || "notes that cannot be are gone".into()) {
+            Arc::make_mut(&mut p.scores).iter_mut().for_each(|s| s.repair())
+        }
         job(self.n, &mut p.draft, self.known);
     }
     fn media(&mut self, p: &mut Project) {
@@ -1287,8 +1297,28 @@ impl<'n> Load<'n> {
         }
         self.params(&mut s.master, Some(schemas::track_audio()), who);
         self.params(&mut s.sizing, Some(schemas::output_sizing()), who);
+        self.trims(&mut s.trims, who);
         self.effects(&mut s.master_fx, schemas::audio_fx, who);
         self.effects(&mut s.fx, schemas::video_fx, who);
+    }
+    /// What a clip or a timeline has for targets: values that do not move, one of every target.
+    fn trims(&mut self, list: &mut Vec<Arc<crate::trims::Trim>>, who: &dyn Fn() -> String) {
+        for t in list.iter_mut() {
+            let mut x = crate::trims::Trim::clone(t);
+            self.params(&mut x.params, Some(schemas::node()), who);
+            self.params(&mut x.sizing, Some(schemas::output_sizing()), who);
+            if x != **t {
+                *t = Arc::new(x)
+            }
+        }
+        let n = list.len();
+        let sound = list.windows(2).all(|w| w[0].target < w[1].target) && list.iter().all(|t| !t.target.is_empty() && !t.params.any_animated() && !t.sizing.any_animated());
+        if !sound && self.n.fix("trims", || format!("{}: trims that move, or are there twice, were left out", who())) {
+            list.retain(|t| !t.target.is_empty() && !t.params.any_animated() && !t.sizing.any_animated());
+            list.sort_by(|a, b| a.target.cmp(&b.target));
+            list.dedup_by(|a, b| a.target == b.target);
+            pn_base::logw!("model", "{} of {n} trims are left", list.len())
+        }
     }
     fn marker(&mut self, m: &mut Marker, rule: &'static str, lo: Time, who: &dyn Fn() -> String) {
         let name = short(&m.name);
@@ -1438,6 +1468,11 @@ impl<'n> Load<'n> {
                 *id = *n
             }
         }
+        for id in c.transition_comps_mut() {
+            if let Some(n) = self.comps.get(id) {
+                *id = *n
+            }
+        }
         if c.take as usize >= c.takes.len().max(1)
             && self.n.fix("clip.take", || format!("{}: showed take {} of {}, it shows the first", me(), c.take as u64 + 1, c.takes.len()))
         {
@@ -1513,6 +1548,7 @@ impl<'n> Load<'n> {
         for g in &mut c.versions {
             self.grade(g, false, me);
         }
+        self.trims(&mut c.trims, me);
         if let Some(x) = &mut c.stabilization {
             let ms = if let StabReadout::Ms(v) = x.readout { v } else { 0.0 };
             let odd = !(0..=COUNT).contains(&x.first)
@@ -1864,7 +1900,8 @@ impl<'n> Load<'n> {
         for s in p.sequences.values_mut() {
             let lacks = |c: &Clip| {
                 (c.kind == ClipKind::Comp && !p.comps.contains_key(&c.comp))
-                    || c.fx.iter().any(|f| f.kind == "comp" && !p.comps.contains_key(&f.comp))
+                    || c.fx.iter().any(|f| f.composed() && !p.comps.contains_key(&f.comp))
+                    || c.transition_comps().any(|i| !p.comps.contains_key(&i))
             };
             if !s.tracks().any(|t| t.clips.iter().any(|c| lacks(c))) {
                 continue;
@@ -1872,7 +1909,8 @@ impl<'n> Load<'n> {
             for t in Arc::make_mut(s).tracks_mut().map(Arc::make_mut) {
                 for c in t.clips.iter_mut().filter(|c| lacks(c)).map(Arc::make_mut) {
                     let (own, name) = (c.kind == ClipKind::Comp, c.name.clone());
-                    let used = own.then_some(&mut c.comp).into_iter().chain(c.fx.iter_mut().filter(|f| f.kind == "comp").map(|f| &mut f.comp));
+                    let (own_comp, fx, ends) = (&mut c.comp, &mut c.fx, c.head.iter_mut().chain(&mut c.tail));
+                    let used = own.then_some(own_comp).into_iter().chain(fx.iter_mut().filter(|f| f.composed()).map(|f| &mut f.comp)).chain(ends.map(|t| &mut t.comp).filter(|i| **i != 0));
                     for id in used.filter(|id| !p.comps.contains_key(id)) {
                         let e = graphs.entry(*id).or_insert((0, name.clone(), 0));
                         e.2 += 1;
@@ -1935,9 +1973,10 @@ impl<'n> Load<'n> {
                 }
             }
         }
-        for m in p.media.values_mut().filter(|m| m.original.is_some() || !m.synced.is_empty()) {
+        for m in p.media.values_mut().filter(|m| m.original.is_some() || !m.synced.is_empty() || !m.mattes.is_empty()) {
             let m = Arc::make_mut(m);
             m.synced.iter_mut().for_each(|s| to(&self.media, &mut s.media));
+            m.mattes.iter_mut().for_each(|s| to(&self.media, &mut s.media));
             if let Some(c) = &mut m.original {
                 let c = Arc::make_mut(c);
                 to(&self.media, &mut c.media);
@@ -2278,6 +2317,9 @@ fn media_values(n: &mut Notes, m: &mut MediaItem, who: &dyn Fn() -> String) {
     if let Some(t) = &mut m.decode.start_tc {
         clamp(n, "media.values", t, (0, COUNT), who, "first timecode");
     }
+    if let Some(t) = &mut m.original_in {
+        clamp_time(n, "media.values", t, Time::ZERO - MAX_T, MAX_T, who, "beginning of the clip it was rendered from");
+    }
     marks(n, "media.marks", &mut m.mark_in, &mut m.mark_out, who);
     marks(n, "media.marks", &mut m.sound_in, &mut m.sound_out, who);
     if !limit_sound(m) && n.fix("media.limit", || format!("{}: the range of the subclip was empty, all of the media is its", who())) {
@@ -2288,6 +2330,10 @@ fn media_values(n: &mut Notes, m: &mut MediaItem, who: &dyn Fn() -> String) {
         && n.fix("media.transcript", || format!("{}: {wrong} of its transcripts had words that are none or stood twice, that is gone", who()))
     {
         mend_transcripts(m);
+    }
+    if let Some(why) = crate::heard::wrong(m).filter(|w| n.fix("media.measured", || format!("{}: what was measured of its sound had {w}, that is gone", who()))) {
+        let _ = why;
+        crate::heard::mend(m)
     }
     crate::colour_ids::media(m, &mut |what, id, _| name_known(n, what, id));
     let i = &mut m.info;

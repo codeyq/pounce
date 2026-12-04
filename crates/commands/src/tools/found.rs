@@ -115,7 +115,8 @@ fn measure(e: &Engine, p: &ProjectRef, until: Option<Instant>) -> Option<(Id, Ve
 /// a change that this one has to know of (it is measured again in it where it is stale).
 pub(crate) fn same(a: &Project, b: &Project) -> bool {
     fn bare(p: &Project) -> Project {
-        let mut p = p.clone();
+        // (wherever the next numbers come from)
+        let mut p = Project { lane: Default::default(), next_id: 0, ..p.clone() };
         let lit = |t: &TrackRef| t.clips.iter().any(|c| c.fx.iter().any(|e| e.light.is_some()));
         for s in p.sequences.values_mut().filter(|s| s.video.iter().any(lit)) {
             for t in Arc::make_mut(s).video.iter_mut().filter(|t| lit(t)) {

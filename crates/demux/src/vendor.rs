@@ -510,7 +510,7 @@ pub fn sony_rtmd(d: &[u8], m: &mut BTreeMap<String, String>) {
     rdd18(d.get(if (12..=256).contains(&head) { head } else { 0 }..).unwrap_or(&[]), m)
 }
 /// SMPTE 16-bit decimal float: 4-bit exponent of ten, 12-bit mantissa.
-fn f16dec(v: u16) -> f64 {
+pub fn f16dec(v: u16) -> f64 {
     let e = (v >> 12) as i32;
     (v & 0xfff) as f64 * 10f64.powi(if e >= 8 { e - 16 } else { e })
 }
@@ -581,7 +581,7 @@ pub fn rdd18(d: &[u8], m: &mut BTreeMap<String, String>) {
 pub enum Pb<'a> { Int(u64), F32(f32), F64(f64), Bytes(&'a [u8]) }
 impl Pb<'_> {
     fn int(self) -> Option<u64> { if let Pb::Int(v) = self { Some(v) } else { None } }
-    fn f64(self) -> Option<f64> { match self { Pb::Int(v) => Some(v as f64), Pb::F32(v) => Some(v as f64), Pb::F64(v) => Some(v), Pb::Bytes(_) => None } }
+    pub fn f64(self) -> Option<f64> { match self { Pb::Int(v) => Some(v as f64), Pb::F32(v) => Some(v as f64), Pb::F64(v) => Some(v), Pb::Bytes(_) => None } }
     fn text(self) -> Option<String> { if let Pb::Bytes(b) = self { Some(text(b)).filter(|s| !s.is_empty() && s.chars().all(|c| !c.is_control())) } else { None } }
 }
 fn varint(b: &[u8], p: &mut usize) -> Option<u64> {
@@ -596,7 +596,7 @@ fn varint(b: &[u8], p: &mut usize) -> Option<u64> {
     }
     None
 }
-fn pb_fields(b: &[u8]) -> impl Iterator<Item = (u32, Pb<'_>)> {
+pub fn pb_fields(b: &[u8]) -> impl Iterator<Item = (u32, Pb<'_>)> {
     let mut p = 0;
     std::iter::from_fn(move || {
         let k = varint(b, &mut p)?;

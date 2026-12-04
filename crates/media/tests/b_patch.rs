@@ -172,7 +172,7 @@ fn what_cannot_be_patched_says_why_and_changes_nothing() {
         let _ = patch::patch_to(&f, &piece, 4, &d.at("maybe.mov"), pn_base::Taken::Replace);
     }
 }
-/// What can be taken as it is: whole closed groups that begin with an IDR, all of whose pictures are shown.
+/// What can be taken as it is: whole groups, all of whose pictures are shown, from one on that begins with an IDR; an open one behind the one that it needs.
 #[test]
 fn groups_that_stand_for_themselves() {
     let d = Dir::new("groups");
@@ -191,8 +191,13 @@ fn groups_that_stand_for_themselves() {
     assert_eq!((x.frames(), x.whole(0, 60), x.whole(1, 60), x.whole(0, 59), x.whole(3, 19)), (60, Some((0, 60)), Some((10, 60)), Some((0, 50)), None));
     let x = pn_media::Copyable::open(&cut, 0).unwrap();
     assert_eq!((x.frames(), x.whole(0, 56), x.whole(0, 10)), (56, Some((6, 56)), None), "a group that is shown in part");
-    // of open groups only the first one needs nothing before it
+    assert_eq!((x.ends(6, 30), x.ends(6, 8)), (26, 8));
+    // of open groups the first one needs nothing before it, and the others what lies before them
     let x = pn_media::Copyable::open(&open, 0).unwrap();
     let w = x.whole(0, 60);
-    assert!(w.is_none() || w.is_some_and(|w| w.0 == 0 && w.1 <= 10), "{w:?}");
+    assert_eq!((w, x.whole(1, 60), x.whole(0, 5)), (Some((0, 60)), None, None));
+    let parts = x.whole(0, 35).unwrap();
+    assert!(parts.0 == 0 && (20..=35).contains(&parts.1), "{parts:?}");
+    let v = x.packets(0, parts.1, 0).unwrap();
+    assert!(v.len() == parts.1 && v[0].sync && v.iter().map(|p| p.frame).max() == Some(parts.1 as i64 - 1));
 }

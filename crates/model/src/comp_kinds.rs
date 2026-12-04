@@ -12,6 +12,12 @@ pub enum PortType {
     Mask,
     /// Outlines (shape nodes): drawn by `shape.render`; on a mask port what they cover.
     Shape,
+    /// A stream of particles: `particle.render` draws it.
+    Particles,
+    /// Things that stand in space, with lights and cameras: `3d.render` makes a picture of them.
+    Scene,
+    /// What surfaces are made of.
+    Material,
     /// A value: a number, a point, a colour, a switch. Controls give it, parameters take it (`data_outs`, `data_ins`).
     Data,
 }
@@ -21,6 +27,9 @@ impl PortType {
             PortType::Image => "image",
             PortType::Mask => "mask",
             PortType::Shape => "shape",
+            PortType::Particles => "particles",
+            PortType::Scene => "scene",
+            PortType::Material => "material",
             PortType::Data => "data",
         }
     }
@@ -562,7 +571,7 @@ static PLATE: [ParamDef; 3] = [
 static MATTE: [ParamDef; 11] = [
     ch("source", "Source", "来源", CHANNEL, 0, "matte"),
     ch("combine", "Combine", "组合", COMBINE, 4, "matte"),
-    f("grow", "Shrink / Grow", "收缩 / 扩展", 0., [-200., 200.], [-30., 30.], "px@1080", "matte"),
+    f("grow", "Shrink / Grow", "收缩/扩展", 0., [-200., 200.], [-30., 30.], "px@1080", "matte"),
     px("blur", "Blur", "模糊", 0., 400., 60., "matte"),
     f("gamma", "Gamma", "伽马", 1., [0.05, 16.], [0.2, 3.], "", "matte"),
     un("low", "Low", "低", 0., "matte"),
@@ -663,11 +672,12 @@ static GROUP_P: [PortDef; 1] = [img("in1", "Input", "输入")];
 
 /// The kind of a node by its type; None: not known to this version.
 pub fn kind(id: &str) -> Option<Kind> {
-    if let Some(k) = KINDS.iter().chain(crate::comp_more::KINDS).find(|k| k.id == id) {
+    if let Some(k) = KINDS.iter().chain(crate::comp_more::KINDS).chain(crate::comp_particles::KINDS).chain(crate::comp_space::KINDS).find(|k| k.id == id) {
         return Some(*k);
     }
     Some(match id {
         "text" => Kind { id: "text", en: "Text", zh: "文字", category: "source", out: PortType::Image, ports: &BELOW, schema: schemas::title(), flags: flags::SOURCE },
+        "3d.text" => crate::comp_space::text(),
         "grade" => Kind { id: "grade", en: "Grade", zh: "调色", category: "color", out: PortType::Image, ports: &ONE, schema: schemas::node(), flags: 0 },
         _ => {
             if let Some(s) = id.strip_prefix("gen.").and_then(schemas::generator) {
@@ -678,17 +688,18 @@ pub fn kind(id: &str) -> Option<Kind> {
         }
     })
 }
-/// Effects that go by the depth of a recording and by nothing else: a composition has none of its own (`channel.depth` makes a matte of one that is loaded).
+/// Effects that go by what is found in a recording (how near things are, the sky, faces, a surface, its dead pixels) and by nothing else: a composition has none of its own (`channel.depth` makes a matte of one that is loaded).
 pub fn by_depth(fx: &str) -> bool {
-    matches!(fx, "depth" | "focus" | "haze")
+    matches!(fx, "depth" | "focus" | "haze" | "sky" | "face" | "relight" | "surface" | "dead_pixels" | "patch")
 }
 /// Every type a node can have, in the order of menus.
 pub fn all() -> Vec<String> {
-    let mut v: Vec<String> = KINDS.iter().chain(crate::comp_more::KINDS).map(|k| k.id.to_string()).collect();
+    let mut v: Vec<String> = KINDS.iter().chain(crate::comp_more::KINDS).chain(crate::comp_particles::KINDS).chain(crate::comp_space::KINDS).map(|k| k.id.to_string()).collect();
     v.push("text".into());
     v.push("grade".into());
-    v.extend(schemas::GENERATORS.iter().map(|s| format!("gen.{}", s.id)));
-    v.extend(schemas::VIDEO_FX.iter().filter(|s| s.flags & TEMPORAL == 0 && !by_depth(s.id)).map(|s| format!("fx.{}", s.id)));
+    v.push("3d.text".into());
+    v.extend(schemas::all_generators().map(|s| format!("gen.{}", s.id)));
+    v.extend(schemas::all_video_fx().filter(|s| s.flags & TEMPORAL == 0 && !by_depth(s.id)).map(|s| format!("fx.{}", s.id)));
     v
 }
 #[cfg(test)]

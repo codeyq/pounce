@@ -186,7 +186,7 @@ fn plain(env: &Env, m: &MediaItem, col: &str) -> String {
 /// Writes the cells of a list that are other than those here into the items that its rows name.
 fn import(app: &App, a: &Args, p: &Project) -> Result<Out> {
     let path = abs_path(a.need("path")?);
-    let bytes = std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    let bytes = pn_base::bounded::read(&path, pn_base::bounded::DOCUMENT).with_context(|| format!("cannot read {}", path.display()))?;
     let mut all = pn_interchange::cells(&bytes)?.into_iter();
     let head: Vec<String> = all.next().context("the list is empty")?.iter().map(|h| h.trim().to_string()).collect();
     // columns by their ids or their names in either language
@@ -281,7 +281,11 @@ fn import(app: &App, a: &Args, p: &Project) -> Result<Out> {
             }
         }
     }
-    let report = json!({"rows_found": found, "matched_by": by, "changes": changes, "unmatched": unmatched, "ambiguous": ambiguous, "refused": refused, "not_columns": head.iter().zip(&cols).filter(|x| x.1.is_none()).map(|x| x.0).collect::<Vec<_>>()});
+    let mut report = json!({"rows_found": found, "matched_by": by, "changes": changes, "unmatched": unmatched, "ambiguous": ambiguous, "refused": refused, "not_columns": head.iter().zip(&cols).filter(|x| x.1.is_none()).map(|x| x.0).collect::<Vec<_>>()});
+    // (how the letters of a file were read that does not say it)
+    if let Some(r) = pn_interchange::read_as(&bytes, None).ok().filter(|r| r.guessed()) {
+        report["encoding"] = json!(r.said())
+    }
     if a.bool("dry_run") == Some(true) {
         return Ok(report.into());
     }

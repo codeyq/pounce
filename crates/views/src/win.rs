@@ -45,6 +45,12 @@ pub struct Ask {
 /// A system panel that is open, and what its answer is for.
 pub enum Panel {
     OpenProject(Ticket<Vec<PathBuf>>),
+    /// Beside the open one; or to be looked at.
+    OpenBeside(Ticket<Vec<PathBuf>>),
+    OpenReadOnly(Ticket<Vec<PathBuf>>),
+    /// What is merged with this project; then the state that both come from.
+    MergeOther(Ticket<Vec<PathBuf>>, Here),
+    MergeBase(Ticket<Vec<PathBuf>>, Here, PathBuf),
     SaveProject(Ticket<Option<PathBuf>>, Here),
     SaveCopy(Ticket<Option<PathBuf>>, Here),
     Archive(Ticket<Option<PathBuf>>, Here),
@@ -92,6 +98,8 @@ pub struct Win {
     pub keys: crate::keyboard::Overlay,
     /// Open this popover in the next pass.
     pub pop: Option<Pop>,
+    /// The timeline that is shown above the one that is edited.
+    pub stack: Option<pn_base::Id>,
     pub ask: VecDeque<Ask>,
     pub panels: Vec<Panel>,
     /// What was last said about the place of the cache.
@@ -128,6 +136,8 @@ pub struct Win {
     pub presets: crate::settings_presets::Presets,
     /// The review list of scenes.
     pub scenes: crate::scenes::Scenes,
+    /// The lists of a timeline that are looked through.
+    pub settle: crate::settle::Settle,
     /// Layouts of the panels by name.
     pub workspaces: crate::workspaces::Workspaces,
     pub manual: crate::manual::Manual,
@@ -137,8 +147,14 @@ pub struct Win {
     pub ingest: crate::ingest_presets::Ingest,
     /// The list of recipes in the application's Inspector.
     pub recipes: crate::recipes::Recipes,
+    /// The list of plug-ins in the application's Inspector.
+    pub plugs: crate::plugs::Plugs,
     /// Panels for the render presets.
     pub job_presets: crate::render_presets::Panels,
+    /// Fonts, spelling, titles from tables.
+    pub writing: crate::writing::Writing,
+    /// The expression that is written.
+    pub formula: crate::inspector::formulas::Asked,
     /// Panels for presets of one's own.
     pub own_presets: crate::browser::preset_files::Panels,
     /// Pictures for the list of recent projects.

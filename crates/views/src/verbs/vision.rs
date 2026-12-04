@@ -186,7 +186,9 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     } else {
         Ok(())
     };
-    ui.cmds.enable("clip.stabilize", can(e).as_ref().map(|_| ()).map_err(|e| e.as_str()));
+    for id in ["clip.stabilize", "clip.stabilizeRecorded"] {
+        ui.cmds.enable(id, can(e).as_ref().map(|_| ()).map_err(|e| e.as_str()));
+    }
     let on = v.iter().any(|c| c.stabilization.is_some());
     let e = if v.is_empty() {
         Err(why)
@@ -228,7 +230,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         },
     };
     let e = can(e);
-    for id in ["window.person", "window.object", "window.depth"] {
+    for id in ["window.person", "window.object", "window.depth", "window.sky"] {
         ui.cmds.enable(id, e.as_ref().map(|_| ()).map_err(|e| e.as_str()));
     }
     // a place belongs to the picture of one clip, and to the moment that is shown
@@ -395,6 +397,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     if !matches!(
         id,
         "clip.stabilize"
+            | "clip.stabilizeRecorded"
             | "clip.unstabilize"
             | "clip.reframe"
             | "lens.straighten"
@@ -406,6 +409,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             | "window.person"
             | "window.object"
             | "window.depth"
+            | "window.sky"
             | "window.pick"
             | "window.remake"
             | "window.paint"
@@ -421,9 +425,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     }
     let name = ui.cmds.label(id);
     match id {
-        "clip.stabilize" => {
+        "clip.stabilize" | "clip.stabilizeRecorded" => {
             let v: Vec<Id> = footage(s).iter().filter(|c| steady(s, c) != Some(true)).map(|c| c.id).collect();
-            let a = json!({"op": "analyze", "clips": addresses(&v), "label": format!("{name} · {}", super::grade::subject_name(s))});
+            let mut a = json!({"op": "analyze", "clips": addresses(&v), "label": format!("{name} · {}", super::grade::subject_name(s))});
+            if id == "clip.stabilizeRecorded" {
+                a["mode"] = json!("gyro")
+            }
             work(s, ui, &name, "stabilize", About::Clips(v), "stabilize", a, |o| {
                 let c = &o["clips"];
                 match c.as_array().map(Vec::as_slice) {
@@ -504,6 +511,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             outline_of(s, ui, &name, icon, json!({"subject": of}), none);
         }
         "window.depth" => outline_of(s, ui, &name, "matte", json!({"subject": "depth"}), "vision.nothing"),
+        "window.sky" => outline_of(s, ui, &name, "matte", json!({"subject": "sky"}), "vision.nothing"),
         "window.pick" => {
             s.pick.toggle(Aim::Subject);
         }

@@ -154,7 +154,16 @@ pub(crate) fn nodes() -> Result<Lib> {
     let l = gpu().compile("comp.nodes", &format!("{}{NODES}", head()))?;
     Ok(L.get_or_init(|| l).clone())
 }
-/// The kernel of a checked program (`pixel_code`): made once for what it does, whatever its values are.
+/// What the compiler is given of a checked program (`pixel_code`).
+pub(crate) fn custom_source(p: &pn_model::pixel_code::Program) -> String {
+    let body = p.msl();
+    format!(
+        "{}{NODES}\nkernel void cx_main(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t0 [[texture(4)]], texture2d<float> t1 [[texture(5)]], texture2d<float> t2 [[texture(6)]], constant float4* u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {{\n    float2 p = float2(g) + 0.5f + u[0].xy; CX w; w.frame_px = u[7].xy; w.size = u[7].zw; w.at = p / u[7].xy; w.time = u[8].x; w.frame = u[8].y; w.luma = u[9].xyz; w.u = u + 10; int2 q = int2(floor(p));\n    w.p0 = kn_at(t0, u + 1, q, 0); w.p1 = kn_at(t1, u + 3, q, 0); w.p2 = kn_at(t2, u + 5, q, 0);\n    float4 out = float4(0);\n{body}    o.write(finite4(float4(out.rgb, saturate(out.a))), g);\n}}\n",
+        head()
+    )
+}
+/// The kernel of a checked program (`pixel_code`): made once for what it does, whatever its values are. Only what may be compiled here comes here
+/// (`code_here`, asked where the node is built).
 pub(crate) fn custom(p: &pn_model::pixel_code::Program) -> Result<ComputePso> {
     static KEPT: OnceLock<Mutex<HashMap<u64, ComputePso>>> = OnceLock::new();
     let body = p.msl();
@@ -164,10 +173,8 @@ pub(crate) fn custom(p: &pn_model::pixel_code::Program) -> Result<ComputePso> {
         return Ok(k.clone());
     }
     let _s = perf::scope("comp.compile");
-    let src = format!(
-        "{}{NODES}\nkernel void cx_main(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t0 [[texture(4)]], texture2d<float> t1 [[texture(5)]], texture2d<float> t2 [[texture(6)]], constant float4* u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {{\n    float2 p = float2(g) + 0.5f + u[0].xy; CX w; w.frame_px = u[7].xy; w.size = u[7].zw; w.at = p / u[7].xy; w.time = u[8].x; w.frame = u[8].y; w.luma = u[9].xyz; w.u = u + 10; int2 q = int2(floor(p));\n    w.p0 = kn_at(t0, u + 1, q, 0); w.p1 = kn_at(t1, u + 3, q, 0); w.p2 = kn_at(t2, u + 5, q, 0);\n    float4 out = float4(0);\n{body}    o.write(finite4(float4(out.rgb, saturate(out.a))), g);\n}}\n",
-        head()
-    );
+    let _c = perf::scope("comp.custom.compile");
+    let src = custom_source(p);
     let k = gpu().compile("comp.custom", &src).and_then(|l| gpu().compute_pipeline(&l, "cx_main", &[]))?;
     let mut m = kept.lock();
     if m.len() >= 256 {

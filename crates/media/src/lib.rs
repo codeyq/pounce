@@ -150,8 +150,7 @@ pub fn reach_as(path: &Path, how: Pictures) -> std::result::Result<(), MediaErro
         // a folder that is a medium (RED, Blackmagic RAW); a pipe would wait for its writer
         match std::fs::metadata(p)? {
             m if m.is_dir() => std::fs::read_dir(p).map(drop),
-            m if m.is_file() => std::fs::File::open(p).map(drop),
-            _ => Err(std::io::Error::other("it is not a file")),
+            _ => pn_base::bounded::open(p).map(drop),
         }
     };
     let Err(e) = one(path) else { return Ok(()) };
@@ -261,6 +260,10 @@ impl View {
 /// The file is a vector graphic, which is as sharp as it is drawn large.
 pub fn is_vector(path: &Path) -> bool {
     imp::is_vector(path)
+}
+/// An animation that is drawn at the size that is wanted (Lottie).
+pub fn is_lottie(path: &Path) -> bool {
+    imp::is_lottie(path)
 }
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -436,20 +439,37 @@ pub enum VideoCodec {
     Prores422Hq,
     Prores4444,
     Prores4444Xq,
+    Av1,
+    #[serde(rename = "av1_10")]
+    Av1Ten,
+    Vp9,
+    #[serde(rename = "vp9_10")]
+    Vp9Ten,
 }
 impl VideoCodec {
     /// Preferred encoder input pixel format.
     pub fn pixel_format(self) -> u32 {
         use VideoCodec::*;
         pn_gpu::fourcc(match self {
-            H264 | Hevc => b"420v",
-            Hevc10 => b"x420",
+            H264 | Hevc | Av1 | Vp9 => b"420v",
+            Hevc10 | Av1Ten | Vp9Ten => b"x420",
             Hevc42210 | Prores422Proxy | Prores422Lt | Prores422 | Prores422Hq => b"x422",
             Prores4444 | Prores4444Xq => b"x444",
         })
     }
     pub fn is_prores(self) -> bool {
-        !matches!(self, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Hevc10 | VideoCodec::Hevc42210)
+        use VideoCodec::*;
+        matches!(self, Prores422Proxy | Prores422Lt | Prores422 | Prores422Hq | Prores4444 | Prores4444Xq)
+    }
+    pub fn is_av1(self) -> bool {
+        matches!(self, VideoCodec::Av1 | VideoCodec::Av1Ten)
+    }
+    pub fn is_vp9(self) -> bool {
+        matches!(self, VideoCodec::Vp9 | VideoCodec::Vp9Ten)
+    }
+    /// The processor encodes it, not the hardware.
+    pub fn is_soft(self) -> bool {
+        self.is_av1() || self.is_vp9()
     }
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -462,6 +482,7 @@ pub enum AudioCodec {
     Pcm24,
     Pcm32f,
     Alac,
+    Opus,
 }
 /// HDR10: what the display could show that the picture was graded on. Its white is D65.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -653,6 +674,12 @@ pub struct WriterSettings {
     pub streams: Vec<StreamLabel>,
     /// Beginning and title.
     pub chapters: Vec<(Time, String)>,
+    /// The picture is everything around (equirectangular), and the file says it.
+    #[serde(default)]
+    pub sphere: bool,
+    /// Both eyes are in it (MV-HEVC), and how they lie.
+    #[serde(default)]
+    pub eyes: Option<pn_model::around::Stereo>,
     /// JPEG or PNG file.
     pub cover: Vec<u8>,
     /// Several encoders at once; None: one.
@@ -710,6 +737,8 @@ impl Default for WriterSettings {
             alpha: None,
             streams: vec![],
             chapters: vec![],
+            sphere: false,
+            eyes: None,
             cover: vec![],
             split: None,
             only: None,
@@ -758,6 +787,11 @@ pub trait MovieWriter: Send {
     }
     /// Presentation order; frame number n is presented at rate.from_frame(n).
     fn append_video(&mut self, n: i64, pb: PixelBuffer) -> Result<()>;
+    /// Both pictures of a movie of two eyes (`WriterSettings::eyes`): the left and the right one.
+    fn append_eyes(&mut self, n: i64, left: PixelBuffer, right: PixelBuffer) -> Result<()> {
+        let _ = (left, right);
+        bail!("this movie has one picture a frame: frame {n} has two")
+    }
     /// A picture as it is coded, of a writer that copies (`WriterSettings::copies`): in the order in which they are decoded.
     fn append_packet(&mut self, p: Packet) -> Result<()> {
         bail!("this movie is encoded: frame {} cannot be copied into it", p.frame)
@@ -894,6 +928,19 @@ pub use imp::{CryptoLayer, Cryptomatte, cryptomatte};
 pub fn layers(path: &Path) -> Result<Vec<LayerInfo>> {
     imp::layers(path)
 }
+/// A Photoshop document in grey whose pictures are drawn by the tone curve of its profile (since format 6 of projects): only its beginning is read.
+pub fn grey_by_profile(path: &Path) -> bool {
+    imp::layers::grey_by_profile(path)
+}
+/// The same, with the mode and opacity that each has as a layer of a timeline, and what it keeps and loses: every layer is read for it.
+pub fn layers_kept(path: &Path) -> Result<Vec<LayerInfo>> {
+    imp::layers_kept(path)
+}
+/// Of a picture of `w` x `h` of a Photoshop document, its layers as a timeline puts them over each other: for each of them the pixels marked by `d` > `far` in
+/// which it shows, the largest `d` there and the pixels in which it shows at all; and the marked pixels in which none shows.
+pub fn layers_blame(path: &Path, w: u32, h: u32, d: &[f32], far: f32) -> Result<(Vec<(u32, f32, u32)>, u32)> {
+    imp::layers::blame(path, w, h, d, far)
+}
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct LayerInfo {
     pub name: String,
@@ -907,6 +954,18 @@ pub struct LayerInfo {
     pub channels: Vec<String>,
     pub compression: String,
     pub deep: bool,
+    /// Photoshop: drawn only where the layer below is; what lies over it in its group changes its colours; the modes of groups that are mixed by themselves.
+    #[serde(skip)]
+    pub clipped: bool,
+    #[serde(skip)]
+    pub adjusted: bool,
+    #[serde(skip)]
+    pub isolated: Vec<String>,
+    /// Photoshop: what of the document a layer of a timeline keeps of it, and what it does not, in words.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<String>,
 }
 /// Why the pictures of a file cannot be decoded on this Mac, as a decoder says it of the first one. None: they can be, or it is another matter than
 /// decoders. What every Mac decodes (H.264 and HEVC of 4:2:0, ProRes) is not asked for.
@@ -971,8 +1030,7 @@ pub fn recorded_by(path: &Path) -> Option<String> {
     }
     // what Sony cameras write beside a clip says so itself, wherever it was copied to
     if ext == "xml" {
-        let mut b = vec![];
-        let _ = std::fs::File::open(path).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 16 << 10), &mut b));
+        let b = pn_base::bounded::head(path, 16 << 10).unwrap_or_default();
         let t = String::from_utf8_lossy(&b);
         if t.contains("NonRealTimeMeta") {
             let of = |k: &str| t.split_once(&format!("{k}=\"")).and_then(|x| x.1.split('"').next()).filter(|x| !x.is_empty() && x.len() < 60).map(str::to_string);
@@ -1058,8 +1116,34 @@ pub fn poster(path: &Path, stream: u32, t: Time, exact: bool) -> Result<FrameRef
 pub fn load_image(path: &Path) -> Result<Image> {
     imp::load_image(path).map_err(|e| explained(path, Pictures::One, e))
 }
+/// A picture in memory, its values as they are stored (pictures on surfaces).
+pub fn stored_image(data: &[u8], most: usize) -> Result<Image> {
+    imp::stored_image(data, most)
+}
 pub fn save_image(path: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()> {
     imp::save_image(path, img, f, quality)
+}
+/// What a picture that is written says of itself.
+#[derive(Clone, Debug, Default)]
+pub struct Said {
+    /// The file whose camera, exposure, lens and date it has.
+    pub from: Option<std::path::PathBuf>,
+    /// Where that was taken goes along.
+    pub place: bool,
+    pub title: String,
+    pub caption: String,
+    pub artist: String,
+    pub copyright: String,
+    pub keywords: Vec<String>,
+    pub rating: Option<i8>,
+}
+/// A picture file in memory that says something of itself (JPEG, HEIC, TIFF, PNG).
+pub fn encode_said(img: &Image, f: ImageFormat, quality: f32, said: &Said) -> Result<Vec<u8>> {
+    imp::encode_said(img, f, quality, said)
+}
+/// What a picture file says of itself: "camera.model", "date", "rating", "keywords", "gps", ...
+pub fn says(path: &Path) -> Result<std::collections::BTreeMap<String, String>> {
+    imp::says(path)
 }
 /// Encode to memory (MCP frames): Jpeg/Png8 only.
 pub fn encode_image(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
@@ -1123,6 +1207,12 @@ pub fn icc_profile(id: &str) -> Option<Vec<u8>> {
 pub fn zlib(data: &[u8]) -> Vec<u8> {
     imp::zlib(data)
 }
+/// The movie that an HLS (.m3u8, as `create_writer` writes it) is, in one file that is gone with it.
+pub use imp::WholeHls;
+/// What a movie file of an extension does not hold of these settings, in words.
+pub fn container_problem(ext: &str, s: &WriterSettings) -> Option<String> {
+    imp::container_problem(ext, s)
+}
 pub fn create_writer(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     imp::create_writer(path, s)
 }
@@ -1162,6 +1252,25 @@ pub mod inject {
         fn drop(&mut self) {
             RULES.write().unwrap_or_else(|e| e.into_inner()).0.retain(|r| r.0 != self.0)
         }
+    }
+    /// Codecs that this Mac has no hardware for, as one that lacks it.
+    static WITHOUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    /// As long as it lives.
+    pub struct Without(String);
+    pub fn without_hardware(codec: &str) -> Without {
+        WITHOUT.lock().unwrap_or_else(|e| e.into_inner()).push(codec.into());
+        Without(codec.into())
+    }
+    impl Drop for Without {
+        fn drop(&mut self) {
+            let mut g = WITHOUT.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = g.iter().position(|c| *c == self.0) {
+                g.remove(i);
+            }
+        }
+    }
+    pub(crate) fn no_hardware(codec: &str) -> bool {
+        WITHOUT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c == codec)
     }
     /// Where the preparing of sound stands still while it is held: before it gets a turn (what a busy Mac does), or with the turn just taken.
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]

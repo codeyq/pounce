@@ -515,6 +515,10 @@ fn it_looks_as_it_did() {
 fn a_ripple_keeps_sync_where_the_switch_is_on() {
     let mut t = T::new(project());
     assert!(!t.sh.s.toggles.keep_sync, "off by default");
+    // the command, in another opening of the same project that is undone where the window is: after an undo an opening gives numbers behind all
+    // that it has given (PROJECT_FORMAT `origins`), so the two give the same ones only with the same steps behind them
+    let other = App::new(Engine::with(Document::new(project())));
+    let is = |json: &str| unsaved::what_it_is(json.as_bytes()).unwrap();
     let music = |t: &T| -> Vec<(i64, i64)> {
         let q = t.seq();
         q.audio[1].clips.iter().map(|c| (rate().to_frame_round(c.start), rate().to_frame_round(c.end()))).collect()
@@ -539,13 +543,14 @@ fn a_ripple_keeps_sync_where_the_switch_is_on() {
             }
             t.undo();
             assert_eq!(t.json(), was, "{what}: undone");
+            assert_eq!(is(&was), is(&serde_json::to_string(&*other.engine.doc.snapshot()).unwrap()), "{what}: the same before");
             let mut a = args;
             if on {
                 a["keep_sync"] = json!(true);
             }
-            t.call("trim", a);
-            assert_eq!(by_hand, t.json(), "{what}, {on}: not the command");
-            t.undo();
+            other.call(&Ctx::none(), "trim", a.clone()).unwrap_or_else(|e| panic!("trim {a}: {e:#}"));
+            assert_eq!(is(&by_hand), is(&serde_json::to_string(&*other.engine.doc.snapshot()).unwrap()), "{what}, {on}: not the command");
+            assert!(other.engine.doc.undo());
         };
         // dragged in the editor and on the timeline
         t.cut();

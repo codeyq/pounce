@@ -1,30 +1,79 @@
 //! Folders that are watched (media-watch-folder): what is written into them from then on is imported, each file once, when it is whole: when it has stayed as it is for
-//! a while, is there to the end that it says itself, nobody writes into it any more, and it can be read.
+//! a while, is there to the end that it says itself, nobody writes into it any more, and it can be read. Pictures with numbers that a program writes one after
+//! another are one sequence. What came before it was whole (its writer paused longer than the folder waits) is taken up again whole, and says so (`MediaItem::grew`).
 use crate::Engine;
 use crate::import::{self, Watch};
 use crate::lapse::Numbers;
 use parking_lot::Mutex;
+use pn_base::numbered::Numbered as Name;
 use pn_base::*;
-use pn_model::Numbered;
-use std::collections::HashMap;
+use pn_model::{Grew, MediaItem, Numbered, Pictures};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::time::{Duration, Instant, SystemTime};
 
-/// So long a file must have stayed as it is, when it says itself how long it is and is there to its end; one that says nothing rests longer. One of which something is
-/// missing, or whose room was taken before all of it was written, is not whole and is not imported; a person can.
+/// So long a file must have stayed as it is, when it says itself how long it is and is there to its end. One that says nothing rests longer, one that may be silence or
+/// room that nothing was written to longer still. One of which something is missing is not whole and is not imported; a person can. A folder may wait longer
+/// (`Folder::wait`).
 pub const REST: Duration = Duration::from_secs(2);
-/// In halves of `REST`.
-fn rests(p: &Path) -> Option<u32> {
+/// Of a file that says how long it is; that does not, made of pieces that do; of any other such file; of one that ends with noughts; of one that has holes on the disk
+/// as well: in halves of `REST`.
+const SAYS_IT: u32 = 2;
+const PIECES: u32 = 5;
+const SAYS_NOTHING: u32 = 30;
+const NOUGHTS: u32 = 10;
+const HOLES: u32 = 120;
+/// The longest wait that a folder may be given.
+pub const LONGEST: Duration = Duration::from_secs(3600);
+/// Why a file is waited for, and for how long, in halves of `REST` (nothing: until it is another one).
+fn rests(p: &Path) -> (Why, Option<u32>) {
     use std::os::macos::fs::MetadataExt;
     // (what takes less room on the disk than it is long has holes, unless the system keeps it compressed: UF_COMPRESSED)
     let holes = std::fs::metadata(p).is_ok_and(|m| m.st_flags() & 0x20 == 0 && m.st_blocks() * 512 + (1 << 13) < m.len());
-    match pn_demux::whole::whole(p) {
-        _ if holes => None,
-        Some(false) => None,
-        None => Some(5),
-        Some(true) => Some(2),
+    let whole = pn_demux::whole::whole(p);
+    match (whole, if whole == Some(false) { None } else { pn_demux::whole::written(p, holes) }) {
+        (Some(false), _) => (Why::Short, None),
+        (_, Some(false)) => (Why::Room, None),
+        (_, None) if holes => (Why::Noughts, Some(HOLES)),
+        (None, _) => (Why::SaysNothing, Some(if pn_demux::whole::ends_with_a_piece(p) { PIECES } else { SAYS_NOTHING })),
+        (Some(true), None) => (Why::Noughts, Some(NOUGHTS)),
+        (Some(true), Some(true)) => (Why::Rests, Some(SAYS_IT)),
+    }
+}
+/// Why a file that is there has not come yet.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It changed a moment ago.
+    Rests,
+    /// There is less of it than it says.
+    Short,
+    /// Its room is there, and not all of its pictures.
+    Room,
+    /// It does not say how long it is.
+    SaysNothing,
+    /// It ends with noughts.
+    Noughts,
+    /// Another program has it open for writing.
+    Written,
+    /// It was whole, and could not be read.
+    Unreadable,
+    /// It is a picture of a sequence that is still being written.
+    Sequence,
+}
+impl Why {
+    pub fn id(self) -> &'static str {
+        match self {
+            Why::Rests => "rests",
+            Why::Short => "incomplete",
+            Why::Room => "room",
+            Why::SaysNothing => "no_end",
+            Why::Noughts => "zeros",
+            Why::Written => "written",
+            Why::Unreadable => "unreadable",
+            Why::Sequence => "sequence",
+        }
     }
 }
 /// A file of which something is missing is being written when it was written to not longer ago than this.
@@ -37,16 +86,80 @@ pub struct Folder {
     pub bin: Id,
     /// Proxies are rendered of what came.
     pub proxy: bool,
+    /// So long at least a file stands still before it comes; None: as long as its kind needs (`REST` and the rests by kind).
+    pub wait: Option<Duration>,
     /// The project that it is for (`Document::opened`).
     opened: u64,
 }
+impl Folder {
+    /// How long a file of a kind that rests `halves` stands still here before it comes.
+    fn rest(&self, rest: Duration, halves: u32) -> Duration {
+        (rest * halves / 2).max(self.wait.unwrap_or_default())
+    }
+}
 #[derive(Clone, Debug)]
 enum Seen {
-    /// It was there before, or was imported; its number on the volume.
-    Done(u64),
-    /// `whole`: how long it has to rest, once it was asked (nothing: it is not whole).
-    Grows { len: u64, changed: Option<SystemTime>, since: Instant, tried: bool, whole: Option<Option<u32>> },
+    /// It was there before, or was imported. `guess`: so long, without a word of its own that this is all of it.
+    Done { is: Option<Same>, guess: Option<u64> },
+    /// It was there before or was imported, and is not there any more.
+    Gone(Option<Same>),
+    Grows(Grows),
 }
+#[derive(Clone, Debug)]
+struct Grows {
+    len: u64,
+    changed: Option<SystemTime>,
+    since: Instant,
+    tried: bool,
+    /// Why it is waited for, and how long it has to rest, once that was asked (nothing: it is not whole).
+    whole: Option<(Why, Option<u32>)>,
+    why: Why,
+    /// Another one lay under its name and went away, or lies there no more.
+    anew: bool,
+    /// It was imported as if it was all of it, and goes on.
+    more: bool,
+}
+impl Grows {
+    fn new(len: u64, changed: Option<SystemTime>, since: Instant) -> Grows {
+        Grows { len, changed, since, tried: false, whole: None, why: Why::Rests, anew: false, more: false }
+    }
+}
+/// A file that is whole, as far as it can be known.
+pub struct Ready {
+    pub path: PathBuf,
+    /// Another one lay under its name and went away.
+    pub anew: bool,
+    /// The pool has the beginning of it.
+    pub more: bool,
+    /// It says nothing of its length.
+    guess: Option<u64>,
+    /// So long it stood still.
+    waited: Duration,
+}
+/// Pictures of a sequence whose newest ones are whole (and none comes after them).
+pub struct Run {
+    key: Key,
+    /// All of them that are there, by their numbers.
+    all: BTreeMap<i64, PathBuf>,
+    /// Those that came since it was taken last.
+    new: Vec<Ready>,
+    /// The item that it became before (or that its first picture became, alone).
+    item: Option<Id>,
+}
+/// The pictures that are one sequence: folder, what their names begin and end with.
+type Key = (PathBuf, String, String);
+fn key_of(p: &Path) -> Option<(Key, i64)> {
+    let (n, k) = Name::of(p)?;
+    Some(((n.dir, n.prefix, n.ext), k))
+}
+/// Pictures with numbers that are written one after another are the frames of a sequence: film (EXR, DPX, ...), and what a program writes; what a camera says it took
+/// is a photograph, documents and drawings are none.
+fn frames(p: &Path) -> bool {
+    const NONE: &[&str] = &["pdf", "ai", "eps", "svg", "psd", "psb", "json", "lottie", "gif"];
+    pn_media::is_image(p) && !NONE.contains(&file_ext(&p.to_string_lossy()).as_str()) && (pn_media::is_film(p) || pn_media::recorded_by(p).is_none())
+}
+/// More numbers than this missing end a sequence (`numbers::HOLE`).
+const HOLE: i64 = crate::numbers::HOLE;
 /// A file whatever it is called: its volume, its number there, its length and when it was written to.
 type Same = (u64, u64, u64, i64, i64);
 fn same(p: &Path) -> Option<Same> {
@@ -54,13 +167,22 @@ fn same(p: &Path) -> Option<Same> {
     let m = std::fs::metadata(p).ok()?;
     Some((m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
 }
-fn number(p: &Path) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(p).map_or(0, |m| m.ino())
+/// The same file, as it was (a volume that was away may have another number).
+fn still(a: &Option<Same>, b: &Option<Same>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if (a.1, a.2, a.3, a.4) == (b.1, b.2, b.3, b.4))
+}
+/// What is known of a folder.
+#[derive(Default)]
+struct State {
+    seen: HashMap<PathBuf, Seen>,
+    /// Whether the pictures that begin and end so are frames (`frames`), asked once.
+    kinds: HashMap<Key, bool>,
+    /// What the pictures of a sequence became.
+    items: HashMap<Key, Id>,
 }
 #[derive(Default)]
 pub struct Watched {
-    list: Mutex<Vec<(Folder, HashMap<PathBuf, Seen>)>>,
+    list: Mutex<Vec<(Folder, State)>>,
     /// What was imported or there before, by folder: under another name in it, it is no other recording.
     known: Mutex<HashMap<PathBuf, std::collections::HashSet<Same>>>,
     running: AtomicBool,
@@ -75,6 +197,8 @@ fn there(folder: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     let one = |p: PathBuf| std::fs::metadata(&p).ok().filter(|m| m.is_file()).map(|m| (p, m.len(), m.modified().ok()));
     files.into_iter().map(|f| f.0).filter(|p| media(p)).filter_map(one).collect()
 }
+/// What came of a folder: files, and the pictures of sequences.
+pub type Found = (Folder, Vec<Ready>, Vec<Run>);
 impl Watched {
     pub fn folders(&self) -> Vec<Folder> {
         self.list.lock().iter().map(|x| x.0.clone()).collect()
@@ -90,21 +214,21 @@ impl Watched {
             .into_iter()
             .map(|(p, len, changed)| {
                 let comes = written.contains(&p) || young(changed) && pn_demux::whole::whole(&p) == Some(false);
-                let is = if comes { Seen::Grows { len, changed, since: now, tried: false, whole: None } } else { Seen::Done(number(&p)) };
+                let is = if comes { Seen::Grows(Grows::new(len, changed, now)) } else { Seen::Done { is: same(&p), guess: None } };
                 (p, is)
             })
             .collect();
         // (what came while it was watched already is new)
         let again = self.list.lock().iter().any(|x| x.0.path == path);
         if !again {
-            self.known.lock().insert(path.to_path_buf(), seen.iter().filter(|s| matches!(s.1, Seen::Done(_))).filter_map(|s| same(s.0)).collect());
+            self.known.lock().insert(path.to_path_buf(), seen.iter().filter(|s| matches!(s.1, Seen::Done { .. })).filter_map(|s| same(s.0)).collect());
         }
-        let folder = Folder { path: path.to_path_buf(), bin, proxy: false, opened };
+        let folder = Folder { path: path.to_path_buf(), bin, proxy: false, wait: None, opened };
         let mut l = self.list.lock();
         match l.iter_mut().find(|x| x.0.path == folder.path) {
-            // (what it waits for goes on being waited for, and whether proxies are made of it stays as it is)
-            Some(x) => x.0 = Folder { proxy: x.0.proxy, ..folder },
-            None => l.push((folder, seen)),
+            // (what it waits for goes on being waited for; whether proxies are made of it, and how long it waits, stay as they are)
+            Some(x) => x.0 = Folder { proxy: x.0.proxy, wait: x.0.wait, ..folder },
+            None => l.push((folder, State { seen, ..Default::default() })),
         }
     }
     /// Whether proxies are rendered of what comes; none is watched there: false.
@@ -114,6 +238,13 @@ impl Watched {
         x.0.proxy = on;
         true
     }
+    /// How long at least a file stands still in it before it comes (None: as long as its kind needs); none is watched there: false.
+    pub fn wait(&self, path: &Path, wait: Option<Duration>) -> bool {
+        let mut l = self.list.lock();
+        let Some(x) = l.iter_mut().find(|x| x.0.path == path) else { return false };
+        x.0.wait = wait.map(|w| w.min(LONGEST));
+        true
+    }
     /// Watches it no more; none: none of them. How many were.
     pub fn end(&self, path: Option<&Path>) -> usize {
         let mut l = self.list.lock();
@@ -121,87 +252,318 @@ impl Watched {
         l.retain(|x| path.is_some_and(|p| x.0.path != p));
         n - l.len()
     }
+    /// What is there in a folder that is watched and has not come yet, and why.
+    pub fn waiting(&self, path: &Path) -> Vec<(PathBuf, Why)> {
+        let l = self.list.lock();
+        let of = |x: &State| x.seen.iter().filter_map(|(p, s)| if let Seen::Grows(g) = s { Some((p.clone(), g.why)) } else { None }).collect::<Vec<_>>();
+        let mut v = l.iter().find(|x| x.0.path == path).map_or(vec![], |x| of(&x.1));
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
     /// The files that are whole now and were not imported yet.
-    pub fn look(&self, now: Instant, rest: Duration) -> Vec<(Folder, Vec<PathBuf>)> {
+    pub fn look(&self, now: Instant, rest: Duration) -> Vec<Found> {
         let mut out = vec![];
         let known = self.known.lock();
-        for (folder, seen) in self.list.lock().iter_mut() {
-            let mut ready = vec![];
+        for (folder, state) in self.list.lock().iter_mut() {
+            let seen = &mut state.seen;
+            let mut ready: Vec<(PathBuf, Duration)> = vec![];
             let files = there(&folder.path);
-            for (p, len, changed) in files {
-                match seen.get_mut(&p) {
-                    // (what lies under its name now may be another file: one that is written anew is the same)
-                    Some(Seen::Done(ino)) if *ino == number(&p) => {}
-                    Some(Seen::Grows { len: l, changed: c, since, tried, whole }) if (*l, *c) == (len, changed) => {
-                        let for_ = now.saturating_duration_since(*since);
-                        if len > 0 && !*tried && for_ >= rest {
-                            // (asked once: what is in it is read for that)
-                            if whole.get_or_insert_with(|| rests(&p)).is_some_and(|n| for_ * 2 >= rest * n) {
-                                ready.push(p)
+            // what is gone: another one may come under its name
+            let here: std::collections::HashSet<&Path> = files.iter().map(|f| f.0.as_path()).collect();
+            for (_, s) in seen.iter_mut().filter(|s| !here.contains(s.0.as_path())) {
+                match s {
+                    Seen::Done { is, .. } => *s = Seen::Gone(*is),
+                    Seen::Grows(g) if g.more || g.anew => *s = Seen::Gone(None),
+                    _ => {}
+                }
+            }
+            seen.retain(|p, s| here.contains(p.as_path()) || matches!(s, Seen::Gone(_)));
+            for (p, len, changed) in &files {
+                let (len, changed) = (*len, *changed);
+                match seen.get_mut(p) {
+                    // (what lies under its name now may be another file: one that is written anew in its place is the same, and one that was taken for whole may go on)
+                    Some(Seen::Done { is: Some(x), guess }) if same(p).is_some_and(|s| s.1 == x.1) => {
+                        if guess.is_some_and(|g| len > g) {
+                            seen.insert(p.clone(), Seen::Grows(Grows { more: true, ..Grows::new(len, changed, now) }));
+                        } else if !still(&Some(*x), &same(p)) {
+                            // (written again in its place: another recording, or the same one again, which brings nothing)
+                            seen.insert(p.clone(), Seen::Grows(Grows { anew: true, ..Grows::new(len, changed, now) }));
+                        }
+                    }
+                    Some(Seen::Grows(g)) if (g.len, g.changed) == (len, changed) => {
+                        let for_ = now.saturating_duration_since(g.since);
+                        // (asked once it stood still for a moment: what is in it is read for that)
+                        if len > 0 && !g.tried && for_ >= rest / 4 {
+                            let (why, n) = *g.whole.get_or_insert_with(|| rests(p));
+                            g.why = why;
+                            if let Some(need) = n.map(|n| folder.rest(rest, n)).filter(|need| for_ >= *need) {
+                                ready.push((p.clone(), need))
                             }
                         }
                     }
+                    Some(Seen::Gone(is)) if still(is, &same(p)) => {
+                        let is = *is;
+                        seen.insert(p.clone(), Seen::Done { is, guess: None });
+                    }
                     old => {
-                        let here = old.is_none() && same(&p).is_some_and(|s| known.get(&folder.path).is_some_and(|k| k.contains(&s)));
-                        let now = if here { Seen::Done(number(&p)) } else { Seen::Grows { len, changed, since: now, tried: false, whole: None } };
-                        seen.insert(p, now);
+                        // (another file under the name of one that came, or of one that went away, is another recording unless it is the same one)
+                        let anew = matches!(old, Some(Seen::Gone(_) | Seen::Done { .. }) | Some(Seen::Grows(Grows { anew: true, .. })));
+                        let more = matches!(old, Some(Seen::Grows(Grows { more: true, .. })));
+                        let here = old.is_none() && same(p).is_some_and(|s| known.get(&folder.path).is_some_and(|k| k.contains(&s)));
+                        let now = if here { Seen::Done { is: same(p), guess: None } } else { Seen::Grows(Grows { anew, more, ..Grows::new(len, changed, now) }) };
+                        seen.insert(p.clone(), now);
                     }
                 }
             }
             // (nobody writes into them: asked once for all of them)
             if !ready.is_empty() {
-                let written = sys::written_by_others(&ready);
-                ready.retain(|p| !written.contains(p));
+                let written = sys::written_by_others(&ready.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+                ready.retain(|(p, _)| {
+                    let held = written.contains(p);
+                    if held && let Some(Seen::Grows(g)) = seen.get_mut(p) {
+                        g.why = Why::Written
+                    }
+                    !held
+                });
             }
-            for p in &ready {
-                if let Some(Seen::Grows { tried, .. }) = seen.get_mut(p) {
-                    *tried = true
+            // pictures of a sequence come together, when the newest of them are whole and nothing came after them
+            let mut runs: HashMap<Key, BTreeMap<i64, PathBuf>> = HashMap::new();
+            for (p, ..) in &files {
+                if let Some((k, n)) = key_of(p).filter(|_| pn_media::is_image(p)) {
+                    runs.entry(k).or_default().insert(n, p.clone());
                 }
             }
-            if !ready.is_empty() {
-                out.push((folder.clone(), ready))
+            let mut whole = vec![];
+            for (k, all) in runs {
+                // (what could not be read holds nothing back)
+                let growing: Vec<&PathBuf> = all.values().filter(|p| matches!(seen.get(*p), Some(Seen::Grows(g)) if !g.tried)).collect();
+                let item = state.items.get(&k).copied();
+                if growing.is_empty() || all.len() < 2 {
+                    continue;
+                }
+                if !*state.kinds.entry(k.clone()).or_insert_with(|| all.values().next().is_some_and(|p| frames(p))) {
+                    continue;
+                }
+                let taken = growing.iter().all(|p| ready.iter().any(|r| r.0 == **p));
+                let (mine, rest_of): (Vec<(PathBuf, Duration)>, Vec<(PathBuf, Duration)>) = ready.into_iter().partition(|r| all.values().any(|p| *p == r.0));
+                ready = rest_of;
+                if !taken {
+                    for p in &growing {
+                        if let Some(Seen::Grows(g)) = seen.get_mut(*p).filter(|_| mine.iter().any(|r| r.0 == **p)) {
+                            g.why = Why::Sequence
+                        }
+                    }
+                    continue;
+                }
+                let mut new = vec![];
+                for (p, waited) in mine {
+                    if let Some(Seen::Grows(g)) = seen.get_mut(&p) {
+                        g.tried = true;
+                        g.why = Why::Unreadable;
+                        new.push(Ready { path: p, anew: g.anew, more: false, guess: None, waited })
+                    }
+                }
+                whole.push(Run { key: k, all, new, item });
+            }
+            let mut found = vec![];
+            for (p, waited) in ready {
+                if let Some(Seen::Grows(g)) = seen.get_mut(&p) {
+                    g.tried = true;
+                    g.why = Why::Unreadable;
+                    let sure = g.whole.is_some_and(|w| w.0 == Why::Rests);
+                    found.push(Ready { path: p, anew: g.anew, more: g.more, guess: (!sure).then_some(g.len), waited })
+                }
+            }
+            if !found.is_empty() || !whole.is_empty() {
+                out.push((folder.clone(), found, whole))
             }
         }
         out
     }
-    fn done(&self, folder: &Path, p: &Path) {
+    fn done(&self, folder: &Path, r: &Ready) {
+        let is = same(&r.path);
         if let Some(x) = self.list.lock().iter_mut().find(|x| x.0.path == folder) {
-            x.1.insert(p.to_path_buf(), Seen::Done(number(p)));
+            x.1.seen.insert(r.path.clone(), Seen::Done { is, guess: r.guess });
         }
-        self.known.lock().entry(folder.to_path_buf()).or_default().extend(same(p));
+        self.known.lock().entry(folder.to_path_buf()).or_default().extend(is);
     }
+    /// What the pictures of a sequence became (or the first of them, alone).
+    fn became(&self, folder: &Path, key: Key, id: Id) {
+        if let Some(x) = self.list.lock().iter_mut().find(|x| x.0.path == folder) {
+            x.1.items.insert(key, id);
+        }
+    }
+}
+/// The pictures of a sequence from `first` on, as long as no more of them are missing than a sequence may miss.
+fn stretch(all: &BTreeMap<i64, PathBuf>, first: i64) -> u32 {
+    let mut last = first;
+    for k in all.keys().filter(|k| **k > first) {
+        if *k - last > HOLE + 1 {
+            break;
+        }
+        last = *k
+    }
+    (last - first + 1).clamp(1, u32::MAX as i64) as u32
 }
 /// Imports what is whole now; what cannot be read is tried again when it has changed. What came.
 pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
     let mut came = vec![];
-    for (folder, files) in e.watched.look(now, rest) {
+    for (folder, files, runs) in e.watched.look(now, rest) {
         if e.doc.opened() != folder.opened {
             e.watched.end(Some(&folder.path));
             continue;
         }
-        let paths: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let name = file_name(&folder.path.to_string_lossy()).to_string();
-        let how = Numbers { runs: Numbered::Auto, rate: None, parts: false };
-        let rep = match import::import_numbers(&e.doc, &paths, folder.bin, &[], &format!("Watch folder · {name}"), how, &Watch { opened: Some(folder.opened), ..Watch::none() }) {
-            Ok(r) => r,
-            Err(x) => {
-                logw!("watched", "{}: {x:#}", folder.path.display());
-                continue;
+        let label = format!("Watch folder · {name}");
+        let mut grown: Vec<Id> = vec![];
+        // of what was taken for whole, and goes on, the pool gets the rest
+        let (more, files): (Vec<Ready>, Vec<Ready>) = files.into_iter().partition(|r| r.more);
+        for r in more {
+            let path = r.path.to_string_lossy().into_owned();
+            let wait = Time::from_secs(r.waited.as_secs_f64());
+            let up = |p: &mut pn_model::Project| -> Result<Vec<Id>> {
+                let of: Vec<Id> = p.media.values().filter(|m| m.path == path).map(|m| m.id).collect();
+                for id in &of {
+                    let m = p.media_mut(*id)?;
+                    let was = m.imported().duration;
+                    (m.info, m.replaced, m.offline) = (import::facts(m, &r.path)?, None, false);
+                    taken_up(m, was, wait);
+                }
+                Ok(of)
+            };
+            match e.doc.edit_in(Some(folder.opened), None, &label, "", up) {
+                Ok((ids, _)) => {
+                    e.watched.done(&folder.path, &r);
+                    renewed(e, &[path.as_str()]);
+                    grown.extend(ids)
+                }
+                Err(x) => logw!("watched", "{path}: {x:#}"),
             }
-        };
-        let failed = |p: &str| rep.failed.iter().any(|f| f.0 == p);
-        files.iter().zip(&paths).filter(|(_, s)| !failed(s)).for_each(|(p, _)| e.watched.done(&folder.path, p));
-        if folder.proxy {
-            let p = e.doc.snapshot();
-            for m in rep.imported.iter().filter_map(|i| p.media.get(i)).filter(|m| m.info.has_video() && !m.info.is_still()) {
-                if let Err(x) = crate::proxies::generate(&e.exporter, &p, m, pn_media::VideoCodec::Prores422Proxy, 720, false) {
-                    logw!("watched", "{}: {x:#}", m.path);
+        }
+        // the pictures of sequences: what they became grows, else they come as one
+        let snap = e.doc.snapshot();
+        for run in runs {
+            let item = run.item.filter(|id| snap.media.contains_key(id));
+            let first = |m: &MediaItem| key_of(Path::new(&m.path)).map(|x| x.1);
+            match item.and_then(|id| Some((id, first(snap.media.get(&id)?)?))) {
+                Some((id, at)) => {
+                    // (what lay there before it came is left)
+                    let begins = run.new.iter().filter_map(|r| key_of(&r.path)).map(|x| x.1).fold(at, i64::min);
+                    let frames = stretch(&run.all, begins);
+                    let wait = run.new.iter().map(|r| r.waited).max().unwrap_or(rest);
+                    let wait = Time::from_secs(wait.as_secs_f64());
+                    let film = run.all.values().next().is_some_and(|p| pn_media::is_film(p));
+                    let rate = snap.active().map_or(snap.default_rate, |s| s.rate);
+                    let path = run.all[&begins].clone();
+                    let up = |p: &mut pn_model::Project| -> Result<()> {
+                        let m = p.media_mut(id)?;
+                        // (a picture that came alone was one picture of it)
+                        let was = (!m.info.is_still()).then(|| m.imported().duration);
+                        let named = m.name == crate::lapse::name(m).unwrap_or_else(|| file_name(&m.path).to_string());
+                        let rate = m.decode.rate.or((!film).then_some(rate));
+                        (m.path, m.decode.numbered, m.decode.rate) = (path.to_string_lossy().into_owned(), Numbered::Run, rate);
+                        m.info = pn_gpu::autorelease(|| import::facts_as(m, &path, Pictures::run(begins, frames)))?;
+                        let was = was.unwrap_or_else(|| m.info.video.first().map_or(Time::ZERO, |v| v.rate.frame_dur()));
+                        (m.replaced, m.offline) = (None, false);
+                        if named {
+                            m.name = crate::lapse::name(m).unwrap_or_else(|| file_name(&m.path).to_string())
+                        }
+                        taken_up(m, was, wait);
+                        Ok(())
+                    };
+                    match e.doc.edit_in(Some(folder.opened), None, &label, "", up) {
+                        Ok(_) => {
+                            run.new.iter().for_each(|r| e.watched.done(&folder.path, r));
+                            renewed(e, &run.all.values().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().iter().map(String::as_str).collect::<Vec<_>>());
+                            grown.push(id)
+                        }
+                        Err(x) => logw!("watched", "{}: {x:#}", path.display()),
+                    }
+                }
+                None => {
+                    let paths: Vec<String> = run.new.iter().map(|r| r.path.to_string_lossy().into_owned()).collect();
+                    let anew: Vec<PathBuf> = run.new.iter().filter(|r| r.anew).map(|r| r.path.clone()).collect();
+                    // (one alone is a picture; it becomes the sequence when the next one comes)
+                    let runs = if paths.len() > 1 { Numbered::Run } else { Numbered::Single };
+                    let how = Numbers { runs, rate: None, parts: false };
+                    match import::import_numbers(&e.doc, &paths, folder.bin, &[], &label, how, &Watch { opened: Some(folder.opened), anew: &anew, ..Watch::none() }) {
+                        Ok(rep) => {
+                            run.new.iter().filter(|r| !rep.failed.iter().any(|f| Path::new(&f.0) == r.path)).for_each(|r| e.watched.done(&folder.path, r));
+                            if let Some(id) = rep.imported.first().or(rep.existing.first()) {
+                                e.watched.became(&folder.path, run.key.clone(), *id)
+                            }
+                            came.extend(rep.imported.iter().copied());
+                            if folder.proxy {
+                                proxies(e, &rep.imported)
+                            }
+                        }
+                        Err(x) => logw!("watched", "{}: {x:#}", folder.path.display()),
+                    }
                 }
             }
         }
-        came.extend(rep.imported);
+        if folder.proxy {
+            proxies(e, &grown)
+        }
+        if files.is_empty() {
+            continue;
+        }
+        // (a picture with a number that comes alone is a picture: it becomes the sequence when the next one comes)
+        let (single, files): (Vec<Ready>, Vec<Ready>) = files.into_iter().partition(|r| key_of(&r.path).is_some() && frames(&r.path));
+        for (how, files) in [(Numbered::Auto, files), (Numbered::Single, single)] {
+            if files.is_empty() {
+                continue;
+            }
+            let paths: Vec<String> = files.iter().map(|r| r.path.to_string_lossy().into_owned()).collect();
+            let anew: Vec<PathBuf> = files.iter().filter(|r| r.anew).map(|r| r.path.clone()).collect();
+            let rep = match import::import_numbers(&e.doc, &paths, folder.bin, &[], &label, Numbers { runs: how, rate: None, parts: false }, &Watch { opened: Some(folder.opened), anew: &anew, ..Watch::none() }) {
+                Ok(r) => r,
+                Err(x) => {
+                    logw!("watched", "{}: {x:#}", folder.path.display());
+                    continue;
+                }
+            };
+            let failed = |p: &str| rep.failed.iter().any(|f| f.0 == p);
+            files.iter().zip(&paths).filter(|(_, s)| !failed(s)).for_each(|(r, _)| e.watched.done(&folder.path, r));
+            if how == Numbered::Single {
+                let p = e.doc.snapshot();
+                for m in rep.imported.iter().filter_map(|i| p.media.get(i)) {
+                    if let Some((k, _)) = key_of(Path::new(&m.path)) {
+                        e.watched.became(&folder.path, k, m.id)
+                    }
+                }
+            }
+            if folder.proxy {
+                proxies(e, &rep.imported)
+            }
+            came.extend(rep.imported);
+        }
     }
     came
+}
+/// Everything that was read of files that grew is of the whole from now on: readers and their indexes of damage, what pictures are named by (and so
+/// the pictures that are kept of them, and thumbnails), sound.
+fn renewed(e: &Engine, paths: &[&str]) {
+    pn_render::identity::look_again(paths.iter().map(Path::new));
+    e.frames.look_again(&paths.iter().copied().collect());
+    paths.iter().for_each(|p| e.sound.assets.renewed(p));
+}
+/// It was taken up again whole: what was measured of the part goes, and that it grew is said (the first time: how long it was when it came).
+fn taken_up(m: &mut MediaItem, was: Time, wait: Time) {
+    m.measured.clear();
+    if m.grew.is_none() {
+        m.grew = Some(Grew { was, wait })
+    }
+}
+/// Proxies of films that came, or were taken up again (the whole has other ends than its part: its proxy is another file).
+fn proxies(e: &Engine, ids: &[Id]) {
+    let p = e.doc.snapshot();
+    for m in ids.iter().filter_map(|i| p.media.get(i)).filter(|m| m.info.has_video() && !m.info.is_still()) {
+        match crate::proxies::generate(&e.exporter, &p, m, pn_media::VideoCodec::Prores422Proxy, 720, false) {
+            Ok((job, f)) => crate::proxies::attach_when_made(job, m.id, f),
+            Err(x) => logw!("watched", "{}: {x:#}", m.path),
+        }
+    }
 }
 /// Looks as long as folders are watched.
 pub fn run(e: &Arc<Engine>) {

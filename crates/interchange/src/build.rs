@@ -18,6 +18,8 @@ pub(crate) struct Cut {
     pub before: Time,
     pub after: Time,
     pub tr: Transition,
+    /// Its length and place are those of `tr` to the tick (Pounce said them beside units that have no place for them).
+    pub told: bool,
 }
 /// Until the tracks of a timeline have ids, one is named by its place among those of sound, from here on.
 pub(crate) const PLACE: Id = 1 << 52;
@@ -27,6 +29,8 @@ pub(crate) struct TrackDraft {
     pub track: Track,
     pub clips: Vec<Clip>,
     pub cuts: Vec<Cut>,
+    /// Samples a second that its cuts lie on (sound); 0: they lie on frames.
+    pub samples: u32,
 }
 impl TrackDraft {
     pub fn new(kind: TrackKind, name: &str) -> Self {
@@ -97,18 +101,77 @@ impl<'a> Import<'a> {
             if d.main {
                 report.sequences.push(id);
             }
-            let seq = Commit { p, res: &res, ids: &ids, notes: &mut self.notes, rate: FrameRate::default() }.sequence(
+            let seq = Commit { p, res: &res, ids: &ids, notes: &mut self.notes, rate: FrameRate::default(), samples: 0 }.sequence(
                 d,
                 id,
                 self.opts.bin,
                 self.size,
             );
-            p.add_sequence(seq);
+            p.add_sequence(exactly(seq));
         }
         (report.media_created, report.unresolved) = (res.created, res.unresolved);
         report.warnings = self.notes.into_vec();
         Ok(report)
     }
+}
+/// What a clip says of its place to the tick (AAF: `Pounce Place`).
+pub(crate) const PLACED: &str = "pounce place";
+/// A transition at the head of a clip that a document had no room for at all (AAF: `Pounce Head`).
+pub(crate) const HEADED: &str = "pounce head";
+/// Clips whose place was said to the tick (a sound written in units it does not lie on) are there, where it agrees with the units to a millisecond;
+/// fades are no longer than the clip.
+fn exactly(mut s: Sequence) -> Sequence {
+    let near = |a: Time, b: Time| (a - b).abs() <= Time::SECOND / 1000;
+    for t in s.audio.iter_mut() {
+        if !t.clips.iter().any(|c| c.others.as_ref().is_some_and(|o| o.get(PLACED).is_some() || o.get(HEADED).is_some())) {
+            continue;
+        }
+        let clips = &mut std::sync::Arc::make_mut(t).clips;
+        // (where each would be; one is moved only where it then lies between its neighbours as they are then)
+        let want: Vec<Option<(Time, Time, Time)>> = clips
+            .iter()
+            .map(|c| {
+                let v = c.others.as_ref().and_then(|o| o.get(PLACED))?;
+                let at = |k: &str| v.get(k).and_then(|x| x.as_i64()).map(Time);
+                let (a, b, src) = (at("start")?, at("end")?, at("src")?);
+                (b > a && near(a, c.start) && near(b, c.end())).then_some((a, b, src))
+            })
+            .collect();
+        let heads: Vec<Option<Transition>> = clips.iter().map(|c| c.others.as_ref().and_then(|o| o.get(HEADED)).and_then(|v| {
+            let mut tr: Transition = serde_json::from_value(serde_json::json!({"type": v.get("type")?, "params": v.get("params")?})).ok()?;
+            (tr.dur, tr.align) = (Time(v.get("dur")?.as_i64()?), v.get("align")?.as_f64()? as f32);
+            (tr.dur.0 > 0 && (0.0..=1.0).contains(&tr.align) && transitions::exists(&tr.kind)).then_some(tr)
+        })).collect();
+        for x in clips.iter_mut().filter(|c| c.others.as_ref().is_some_and(|o| o.get(PLACED).is_some() || o.get(HEADED).is_some())) {
+            std::sync::Arc::make_mut(x).others = None
+        }
+        // (in passes: one whose neighbour moves first may follow it)
+        let mut done = vec![false; clips.len()];
+        for _ in 0..3 {
+            for i in 0..clips.len() {
+                let Some((a, b, src)) = want[i].filter(|_| !done[i]) else { continue };
+                let before = i.checked_sub(1).map_or(Time(i64::MIN), |k| clips[k].end());
+                let after = clips.get(i + 1).map_or(Time(i64::MAX), |n| n.start);
+                if a < before || b > after {
+                    continue;
+                }
+                done[i] = true;
+                let x = std::sync::Arc::make_mut(&mut clips[i]);
+                // (the keys of its levels stay where they were on the timeline)
+                x.key_origin = x.key_origin + (a - x.start);
+                (x.start, x.dur, x.src_in) = (a, b - a, src.max(Time::ZERO));
+                x.fade_in = x.fade_in.min(x.dur);
+                x.fade_out = x.fade_out.min(x.dur - x.fade_in);
+            }
+        }
+        for (i, h) in heads.into_iter().enumerate() {
+            let touches = i > 0 && clips[i - 1].end() == clips[i].start;
+            if let Some(h) = h.filter(|_| touches && clips[i].head.is_none()) {
+                std::sync::Arc::make_mut(&mut clips[i]).head = Some(h)
+            }
+        }
+    }
+    s
 }
 pub(crate) fn sane_rate(r: FrameRate) -> bool {
     r.num > 0 && r.den > 0 && (1.0..=1000.0).contains(&r.fps())
@@ -183,6 +246,8 @@ struct Commit<'a> {
     ids: &'a [Id],
     notes: &'a mut Notes,
     rate: FrameRate,
+    /// Samples a second that cuts of the track lie on; 0: frames.
+    samples: u32,
 }
 impl Commit<'_> {
     fn sequence(&mut self, d: Draft, id: Id, bin: Id, size: (u32, u32)) -> Sequence {
@@ -273,8 +338,9 @@ impl Commit<'_> {
     fn tracks(&mut self, list: Vec<TrackDraft>, kind: TrackKind, links: &HashMap<Id, Id>) -> (Vec<TrackRef>, HashMap<Id, Id>) {
         let mut out: Vec<TrackRef> = vec![];
         let mut places = HashMap::new();
-        for (place, TrackDraft { mut track, clips, cuts }) in list.into_iter().enumerate() {
+        for (place, TrackDraft { mut track, clips, cuts, samples }) in list.into_iter().enumerate() {
             track.kind = kind;
+            self.samples = if kind == TrackKind::Audio { samples } else { 0 };
             let placed: Vec<Clip> = clips.into_iter().filter_map(|c| self.clip(c, links)).collect();
             let mut layers = self.layers(placed, &track.name);
             self.attach(&mut layers, cuts, kind == TrackKind::Audio);
@@ -379,9 +445,13 @@ impl Commit<'_> {
         c.markers.sort_by_key(|m| m.t);
         Some(c)
     }
+    /// The nearest place where a cut can be.
+    fn grid(&self, t: Time) -> Time {
+        if self.samples > 0 { pn_model::edit::on_sample(self.samples, t) } else { self.rate.snap(t) }
+    }
     /// Start and end on frames; the source moves along, so pictures stay where they were.
     fn snap(&mut self, c: &mut Clip, at: &str) -> Option<()> {
-        let (a, b) = (self.rate.snap(c.start), self.rate.snap(c.end()));
+        let (a, b) = (self.grid(c.start), self.grid(c.end()));
         if (a - c.start).abs().0 > 2 || (b - c.end()).abs().0 > 2 {
             self.notes.approximated("an edit between two frames: moved to the nearest frame", at);
         }
@@ -441,10 +511,15 @@ impl Commit<'_> {
             }
         }
         for cut in cuts {
-            let at = self.rate.snap(cut.at);
+            let at = self.grid(cut.at);
             let place = format!("{} at {}", cut.tr.kind, at.clock());
             let snap = |t: Time| if audio { t } else { self.rate.snap(t) };
-            let (before, after) = (snap(cut.before.clamp(Time::ZERO, LIMIT)), snap(cut.after.clamp(Time::ZERO, LIMIT)));
+            let (before, after) = if cut.told {
+                let b = Time((cut.tr.dur.0 as f64 * cut.tr.align.clamp(0.0, 1.0) as f64).round() as i64);
+                (b, cut.tr.dur - b)
+            } else {
+                (snap(cut.before.clamp(Time::ZERO, LIMIT)), snap(cut.after.clamp(Time::ZERO, LIMIT)))
+            };
             let mut tr = cut.tr;
             tr.dur = before + after;
             if tr.dur.0 <= 0 {
@@ -457,7 +532,7 @@ impl Commit<'_> {
                     self.notes.approximated("a transition before its clip: starts at the clip instead", &place);
                 }
                 // an alignment that already means this placement is kept as it is
-                if touches && (tr.dur.mul_f64(tr.align as f64) - before).abs().0 > 1000 {
+                if touches && !cut.told && (tr.dur.mul_f64(tr.align as f64) - before).abs().0 > 1000 {
                     tr.align = align_of(before, tr.dur);
                 }
                 layers[l][i].head = Some(tr);
@@ -509,7 +584,8 @@ impl Commit<'_> {
                 tr.align = if tr.align.is_finite() { tr.align.clamp(0.0, 1.0) } else { 0.5 };
             }
             let touches = i > 0 && clips[i - 1].end() == clips[i].start;
-            let free_before = if touches { clips[i - 1].dur - reach_in(clips, i - 1) } else { Time::ZERO };
+            // (of sound, two may meet inside a clip shorter than both, as the mixer plays them: three sounds at once)
+            let free_before = if !touches { Time::ZERO } else if audio { clips[i - 1].dur } else { clips[i - 1].dur - reach_in(clips, i - 1) };
             let Some(tr) = clips[i].head.clone() else { continue };
             let want_before = if touches { tr.dur.mul_f64(tr.align as f64) } else { Time::ZERO };
             let (before, after) = (want_before.min(free_before), (tr.dur - want_before).min(clips[i].dur));
@@ -556,6 +632,10 @@ fn here(c: &mut Clip) -> bool {
     c.fx.retain(|e| e.kind != "comp");
     let mut hit = n != c.fx.len() || c.comp != 0;
     c.comp = 0;
+    for t in c.head.iter_mut().chain(&mut c.tail).filter(|t| t.comp != 0) {
+        *t = Transition { dur: t.dur, align: t.align, off: t.off, ..Default::default() };
+        hit = true
+    }
     let mut free = |s: &mut ParamSet| {
         for id in s.links().map(|l| l.0.clone()).collect::<Vec<_>>() {
             hit |= s.unlink(&id);

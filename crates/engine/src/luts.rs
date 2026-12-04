@@ -14,7 +14,7 @@ pub fn content(path: &str) -> Option<u64> {
     if let Some(r) = READ.lock().as_ref().and_then(|r| r.get(path)).filter(|r| r.0 == stamp) {
         return Some(r.1);
     }
-    let data = std::fs::read(path).ok()?;
+    let data = pn_base::bounded::read(Path::new(path), pn_color::lut::MOST).ok()?;
     let id = hash64(&data, data.len() as u64);
     let mut g = READ.lock();
     let r = g.get_or_insert_default();

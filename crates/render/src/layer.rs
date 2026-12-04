@@ -39,6 +39,8 @@ pub(crate) mod bit {
     pub const ALPHA: u32 = 1024;
     /// Stabilised: sampled through `Setup::steady`.
     pub const STEADY: u32 = 2048;
+    /// Stabilised by turns that were recorded, through a lens or by columns.
+    pub const TURNED: u32 = 524288;
     /// Display light goes into a scene-referred output.
     pub const INVERSE: u32 = 4096;
     /// The look is applied to an HDR output.
@@ -51,6 +53,8 @@ pub(crate) mod bit {
     pub const COMPRESS: u32 = 131072;
     /// The rendering is ACES 2.0.
     pub const ACES: u32 = 65536;
+    /// The rendering is a view of an OpenColorIO configuration.
+    pub const OCIO: u32 = 262144;
 }
 /// Sampling patterns of the layer shader besides n×n boxes (`FC_TAPS`).
 pub(crate) mod taps {
@@ -146,6 +150,7 @@ pub(crate) struct Setup {
     pub look: Option<Tex>,
     /// What a rendering by ACES 2.0 reads.
     pub aces: Option<Arc<pn_color::aces2::Aces2>>,
+    pub ocio: Option<Arc<crate::ocio::Program>>,
     pub scissor: [u32; 4],
     /// Homographies of transform motion blur.
     pub path: Vec<M3>,
@@ -176,6 +181,7 @@ impl Setup {
             cam: None,
             look: None,
             aces: None,
+            ocio: None,
             scissor: [0, 0, ow, oh],
             path: vec![],
             steady: vec![],
@@ -193,7 +199,7 @@ impl Setup {
     pub fn unshown(&mut self) {
         self.out_kind = 0;
         self.bits &= !(bit::LOOK | bit::LUT_OUT | bit::INVERSE | bit::ACES);
-        (self.cam, self.look, self.aces) = (None, None, None)
+        (self.cam, self.look, self.aces, self.ocio) = (None, None, None, None)
     }
     /// Transform, crop, distortion, motion blur, sampling. False: nothing visible.
     fn place(&mut self, plan: &Plan, l: &Layer, p: &Prepared) -> bool {
@@ -256,7 +262,7 @@ impl Setup {
                 }
                 self.warnings.extend(s.why);
                 if !s.rows.is_empty() {
-                    self.bits = (self.bits | bit::STEADY) & !bit::IDENTITY;
+                    self.bits = (self.bits | bit::STEADY | if s.turned { bit::TURNED } else { 0 }) & !bit::IDENTITY;
                     u.flags[0] = s.per_frame;
                     u.stay_soft[1] = s.sized.unwrap_or(0.0) as f32;
                     self.steady = s.rows
@@ -372,7 +378,19 @@ impl Setup {
                 3
             }
             OutStage::Drt => {
-                u.drt = rendering();
+                match plan.ocio(st.node.gamut) {
+                    Some(Ok(p)) => {
+                        u.drt = p.uniform();
+                        self.bits |= bit::OCIO;
+                        self.ocio = Some(p)
+                    }
+                    other => {
+                        if let Some(Err(e)) = other {
+                            self.warnings.push(format!("OpenColorIO: {e}"))
+                        }
+                        u.drt = rendering()
+                    }
+                }
                 1
             }
             OutStage::Lut { out } => match luts::LutStore::global().texture(&l.pipeline.lut) {
@@ -563,6 +581,9 @@ impl Planes {
                         Some(AlphaMode::Straight) => ALPHA_STRAIGHT,
                         Some(AlphaMode::Premultiplied) => ALPHA_PREMULTIPLIED,
                     };
+                    if s.alpha == ALPHA_OPAQUE && s.kind == kind::YUVA {
+                        s.kind = kind::YUV
+                    }
                 }
             }
             Src::Rgba { tex, premul, opaque, of } => {
@@ -586,6 +607,8 @@ pub(crate) fn elsewhere(plan: &Plan, l: &Layer, w: u32, h: u32) -> bool {
     let at = Prepared::dst(plan);
     !geometry(&l.clip, l.local_t, sw, sh, &plan.seq, w, h).identity
         || l.clip.video.f(schemas::clip_video(), cv::DISTORT, l.local_t) != 0.0
+        // (around, in a picture of everything)
+        || l.clip.video.i(schemas::clip_video(), cv::SPHERE, l.local_t) != 0
         || !motion_path(plan, l, &at, w, h, &mut [0.0, 0.0, w as f64, h as f64]).is_empty()
 }
 fn motion_path(plan: &Plan, l: &Layer, p: &Prepared, ow: u32, oh: u32, bounds: &mut [f64; 4]) -> Vec<M3> {
@@ -779,7 +802,10 @@ pub(crate) fn bind_program(comp: &grade::Compiled, ops: &[[u32; 4]], s: &Setup, 
     f(6, &bytes(&s.path));
     f(7, &bytes(&s.steady));
     f(8, &bytes(&s.reduce));
-    f(9, &bytes(s.aces.as_ref().map_or(&[][..], |a| a.rows())));
+    f(9, &bytes(match &s.ocio {
+        Some(p) => p.rows(),
+        None => s.aces.as_ref().map_or(&[][..], |a| a.rows()),
+    }));
 }
 /// Textures of the layer shader; unused slots get dummies.
 pub(crate) fn bind_textures(s: &Setup, comp: &grade::Compiled, imgs: &[Tex], ext: bool, mut f: impl FnMut(usize, &Tex)) {

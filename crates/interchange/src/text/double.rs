@@ -2,6 +2,7 @@
 //! Python's codecs `cp949`, `cp950` and `cp932`: the entry (lead − first lead) × 191 + (trail − 0x40) is the UTF-16 code unit, little endian, 0 = none.
 use super::{Encoding, gb18030};
 use pn_base::*;
+use std::collections::HashMap;
 
 const TRAILS: usize = 191;
 static EUC_KR: &[u8; 125 * TRAILS * 2] = include_bytes!("euc_kr.bin");
@@ -54,53 +55,162 @@ pub(super) fn decode(b: &[u8], e: Encoding) -> Result<String> {
 }
 
 pub(super) const ALL: [Encoding; 5] = [Encoding::Gb18030, Encoding::EucKr, Encoding::Big5, Encoding::ShiftJis, Encoding::EucJp];
-/// The most frequent characters of each language.
-const CHINESE: &str = "的一是不了人我在有他这个们中来上大为和国说时要就出会可也你对生能";
-const TAIWAN: &str = "的一是不了人我在有他這個們中來上大為和國說時要就出會可也你對生能";
-const KOREAN: &str = "이다는에을고가의도하지나어사한기들로자서그리를라아니해있은일게시만인";
+/// The most frequent characters of Chinese (as GB2312 writes it), Korean, Chinese (as Big5 does) and Japanese (its kanji): three lines for each, the most frequent
+/// first. Counted with tools/qa/frequent.py from the readings of Unihan (kHanyuPinlu), the words of CLDR and the Universal Declaration of Human Rights in Unicode
+/// (Unicode License V3).
+static FREQUENT: std::sync::LazyLock<[HashMap<char, u8>; 4]> = std::sync::LazyLock::new(|| {
+    let l: Vec<&str> = include_str!("frequent.txt").lines().collect();
+    std::array::from_fn(|k| (0..3).flat_map(|t| l.get(k * 3 + t).into_iter().flat_map(|x| x.chars()).map(move |c| (c, t as u8))).collect())
+});
 /// How much of a language's text is of what kind, and how many characters that kind has: the probability of a character, as a logarithm.
 fn likely(e: Encoding, b: &[u8], c: char) -> f64 {
     let (lead, trail) = (b[0], b.get(1).copied().unwrap_or(0));
     let wide = trail >= 0xA1;
     let of = |share: f64, n: f64| (share / n).ln();
+    let tier = |k: usize| FREQUENT[k].get(&c).copied();
+    // (a place that nobody has given a character)
+    if ('\u{E000}'..='\u{F8FF}').contains(&c) {
+        return of(0.0001, 6400.0);
+    }
     match e {
-        Encoding::Gb18030 if CHINESE.contains(c) => of(0.35, 32.0),
-        Encoding::Gb18030 => match lead {
-            0xA1 | 0xA3 if wide => of(0.12, 188.0),
-            0xB0..=0xD7 if wide => of(0.5, 3755.0),
-            0xD8..=0xF7 if wide => of(0.02, 3008.0),
-            0xA4 | 0xA5 if wide => of(0.002, 169.0),
-            _ => of(0.008, 15000.0),
+        Encoding::Gb18030 => match tier(0) {
+            Some(0) => of(0.30, 100.0),
+            Some(1) => of(0.33, 500.0),
+            Some(_) => of(0.18, 1400.0),
+            None => match lead {
+                0xA1 | 0xA3 if wide => of(0.12, 188.0),
+                0xB0..=0xD7 if wide => of(0.03, 2000.0),
+                0xD8..=0xF7 if wide => of(0.02, 2800.0),
+                0xA4 | 0xA5 if wide => of(0.002, 169.0),
+                _ => of(0.004, 15000.0),
+            },
         },
-        Encoding::EucKr if KOREAN.contains(c) => of(0.45, 34.0),
-        Encoding::EucKr => match lead {
-            0xA1 | 0xA3 if wide => of(0.05, 188.0),
-            0xB0..=0xC8 if wide => of(0.47, 2350.0),
-            0xCA..=0xFD if wide => of(0.01, 4888.0),
-            _ => of(0.02, 9800.0),
+        Encoding::EucKr => match tier(1) {
+            Some(0) => of(0.43, 60.0),
+            Some(1) => of(0.36, 240.0),
+            Some(_) => of(0.10, 500.0),
+            None => match lead {
+                0xA1 | 0xA3 if wide => of(0.05, 188.0),
+                0xB0..=0xC8 if wide => of(0.03, 1550.0),
+                0xCA..=0xFD if wide => of(0.01, 4888.0),
+                _ => of(0.005, 9800.0),
+            },
         },
-        Encoding::Big5 if TAIWAN.contains(c) => of(0.35, 32.0),
-        Encoding::Big5 => match lead {
-            0xA1..=0xA3 => of(0.12, 400.0),
-            0xA4..=0xC6 => of(0.51, 5401.0),
-            _ => of(0.02, 7652.0),
+        Encoding::Big5 => match tier(2) {
+            Some(0) => of(0.32, 100.0),
+            Some(1) => of(0.33, 500.0),
+            Some(_) => of(0.16, 1000.0),
+            None => match lead {
+                0xA1..=0xA3 => of(0.12, 400.0),
+                0xA4..=0xC6 => of(0.04, 3900.0),
+                _ => of(0.02, 7652.0),
+            },
         },
         // Japanese, by what the character is
-        _ => match c {
-            'ぁ'..='ん' => of(0.5, 83.0),
-            'ァ'..='ー' => of(0.1, 90.0),
-            '\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF5E}' => of(0.08, 150.0),
-            '\u{FF61}'..='\u{FF9F}' => of(0.02, 63.0),
+        _ => match (c, tier(3)) {
+            ('ぁ'..='ん', _) => of(0.48, 83.0),
+            ('ァ'..='ー', _) => of(0.12, 90.0),
+            ('\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF5E}', _) => of(0.08, 150.0),
+            ('\u{FF61}'..='\u{FF9F}', _) => of(0.02, 63.0),
+            (_, Some(0)) => of(0.12, 100.0),
+            (_, Some(1)) => of(0.11, 400.0),
+            (_, Some(_)) => of(0.04, 700.0),
             // the frequent kanji stand first
-            '\u{4E00}'..='\u{9FFF}' if matches!((e, lead), (Encoding::ShiftJis, 0x88..=0x97) | (Encoding::EucJp, 0xB0..=0xCF)) => of(0.28, 2965.0),
-            '\u{4E00}'..='\u{9FFF}' => of(0.01, 3390.0),
+            ('\u{4E00}'..='\u{9FFF}', _) if matches!((e, lead), (Encoding::ShiftJis, 0x88..=0x97) | (Encoding::EucJp, 0xB0..=0xCF)) => of(0.02, 1800.0),
+            ('\u{4E00}'..='\u{9FFF}', _) => of(0.008, 3390.0),
             _ => of(0.01, 1000.0),
         },
     }
 }
+/// How usual it is that a text is in an encoding and does not say so: the tables of Excel and the texts of Notepad were in that of the Windows they were written on (936,
+/// 949, 950, 932), which EUC-JP is of none.
+fn usual(e: Encoding) -> f64 {
+    match e {
+        Encoding::Gb18030 => 1.5,
+        Encoding::EucKr | Encoding::ShiftJis => 0.5,
+        Encoding::EucJp => -1.5,
+        _ => 0.0,
+    }
+}
+/// How probable a text is that follows the rules of UTF-8 as one that is in UTF-8. Two bytes of Chinese or Korean can do so by chance, and are characters that hardly
+/// anybody writes then. None: they do not, or three bytes or four, which do not come about by chance.
+fn unicode(b: &[u8]) -> Option<f64> {
+    let s = std::str::from_utf8(b).ok().filter(|s| !s.is_ascii())?;
+    if s.chars().any(|c| c as u32 > 0x7FF) || s.chars().filter(|c| !c.is_ascii()).count() > 64 {
+        return None;
+    }
+    let of = |share: f64, n: f64| (share / n).ln();
+    // (which writing a letter is of)
+    let kind = |c: char| match c as u32 {
+        0x80..=0x24F => 1,
+        0x386..=0x3CE => 2,
+        0x400..=0x45F => 3,
+        0x5D0..=0x5EA => 4,
+        0x620..=0x64A => 5,
+        0x531..=0x587 => 6,
+        _ => 0,
+    };
+    let one = |c: char| match (c as u32, kind(c)) {
+        (0xC0..=0x17F, _) => if u8::try_from(c as u32).is_ok_and(|x| ACCENTS.contains(&x)) { of(0.06, 24.0) } else { of(0.02, 160.0) },
+        // (Vietnamese, Romanian, Azerbaijani, the words of Pinyin, signs of the Pacific and of those who write down sounds)
+        (0x1A0 | 0x1A1 | 0x1AF | 0x1B0 | 0x218..=0x21B | 0x18F | 0x259 | 0x1CD..=0x1DC | 0x2BB | 0x2BC | 0x2C8 | 0x2D0 | 0x250..=0x2AF, _) => of(0.002, 130.0),
+        (0x80..=0xBF, _) => of(0.02, 32.0),
+        (_, 2..=6) => of(0.5, 64.0),
+        (0x300..=0x36F, _) => of(0.01, 112.0),
+        _ => of(0.00001, 100.0),
+    };
+    // (Armenian is written by few, and two bytes of it are Chinese by chance)
+    let (mut sum, mut before) = (if s.chars().any(|c| kind(c) == 6) { -5.0 } else { 0.0 }, 0);
+    let b = s.as_bytes();
+    for (i, c) in s.char_indices() {
+        if c.is_ascii() {
+            sum += (0.5f64 / 95.0).ln();
+            continue;
+        }
+        let k = kind(c);
+        // (writings are not mixed within a text of some words; a letter of another one is not written beside a Latin one)
+        let latin = |j: Option<usize>| j.and_then(|j| b.get(j)).is_some_and(u8::is_ascii_alphabetic);
+        let beside = k >= 2 && (latin(i.checked_sub(1)) || latin(Some(i + c.len_utf8())));
+        sum += 0.5f64.ln() + one(c) + if before != 0 && k != before { -4.0 } else { 0.0 } + if beside { -3.0 } else { 0.0 };
+        before = k
+    }
+    // most files are in UTF-8
+    Some(sum + 4.0)
+}
+/// Letters that Western languages have beyond the plain ones, in Windows-1252: the frequent ones, then what they have besides.
+const ACCENTS: &[u8] = b"\xe9\xe8\xea\xe0\xe2\xe7\xee\xf4\xfb\xe4\xf6\xfc\xdf\xc4\xd6\xdc\xf1\xe1\xed\xf3\xfa\xe3\xe5\xf8";
+const MARKS: &[u8] = b"\x85\x91\x92\x93\x94\x96\x97\xab\xbb";
+/// How probable a text is as one of a Western language.
+fn western(b: &[u8]) -> f64 {
+    let one = |i: usize| {
+        let of = |share: f64, n: f64| (share / n).ln();
+        match b[i] {
+            c if c < 0x80 => of(0.5, 95.0),
+            // (two of them in a row are rare)
+            c => (if ACCENTS.contains(&c) { of(0.06, 24.0) } else if MARKS.contains(&c) { of(0.02, 9.0) } else { of(0.01, 95.0) }) + if i > 0 && b[i - 1] >= 0x80 { -3.0 } else { 0.0 },
+        }
+    };
+    (0..b.len()).map(one).sum()
+}
+/// Words of a Western language: nothing but its letters and marks, of which one in three has an accent at most (one in two, of a word or two).
+pub(super) fn short_western(b: &[u8]) -> bool {
+    let high = b.iter().filter(|c| **c >= 0x80).count();
+    let controls = b.iter().any(|c| *c < 0x20 && !b"\t\n\r\x0c".contains(c));
+    let known = |c: &u8| *c < 0x80 || *c >= 0xC0 || ACCENTS.contains(c) || MARKS.contains(c) || *c == 0x80;
+    !controls && high * (if b.len() <= 16 { 2 } else { 3 }) <= b.len() && b.iter().all(known) && !b.windows(3).any(|w| w.iter().all(|c| *c >= 0xC0))
+}
+/// A text that follows the rules of UTF-8 and is far more probable as one of another encoding: which, how sure that is, and which others. None: it is in UTF-8.
+pub(super) fn chance(b: &[u8]) -> Option<(Encoding, f32, Vec<Encoding>)> {
+    if b.is_ascii() || unicode(b).is_none() {
+        return None;
+    }
+    guess(b, false).filter(|g| g.0 != Encoding::Utf8)
+}
 /// What a text of these bytes is: the encoding that makes it the most probable, how sure that is (against the others that can read it at all), and those others,
-/// the most probable first. None: none of them reads it, or it would be the text of no language.
-pub(super) fn guess(b: &[u8]) -> Option<(Encoding, f32, Vec<Encoding>)> {
+/// the most probable first. None: none of them reads it, or it would be the text of no language. `one`: it can be one of one byte a character. A text that follows
+/// the rules of UTF-8 is one unless another one is far more probable.
+pub(super) fn guess(b: &[u8], one: bool) -> Option<(Encoding, f32, Vec<Encoding>)> {
+    let letter = |i: Option<usize>| i.and_then(|i| b.get(i)).is_some_and(u8::is_ascii_alphabetic);
     let mut found: Vec<(f64, bool, Encoding)> = ALL
         .into_iter()
         .filter_map(|e| {
@@ -112,15 +222,30 @@ pub(super) fn guess(b: &[u8]) -> Option<(Encoding, f32, Vec<Encoding>)> {
                     sum += (0.5f64 / 95.0).ln();
                 } else {
                     let p = likely(e, &b[i..i + k], c);
-                    (sum, far, n) = (sum + 0.5f64.ln() + p, far + p, n + 1);
+                    // (a letter right beside a character of two bytes is rare: there is a word of another language then, and within a Western word there always is one)
+                    let beside = [i.checked_sub(1), Some(i + k)].into_iter().filter(|x| letter(*x)).count() as f64;
+                    (sum, far, n) = (sum + 0.5f64.ln() + p - 2.3 * beside, far + p, n + 1);
                 }
                 i += k;
             }
-            Some((sum, n > 0 && far / n as f64 > -10.0, e))
+            // (a character or two can be a rare name; a text has others)
+            let least = match n {
+                1 => -12.5,
+                2..=8 => -11.0,
+                _ => -10.0,
+            };
+            Some((sum + usual(e), n > 0 && far / n as f64 > least, e))
         })
         .collect();
+    if one {
+        found.push((western(b), true, Encoding::Windows1252))
+    }
+    if let Some(p) = unicode(b) {
+        found.push((p, true, Encoding::Utf8))
+    }
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let best = *found.iter().find(|f| f.1)?;
+    // (where it can be a Western text, what is more probable than that is a text)
+    let best = *found.iter().find(|f| f.1 || one)?;
     // (characters of a text follow from one another: what they say counts half)
     let rest: f64 = found.iter().filter(|f| f.2 != best.2).map(|f| (0.5 * (f.0 - best.0)).exp()).sum();
     let sure = (1.0 / (1.0 + rest)).clamp(0.0, 0.99);
@@ -177,24 +302,45 @@ mod tests {
             (Encoding::EucJp, "彼は何も言わずに行ってしまった。", b"\xc8\xe0\xa4\xcf\xb2\xbf\xa4\xe2\xb8\xc0\xa4\xef\xa4\xba\xa4\xcb\xb9\xd4\xa4\xc3\xa4\xc6\xa4\xb7\xa4\xde\xa4\xc3\xa4\xbf\xa1\xa3"),
         ];
         for (e, s, b) in all {
-            let (is, sure, _) = guess(b).unwrap_or_else(|| panic!("{s}"));
+            let (is, sure, _) = guess(b, false).unwrap_or_else(|| panic!("{s}"));
             assert_eq!((is, decode(b, e).unwrap().as_str()), (e, s), "{sure}");
             assert!(sure > 0.5, "{s}: {sure}");
         }
         for k in 0..5 {
             let (e, long) = (all[4 * k].0, all[4 * k + 1..4 * k + 4].iter().flat_map(|x| x.2.iter().copied().chain(*b"\r\n")).collect::<Vec<u8>>());
-            let (is, sure, others) = guess(&long).unwrap();
+            let (is, sure, others) = guess(&long, false).unwrap();
             assert!(is == e && sure >= 0.99 && !others.contains(&e), "{e:?} {is:?} {sure}");
         }
         // one character is no proof, plain characters and noise are nothing
-        let (_, sure, others) = guess(b"\xb0\xa1").unwrap();
+        let (_, sure, others) = guess(b"\xb0\xa1", false).unwrap();
         assert!(sure < 0.9 && others.len() >= 2, "{sure} {others:?}");
-        assert!(guess(b"plain").is_none() && guess(b"\xff\xff").is_none());
+        assert!(guess(b"plain", false).is_none() && guess(b"\xff\xff", false).is_none());
         // the letters of other alphabets are no text of these, few accents are none either
         for other in [&b"\xcf\xf0\xe8\xe2\xe5\xf2, \xea\xe0\xea \xe4\xe5\xeb\xe0? \xc2\xf1\xb8 \xf5\xee\xf0\xee\xf8\xee."[..], b"D\xe9j\xe0 vu, o\xf9 \xe9tait-elle all\xe9e ?", b"Stra\xdfe \xfcber M\xfcnchen"] {
-            assert!(guess(other).is_none(), "{:?}", guess(other));
+            assert!(guess(other, false).is_none(), "{:?}", guess(other, false));
         }
         let noise: Vec<u8> = (0..400u32).map(|i| 0xA1 + ((i.wrapping_mul(2_654_435_761) >> 13) % 94) as u8).collect();
-        assert!(guess(&noise).is_none_or(|g| g.1 < 1.0));
+        assert!(guess(&noise, false).is_none_or(|g| g.1 < 1.0));
+    }
+    /// Short texts of Western languages beside those of two bytes that could be the same bytes.
+    #[test]
+    fn western_texts_are_told_apart() {
+        let w: [&[u8]; 8] = [b"Text\n\xc4rger\n", b"Name\nM\xfcller\nGr\xf6\xdfe\n", b"fa\xe7ade", b"na\xefve, d\xe9j\xe0 vu", b"S\xe3o Paulo, Jo\xe3o", b"Title\n\x93Fr\xfchling\x94 \x96 ein Film\n", b"El ni\xf1o peque\xf1o", b"Sm\xf8rrebr\xf8d"];
+        for b in w {
+            assert_eq!(guess(b, true).unwrap().0, Encoding::Windows1252, "{b:x?}")
+        }
+        let two: [(Encoding, &[u8]); 7] = [
+            (Encoding::Gb18030, b"Text\n\xc4\xe3\xba\xc3\n"),
+            // (the second byte of the middle one is a letter)
+            (Encoding::Gb18030, b"Name\n\xd6\xec\xe9\x46\xbb\xf9\n"),
+            (Encoding::Gb18030, b"\xbd\xf1\xcc\xec\xd3\xc3iPhone\xc5\xc4"),
+            (Encoding::Big5, b"Title\n\xc1\x63\xc5\xe9\xa4\xa4\xa4\xe5\xa6\x72\xb9\xf5\n"),
+            (Encoding::Big5, b"a,b\n1,\xa4\x6a\n"),
+            (Encoding::ShiftJis, b"Title\n\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd\n"),
+            (Encoding::EucKr, b"Text\n\xbe\xc8\xb3\xe7\xc7\xcf\xbc\xbc\xbf\xe4\n"),
+        ];
+        for (e, b) in two {
+            assert_eq!(guess(b, true).unwrap().0, e, "{b:x?}")
+        }
     }
 }

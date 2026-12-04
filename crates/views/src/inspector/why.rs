@@ -90,6 +90,7 @@ pub fn requests(ui: &mut Ui, s: &mut Session) {
             }
             ParamAct::LinkTo(source) => link(s, ui, &q.addr, &source),
             ParamAct::GoToSource => go_to_source(s, ui, &q.addr),
+            ParamAct::Formula => super::formulas::ask(s, ui, q.addr.split(['[', '@']).next().unwrap_or("")),
             ParamAct::Expr(_) => {
                 ui.held_back(tr("param.no_expressions").text);
                 s.toast(ui, Toast::new(ToastKind::Info, tr("param.no_expressions").text))
@@ -117,6 +118,11 @@ fn link(s: &mut Session, ui: &mut Ui, follower: &str, source: &str) {
 fn go_to_source(s: &mut Session, ui: &mut Ui, addr: &str) {
     let Some((o, t, id)) = s.param_at(addr) else { return };
     let Some(text) = s.table_ref(&o, t).and_then(|r| r.set.link(&id).map(|e| e.text.to_string())) else { return };
+    // more than a name: the text itself
+    if text.contains([' ', '(', '+', '-', '*', '/', '|']) && !text.starts_with("@comp") {
+        super::formulas::ask(s, ui, addr);
+        return;
+    }
     let source = text.trim_start_matches('@');
     let source = match (source.strip_prefix("comp/"), &o) {
         (Some(n), Obj::CompNode(c, _)) => format!("comp:{c}/{n}"),

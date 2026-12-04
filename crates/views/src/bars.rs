@@ -24,6 +24,14 @@ pub const STRINGS: &[Entry] = &[
     ("bar.never_saved", "Never saved", "从未存储"),
     ("bar.writing", "Saving", "正在存储"),
     ("bar.read_only", "Opened read-only", "以只读方式打开"),
+    ("bar.read_only_chip", "Read-only", "只读"),
+    ("bar.read_only_why", "Edits are refused and nothing is written. Save a copy to change it", "无法编辑，也不会写入；如需修改请存储副本"),
+    ("bar.shared", "Open on several computers", "多台电脑同时打开"),
+    ("bar.shared_with", "Open here as well", "同时打开者"),
+    ("bar.shared_alone", "Nobody else has it open", "没有其他人打开"),
+    ("bar.shared_locks", "Kept from others", "已锁定"),
+    ("bar.shared_news", "Others have saved changes", "他人已存储更改"),
+    ("bar.projects", "Open projects", "打开的项目"),
     ("bar.autosave", "Saved by itself {n} s after the last change", "最后一次更改 {n} 秒后自动存储"),
     ("bar.journaled", "Every change is in the journal", "每次更改都已写入日志"),
     ("bar.auto", "Auto", "自动"),
@@ -87,6 +95,9 @@ pub struct Bars {
 }
 /// Short name of a colour space: "S-Log3", "DI", "709 2.4".
 pub fn short_space(id: &str) -> String {
+    if let Some(u) = pn_color::closed(id) {
+        return u.name.into();
+    }
     match pn_color::find_space(id).map(|s| s.id) {
         Some("davinci-intermediate") => "DI".into(),
         Some("rec709") => "709 2.4".into(),
@@ -229,6 +240,7 @@ impl Bars {
         let rate = seq.as_ref().map(|q| rate_text(q));
         let res = resolution_text(s);
         let ag = agent::chip(s, t);
+        let several = s.app.engine.doc.several();
         let pw = (ui.draw.text.width(&project, T12.weight(600)).ceil() + 2.0).clamp(16.0, 240.0);
         let tw = (ui.draw.text.width(&timeline, T12).ceil() + 24.0).clamp(60.0, 240.0);
         let pipe_full = pipe.as_ref().map(|p| if p.auto { format!("{} {}", p.full, tr("bar.auto")) } else { p.full.clone() });
@@ -252,7 +264,7 @@ impl Bars {
             let ac = chip_w(ui, true, if step >= 1 { "" } else { &ag.text }, false);
             let right: f32 =
                 [pc, hc, rc, sc, ac].iter().filter(|x| **x > 0.0).map(|x| x + 4.0).sum::<f32>() + 3.0 * 28.0 + 2.0 * 4.0 + 12.0;
-            let left = x0 - r.x + 28.0 + 4.0 + p + 10.0 + 4.0 + q + 8.0 + 10.0;
+            let left = x0 - r.x + 28.0 + 4.0 + p + if several { 18.0 } else { 0.0 } + 10.0 + 4.0 + q + 8.0 + 10.0;
             ([p, q, pc, hc, rc, sc, ac], left + 24.0 + right)
         };
         let mut step = 0;
@@ -270,6 +282,10 @@ impl Bars {
         x += 32.0;
         self.name(s, ui, rect(x, cy - 11.0, pw, 22.0), Obj::Project, &project, T12.weight(600), "project", tr("bar.project").text);
         x += pw;
+        if several {
+            self.projects(s, ui, rect(x, cy - 11.0, 16.0, 22.0));
+            x += 18.0;
+        }
         ui.draw.icon(rect(x, cy - 5.0, 10.0, 10.0), "chevron_right", 10.0, t.text_4);
         x += 14.0;
         let nr = rect(x, cy - 11.0, tw - 22.0, 22.0);
@@ -280,6 +296,19 @@ impl Bars {
         self.timelines(s, ui, rect(x + tw - 18.0, cy - 11.0, 20.0, 22.0));
         x += tw + 8.0;
         self.unsaved(s, ui, rect(x - 2.0, cy - 10.0, 14.0, 20.0));
+        x += 16.0;
+        // (said in words: nothing that is done here is kept)
+        if s.app.engine.doc.reading() {
+            let text = tr("bar.read_only_chip").text;
+            let w = ui.draw.text.width(text, T11.weight(600)).ceil() + 14.0;
+            let r = rect(x, cy - 9.0, w, 18.0);
+            ui.draw.rrect(r, R3, t.warn.alpha(0.18));
+            ui.draw.text_in(r, text, T11.weight(600), t.warn, Align::Center);
+            let id = ui.make_id("readonly");
+            let o = ui.interact(r, id, Sense::HOVER);
+            ui.node(id, "readonly", r, Role::Badge, text, |_| {});
+            ui.tooltip(&o, tr("bar.read_only").text, None, Some(tr("bar.read_only_why").text));
+        }
         // ---------------------------------------------------------------- right
         let mut x = r.r() - 12.0;
         let mut put = |w: f32, h: f32| {
@@ -444,7 +473,12 @@ impl Bars {
         }
         let extra = match o {
             Obj::Project => {
-                Menu::new().cmds(&["project.settings", "project.save", "project.saveCopy", "project.versions", "project.archive"]).sep().cmds(&["project.new", "project.open", "project.close"])
+                Menu::new()
+                    .cmds(&["project.settings", "project.save", "project.saveCopy", "project.revert", "project.versions", "project.archive", "project.seal"])
+                    .cmds(&["ocio.config", "ocio.cg", "ocio.studio", "ocio.none"])
+                    .sub(format!("{}##menu.shared", tr("menu.shared").text), Menu::new().cmds(&["project.merge", "project.share", "project.refresh"]))
+                    .sep()
+                    .cmds(&["project.new", "project.open", "project.openBeside", "project.openReadOnly", "project.next", "project.close"])
             }
             Obj::Timeline(i) => menus::timeline_items(s, i),
             _ => Menu::new(),
@@ -452,6 +486,31 @@ impl Bars {
         menus::object_menu(s, ui, &resp, &o, extra);
     }
     /// Control that lists timelines with search.
+    /// Those that are open: pressed, another one is worked in.
+    fn projects(&mut self, s: &mut Session, ui: &mut Ui, r: Rect) {
+        let t = ui.theme;
+        let id = ui.make_id("projects");
+        let o = ui.interact(r, id, Sense::PART);
+        if o.hovered {
+            ui.draw.rrect(r, R3, t.bg_hover);
+        }
+        ui.draw.icon(r, "chevron_down", 10.0, if o.hovered { t.text_1 } else { t.text_3 });
+        let name = tr("bar.projects").text;
+        ui.node(id, "projects", r, Role::Button, name, |_| {});
+        ui.tooltip(&o, name, None, None);
+        let menu = || {
+            let m = Menu::new();
+            s.app.engine.doc.open_projects().iter().fold(m, |m, x| {
+                let said = if x.unsaved { format!("{} ·", x.name) } else { x.name.clone() };
+                m.item(&format!("project.{}", x.id), &said).checked(x.active)
+            })
+        };
+        if let Some(v) = ui.menu_button(&o, menu)
+            && let Some(id) = v.strip_prefix("project.").and_then(|v| v.parse::<u64>().ok())
+        {
+            crate::leave::go(s, ui, crate::leave::To::Activate(id))
+        }
+    }
     fn timelines(&mut self, s: &mut Session, ui: &mut Ui, r: Rect) {
         let t = ui.theme;
         let id = ui.make_id("timelines");
@@ -537,7 +596,8 @@ impl Bars {
         let writing = s.files.busy();
         let bad = s.files.error().is_some();
         let untouched = crate::notes::unsaved(s);
-        if !(s.files.unsaved() || writing || s.files.read_only) {
+        let shared = s.app.engine.doc.shared().is_some();
+        if !(s.files.unsaved() || writing || s.files.read_only || shared) {
             // its place stays reserved; nothing to press
             self.run = None;
             return;
@@ -552,6 +612,8 @@ impl Bars {
             ui.draw.ring(c, 4.0, 2.0, t.accent);
         } else if s.files.read_only {
             ui.draw.icon(rect(c.x - 5.0, c.y - 5.0, 10.0, 10.0), "lock", 10.0, t.warn);
+        } else if shared && !s.files.unsaved() {
+            ui.draw.icon(rect(c.x - 5.0, c.y - 5.0, 10.0, 10.0), "server", 10.0, t.text_2);
         } else {
             ui.draw.circle(c, 3.0, if bad { t.err } else { t.text_2 });
         }
@@ -561,6 +623,8 @@ impl Bars {
             tr("bar.read_only")
         } else if let Some(u) = &untouched {
             u.0
+        } else if shared && !s.files.unsaved() {
+            tr("bar.shared")
         } else {
             tr("bar.unsaved")
         };
@@ -974,7 +1038,44 @@ fn saved_text(s: &Session) -> String {
         None => s.f.p.path.clone(),
     }
 }
+/// Who else has the film open, what is locked, whether they have saved.
+fn shared_pop(s: &mut Session, ui: &mut Ui) {
+    let Some(x) = s.app.engine.doc.shared() else { return };
+    title(ui, tr("bar.shared_with").text);
+    let (present, locks) = x.lately(&s.f.p);
+    let others: Vec<_> = present.into_iter().filter(|p| !p.me).collect();
+    if others.is_empty() {
+        note(ui, tr("bar.shared_alone").text);
+    }
+    for p in others.iter().take(8) {
+        pair(ui, &p.who.to_string(), &p.at);
+    }
+    if !locks.is_empty() {
+        title(ui, tr("bar.shared_locks").text);
+        for l in locks.iter().take(8) {
+            pair(ui, &l.name, &l.by.to_string());
+        }
+    }
+    if s.app.engine.doc.changed_on_disk().is_some() {
+        note(ui, tr("bar.shared_news").text);
+    }
+    ui.row(22.0, |ui| {
+        Button::cmd("project.refresh").show(ui);
+    });
+    ui.row(22.0, |ui| {
+        Button::cmd("project.share").show(ui);
+    });
+}
 fn unsaved_pop(s: &mut Session, ui: &mut Ui) {
+    shared_pop(s, ui);
+    if s.app.engine.doc.reading() {
+        title(ui, tr("bar.read_only").text);
+        note(ui, tr("bar.read_only_why").text);
+        ui.row(22.0, |ui| {
+            Button::cmd("project.saveCopy").show(ui);
+        });
+        return;
+    }
     crate::notes::state(s, ui);
     if s.files.untouched().is_none() || s.files.read_only {
         title(ui, tr(if s.files.read_only { "bar.read_only" } else { "bar.unsaved" }).text);

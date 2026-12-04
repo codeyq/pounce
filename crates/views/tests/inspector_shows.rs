@@ -385,7 +385,7 @@ fn a_timeline_is_set_up_in_its_inspector() {
     assert_eq!(size(&r), (1920, 1080));
     // the colour output is chosen from the list of outputs; peak and targets are numbers
     let outputs = path(&r, "timeline∕color/output/value");
-    r.run(&format!("scroll edit/inspector/body/scroll 0 -160\nwait 0.3\nclick {outputs}\nwait 0.3"));
+    r.run(&format!("scroll edit/inspector/body/scroll 0 -220\nwait 0.3\nclick {outputs}\nwait 0.3"));
     assert!(r.all(|n| n.role == Role::MenuItem).len() > 4, "{}", r.h.dump());
     r.run("key escape");
     r.sh.s.app.call(&Ctx { actor: "person", ..Ctx::none() }, "timeline", json!({"op": "settings", "timeline": "timeline:900", "values": {"output": "pq", "loudness_lufs": -23}})).unwrap();

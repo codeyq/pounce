@@ -326,6 +326,12 @@ impl Face {
         // SAFETY: a valid font, no transform.
         unsafe { self.0.path_for_glyph(gid, std::ptr::null()) }.map_or(vec![], |p| segments(&p))
     }
+    /// The same without lines that cross: what overlaps is one.
+    pub(crate) fn glyph_area(&self, gid: u16) -> Vec<Seg> {
+        // SAFETY: a valid font, no transform.
+        let Some(p) = (unsafe { self.0.path_for_glyph(gid, std::ptr::null()) }) else { return vec![] };
+        segments(&CGPath::new_copy_by_normalizing(Some(&p), false).unwrap_or(p))
+    }
     pub fn is_last_resort(&self) -> bool {
         self.name() == "LastResort"
     }

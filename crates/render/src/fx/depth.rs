@@ -19,8 +19,16 @@ const OPEN: f32 = 170.0;
 /// Nothing is spread further.
 const MOST: f32 = 120.0;
 
+/// Recorded depth as a map: 1 is nearest, turned as its picture is. `rows`: black, scale, more is farther away, how it is turned; where it lies in the plane.
+pub(crate) fn nearness(c: &mut Ctx, t: &Tex, rows: [[f32; 4]; 2], w: u32, h: u32) -> Result<Tex> {
+    c.pass(&M, "dp_recorded").ins(&[t]).u(&rows).at(w, h, fmt::R16F)
+}
 /// The depth along the edges of the picture, as much as is asked for.
-fn along_edges(c: &mut Ctx, t: &Tex, d: &Tex, share: f32) -> Result<Tex> {
+pub(super) fn along_edges(c: &mut Ctx, t: &Tex, d: &Tex, share: f32) -> Result<Tex> {
+    along(c, t, d, share, 256.0)
+}
+/// The same of something that has so many cells across.
+pub(super) fn along(c: &mut Ctx, t: &Tex, d: &Tex, share: f32, cells: f32) -> Result<Tex> {
     if share <= 0.0 {
         return Ok(d.clone());
     }
@@ -28,8 +36,8 @@ fn along_edges(c: &mut Ctx, t: &Tex, d: &Tex, share: f32) -> Result<Tex> {
     let f = if h >= 1080 { 4 } else if h >= 400 { 2 } else { 1 };
     let u = [[f as f32, 1.0 / f as f32, share, 0.0]];
     let pair = c.pass(&M, "dp_pair").ins(&[t, d]).u(&u).at(w.div_ceil(f), h.div_ceil(f), fmt::RGBA16F)?;
-    // the edges of a map lie up to so far beside those of the picture: a cell of it, 256 of them across
-    let s = (w as f32 / 256.0 * 3.0 / f as f32).max(1.0);
+    // the edges of a map lie up to so far beside those of the picture: a cell of it
+    let s = (w as f32 / cells * 3.0 / f as f32).max(1.0);
     let mean = blur::gaussian(c, &pair, s, s)?;
     let line = c.pass(&M, "dp_line").ins(&[&mean]).at(mean.width(), mean.height(), Fmt::RG16Float)?;
     let line = blur::gaussian(c, &line, s * 0.7, s * 0.7)?;

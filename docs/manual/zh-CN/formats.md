@@ -32,19 +32,22 @@ DJI 的低分辨率副本（LRF）和其他相机放在旁边的副本，画面�
 | H.265 | 8 与 10 位 4:2:0，10 位 4:2:2 与 4:4:4，Alpha；12 位用软件解码 |
 | ProRes | 全部类型，含 Alpha |
 | ProRes RAW、RAW HQ | 由 Pounce 显影，可调曝光、色温、色调、高光；用生成文件测量过，还没有用真实素材 |
-| AV1、VP9、MPEG-4 Simple Profile、Motion JPEG | 8 位，编码支持的还有 10 位 |
+| AV1、VP9 | 8、10、12 位，4:0:0 到 4:4:4；芯片能解就用芯片，否则用处理器 |
+| CinemaDNG | 写明帧率或时间码的序列，8 到 16 位，无压缩或无损压缩，带卷号；由 Pounce 显影，设置与 ProRes RAW 相同；其他传感器和有损的由 macOS 显影；用生成文件测量过，还没有用真实素材 |
+| MPEG-4 Simple Profile、Motion JPEG | 8 位 |
 | MPEG-2 | 4:2:0 与 4:2:2：XDCAM 与 XDCAM HD422、HDV、节目流与传输流 |
 | DV | DV、DVCPRO、DVCPRO 50；DVCPRO HD 需系统有解码器 |
 | 无压缩 | MOV：v210、2vuy、yuvs。AVI：v210、UYVY、YUY2、I420、YV12、RGB（1 到 32 位）|
 | DNxHD、DNxHR | 4:2:2、4:4:4 与 RGB，8 到 12 位，由 Pounce 解码，含 Alpha（写在行内的 Alpha 只用生成的文件试过） |
 | 照片与图像 | JPEG、PNG、TIFF、HEIC、EXR、DPX（8 到 16 位）、Cineon，相机 RAW（NEF、ARW、DNG 及 macOS 能显影的其他格式），PSD 与 PSB、SVG、PDF |
 | 序列 | 编号的图片，作为静帧或一个片段；最多十个缺号会写明 |
-| 动图 | GIF、APNG、WebP |
-| 声音 | AAC、PCM 16 位到 32 位浮点、ALAC、MP3、FLAC、Opus、AC-3；8 到 192 kHz，单声道到 7.1 |
-| 封装 | MOV、MP4、M4V、MXF（OP1a、OP-Atom）、MKV、WebM、MTS、M2TS、AVI、WAV、BWF、RF64、AIFF、CAF |
+| 动画 | GIF、APNG、WebP；Lottie（`.json`、`.lottie`），带透明，文字与颜色可在检查器中更改；不绘制的内容见[剪辑详解](editing.md#lottie-动画) |
+| 声音 | AAC、USAC（xHE-AAC）、PCM 16 位到 32 位浮点、µ-law、A-law、ALAC、MP3、FLAC、Opus、Vorbis、AC-3、E-AC-3；可在影片、Ogg、CAF 里，或单独成文件；8 到 192 kHz，单声道到 7.1 |
+| 封装 | MOV、MP4、M4V、MXF（OP1a、OP-Atom）、MKV、WebM、Ogg、MTS、M2TS、AVI、WAV、BWF、RF64、AIFF、CAF |
 | 隔行 | 50i 与 59.94i，可选反交错方式；能找出下拉 |
+| 三维内容（合成） | FBX 7.0 及以后、OBJ 及 MTL、PLY、glTF 与 GLB、USD（usda、usdc、usdz）、Alembic（Ogawa）；见[合成](compositions.md) |
 
-AV1 和 VP9 需要芯片能解码的 Mac，或系统里的解码器。`pounce call app_info '{"topic":"media_extensions"}'` 写明本机每种编码由什么解码。
+芯片不能解码时，AV1 和 VP9 很占处理器：4K60 的 VP9 无法实时播放，请做代理。`pounce call app_info '{"topic":"media_extensions"}'` 写明本机每种编码由什么解码。
 
 ## 写出
 
@@ -69,7 +72,8 @@ AV1 和 VP9 需要芯片能解码的 Mac，或系统里的解码器。`pounce ca
 | DNxHR 4:2:0、Motion JPEG B、AVI 里的 RLE 与 Y800 | 还没做；打开时会写明 |
 | CineForm、DVCPRO HD | Pounce 没有解码器；Apple 的专业视频格式或系统媒体扩展可能提供 |
 | 带 B 帧、四分之一像素运动或 MPEG 量化的 MPEG-4（DivX、Xvid） | 没有解码器；打开时拒绝并说明原因 |
-| JPEG 2000、FFV1、深度 EXR、DTS | 还没做 |
+| JPEG 2000、FFV1、VP8、深度 EXR、DTS | 还没做 |
+| HLS（.m3u8）作为素材、MXF 里的 CinemaDNG | 还没做 |
 | 加密或受保护的媒体 | 还没做 |
 
 macOS 的媒体扩展如果能解码其中某种编码，装好并打开后也许可用；RAW 格式没有试过。

@@ -8,7 +8,7 @@ pub fn is_file(p: &Path) -> bool {
     file_ext(&p.to_string_lossy()) == "exr"
 }
 fn read(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|e| anyhow!(MediaError::new(Fault::Unreadable, format!("{}: {e}", path.display()))))
+    pn_base::bounded::read(path, pn_base::bounded::PICTURE).map_err(|e| anyhow!(MediaError::new(Fault::Unreadable, format!("{}: {e}", path.display()))))
 }
 fn damaged(path: &Path, e: impl std::fmt::Display) -> AnyError {
     anyhow!(MediaError::new(Fault::Damaged, format!("{}: {e}", path.display())))
@@ -29,7 +29,7 @@ pub fn list(path: &Path) -> Result<Vec<LayerInfo>> {
     let x = parse(path, &d)?;
     let info = |l: Layer| {
         let p = &x.parts[l.part];
-        LayerInfo { name: l.name, groups: vec![], visible: true, opacity: 100.0, blend: String::new(), channels: l.channels, compression: p.compression.name().into(), deep: p.deep }
+        LayerInfo { name: l.name, groups: vec![], visible: true, opacity: 100.0, blend: String::new(), channels: l.channels, compression: p.compression.name().into(), deep: p.deep, clipped: false, adjusted: false, isolated: vec![], kept: vec![], lost: vec![] }
     };
     Ok(x.layers().into_iter().map(info).collect())
 }

@@ -41,9 +41,12 @@ pub const STRINGS: &[Entry] = &[
     ("agent.c_files", "replace a file on disk", "覆盖磁盘上的文件"),
     ("agent.c_settings", "change settings that are yours to decide", "更改须由你决定的设置"),
     ("agent.c_recipe", "run a recipe that nobody has reviewed on this Mac", "运行本机尚未审核的工作流"),
+    ("agent.c_plugin", "use a plug-in that nobody has reviewed on this Mac", "使用本机尚未审核的插件"),
+    ("agent.plugin", "Plug-in {name} ({id}): {what}", "插件 {name}（{id}）：{what}"),
     ("agent.recipe", "Recipe {name} ({id}, {of}): {steps}", "配方 {name}（{id}，{of}）：{steps}"),
     ("agent.recipe_project", "of this project", "来自此项目"),
     ("agent.recipe_library", "of the library", "来自资料库"),
+    ("agent.unlocks", "the lock of {name} is taken off: anybody can read it then", "解除 {name} 的加锁，之后任何人都能读取"),
     ("agent.clears", ": clear the cache in {folder}, {n}", "：清除 {folder} 中的缓存，{n}"),
     ("agent.reach", "An agent may not {what} by operating the interface; its own command asks you", "智能体不能通过操作界面来{what}，须用它自己的命令并征得你同意"),
     ("agent.denied", "Refused by the person at this Mac", "已被本机用户拒绝"),
@@ -82,10 +85,12 @@ pub enum Class {
     Settings,
     /// A recipe that nobody has reviewed on this Mac: asked for by its name, whatever the rights say.
     Recipe,
+    /// A plug-in that nobody has reviewed on this Mac: the same.
+    Plugin,
 }
 impl Class {
     fn words(self) -> &'static str {
-        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe"][self as usize]).text
+        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe", "agent.c_plugin"][self as usize]).text
     }
 }
 /// A call that waits for an answer.
@@ -191,7 +196,7 @@ impl Desk {
     }
     /// Asked about every time, whatever the rights say.
     fn always(class: Class) -> bool {
-        matches!(class, Class::Settings | Class::Recipe)
+        matches!(class, Class::Settings | Class::Recipe | Class::Plugin)
     }
     /// The settings allow agents everything but settings.
     fn allows(&self) -> bool {
@@ -219,7 +224,7 @@ impl Desk {
         // what is consented to
         let more = match class {
             Class::Settings => format!(": {}", settings_in(op.tool, args).join(", ")),
-            Class::Files | Class::Recipe if !files.is_empty() => format!(": {}", files.join(", ")),
+            Class::Files | Class::Recipe | Class::Plugin if !files.is_empty() => format!(": {}", files.join(", ")),
             Class::Files if clears(op.tool, args) => {
                 let n = pn_base::cache::size();
                 trf("agent.clears", &[("folder", &pn_base::cache_dir().to_string_lossy()), ("n", &crate::status::bytes(n.bytes))])
@@ -298,7 +303,7 @@ impl Desk {
     }
 }
 fn en(c: Class) -> &'static str {
-    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac"][c as usize]
+    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac", "use a plug-in that nobody has reviewed on this Mac"][c as usize]
 }
 /// Settings of the person that a call would change, as "id = value", also inside of other calls.
 fn settings_in(tool: &str, a: &Value) -> Vec<String> {
@@ -416,7 +421,7 @@ impl Gate for Guard {
     fn state(&self, client: &str, right: pn_commands::rights::Right) -> &'static str {
         let class = if right == pn_commands::rights::Right::TakeOver { Class::Project } else { Class::Files };
         // files are asked about by their names, every time
-        let replace = right == pn_commands::rights::Right::Replace;
+        let replace = matches!(right, pn_commands::rights::Right::Replace | pn_commands::rights::Right::Unlock);
         if self.desk.refuses() {
             "refused"
         } else if if replace { self.desk.allows() } else { self.desk.granted(client, class) } {
@@ -429,7 +434,7 @@ impl Gate for Guard {
         use pn_commands::rights::Right;
         for (r, on) in needs {
             let class = if *r == Right::TakeOver { Class::Project } else { Class::Files };
-            let may = if *r == Right::Replace { self.desk.allows() || self.desk.lent(client, class) } else { self.desk.holds(client, class) };
+            let may = if matches!(r, Right::Replace | Right::Unlock) { self.desk.allows() || self.desk.lent(client, class) } else { self.desk.holds(client, class) };
             pn_base::ensure!(may, "{on}: an agent may not {} by operating the interface; its own command asks the person", en(class));
         }
         Ok(())
@@ -461,11 +466,25 @@ impl Gate for Guard {
                 app.activity.grant(&op.client, &r.token)
             }
         }
+        // the same of a plug-in of pictures
+        for u in pn_commands::tools::plug::unread_plugins(op.tool, args) {
+            let name = pick(&u.name[0], &u.name[1]).to_string();
+            let what = trf("agent.plugin", &[("name", &name), ("id", u.key.trim_start_matches(pn_model::plug::PLUG)), ("what", &u.what.join("; "))]);
+            self.desk.ask(op, Class::Plugin, args, &[&what], cancelled)?;
+            if let Some(app) = self.app.upgrade() {
+                app.activity.grant(&op.client, &u.token)
+            }
+        }
         // what needs somebody's word everywhere (replacing what this session did not make): by its name, every time; the others have classes of their own
         let needs = self.app.upgrade().map_or(vec![], |a| pn_commands::rights::needed(&a, op.tool, args));
-        let files: Vec<&str> = needs.iter().filter(|n| n.0 == pn_commands::rights::Right::Replace).map(|n| n.1.as_str()).collect();
+        let named = |n: &(pn_commands::rights::Right, String)| match n.0 {
+            pn_commands::rights::Right::Replace => Some(n.1.clone()),
+            pn_commands::rights::Right::Unlock => Some(trf("agent.unlocks", &[("name", &n.1)])),
+            _ => None,
+        };
+        let files: Vec<String> = needs.iter().filter_map(named).collect();
         if !files.is_empty() {
-            self.desk.ask(op, Class::Files, args, &files, cancelled)?;
+            self.desk.ask(op, Class::Files, args, &files.iter().map(String::as_str).collect::<Vec<_>>(), cancelled)?;
         }
         // a command on something that is being dragged waits for the drag
         if !op.read_only {

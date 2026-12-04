@@ -3,7 +3,7 @@
 //!  1.2 to 1.7).
 use crate::lazy::{Lazy, Wake};
 use pn_base::*;
-use pn_color::{Category, SPACES, find_space, guess_input};
+use pn_color::{Category, SPACES, closed, find_space, guess_input, guess_unpublished, input_space};
 use pn_model::{MediaItem, Project};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -113,7 +113,7 @@ const MORE: &[Known] = &[];
 fn known(p: &Path, bytes: u64) -> Option<&'static Known> {
     let table = |f: &dyn Fn(&Known) -> bool| KNOWN.iter().chain(MORE).find(|x| x.bytes == bytes && f(x));
     table(&|_| true)?;
-    let h = crate::hash::sha256(&std::fs::read(p).ok()?);
+    let h = crate::hash::sha256(&pn_base::bounded::read(p, bytes).ok()?);
     table(&|x| x.sha256 == h)
 }
 impl LutFile {
@@ -127,7 +127,7 @@ impl LutFile {
     }
     /// Converts camera log, rather than styling a finished picture.
     pub fn camera(&self) -> bool {
-        find_space(self.input).is_some_and(|s| s.cat == Category::Camera)
+        input_space(self.input).is_some_and(|s| s.cat == Category::Camera)
     }
     /// "33³"
     pub fn size_text(&self) -> String {
@@ -164,13 +164,13 @@ pub struct Host {
 /// Every host, with the pages that the buttons open.
 pub fn hosts() -> Vec<Host> {
     let mut v: Vec<Host> = vec![];
-    for x in OFFICIAL {
-        let i = v.iter().position(|h| h.host == x.page.host()).unwrap_or_else(|| {
-            v.push(Host { host: x.page.host(), vendor: x.vendor, pages: vec![] });
+    for (x, page) in OFFICIAL.iter().filter_map(|x| x.page.map(|p| (x, p))) {
+        let i = v.iter().position(|h| h.host == page.host()).unwrap_or_else(|| {
+            v.push(Host { host: page.host(), vendor: x.vendor, pages: vec![] });
             v.len() - 1
         });
-        if !v[i].pages.contains(&x.page) {
-            v[i].pages.push(x.page)
+        if !v[i].pages.contains(&page) {
+            v[i].pages.push(page)
         }
     }
     v.sort_by_key(|h| h.vendor);
@@ -182,10 +182,11 @@ pub struct Official {
     pub space: &'static str,
     pub vendor: &'static str,
     pub example: &'static str,
-    pub page: WebPage,
+    /// None: it is named, and nothing is opened.
+    pub page: Option<WebPage>,
 }
 const fn o(space: &'static str, vendor: &'static str, example: &'static str, page: &'static str) -> Official {
-    Official { space, vendor, example, page: WebPage(page) }
+    Official { space, vendor, example, page: if page.is_empty() { None } else { Some(WebPage(page)) } }
 }
 pub const OFFICIAL: &[Official] = &[
     o("nlog", "Nikon", "N-Log_BT2020_to_REC709_BT1886_size_33.cube", "https://downloadcenter.nikonimglib.com/en/download/sw/258.html"),
@@ -195,6 +196,12 @@ pub const OFFICIAL: &[Official] = &[
     o("dlog2", "DJI", "DJI OSMO Pocket 4P D-Log2 to Rec.709 V1.0 size33.cube", "https://www.dji.com/uk/downloads/products/osmo-pocket-4"),
     o("applelog", "Apple", "AppleLogToRec709-v1.0.cube", "https://developer.apple.com/download/all/?q=Apple%20log%20profile"),
     o("applelog2", "Apple", "AppleLog2ToRec709-v1.0.cube", "https://developer.apple.com/download/all/?q=Apple%20log%20profile"),
+    // curves without a formula: their makers have the LUTs on their own pages
+    o("bmdfilm4", "Blackmagic", "Blackmagic Pocket 4K Film to Video v4.cube", ""),
+    o("bmdfilm3", "Blackmagic", "Blackmagic 4.6K Film to Video v3.cube", ""),
+    o("bmdfilm6", "Blackmagic", "Blackmagic Gen 6 Film to Video.cube", ""),
+    o("zlog2", "Z CAM", "Z-Log2 to Rec709.cube", ""),
+    o("omlog400", "OM System", "OM-Log400 to Rec709.cube", ""),
 ];
 pub fn official(space: &str) -> Option<&'static Official> {
     OFFICIAL.iter().find(|x| x.space == space)
@@ -205,6 +212,9 @@ fn plain(s: &str) -> String {
 /// Is this the kind of name the maker of `space` gives to its own LUTs?
 pub fn is_official(name: &str, space: &str) -> bool {
     let n = plain(name);
+    if closed(space).is_some() {
+        return guess_unpublished(name).is_some_and(|u| u.id == space) && ["709", "tovideo", "toextendedvideo"].iter().any(|d| n.contains(d));
+    }
     if !n.contains("709") {
         return false;
     }
@@ -215,6 +225,29 @@ pub fn is_official(name: &str, space: &str) -> bool {
         "applelog" | "applelog2" => n.starts_with("applelog"),
         _ => false,
     }
+}
+/// How many words of a camera's model the name of a LUT has.
+fn named_for(file: &str, model: &str) -> usize {
+    let w = words(file);
+    // what is in every name says nothing
+    model_words(model).iter().filter(|m| !matches!(m.as_str(), "blackmagic" | "design" | "camera" | "cinema" | "z" | "cam" | "vivo" | "om") && w.contains(m)).count()
+}
+/// The LUT of the maker that is in the library for footage of a curve without a formula: named as the maker names it, for this camera before others,
+/// for a display of Rec.709 before others, the first by name.
+pub fn closed_lut<'a>(lib: &'a Library, space: &str, model: &str) -> Option<&'a LutFile> {
+    closed(space)?;
+    let to = |f: &LutFile| {
+        let n = plain(&f.name);
+        (n.contains("extended") || ["2020", "pq", "hlg", "p3", "dci"].iter().any(|x| n.contains(x))) as u8
+    };
+    lib.files.iter().filter(|f| f.input == space && f.origin >= Origin::Name && !f.one_d).min_by(|a, b| {
+        (std::cmp::Reverse(named_for(&a.name, model)), to(a)).cmp(&(std::cmp::Reverse(named_for(&b.name, model)), to(b))).then_with(|| crate::files::natural_cmp(&a.name, &b.name))
+    })
+}
+/// How a recording of a curve without a formula is shown: through this LUT, in the codes of the camera. None: it is none, or there is no LUT for it.
+pub fn closed_pipeline(lib: &Library, m: &MediaItem) -> Option<pn_model::ColorPipeline> {
+    let f = closed_lut(lib, m.color_space(), m.info.camera())?;
+    Some(pn_model::ColorPipeline { mode: pn_model::PipelineMode::Lut, lut: f.path.to_string(), lut_input: "native".into(), look: m.pipeline.look.clone(), look_mix: m.pipeline.look_mix, ..Default::default() })
 }
 /// One way to see a camera's picture.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -240,9 +273,9 @@ fn model_words(s: &str) -> Vec<String> {
 /// LUTs for a camera space, best first: published for this camera, published for another one, named like the maker's, anybody's; the built-in
 /// conversion is always the last. Files with the same known content are offered once.
 pub fn suggest(lib: &Library, space: &str, model: &str) -> Vec<Suggestion> {
-    let want = model_words(model);
+    let (want, model_name) = (model_words(model), model);
     let named = |n: &str| !want.is_empty() && words(n).windows(want.len()).any(|w| *w == want[..]);
-    let mut v: Vec<(u8, bool, u8, Suggestion)> = lib
+    let mut v: Vec<(u8, usize, u8, Suggestion)> = lib
         .files
         .iter()
         .filter(|f| f.input == space)
@@ -255,9 +288,12 @@ pub fn suggest(lib: &Library, space: &str, model: &str) -> Vec<Suggestion> {
                 Origin::Name => 2,
                 Origin::Unknown => 3,
             };
+            // (names of LUTs for curves without a formula say the camera in fewer words)
+            let model = model || closed(space).is_some() && named_for(&f.name, model_name) > 0;
             let s = Suggestion { lut: f.path.to_string(), name: f.name.to_string(), origin: f.origin, builtin: false, model, known: f.known.map(|k| k.name) };
             // among equals the one that is named for the camera
-            (class, !(model || named(&f.name)), f.known.map_or(0, |k| k.rank), s)
+            let words = if closed(space).is_some() { named_for(&f.name, model_name) } else { (model || named(&f.name)) as usize };
+            (class, 100usize.saturating_sub(words), f.known.map_or(0, |k| k.rank), s)
         })
         .collect();
     v.sort_by(|a, b| (a.0, a.2, a.1).cmp(&(b.0, b.2, b.1)).then_with(|| crate::files::natural_cmp(&a.3.name, &b.3.name)));
@@ -273,7 +309,7 @@ pub fn suggest(lib: &Library, space: &str, model: &str) -> Vec<Suggestion> {
 pub struct Hint {
     pub vendor: &'static str,
     pub example: &'static str,
-    pub page: WebPage,
+    pub page: Option<WebPage>,
     pub folder: String,
 }
 /// The official LUT of a camera space, if it is in the library.
@@ -310,7 +346,10 @@ impl CameraKey {
 }
 /// "Sony S-Log3 / S-Gamut3.Cine" → "S-Log3", "Rec.709 Gamma 2.4 (BT.1886)" → "Rec.709".
 pub fn short_space(id: &str) -> String {
-    let Some(d) = find_space(id) else { return id.to_string() };
+    let Some(d) = input_space(id) else { return id.to_string() };
+    if closed(id).is_some() {
+        return d.name.to_string();
+    }
     let n = d.name.strip_prefix(d.vendor).unwrap_or(d.name).trim();
     // "Apple Log", not "Log"
     let n = if n.starts_with("Log") || n.starts_with("Film") { d.name } else { n };
@@ -406,9 +445,10 @@ fn describe(p: &Path, folder: String, root: usize) -> LutFile {
     let name = file_stem(&path).to_string();
     let Facts { title, size, one_d, known } = facts(p);
     // the folder often names the camera when the file does not; what is known about the content is stronger than any name
-    let guess = || guess_input(&name).or_else(|| guess_input(&title)).or_else(|| guess_input(&folder)).unwrap_or("");
+    let of = |n: &str| guess_unpublished(n).map(|u| u.id).or_else(|| guess_input(n));
+    let guess = || of(&name).or_else(|| of(&title)).or_else(|| of(&folder)).unwrap_or("");
     let input = known.map_or_else(guess, |k| k.space);
-    let vendor = known.map(|k| k.vendor).unwrap_or_else(|| find_space(input).map_or("", |s| s.vendor));
+    let vendor = known.map(|k| k.vendor).unwrap_or_else(|| input_space(input).map_or("", |s| s.vendor));
     let origin = match known {
         Some(_) => Origin::Content,
         None if is_official(&name, input) => Origin::Name,
@@ -418,10 +458,7 @@ fn describe(p: &Path, folder: String, root: usize) -> LutFile {
 }
 /// Title and size from the first lines; the table is not read.
 fn head(p: &Path) -> (String, u32, bool) {
-    use std::io::Read;
-    let mut b = vec![0u8; 4096];
-    let n = std::fs::File::open(p).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
-    let text = String::from_utf8_lossy(&b[..n]).into_owned();
+    let text = String::from_utf8_lossy(&pn_base::bounded::head(p, 4096).unwrap_or_default()).into_owned();
     let ext = file_ext(&p.to_string_lossy());
     let (mut title, mut size, mut one) = (String::new(), 0, false);
     for l in text.lines().take(60) {
@@ -505,9 +542,9 @@ mod tests {
     fn the_pages_are_few_and_named() {
         let v = hosts();
         assert_eq!(v.iter().map(|h| h.vendor).collect::<Vec<_>>(), ["Apple", "DJI", "Nikon", "Sony"]);
-        for x in OFFICIAL {
-            assert!(x.page.url().starts_with(&format!("https://{}/", x.page.host())), "{}", x.page.url());
-            assert_eq!(v.iter().filter(|h| h.host == x.page.host() && h.vendor == x.vendor && h.pages.contains(&x.page)).count(), 1, "{}", x.page.url());
+        for (x, page) in OFFICIAL.iter().filter_map(|x| x.page.map(|p| (x, p))) {
+            assert!(page.url().starts_with(&format!("https://{}/", page.host())), "{}", page.url());
+            assert_eq!(v.iter().filter(|h| h.host == page.host() && h.vendor == x.vendor && h.pages.contains(&page)).count(), 1, "{}", page.url());
         }
         assert_eq!(serde_json::to_value(v[0].pages[0]).unwrap(), v[0].pages[0].url(), "agents read it as before");
     }

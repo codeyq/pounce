@@ -1184,6 +1184,12 @@ impl Stretcher {
         let reach = self.voc.reach().max(self.grains.reach());
         let (lo, hi) = (at - self.look - self.onsets.behind() - n, at + self.look + self.onsets.ahead() + reach + n);
         self.src.ensure(lo, hi, &mut *fetch);
+        // (where the source jumps, as behind a point of a speed map that holds, what was looked at for onsets lies outside of what is read now: they
+        // are looked for anew from here)
+        let next = self.onsets.next * self.onsets.hop - n / 2;
+        if next < self.src.base() || next > at + self.look + self.onsets.ahead() {
+            self.onsets.restart(at - self.look)
+        }
         self.onsets.scan(at + self.look, &self.src);
     }
     fn speed(&self, pos: &dyn Fn(f64) -> f64, y: f64) -> f64 {
@@ -1201,6 +1207,12 @@ impl Stretcher {
     /// Source position for stretched time y: the nominal position p, bent so that the neighbourhood of onsets runs at 1:1. Also tells
     /// whether an onset is inside the analysis window, and whether y lies in a 1:1 zone.
     fn warp(&self, y: f64, p: f64, v: f64, pos: &dyn Fn(f64) -> f64) -> (i64, bool, bool) {
+        let (c, attack, exact) = self.warp_at(y, p, v, pos);
+        // (where the source jumps, as behind a point of a speed map that holds, onsets on the other side bend it beyond what is read: it is not bent
+        // there)
+        if (c as f64 - p).abs() > self.look as f64 { (p.round() as i64, false, false) } else { (c, attack, exact) }
+    }
+    fn warp_at(&self, y: f64, p: f64, v: f64, pos: &dyn Fn(f64) -> f64) -> (i64, bool, bool) {
         // (beyond the fastest there is nothing to bend: what lies around it is not at hand)
         if (v - 1.0).abs() < 1e-9 || v >= FASTEST {
             return (p.round() as i64, false, false);

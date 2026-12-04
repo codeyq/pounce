@@ -55,6 +55,7 @@ const CODECS: &[&str] = &[
     "prores_4444_xq",
     "prores_raw",
     "prores_raw_hq",
+    "cinemadng",
     "av1",
     "vp9",
     "mjpeg",
@@ -73,6 +74,9 @@ const CODECS: &[&str] = &[
     "mp3",
     "opus",
     "ac3",
+    "eac3",
+    "usac",
+    "vorbis",
     "other",
 ];
 /// Everything that may be in a bundle. `*`: any one key that is a word of the program; `[]`: the elements of a list.

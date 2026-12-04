@@ -12,12 +12,12 @@ use std::time::Instant;
 struct Entry {
     lut: Arc<Lut>,
     tex: Tex,
-    file: Option<pn_media::Stamp>,
+    /// What the file was before it was read (`identity::held_by`).
+    file: u64,
 }
 /// What is known of a place.
 struct Slot {
     of: Result<Entry, String>,
-    checked: Instant,
     /// `LutStore::asked` when it was looked at.
     asked: u64,
 }
@@ -57,6 +57,12 @@ impl LutStore {
     }
     fn with<R>(&self, id: &str, f: impl FnOnce(&Entry) -> R) -> Result<R> {
         let file = !id.starts_with("builtin:");
+        // (a render goes on with what it has)
+        let held = crate::held::now().filter(|_| file);
+        if let Some(x) = held.as_ref().and_then(|h| h.luts.lock().get(id).cloned()) {
+            let (lut, tex) = x.map_err(|e| anyhow!("{e}"))?;
+            return Ok(f(&Entry { lut, tex, file: 0 }));
+        }
         let asked = self.asked.load(Ordering::Relaxed);
         let mut m = self.m.lock();
         let many = m.len() >= 10000;
@@ -66,15 +72,14 @@ impl LutStore {
             Some(s) => {
                 let again = s.asked != asked;
                 match &s.of {
-                    Ok(e) if again || s.checked.elapsed().as_secs_f32() > 1.0 => {
-                        (s.checked, s.asked) = (Instant::now(), asked);
-                        match pn_media::stamp(Path::new(id)) {
-                            Ok(now) => Some(now) != e.file,
+                    Ok(e) => {
+                        s.asked = asked;
+                        match crate::identity::held_by(Path::new(id), again) {
                             // one that went away is not shown as it was, but in a render that began with it
-                            Err(_) => self.held.load(Ordering::Acquire) == 0,
+                            0 => self.held.load(Ordering::Acquire) == 0,
+                            now => now != e.file,
                         }
                     }
-                    Ok(_) => false,
                     Err(_) => Path::new(id).exists() && !many && (again || rand_retry()),
                 }
             }
@@ -83,7 +88,7 @@ impl LutStore {
             // reading a file takes long: nobody else waits for it
             drop(m);
             // (what the folder said before it was read: one that is written to meanwhile is read again)
-            let stamp = if file { pn_media::stamp(Path::new(id)).ok() } else { None };
+            let stamp = if file { crate::identity::held_by(Path::new(id), true) } else { 0 };
             let of = Self::load(id)
                 .map(|l| {
                     let (size, texels) = l.texels();
@@ -94,7 +99,14 @@ impl LutStore {
                 logw!("lut", "{id}: {e}")
             }
             m = self.m.lock();
-            m.insert(id.into(), Slot { of, checked: Instant::now(), asked });
+            m.insert(id.into(), Slot { of, asked });
+        }
+        if let (Some(h), Some(s)) = (&held, m.get(id)) {
+            let of = s.of.as_ref().map(|e| (e.lut.clone(), e.tex.clone())).map_err(Clone::clone);
+            if let Ok(e) = &s.of {
+                h.name_as(Path::new(id), e.file)
+            }
+            h.luts.lock().entry(id.into()).or_insert(of);
         }
         match m.get(id).map(|s| &s.of) {
             Some(Ok(e)) => Ok(f(e)),

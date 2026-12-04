@@ -193,3 +193,28 @@ fn kept_pictures_are_never_seen_where_they_do_not_belong() {
     }
     assert!(kept > 60, "{kept} kept in {shown}");
 }
+/// A node of a plug-in is another one when that was changed: what was kept of it, and of what comes behind it, is not taken.
+#[test]
+fn a_plug_in_that_was_changed_is_made_anew() {
+    let _t = turn();
+    Renderer::forget_nodes();
+    let sh = Show::new();
+    let plug = |v: &str| {
+        let m = json!({"pounce_plugin": 1, "id": "cache.node", "version": "1.0.0", "kind": "effect", "name": {"en": "Node", "zh": "节点"}});
+        let k = format!("float4 shade(Pixel at, Params p, Picture source) {{ float4 c = source.read(int2(at.position)); return float4(c.rgb * {v}, c.a); }}");
+        let p = pn_model::plug::Package::parse(&m.to_string(), Some([("kernels.metal".to_string(), k)].into()), String::new()).unwrap();
+        pn_model::plug::register(p, true, String::new()).unwrap().key.clone()
+    };
+    let key = plug("1.0");
+    let mut n = heavy();
+    n[1] = json!({"fx": key});
+    let g = grade(&n);
+    let first = sh.fresh(&g).0;
+    sh.show(&g);
+    assert!(sh.show(&g).1.kept >= 1, "what stands before it is kept");
+    plug("0.5");
+    let (px, _) = sh.show(&g);
+    assert!(px != first && px == sh.fresh(&g).0, "the changed one is drawn");
+    plug("1.0");
+    assert!(sh.show(&g).0 == first);
+}

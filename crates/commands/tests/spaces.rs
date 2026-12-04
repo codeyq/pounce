@@ -29,14 +29,12 @@ fn a_curve_without_a_formula_says_so_and_goes_through_its_lut() {
     assert!(["vivolog", "zlog2", "bmdfilm4", "bmdfilm6", "omlog400"].iter().all(|x| ids.contains(x)), "{ids:?}");
     assert!(list["without_formula"].as_array().unwrap().iter().all(|u| u["why"].as_str().is_some_and(|w| w.len() > 20)));
     assert!(list["spaces"].as_array().unwrap().iter().all(|s| !ids.contains(&s["id"].as_str().unwrap())), "no formula was invented");
-    // every way to name it says why it is not there and what to do, and changes nothing
+    // what is converted into one says why it is not there and what to do, and changes nothing
     let before = app.engine.doc.position();
     for (tool, a) in [
-        ("color_manage", json!({"op": "input", "ids": [format!("media:{media}")], "space": "vivo Log"})),
-        ("color_manage", json!({"op": "input", "ids": [format!("media:{media}")], "space": "Z-Log2"})),
-        ("color_manage", json!({"op": "rule_set", "match": "Blackmagic Film Gen 4", "mode": "managed"})),
-        ("param_set", json!({"target": format!("media:{media}"), "values": {"color_space": "vivolog"}})),
         ("color_manage", json!({"op": "set", "values": {"working": "zlog2"}})),
+        ("color_manage", json!({"op": "set", "values": {"output": "Blackmagic Film Gen 4"}})),
+        ("color_manage", json!({"op": "rule_set", "match": "nlog", "mode": "lut", "lut": cube, "lut_input": "vivo Log"})),
     ] {
         let e = call(&app, tool, a.clone()).expect_err(&a.to_string());
         assert!(e.contains("has no published formula") && e.contains("none is invented") && e.contains("lut_input=native"), "{a}: {e}");

@@ -220,7 +220,8 @@ fn kinds_menu() -> Menu {
         }
     }
     for (c, ids) in cats {
-        let sub = ids.iter().fold(Menu::new(), |s, id| s.item(&format!("add:{id}"), kind_name(id)));
+        let name = |id: &str| if id == "3d.model" { tr("space.model").text.to_string() } else { kind_name(id) };
+        let sub = ids.iter().fold(Menu::new(), |s, id| s.item(&format!("add:{id}"), name(id)));
         // (their places do not depend on the language)
         m = m.sub(format!("{}##{c}", crate::params::group_name(c)), sub);
     }
@@ -277,6 +278,7 @@ pub struct CompGraph {
     marks: std::cell::RefCell<crate::comp_marks::Marks>,
     /// Part of the graph that is gone to.
     go: Option<[f32; 4]>,
+    asked: crate::comp_space::Asked,
 }
 impl CompGraph {
     pub fn menu() -> Menu {
@@ -309,6 +311,9 @@ impl CompGraph {
             return;
         };
         let comp = shown.comp.clone();
+        if let Some(n) = self.asked.frame(ui, s) {
+            s.set_sub(Obj::CompNode(comp.id, n))
+        }
         // the subject says which group is meant
         if let Some(Obj::CompNode(c, n)) = s.sub.lead.clone().or_else(|| s.sub.iter().last().cloned()) {
             if c == comp.id && comp.node(n).is_none() {
@@ -631,6 +636,7 @@ impl CompGraph {
                         extra = extra.item("independent", tr("comp.independent").text)
                     }
                 }
+                extra = crate::comp_space::items(n, extra);
                 if n.kind == "custom" {
                     extra = extra.item("save_script", tr("comp.save_script").text)
                 }
@@ -645,6 +651,7 @@ impl CompGraph {
                         }
                         x if x.starts_with("object.") => verbs::part_verb(s, ui, x),
                         x if node_choice(ui, s, &comp, n, &chosen, x) => {}
+                        x if self.asked.choice(ui, s, comp.id, n, x) => {}
                         x => self.add(ui, s, x, None),
                     }
                 }
@@ -663,7 +670,7 @@ impl CompGraph {
             s.hover_preview(ui, &name, &k, "comp", json!({"op": "version_choose", "comp": c, "node": n, "number": v}));
             return;
         }
-        if !["add:", "macro:", "script:"].iter().any(|p| k.starts_with(p)) {
+        if !["add:", "macro:", "script:"].iter().any(|p| k.starts_with(p)) || k == "add:3d.model" {
             return;
         }
         let name = match k.split_once(':') {
@@ -779,6 +786,11 @@ impl CompGraph {
         let Some(kind) = script.map(|_| "custom").or_else(|| what.strip_prefix("add:")) else { return };
         let g = if group == 0 { &*shown.comp } else { shown.comp.find(group).and_then(|n| n.inner.as_deref()).unwrap_or(&shown.comp) };
         let Some(k) = comp_kinds::kind(kind) else { return };
+        if kind == "3d.model" {
+            // (a file first: without one there is nothing)
+            let pos = place.map(|p| [(p.at.x - CARD.x * 0.5).round(), (p.at.y - CARD.y * 0.5).round()]);
+            return self.asked.model(ui, c, group, pos);
+        }
         let label = format!("{} · {}", kind_name(kind), shown.comp.name);
         let mut a = json!({"op": "add", "comp": c, "kind": kind});
         // the mattes of the file of the chosen loader, else of the first one that loads such a file
@@ -832,6 +844,11 @@ impl CompGraph {
                     a["after"] = json!(n);
                 }
                 ops.push(json!({"tool": "comp", "args": a}));
+                let mut base = json!({"comp": c});
+                if group != 0 {
+                    base["group"] = json!(group)
+                }
+                ops.extend(crate::comp_space::join(g, &k, chosen, &base));
             }
         }
         if kind == "mask.path" {

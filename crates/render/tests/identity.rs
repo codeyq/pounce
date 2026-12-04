@@ -138,13 +138,22 @@ fn places() -> Vec<(String, &'static ParamSchema, Box<dyn Fn(&ParamSet) -> (Proj
             x,
             Box::new(move |s| {
                 let (mut p, c) = base();
-                let e = Effect { params: s.clone(), ..Effect::new(900, x.id) };
+                let mut e = Effect { params: s.clone(), ..Effect::new(900, x.id) };
+                // (what works in outlines has one)
+                if ["patch", "remove"].contains(&x.id) {
+                    let at = [[0.3, 0.3], [0.5, 0.3], [0.5, 0.6], [0.3, 0.6]].map(|p: [f32; 2]| pn_model::vector::VPoint::corner(p[0], p[1]));
+                    e.masks = vec![Arc::new(pn_model::vector::VShape::new(901, at.to_vec()))]
+                }
                 let below =
                     Clip { id: p.new_id(), kind: ClipKind::Generator, generator: "solid".into(), dur: f(200), ..Default::default() };
                 let q = timeline(&mut p, vec![vec![below], vec![Clip { fx: vec![e], ..c }]]);
                 (p, q, f(50))
             }),
         ));
+        // (as nodes of a grade these do nothing, and say so)
+        if ["dust", "repair_frame", "remove", "patch"].contains(&x.id) {
+            continue;
+        }
         v.push((
             format!("node {}", x.id),
             x,
@@ -271,6 +280,14 @@ fn every_parameter() {
                 if round % 2 == 0 {
                     ["position", "zoom", "pitch", "yaw", "input_position", "input_zoom", "input_pitch", "input_yaw"].iter().for_each(|i| base.reset(i));
                 }
+            }
+            // (what goes by what is found is told what that is)
+            if let Some(Value::Object(v)) = found_active(schema.id) {
+                v.iter().for_each(|(k, x)| base.set_json(schema, k, x, None).unwrap())
+            }
+            // (without a configuration its correction is all that it has)
+            if schema.id == "ocio" {
+                base.set(schema, "mode", [4.0, 0.0, 0.0, 0.0], None).unwrap()
             }
             let (p, q, t) = build(&base);
             let before = look(&Arc::new(p), q, t, &o);
@@ -417,17 +434,21 @@ fn everything() -> (Project, Id) {
             proxy_path: "/no/proxy".into(),
             order: 2.5,
             transcripts: vec![Arc::new(Transcript { language: "en".into(), ..Default::default() })],
+            measured: vec![],
             fields: [("scene".to_string(), "4".to_string())].into(),
             good: true,
             limit: Some([f(1), f(950)]),
             decode: Decode { par: 10_000, turn: 0, start_tc: Some(90_000), ..Default::default() },
             original: Some(Arc::new(Clip::default())),
+            original_in: Some(f(2)),
             grades: vec![],
             default_grade: String::new(),
+            mattes: vec![pn_model::mattes::Attached { media: b, channel: "red".into(), offset: Some(2) }],
             synced: vec![SyncedSound { media: a, ..Default::default() }],
             offline: false,
             proxy_gone: false,
             replaced: None,
+            grew: None,
         };
     }
     let ns = schemas::node();
@@ -518,7 +539,7 @@ fn everything() -> (Project, Id) {
         .set_keys(schemas::clip_video(), "position", vec![Keyframe::vec(f(0), [0.0; 4]), Keyframe::vec(f(100), [20.0, 8.0, 0.0, 0.0])])
         .unwrap();
     video.set_f(schemas::clip_video(), "motion_blur", 0.6).unwrap();
-    let tr = Transition { kind: "film_burn".into(), dur: f(20), align: 0.5, params: ParamSet::default(), off: false, others: None };
+    let tr = Transition { kind: "film_burn".into(), dur: f(20), align: 0.5, params: ParamSet::default(), off: false, comp: 0, others: None };
     let whole = |id: Id, media: Id, start: i64, p: &mut Project| Clip {
         id,
         link: 0,
@@ -570,6 +591,7 @@ fn everything() -> (Project, Id) {
         head: None,
         tail: None,
         markers: vec![Marker { id: 4000 + id, t: f(4), ..Default::default() }],
+        data: None,
         words: vec![],
         others: None,
         angle_grade: AngleGrade::Over,
@@ -577,6 +599,7 @@ fn everything() -> (Project, Id) {
         takes: vec![Take { media, ..Default::default() }],
         take: 0,
         conform_lock: false,
+        trims: vec![],
     };
     let ids: Vec<Id> = (0..9).map(|_| p.new_id()).collect();
     let first = whole(ids[0], a, 0, &mut p);
@@ -868,6 +891,10 @@ fn what_cannot_be_seen_keeps_the_key() {
         g(&mut x);
         assert_eq!(key(&x, q, f(40)), k, "{what}");
     };
+    // effects go on over the borders of a picture of everything around
+    let mut round = p.clone();
+    round.seq_mut(q).unwrap().sphere = true;
+    assert_ne!(key(&round, q, f(40)), k, "everything around");
     edit("names", &|p| {
         p.name = "other".into();
         p.media.values_mut().for_each(|m| Arc::make_mut(m).name = "x".into());
@@ -963,6 +990,42 @@ fn files_are_part_of_it() {
     let p = Arc::new(p);
     assert_eq!(Plan::build(&p, p.seq(q).unwrap(), f(1), &opts(W, H)).identity(), Err(Unkeyed::ImageSequence));
 }
+/// A film of a sensor (CinemaDNG) can be kept: the identity holds the file of the frame that is seen, and no other one.
+#[test]
+fn a_film_of_a_sensor_is_its_files() {
+    let dir = std::env::temp_dir().join(format!("pounce-identity-film-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |k: u32| dir.join(format!("A001_{k:06}.dng"));
+    (0..100).for_each(|k| std::fs::write(file(k), format!("frame {k}")).unwrap());
+    let mut p = Project::default();
+    let m = media(&mut p, "a");
+    {
+        let x = Arc::make_mut(p.media.get_mut(&m).unwrap());
+        x.path = file(0).to_string_lossy().into_owned();
+        x.info.container = "image_sequence".into();
+        x.info.meta.insert("sequence.first".into(), "0".into());
+        let v = &mut x.info.video[0];
+        (v.codec, v.raw, v.frames) = ("cinemadng".into(), true, 100);
+    }
+    let c = Clip { id: p.new_id(), media: m, dur: f(50), ..Default::default() };
+    let q = timeline(&mut p, vec![vec![c]]);
+    let p = Arc::new(p);
+    let of = |n: i64| Plan::build(&p, p.seq(q).unwrap(), f(n), &opts(W, H)).identity().unwrap().key;
+    let (a, b) = (of(10), of(20));
+    assert_ne!(a, b);
+    assert_eq!(of(10), a);
+    let rate = p.media[&m].info.video[0].rate;
+    let shown = rate.to_frame(f(10)) as u32;
+    std::fs::write(file(shown), "another frame").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_ne!(of(10), a, "its file is another one");
+    assert_eq!(of(20), b, "that of the other frame is not");
+    // one that went: the one before it stands in
+    std::fs::remove_file(file(rate.to_frame(f(20)) as u32)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    assert_ne!(of(20), b);
+    let _ = std::fs::remove_dir_all(&dir);
+}
 /// What drawing code reads of a project, a timeline, a clip and a media item: reading something that the key leaves out, beyond the plan that
 /// evaluates it, has to be decided here.
 #[test]
@@ -990,8 +1053,8 @@ fn nothing_else_is_read() {
     for p in files {
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
         // the plan evaluates, and comp/build.rs for it (into what CompPlan::write says); identity.rs decides; scopes and the viewer show what is there
-        // (more.rs is a part of build.rs)
-        if ["plan.rs", "build.rs", "more.rs", "identity.rs", "groups.rs", "titles_place.rs"].contains(&name.as_str()) {
+        // (more.rs and space.rs are parts of build.rs)
+        if ["plan.rs", "build.rs", "more.rs", "space.rs", "identity.rs", "groups.rs", "titles_place.rs"].contains(&name.as_str()) {
             continue;
         }
         let text = std::fs::read_to_string(&p).unwrap();
@@ -1007,7 +1070,7 @@ fn nothing_else_is_read() {
         }
         for x in of(text, "plan.seq.") {
             // (how a picture is scaled: of the timeline and the clip, both part of the key)
-            if !["rate", "width", "height", "scaling_of"].contains(&x.as_str()) {
+            if !["rate", "width", "height", "scaling_of", "sphere"].contains(&x.as_str()) {
                 bad.push(format!("{name}: plan.seq.{x}"))
             }
         }

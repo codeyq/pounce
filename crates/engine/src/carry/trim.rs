@@ -212,7 +212,7 @@ fn beginning(trak: &Node) -> Option<(i64, i64)> {
     Some((start.unwrap_or(0), delay))
 }
 fn open(path: &Path) -> Result<Option<Movie>> {
-    let file = File::open(path).map_err(|e| anyhow!("{}: {}", path.display(), crate::walk::why(&e)))?;
+    let (file, _) = pn_base::bounded::open(path).map_err(|e| anyhow!("{}: {}", path.display(), crate::walk::why(&e)))?;
     let len = file.metadata()?.len();
     let (mut at, mut ftyp, mut moov, mut other, mut media) = (0u64, None, None, vec![], false);
     let mut n = 0;

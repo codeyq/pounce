@@ -147,6 +147,8 @@ pub fn make_multicam_of(p: &mut Project, list: &[Angle], o: &MulticamSpec) -> Re
         (v.width >= 16 && v.height >= 16).then_some((v.width.min(16384) & !1, v.height.min(16384) & !1, v.rate, v.vfr || m.info.is_still()))
     });
     let (w, h) = first.map_or((p.default_w, p.default_h), |f| (f.0, f.1));
+    let shown: Vec<Arc<MediaItem>> = list.iter().flat_map(|a| &a.recordings).filter_map(|r| p.media_item(r.media).cloned()).collect();
+    let (sphere, stereo) = (crate::around::all_around(&shown, (w, h)), crate::around::all_eyes(&shown));
     let rate = o.rate.unwrap_or_else(|| first.map_or(p.default_rate, |f| if timeline_rate(f.2) && !f.3 { f.2 } else { standard_rate(f.2) }));
     check_rate(rate)?;
     let name = if o.name.is_empty() { unused_name(p, "Multicam") } else { o.name.clone() };
@@ -158,6 +160,8 @@ pub fn make_multicam_of(p: &mut Project, list: &[Angle], o: &MulticamSpec) -> Re
             width: w,
             height: h,
             multicam: true,
+            sphere,
+            stereo,
             angle_sound: o.sound,
             sound_angle: o.sound_angle,
             bin: o.bin,
@@ -852,6 +856,7 @@ fn merged(p: &Project, c: &Clip, x: &Clip, kind: TrackKind) -> Result<Clip> {
         angle_grade: AngleGrade::Over,
         grade_off: false,
         conform_lock: c.conform_lock || x.conform_lock,
+        trims: if c.trims.is_empty() { x.trims.clone() } else { c.trims.clone() },
         takes: vec![],
         take: 0,
         stream: x.stream,

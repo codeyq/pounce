@@ -270,9 +270,24 @@ fn other_vendors() {
     is(&probe("A002.mov", &prores(&[&colr_nclc(1, 1, 1)], &[&qt_keys(&[("com.arri.camera.ColorGammaSxS", "LOG-C"), ("com.arri.camera.CameraModel", "ALEXA 35")])]), &[]), "logc4-awg4", 0.8..0.9, &["LOG-C"]);
     let i = probe("B001.mov", &prores(&[&colr_nclc(1, 1, 1)], &[&qt_keys(&[("com.blackmagic-design.camera.gamma", "Blackmagic Design Film Gen 5"), ("com.blackmagic-design.camera.iso", "800"), ("com.blackmagic-design.camera.shutterAngle", "180")])]), &[]);
     is(&i, "bmdfilm5", 0.55..0.65, &["Film"]);
-    // other generations have no published formula: the nearest is shown, hardly believed, and said
-    let j = probe("B002.mov", &prores(&[&colr_nclc(1, 1, 1)], &[&qt_keys(&[("com.blackmagic-design.camera.gamma", "Blackmagic Design Pocket 4K Film Gen 4")])]), &[]);
-    is(&j, "bmdfilm5", 0.2..0.4, &["Gen 5 only", "LUT"]);
+    // curves without a published formula, where the file says that it was recorded so
+    let says = |n: &str, k: &str, v: &str| probe(n, &prores(&[&colr_nclc(1, 1, 1)], &[&qt_keys(&[(k, v)])]), &[]);
+    for (k, v, id) in [
+        ("com.blackmagic-design.camera.gamma", "Blackmagic Design Pocket 4K Film Gen 4", "bmdfilm4"),
+        ("com.blackmagic-design.camera.gamma", "Blackmagic Design Film Gen 4", "bmdfilm4"),
+        ("com.blackmagic-design.camera.gamma", "Blackmagic Design 4.6K Film Gen 3", "bmdfilm3"),
+        ("com.blackmagic-design.camera.gamma", "Blackmagic Design Film Gen 6", "bmdfilm6"),
+        ("com.blackmagic-design.camera.colorspace", "Blackmagic Gen 6", "bmdfilm6"),
+        ("com.zcam.gamma", "Z-Log2", "zlog2"),
+        ("com.zcam.picture_profile", "ZLOG2", "zlog2"),
+        ("com.vivo.logprofile", "vivo Log", "vivolog"),
+        ("com.omsystem.picturemode", "OM-Log400", "omlog400"),
+    ] {
+        is(&says("B002.mov", k, v), id, 0.85..0.95, &[v, "publishes no formula", "LUT"]);
+    }
+    // a file name is hardly believed, and nothing else is taken for one of them
+    is(&says("A001_ZLog2_0001.mov", "com.x.title", "x"), "zlog2", 0.3..0.4, &["file name"]);
+    is(&says("Blog2.mov", "com.x.gamma", "Rec.709"), "rec709", 0.1..0.6, &[]);
     assert_eq!((m(&i, "iso"), m(&i, "shutter_angle")), ("800", "180"));
 }
 /// tmcd: drop frame, 60p counted in 30s, offset by an edit list, reel name.

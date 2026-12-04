@@ -460,6 +460,7 @@ pub fn codec_name(id: &str) -> String {
         "prores_4444" => "4444".into(),
         "prores_4444_xq" => "4444 XQ".into(),
         "prores_raw" => "ProRes RAW".into(),
+        "cinemadng" => "CinemaDNG".into(),
         "prores_raw_hq" => "ProRes RAW HQ".into(),
         "h264" => "H.264".into(),
         "hevc" => "HEVC".into(),

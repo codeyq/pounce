@@ -48,7 +48,7 @@ impl Kept {
     }
     pub fn put(&self, k: Key, w: u32, h: u32, px: &[u8]) {
         // a full volume or a folder that cannot be written costs time, nothing else
-        match self.0.put_raw(k, &Raw { w, h, parts: [px, &[], &[]] }, 0) {
+        match self.0.put_raw(k, &Raw { w, h, shift: 0, parts: [px, &[], &[]] }, 0) {
             Ok(Ok(())) => {}
             Ok(Err(full)) => logd!("timeline", "a picture is not kept: {full:?}"),
             Err(e) => logd!("timeline", "a picture is not kept: {e:#}"),

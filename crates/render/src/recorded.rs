@@ -48,14 +48,20 @@ impl Plan {
             hide_watermark: _,
             output: _, // the stages
             peak_nits: _,
+            unfinished, // it is no picture of its own
+            parts: _,   // who renders asks nobody
+            look: _,    // it is another timeline
+            eye,
+            target,     // trims of clips and of the timeline are of a target
         } = opts;
-        let asked = !*raw && !*proxy && !*optimised && *decode == 1 && !*transparent && only.is_none() && key.is_none() && roi.is_none() && over.is_none() && wishes.is_empty();
+        let asked = target.is_empty() && *eye == 0 && !*unfinished && !*raw && !*proxy && !*optimised && *decode == 1 && !*transparent && only.is_none() && key.is_none() && roi.is_none() && over.is_none() && wishes.is_empty();
         // what is done to all of it. (Of the timeline the plan has made what is seen: tracks, titles, effects are items of it.)
         let whole = no_grade(&seq.grade, opts) && ends.is_none() && sizing::output_of(seq, *t).is_none() && unset(schemas::output_sizing(), &seq.sizing);
-        let ([Item::Layer(l)], true) = (&items[..], asked && whole) else { return None };
-        let Layer { clip, media, stand_in, content, seq_t: _, local_t, opacity, blend, grade, graded: _ /* the grade */, pipeline, src_space: _ /* the stages */, near, woven, echoes, stages, comps, notes, sharp, mattes } = l;
+        // (what lies below it is covered: it is opaque and fills the picture)
+        let (Some(Item::Layer(l)), true) = (items.last(), asked && whole) else { return None };
+        let Layer { clip, media, stand_in, content, seq_t: _, local_t, opacity, blend, grade, graded: _ /* the grade */, pipeline, src_space: _ /* the stages */, near, woven, echoes, stages, comps, notes, sharp, mattes, kept_node, deep } = l;
         let Content::Frame { need, blend: None } = content else { return None };
-        let alone = *opacity == 1.0 && *blend == 0 && near.is_empty() && woven.is_empty() && echoes.is_empty() && stages.is_none() && comps.is_empty() && notes.is_empty() && sharp.is_none() && mattes.is_empty() && stand_in.is_none();
+        let alone = *opacity == 1.0 && *blend == 0 && near.is_empty() && woven.is_empty() && echoes.is_empty() && stages.is_none() && comps.is_empty() && notes.is_empty() && sharp.is_none() && mattes.is_empty() && stand_in.is_none() && kept_node.is_none() && deep.is_none();
         let st = self.stages(l);
         let Stages { node: _, convert, out } = st;
         let ColorPipeline { mode: _ /* the stages */, lut: _, lut_input: _, lut_output: _, lut_mix: _, look, look_mix: _ } = pipeline;
@@ -67,7 +73,7 @@ impl Plan {
         let Need { clip: _, media: _, path, stream, t, step, frame: _, speed, still, end: _ /* a picture behind it is no picture of it */, decode, levels, scale, view } = needs.get(*need)?;
         let v = m.info.video.get(*stream as usize)?;
         let geo = geometry(clip, *local_t, v.width as f64, v.height as f64, seq, *w, *h);
-        let read = needs.len() == 1 && *step == 0 && *speed == 1.0 && !*still && *decode == Decode::default() && levels.is_none() && *scale == 1 && *view == Default::default() && *path == m.path;
+        let read = *step == 0 && *speed == 1.0 && !*still && *decode == Decode::default() && levels.is_none() && *scale == 1 && *view == Default::default() && *path == m.path;
         (read && geo.identity && (v.width, v.height) == (*w, *h)).then(|| Recorded { clip: clip.id, media: m.id, path: path.clone(), stream: *stream, t: *t })
     }
 }
@@ -101,11 +107,15 @@ fn neutral_media(m: &MediaItem) -> bool {
         limit: _,
         decode,
         original: _,
+        original_in: _,
+        measured: _, // of its sound
         synced: _,
         offline,
         proxy_gone: _,
         grades: _, // those of clips are in the clips
         default_grade: _,
+        mattes: _, // of grades
+        grew: _, // what it became is in `info`
         replaced,
     } = m;
     color_space_override.is_empty() && range_override.is_none() && *exposure == 0.0 && *decode == Decode::default() && !offline && replaced.is_none() && !info.is_still()
@@ -165,12 +175,14 @@ fn neutral_clip(c: &Clip) -> bool {
         others: _,
         angle_grade: _,
         input,
-        burn, // what a render writes over it
+        burn: _, // what a render writes over it: whoever writes a movie asks which of its frames have something (`Framing::bare`)
         grade_off: _,
         takes: _,
         shared: _,
         take: _,
         conform_lock: _,
+        trims: _, // of a target, and there is none
+        data: _,  // of titles
     } = c;
     *kind == ClipKind::Media
         && *speed == 1.0
@@ -181,5 +193,4 @@ fn neutral_clip(c: &Clip) -> bool {
         && fx.iter().all(|f| !f.enabled)
         && stabilization.is_none()
         && *input == Default::default()
-        && burn.is_empty()
 }

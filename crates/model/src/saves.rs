@@ -92,7 +92,7 @@ pub(crate) struct Of {
     pub begun: Option<Seen>,
 }
 fn of(dir: &Path) -> Option<Of> {
-    let t = std::fs::read_to_string(dir.join(OF)).ok()?;
+    let t = pn_base::bounded::text(&dir.join(OF), pn_base::bounded::DOCUMENT).ok()?;
     let mut l = t.lines();
     let uuid = l.next().filter(|u| crate::doc::safe_uuid(u))?.to_string();
     let film = l.next().unwrap_or_default().into();
@@ -103,7 +103,7 @@ fn of(dir: &Path) -> Option<Of> {
 /// Nothing can be said of a folder that cannot be looked at: then it is nobody's.
 fn shut_off(dir: &Path) -> bool {
     let denied = |e: &std::io::Error| e.kind() != std::io::ErrorKind::NotFound;
-    std::fs::read_dir(dir).is_err_and(|e| denied(&e)) || std::fs::File::open(dir.join(OF)).is_err_and(|e| denied(&e))
+    std::fs::read_dir(dir).is_err_and(|e| denied(&e)) || pn_base::bounded::open(&dir.join(OF)).is_err_and(|e| denied(&e))
 }
 /// Called as in versions before, which signed none: the name says whose it is. One that has an identity in its name was always signed.
 fn legacy(dir: &Path) -> bool {
@@ -117,7 +117,7 @@ fn put(dir: &Path, o: &Of) {
     let text = format!("{}\n{}\n{seen}", o.uuid, o.film);
     // (who dies in between has the one before)
     let part = dir.join(format!("{OF}.part"));
-    if std::fs::read_to_string(dir.join(OF)).ok().as_ref() != Some(&text) {
+    if pn_base::bounded::text(&dir.join(OF), pn_base::bounded::DOCUMENT).ok().as_ref() != Some(&text) {
         let _ = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, dir.join(OF)));
         fault::step("signed");
     }
@@ -165,7 +165,7 @@ fn went_on(film: &Film, dir: &Path, o: &Of) -> bool {
     if dir.parent() != film.path.parent() || !l.is_at(film.path) && (l.at.is_some() || o.film != name(film.path)) {
         return false;
     }
-    let older = || std::fs::read(film.path).is_ok_and(|b| l.at.is_some() && l.has(hash64(&b, 0)));
+    let older = || pn_base::bounded::read(film.path, pn_base::bounded::PROJECT).is_ok_and(|b| l.at.is_some() && l.has(hash64(&b, 0)));
     // (it keeps them in the folder of that name, whosever that is, or in the one of versions before that)
     let signed = crate::line::written(dir).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
     let turned = |f: &Path| std::fs::metadata(f).ok().map(|m| std::time::Duration::new(m.ctime().max(0) as u64, m.ctime_nsec() as u32));
@@ -180,7 +180,7 @@ fn is_file(film: &Film, dir: &Path, o: &Of) -> bool {
     std::fs::metadata(film.path).is_ok_and(|m| m.dev() == dev && has(m.ino())) || film.seen.is_some_and(|s| has(s.ino) && !aside(s.ino))
 }
 fn is_content(film: &Film, o: &Of) -> bool {
-    std::fs::read(film.path).is_ok_and(|b| o.seen.iter().any(|s| s.hash == hash64(&b, 0)))
+    pn_base::bounded::read(film.path, pn_base::bounded::PROJECT).is_ok_and(|b| o.seen.iter().any(|s| s.hash == hash64(&b, 0)))
 }
 /// The very file is somewhere else: this one is a copy of it. (One that has its folder there was copied together with it.)
 fn lives_on(film: &Film, dir: &Path, o: &Of) -> bool {
@@ -402,7 +402,7 @@ fn bring(from: &Path, to: &Path, film: &Film) -> bool {
                 Some(o) => put(to, &Of { film: name(film.path), ..o }),
                 // (of a version before: a folder with an identity in its name that says nothing would be nobody's)
                 None if crate::doc::safe_uuid(film.uuid) => {
-                    let seen = std::fs::read(film.path).ok().zip(std::fs::metadata(film.path).ok()).map(|(b, m)| Seen::of(&b, m.ino()));
+                    let seen = pn_base::bounded::read(film.path, pn_base::bounded::PROJECT).ok().zip(std::fs::metadata(film.path).ok()).map(|(b, m)| Seen::of(&b, m.ino()));
                     put(to, &Of { uuid: film.uuid.into(), film: name(film.path), seen: seen.into_iter().collect(), begun: None })
                 }
                 None => {}
@@ -440,7 +440,7 @@ impl Moving {
     pub fn of(film: &Path) -> Option<Moving> {
         let (uuid, _) = identity(film)?;
         let dir = own(&Film::at(film, &uuid)).filter(|d| films_in(d).contains(&uuid));
-        let was = std::fs::read(film).ok().zip(std::fs::metadata(film).ok()).map(|(b, m)| Seen::of(&b, m.ino()));
+        let was = pn_base::bounded::read(film, pn_base::bounded::PROJECT).ok().zip(std::fs::metadata(film).ok()).map(|(b, m)| Seen::of(&b, m.ino()));
         Some(Moving { uuid, from: film.into(), dir, was })
     }
     /// It lies at `to` now, as it stays: its states are there, too, and know it. `copy` takes them to another volume.
@@ -457,14 +457,14 @@ impl Moving {
                 }
                 dir
             };
-            if let (Ok(b), Ok(m)) = (std::fs::read(to), std::fs::metadata(to)) {
+            if let (Ok(b), Ok(m)) = (pn_base::bounded::read(to, pn_base::bounded::PROJECT), std::fs::metadata(to)) {
                 // (it is the film that the folder was of, whoever wrote it anew: nothing in its line becomes another file's)
                 sign_as(&dir, &film, Seen::of(&b, m.ino()), self.was, Some(true));
                 shut(&dir, &m)
             }
         }
         remember(to, &self.uuid);
-        if let (Ok(b), Ok(m)) = (std::fs::read(to), std::fs::metadata(to)) {
+        if let (Ok(b), Ok(m)) = (pn_base::bounded::read(to, pn_base::bounded::PROJECT), std::fs::metadata(to)) {
             seen(to, &self.uuid, Seen::of(&b, m.ino()), self.was)
         }
     }
@@ -488,7 +488,7 @@ fn sign_as(dir: &Path, film: &Film, now: Seen, was: Option<Seen>, same: Option<b
 pub(crate) fn sign_new(dir: &Path, film: &Film) {
     if of(dir).is_none()
         && crate::doc::safe_uuid(film.uuid)
-        && let (Ok(b), Ok(m)) = (std::fs::read(film.path), std::fs::metadata(film.path))
+        && let (Ok(b), Ok(m)) = (pn_base::bounded::read(film.path, pn_base::bounded::PROJECT), std::fs::metadata(film.path))
     {
         let seen = Seen::of(&b, m.ino());
         put(dir, &Of { uuid: film.uuid.into(), film: name(film.path), seen: vec![seen], begun: Some(seen) });

@@ -204,7 +204,7 @@ impl<'x> Reader<'_, 'x, '_> {
                         .notes
                         .approximated("an unknown transition: the nearest known one is used", format!("'{name}' at {}", cut.clock()));
                 }
-                story.places[n].cuts.push(Cut { at: cut, before, after, tr });
+                story.places[n].cuts.push(Cut { at: cut, before, after, tr, told: false });
             }
         }
     }

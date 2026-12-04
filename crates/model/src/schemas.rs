@@ -31,7 +31,9 @@ macro_rules! indices { ($($m:ident { $($n:ident),* $(,)? })*) => { $(pub mod $m 
     pub const COUNT: usize = E::COUNT_ as usize;
 })* } }
 indices! {
-    cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT, IN_POSITION, IN_ZOOM, IN_ROTATION, IN_PITCH, IN_YAW, IN_FLIP_H, IN_FLIP_V }
+    cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT, IN_POSITION, IN_ZOOM, IN_ROTATION, IN_PITCH, IN_YAW, IN_FLIP_H, IN_FLIP_V,
+        SPHERE, LOOK_YAW, LOOK_PITCH, LOOK_ROLL, LOOK_FOV, CONVERGENCE, SWAP_EYES, APERTURE, FOCUS_POINT,
+        UPSCALE, UPSCALE_BY, UPSCALE_SHARP, UPSCALE_NOISE }
     ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE, STRETCH }
     ta { VOLUME, PAN, WIDTH, PHASE, EQ_ON,
         EQ1_TYPE, EQ1_FREQ, EQ1_GAIN, EQ1_Q, EQ2_TYPE, EQ2_FREQ, EQ2_GAIN, EQ2_Q, EQ3_TYPE, EQ3_FREQ, EQ3_GAIN, EQ3_Q, EQ4_TYPE, EQ4_FREQ, EQ4_GAIN, EQ4_Q, EQ5_TYPE, EQ5_FREQ, EQ5_GAIN, EQ5_Q, EQ6_TYPE, EQ6_FREQ, EQ6_GAIN, EQ6_Q,
@@ -46,7 +48,7 @@ indices! {
         MATTE, MATTE_CHANNEL, MATTE_OFFSET, LUT_INTENSITY, CURVE_SHAPE, WARP_MIX, WARP_SMOOTH, WARP_AXIS,
         NODE_SPACE, CHANNEL_1, CHANNEL_2, CHANNEL_3, ALPHA_OUT,
         SLICE_RED, SLICE_SKIN, SLICE_YELLOW, SLICE_GREEN, SLICE_CYAN, SLICE_BLUE, SLICE_MAGENTA,
-        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT }
+        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT, NR_ML }
     sz { POSITION, ZOOM, ROTATION, PITCH, YAW, FLIP_H, FLIP_V, BLANKING }
     wp { CENTER, SIZE, ROTATION, SOFTNESS, OPACITY, TRACK_POS, TRACK_SCALE, TRACK_ROTATION, TRACK_SHEAR, TRACK_PERSP, SHAPE, MATTE_CLEAN, MATTE_GROW, MATTE_INOUT, MATTE_CLIP }
     lp { BLEND, OPACITY, JOIN }
@@ -57,11 +59,14 @@ indices! {
         STROKE_FILL, STROKE_COLOR_B, STROKE2_WIDTH, STROKE2_COLOR, STROKE3_WIDTH, STROKE3_COLOR, INNER, INNER_OFFSET, INNER_BLUR, INNER_COLOR,
         GLOW, GLOW_COLOR, GLOW_RADIUS, GLOW_STRENGTH, BEVEL, BEVEL_SIZE, BEVEL_ANGLE, BEVEL_STRENGTH, BOX_SCOPE, BOX_STROKE, BOX_STROKE_COLOR,
         ANIM_UNIT, ANIM_ORDER, ANIM_SPREAD, ANIM_EASE, ANIM_AMOUNT, ANIM_HOLD, HOLD_PERIOD, HOLD_AMOUNT,
-        WRITE_ON, UNIT_OFFSET, UNIT_SCALE, UNIT_ROTATION, UNIT_OPACITY, UNIT_BLUR, UNIT_DELAY, ROLL_HOLD, ROLL_SNAP, LINE_BALANCE, SHADOW_STRENGTH, SECOND_WEIGHT, SECOND_SIZE, SECOND_OPACITY, PATH, PATH_RADIUS, PATH_OFFSET, PATH_POINTS, FRAME_HEIGHT, FRAME_FIT }
+        WRITE_ON, UNIT_OFFSET, UNIT_SCALE, UNIT_ROTATION, UNIT_OPACITY, UNIT_BLUR, UNIT_DELAY, ROLL_HOLD, ROLL_SNAP, LINE_BALANCE, SHADOW_STRENGTH, SECOND_WEIGHT, SECOND_SIZE, SECOND_OPACITY, PATH, PATH_RADIUS, PATH_OFFSET, PATH_POINTS, FRAME_HEIGHT, FRAME_FIT,
+        D3, D3_DEPTH, D3_BEVEL, D3_EDGE, D3_BOTH, D3_SIDE, D3_BEVEL_COLOR, D3_BACK, D3_ROUGH, D3_METAL, D3_TURN, D3_AWAY, D3_FOV, D3_LENS, D3_LIGHT, D3_LIGHT_COLOR, D3_LIGHT_GAIN, D3_LIGHT_SIZE, D3_AMBIENT, D3_SHADOW, D3_WALL, D3_WALL_AWAY, D3_WALL_DARK, D3_MIRROR, UNIT_TURN, UNIT_AWAY, D3_SAMPLES, D3_BLUR }
 }
 
 pub const BLEND_MODES: &[&str] = &["normal", "add", "subtract", "multiply", "screen", "overlay", "soft_light", "hard_light", "darken", "lighten", "difference", "exclusion", "color_dodge", "color_burn", "linear_burn", "linear_light", "vivid_light", "pin_light", "hue", "saturation", "color", "luminosity", "divide", "stencil_alpha", "stencil_luma"];
 pub const FIT: &[&str] = &["fit", "fill", "stretch", "none"];
+const UPSCALE: &[&str] = &["off", "2x", "3x", "4x"];
+const UPSCALE_BY: &[&str] = &["own", "system"];
 const FILTER: &[&str] = &["auto", "bilinear", "bicubic", "lanczos", "nearest"];
 const FADE: &[&str] = &["linear", "s_curve", "exponential", "logarithmic"];
 pub(crate) const AFADE: &[&str] = &["linear", "equal_power", "s_curve", "exponential", "logarithmic"];
@@ -105,7 +110,26 @@ static CLIP_VIDEO: [ParamDef; cv::COUNT] = [
     f("input_yaw", "Yaw", "偏航", 0., [-89., 89.], [-45., 45.], "°", "input_sizing"),
     on("input_flip_h", "Flip H", "水平翻转", false, "input_sizing"),
     on("input_flip_v", "Flip V", "垂直翻转", false, "input_sizing"),
+    // pictures of everything around (equirectangular): a flat view of one, one that is turned, a flat picture inside of one
+    ch("sphere", "360 Video", "360 视频", SPHERE, 0, "sphere"),
+    ang("look_yaw", "Look Right", "水平方向", 0., "sphere"),
+    f("look_pitch", "Look Up", "俯仰方向", 0., [-90., 90.], [-90., 90.], "°", "sphere"),
+    ang("look_roll", "Roll", "滚转", 0., "sphere"),
+    f("look_fov", "Field of View", "视角", 90., [5., 170.], [20., 150.], "°", "sphere"),
+    // both eyes of a spatial recording
+    f("convergence", "Convergence", "会聚", 0., [-10., 10.], [-3., 3.], "%", "eyes"),
+    on("swap_eyes", "Swap Eyes", "交换左右眼", false, "eyes"),
+    // recordings with depth: 0 = sharp everywhere, as it was recorded; what is sharp is what lies under a point of the picture
+    f("aperture", "Aperture (f-number, 0 = off)", "光圈 (f 值，0 = 关闭)", 0., [0., 22.], [0., 16.], "", "cinematic"),
+    v2("point", "Focus Point", "对焦点", [0.5, 0.5], [0., 1.], [0., 1.], "", "cinematic"),
+    // more pixels than were recorded, before everything else that is done to the picture
+    ch("upscale", "Upscale", "超分辨率", UPSCALE, 0, "upscale"),
+    ch("upscale_by", "Upscale By", "放大方式", UPSCALE_BY, 1, "upscale"),
+    f("upscale_sharp", "Sharpness", "锐度", 50., [0., 100.], [0., 100.], "%", "upscale"),
+    f("upscale_noise", "Noise Reduction", "降噪量", 0., [0., 100.], [0., 100.], "%", "upscale"),
 ];
+/// What a clip does with everything around: nothing (its picture is a picture), a flat view of it, the whole of it turned, or a flat picture placed inside.
+pub const SPHERE: &[&str] = &["off", "view", "turn", "place"];
 /// Sizing of something that fills the frame, in one group: the timeline (with blanking), a still that is compared with, the picture that goes into a node.
 const fn sizing(i: usize, group: &'static str) -> ParamDef {
     match i {
@@ -315,6 +339,8 @@ static NODE: [ParamDef; np::COUNT] = [
     f("slice_cyan_soft", "Cyan softness", "青柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
     f("slice_blue_soft", "Blue softness", "蓝柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
     f("slice_magenta_soft", "Magenta softness", "品红柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    // both kinds by one strength, where the node sets neither itself (Pounce's own; the id is that of before)
+    f("nr_ml", "Spatial + temporal NR", "空域+时域降噪", 0., [0., 100.], [0., 100.], "%", "nr"),
 ];
 /// What tracking writes into a window.
 pub const TRACKED: [&str; 5] = ["track_pos", "track_scale", "track_rotation", "track_shear", "track_persp"];
@@ -377,9 +403,14 @@ pub mod fx_flags {
     pub const ANYWHERE: u32 = 64;
 }
 fn find(l: &'static [ParamSchema], id: &str) -> Option<&'static ParamSchema> { l.iter().find(|s| s.id == id) }
-pub fn video_fx(id: &str) -> Option<&'static ParamSchema> { find(VIDEO_FX, id) }
-pub fn transition(id: &str) -> Option<&'static ParamSchema> { find(TRANSITIONS, id) }
-pub fn generator(id: &str) -> Option<&'static ParamSchema> { find(GENERATORS, id) }
+// (those of plug-ins behind the ones that are built in: who uses none asks nothing more)
+pub fn video_fx(id: &str) -> Option<&'static ParamSchema> { find(VIDEO_FX, id).or_else(|| crate::plug::schema(id, crate::plug::Kind::Effect)) }
+pub fn transition(id: &str) -> Option<&'static ParamSchema> { find(TRANSITIONS, id).or_else(|| crate::plug::schema(id, crate::plug::Kind::Transition)) }
+pub fn generator(id: &str) -> Option<&'static ParamSchema> { find(GENERATORS, id).or_else(|| crate::plug::schema(id, crate::plug::Kind::Generator)) }
+/// Those that are built in, and those of plug-ins.
+pub fn all_video_fx() -> impl Iterator<Item = &'static ParamSchema> { VIDEO_FX.iter().chain(crate::plug::schemas(crate::plug::Kind::Effect)) }
+pub fn all_transitions() -> impl Iterator<Item = &'static ParamSchema> { TRANSITIONS.iter().chain(crate::plug::schemas(crate::plug::Kind::Transition)) }
+pub fn all_generators() -> impl Iterator<Item = &'static ParamSchema> { GENERATORS.iter().chain(crate::plug::schemas(crate::plug::Kind::Generator)) }
 pub fn audio_fx(id: &str) -> Option<&'static ParamSchema> { if id.starts_with(crate::plugins::AU) { crate::plugins::find(id) } else { find(AUDIO_FX, id) } }
 
 /// Sound of a generator: frequency and level (dBFS) of the tone that goes with it. Bars of SMPTE have theirs at -20, those of EBU and ITU at -18.

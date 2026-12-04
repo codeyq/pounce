@@ -188,49 +188,56 @@ fn optimised_media_is_for_playback_and_goes_with_its_file() {
     a.engine.shutdown(false);
     let _ = std::fs::remove_dir_all(&d);
 }
-/// media-optimized: the copy that Pounce itself makes is the picture of its original, every frame within ΔE 0.5, in the mean, in every zone of the picture.
+/// media-optimized: the copy that Pounce itself makes is the picture of its original, every frame within ΔE 0.5, in the mean, in every zone of the picture: of slow
+/// colours, and of a texture of which a lighter codec keeps less.
 #[test]
 #[ignore = "uses the hardware encoder"]
 fn the_copy_that_is_made_is_the_picture() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let d = std::env::temp_dir().join(format!("pn-optimised-made-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    let clip = d.join("clip.mov");
-    if !soft(&clip, "geq=lum='200+20*N+X/2':cb='512+96*sin(X/90+N/7)':cr='512+96*cos(Y/70)'", &["-c:v", "libx265", "-x265-params", "log-level=error:keyint=24", "-crf", "6", "-tag:v", "hvc1", "-pix_fmt", "yuv422p10le"]) {
-        return;
+    let slow = "geq=lum='200+20*N+X/2':cb='512+96*sin(X/90+N/7)':cr='512+96*cos(Y/70)'";
+    let fine = "geq=lum='450+40*sin(X*1.1+N)*cos(Y*0.9)+40*random(0)':cb='512+96*sin(X/90+N/7)':cr='512+96*cos(Y/70)'";
+    for (what, picture) in [("slow", slow), ("fine", fine)] {
+        let d = std::env::temp_dir().join(format!("pn-optimised-made-{what}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let clip = d.join("clip.mov");
+        if !soft(&clip, picture, &["-c:v", "libx265", "-x265-params", "log-level=error:keyint=24", "-crf", "6", "-tag:v", "hvc1", "-pix_fmt", "yuv422p10le"]) {
+            return;
+        }
+        let a = App::new(Engine::with(Document::new(Project { uuid: new_uuid(), ..Default::default() })));
+        a.engine.background.pretend(Some((0, false, false)));
+        call(&a, "media_import", json!({"paths": [clip]}));
+        let m = a.project().media.values().next().unwrap().clone();
+        call(&a, "timeline", json!({"op": "create", "name": "t", "rate": "25", "size": [640, 360]}));
+        call(&a, "place", json!({"source": {"media": format!("media:{}", m.id)}, "at": "0f", "mode": "overwrite"}));
+        let full = RenderOpts { exact: true, quality: Quality::High, ..RenderOpts::new(640, 360) };
+        let play = RenderOpts { optimised: true, ..full.clone() };
+        let picture = |f: i64, o: &RenderOpts| {
+            let p = a.project();
+            let s = p.active().unwrap().clone();
+            let plan = pn_render::Plan::build(&p, &s, s.rate.from_frame(f), o);
+            let set = a.engine.frames.collect(&plan);
+            assert!(set.faults.is_empty(), "{:?}", set.faults);
+            (plan.needs[0].path.clone(), pn_render::render_image(&pn_gpu::gpu().background, &plan, &a.engine.frames.lookup(&set)).unwrap().0)
+        };
+        // (of a run that did not come to its end)
+        let _ = std::fs::remove_file(pn_engine::proxies::optimised_file(&m));
+        let r = call(&a, "media_proxy", json!({"op": "optimize", "ids": [format!("media:{}", m.id)]}));
+        done(&a, &r["jobs"][0]["job"]);
+        assert_eq!(call(&a, "media_proxy", json!({"op": "status"}))["items"][0]["optimised"], true);
+        let mut worst = (0.0f64, 0.0f64);
+        for f in 0..24 {
+            let ((from, x), (light, y)) = (picture(f, &full), picture(f, &play));
+            assert!(from == clip.to_string_lossy() && light != from, "{from} {light}");
+            let e = pn_commands::difference::delta_e(&x, &y);
+            worst = (worst.0.max(e.mean), worst.1.max(e.max));
+            assert!(e.mean <= 0.5 && e.zones.iter().flatten().all(|z| *z <= 0.5), "frame {f}: {e:?}");
+        }
+        println!("{what}: largest mean ΔE {:.3}, of any pixel {:.3}", worst.0, worst.1);
+        a.engine.shutdown(false);
+        let _ = std::fs::remove_file(pn_engine::proxies::optimised_file(&m));
+        let _ = std::fs::remove_dir_all(&d);
     }
-    let a = App::new(Engine::with(Document::new(Project { uuid: new_uuid(), ..Default::default() })));
-    a.engine.background.pretend(Some((0, false, false)));
-    call(&a, "media_import", json!({"paths": [clip]}));
-    let m = a.project().media.values().next().unwrap().clone();
-    call(&a, "timeline", json!({"op": "create", "name": "t", "rate": "25", "size": [640, 360]}));
-    call(&a, "place", json!({"source": {"media": format!("media:{}", m.id)}, "at": "0f", "mode": "overwrite"}));
-    let full = RenderOpts { exact: true, quality: Quality::High, ..RenderOpts::new(640, 360) };
-    let play = RenderOpts { optimised: true, ..full.clone() };
-    let picture = |f: i64, o: &RenderOpts| {
-        let p = a.project();
-        let s = p.active().unwrap().clone();
-        let plan = pn_render::Plan::build(&p, &s, s.rate.from_frame(f), o);
-        let set = a.engine.frames.collect(&plan);
-        assert!(set.faults.is_empty(), "{:?}", set.faults);
-        (plan.needs[0].path.clone(), pn_render::render_image(&pn_gpu::gpu().background, &plan, &a.engine.frames.lookup(&set)).unwrap().0)
-    };
-    let r = call(&a, "media_proxy", json!({"op": "optimize", "ids": [format!("media:{}", m.id)]}));
-    done(&a, &r["jobs"][0]["job"]);
-    assert_eq!(call(&a, "media_proxy", json!({"op": "status"}))["items"][0]["optimised"], true);
-    let mut worst = (0.0f64, 0.0f64);
-    for f in 0..24 {
-        let ((from, x), (light, y)) = (picture(f, &full), picture(f, &play));
-        assert!(from == clip.to_string_lossy() && light != from, "{from} {light}");
-        let e = pn_commands::difference::delta_e(&x, &y);
-        worst = (worst.0.max(e.mean), worst.1.max(e.max));
-        assert!(e.mean <= 0.5 && e.zones.iter().flatten().all(|z| *z <= 0.5), "frame {f}: {e:?}");
-    }
-    println!("largest mean ΔE {:.3}, of any pixel {:.3}", worst.0, worst.1);
-    a.engine.shutdown(false);
-    let _ = std::fs::remove_file(pn_engine::proxies::optimised_file(&m));
-    let _ = std::fs::remove_dir_all(&d);
 }
 #[test]
 fn the_same_frames() {

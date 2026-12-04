@@ -1102,6 +1102,8 @@ const READ: &[&str] = &[
     "media_search",
     "assemble",
     "report",
+    "immersive",
+    "photo",
 ];
 const DO_NOT: &[&str] = &[
     "audio_measure",

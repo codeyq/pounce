@@ -236,6 +236,11 @@ fn corpus() -> Vec<(String, Vec<u8>)> {
             ("fz.flac", "-f lavfi -i sine=r=8000:d=0.2 -c:a flac -metadata title=x".into()),
             ("fz.mp3", "-f lavfi -i sine=r=44100:d=0.4 -c:a libmp3lame -q:a 5 -metadata title=x".into()),
             ("fz.aac", "-f lavfi -i sine=r=44100:d=0.4 -c:a aac".into()),
+            ("fz.opus", "-f lavfi -i sine=r=48000:d=2 -c:a libopus -b:a 256k".into()),
+            ("fz.ogg", "-f lavfi -i sine=r=48000:d=2 -ac 2 -c:a libvorbis".into()),
+            ("fz_vorbis.mkv", "-f lavfi -i sine=r=48000:d=1 -c:a libvorbis".into()),
+            ("fz.ac3", "-f lavfi -i sine=r=48000:d=1 -c:a ac3".into()),
+            ("fz.eac3", "-f lavfi -i sine=r=48000:d=1 -c:a eac3".into()),
         ] {
             let p = common::make(n, &a).unwrap();
             o.push((n.into(), std::fs::read(p).unwrap()));

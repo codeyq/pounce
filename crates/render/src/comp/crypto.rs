@@ -51,19 +51,39 @@ pub fn picture_at(m: &MediaItem, t: Time, rate: FrameRate) -> Option<PathBuf> {
     let i = rate.to_frame(t).max(0) as usize;
     all.get(i.min(all.len().checked_sub(1)?)).cloned()
 }
-/// When a file was written, and how long it is: another file is another number.
+/// When a file was written, and how long it is: another file is another number. For a render that holds it, what it was then.
 pub(crate) fn written(path: &str) -> u64 {
+    let held = crate::held::now().and_then(|h| h.named(Path::new(path)));
+    held.map_or_else(|| written_now(path), |n| n.1)
+}
+pub(crate) fn written_now(path: &str) -> u64 {
     std::fs::metadata(path).ok().map_or(0, |m| {
         let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
         hash64(&[t.to_le_bytes(), m.len().to_le_bytes()].concat(), 0x6372)
     })
 }
-/// The Cryptomatte of a file; the last few are kept.
+/// The Cryptomatte of a file; the last few are kept, and for a render those of stills that it asked for (`hold`).
 pub fn of(path: &Path) -> Result<Arc<Cryptomatte>> {
+    if let Some(x) = crate::held::now().and_then(|h| h.crypto.lock().get(path).cloned()) {
+        return Ok(x);
+    }
+    of_now(path)
+}
+/// A still is one state for a render.
+pub(crate) fn hold(path: &str) {
+    let path = Path::new(path);
+    if let Some(h) = crate::held::now().filter(|h| !h.crypto.lock().contains_key(path))
+        && let Ok(x) = of_now(path)
+    {
+        h.name(path);
+        h.crypto.lock().insert(path.into(), x);
+    }
+}
+fn of_now(path: &Path) -> Result<Arc<Cryptomatte>> {
     type Kept = Vec<(String, u64, Arc<Cryptomatte>)>;
     static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
     let key = path.to_string_lossy().to_string();
-    let when = written(&key);
+    let when = written_now(&key);
     if let Some(x) = KEPT.lock().iter().find(|x| x.0 == key && x.1 == when) {
         return Ok(x.2.clone());
     }

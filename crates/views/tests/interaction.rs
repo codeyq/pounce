@@ -627,8 +627,16 @@ fn p27_one_clip_one_menu() {
     assert!(a.len() > 15, "{a:?}");
     assert_eq!(a, b);
     assert!(a.iter().any(|x| x == "重命名"), "{a:?}");
-    // it fits a small window
-    assert!(a.len() <= 24, "{}", a.len());
+    // it fits a small window: in the smallest that the main window is made (1180 × 720) every row is seen whole, without scrolling
+    r.key("escape");
+    r.h.resize(1180.0, 720.0, 1.0);
+    r.page(Page::Edit);
+    r.settle();
+    r.run(&format!("rclick edit/timeline/tracks/clip.{}", v[1]));
+    let rows: Vec<_> = r.h.tree().nodes.iter().filter(|n| n.role == pn_ui::prelude::Role::MenuItem).cloned().collect();
+    assert_eq!(rows.iter().map(|n| n.label.clone()).collect::<Vec<_>>(), a, "the same menu");
+    let cut: Vec<_> = rows.iter().filter(|n| n.visible.h < n.rect.h - 0.5 || n.visible.y < 0.0 || n.visible.b() > 720.0).map(|n| (n.label.clone(), n.rect, n.visible)).collect();
+    assert!(cut.is_empty(), "{} rows, cut: {cut:?}", rows.len());
 }
 #[test]
 fn p28_a_reason_is_complete() {

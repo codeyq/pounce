@@ -5,7 +5,7 @@ use crate::{ExportOptions, Format, ImportOptions, Warning, export, import};
 use pn_model::*;
 use std::collections::BTreeMap;
 
-const FORMATS: [Format; 5] = [Format::Otio, Format::Edl, Format::Xmeml, Format::Fcpxml, Format::ClipCsv];
+const FORMATS: [Format; 6] = [Format::Otio, Format::Edl, Format::Xmeml, Format::Fcpxml, Format::ClipCsv, Format::Aaf];
 /// Losses that the writers describe more closely than by the feature's name.
 const CLOSER: &[(Feature, &str)] = &[
     (Feature::Links, "links between"),
@@ -50,6 +50,20 @@ const CLOSER: &[(Feature, &str)] = &[
     (Feature::ClipNotes, "notes of"),
     (Feature::SubFrameEdits, "between two frames"),
     (Feature::Grades, "grades: only what a CDL"),
+    (Feature::AudioTracks, "sounds that stand still"),
+    (Feature::AudioFades, "sounds that stand still"),
+    (Feature::AudioCrossfades, "sounds that stand still"),
+    (Feature::Volume, "sounds that stand still"),
+    (Feature::Pan, "sounds that stand still"),
+    (Feature::MarkerColors, "clip markers"),
+    (Feature::MarkerNotes, "clip markers"),
+    (Feature::MarkerRanges, "clip markers"),
+    (Feature::MarkerKeywords, "clip markers"),
+    (Feature::SpeedRamps, "speeds that change"),
+    (Feature::Subtitles, "subtitles"),
+    (Feature::SubtitleTrackNames, "subtitles"),
+    (Feature::SubtitleStyle, "subtitles"),
+    (Feature::TrackStrip, "faders of tracks"),
 ];
 fn reported(f: Feature, warnings: &[Warning]) -> bool {
     warnings.iter().any(|w| w.what == f.text() || CLOSER.iter().any(|(g, text)| *g == f && w.what.contains(text)))
@@ -65,11 +79,16 @@ fn carried_or_reported() {
             let can = Can {
                 multicam: seed % 2 == 0 && !flat,
                 nested: !flat,
-                disabled: f != Format::Edl,
+                disabled: !matches!(f, Format::Edl | Format::Aaf),
+                titles: f != Format::Aaf,
                 switched_off: f == Format::Otio,
                 ..Can::ALL
             };
-            let (p, id) = project(&mut rng, can);
+            let (mut p, id) = project(&mut rng, can);
+            // (an AAF has no hidden and muted tracks: what lies on them is left out with them)
+            for s in p.sequences.values_mut().filter(|_| f == Format::Aaf) {
+                std::sync::Arc::make_mut(s).tracks_mut().for_each(|t| std::sync::Arc::make_mut(t).muted = false)
+            }
             let before = inventory(&p, &p.sequences[&id], true);
             let Ok((files, out)) = export(&p, id, f, &ExportOptions::default()) else { panic!("seed {seed} {f:?}") };
             let mut q = Project { sequences: Default::default(), active_sequence: 0, ..p.clone() };

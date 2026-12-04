@@ -61,18 +61,28 @@ fn no_edit_is_lost_at_the_moment_of_a_switch() {
             }
         })
     };
+    // (the other one stops also when this one fails)
+    struct Stop(Arc<AtomicBool>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release)
+        }
+    }
+    let _stop = Stop(stop.clone());
+    let two_more = |k: usize| {
+        let (before, end) = (done.load(Ordering::Acquire), std::time::Instant::now() + std::time::Duration::from_secs(60));
+        while done.load(Ordering::Acquire) < before + 2 {
+            assert!(std::time::Instant::now() < end, "{k}: the other one made no edit in a minute");
+            std::thread::yield_now()
+        }
+    };
     for k in 0..60 {
-        let before = done.load(Ordering::Acquire);
-        while done.load(Ordering::Acquire) < before + 2 {
-            std::thread::yield_now()
-        }
+        two_more(k);
         let opened = app.engine.doc.opened();
-        let o = ok(&app, "agent:a", json!({"op": "new", "name": format!("p{k}")}));
+        // what agent:b made is given up with a word (280db4db8), and kept all the same
+        let o = ok(&app, "agent:a", json!({"op": "new", "name": format!("p{k}"), "discard": true}));
         // (the other one writes down what it has done)
-        let before = done.load(Ordering::Acquire);
-        while done.load(Ordering::Acquire) < before + 2 {
-            std::thread::yield_now()
-        }
+        two_more(k);
         let (did, kept) = (last.lock().unwrap().get(&opened).cloned().unwrap_or_default(), note(Path::new(o["previous_autosaved_to"].as_str().unwrap_or_else(|| panic!("{k}: {o}")))));
         assert_eq!(kept, did, "switch {k}");
     }

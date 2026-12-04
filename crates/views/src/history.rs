@@ -37,10 +37,18 @@ pub const STRINGS: &[Entry] = &[
     ("history.full", "Older steps stay in memory, the disk takes none: {why}", "较早的步骤暂留内存，无法写入磁盘：{why}"),
     ("history.told_full", "Older steps cannot be put on the disk ({why}): they stay in memory, and the oldest go when it is too much", "较早的步骤无法写入磁盘（{why}）：暂留内存，放不下时最早的会被丢弃"),
     ("history.told_lost", "The state after {t} cannot be read back and is no longer in the history ({why})", "“{t}”之后的状态无法读回，已不在历史记录中（{why}）"),
+    ("history.undone_kept", "Undone steps of {who} were kept among the restore points", "{who} 已撤销的步骤已保留在还原点中"),
+    ("history.undone_unsaved", "Undone steps of {who} were kept as work that is in no file", "{who} 已撤销的步骤已保留为未存储的工作"),
 ];
 
 /// Once per pass: what is to be known of the history.
 pub fn frame(s: &mut Session, ui: &mut Ui) {
+    // steps that were undone and that another step dropped: where they are kept
+    if let Some(k) = s.app.engine.doc.undone_news() {
+        let names = k.who.iter().map(|w| who(w).1).collect::<Vec<_>>().join(", ");
+        let t = Toast::new(ToastKind::Info, trf(if k.film { "history.undone_kept" } else { "history.undone_unsaved" }, &[("who", &names)]));
+        s.toast(ui, if k.film { t.action(tr("doc.show_history").text, "project.versions") } else { t.action(tr("notes.show").text, "unsaved.show") });
+    }
     let text = match s.app.engine.doc.undo_news() {
         None => return,
         Some(UndoNews::Full(why)) => trf("history.told_full", &[("why", &crate::said::why(&why))]),

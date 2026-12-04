@@ -88,9 +88,11 @@ pub const ALIASES: &[&str] = &[
     "di",
     "linear-ap1",
 ];
+/// Curves without a published formula: what a picture may have been recorded in, and nothing is converted into.
+pub const CLOSED: &[&str] = &["vivolog", "zlog2", "bmdfilm4", "bmdfilm3", "bmdfilm6", "omlog400"];
 /// Gamuts that a curve can have in place of its own ("nlog+ap1").
 pub const GAMUTS: &[&str] = &["davinci-wide", "rec2020", "p3-d65", "sgamut3cine", "ap1", "ap0"];
-pub const DRTS: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "none"];
+pub const DRTS: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "ocio", "none"];
 /// What the colours of the output stay in, its white, SDR in HDR and HDR in SDR: as they are stored ("" = the first, as it was before there was a choice).
 pub const GAMUT_LIMITS: &[&str] = &["", "p3", "rec709"];
 pub const WHITES: &[&str] = &["", "d60", "dci"];
@@ -104,6 +106,10 @@ pub const DRT: &str = "Pounce";
 
 pub fn known_space(id: &str) -> bool {
     delivered(id) || crate::own_spaces::known(id)
+}
+/// What a picture may have been recorded in.
+pub fn known_input(id: &str) -> bool {
+    known_space(id) || CLOSED.contains(&id.trim().to_ascii_lowercase().as_str())
 }
 /// One that Pounce has.
 pub fn delivered(id: &str) -> bool {
@@ -184,14 +190,14 @@ pub fn settings(c: &ColorSettings, say: Say) {
 }
 pub fn media(m: &MediaItem, say: Say) {
     let id = m.color_space();
-    if !id.is_empty() && !known_space(id) {
+    if !id.is_empty() && !known_input(id) {
         say("colour space", id, INPUT);
     }
 }
 /// How a clip, or a take of it, reads its recording.
 pub fn reading(c: &Clip, say: Say) {
     for r in std::iter::once(&c.input).chain(c.takes.iter().map(|t| &t.input)) {
-        if !r.space.is_empty() && !known_space(&r.space) {
+        if !r.space.is_empty() && !known_input(&r.space) {
             say("colour space", &r.space, INPUT);
         }
     }
@@ -199,7 +205,7 @@ pub fn reading(c: &Clip, say: Say) {
 pub fn rule(r: &CameraRule, say: Say) {
     for part in r.parts() {
         if let crate::camera_rules::Asks::Space(id) = part {
-            if !id.is_empty() && !known_space(id) {
+            if !id.is_empty() && !known_input(id) {
                 say("camera rule", id, "");
             }
         }

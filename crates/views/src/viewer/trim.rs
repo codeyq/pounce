@@ -510,7 +510,7 @@ fn transition(s: &Session, q: &Sequence, e: &TrimEdit) -> Option<Trans> {
     Trans::of(&s.f.p, t, i, Edge::Tail)
 }
 fn trans_name(x: &Trans) -> &str {
-    schemas::transition(&x.kind).map(schema_name).unwrap_or(&x.kind)
+    &x.name
 }
 /// A frame of a clip for the film, also of what it does not use of its media.
 fn picture(s: &Session, q: &SequenceRef, c: &ClipRef, at: Time, px: u32) -> Option<pn_gpu::Tex> {

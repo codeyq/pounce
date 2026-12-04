@@ -5,7 +5,9 @@
 //!   makes reuse safe as long as a pooled texture is only used on the queue it came from (or after its commands completed). Pools are
 //!   bounded and shrink by themselves (`tidy`). A resource that could not be allocated exists but fails the commands that use it.
 //! * `Cmd` — one command buffer. It owns transient constant data and keeps resources alive until the GPU is done.
+//! * `apart` — what a stranger has written is compiled in a process of its own first, in so much time and memory.
 //! * Shaders are compiled at run time from source (no offline toolchain): `register_source` + `library`, or `compile` for JIT code.
+pub mod apart;
 mod cmd;
 pub mod count;
 mod display;
@@ -106,6 +108,8 @@ pub enum Blend {
     Premul,
     Alpha,
     Add,
+    /// Light is added, coverages lie over one another.
+    Light,
 }
 pub struct PipelineDesc<'a> {
     pub vs: &'a str,

@@ -18,6 +18,7 @@ ImageIO                 still pictures (media)
 IOKit                   whether the Mac runs on its battery (base sys)
 Metal                   the GPU
 QuartzCore              CAMetalLayer, display link
+Security                the keys of locked projects in the person's keychain (base sys)
 SoundAnalysis           kinds of sound in a recording, on this Mac only (vision apple/sounds)
 Speech                  words of a recording, on this Mac only (speech apple)
 Translation             words of subtitles, on this Mac only (speech apple)

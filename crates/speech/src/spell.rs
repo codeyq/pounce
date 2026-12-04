@@ -2,7 +2,7 @@
 //! Who checks is [`Speller`]; the calls of AppKit are in `apple::spell`.
 use std::sync::{Arc, OnceLock, RwLock};
 
-pub use crate::apple::spell::Apple;
+pub use crate::apple::spell::{Apple, preferred};
 
 /// A word that is in no dictionary: its characters in the text, and what may be meant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +45,27 @@ pub fn check(text: &str, dictionary: &str, known: &[String]) -> Vec<Miss> {
     let knows = |w: &str| known.iter().any(|k| k.to_lowercase() == w.to_lowercase());
     speller().check(text, dictionary).into_iter().filter(|m| !knows(&m.word)).collect()
 }
+/// What is in none of several dictionaries; what may be meant is of all of them.
+pub fn check_all(text: &str, dictionaries: &[String], known: &[String]) -> Vec<Miss> {
+    let mut out: Option<Vec<Miss>> = None;
+    for d in dictionaries {
+        let here = check(text, d, known);
+        out = Some(match out {
+            None => here,
+            Some(v) => v
+                .into_iter()
+                .filter_map(|mut m| {
+                    let o = here.iter().find(|o| (o.from, o.to) == (m.from, m.to))?;
+                    let more: Vec<String> = o.guesses.iter().filter(|g| !m.guesses.contains(g)).cloned().collect();
+                    m.guesses.extend(more);
+                    m.guesses.truncate(8);
+                    Some(m)
+                })
+                .collect(),
+        })
+    }
+    out.unwrap_or_default()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +89,10 @@ mod tests {
         if let Some(de) = dictionary("de") {
             assert!(Apple.check("Vor Sonnenaufgang ist das Tal vollkommen still.", &de).is_empty());
             assert!(!Apple.check("Before sunrise the valley was silent.", &de).is_empty(), "another language");
+            // a word of one of two languages is a word
+            let words = |d: &[String]| check_all("Sonnenaufgang sielnt sunrise Sonenaufgagn", d, &[]).into_iter().map(|m| m.word).collect::<Vec<_>>();
+            assert_eq!(words(&[en.clone(), de.clone()]), ["sielnt", "Sonenaufgagn"]);
+            assert_eq!((words(&[en.clone()]).len(), words(&[de.clone()]).len()), (3, 3));
         }
         assert!(Apple.check("", &en).is_empty());
     }

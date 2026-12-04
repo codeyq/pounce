@@ -16,7 +16,7 @@ pub const MAY_BE_EMPTY: &[(&str, &[&str])] = &[
     ("assemble", &["brief"]),
     // ("": the folder of Pounce again)
     ("cache", &["folder"]),
-    ("color_manage", &["lut", "look"]),
+    ("color_manage", &["lut", "look", "config", "looks"]),
     ("compound", &["name"]),
     ("grade", &["lut", "look", "album", "name"]),
     ("grade_group", &["name"]),
@@ -299,6 +299,6 @@ mod tests {
             assert!(l.iter().all(|k| s["properties"][k].is_object()), "{t}: {l:?}");
         }
         free.retain(|x| x.1 != "label");
-        assert!(free.len() < 60, "{} {free:?}", free.len());
+        assert!(free.len() < 62, "{} {free:?}", free.len());
     }
 }

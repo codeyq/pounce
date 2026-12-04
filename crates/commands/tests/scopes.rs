@@ -231,7 +231,17 @@ fn every_right_is_asked_about() {
     let g = App::new(Engine::new());
     g.allow("ask").unwrap();
     ok(&g, "project", json!({"op": "open", "path": held}));
-    let on_app = |r: Right| if r == Right::TakeOver { &g } else { &f.app };
+    // a film that the person has locked (69a7c89b6: an agent asks before it takes a lock off); its key stays in this process
+    pn_model::sealed::keep_keys_here();
+    let (s, secret) = (App::new(Engine::new()), f.dir.join("secret.pounce"));
+    s.allow("ask").unwrap();
+    ok(&s, "project", json!({"op": "new", "name": "secret", "rate": "25", "size": [64, 36], "path": secret}));
+    ok(&s, "project", json!({"op": "seal"}));
+    let on_app = |r: Right| match r {
+        Right::TakeOver => &g,
+        Right::Unlock => &s,
+        _ => &f.app,
+    };
     let calls: Vec<(Right, &str, Value, &str)> = vec![
         (Right::Replace, "frame_save", json!({"op": "frame", "at": ["0"], "path": there, "overwrite": true}), "there.png"),
         (Right::Move, "project_manager", json!({"op": "rename", "path": mine, "name": "other"}), "mine.pounce"),
@@ -239,6 +249,7 @@ fn every_right_is_asked_about() {
         (Right::Move, "project_manager", json!({"op": "trash", "path": mine}), "mine.pounce"),
         (Right::TakeOver, "project", json!({"op": "take_over"}), "held.pounce"),
         (Right::Eject, "media_release", json!({"eject": true, "volume": "/Volumes/No Such Disk"}), "No Such Disk"),
+        (Right::Unlock, "project", json!({"op": "seal", "on": false}), "secret.pounce"),
     ];
     let seen: BTreeSet<&str> = calls.iter().map(|c| c.0.id()).collect();
     assert!(ALL.iter().all(|r| seen.contains(r.id())), "a right that is not asked about here: {seen:?}");
@@ -255,25 +266,25 @@ fn every_right_is_asked_about() {
         assert!(question(app, who, tool, &dry).is_none(), "{tool}: a rehearsal is asked about");
         // without their word
         let e = format!("{:#}", run(app, who, tool, a.clone()).err().unwrap_or_else(|| panic!("{tool} {a} was done unasked")));
-        assert!(mine.exists() && std::fs::read(&there).unwrap() == b"somebody's" && g.engine.doc.holder().is_some(), "{tool}: {e}");
+        assert!(mine.exists() && std::fs::read(&there).unwrap() == b"somebody's" && g.engine.doc.holder().is_some() && s.engine.doc.sealed().is_some(), "{tool}: {e}");
         // the word for something else is none
         let x = calls.iter().find(|c| c.0 != *right).unwrap();
         let (wrong, _) = question(on_app(x.0), who, x.1, &x.2).unwrap();
         assert!(agreed(wrong, || run(app, who, tool, a.clone())).is_err(), "{tool}");
     }
     // with it: once each
-    for (i, on) in [(0, "picture"), (1, "name"), (4, "holder")] {
+    for (i, on) in [(0, "picture"), (1, "name"), (4, "holder"), (6, "lock")] {
         let (right, tool, a, _) = &calls[i];
         let app = on_app(*right);
         let (needs, _) = question(app, who, tool, a).unwrap();
         let o = agreed(needs, || run(app, who, tool, a.clone())).unwrap_or_else(|e| panic!("{tool} {a}: {e:#}"));
         assert!(o["allowed"].to_string().contains("asked by the program"), "{on}: {o}");
     }
-    assert!(!mine.exists() && std::fs::read(&there).unwrap() != b"somebody's" && g.engine.doc.holder().is_none());
+    assert!(!mine.exists() && std::fs::read(&there).unwrap() != b"somebody's" && g.engine.doc.holder().is_none() && s.engine.doc.sealed().is_none());
     other.kill().unwrap();
     other.wait().unwrap();
     // nothing is asked about what needs no right
-    for (tool, a) in [("marker", json!({"op": "add", "at": "0"})), ("frame_save", json!({"op": "frame", "at": ["0"], "path": f.dir.join("new.png")})), ("media_release", json!({"volume": "/Volumes/No Such Disk"}))] {
+    for (tool, a) in [("marker", json!({"op": "add", "at": "0"})), ("frame_save", json!({"op": "frame", "at": ["0"], "path": f.dir.join("new.png")})), ("media_release", json!({"volume": "/Volumes/No Such Disk"})), ("project", json!({"op": "seal", "on": false}))] {
         assert!(question(&f.app, who, tool, &a).is_none(), "{tool} {a}");
     }
 }

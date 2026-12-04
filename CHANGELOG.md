@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.3.0 (preview) — 2026-12-03
+
+- New: 3D text and 3D scenes with materials, projection and camera tracking; particles; composition, title and transition templates; relight, face retouching, object removal, dust and frame repair, surface tracking; AI frame interpolation and upscaling; expressions, modifiers and Lottie animations. 新增：三维文字和三维场景（材质、投射、摄像机跟踪）；粒子；合成、标题和转场模板；重新打光、人脸精修、物体移除、除尘与换帧、曲面跟踪；AI 补帧和超分辨率；表达式、修饰器和 Lottie 动画。
+- Photos are graded and cropped with the same nodes as video, in albums with batch export; 360 video and spatial video of both eyes; several projects open at once; timelines compared and merged, stacked timelines, render in place, a cache manager, grades traced between timelines and trims for several masters. 照片用和视频同一套节点调色、裁剪，有相册和批量导出；360 视频和双眼空间视频；多个工程同时打开；时间线比较与合并、堆叠时间线、原位渲染、缓存管理、跨时间线调色迁移、多母版修整。
+- Reads AV1, VP9 and CinemaDNG, Opus, Vorbis, AC-3 and other sound, the depth of Cinematic mode, external mattes and layered images; exports AV1, VP9, WebM and MKV. 能读 AV1、VP9、CinemaDNG，Opus、Vorbis、AC-3 等声音，电影效果模式的景深，外部遮罩和分层图像；能导出 AV1、VP9、WebM、MKV。
+- Photoshop documents in grey with a colour profile now follow the tone curve of their profile; a project of before that uses them says so once when it is opened. 带色彩配置的灰度 Photoshop 文档现在按配置的色调曲线显示；用到它们的旧工程打开时会提示一次。
+- A preview: 534 of 707 planned functions, not all release checks passed; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版：计划的 707 项完成 534 项，没有整体过发布检查；没有公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.2.0 (preview) — 2026-12-02
 
 - New: compositions with a node editor (paint, shapes, warps, generators, Cryptomatte); a trim editor, roles, annotations and an index of the timeline; title shapes, callouts and templates; colour slices, warps, channel nodes, shared nodes; effects by estimated depth and stylised looks; layers, groups, warp markers and matching of sound; patches of finished movies, MP3, conforming and plates. 新增：节点合成（绘制、形状、变形、生成器、Cryptomatte）；修剪编辑器、角色、批注、时间线索引；标题图形、标注和模板；色彩切片与扭曲、通道节点、共享节点；按估算深度的特效和艺术风格；声音的叠层、编组、变形标记和匹配；局部替换成片、MP3、套底、抽片。

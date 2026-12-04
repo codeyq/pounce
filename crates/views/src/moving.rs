@@ -188,6 +188,7 @@ pub fn course(s: &Session, o: &Obj) -> Option<Course> {
         // a graphic that comes and goes by itself; its length is fitted into its clip
         "generator" if graphics::graphic(id).is_some() => graphics::graphic(id).filter(|g| g.moves()).map(|_| Course::new(0.0, 1.0, STAND, 0.6, PLACED.secs())),
         "generator" => runs_with(schemas::generator(id)?, &own).then(|| Course::through(PLACED.secs())),
+        "fx" if id.starts_with(TEMPLATE) => Some(Course::through(RUN)),
         "fx" if id == graphics::MAGNIFIER => Some(Course::new(0.0, 0.6, STAND, 0.6, s.target_clips().first().map_or(PLACED, |c| c.dur).secs())),
         "fx" => runs_with(schemas::video_fx(id)?, &own).then(|| Course::through(RUN)),
         "transition" => Some(Course::through(apply::cut(s).map_or(1.0, |c| apply::transition_length(s, c).secs())).resting(resting(id))),
@@ -282,6 +283,8 @@ impl Draft {
 pub enum About {
     /// Titles, and what of them.
     Titles(Vec<Id>, Part),
+    /// Titles that the command makes.
+    Made,
     /// The transition on a cut.
     Cut(Id, Edge),
     /// An effect of a clip, by its id.
@@ -343,7 +346,7 @@ impl About {
         let first = |ids: &[Id], f: &dyn Fn(&ClipRef) -> Option<Course>| ids.iter().filter_map(|i| q.clip(*i)).find_map(f);
         let clips = |ids: &[Id], under| What::Clips { ids: ids.to_vec(), under };
         Some(match self {
-            About::Cut(..) => return None,
+            About::Cut(..) | About::Made => return None,
             About::Titles(ids, part) => {
                 let of = |c: &ClipRef| title(&pn_render::titles::params(q, c), c.dur.secs(), !c.words.is_empty(), *part);
                 // one that stands is seen standing, not in its way in
@@ -672,6 +675,16 @@ impl Moving {
             (x.at, x.tried, x.draft, x.shown, x.course) = (at, true, None, f64::NAN, None);
             let Some(about) = about else { return false };
             let Ok((_, p)) = s.app.draft_call(&pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() }, tool, args.clone()) else { return false };
+            let made;
+            let about = match about {
+                About::Made => {
+                    let was = |id: Id| s.f.p.active().is_some_and(|q| q.clip(id).is_some());
+                    let new = p.active().map_or(vec![], |q| q.video.iter().flat_map(|t| &t.clips).filter(|c| c.kind == pn_model::ClipKind::Title && !was(c.id)).map(|c| c.id).collect());
+                    made = About::Titles(new, Part::All);
+                    &made
+                }
+                a => a,
+            };
             if let About::Cut(c, e) = about {
                 if let Some((d, c)) = Draft::cut(p, (*c, *e)) {
                     (x.draft, x.course) = (Some(d), Some(c));

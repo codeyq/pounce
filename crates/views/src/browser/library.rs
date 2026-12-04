@@ -7,7 +7,7 @@ use crate::objects::*;
 use crate::session::Session;
 use pn_engine::thumbs::Prio;
 use pn_model::graphics::MAGNIFIER;
-use pn_model::{ParamSchema, schemas};
+use pn_model::{ParamSchema, plug, schemas};
 use pn_ui::prelude::*;
 use std::collections::HashMap;
 
@@ -55,11 +55,12 @@ impl What {
                     let c = tr(cat_key(cat)).text;
                     v.extend(schemas::FX_PRESETS.iter().filter(|p| p.fx() == f.id).map(|p| Entry { obj: Obj::Preset(format!("fx:{}", p.id).into()), cat, words: find::words_of(&[p.zh, p.en, f.zh, f.en, p.id, c]) }));
                 }
+                v.extend(plugs("fx", plug::Kind::Effect));
                 v.extend(graphics("fx").filter(|g| g.0 == MAGNIFIER).map(|g| g.1));
                 v.extend(of("afx", schemas::AUDIO_FX, true));
                 v
             }
-            What::Transitions => of("transition", schemas::TRANSITIONS, false).into_iter().filter(|e| e.cat != "audio").collect(),
+            What::Transitions => of("transition", schemas::TRANSITIONS, false).into_iter().filter(|e| e.cat != "audio").chain(plugs("transition", plug::Kind::Transition)).collect(),
             What::Titles => schemas::TITLE_PRESETS
                 .iter()
                 .map(|t| Entry { obj: Obj::Preset(format!("title:{}", t.id).into()), cat: t.cat, words: find::words_of(&[t.zh, t.en, t.id, tr(cat_key(t.cat)).text]) })
@@ -67,12 +68,17 @@ impl What {
             What::Generators => {
                 let mut v = of("generator", schemas::GENERATORS, false);
                 let name = tr("browser.adjustment").text;
+                v.extend(plugs("generator", plug::Kind::Generator));
                 v.extend(graphics("generator").filter(|g| g.0 != MAGNIFIER).map(|g| g.1));
                 v.push(Entry { obj: Obj::Preset("generator:adjustment".into()), cat: "utility", words: find::words_of(&["调整片段", "Adjustment clip", name]) });
                 v
             }
         }
     }
+}
+/// Those of plug-ins.
+fn plugs(kind: &'static str, of: plug::Kind) -> Vec<Entry> {
+    plug::schemas(of).into_iter().map(|f| Entry { obj: Obj::Preset(format!("{kind}:{}", f.id).into()), cat: f.category, words: find::words_of(&[f.zh, f.en, f.id, tr(cat_key(f.category)).text, tr("plugs.title").text]) }).collect()
 }
 /// Shapes and callouts, by their ids.
 fn graphics(kind: &'static str) -> impl Iterator<Item = (&'static str, Entry)> {
@@ -92,12 +98,12 @@ pub fn generators() -> Vec<(Obj, String)> {
 /// Asked for each frame: the words that they are found by are not made for it.
 pub fn how_many() -> usize {
     // (with the adjustment clip; the magnifier is an effect)
-    schemas::GENERATORS.len() + pn_model::graphics::GRAPHICS.len() - 1 + 1 + pn_engine::library::shelf().own.iter().filter(|o| o.kind == "generator").count()
+    schemas::GENERATORS.len() + plug::schemas(plug::Kind::Generator).len() + pn_model::graphics::GRAPHICS.len() - 1 + 1 + pn_engine::library::shelf().own.iter().filter(|o| o.kind == "generator").count()
 }
 /// Another number when they may be others, or are called otherwise.
 pub fn stamp() -> u64 {
     let lang = (pn_ui::i18n::lang() == Lang::Zh) as u64;
-    pn_base::hash64(&(std::sync::Arc::as_ptr(&pn_engine::library::shelf()) as u64).to_le_bytes(), lang + 1)
+    pn_base::hash64(&(std::sync::Arc::as_ptr(&pn_engine::library::shelf()) as u64).to_le_bytes(), lang + 1 + 2 * pn_engine::plug::told())
 }
 pub(crate) fn cat_key(c: &str) -> &'static str {
     match c {
@@ -215,8 +221,16 @@ impl Library {
         };
         let own: Vec<Obj> = shelf.own.iter().filter(|o| what.prefixes().iter().any(|p| p.strip_suffix(':') == Some(o.kind.as_str())) && (q.is_empty() || find::matches(&q, &find::words_of(&[&o.name, &o.base])))).map(|o| Obj::Preset(o.key().into())).collect();
         let templates: Vec<Obj> = match what {
-            What::Titles => pn_commands::tools::templates().iter().filter(|t| q.is_empty() || find::matches(&q, &find::words_of(&[&t.name, tr("cat.template").text]))).map(|t| Obj::Preset(format!("generator:{TEMPLATE}{}", t.name).into())).collect(),
-            _ => vec![],
+            What::Generators => vec![],
+            _ => {
+                use pn_commands::tools::TemplateUse as Use;
+                let (used, kind) = match what {
+                    What::Effects => (Use::Effect, "fx"),
+                    What::Transitions => (Use::Transition, "transition"),
+                    _ => (Use::Picture, "generator"),
+                };
+                pn_commands::tools::templates().iter().filter(|t| t.used == used && (q.is_empty() || find::matches(&q, &find::words_of(&[&t.name, tr("cat.template").text])))).map(|t| Obj::Preset(format!("{kind}:{TEMPLATE}{}", t.name).into())).collect()
+            }
         };
         let known = |o: &Obj| entries.iter().any(|e| e.obj == *o);
         let mine = |v: Vec<String>| -> Vec<Obj> { v.into_iter().map(|k| apply::from_key(&k)).filter(|o| own.contains(o) || templates.contains(o) || known(o)).filter(|o| q.is_empty() || own.contains(o) || templates.contains(o) || entries.iter().any(|e| e.obj == *o && find::matches(&q, &e.words))).collect() };

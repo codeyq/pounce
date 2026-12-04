@@ -569,7 +569,7 @@ fn cancel_and_errors() {
     std::fs::remove_file(&p).unwrap();
     let msg = |p: &str, s: WriterSettings| format!("{:#}", create_writer(Path::new(p), &s).err().expect("must fail"));
     assert!(msg("/tmp/x.mp4", settings(VideoCodec::Prores422)).contains(".mov"));
-    assert!(msg("/tmp/x.avi", settings(VideoCodec::H264)).contains(".mov or .mp4"));
+    assert!(msg("/tmp/x.avi", settings(VideoCodec::H264)).contains("unknown movie extension"));
     assert!(msg("/nonexistent/x.mov", settings(VideoCodec::H264)).contains("/nonexistent/x.mov"));
     assert!(msg("/tmp/x.mov", WriterSettings { width: 641, ..settings(VideoCodec::H264) }).contains("even"));
     assert!(

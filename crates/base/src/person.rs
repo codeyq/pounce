@@ -18,6 +18,11 @@ fn of_cargo(exe: &Path) -> bool {
     let up = exe.parent().into_iter().flat_map(Path::ancestors);
     up.into_iter().any(|d| d.file_name() == Some(OsStr::new("target")) || d.join(".rustc_info.json").is_file())
 }
+/// This program is a test, an example or a build in a folder of Cargo's.
+pub fn is_of_cargo() -> bool {
+    static IS: OnceLock<bool> = OnceLock::new();
+    *IS.get_or_init(|| std::env::current_exe().is_ok_and(|e| of_cargo(&e.canonicalize().unwrap_or(e))))
+}
 /// Whoever is about to use a folder or a preference of the person calls this first. A program of Cargo's that has no home of its own ends here, with what
 /// to set, before anything is made or changed.
 pub fn check() {

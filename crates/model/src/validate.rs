@@ -74,7 +74,8 @@ pub(crate) fn clip_errors(p: &Project, s: &Sequence, k: TrackKind, c: &Clip) -> 
     bad(c.kind == ClipKind::Media && !p.media.contains_key(&c.media), "missing media");
     bad(c.is_nested() && !p.sequences.contains_key(&c.sequence), "missing timeline");
     bad(c.kind == ClipKind::Comp && !p.comps.contains_key(&c.comp), "missing composition");
-    bad(c.fx.iter().any(|e| e.kind == "comp" && !p.comps.contains_key(&e.comp)), "an effect with a missing composition");
+    bad(c.fx.iter().any(|e| e.composed() && !p.comps.contains_key(&e.comp)), "an effect with a missing composition");
+    bad(c.transition_comps().any(|i| !p.comps.contains_key(&i)), "a transition with a missing composition");
     for m in c.fx.iter().flat_map(|e| &e.masks) {
         bad(m.id == 0 || m.id >= p.next_id, "bad outline id");
         bad(m.error().is_some(), "an outline of an effect cannot be drawn");
@@ -134,12 +135,16 @@ pub(crate) fn transcript_errors(m: &MediaItem) -> Vec<String> {
         let first = seen.insert((t.stream, t.language.as_str()));
         t.errors().or((!first).then_some("two in the same language"))
     });
-    errors.map(|e| format!("transcript of media {}: {e}", m.id)).collect()
+    errors.map(|e| format!("transcript of media {}: {e}", m.id)).chain(crate::heard::wrong(m).map(|e| format!("media {}: {e}", m.id))).collect()
 }
 pub(crate) fn mend_transcripts(m: &mut MediaItem) {
     m.transcripts.iter_mut().for_each(|t| Arc::make_mut(t).repair());
     let mut seen: HashSet<(u32, String)> = HashSet::default();
     m.transcripts.retain(|t| seen.insert((t.stream, t.language.clone())));
+}
+/// What is wrong with the notes that a project keeps.
+pub(crate) fn score_errors(p: &Project) -> Vec<String> {
+    p.scores.iter().filter(|s| s.errors()).map(|s| format!("score {}: notes that cannot be", s.id)).collect()
 }
 pub(crate) fn mend_comments(s: &mut Sequence) {
     for c in &mut s.comments {
@@ -312,6 +317,8 @@ pub fn validate(p: &Project) -> Vec<String> {
         }
         out.extend(crate::comp::comp_errors(c, p.next_id));
     }
+    ids.extend(p.scores.iter().map(|s| (s.id, "score")));
+    out.extend(score_errors(p));
     out.extend(crate::links::circles(p));
     out.extend(nesting_cycles(p).into_iter().map(|id| format!("timeline {id} contains itself")));
     out.extend(
@@ -353,7 +360,7 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
         return false;
     }
     let in_bin = |bin: Id| bin == 0 || a.bins.iter().any(|b| b.id == bin);
-    let sound = |m: &MediaItem, o: &MediaItem| limit_sound(m) && (m.transcripts == o.transcripts || transcript_errors(m).is_empty());
+    let sound = |m: &MediaItem, o: &MediaItem| limit_sound(m) && (m.transcripts == o.transcripts || transcript_errors(m).is_empty()) && (m.measured == o.measured || crate::heard::wrong(m).is_none());
     let media = !a.media.same(&b.media);
     if media && a.media.iter().zip(b.media.values()).any(|((k, m), o)| !Arc::ptr_eq(m, o) && (m.id != *k || !in_bin(m.bin) || !sound(m, o))) {
         return false;
@@ -448,7 +455,7 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
                         new_links.push((c.link, *k));
                         nested |= c.is_nested() || !timelines_of(a, c).is_empty();
                         // a new link, or one that is followed further: the whole graph of references is looked at
-                        if crate::links::linked(c) || c.kind == ClipKind::Comp || c.fx.iter().any(|f| f.comp != 0) {
+                        if crate::links::linked(c) || c.kind == ClipKind::Comp || c.fx.iter().any(|f| f.comp != 0) || c.transition_comps().next().is_some() {
                             return false;
                         }
                     }
@@ -518,6 +525,7 @@ pub(crate) fn highest_id(p: &Project) -> Id {
     p.groups.iter().for_each(|x| x.graphs().map(|g| grade(g)).chain([x.id]).for_each(&mut see));
     p.groups.iter().flat_map(|x| &x.fx).flat_map(|e| std::iter::once(e.id).chain(e.masks.iter().map(|m| m.id))).for_each(&mut see);
     p.queue.iter().for_each(|x| see(x.id));
+    p.scores.iter().for_each(|x| see(x.id));
     for (k, c) in &p.comps {
         see(*k);
         c.visit(&mut |n| {
@@ -542,6 +550,7 @@ pub(crate) fn highest_id(p: &Project) -> Id {
                     .chain(c.fx.iter().flat_map(|e| &e.masks).map(|m| m.id))
                     .chain([c.comp])
                     .chain(c.fx.iter().map(|e| e.comp))
+                    .chain(c.transition_comps())
                     .chain(c.takes.iter().flat_map(|t| [t.media, t.sequence]))
                     .chain(c.markers.iter().map(|m| m.id))
                     .chain(c.grade.iter().chain(&c.versions).map(|g| grade(g)))
@@ -557,7 +566,7 @@ fn effect_errors(l: &[Effect], next: Id, out: &mut Vec<String>, who: &dyn Fn() -
         if e.id == 0 || e.id >= next {
             out.push(format!("{}: bad effect id", who()))
         }
-        if e.kind == "comp" {
+        if e.composed() {
             out.push(format!("{}: a composition as an effect is of clips only", who()))
         }
         if e.masks.iter().any(|m| m.id == 0 || m.id >= next || m.error().is_some()) {
@@ -566,7 +575,7 @@ fn effect_errors(l: &[Effect], next: Id, out: &mut Vec<String>, who: &dyn Fn() -
     }
 }
 fn repair_effects(l: &mut Vec<Effect>, ids: &mut Ids) {
-    l.retain(|e| e.kind != "comp");
+    l.retain(|e| !e.composed());
     for e in l {
         ids.claim(&mut e.id);
         repair_masks(e, ids)
@@ -749,6 +758,9 @@ pub fn repair(p: &mut Project) {
         if !transcript_errors(&m).is_empty() {
             mend_transcripts(Arc::make_mut(&mut m));
         }
+        if crate::heard::wrong(&m).is_some() {
+            crate::heard::mend(Arc::make_mut(&mut m));
+        }
         p.media.insert(id, m);
     }
     let keys: Vec<Id> = p.sequences.keys().copied().collect();
@@ -788,6 +800,7 @@ pub fn repair(p: &mut Project) {
                             x.comp = to;
                         }
                         x.fx.iter_mut().filter(|f| f.comp == k).for_each(|f| f.comp = to);
+                        x.transition_comps_mut().filter(|i| **i == k).for_each(|i| *i = to);
                     }
                 }
             }
@@ -892,7 +905,7 @@ pub fn repair(p: &mut Project) {
 /// Placeholders for compositions that clips and effects refer to but the file lacks.
 fn missing_comps(p: &mut Project, ids: &mut Ids) {
     let mut lost: HashMap<Id, Id> = HashMap::default();
-    let uses = |c: &Clip| [(c.kind == ClipKind::Comp).then_some(c.comp)].into_iter().flatten().chain(c.fx.iter().filter(|f| f.kind == "comp").map(|f| f.comp)).collect::<Vec<_>>();
+    let uses = |c: &Clip| [(c.kind == ClipKind::Comp).then_some(c.comp)].into_iter().flatten().chain(c.fx.iter().filter(|f| f.composed()).map(|f| f.comp)).chain(c.transition_comps()).collect::<Vec<_>>();
     let wanted: Vec<(Id, String)> =
         p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).flat_map(|c| uses(c).into_iter().map(|i| (i, c.name.clone()))).collect();
     for (id, name) in wanted {
@@ -917,6 +930,7 @@ fn missing_comps(p: &mut Project, ids: &mut Ids) {
                 };
                 to(&mut c.comp);
                 c.fx.iter_mut().for_each(|f| to(&mut f.comp));
+                c.transition_comps_mut().for_each(to);
             }
         }
     }

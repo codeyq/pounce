@@ -27,6 +27,11 @@ fn measure(c: &mut Ctx, blocks: &Tex) -> Result<Tex> {
     pass.dispatch(&[&level], 1, 1)?;
     Ok(level)
 }
+/// Noise of a picture without coverage (`measure`).
+pub(crate) fn level(c: &mut Ctx, t: &Tex) -> Result<Tex> {
+    let b = blocks(c, t, false)?;
+    measure(c, &b)
+}
 /// Strengths 0..1; `radius` 0 small, 1 medium, 2 large = number of coarser levels cleaned first (blotchy, low-frequency noise).
 pub(crate) struct Spatial {
     pub luma: f32,

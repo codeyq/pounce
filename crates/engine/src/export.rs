@@ -173,6 +173,8 @@ pub struct ExportSettings {
     pub exr_float: bool,
     /// Output color space id; "" = project output.
     pub color_space: String,
+    /// Target of the project it is made for (`trims`); "" = what the timeline is seen for.
+    pub target: String,
     pub full_range: bool,
     /// Video range: what lies below black and above white is kept instead of cut off.
     pub excursions: bool,
@@ -269,6 +271,9 @@ pub struct ExportSettings {
     pub patch_at: i64,
     /// Pictures that nothing has changed are copied from their recording; the others are encoded.
     pub passthrough: bool,
+    /// It goes into a timeline that ends as this one does (`RenderOpts::unfinished`).
+    #[serde(skip)]
+    pub unfinished: bool,
 }
 impl Default for ExportSettings {
     fn default() -> Self {
@@ -294,6 +299,7 @@ impl Default for ExportSettings {
             exr_compression: Default::default(),
             exr_float: false,
             color_space: String::new(),
+            target: String::new(),
             full_range: false,
             excursions: false,
             video: true,
@@ -359,6 +365,7 @@ impl Default for ExportSettings {
             patch: false,
             patch_at: 0,
             passthrough: false,
+            unfinished: false,
         }
     }
 }
@@ -419,6 +426,9 @@ pub const PRESETS: &[Preset] = &[
     pre("vimeo_4k", "Vimeo 4K", "Vimeo 4K", "mp4", "web", r#"{"codec":"hevc10","width":3840,"height":2160,"fit":"inside","bitrate_mbps":60,"loudness_lufs":-14}"#),
     pre("x_1080", "X 1080p", "X 1080p", "mp4", "web", r#"{"codec":"h264","width":1920,"height":1080,"fit":"inside","bitrate_mbps":20,"audio_bitrate_kbps":128,"loudness_lufs":-14}"#),
     pre("alpha_prores", "ProRes 4444 with alpha", "ProRes 4444 带 Alpha", "mov", "master", r#"{"codec":"prores4444","audio":"pcm24","alpha":"straight"}"#),
+    pre("av1_10", "AV1 10 bit", "AV1 10 位", "mp4", "web", r#"{"codec":"av1_10","quality":0.75,"audio":"aac"}"#),
+    pre("webm_vp9", "WebM, VP9 and Opus", "WebM 影片（VP9、Opus）", "webm", "web", r#"{"codec":"vp9","quality":0.75,"audio":"opus","audio_bitrate_kbps":192}"#),
+    pre("hls_1080", "HLS 1080p", "HLS 分段 1080p", "m3u8", "web", r#"{"codec":"h264","width":1920,"height":1080,"fit":"inside","bitrate_mbps":8,"gop_secs":2,"audio_bitrate_kbps":192}"#),
     pre("alpha_hevc", "H.265 with alpha", "H.265 带 Alpha", "mov", "master", r#"{"codec":"hevc","quality":0.85,"alpha":"premultiplied"}"#),
     pre("alpha_png", "PNG 16 bit with alpha", "PNG 16 bit 带 Alpha", "png", "images", r#"{"kind":"image_sequence","image_format":"png16","alpha":"straight"}"#),
     pre("alpha_exr", "EXR with alpha (ACEScg)", "EXR 带 Alpha（ACEScg）", "exr", "images", r#"{"kind":"image_sequence","image_format":"exr","color_space":"acescg","alpha":"premultiplied"}"#),
@@ -442,7 +452,7 @@ impl ExportSettings {
     /// Encoders that a movie is shared out among.
     pub fn encoders(&self) -> u32 {
         match self.parallel.as_str() {
-            _ if self.passes_twice() => 1,
+            _ if self.passes_twice() || self.codec.is_soft() => 1,
             "off" | "" => 1,
             "auto" => pn_media::engines(),
             n => n.parse().unwrap_or(1).clamp(1, 8),
@@ -454,7 +464,7 @@ impl ExportSettings {
     }
     /// Two passes are for an average bit rate that the encoder can share out.
     pub fn passes_twice(&self) -> bool {
-        self.two_passes && !self.codec.is_prores() && self.bitrate_mbps > 0.0 && self.rate_control == RateMode::Variable && self.alpha == Alpha::None
+        self.two_passes && !self.codec.is_prores() && !self.codec.is_soft() && self.bitrate_mbps > 0.0 && self.rate_control == RateMode::Variable && self.alpha == Alpha::None
     }
     /// Width and height of a pixel of what is written of a timeline: the job's, else the timeline's. (Pictures and animations have square ones.)
     pub fn par_of(&self, seq: &Sequence) -> (u32, u32) {
@@ -538,6 +548,19 @@ pub fn tags_for(s: ColorSpace) -> (u16, u16, u16) {
     (p, t, m)
 }
 
+/// How the eyes of a movie of a timeline of both lie, as its recordings say it; None: the movie has one picture a frame.
+fn both_eyes(p: &Project, seq: &Sequence, s: &ExportSettings) -> Option<pn_model::around::Stereo> {
+    if !seq.stereo || !writes_eyes(s) {
+        return None;
+    }
+    let said = seq.video.iter().flat_map(|t| &t.clips).filter_map(|c| p.media.get(&c.media)?.info.video.get(c.stream as usize)?.stereo).next();
+    Some(pn_model::around::Stereo { hero: 1, ..said.unwrap_or_default() })
+}
+/// A movie that can have both eyes in it.
+pub fn writes_eyes(s: &ExportSettings) -> bool {
+    s.kind == Kind::Movie && matches!(s.codec, VideoCodec::Hevc | VideoCodec::Hevc10) && s.alpha == Alpha::None && !s.passes_twice()
+}
+
 /// What a movie cannot say of its colours, in words; None: it says all, or the job says it.
 fn untold(id: &str, out: ColorSpace, tags: (u16, u16, u16)) -> Option<String> {
     let what = match (tags.0 == 2 && tags_for(out).0 == 2, tags.1 == 2 && tags_for(out).1 == 2) {
@@ -572,6 +595,10 @@ pub fn coding_of(c: VideoCodec) -> (&'static str, u8, u16) {
         Prores422Hq => ("prores_422_hq", 0, 0),
         Prores4444 => ("prores_4444", 0, 0),
         Prores4444Xq => ("prores_4444_xq", 0, 0),
+        Av1 => ("av1", 8, 420),
+        Av1Ten => ("av1", 10, 420),
+        Vp9 => ("vp9", 8, 420),
+        Vp9Ten => ("vp9", 10, 420),
     }
 }
 /// Codec and bits of the sound of a job's file, as a probe names them (0: none to speak of). None: there is no sound in it.
@@ -590,6 +617,7 @@ pub fn sound_of(s: &ExportSettings) -> Option<(&'static str, u8)> {
         AudioCodec::Pcm24 => ("pcm", 24),
         AudioCodec::Pcm32f => ("pcm", 32),
         AudioCodec::Alac => ("alac", 0),
+        AudioCodec::Opus => ("opus", 0),
     })
 }
 /// Primaries, transfer and matrix that a movie of a timeline with these settings says it has.
@@ -1326,6 +1354,10 @@ impl Exporter {
         let total = seq.frame_count();
         self.submit(self.own_id(), project, seq, path, set, (0, total), replace, false)
     }
+    /// The same for frames [from, to) of it. Nothing that lies there is replaced.
+    pub fn add_snapshot_range(self: &Arc<Self>, project: ProjectRef, seq: SequenceRef, path: &std::path::Path, set: ExportSettings, range: (i64, i64)) -> Result<Id> {
+        self.submit(self.own_id(), project, seq, path, set, range, false, false)
+    }
     /// The same for something nobody waits for (proxies).
     pub fn add_background(self: &Arc<Self>, project: ProjectRef, seq: SequenceRef, path: &std::path::Path, set: ExportSettings, replace: bool) -> Result<Id> {
         let total = seq.frame_count();
@@ -1367,6 +1399,7 @@ impl Exporter {
         ensure!(range.1 > range.0, "empty render range");
         let (project, seq) = crate::versions::named(&project, &seq, &set.grade_version);
         let (project, seq) = crate::versions::of_roles(&project, &seq, &set.roles)?;
+        let seq = crate::job::for_target(&project, &seq, &set.target)?;
         // what Pounce keeps for itself (proxies, previews) is its own to write; everywhere else the rule of every file holds, whoever renders
         let own = path.parent().is_some_and(|d| guard::reserved(d).is_some());
         if let Some(why) = guard::never(&project, path).filter(|_| !own || path.is_dir()) {
@@ -1485,19 +1518,25 @@ impl Exporter {
     fn run(self: &Arc<Self>, key: &JobKey) {
         let (seq, project, range, set, ctl, path, agreed) = {
             let mut g = self.jobs.lock();
-            let Some(j) = g.get_mut(key) else { return };
+            // (it may have been cancelled or paused since it was picked)
+            let Some(j) = g.get_mut(key).filter(|j| j.st.state == JobState::Queued && !j.st.paused) else { return };
             j.st.state = JobState::Running;
             j.by.clear();
             (j.seq.clone(), j.project.clone(), j.range, j.set.clone(), j.ctl.clone(), PathBuf::from(&j.st.path), j.agreed.clone())
         };
         self.tell();
         let _luts = pn_render::luts::LutStore::global().hold();
+        // (one render is of one state of them, whatever is installed, followed or taken out meanwhile)
+        let _plugs = pn_model::plug::now().bind();
+        let held = Arc::new(pn_render::held::Held::default());
+        let _held = held.bind();
         // a file may have been replaced since the job was made
         let now = |p: &ProjectRef| crate::reached::as_it_is(p, &seq, seq.rate.from_frame(range.0), seq.rate.from_frame(range.1));
         let (asked, project) = (project.clone(), now(&project));
         // a copy of media (a proxy, optimised media, a transcode) is named after the recording it was asked of, and takes its place
         let moved = |a: &ProjectRef, b: &ProjectRef| if set.raw { crate::reached::another_in(a, b) } else { None };
         let moved_before = moved(&asked, &project);
+        let began = crate::reached::files_of(&project, &seq, range);
         let rep = Report { ex: self, key, t0: Instant::now(), ctl: &ctl, ledger: Default::default(), part: Default::default() };
         rep.log(What::Started, "");
         let replace = agreed.0.is_some();
@@ -1523,6 +1562,8 @@ impl Exporter {
             }
             (r, _) => r,
         };
+        // what is too large to be held, if it became another one meanwhile: nothing that is of two states is done without a word
+        let others = if r.is_ok() { crate::reached::others(&project, began, &held) } else { vec![] };
         // what the card and the report say about damage
         let unread = r.as_ref().err().and_then(|e| e.downcast_ref::<Unread>()).filter(|u| u.concealable && !ctl.cancelled());
         let mut partial = false;
@@ -1540,13 +1581,13 @@ impl Exporter {
                 let text = crate::damage::report(&at.to_string_lossy(), &project.name, &seq.name, &damage);
                 let to = PathBuf::from(format!("{}.damage.txt", at.display()));
                 // the report of an earlier render may go; another file of that name is somebody's
-                let ours = std::fs::read(&to).is_ok_and(|d| d.starts_with(crate::damage::HEADER.as_bytes()));
+                let ours = crate::damage::is_report(&to);
                 write_output(&to, text.as_bytes(), if ours { Taken::Replace } else { Taken::Number }).map_err(|e| loge!("export", "{}: {e:#}", to.display())).ok()
             }
             // that of the render which this one replaces
             Ok((_, at)) if replace => {
                 let old = PathBuf::from(format!("{}.damage.txt", at.display()));
-                if std::fs::read(&old).is_ok_and(|d| d.starts_with(crate::damage::HEADER.as_bytes())) {
+                if crate::damage::is_report(&old) {
                     let _ = std::fs::remove_file(&old);
                 }
                 None
@@ -1563,6 +1604,7 @@ impl Exporter {
         let mut end: Vec<(What, String)> = vec![];
         if let Some(j) = g.get_mut(key) {
             let told = j.st.warnings.len();
+            j.st.warnings.extend(others);
             j.st.warnings.extend(beside);
             j.st.elapsed = rep.t0.elapsed().as_secs_f64() - ctl.idle.load(Relaxed) as f64 * 1e-9;
             j.st.paused = false;
@@ -1607,8 +1649,9 @@ impl Exporter {
             }
             end.splice(0..0, j.st.warnings[told..].iter().map(|w| (What::Warning, w.clone())));
         }
-        drop(g);
+        // in the log before anybody sees how it ended (the logs never wait for the jobs)
         end.into_iter().for_each(|(w, t)| rep.log(w, t));
+        drop(g);
         let mut v = self.preview.lock();
         if v.as_ref().is_some_and(|x| x.0 == *key) {
             *v = None
@@ -1852,6 +1895,7 @@ impl Exporter {
             transparent: s.alpha != Alpha::None,
             output: (!s.color_space.is_empty() || !seq.output.is_empty()).then(|| s.space(p, seq)),
             peak_nits: Some(s.peak(p, seq)),
+            unfinished: s.unfinished,
             ..RenderOpts::new(w, h)
         }
     }
@@ -1907,7 +1951,12 @@ impl Exporter {
             let place = ahead::Until(&place);
             // (where nothing is rendered there is nothing to get ready for)
             if coded.is_none() {
-                scope.spawn(move || ahead::run(&self.frames, p, seq, range, s, place.0));
+                let (plugs, held) = (pn_model::plug::now(), pn_render::held::now());
+                scope.spawn(move || {
+                    let _plugs = plugs.bind();
+                    let _held = held.as_ref().map(|h| h.bind());
+                    ahead::run(&self.frames, p, seq, range, s, place.0)
+                });
             }
             self.pictures(p, seq, range, s, path, ctl, rep, taken, coded, place.0)
         })
@@ -1932,6 +1981,9 @@ impl Exporter {
         let (pr, tr, mx) = movie_tags(out, s.tags);
         if let Some(t) = untold(&out_id, out, (pr, tr, mx)) {
             rep.warn(&[t])
+        }
+        if seq.stereo && !writes_eyes(s) {
+            rep.warn(&["the timeline has both eyes and the file one picture a frame, that of the eye which a flat picture shows: both are written by HEVC without transparency, in one pass".into()])
         }
         let levels = s.levels();
         let rate = s.rate.unwrap_or(seq.rate);
@@ -1969,6 +2021,9 @@ impl Exporter {
             chapters: if s.chapters { chapters(seq, range) } else { vec![] },
             cover: cover(s)?,
             par: s.par_of(seq),
+            // (a frame of another shape is no picture of everything around)
+            sphere: seq.sphere && o.w == o.h * 2,
+            eyes: both_eyes(p, seq, s),
             ..s.coding()
         };
         let total = if rate == seq.rate {
@@ -1989,7 +2044,10 @@ impl Exporter {
             let a0 = t0.to_scale(s.sample_rate as i64);
             let mut a_done = 0i64;
             let q = &gpu().background;
-            let mut inflight: std::collections::VecDeque<(i64, NewPixelBuffer, Fence, Tex, Option<crate::light::Reading>)> = Default::default();
+            let mut inflight: std::collections::VecDeque<(i64, NewPixelBuffer, Fence, Tex, Option<crate::light::Reading>, Option<(NewPixelBuffer, Fence, Tex)>)> = Default::default();
+            // of a movie of two eyes every frame is drawn twice
+            let eyes = ws.eyes.is_some();
+            let o = RenderOpts { eye: eyes as u8, ..o };
             let mut light = crate::light::Light::default();
             let (mut appended, mut planned) = (0i64, if ws.two_passes { total * 2 } else { total });
             let readers: Vec<_> = (0..split.filter(|x| !x.alone).map_or(1, |x| x.lanes.max(1))).map(|_| self.frames.reader(Priority::Background)).collect();
@@ -2083,9 +2141,25 @@ impl Exporter {
                     }
                     let lit = meter.as_ref().map(|m| m.record(&mut cmd, q, &tex));
                     let fence = cmd.commit();
-                    inflight.push_back((n, pb, fence, tex, lit));
+                    let other = match eyes {
+                        false => None,
+                        true => {
+                            let plan = Plan::build(&fp, &fs, t, &RenderOpts { eye: 2, ..o.clone() });
+                            let pb = w.pixel_buffer_of(n)?;
+                            let set = had(frames, &plan, seq.rate.to_frame(t), p, rep)?;
+                            let lookup = frames.lookup(&set);
+                            let mut cmd = q.cmd("export.right");
+                            let tex = plan.target(q, fmt::RGBA16F);
+                            let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
+                            rep.warn(&info.warnings);
+                            whole(p, &set, info.complete, seq.rate.to_frame(t), step, s.damaged, rep)?;
+                            to_pixel_buffer(&mut cmd, &tex, &pb, mx, levels, seed)?;
+                            Some((pb, cmd.commit(), tex))
+                        }
+                    };
+                    inflight.push_back((n, pb, fence, tex, lit, other));
                     while inflight.len() > 4 || (made == these && !inflight.is_empty()) {
-                        let (k, pb, f, tex, lit) = inflight.pop_front().unwrap();
+                        let (k, pb, f, tex, lit, other) = inflight.pop_front().unwrap();
                         {
                             let _p = perf::scope("export.wait_gpu");
                             f.wait()?;
@@ -2095,7 +2169,13 @@ impl Exporter {
                         }
                         self.show(rep.key, tex);
                         let _p = perf::scope("export.append");
-                        w.append_video(k, pb.freeze())?;
+                        match other {
+                            None => w.append_video(k, pb.freeze())?,
+                            Some((right, f, _tex)) => {
+                                f.wait()?;
+                                w.append_eyes(k, pb.freeze(), right.freeze())?
+                            }
+                        }
                         appended += 1;
                         rep.frames(if ws.two_passes { (appended * total / planned.max(1)).min(total) } else { appended })
                     }
@@ -2323,7 +2403,7 @@ fn cover(s: &ExportSettings) -> Result<Vec<u8>> {
         return Ok(vec![]);
     }
     let p = abs_path(&s.cover);
-    let d = std::fs::read(&p).with_context(|| format!("the cover {} cannot be read", p.display()))?;
+    let d = pn_base::bounded::read(&p, pn_base::bounded::DOCUMENT).with_context(|| format!("the cover {} cannot be read", p.display()))?;
     if d.starts_with(&[0xff, 0xd8]) || d.starts_with(b"\x89PNG") {
         return Ok(d);
     }
@@ -2511,6 +2591,38 @@ mod tests {
         assert!(!st.rate.unwrap().kept() && st.warnings.len() == 1 && st.warnings[0].contains("over the constant rate"), "{:?} {:?}", st.rate, st.warnings);
         let st = run("c.mp4", &wild, RateMode::Variable);
         assert!(st.rate.is_none() && st.warnings.is_empty(), "{:?}", st.warnings);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// What is cancelled or paused between being chosen and being begun is not begun.
+    #[test]
+    fn what_was_cancelled_is_not_begun() {
+        let rate = FrameRate::new(25, 1);
+        let mut p = Project::default();
+        let c = pn_model::Clip { id: p.new_id(), kind: pn_model::ClipKind::Generator, generator: "solid".into(), dur: rate.from_frame(3), ..Default::default() };
+        let video = pn_model::Track { id: p.new_id(), clips: vec![Arc::new(c)], ..Default::default() };
+        let id = p.add_sequence(Sequence { rate, width: 64, height: 36, video: vec![Arc::new(video)], ..Default::default() });
+        let e = crate::Engine::with(Document::new(p));
+        let p = e.doc.snapshot();
+        let seq = p.seq(id).cloned().unwrap();
+        let d = std::env::temp_dir().join(format!("pn-not-begun-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let x = &e.exporter;
+        // (nobody but this test starts anything)
+        x.running.store(true, Release);
+        let add = |n: &str| x.add_snapshot(p.clone(), seq.clone(), &d.canonicalize().unwrap().join(n), ExportSettings { kind: Kind::ImageSequence, ..Default::default() }, false).unwrap();
+        for (n, then) in [("cancelled", JobState::Cancelled), ("paused", JobState::Queued), ("begun", JobState::Done)] {
+            let j = add(n);
+            let key = x.pick().unwrap();
+            assert_eq!(key.id, j);
+            match n {
+                "cancelled" => assert!(x.cancel(j)),
+                "paused" => x.jobs.lock().get_mut(&key).unwrap().st.paused = true,
+                _ => {}
+            }
+            x.run(&key);
+            assert_eq!(x.status(j).unwrap().state, then, "{n}: {}", x.status(j).unwrap().error);
+            x.cancel(j);
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
     /// What a writer is given: every picture once and in order, with the sound beside it; by several encoders in the order in which they get them; in two

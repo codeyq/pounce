@@ -1068,7 +1068,9 @@ impl Controls {
         }
         // everything else that is a place in the frame: a cross each
         let mut busy = false;
-        for (i, d) in sc.defs.iter().enumerate().filter(|(_, d)| d.ty == ParamType::Vec2 && is_place(d)) {
+        // (a light that is off has none)
+        let off = |id: &str| e.kind == "relight" && id.chars().last().is_some_and(|n| get(&format!("type{n}")).is_some_and(|v| v[0] < 0.5));
+        for (i, d) in sc.defs.iter().enumerate().filter(|(_, d)| d.ty == ParamType::Vec2 && is_place(d) && !off(d.id)) {
             let v = e.params.get(sc, i, t);
             busy |= self.place(ui, s, g, &look, (i, d), vec2(v[0], v[1]), &addr, &label(d.id));
         }

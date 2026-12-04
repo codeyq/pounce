@@ -140,6 +140,8 @@ struct Cb {
     sink: Weak<dyn Sink>,
     /// Frames the codec has and did not give back.
     out: Mutex<Vec<u64>>,
+    /// Of a recording of both eyes: 1 the left, 2 the right one; 0 = the picture that everybody gets.
+    eye: u8,
     #[cfg(debug_assertions)]
     hardware: std::sync::atomic::AtomicBool,
 }
@@ -154,9 +156,32 @@ unsafe extern "C-unwind" fn on_frame(
 ) {
     // SAFETY: refcon is the Arc<Cb> kept alive by the Decoder until the session is invalidated and drained.
     let cb = unsafe { &*(refcon as *const Cb) };
+    came(cb, frame as u64, status, info, || {
+        NonNull::new(image).map(|p| {
+            // SAFETY: a decoded image buffer is always a CVPixelBuffer that the decoder has finished; retain our own reference.
+            unsafe { PixelBuffer::from_cf(CFRetained::retain(p.cast::<CVPixelBuffer>())) }
+        })
+    })
+}
+/// The same where a frame is both eyes: one of them is wanted.
+unsafe extern "C-unwind" fn on_eyes(refcon: *mut c_void, frame: *mut c_void, status: i32, info: VTDecodeInfoFlags, group: *mut CMTaggedBufferGroup, _pts: CMTime, _dur: CMTime) {
+    // SAFETY: as of `on_frame`.
+    let cb = unsafe { &*(refcon as *const Cb) };
+    came(cb, frame as u64, status, info, || {
+        // SAFETY: valid for the duration of the callback; the buffer that is taken is retained.
+        unsafe {
+            let g = NonNull::new(group)?;
+            let right = cb.eye & 3 == 2;
+            let of = |tag: CMTag| g.as_ref().cv_pixel_buffer_for_tag(tag, std::ptr::null_mut());
+            // by the eye, where the stream says it; else by the layer, the first of which is the left one unless the file says otherwise
+            let layer = (right != (cb.eye & CROSSED != 0)) as i64;
+            of(if right { kCMTagStereoRightEye } else { kCMTagStereoLeftEye }).or_else(|| of(CMTag::with_s_int64_value(CMTagCategory::VideoLayerID, layer))).map(|b| PixelBuffer::from_cf(b))
+        }
+    })
+}
+fn came(cb: &Cb, tag: u64, status: i32, info: VTDecodeInfoFlags, image: impl FnOnce() -> Option<PixelBuffer>) {
     #[cfg(debug_assertions)]
     crate::inject::note(status, cb.hardware.load(std::sync::atomic::Ordering::Relaxed));
-    let tag = frame as u64;
     {
         let mut o = cb.out.lock();
         match o.iter().position(|t| *t == tag) {
@@ -167,10 +192,7 @@ unsafe extern "C-unwind" fn on_frame(
         }
     }
     let Some(sink) = cb.sink.upgrade() else { return };
-    let img = NonNull::new(image).filter(|_| status == 0).map(|p| {
-        // SAFETY: a decoded image buffer is always a CVPixelBuffer that the decoder has finished; retain our own reference.
-        unsafe { PixelBuffer::from_cf(CFRetained::retain(p.cast::<CVPixelBuffer>())) }
-    });
+    let img = if status == 0 { image() } else { None };
     let status = if status == 0 && img.is_none() && info.contains(VTDecodeInfoFlags::FrameDropped) {
         kVTVideoDecoderReferenceMissingErr
     } else {
@@ -182,6 +204,8 @@ unsafe extern "C-unwind" fn on_frame(
     }
 }
 
+/// With an eye: the first layer of the stream is the right one.
+pub const CROSSED: u8 = 4;
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Options {
     /// Interactive work: let the system prioritize this session.
@@ -190,6 +214,8 @@ pub struct Options {
     pub reduced: Option<(u32, u32)>,
     /// ProRes RAW: ask for the Bayer mosaic instead of developed RGB.
     pub raw: bool,
+    /// Of a recording of both eyes: 1 the left, 2 the right one; 0 = the picture that everybody gets.
+    pub eye: u8,
 }
 pub struct Decoder {
     s: CFRetained<VTDecompressionSession>,
@@ -209,6 +235,7 @@ impl Decoder {
         let cb = Arc::into_raw(Arc::new(Cb {
             sink: Arc::downgrade(&sink),
             out: Mutex::default(),
+            eye: o.eye,
             #[cfg(debug_assertions)]
             hardware: Default::default(),
         }));
@@ -241,6 +268,15 @@ impl Decoder {
             }
             if o.raw {
                 vt_set(p, kVTDecompressionPropertyKey_RequestRAWOutput, cfbool(true));
+            }
+            if o.eye > 0 {
+                // both layers: which of them is which eye the stream says
+                let ids = CFArray::from_retained_objects(&[cfnum32(0), cfnum32(1)]);
+                let set = vt_set(p, kVTDecompressionPropertyKey_RequestedMVHEVCVideoLayerIDs, ids.as_opaque().as_ref());
+                let call = d.s.set_multi_image_callback(Some(on_eyes), cb as *mut c_void);
+                if set != 0 || call != 0 {
+                    return Err(AnyError::from(Status(if set != 0 { set } else { call })).context("this Mac does not decode both eyes of it"));
+                }
             }
             d.hardware = vt_get_bool(p, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder).unwrap_or(false);
             d.native = vt_get_bool(p, kVTDecompressionPropertyKey_PixelBufferPoolIsShared).unwrap_or(false);

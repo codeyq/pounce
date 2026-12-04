@@ -492,6 +492,8 @@ impl Shared {
         item.synced.retain(|s| p.media.contains_key(&s.media));
         let sounds = item.synced.iter().map(|s| p.media[&s.media].path.clone()).collect();
         item.synced.iter_mut().for_each(|s| s.media = 0);
+        // (a shelf of one's own has no pool that they could be found in)
+        item.mattes.clear();
         Shared { item, sounds, kept: None }
     }
 }

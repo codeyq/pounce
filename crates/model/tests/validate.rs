@@ -73,6 +73,19 @@ fn rich() -> (Project, Id) {
     p.stills.push(Still { id, name: "still".into(), grade: Arc::new(grade), ..Default::default() });
     let id = p.new_id();
     p.queue.push(RenderJob { id, name: "job".into(), mark_in: Some(f(3)), ..Default::default() });
+    // deliverables, and a configuration of colours
+    (p.color.ocio, p.color.ocio_display, p.color.ocio_view, p.color.ocio_looks) = ("/m/config.ocio".into(), "sRGB".into(), "Film".into(), "Warm".into());
+    p.targets.push(trims::Target { name: "HDR".into(), output: "pq".into(), peak_nits: Some(1000.0), paper_white: Some(203.0), gamut_limit: "p3".into(), drt: "filmic".into() });
+    let trim = |sizing: bool| {
+        let mut t = trims::Trim { target: "HDR".into(), ..Default::default() };
+        t.params.set(schemas::node(), "exposure", [0.5, 0.0, 0.0, 0.0], None).unwrap();
+        if sizing {
+            t.sizing.set(schemas::output_sizing(), "rotation", [5.0, 0.0, 0.0, 0.0], None).unwrap();
+        }
+        Arc::new(t)
+    };
+    (p.seq_mut(s).unwrap().target, p.seq_mut(s).unwrap().trims) = ("HDR".into(), vec![trim(true)]);
+    p.clip_mut(s, a.0).unwrap().trims = vec![trim(false)];
     p.ui = serde_json::json!({"tabs": [1, null, 0.1], "x": {"y": null}});
     // what another program keeps with a timeline, a track, a clip
     let theirs = || Some(Arc::new(serde_json::json!({"Other Editor": {"rating": 3, "tags": ["a", null]}})));
@@ -85,6 +98,11 @@ fn rich() -> (Project, Id) {
     let speakers = vec![Speaker { id: 1, name: "Anna".into(), label: LabelColor::Teal }];
     let m = p.media_mut(g.m).unwrap();
     m.transcripts = vec![Arc::new(Transcript { stream: 1, language: "en".into(), source: "apple".into(), fingerprint: 7, speakers, words }), Arc::new(Transcript { language: "ja".into(), ..Default::default() })];
+    m.measured = vec![Arc::new(pn_model::heard::Heard { stream: 1, fingerprint: 7, levels: vec![0, 9, 255], beats: vec![(f(1), 0), (f(9), 1)] })];
+    let id = p.new_id();
+    p.scores = Arc::new(vec![pn_model::score::Score { id, name: "s".into(), notes: vec![pn_model::score::Note { t: f(1), dur: f(2), channel: 3, note: 60, velocity: 100 }], controls: vec![pn_model::score::Control { t: f(2), channel: 1, number: 7, value: 99 }] }]);
+    p.writing = pn_model::writing::Writing { fonts: vec!["Menlo".into()], words: vec!["Pounce".into()] };
+    let m = p.media_mut(g.m).unwrap();
     // what is written beside the cut
     (m.good, m.limit) = (true, Some([f(0), f(2000)]));
     m.flags = vec![LabelColor::Green, LabelColor::Pink];
@@ -103,7 +121,7 @@ fn rich() -> (Project, Id) {
     Arc::make_mut(&mut t.clips[0]).words = vec![CaptionWord { t: f(0), dur: f(8), text: "字".into() }, CaptionWord { t: f(8), dur: f(8), text: "幕".into() }];
     settings(&mut g.p, s);
     assert_eq!(validate(&g.p), Vec::<String>::new());
-    (g.p, s)
+    (g.p.begun(), s)
 }
 /// Every field that has a default has another value somewhere.
 fn settings(p: &mut Project, s: Id) {
@@ -133,12 +151,16 @@ fn settings(p: &mut Project, s: Id) {
     m.info.members = Members([0, 7, u64::MAX].into());
     m.info.tracks = vec![TrackRole { track: 3, role: "depth".into(), codec: "hevc".into() }];
     m.info.video[0].spatial = true;
+    m.info.video[0].stereo = Some(pn_model::around::Stereo { baseline: 19_240, field_of_view: 63_400, disparity: 250, hero: 2 });
+    m.info.video[0].projection = "equirect".into();
     (m.sound_in, m.sound_out) = (Some(f(2)), Some(f(8)));
     m.channel_order = vec![2, 1];
     m.info.video[0].tags = ColorTags { log_transfer: "x".into(), max_cll: 1000.0, max_fall: 400.0, master_max: 1000.0, master_min: 0.005, ..Default::default() };
     let develop = Develop { space: RawSpace::Slog3, gamut: pn_model::decode::RawGamut::Ap1, exposure: 50, iso: 800, kelvin: 5600, tint: -5, clip_highlights: true, noise: Some(20), sharpness: Some(30), lens: Some(false), reduce: 2, demosaic: pn_model::decode::Demosaic::Fine };
     let m = p.media_mut(*p.media.keys().next().unwrap()).unwrap();
-    m.decode = Decode { pictures: Pictures::Auto, numbered: Numbered::Run, rate: Some(R24), alpha: AlphaMode::Straight, par: 13_333, long_side: 4000, part: 2, turn: 90, start_tc: Some(90_000), conform: Some(R24), raw: develop, deinterlace: pn_model::decode::Deinterlace::Blend, field_order: pn_model::decode::FieldOrder::Top, pulldown: 3 };
+    m.decode = Decode { pictures: Pictures::Auto, numbered: Numbered::Run, rate: Some(R24), alpha: AlphaMode::Straight, par: 13_333, long_side: 4000, part: 2, turn: 90, start_tc: Some(90_000), conform: Some(R24), raw: develop, deinterlace: pn_model::decode::Deinterlace::Blend, field_order: pn_model::decode::FieldOrder::Top, pulldown: 3, over: Default::default(), around: pn_model::around::Around::HalfEquirect, eye: 0 };
+    m.mattes = vec![pn_model::mattes::Attached { media: m.id, channel: "red".into(), offset: Some(-3) }];
+    m.grew = Some(pn_model::Grew { was: Time(1), wait: Time(2) });
     p.stills[0].sizing.set(schemas::reference_sizing(), "zoom", [1.2, 1.2, 0.0, 0.0], None).unwrap();
     (p.stills[0].album, p.stills[0].source_clip, p.stills[0].frame) = ("a".into(), p.sequences[&s].video[0].clips[0].id, (640, 480));
     // a timeline of its own, so that tests find the other one as it was made
@@ -151,12 +173,13 @@ fn settings(p: &mut Project, s: Id) {
     c.markers.push(Marker { id: mark, t: f(3), name: "in the clip".into(), ..Default::default() });
     let q = p.seq_mut(t).unwrap();
     (q.bin, q.drop_frame, q.auto) = (bin, true, true);
+    (q.album, q.sphere, q.stereo) = (true, true, true);
     let a1 = Arc::make_mut(&mut q.audio[0]);
     a1.audio.set_f(schemas::track_audio(), "volume", -6.0).unwrap();
     a1.afx.push(Effect::new(fx, "reverb"));
     let mut grade = default_grade(p);
     let (n, w, e, a, x) = (p.new_id(), p.new_id(), p.new_id(), p.new_id(), p.new_id());
-    let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512 };
+    let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512, quad: Some([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]) };
     let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })], ..Default::default() };
     let line = || vec![[0.0, 0.1], [1.0, 0.9]];
     let curves = Curves { y: line(), r: line(), g: line(), b: line(), hue_hue: line(), hue_sat: line(), hue_lum: line(), lum_sat: line(), sat_sat: line(), sat_lum: line() };
@@ -179,15 +202,16 @@ fn settings(p: &mut Project, s: Id) {
     q.grade = Some(Arc::new(Grade { name: "timeline".into(), ..Default::default() }));
     let c = Arc::make_mut(&mut Arc::make_mut(&mut q.video[0]).clips[0]);
     c.channel_order = vec![2, 0];
-    c.input = pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Straight, raw: Some(Develop { exposure: -100, noise: Some(5), ..Default::default() }) };
+    c.input = pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Straight, raw: Some(Develop { exposure: -100, noise: Some(5), ..Default::default() }), over: [("text:Title".to_string(), "Hello".to_string())].into() };
     c.burn = [("watermark".to_string(), "x".to_string())].into();
     (c.enabled, c.freeze, c.preserve_pitch, c.retime, c.key_origin, c.angle, c.channel_mode) = (false, true, false, RetimeMode::Blend, f(1), 2, 1);
     (c.fade_in, c.fade_out, c.label, c.note) = (f(2), f(3), LabelColor::Teal, "note".into());
     (c.fade_in_part, c.fade_out_part) = (Beyond { before: f(1), after: f(4) }, Beyond { before: f(5), after: f(2) });
     c.life = Beyond { before: f(6), after: f(7) };
+    c.data = Some(Arc::new(pn_model::data_of::DataOf { path: "/t/people.csv".into(), key: "id".into(), row: "k1".into(), fields: [("text".to_string(), "{Name}".to_string())].into() }));
     c.off_with = c.id;
     c.tail = Some(Transition { dur: f(4), align: 1.0, off: true, ..Default::default() });
-    c.stabilization = Some(Stabilize { first: 1, last: 90, measured: StabModel::Perspective, readout: StabReadout::Ms(9.5), model: StabModel::Translation, smooth: 0.5, lock: true, max_zoom: 1.3, adaptive: true, rolling_shutter: false });
+    c.stabilization = Some(Stabilize { first: 1, last: 90, measured: StabModel::Perspective, readout: StabReadout::Ms(9.5), focal: Some(24.5), sync: Some(-3.25), model: StabModel::Translation, smooth: 0.5, lock: true, max_zoom: 1.3, adaptive: true, rolling_shutter: false });
     (c.grade, c.versions) = (Some(Arc::new(grade)), vec![version]);
     c.fx.push(Effect { enabled: false, ..Effect::new(e, "glow") });
     let c = Arc::make_mut(&mut Arc::make_mut(&mut q.audio[0]).clips[0]);
@@ -238,7 +262,7 @@ fn settings(p: &mut Project, s: Id) {
     let m = *p.media.keys().next().unwrap();
     let sound = SyncedSound { media: m, at: f(3), speed: 1.0001, replace: false, method: "waveform".into(), confidence: 0.9, ..Default::default() };
     let m = p.media_mut(m).unwrap();
-    (m.original, m.synced) = (Some(before), vec![sound]);
+    (m.original, m.original_in, m.synced) = (Some(before), Some(f(3)), vec![sound]);
     compositions(p, t, s);
     let q = p.seq_mut(s).unwrap();
     (q.position_lock, q.markers_stay) = (true, true);
@@ -404,6 +428,7 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("timeline", "others", "what another program keeps there: any JSON, which nothing here reads"),
     ("track", "others", "the same"),
     ("clip", "others", "the same"),
+    ("project", "origins", "noted by the document, not by an edit: who gave which number is no part of what a project is"),
     ("project", "format", "written by the program, not by an edit"),
     ("project", "version", "written by the program, not by an edit"),
     ("project", "minor", "written by the program, not by an edit"),
@@ -428,6 +453,9 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("timeline", "sound_angle", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "decompose", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "off", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "album", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "sphere", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "stereo", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "master_muted", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "main_format", "a format that a main output cannot have is stereo: `ChannelFormat::pairs`"),
     ("timeline", "automation_follows", "no rule: every value of its type is one that a file may hold"),
@@ -469,8 +497,11 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("clip", "channel_mode", "no rule: every value of its type is one that a file may hold"),
     ("clip", "channel_order", "no rule: a place may name any channel; one that the source does not have is silent"),
     ("clip", "role", "no rule: every value of its type is one that a file may hold"),
+    ("project", "targets", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "target", "no rule: a name that no target has is none"),
     ("clip", "keys_go", "no rule: every value of its type is one that a file may hold"),
     ("clip", "keys_from", "what is impossible is repaired and told (keys_go.rs); every length that it can be is one that a file may hold"),
+    ("clip", "data", "no rule: every value of its type is one that a file may hold"),
     ("clip", "words", "no rule: every value of its type is one that a file may hold"),
     ("clip", "burn", "no rule: every value of its type is one that a file may hold"),
 ];

@@ -357,7 +357,7 @@ impl Drag {
                 None => format!("{} · {}", self.named, self.base.track_label(*track)),
             },
             What::Speed { clip, .. } => format!("{} · {}", tr("tl.speed"), name(*clip)),
-            What::TransDur { x, .. } | What::TransAlign { x } => format!("{} · {}", Kind::Transition.name(), schemas::transition(&x.kind).map(schema_name).unwrap_or_default()),
+            What::TransDur { x, .. } | What::TransAlign { x } => format!("{} · {}", Kind::Transition.name(), x.name),
             What::Marker { .. } => Kind::Marker.name().to_string(),
             What::Warp { clip, .. } => format!("{} · {}", tr("produce.warp").text, name(*clip)),
             What::Gap { gap, .. } => format!("{} · {}", Kind::Gap.name(), self.base.track_label(gap.track)),
@@ -734,13 +734,9 @@ impl Drag {
     fn transition(&mut self, s: &mut Session, x: &Trans, dur: Time, align: f32) {
         let t = self.base.clip(x.clip).and_then(|c| if x.edge == Edge::Head { c.head.clone() } else { c.tail.clone() });
         let Some(t) = t else { return };
-        let mut a = json!({"op": "set", "clips": [clip_addr(x.clip)], "edge": x.edge.id(), "type": t.kind, "dur": frames(self.base.rate.to_frame_round(dur)), "align": align});
-        if let Some(sc) = schemas::transition(&t.kind) {
-            let v = t.params.to_view(sc, None);
-            if v.as_object().is_some_and(|o| !o.is_empty()) {
-                a["values"] = v;
-            }
-        }
+        let mut a = transition_again(&s.f.p, &t);
+        (a["op"], a["clips"], a["edge"]) = (json!("set"), json!([clip_addr(x.clip)]), json!(x.edge.id()));
+        (a["dur"], a["align"]) = (json!(frames(self.base.rate.to_frame_round(dur))), json!(align));
         self.send(s, "transition", a);
     }
     // -------------------------------------------------------------- values

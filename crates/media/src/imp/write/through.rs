@@ -17,12 +17,32 @@ pub struct Packet {
     /// What the decoder is set up with.
     pub atoms: Atoms,
 }
-/// A group of pictures that needs none outside of it: seen from frame `at` on, so many; from this sample on.
+/// A group of pictures that lie one after the other: seen from frame `at` on, so many; from this sample on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Group {
     at: usize,
     n: usize,
     sample: usize,
+    /// It needs no picture outside of it. One that is open needs the group before it (Rec. ITU-T H.265, 3.81 and 8.3.2: pictures that are decoded behind a clean
+    /// random access and seen before it may use what was decoded before it), and is whole behind that one alone.
+    closed: bool,
+    /// The frame from which on it can be taken without anything before it: its first that is seen where it is closed; where it is open, that of its first
+    /// picture, which begins a random access, its leading pictures left out (see `Begins`). None: only behind the group before it.
+    start: Option<usize>,
+    /// It begins with an IDR.
+    anew: bool,
+}
+/// How the first picture of a group begins (Rec. ITU-T H.264 and H.265, tables 7-1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Begins {
+    /// An IDR: nothing before it is referred to, nor by anything behind it.
+    Anew,
+    /// A random access from which every picture that is seen from it on is decoded without one before it, and none of those refers to a picture that is seen
+    /// before it: an H.265 CRA or BLA (3.14, 3.18; 8.3.2: no trailing picture refers to one that precedes its random access in decoding or output order), with
+    /// which a stream may begin (7.4.2.4.4: an IRAP). Of H.264 there is none: a stream begins with an IDR (3.30); an I picture with a recovery point is no
+    /// beginning (the pictures behind x264's still unmark pictures before it, 8.2.5.4.1: "mmco: unref short failure" of strict decoders).
+    Here,
+    No,
 }
 pub struct Copyable {
     c: Container,
@@ -53,27 +73,45 @@ fn codec(t: &pn_demux::Track) -> Result<VideoCodec> {
         _ => bail!("{} of {} bits {} is not written by Pounce", String::from_utf8_lossy(&t.fourcc), v.bit_depth, v.chroma),
     })
 }
-/// Whether a picture that begins a group refers to nothing before it and lets nothing behind it do so: an IDR (Rec. ITU-T H.264, table 7-1; H.265, table 7-1).
-/// `read`: so many bytes of it from a place on. Only the heads of its units are looked at.
-fn begins_anew(codec: VideoCodec, len: u64, read: &dyn Fn(u64, usize) -> Option<Vec<u8>>) -> bool {
-    let mut at = 0u64;
+/// The units of a picture as it lies in a MOV or MP4 (lengths of four bytes): where each begins and how long it is. `read`: so many bytes of it from a place on.
+fn units(len: u64, read: &dyn Fn(u64, usize) -> Option<Vec<u8>>) -> Option<Vec<(u64, u64)>> {
+    let (mut at, mut out) = (0u64, vec![]);
     while at + 5 <= len {
-        let Some(d) = read(at, 5).filter(|d| d.len() == 5) else { return false };
+        let d = read(at, 4).filter(|d| d.len() == 4)?;
         let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) as u64;
         if n == 0 || at + 4 + n > len {
-            return false;
+            return None;
         }
-        match (codec, d[4] & 0x1f, d[4] >> 1 & 0x3f) {
-            (VideoCodec::H264, 5, _) => return true,
-            (VideoCodec::H264, 1..=4, _) => return false,
-            (VideoCodec::H264, ..) => {}
-            (_, _, 19 | 20) => return true,
-            (_, _, 0..=31) => return false,
-            _ => {}
-        }
+        out.push((at + 4, n));
         at += 4 + n;
     }
-    false
+    Some(out)
+}
+/// The kind of the first unit of a picture that is one (VCL): of H.264 its nal_unit_type (1 to 5), of H.265 its nal_unit_type (0 to 31). Only the heads of its
+/// units are looked at.
+fn first_kind(codec: VideoCodec, len: u64, read: &dyn Fn(u64, usize) -> Option<Vec<u8>>) -> Option<u8> {
+    for (at, _) in units(len, read)? {
+        let d = read(at, 1).filter(|d| d.len() == 1)?;
+        match codec {
+            VideoCodec::H264 if (1..=5).contains(&(d[0] & 0x1f)) => return Some(d[0] & 0x1f),
+            VideoCodec::H264 => {}
+            _ if d[0] >> 1 & 0x3f <= 31 => return Some(d[0] >> 1 & 0x3f),
+            _ => {}
+        }
+    }
+    None
+}
+/// How the first picture of a group begins.
+fn begins(codec: VideoCodec, len: u64, read: &dyn Fn(u64, usize) -> Option<Vec<u8>>) -> Begins {
+    match (codec == VideoCodec::H264, first_kind(codec, len, read)) {
+        (true, Some(5)) | (false, Some(19 | 20)) => Begins::Anew,
+        (false, Some(16..=18 | 21)) => Begins::Here,
+        _ => Begins::No,
+    }
+}
+/// A leading picture of H.265 can be left out with nothing behind its random access missing it: a RASL or RADL picture (8.3.2).
+fn left_out(codec: VideoCodec, len: u64, read: &dyn Fn(u64, usize) -> Option<Vec<u8>>) -> bool {
+    codec != VideoCodec::H264 && matches!(first_kind(codec, len, read), Some(6..=9))
 }
 impl Copyable {
     /// A recording whose pictures can be taken as they are; an error says why they cannot.
@@ -96,24 +134,33 @@ impl Copyable {
             }
         }
         let mut groups = vec![];
-        let anew = |i: usize| {
-            let s = &t.samples[i];
-            codec.is_prores() || begins_anew(codec, s.size as u64, &|at, n| c.reader.read_vec(s.offset + at, n).ok())
-        };
+        let read = |i: usize, at: u64, n: usize| c.reader.read_vec(t.samples[i].offset + at, n).ok();
+        let how = |i: usize| if codec.is_prores() { Begins::Anew } else { begins(codec, t.samples[i].size as u64, &|at, n| read(i, at, n)) };
         if codec.is_prores() || index.intra_only {
             // (pictures that stand alone may be counted on from the one that began, and are nothing without it)
-            for (i, at) in seen.iter().enumerate().filter(|x| *x.1 != usize::MAX && anew(x.0)) {
-                groups.push(Group { at: *at, n: 1, sample: i })
+            for (i, at) in seen.iter().enumerate().filter(|x| *x.1 != usize::MAX && how(x.0) == Begins::Anew) {
+                groups.push(Group { at: *at, n: 1, sample: i, closed: true, start: Some(*at), anew: true })
             }
         } else {
             for (k, from) in index.syncs.iter().enumerate() {
                 let (from, to) = (*from as usize, index.syncs.get(k + 1).map_or(t.samples.len(), |s| *s as usize));
                 let places = &seen[from..to];
                 let Some(lo) = places.iter().copied().min() else { continue };
-                // all of them are seen, one after the other, and none needs a picture before the group
-                let whole = !places.contains(&usize::MAX) && places.iter().copied().max() == Some(lo + (to - from) - 1) && !(from..to).any(|s| index.leading.binary_search(&(s as u32)).is_ok());
-                if whole && anew(from) {
-                    groups.push(Group { at: lo, n: to - from, sample: from })
+                // all of them are seen, one after the other
+                let whole = !places.contains(&usize::MAX) && places.iter().copied().max() == Some(lo + (to - from) - 1);
+                if whole {
+                    let b = how(from);
+                    let anew = b == Begins::Anew;
+                    let closed = !(from..to).any(|s| index.leading.binary_search(&(s as u32)).is_ok()) && anew;
+                    // what is seen before its first picture, and whether it can be left out
+                    let first = seen[from];
+                    let lead: Vec<usize> = (from..to).filter(|s| seen[*s] < first).collect();
+                    let start = match () {
+                        _ if closed => Some(lo),
+                        _ if b != Begins::No && lead.iter().all(|s| left_out(codec, t.samples[*s].size as u64, &|at, n| read(*s, at, n))) => Some(first),
+                        _ => None,
+                    };
+                    groups.push(Group { at: lo, n: to - from, sample: from, closed, start, anew })
                 }
             }
         }
@@ -131,32 +178,88 @@ impl Copyable {
     pub fn at(&self, t: Time) -> Option<usize> {
         self.index.at(t)
     }
-    /// Of frames [from, to) those that can be taken as they are: the longest run of whole groups.
+    /// Of frames [from, to) those that can be taken as they are: the first run of whole groups. The first of them is closed, or begins a random access (its
+    /// pictures that are seen before its first one left out); an open one is behind the one that it needs.
     pub fn whole(&self, from: usize, to: usize) -> Option<(usize, usize)> {
-        let i = self.groups.partition_point(|g| g.at < from);
-        let (mut best, mut run): (Option<(usize, usize)>, Option<(usize, usize)>) = (None, None);
+        let i = self.groups.partition_point(|g| g.at + g.n <= from);
+        let mut run: Option<(usize, Group)> = None;
         for g in self.groups[i..].iter().take_while(|g| g.at + g.n <= to) {
-            run = match run {
-                Some((a, b)) if b == g.at => Some((a, g.at + g.n)),
-                _ => Some((g.at, g.at + g.n)),
-            };
-            if run.map(|r| r.1 - r.0) > best.map(|r| r.1 - r.0) {
-                best = run
+            match &mut run {
+                Some((_, last)) if last.at + last.n == g.at && last.sample + last.n == g.sample => *last = *g,
+                Some(_) => break,
+                None => run = g.start.filter(|s| *s >= from).map(|s| (s, *g)),
             }
         }
-        best
+        run.map(|(a, g)| (a, g.at + g.n))
     }
-    /// The pictures of frames [from, to), which are whole groups, in the order in which they are decoded; the first one is frame `as_` of the movie.
+    /// A run that `whole` gave from `at` on begins with an IDR. Where it does not, its first picture is decoded as it was only where a decoder begins there:
+    /// behind pictures of the same coding what it refers to and when it is seen are counted on those (H.264, 8.2.1; H.265, 8.3.1).
+    pub fn anew(&self, at: usize) -> bool {
+        self.groups.iter().find(|g| g.start == Some(at)).is_some_and(|g| g.anew)
+    }
+    /// Some of its groups need the one before them.
+    pub fn needs_before(&self) -> bool {
+        self.groups.iter().any(|g| !g.closed)
+    }
+    /// What the decoder is set up with.
+    pub fn atoms(&self) -> &Atoms {
+        &self.atoms
+    }
+    /// Where the last group ends that lies in frames [from, to) whole; `to` where none does. Frame `from` begins a group (or a run, see `whole`).
+    pub fn ends(&self, from: usize, to: usize) -> usize {
+        let i = self.groups.partition_point(|g| g.at + g.n <= from);
+        self.groups[i..].iter().map(|g| g.at + g.n).take_while(|e| *e <= to).last().unwrap_or(to)
+    }
+    /// The pictures of frames [from, to), which are whole groups (the first of them from where a run may begin in it, see `whole`), in the order in which they
+    /// are decoded; the first one is frame `as_` of the movie.
     pub fn packets(&self, from: usize, to: usize, as_: i64) -> Result<Vec<Packet>> {
         let t = &self.c.tracks[self.track];
         let mut out = Vec::with_capacity(to - from);
-        for g in self.groups.iter().filter(|g| g.at >= from && g.at + g.n <= to) {
+        for g in self.groups.iter().filter(|g| g.at + g.n > from && g.at + g.n <= to) {
+            ensure!(g.at >= from || g.start == Some(from), "frame {from} begins no group");
             for s in g.sample..g.sample + g.n {
                 let i = self.index.frames.iter().skip(g.at).take(g.n).position(|f| f.0 as usize == s).context("a picture is not seen")?;
+                // (what is seen before the first picture of the run is left out)
+                if g.at + i < from {
+                    continue;
+                }
                 out.push(Packet { frame: as_ + (g.at + i - from) as i64, sync: s == g.sample, data: self.c.read_sample(t, &t.samples[s])?, atoms: self.atoms.clone() });
             }
         }
         ensure!(out.len() == to - from, "frames {from} to {to} are no whole groups of pictures");
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A picture of these units, as a MOV or MP4 has it.
+    fn sample(units: &[&[u8]]) -> Vec<u8> {
+        units.iter().flat_map(|u| (u.len() as u32).to_be_bytes().into_iter().chain(u.iter().copied())).collect()
+    }
+    fn how(codec: VideoCodec, units: &[&[u8]]) -> (Begins, bool) {
+        let s = sample(units);
+        let read = |at: u64, n: usize| s.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
+        (begins(codec, s.len() as u64, &read), left_out(codec, s.len() as u64, &read))
+    }
+    /// How a group begins and which pictures before its first one can be left out: Rec. ITU-T H.264 and H.265, tables 7-1.
+    #[test]
+    fn random_access_and_leading_pictures() {
+        use Begins::*;
+        let h264 = VideoCodec::H264;
+        // SEI with an exact recovery point, an I slice, an IDR slice, a B slice of no reference
+        let (sei, i, idr, b): (&[u8], &[u8], &[u8], &[u8]) = (&[0x06, 0x06, 0x01, 0xc4, 0x80], &[0x61, 0x88, 0x84], &[0x65, 0x88, 0x84], &[0x01, 0x9c, 0x84]);
+        assert_eq!(how(h264, &[sei, idr]).0, Anew);
+        assert_eq!(how(h264, &[sei, i]).0, No, "an I picture with a recovery point begins no stream");
+        assert!(!how(h264, &[b]).1);
+        let hevc = VideoCodec::Hevc10;
+        let vps: &[u8] = &[0x40, 0x01, 0x0c];
+        for (unit, b) in [(&[0x26u8, 0x01][..], Anew), (&[0x28, 0x01], Anew), (&[0x2a, 0x01], Here), (&[0x20, 0x01], Here), (&[0x24, 0x01], Here), (&[0x02, 0x01], No), (&[0x00, 0x01], No)] {
+            assert_eq!(how(hevc, &[vps, unit]).0, b, "{unit:x?}");
+        }
+        for (unit, out) in [(&[0x10u8, 0x01][..], true), (&[0x12, 0x01], true), (&[0x0c, 0x01], true), (&[0x0e, 0x01], true), (&[0x00, 0x01], false), (&[0x02, 0x01], false)] {
+            assert_eq!(how(hevc, &[vps, unit]).1, out, "{unit:x?}");
+        }
     }
 }

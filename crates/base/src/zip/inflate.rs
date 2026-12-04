@@ -1,5 +1,5 @@
 //! DEFLATE (RFC 1951) decoding with a bounded result.
-use pn_base::*;
+use crate::*;
 
 struct Bits<'a> {
     data: &'a [u8],

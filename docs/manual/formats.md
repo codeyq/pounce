@@ -32,19 +32,22 @@ Recordings that the camera made upright, upside down or mirrored are shown as th
 | H.265 | 8 and 10 bit 4:2:0, 10 bit 4:2:2 and 4:4:4, alpha; 12 bit in software |
 | ProRes | all kinds, with alpha |
 | ProRes RAW, RAW HQ | developed by Pounce, with exposure, temperature, tint, highlights; measured with generated files, not yet with recordings |
-| AV1, VP9, MPEG-4 Simple Profile, Motion JPEG | 8 and 10 bit where the codec has it |
+| AV1, VP9 | 8, 10 and 12 bit, 4:0:0 to 4:4:4; by the chip where it decodes them, otherwise on the processor |
+| CinemaDNG | sequences with a rate or a timecode, 8 to 16 bits, uncompressed or lossless, with reel; developed by Pounce with the settings of ProRes RAW; other sensors and lossy ones by macOS; measured with generated files, not yet with recordings |
+| MPEG-4 Simple Profile, Motion JPEG | 8 bit |
 | MPEG-2 | 4:2:0 and 4:2:2: XDCAM and XDCAM HD422, HDV, program and transport streams |
 | DV | DV, DVCPRO, DVCPRO 50; DVCPRO HD where macOS has a decoder |
 | Uncompressed | MOV: v210, 2vuy, yuvs. AVI: v210, UYVY, YUY2, I420, YV12, RGB (1 to 32 bit) |
 | DNxHD, DNxHR | 4:2:2, 4:4:4 and RGB, 8 to 12 bit, by Pounce, with alpha (alpha inside the rows was tried with generated files only) |
 | Photographs | JPEG, PNG, TIFF, HEIC, EXR, DPX (8 to 16 bit), Cineon, camera RAW (NEF, ARW, DNG and what else macOS develops), PSD and PSB, SVG, PDF |
 | Sequences | numbered pictures as stills or as one clip; up to ten missing numbers are named |
-| Animations | GIF, APNG, WebP |
-| Sound | AAC, PCM 16 to 32 bit float, ALAC, MP3, FLAC, Opus, AC-3; 8 to 192 kHz, mono to 7.1 |
-| Containers | MOV, MP4, M4V, MXF (OP1a, OP-Atom), MKV, WebM, MTS, M2TS, AVI, WAV, BWF, RF64, AIFF, CAF |
+| Animations | GIF, APNG, WebP; Lottie (`.json`, `.lottie`) with transparency, its texts and colours can be changed in the Inspector; what is not drawn is in [Editing in depth](editing.md#lottie-animations) |
+| Sound | AAC, USAC (xHE-AAC), PCM 16 to 32 bit float, µ-law, A-law, ALAC, MP3, FLAC, Opus, Vorbis, AC-3, E-AC-3; in movies, Ogg, CAF and as files of their own; 8 to 192 kHz, mono to 7.1 |
+| Containers | MOV, MP4, M4V, MXF (OP1a, OP-Atom), MKV, WebM, Ogg, MTS, M2TS, AVI, WAV, BWF, RF64, AIFF, CAF |
 | Interlaced | 50i and 59.94i, with a choice of deinterlacing; pulldown is found |
+| Things in space (compositions) | FBX 7.0 and later, OBJ with MTL, PLY, glTF and GLB, USD (usda, usdc, usdz), Alembic (Ogawa); see [Compositions](compositions.md) |
 
-AV1 and VP9 need a Mac whose chip decodes them, or a decoder of the system. `pounce call app_info '{"topic":"media_extensions"}'` says for every codec what decodes it on your Mac.
+AV1 and VP9 cost the processor much where the chip does not decode them: 4K60 of VP9 does not play in real time then; make proxies. `pounce call app_info '{"topic":"media_extensions"}'` says for every codec what decodes it on your Mac.
 
 ## Writing
 
@@ -69,7 +72,8 @@ What plays in real time depends on the Mac. On a Mac with M4 Pro 4K60 with grade
 | DNxHR 4:2:0, Motion JPEG B, RLE and Y800 in AVI | Not done; named when they are opened |
 | CineForm, DVCPRO HD | No decoder in Pounce; Apple's Pro Video Formats or a media extension may add one |
 | MPEG-4 with B-frames, quarter-pel motion or MPEG quantisation (DivX, Xvid) | No decoder; refused when it is opened, with the reason |
-| JPEG 2000, FFV1, deep EXR, DTS | Not done |
+| JPEG 2000, FFV1, VP8, deep EXR, DTS | Not done |
+| HLS (.m3u8) as a source, CinemaDNG in MXF | Not done |
 | Encrypted or protected media | Not done |
 
 A media extension of macOS that decodes one of these codecs may work, when it is installed and switched on; that has not been tried with the RAW formats.

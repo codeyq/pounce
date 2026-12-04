@@ -409,7 +409,7 @@ fn write_list(folder: &Path, list: &[Line], verify: Verify, started: SystemTime)
 /// This Mac in names of unfinished files: a server is shared by several.
 fn host() -> &'static str {
     static H: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    H.get_or_init(|| format!("{:08x}", hash64(sys::host_name().as_bytes(), 0) as u32))
+    H.get_or_init(|| format!("{:08x}", sys::this_computer()))
 }
 /// A name for a file that is not finished, never used twice, never mistaken for media.
 fn part_name(to: &Path) -> PathBuf {
@@ -592,7 +592,7 @@ fn one(it: &Item, first: Option<&(PathBuf, String)>, verify: Verify, known: Opti
 /// Copies into `part` and reads it back: (checksum, read from the disk itself).
 fn copy(it: &Item, first: Option<&(PathBuf, String)>, part: &Path, verify: Verify, buf: &mut [u8], step: &mut dyn FnMut(u64, bool), cancelled: &dyn Fn() -> bool) -> Result<(String, bool)> {
     let from = first.map_or(&it.from, |f| &f.0);
-    let mut src = std::fs::File::open(from).with_context(|| format!("cannot read {}", from.display()))?;
+    let (mut src, _) = pn_base::bounded::open(from).with_context(|| format!("cannot read {}", from.display()))?;
     let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(part).with_context(|| format!("cannot write {}", part.display()))?;
     sys::uncached(&src);
     // what writing leaves in memory would answer the reading below
@@ -634,7 +634,7 @@ fn copy(it: &Item, first: Option<&(PathBuf, String)>, part: &Path, verify: Verif
     Ok((want, direct && past))
 }
 fn read_back(p: &Path, v: Verify, buf: &mut [u8], step: &mut dyn FnMut(u64), cancelled: &dyn Fn() -> bool) -> Result<(String, bool)> {
-    let mut f = std::fs::File::open(p)?;
+    let (mut f, _) = pn_base::bounded::open(p)?;
     let past = sys::uncached(&f);
     let mut s = Sum::new(v);
     loop {

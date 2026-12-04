@@ -15,6 +15,7 @@ pub mod lut;
 pub mod lut_fit;
 pub mod lut_text;
 pub mod matrix;
+pub mod ocio;
 pub mod own;
 pub mod space;
 pub mod transfer;
@@ -26,5 +27,5 @@ pub use matrix::*;
 pub use space::*;
 pub use transfer::*;
 pub use unpublished::*;
-/// Metal source shared by every grading/compositing shader.
-pub const MSL: &str = include_str!("color.metal");
+/// Metal source shared by every grading/compositing shader; behind it the steps of OpenColorIO that `ocio::Chain::code` writes (ocio/steps.metal).
+pub const MSL: &str = concat!(include_str!("color.metal"), include_str!("ocio/steps.metal"));

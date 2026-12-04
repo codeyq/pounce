@@ -58,7 +58,7 @@ fn place(film: &Path) -> (String, PathBuf) {
 impl Line {
     /// What is known of a folder; of one that has none what the folder says itself.
     pub fn of(dir: &Path, o: Option<&Of>) -> Line {
-        match std::fs::read_to_string(dir.join(LINE)) {
+        match pn_base::bounded::text(&dir.join(LINE), pn_base::bounded::DOCUMENT) {
             Ok(t) => parse(&t),
             // (what cannot be read may say anything)
             Err(e) => {
@@ -77,7 +77,7 @@ impl Line {
         }
         let all = std::fs::read_dir(dir).map(|v| v.flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "pounce")).collect::<Vec<_>>());
         let none = all.as_ref().is_ok_and(|v| v.is_empty());
-        let states = all.into_iter().flatten().filter_map(|f| Some(Seen { ino: 0, hash: hash64(&std::fs::read(f).ok()?, 0) }));
+        let states = all.into_iter().flatten().filter_map(|f| Some(Seen { ino: 0, hash: hash64(&pn_base::bounded::read(&f, pn_base::bounded::PROJECT).ok()?, 0) }));
         let states = states.chain(o.into_iter().flat_map(|o| o.seen.iter().rev().copied())).map(|s| (s, false)).collect();
         Line { begun, states, gap: o.is_some() || !none, ..Default::default() }
     }
@@ -136,7 +136,7 @@ pub(crate) fn add(dir: &Path, film: &Film, before: Option<&Of>, now: Seen, was: 
     }
     if let Some(w) = was.filter(|w| *w != now && !all.contains(w)) {
         // (the same content under another number is the same state: a service that writes the file anew)
-        let known = || all.iter().any(|s| s.hash == w.hash) || std::fs::read_to_string(&f).is_ok_and(|t| { let l = parse(&t); l.has(w.hash) || l.begun.is_some_and(|b| b.hash == w.hash) });
+        let known = || all.iter().any(|s| s.hash == w.hash) || pn_base::bounded::text(&f, pn_base::bounded::DOCUMENT).is_ok_and(|t| { let l = parse(&t); l.has(w.hash) || l.begun.is_some_and(|b| b.hash == w.hash) });
         if !known() {
             add.push_str("?\n")
         }
@@ -148,6 +148,10 @@ pub(crate) fn add(dir: &Path, film: &Film, before: Option<&Of>, now: Seen, was: 
     if add.is_empty() {
         return;
     }
+    // (a pipe that has its name is nothing to write into)
+    if std::fs::symlink_metadata(&f).is_ok_and(|m| !m.is_file()) {
+        return;
+    }
     let _ = std::fs::File::options().append(true).create(true).open(&f).and_then(|mut x| x.write_all(add.as_bytes()));
     fault::step("line");
     if std::fs::metadata(&f).is_ok_and(|m| m.len() > LONG) {
@@ -155,8 +159,7 @@ pub(crate) fn add(dir: &Path, film: &Film, before: Option<&Of>, now: Seen, was: 
     }
 }
 fn tail(f: &Path) -> std::io::Result<String> {
-    let mut x = std::fs::File::open(f)?;
-    let n = x.metadata()?.len();
+    let (mut x, n) = pn_base::bounded::open(f)?;
     x.seek(SeekFrom::Start(n.saturating_sub(TAIL)))?;
     let mut b = vec![];
     x.read_to_end(&mut b)?;
@@ -168,7 +171,7 @@ fn tail(f: &Path) -> std::io::Result<String> {
 const HELD: &str = "held";
 pub(crate) fn held(dir: &Path, states: impl Iterator<Item = [u64; 2]>) {
     let f = dir.join(HELD);
-    let was = std::fs::read_to_string(&f).unwrap_or_default();
+    let was = pn_base::bounded::text(&f, pn_base::bounded::DOCUMENT).unwrap_or_default();
     let new: Vec<String> = states.map(|s| format!("{:016x}{:016x}", s[0], s[1])).filter(|s| !was.lines().any(|l| l == s)).collect();
     if new.is_empty() {
         return;
@@ -180,11 +183,11 @@ pub(crate) fn held(dir: &Path, states: impl Iterator<Item = [u64; 2]>) {
 }
 pub(crate) fn has_held(dir: &Path, s: [u64; 2]) -> bool {
     let s = format!("{:016x}{:016x}", s[0], s[1]);
-    std::fs::read_to_string(dir.join(HELD)).is_ok_and(|t| t.lines().any(|l| l == s))
+    pn_base::bounded::text(&dir.join(HELD), pn_base::bounded::DOCUMENT).is_ok_and(|t| t.lines().any(|l| l == s))
 }
 /// The beginning and the last ones stay.
 fn shorten(f: &Path) {
-    let Ok(t) = std::fs::read_to_string(f) else { return };
+    let Ok(t) = pn_base::bounded::text(f, pn_base::bounded::DOCUMENT) else { return };
     let lines: Vec<&str> = t.lines().collect();
     let head = lines.first().filter(|l| l.starts_with("begun ")).map_or(String::new(), |l| format!("{l}\n"));
     let from = if lines.iter().rev().take(STAY).any(|l| *l == "from") || !lines.contains(&"from") { "" } else { "from\n" };

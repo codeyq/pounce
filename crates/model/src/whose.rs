@@ -40,7 +40,7 @@ impl Begun {
     /// The film as it is now.
     pub(crate) fn of(film: &Path, how: How) -> Option<Begun> {
         let m = std::fs::metadata(film).ok()?;
-        Some(Begun { volume: sys::volume(film), dev: Some(m.dev()), number: Some(m.ino()), hash: Some(hash64(&std::fs::read(film).ok()?, 0)), how })
+        Some(Begun { volume: sys::volume(film), dev: Some(m.dev()), number: Some(m.ino()), hash: Some(hash64(&pn_base::bounded::read(film, pn_base::bounded::PROJECT).ok()?, 0)), how })
     }
     pub(crate) fn header(&self) -> serde_json::Value {
         let how = HOW.iter().find(|h| h.0 == self.how).map_or("", |h| h.1);
@@ -127,7 +127,7 @@ impl From<'_> {
         if here == Some(m.ino()) {
             return (Fit::Number, false, false);
         }
-        let content = || Some(hash64(&std::fs::read(film).ok()?, 0));
+        let content = || Some(hash64(&pn_base::bounded::read(film, pn_base::bounded::PROJECT).ok()?, 0));
         // what has the folder of the file that had the number goes on as it. (The same content is not enough: a new copy has it as well.)
         let was = last.and_then(|v| v.iter().find(|e| Some(&e.volume) == self.begun.volume.as_ref() && Some(e.seen.ino) == self.begun.number));
         let has_folder = |d: &Path| last.is_none() || was.is_some_and(|e| e.dir != 0 && std::fs::metadata(d).is_ok_and(|m| m.ino() == e.dir));
@@ -202,7 +202,7 @@ pub fn judge(from: &From, asked: Option<&Path>) -> Vec<(PathBuf, Whose)> {
             let mut all: Vec<Candidate> = films.into_iter().map(|film| { let (fit, stranger, other) = fit(&film); Candidate { place: from.is_place(&film), far: from.is_far(&film), film, fit, stranger, other } }).collect();
             // (a copy of what the film was saved as may be the film that came back)
             if let Some(i) = all.iter().position(|c| c.place && c.other) {
-                let held = std::fs::read(&all[i].film).map(|b| hash64(&b, 0)).ok();
+                let held = pn_base::bounded::read(&all[i].film, pn_base::bounded::PROJECT).map(|b| hash64(&b, 0)).ok();
                 let of = |c: &Candidate| saves::own(&Film::at(&c.film, from.uuid)).zip(held).is_some_and(|(d, h)| saves::line(&d).has(h));
                 all[i].stranger |= all.iter().any(|c| c.fit == Fit::Hash && of(c))
             }

@@ -155,7 +155,7 @@ fn what_a_file_cannot_hold_is_said() {
     let jobs = |k: &Kit| k.ok("job", json!({"op": "list"}))["jobs"].to_string();
     let was = jobs(&k);
     for (name, set, words) in [
-        ("x.avi", json!({}), "movies need a .mov or .mp4 file"),
+        ("x.avi", json!({}), "movies need a .mov, .mp4, .webm, .mkv or .m3u8 file"),
         ("x.mp4", json!({"codec": "prores422"}), "ProRes needs a .mov file"),
         ("x.m4v", json!({"codec": "prores4444_xq"}), "ProRes needs a .mov file"),
         ("x.mp4", json!({"codec": "hevc10", "audio": "pcm24"}), "MP4 holds AAC or Apple Lossless; use a .mov file for PCM sound"),

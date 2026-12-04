@@ -77,7 +77,7 @@ pub use chapters::*;
 pub use cleanup::*;
 pub use clipboard::*;
 pub use comp::*;
-pub use compare::{Difference, Compared, compare, pair_clips, same_source, take_over, take_over_from, in_these_numbers, Others};
+pub use compare::{Difference, Compared, compare, pair_clips, same_source, take_over, take_over_from, in_these_numbers, in_here, come_back, InHere, Line, Others, States};
 pub use durations::*;
 pub use gaps::*;
 pub use grade::*;
@@ -108,7 +108,8 @@ pub use tracks::*;
 pub use trim::*;
 pub use trim_set::*;
 pub(crate) use arrange::content_goes_on;
-pub(crate) use primitives::{after_cut, before_cut, fresh_fx, fresh_grade, fresh_ids, trim_head, trim_tail};
+pub use primitives::{fresh_ids, fresh_where_taken, lives};
+pub(crate) use primitives::{after_cut, before_cut, fresh_fx, fresh_grade, trim_head, trim_tail};
 pub(crate) use source::{Src, nests};
 pub use transaction::settle_sequence;
 

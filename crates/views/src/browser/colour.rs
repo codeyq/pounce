@@ -186,7 +186,7 @@ pub fn input_text(path: &str, f: Option<&LutFile>) -> String {
                 Some(_) => format!(" ({})", tr("colour.why_by_name")),
                 None => String::new(),
             };
-            trf("colour.why_input", &[("space", &pn_color::find_space(i).map_or(i.to_string(), |d| crate::said::space(d).to_string()))]) + &how
+            trf("colour.why_input", &[("space", &pn_color::input_space(i).map_or(i.to_string(), |d| crate::said::space(d).to_string()))]) + &how
         }
     }
 }
@@ -464,7 +464,8 @@ fn input_row(ui: &mut Ui, s: &mut Session, r: &mut Rect, m: &Model) {
     let all = pn_color::spaces();
     let defs: Vec<&pn_color::SpaceDef> = all.iter().copied().filter(|d| d.cat == Category::Camera).chain(all.iter().copied().filter(|d| d.cat == Category::Display)).collect();
     items.extend(defs.iter().map(|d| Choice::new(d.id, d.name)));
-    let cur = if auto { 0 } else { defs.iter().position(|d| d.id == first.color_space()).map_or(0, |i| i + 1) };
+    items.extend(crate::pipeline::closed_choices());
+    let cur = if auto { 0 } else { items.iter().position(|d| d.key == first.color_space()).unwrap_or(0) };
     let mut at = cur;
     let mut over = None;
     let ids: Vec<String> = m.items.iter().map(|x| format!("media:{}", x.id)).collect();
@@ -547,8 +548,8 @@ fn status_row(ui: &mut Ui, r: &mut Rect, o: &LutStatus) {
         }
         if let LutStatus::Missing(h) = o {
             Button::cmd("lut.import").small().show(ui);
-            if Button::new(tr("colour.page")).small().ghost().tip(h.page.url()).show(ui).clicked {
-                open_page(ui, h.page);
+            if let Some(page) = h.page && Button::new(tr("colour.page")).small().ghost().tip(page.url()).show(ui).clicked {
+                open_page(ui, page);
             }
         }
     });

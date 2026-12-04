@@ -158,7 +158,7 @@ impl Looks {
                 crate::lut_files::ask(s, ui, Some(l.to_string()));
             } else if let Some(h) = lib.as_deref().and_then(|l| looks::hint(l, &k)) {
                 match a.as_str() {
-                    "page" => colour::open_page(ui, h.page),
+                    "page" => h.page.into_iter().for_each(|p| colour::open_page(ui, p)),
                     "import" => ui.run("lut.import"),
                     _ => colour::show_folder(ui, &h.folder),
                 }
@@ -240,11 +240,10 @@ impl Looks {
                 icon: "info",
                 text: trf("colour.missing", &[("vendor", h.vendor)]),
                 tip: format!("{} {}", trf("colour.put", &[("file", h.example)]), h.folder),
-                actions: vec![
-                    ("folder".into(), tr("colour.folder").text.into()),
-                    ("import".into(), ui.cmds.label("lut.import")),
-                    ("page".into(), tr("colour.page").text.into()),
-                ],
+                actions: [("folder".into(), tr("colour.folder").text.into()), ("import".into(), ui.cmds.label("lut.import"))]
+                    .into_iter()
+                    .chain(h.page.map(|_| ("page".into(), tr("colour.page").text.into())))
+                    .collect(),
             })
         };
         if let Some(k) = key.as_ref().filter(|k| pn_color::space(&k.space).scene_referred()) {

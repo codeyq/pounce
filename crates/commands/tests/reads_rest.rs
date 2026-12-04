@@ -293,7 +293,7 @@ fn single_operations() {
         (json!({"op": "clip", "clip": f.v, "max_tokens": -1}), "max_tokens"),
         (json!({"op": "clip", "clip": f.v, "fps": -1}), "fps"),
         (json!({"op": "clip", "clip": f.v, "as": "strip", "max_bytes": 100000}), "max_bytes"),
-        (json!({"op": "clip", "clip": f.v, "as": "strip", "embed": true}), "embed"),
+        (json!({"op": "clip", "clip": f.v, "as": "strip", "width": 320}), "width"),
         (json!({"op": "clip", "clip": f.v, "xy": [1, 1]}), "xy"),
     ] {
         bad.no(app, "frame_get", a, &[w]);

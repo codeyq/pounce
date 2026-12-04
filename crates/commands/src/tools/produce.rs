@@ -58,7 +58,7 @@ fn snapped(p: Project, seq: Id) -> Result<(ProjectRef, SequenceRef)> {
     let s = p.seq(seq).cloned().context("timeline")?;
     Ok((p, s))
 }
-fn cancel(c: &Ctx) -> Result<()> {
+pub(super) fn cancel(c: &Ctx) -> Result<()> {
     ensure!(!(c.cancelled)(), "cancelled");
     Ok(())
 }

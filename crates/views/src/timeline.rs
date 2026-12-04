@@ -428,6 +428,11 @@ impl Timeline {
             let r = area.cut_t(crate::quick_strip::H);
             crate::quick_strip::show(ui, s, r);
         }
+        if crate::stack::shown(s).is_some() && area.h > 260.0 {
+            let h = crate::stack::height(ui, area.h);
+            let r = area.cut_t(h);
+            crate::stack::show(ui, s, r);
+        }
         self.views.sync(ui, &s.f.p);
         self.views.fold(&seq);
         self.views.asked(&s.audio.shown);

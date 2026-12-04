@@ -50,6 +50,7 @@ pub const STRINGS: &[Entry] = &[
     ("title.fallback", "Another font stands in for:", "由其他字体代替："),
     ("title.outside", "Reaches out of the frame", "超出画面"),
     ("title.beyond", "Does not fit into its text frame", "超出文本框"),
+    ("title.flat_only", "Not drawn in 3D:", "三维时不绘制："),
     ("title.roll_speed", "Speed", "滚动速度"),
     ("title.roll_unit", "px/frame", "像素/帧"),
     ("title.roll_seen", "a line is on screen for", "每行停留"),
@@ -86,7 +87,7 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[
     if let Some(i) = one.filter(|i| s.is_video(*i)) {
         characters(g, ui, s, i);
     }
-    const GROUPS: [(&str, bool); 15] = [
+    const GROUPS: [(&str, bool); 18] = [
         ("layout", false),
         ("fill", true),
         ("stroke", true),
@@ -102,6 +103,9 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[
         ("path", true),
         ("roll", true),
         ("words", true),
+        ("d3", true),
+        ("d3_camera", true),
+        ("d3_light", true),
     ];
     for (group, closed) in GROUPS {
         let key = format!("title/{group}");
@@ -140,6 +144,15 @@ fn notices(g: &mut Grid, ui: &mut Ui, s: &Session, clip: Id) {
     }
     if b.frame.is_some_and(|f| b.text.w > f.w + 1.0 || b.text.h > f.h + 1.0) {
         v.push(("beyond", true, tr("title.beyond").text.to_string()));
+    }
+    let of = |id: &str| c.gen_params.float(schemas::title(), id, Time::ZERO);
+    if of("d3") > 0.5 {
+        // what belongs to flat letters
+        let on = [("fill", "fill"), ("stroke_width", "stroke"), ("inner", "inner"), ("glow", "glow"), ("bevel", "bevel"), ("box", "box"), ("line", "line")];
+        let set: Vec<&str> = on.iter().filter(|x| of(x.0) > 0.0).map(|x| crate::params::group_name(x.1)).collect();
+        if !set.is_empty() {
+            v.push(("flat_only", false, format!("{} {}", tr("title.flat_only").text, set.join(pick(", ", "、")))))
+        }
     }
     let t = ui.theme;
     for (key, bad, text) in v {

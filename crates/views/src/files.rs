@@ -89,6 +89,10 @@ pub enum Then {
     },
     /// Work that has no file yet, from its journal.
     Journal(PathBuf),
+    /// Beside the project that is open.
+    Beside { path: PathBuf, readonly: bool },
+    /// Another one of those that are open.
+    Activate(u64),
 }
 enum Job {
     Save {
@@ -477,6 +481,8 @@ fn run(app: &Arc<App>, s: &Mutex<State>, w: &mut Worker, job: Job) {
                     Err(e) => return stayed(PathBuf::new(), format!("{e:#}")),
                 },
                 Then::Close => match empty(&name_of_none(), "close") {
+                    // (of several the one before is worked in now)
+                    Ok(()) if doc.path().is_some() || doc.open_projects().len() > 1 || !doc.snapshot().sequences.is_empty() => push(s, FileEvent::Opened(doc.path().unwrap_or_default())),
                     Ok(()) => push(s, FileEvent::Closed),
                     Err(e) => return stayed(PathBuf::new(), format!("{e:#}")),
                 },
@@ -488,6 +494,39 @@ fn run(app: &Arc<App>, s: &Mutex<State>, w: &mut Worker, job: Job) {
                         }
                     }
                     Err(e) => return stayed(path, format!("{e:#}")),
+                },
+                Then::Beside { path, readonly } => {
+                    let mut args = json!({"op": "open", "path": path.to_string_lossy(), "beside": !readonly, "readonly": readonly});
+                    if readonly {
+                        args["discard"] = json!(keep)
+                    }
+                    match app.call(&person, "project", args) {
+                        Ok(_) => {
+                            s.lock().saved_at = modified(&path);
+                            push(s, FileEvent::Opened(path.clone()));
+                            if let Some(h) = doc.holder().filter(|_| !readonly) {
+                                push(s, FileEvent::Locked(h.to_string()));
+                            }
+                            tell(s, &path);
+                        }
+                        Err(e) => return stayed(path, format!("{e:#}")),
+                    }
+                }
+                Then::Activate(id) => match app.call(&person, "project", json!({"op": "activate", "id": format!("project:{id}")})) {
+                    Ok(_) => {
+                        let path = doc.path().unwrap_or_default();
+                        s.lock().saved_at = modified(&path);
+                        push(s, FileEvent::Opened(path));
+                        if let Some(h) = doc.holder() {
+                            push(s, FileEvent::Locked(h.to_string()));
+                        }
+                        // (its steps are known)
+                        if keep {
+                            journal.mark(&doc.snapshot());
+                        }
+                        return;
+                    }
+                    Err(e) => return stayed(PathBuf::new(), format!("{e:#}")),
                 },
                 Then::Version { path, version } => {
                     let args = json!({"op": "open", "path": path.to_string_lossy(), "version": version.to_string_lossy(), "discard": keep});
@@ -743,11 +782,12 @@ fn from_here(doc: &Document, next: pn_model::Ready) {
 // ------------------------------------------------------------------ files of newer versions
 const VERSION: u64 = 1;
 fn newer(p: &Path) -> bool {
-    let v: Option<Value> = std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok());
-    v.is_some_and(|v| v["format"] == "pounce" && v["version"].as_u64().unwrap_or(0) > VERSION)
+    let v: Option<Value> = pn_base::bounded::text(p, pn_base::bounded::PROJECT).ok().and_then(|s| serde_json::from_str(&s).ok());
+    // (one that is locked is no newer one)
+    v.is_some_and(|v| v["format"] == "pounce" && v["version"].as_u64().unwrap_or(0) > VERSION && v["sealed"].is_null())
 }
 fn load_newer(p: &Path) -> Result<Project> {
-    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(p)?)?;
+    let mut v: Value = serde_json::from_str(&pn_base::bounded::text(p, pn_base::bounded::PROJECT)?)?;
     v["version"] = json!(VERSION);
     let mut q = serialize::project_from_str(&v.to_string(), p.parent())?;
     q.path = p.to_string_lossy().into_owned();
@@ -772,7 +812,7 @@ fn lost(p: &Path) -> Vec<String> {
         }
     }
     let read = || -> Option<Vec<String>> {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+        let v: Value = serde_json::from_str(&pn_base::bounded::text(p, pn_base::bounded::PROJECT).ok()?).ok()?;
         let q = serde_json::to_value(load_newer(p).ok()?).ok()?;
         let mut out = vec![];
         walk(&v, &q, "", &mut out);

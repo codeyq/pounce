@@ -9,3 +9,5 @@ workspace = true
 pn-base.workspace = true
 bytemuck.workspace = true
 serde.workspace = true
+[dev-dependencies]
+serde_json.workspace = true

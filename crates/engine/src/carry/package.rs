@@ -69,6 +69,7 @@ pub enum Kind {
     Picture,
     Cache,
     Response,
+    Model,
 }
 /// Folders of the cache that hold analyses, and the endings of their files.
 const CACHES: [(&str, &str); 2] = [("masks", "pnmask"), ("stabilize", "pnstab")];
@@ -192,9 +193,24 @@ fn name_only(p: &mut Project) {
             Place::Lut => format!("LUTs/{}", file_name(s)),
             Place::Picture => format!("Stills/{}", file_name(s)),
             Place::Response => format!("Rooms/{}", file_name(s)),
+            Place::Model => format!("Models/{}", file_name(s)),
             Place::LutFolder | Place::Render => String::new(),
         })
     });
+    // (tables that titles are filled from do not come along: their names do)
+    let ids: Vec<Id> = p.sequences.keys().copied().collect();
+    for s in ids {
+        if !p.seq(s).is_some_and(|s| s.tracks().any(|t| t.clips.iter().any(|c| c.data.is_some()))) {
+            continue;
+        }
+        let Ok(s) = p.seq_mut(s) else { continue };
+        for c in s.tracks_mut().flat_map(|t| Arc::make_mut(t).clips.iter_mut()).filter(|c| c.data.is_some()) {
+            if let Some(d) = &mut Arc::make_mut(c).data {
+                let d = Arc::make_mut(d);
+                d.path = file_name(&d.path).to_string()
+            }
+        }
+    }
 }
 /// Timelines that stay, what they need, and nothing else. The named states are of the whole project: they go when timelines are chosen.
 pub fn only(p: &Project, timelines: &[Id], used_only: bool) -> Project {
@@ -370,6 +386,27 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
             Place::Lut => ("LUTs", Kind::Lut, o.luts),
             Place::Picture => ("Stills", Kind::Picture, o.stills),
             Place::Response => ("Rooms", Kind::Response, true),
+            Place::Model => {
+                // with what lies beside it, as it lies there: a folder of its own
+                let dir = names.give("Models", file_stem(&s));
+                let at = Path::new(&s);
+                let home = at.parent().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
+                match add(&mut copies, &mut names, at, &dir, Kind::Model, None, None, None) {
+                    Ok(r) => {
+                        given.insert((k, s.clone()), r);
+                        let beside = pn_render::three::assets::load(at).map(|l| l.asset.files()).unwrap_or_default();
+                        for f in beside {
+                            let sub = f.parent().and_then(|p| p.strip_prefix(&home).ok()).map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.is_empty());
+                            let to = sub.map_or(dir.clone(), |x| format!("{dir}/{x}"));
+                            if let Err(e) = add(&mut copies, &mut names, &f, &to, Kind::Model, None, None, None) {
+                                left.push(LeftOut { what: f.to_string_lossy().into_owned(), why: format!("{e:#}") })
+                            }
+                        }
+                    }
+                    Err(e) => left.push(LeftOut { what: file_name(&s).into(), why: format!("{e:#}") }),
+                }
+                continue;
+            }
             _ => continue,
         };
         if !on {
@@ -408,6 +445,9 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
     let d = c.from;
     if let Ok(m) = p.media_mut(id) {
         let len = c.to - c.from;
+        if m.original.is_some() {
+            m.original_in = m.rendered_from().map(|x| x.1 - d);
+        }
         for v in &mut m.info.video {
             let first = v.rate.to_frame_round(d);
             v.frames = v.frames.min(v.rate.to_frame_round(c.to)) - first;
@@ -427,6 +467,9 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
         }
         for t in &mut m.transcripts {
             Arc::make_mut(t).part(d, c.to);
+        }
+        for h in &mut m.measured {
+            Arc::make_mut(h).part(d, c.to);
         }
         // the file is another one
         (m.info.fingerprint, m.info.file_size, m.info.mtime_ns) = (0, 0, 0);
@@ -610,7 +653,7 @@ pub fn write(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written> 
     for c in &pre.copies {
         w.go()?;
         let name = file_name(&c.item.path);
-        let mut f = std::fs::File::open(&c.from).map_err(|e| anyhow!("{}: {}", c.from.display(), crate::walk::why(&e)))?;
+        let (mut f, _) = pn_base::bounded::open(&c.from).map_err(|e| anyhow!("{}: {}", c.from.display(), crate::walk::why(&e)))?;
         let sum = z.add(&c.item.path, c.item.size, &mut f, &mut |n| {
             done += n;
             (w.progress)(done as f64 / (total * passes).max(1) as f64, name);
@@ -720,7 +763,7 @@ impl Drop for Stage {
     }
 }
 fn host() -> String {
-    format!("{:08x}", hash64(sys::host_name().as_bytes(), 1) as u32)
+    format!("{:08x}", sys::this_computer())
 }
 /// Unfinished folders of processes of this Mac that are gone.
 fn sweep(parent: &Path) {
@@ -790,7 +833,7 @@ fn analyses(dir: &Path, m: &Manifest) {
         let put = || -> Result<()> {
             std::fs::create_dir_all(cache_dir().join(sub))?;
             let mut out = Output::create(&to, Taken::Fail)?;
-            std::io::copy(&mut std::fs::File::open(&from)?, &mut out)?;
+            std::io::copy(&mut pn_base::bounded::open(&from)?.0, &mut out)?;
             out.commit()?;
             Ok(())
         };

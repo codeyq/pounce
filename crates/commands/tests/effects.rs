@@ -124,7 +124,7 @@ fn what_is_taken_has_an_effect() {
     let (mut n, mut seen_effects, mut bad) = (0, 0, vec![]);
     for (kind, c) in &st.clips {
         // so that what depends on something else can have an effect
-        for v in [json!({"speed": 0.8}), json!({"position": {"keys": [{"t": 0, "v": [0, 0], "interp": "linear"}, {"t": 2, "v": [50, 10], "interp": "linear"}]}}), json!({"zoom": [1.3, 1.1]}), json!({"rotation": 12}), json!({"crop": if *kind == "title" { [44, 30, 3, 2] } else { [6, 4, 3, 2] }}), json!({"fade_in": 0.6}), json!({"fade_out": 0.6}), json!({"opacity": 80}), json!({"volume": -3})] {
+        for v in [json!({"speed": 0.8}), json!({"position": {"keys": [{"t": 0, "v": [0, 0], "interp": "linear"}, {"t": 2, "v": [50, 10], "interp": "linear"}]}}), json!({"zoom": [1.3, 1.1]}), json!({"rotation": 12}), json!({"crop": if *kind == "title" { [44, 30, 3, 2] } else { [6, 4, 3, 2] }}), json!({"fade_in": 0.6}), json!({"fade_out": 0.6}), json!({"opacity": 80}), json!({"volume": -3}), json!({"upscale": "2x"})] {
             let _ = call(app, "person", "param_set", json!({"target": c, "values": v}));
         }
         let k = app.project().sequences.values().find_map(|s| s.clip(c[5..].parse().unwrap()).cloned()).unwrap();
@@ -159,7 +159,8 @@ fn what_is_taken_has_an_effect() {
                     }
                 }
                 seen_effects += effect as usize;
-                if OWN.contains(&d.id) {
+                // (this still is too small for the model of the system, which says so: the picture is the same by both)
+                if OWN.contains(&d.id) || *kind == "still" && d.id == "upscale_by" {
                     if !taken {
                         bad.push(format!("{kind}: {} is refused: {why}", d.id))
                     }

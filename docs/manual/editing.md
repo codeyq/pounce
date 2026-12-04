@@ -105,6 +105,8 @@ Cut by voice is a first version: look at its cuts.
 
 A timeline can be placed on another one like a clip. With Placed as its clips on (Inspector of the timeline) its clips are placed instead.
 
+Stack timelines (menu View) shows a second timeline above the one that is edited, and in the source viewer. A press looks at a place of it, a double press marks a clip, `I` and `O` mark a range; Insert, Overwrite and the other placing commands bring the marked clips down with their grades, effects and levels. The name at its top chooses another timeline. Open in source viewer shows the timeline that is selected in the Pool without the second pane.
+
 A take is another source for the same place: select media in the Pool and a clip, then Add as take; Next take and Previous take change it, with the grade and the effects kept; Finalise takes keeps the one in use.
 
 ## Speed
@@ -112,7 +114,8 @@ A take is another source for the same place: select media in the Pool and a clip
 - `⌘R` opens the speed of the clip: per cent, or the frames of the source that are shown in a second.
 - Reverse, Freeze frame (`⌥F`), Fill the gap.
 - **Ramps**: Slow start, Slow end, Speed up, Flash in, Flash out, Bullet time, Hero, Montage. The speed lane on the clip has boundaries that can be dragged; `⌥`-press on it makes a new one. The speed of each stretch can be typed in the Inspector under Speed.
-- **Between frames**: Nearest frame, Frame blend or Optical flow, in the Inspector under Speed (Frame interpolation).
+- **Between frames**: Nearest frame, Frame blend, Optical flow or Machine learning, in the Inspector under Speed (Frame interpolation). Machine learning uses the frame processor of macOS where only one of the two frames shows something, and optical flow for the rest; where macOS has none, and while playing, it is optical flow.
+- **Upscale**, in the Inspector of a clip: 2x, 3x or 4x the pixels, with sharpness and noise reduction. Model of macOS uses the model that macOS has on this Mac (nothing is downloaded); without it, and while playing, Pounce enlarges the picture itself.
 - Recordings of a high frame rate: Play frame by frame plays every recorded frame of the media item as one frame of the timeline.
 
 Jump cut leaves out frames at the markers of a clip, Rewind plays it back and on again. In the Keyframes panel the curve of a ramp has handles, Free curve smooths a point, and a second lane shows the speed in per cent.
@@ -124,6 +127,7 @@ Jump cut leaves out frames at the markers of a clip, Rewind plays it back and on
 - Drag an end of a transition for its length, its middle for its place on the cut. Centre on the cut, start at the cut and end at the cut are commands.
 - **Too little media**: a transition needs media beyond the cut. Hatching marks where there is too little; by default the edge frame is held. Fit transition to spare media, Trim clips for spare media and Select transitions with too little media mend it.
 - **Wipe by what passes**: for a transition after a recording in which something passes through the frame. Where it has passed, the next clip is seen. The project must be saved: the picture that drives the wipe is kept in `Wipes` beside it.
+- **Transitions of your own**: compositions with two inputs ([Compositions](compositions.md#templates)) and plug-ins ([Effects](effects.md#plug-ins)) stand in the Browser under Transitions. Their values are in the Inspector. A composition is fitted into whatever length the transition has.
 - **Fades**: drag the corner at the upper end of a clip; drag the curve up or down for another shape. Fade in and Fade out are commands.
 
 A fade has the value of its curve at the middle of each frame: the first and the last frame are never completely black.
@@ -140,10 +144,37 @@ A fade has the value of its curve at the middle of each frame: the first and the
 - **Shapes and callouts**: rectangle, ellipse, polygon, star, line and arrow, drawn arrows and circles, highlight box, counter and progress bar stand under Generators, the magnifier under Effects. Callouts come and leave by themselves, however long the clip is.
 - **Palette of the picture** takes the main colours at the playhead and puts them over the picture as a generator that can be changed.
 - **Attach to picture** (menu Clip, Titles and templates): the title goes with what lies under it at the playhead, turns and grows with it; Detach leaves it where it is.
-- **Templates**: Save as template keeps a title or a composition, with its effects, fades and grade, in the Browser under Titles; what cannot come along is said. Saving one that was made of a template makes its next version; Update to newest template brings other compositions made of it to it (titles stay as they were made). Export and Import template for other Macs. Delete takes a chosen template out of the Browser, `⌘Z` brings it back. Publish parameter offers a parameter of a node of a [composition](compositions.md) in the Inspector of every clip of it. Places for media are filled in the Inspector.
+- **Templates**: Save as template (menu Clip, Titles and templates) keeps a title or a composition, with its effects, fades and grade, in the Browser under Titles; what cannot come along is said. Saving one that was made of a template makes its next version; Update to newest template brings other compositions made of it to it (titles, effects and transitions stay as they were made). Export and Import template for other Macs. Delete takes a chosen template out of the Browser, `⌘Z` brings it back. Publish parameter offers a parameter of a node of a [composition](compositions.md) in the Inspector of every clip of it. Places for media are filled in the Inspector under Media zones. Templates that are effects or transitions: [Compositions](compositions.md#templates).
+- **3D titles**: the section 3D of a title makes bodies of its letters: extrusion depth, bevel, a colour, a roughness and a share of metal for the front, the sides, the bevel and the back, rotation, a camera with a field of view and depth of field, a light with soft shadows, and a shadow on a wall behind. Units that are animated one by one can turn in space and go farther away. The shadow of flat letters works too; strokes, boxes, glow and gradients belong to flat letters and are not drawn then. The titles Solid and Solid Gold are made so; `title op=add type=text3d` makes one.
 - **Watermark and burn-ins**: Add watermark puts the picture that is chosen in the Pool, or a text, over the marked range or all of the timeline; Without the timeline's watermark in the settings of a render leaves it out. Burn-ins are texts with words in braces such as `{timecode}` or `{clip}` in the files of a render.
 
 Known: in Japanese titles a Latin word with digits may break in its middle; set the line break by hand.
+
+### Titles from a table
+
+1. Choose Titles from table (menu Clip, Titles and templates) and a CSV or TSV file. Its first line names the columns.
+2. Look is the style of the titles; it is seen at the playhead while it is lit. Text may have columns in braces: `{Name}, {Role}`. Begins at and Length are columns, or the titles stand one after the other from the playhead, 5 s each. Named by is the column by which a row is found again; without one it is the number of the row.
+3. Press Add … titles. Every row becomes a title, all of them are one step. Each goes to a track that has room for it. A command that names a track is refused when one of them has no room there.
+
+Update titles from data reads the table again: every title gets the words of its row, also where you had typed others; look and place stay. What is not found again stays and is named. Where the table lies somewhere else now, press Choose table… in the section Data of the Inspector. Release titles from data lets titles be as they are. Save tables as UTF-8: other encodings are guessed, and a table of a word or two can be taken for another language.
+
+Titles from clip names puts the name of each chosen clip over it. By command the text can be anything that is known of the footage, and any parameter of a title can come from a column:
+
+```sh
+pounce call title '{"op":"from_clips","clips":["track:V1"],"mapping":{"text":"{scene} {take}"}}' -p film.pounce
+pounce call title '{"op":"from_csv","path":"names.csv","preset":"lower_third","key":"Name","mapping":{"text":"{Name}\n{Role}","at":"In","color":"Colour"}}' -p film.pounce
+```
+
+### Fonts and spelling
+
+- **Fonts** (menu Clip, Titles and templates, with titles chosen) shows the families of this Mac, each with the first line of the title; a lit one is seen in the viewer. The star keeps favourites for this Mac. The tick says which fonts may be used in this project; without a tick all may. A title in another font, or in one that is not installed, is named by Check spelling.
+- **Check spelling** looks up titles, subtitles and the texts of compositions and animations in the dictionaries of macOS, in the languages that you read; a word of one of them is right. Replace with has what may be meant; It is right keeps a word with the project. Web addresses, names with @ or #, words with digits and words in braces are left out. Chinese, Japanese, Korean and Thai have no spelling to check and are named as not checked. Grammar is not checked.
+
+### Lottie animations
+
+`.json` and `.lottie` files are imported like other media and are clips with transparency, as sharp as they are large; speed, reverse and freeze work as with every clip. Under Animation the Inspector has their texts and colours: what is set there is of the chosen clips alone, As in the file takes it back.
+
+Expressions, effects, layer styles, animated letters, texts on a path, merged paths, zig-zag, offset and twist, turns in space and cameras are not drawn; the Inspector says which of them a file has. Sound in an animation is not played. Pictures are read from the file itself, its archive and its folder, never from the network.
 
 ## Subtitles and transcripts
 
@@ -180,6 +211,48 @@ pounce call subtitle '{"op":"translate","track":"S1","language":"zh","provider":
 - **Keyframes go with** (Inspector of a clip) says what its keyframes do when it is trimmed or gets another speed: they stay on what they were set on (Stay on content), as far from its edges (Edges), or on the same part of it (Stretch). Those that come to lie outside are kept.
 - Pan and zoom (Push in, Pull out, Pan left and so on) makes a move of two ends; Pan and zoom rectangles shows them in the picture.
 
+### Expressions
+
+An expression makes the value of a parameter out of time, other parameters and sound.
+
+- Type `=` and a formula into a number: `=50 + 20 * sin(time * 2)`. Or choose Expression in the menu of a parameter, or drag its link glyph onto the parameter that it is to follow.
+- The section Expressions of the Inspector has the text and the value at the playhead. A formula that is refused stays in the field with the reason, and what was there before goes on. Remove expression gives the parameter its own value back.
+- In the Keyframes panel the row and the curve show what the formula makes.
+
+| In a formula | What it is |
+|---|---|
+| `value` | The parameter's own value, with its keyframes |
+| `time`, `frame`, `elapsed`, `duration`, `fps`, `width`, `height` | When and where |
+| `@clip:12.opacity`, `@this.zoom`, `@clip:12.position.x` | Another parameter |
+| `at(@clip:12.position, time - 0.5)` | The same at another time |
+| `@A1.level`, `@clip.level`, `@timeline.beat` | What is heard of a track, the clip or the timeline: `level` (0 to 1), `db`, `beat` (seconds since the last one), `beats`, `bar` |
+| `@midi:4.velocity` | Notes of a MIDI file: `velocity`, `gate`, `note`, `since` |
+| `noise(time, 3)`, `random(frame, 3)` | Numbers by chance; the last one is the seed |
+
+`pounce call link '{"op":"help"}'` lists the whole language. A formula has the same value in every render: what is random has a seed, and nothing is read from the clock, the disk or the network. Circles are refused with their names. Sound is measured once; where that has not been done, Measure sound stands below the formula.
+
+### Modifiers
+
+Add modifier, below the text of an expression, changes the value; several work one after the other. While a kind is lit it is seen at the playhead.
+
+| Modifier | What it does |
+|---|---|
+| Shake | Goes to a new place around the value, so many times a second |
+| Perturb | Wanders around the value in waves of several sizes |
+| Random | Holds a new value every so many seconds |
+| Follow | Does what another parameter did some time ago, smoothed if you like |
+| Stretch | Plays the animation before it at another speed, from a moment on |
+| Audio | Adds as much as is heard of a clip, a track or the timeline |
+| Beat | Adds on every beat of what is heard, or of a tempo, and goes back |
+| MIDI | Adds what the notes or controllers of a MIDI file do; the file is read into the project |
+
+```sh
+pounce call keyframe '{"op":"modifier","target":"clip:8","param":"position","type":"shake","params":{"amount":6,"speed":5,"seed":2}}' -p film.pounce
+pounce call keyframe '{"op":"expression","target":"clip:8","param":"opacity","expr":"100 - 60 * @A1.level"}' -p film.pounce
+```
+
+Known: levels are those of the clips with their volume, fades and faders, before effects and buses; a compound clip has levels and no beats. Parameters of sound cannot have expressions.
+
 ## Markers, flags, history
 
 `M` sets a marker, `⇧M` and `⌥M` go to the next and the previous. A marker has a name, a note, a colour and a length; as a chapter it goes into the movie. Clip markers stay on the content of a clip. Flags (16 colours) and labels tell clips and media apart. Markers go with a ripple unless Ripple markers (menu Timeline) is off.
@@ -196,6 +269,35 @@ pounce call timeline '{"op":"merge","timeline":"timeline:1","from":"timeline:2",
 **Pace.** Mark the pace (Settings, Timeline) marks shots that are longer or shorter than the limits there, jump cuts and shots that repeat; the Index can show only these. `qc` with `pace` gives the list.
 
 `⌘Z` and `⇧⌘Z` undo and redo. The History panel (`⌥⌘9`) lists all steps and goes to any of them. Project versions brings back restore points and backups; Timeline backups are kept about every ten minutes while a timeline changes; states with names can be kept in the project (snapshots, in History), brought back and compared, and `snapshot` with `branch` makes a project file of one.
+
+## Playing what is slow
+
+What costs more than the Mac can draw while it plays is drawn ahead, or made into a movie. Proxies are in [Media](media.md).
+
+### The cache
+
+The list behind the cache, at the lower right of the window, has the render cache: Off, Smart (what cannot be drawn as fast as it plays, and marked ranges) or Marked ranges. It draws while nobody plays or records; a line over the ruler shows which frames are there. Pictures whose clips, effects or settings have changed are not shown.
+
+- **Cache range** and **Do not cache range** (menu Playback) mark in to out, or where the selected clips, effects, nodes or tracks are.
+- **Cache alone** (menu Playback) keeps the picture of the selected clip, effect, node of a clip's grade or video track by itself. What comes after it can be changed and plays on the kept picture: the effects and nodes behind it, the clips beside it, the tracks above. Under Parts the list says how many of its pictures are there; the cross, or Do not cache alone, lets it go. It works in Smart and Marked ranges. Nodes of groups and of the timeline, nodes of a clip with effects behind them (cache the effect or the clip), adjustment clips, and effects that look at what lies behind them or at other times cannot be kept alone: cache their range.
+- **Written as**: Half float is bit for bit what rendering gives. 10 bit and 8 bit are smaller and at most half a step of that off. Renders of the queue take only pictures of half float from the cache, and no parts.
+- Clear pictures throws all of it away. Location and size of the cache are in Settings, Cache and saving. How large pictures are kept, and for how many days when they are not used, is set by command (`scale`, `days`).
+
+```sh
+pounce call cache '{"op":"keep","of":["node:8/1","track:V2"]}' -p film.pounce
+pounce call cache '{"op":"set","mode":"manual","format":"10_bit"}'
+```
+
+### Render in place
+
+Render in place (menu Clip) puts a ProRes movie of a clip in its place, in the folder `Render in Place` beside the project; the project must have been saved.
+
+- In the movie are the effects, the grade, stabilisation, transform and speed. Opacity, blend mode, fades and transitions stay on the clip.
+- Settings, Timeline have the codec (ProRes 422 LT, 422, 422 HQ, 4444, 4444 XQ) and the handles: frames before and behind the clip, as far as there is material and never less than its transitions need. Only 4444 and 4444 XQ keep transparency; a clip that does not fill the frame is refused in the others.
+- The movie takes the place of the clip when it looks as the clip does now; otherwise the clip stays and the reason is said.
+- Revert to original brings the clip back as it was, at the place and length that the movie has now. The movie stays on the disk.
+
+A movie of a render in place is a picture of the output of the timeline: light above 109 % of the video range is cut off, and a later change of the output does not reach it.
 
 ## Options of the timeline and the viewer
 

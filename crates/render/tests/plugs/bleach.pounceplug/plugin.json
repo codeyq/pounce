@@ -1,0 +1,14 @@
+{
+  "pounce_plugin": 1,
+  "id": "sample.bleach",
+  "version": "1.2.0",
+  "kind": "effect",
+  "name": {"en": "Sample Bleach", "zh": "示例留银"},
+  "category": "color",
+  "params": [
+    {"id": "strength", "name": {"en": "Strength", "zh": "强度"}, "type": "float", "default": 70, "min": 0, "max": 100, "unit": "%"},
+    {"id": "turn", "name": {"en": "Hue", "zh": "色相"}, "type": "angle"},
+    {"id": "lift", "name": {"en": "Lift", "zh": "提升"}, "type": "vec3", "default": [0, 0, 0], "min": -0.5, "max": 0.5},
+    {"id": "keep", "name": {"en": "Keep Highlights", "zh": "保留高光"}, "type": "bool", "default": true}
+  ]
+}

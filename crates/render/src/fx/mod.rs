@@ -11,6 +11,8 @@ mod ctx;
 pub(crate) mod depth;
 mod develop;
 mod distort;
+pub(crate) mod enlarge;
+mod face;
 mod fields;
 mod fill;
 mod flare;
@@ -23,13 +25,20 @@ pub(crate) mod key;
 mod light;
 mod motion;
 mod matte;
+pub mod ml;
 pub(crate) mod nr;
-mod paint;
+pub(crate) mod paint;
+pub mod plug;
 mod recover;
 mod relief;
+mod relight;
+pub(crate) mod repair;
+pub use repair::{good_beside, without_good};
 mod restore;
+mod sky;
 pub(crate) mod spatial;
 mod stylize;
+mod surface;
 mod tape;
 mod time;
 mod tones;
@@ -62,6 +71,8 @@ pub(crate) fn warm() -> Result<()> {
         &depth::M,
         &develop::M,
         &distort::M,
+        &enlarge::M,
+        &face::M,
         &fields::M,
         fill::WARM,
         &film::M,
@@ -77,9 +88,13 @@ pub(crate) fn warm() -> Result<()> {
         &paint::M,
         &recover::M,
         &relief::M,
+        &relight::M,
+        &repair::M,
         &restore::M,
+        &sky::M,
         &spatial::M,
         &stylize::M,
+        &surface::M,
         &tape::M,
         &time::M,
         &tones::M,
@@ -115,8 +130,9 @@ pub fn offline(_q: &Queue) -> Tex {
 
 /// Effects that paint in colours chosen for the display, or are recipes for its code values: they work on the finished picture.
 pub(crate) fn paints(kind: &str) -> bool {
-    matches!(kind, "background_fill" | "border" | "drop_shadow" | "edge_detect" | "invert" | "posterize" | "tint" | "lut" | "color_space_transform" | "split_tone" | "threshold" | "inner_shadow" | "bevel")
+    matches!(kind, "background_fill" | "border" | "drop_shadow" | "edge_detect" | "invert" | "posterize" | "tint" | "lut" | "color_space_transform" | "ocio" | "split_tone" | "threshold" | "inner_shadow" | "bevel")
         || matches!(kind, "emboss" | "pencil" | "watercolor" | "abstraction" | "halftone" | "dither")
+        || kind.starts_with(pn_model::plug::PLUG) && plug::paints(kind)
 }
 /// What is drawn changes from moment to moment though nothing of the effect does.
 pub(crate) fn animates(f: &Effect) -> bool {
@@ -128,9 +144,45 @@ pub(crate) fn animates(f: &Effect) -> bool {
         _ => s.flags & schemas::fx_flags::ANIMATES != 0,
     }
 }
-/// It wants to know how near everything in the picture of its clip is.
-pub(crate) fn wants_depth(f: &Effect, t: Time) -> bool {
-    f.enabled && schemas::video_fx(&f.kind).is_some_and(|s| depth::wanted(&f.kind, &P::new(s, &f.params, t)))
+/// What an effect goes by that is found in the recording of its clip.
+pub(crate) fn goes_by(f: &Effect, t: Time) -> Vec<Outline> {
+    if !f.enabled || !FOUND.contains(&f.kind.as_str()) {
+        return vec![];
+    }
+    schemas::video_fx(&f.kind).map_or(vec![], |s| found_in(&f.kind, &P::new(s, &f.params, t)))
+}
+/// Effects that may go by something that is found.
+const FOUND: &[&str] = &["depth", "focus", "haze", "lens_blur", "sky", "face", "relight", "remove", "surface"];
+pub(crate) fn found_in(kind: &str, p: &P) -> Vec<Outline> {
+    use pn_vision::mask;
+    let who = |i: i32| match i {
+        1 => Some(mask::open(OutlineOf::People, WHO)),
+        2 => Some(mask::open(OutlineOf::Objects, WHO)),
+        _ => None,
+    };
+    match kind {
+        "sky" => vec![mask::sky()],
+        "face" => vec![mask::faces()],
+        "remove" => who(p.i("what")).into_iter().collect(),
+        "relight" => std::iter::once(mask::depth()).chain(who(if p.i("what") == 0 { 2 } else { p.i("what") })).collect(),
+        "surface" => surface::followed(p).into_iter().collect(),
+        _ if depth::wanted(kind, p) => vec![mask::depth()],
+        _ => vec![],
+    }
+}
+/// Longest side of the masks of people and things that effects go by.
+pub(crate) const WHO: u32 = 960;
+/// Pixels of the frame for a place (0..1) of the picture of a layer.
+pub(crate) fn onto_frame(env: &Env, l: &Layer) -> impl Fn([f32; 2]) -> [f32; 2] + use<> {
+    let (w, h) = (env.plan.opts.w as f64, env.plan.opts.h as f64);
+    let of = outlined(env, l);
+    move |p| match &of {
+        Some((wide, m)) => {
+            let q = m.apply([p[0] as f64 * wide, p[1] as f64 * h, 1.0]);
+            [(q[0] / q[2]) as f32, (q[1] / q[2]) as f32]
+        }
+        None => [(p[0] as f64 * w) as f32, (p[1] as f64 * h) as f32],
+    }
 }
 /// The effect replaces the picture by a mask of it.
 pub(crate) fn shows_mask(f: &Effect, t: Time) -> bool {
@@ -139,6 +191,8 @@ pub(crate) fn shows_mask(f: &Effect, t: Time) -> bool {
         "chroma_key" | "luma_key" | "matte_tools" => P::new(s, &f.params, t).i("view") == matte::VIEW_MATTE,
         "beauty" => P::new(s, &f.params, t).on("show_mask"),
         "depth" => P::new(s, &f.params, t).i("view") == 0,
+        "relight" => P::new(s, &f.params, t).i("view") == 2,
+        "dust" | "dead_pixels" | "remove" | "sky" | "face" => P::new(s, &f.params, t).on("show_mask"),
         _ => false,
     }
 }
@@ -183,10 +237,10 @@ fn reference(f: &Effect, t: Time, rate: FrameRate) -> Option<i32> {
         .then(|| (rate.to_frame_round(Time::from_secs(p.f("reference") as f64)) - rate.to_frame_round(t)).clamp(-1_000_000, 1_000_000) as i32)
 }
 /// Timeline frame offsets at which temporal effects need the layer again.
-pub(crate) fn temporal_offsets(fx: &[Effect], t: Time, rate: FrameRate) -> Vec<i32> {
+pub(crate) fn temporal_offsets(fx: &[Effect], t: Time, rate: FrameRate, shows: &dyn Fn(i32) -> Option<i64>, beside: bool) -> Vec<i32> {
     let n = fx.iter().filter(|f| reference(f, t, rate).is_none()).map(|f| reach(f, t)).max().unwrap_or(0);
     let mut v: Vec<i32> = (1..=n).flat_map(|k| [-k, k]).collect();
-    for k in fx.iter().filter_map(|f| reference(f, t, rate)).chain(fx.iter().flat_map(|f| time::moments(f, t, rate))) {
+    for k in fx.iter().filter_map(|f| reference(f, t, rate)).chain(fx.iter().flat_map(|f| time::moments(f, t, rate).into_iter().chain(repair::moments(f, t, rate, shows, beside)))) {
         if k != 0 && !v.contains(&k) {
             v.push(k)
         }
@@ -204,7 +258,7 @@ pub(crate) fn needs_below(l: &Layer) -> bool {
 pub(crate) fn finished(l: &Layer, f: Option<Id>) -> bool {
     let place = |f: Id| l.clip.fx.iter().position(|x| x.id == f);
     let painted = |f: Id| l.clip.fx.iter().position(|x| x.enabled && paints(&x.kind)).zip(place(f)).is_some_and(|(first, mine)| mine > first);
-    matches!(l.content, Content::Adjustment | Content::Nested(_)) || f.is_some_and(painted)
+    matches!(l.content, Content::Adjustment | Content::Nested(_) | Content::Kept(parts::Held { shown: true, .. })) || f.is_some_and(painted)
 }
 /// Brightest light the pictures an effect sees hold, in units of diffuse white. Pictures made for a display (footage or the finished picture) hold
 /// nothing above white; camera footage what its sensor clips at, wherever the media's exposure moves it.
@@ -283,11 +337,28 @@ pub(crate) fn apply(
     }
     // what does not depend on each other runs beside each other: two blurs, a blur and a measurement
     let was = cmd.overlap(true);
-    let out = unlimited(r, cmd, env, l, f, input, space, near, frame.filter(|_| f.masks.is_empty()), info);
+    let around = endless(env, f, l.local_t, input);
+    if around.is_none() && env.plan.seq.sphere && pn_model::around::SEAM.contains(&f.kind.as_str()) {
+        info.warn("fx", format!("{}: it is drawn about places of the frame, not of everything around: in a 360 timeline it ends at the seam behind", f.kind))
+    }
+    let out = match around {
+        None => unlimited(r, cmd, env, l, f, input, space, near, frame.filter(|_| f.masks.is_empty()), info),
+        // in a picture of everything around an effect looks over its borders
+        Some((x, y)) => (|| {
+            let at = [[x as f32, y as f32, 0.0, 0.0]];
+            let wide = Ctx::new(cmd, env, l.local_t, space).pass(&UTIL, "ut_around").ins(&[input]).u(&at).at(input.width() + 2 * x, input.height() + 2 * y, input.format())?;
+            let out = unlimited(r, cmd, env, l, f, &wide, space, near, None, info)?;
+            if out.ptr_eq(&wide) {
+                return Ok(input.clone());
+            }
+            Ctx::new(cmd, env, l.local_t, space).pass(&UTIL, "ut_within").ins(&[&out]).u(&at).like(input)
+        })(),
+    };
     cmd.overlap(was);
     let out = out?;
     // (rays that come from the outlines go beyond them)
-    if f.masks.is_empty() || out.ptr_eq(input) || rays_of_outlines(f, l.local_t) {
+    // (a patch and what is removed lie in them by themselves, a sky goes along with them)
+    if f.masks.is_empty() || out.ptr_eq(input) || rays_of_outlines(f, l.local_t) || matches!(f.kind.as_str(), "patch" | "remove" | "sky") {
         return Ok(out);
     }
     let mut c = Ctx::new(cmd, env, l.local_t, space);
@@ -296,6 +367,31 @@ pub(crate) fn apply(
         Some(m) => c.pass(&UTIL, "ut_mask").ins(&[input, &out, &m]).u(&[[0.0, counts, 0.0, 0.0]]).like(input),
         None => Ok(out),
     }
+}
+/// How far beyond the borders of a picture of everything around an effect looks, in pixels. None: the picture is another one, or the effect one of the frame.
+fn endless(env: &Env, f: &Effect, t: Time, input: &Tex) -> Option<(u32, u32)> {
+    if !env.plan.seq.sphere || (input.width(), input.height()) != (env.plan.opts.w, env.plan.opts.h) {
+        return None;
+    }
+    let far = domain(f, t).filter(|r| *r > 0.0)? * env.plan.opts.h as f32 / 1080.0;
+    let n = |most: u32| (far.ceil() as u32 + 2).min(most / 2);
+    Some((n(input.width()), n(input.height())))
+}
+/// Of a picture of everything around: what is done to it as it would be done to one that goes on beyond its left and right borders as it goes on round
+/// the other side, `x` pixels on each. `ins`: the picture and what goes along with it, all of the size of the frame. None: it is none of everything around.
+pub(crate) fn round<F>(c: &mut Ctx, ins: &[&Tex], x: u32, f: F) -> Result<Option<Tex>>
+where
+    F: FnOnce(&mut Ctx, &[Tex]) -> Result<Tex>,
+{
+    let o = &c.env.plan.opts;
+    if !c.env.plan.seq.sphere || x == 0 || ins.iter().any(|t| (t.width(), t.height()) != (o.w, o.h)) {
+        return Ok(None);
+    }
+    let x = x.min(o.w / 2);
+    let at = [[x as f32, 0.0, 0.0, 0.0]];
+    let wide: Vec<Tex> = ins.iter().map(|t| c.pass(&UTIL, "ut_around").ins(&[t]).u(&at).at(t.width() + 2 * x, t.height(), t.format())).collect::<Result<_>>()?;
+    let out = f(c, &wide)?;
+    c.pass(&UTIL, "ut_within").ins(&[&out]).u(&at).at(ins[0].width(), ins[0].height(), out.format()).map(Some)
 }
 fn rays_of_outlines(f: &Effect, t: Time) -> bool {
     f.kind == "light_rays" && schemas::video_fx(&f.kind).is_some_and(|s| P::new(s, &f.params, t).i("source") == 2)
@@ -316,6 +412,14 @@ fn unlimited(
     if f.kind == "comp" {
         return crate::comp::apply(r, cmd, env, l, f, input, info);
     }
+    // (a plug-in that is not here or was not reviewed leaves the picture as it is)
+    let plugged = match f.kind.starts_with(pn_model::plug::PLUG) {
+        true => match plug::known(&f.kind, env.plan.opts.live, info) {
+            Some(p) => Some(p),
+            None => return Ok(input.clone()),
+        },
+        false => None,
+    };
     let s = schemas::video_fx(&f.kind).context("unknown effect")?;
     let p = P::new(s, &f.params, l.local_t);
     let mix = p.pct("mix");
@@ -337,6 +441,25 @@ fn unlimited(
             return Ok(input.clone());
         }
         let out = time::run(r, cmd, env, l, f, input, space, info)?;
+        if mix >= 1.0 || out.ptr_eq(input) {
+            return Ok(out);
+        }
+        return Ctx::new(cmd, env, l.local_t, space).pass(&UTIL, "ut_mix").ins(&[input, &out]).u(&[[mix, 0.0, 0.0, 0.0]]).like(input);
+    }
+    if repair::KINDS.contains(&f.kind.as_str()) || matches!(f.kind.as_str(), "sky" | "face" | "relight" | "surface") {
+        let out = match f.kind.as_str() {
+            k if repair::KINDS.contains(&k) => {
+                if node {
+                    info.warn("fx", format!("{}: other moments are for an effect of the clip; a node has none", f.kind));
+                    return Ok(input.clone());
+                }
+                repair::run(r, cmd, env, l, f, input, space, info)?
+            }
+            "sky" => sky::run(r, cmd, env, l, f, &p, input, space, info)?,
+            "face" => face::run(r, cmd, env, l, &p, input, space, info)?,
+            "relight" => relight::run(r, cmd, env, l, &p, input, space, info)?,
+            _ => surface::run(r, cmd, env, l, f, &p, input, space, info)?,
+        };
         if mix >= 1.0 || out.ptr_eq(input) {
             return Ok(out);
         }
@@ -456,6 +579,7 @@ fn unlimited(
         "beauty" => restore::beauty(c, &p, t)?,
         "color_space_transform" => color::transform(c, &p, t, info)?,
         "lut" => color::lut(c, &p, t)?,
+        "ocio" => color::ocio(c, &p, t)?,
         "gamut_compress" => color::gamut_compress(c, &p, t)?,
         "split_tone" => tones::split_tone(c, &p, t)?,
         "monochrome" => tones::monochrome(c, &p, t)?,
@@ -483,8 +607,19 @@ fn unlimited(
         "pin_warp" => bend::pin_warp(c, &p, t)?,
         "curve_warp" => bend::curve_warp(c, &p, t)?,
         "detail_recovery" => recover::detail(c, &p, t)?,
+        "dead_pixels" => repair::dead_pixels(c, l, &p, t)?,
+        "patch" => repair::patch(c, l, f, &p, t, info)?,
         "motion_deblur" => c.overlap(|c| recover::motion(c, &p, t, &near))?,
-        _ => bail!("not implemented"),
+        _ => match &plugged {
+            Some(x) => {
+                let when = plug::When { secs: c.secs(), frame: c.frame_index() as f32, ..Default::default() };
+                match plug::run(c, &p, x, &[t], when, info)? {
+                    Some(t) => t,
+                    None => return Ok(input.clone()),
+                }
+            }
+            None => bail!("not implemented"),
+        },
     };
     let out = match (tone, &shown) {
         (Some(tone), Some(s)) if !out.ptr_eq(s) => paint::back(c, space, &out, input, tone)?,

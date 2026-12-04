@@ -39,6 +39,12 @@ impl M {
     }
     /// The frame `f` of a flat picture of 0.8, with a matte that is a function of its place and frame.
     fn shot(self, g: Grade, f: i64, matte: impl Fn(f32, f32, i64) -> V4 + Sync + Send) -> Pic {
+        let (p, said) = self.shot_said(g, f, matte);
+        assert!(said.iter().all(|w| asks(w)), "{said:?}");
+        p
+    }
+    /// The same, and what the render says of it.
+    fn shot_said(self, g: Grade, f: i64, matte: impl Fn(f32, f32, i64) -> V4 + Sync + Send) -> (Pic, Vec<String>) {
         let M { mut s, .. } = self;
         s.clip.grade = Some(Arc::new(g));
         let mw = s.p.media.values().find(|m| m.path == "/matte").unwrap().info.video[0].clone();
@@ -51,7 +57,9 @@ impl M {
             let i = mw.rate.to_frame(n.t) + n.step as i64;
             Some(frame_rgba_at(&Pic::from_fn(mw.width as usize, mw.height as usize, |_, _, x, y| matte((x as f32 + 0.5) / mw.width as f32, (y as f32 + 0.5) / mw.height as f32, i)), i, n.t))
         };
-        render_at(&p, &q, q.rate.from_frame(f), &opts(W as u32, H as u32), &look)
+        let (pic, info) = render_info(&Plan::build(&p, &q, q.rate.from_frame(f), &opts(W as u32, H as u32)), &look);
+        assert!(info.complete, "{:?}", info.warnings);
+        (pic, info.warnings)
     }
 }
 type V4 = [f32; 4];
@@ -174,7 +182,8 @@ fn it_lies_on_the_picture_frame_by_frame() {
         assert!((key(p.at(W / 2, H / 2)) - want).abs() < 0.012, "{src} {speed} {offset} {f}: {} not {want}", key(p.at(W / 2, H / 2)));
     }
 }
-/// One that begins later than its clip, in whatever way that runs through its file: frame by frame beside it, and before its beginning its first frame stays.
+/// One that begins later than its clip, in whatever way that runs through its file: frame by frame beside it, and before its beginning its node keys nothing and
+/// says so (nothing is made up of a matte where it has no picture).
 #[test]
 fn it_begins_later_than_its_clip() {
     let r = FrameRate::new(24, 1);
@@ -196,9 +205,13 @@ fn it_begins_later_than_its_clip() {
                 way(&mut k.s.clip);
                 assert!(r.to_frame(k.s.clip.dur) > 14, "{what}");
                 let g = one(k.node(json!({"matte_offset": offset})));
-                let p = k.shot(g, f, shade);
-                let want = 0.2 + (at(f as f64) + offset as f64).max(0.0).floor() / 100.0;
+                let (p, said) = k.shot_said(g, f, shade);
+                let there = at(f as f64) + offset as f64;
+                let beyond = there < 0.0;
+                let want = if beyond { 0.0 } else { 0.2 + there.floor() / 100.0 };
                 assert!((key(p.at(W / 2, H / 2)) - want).abs() < 0.006, "{what}, offset {offset}, frame {f}: {} not {want}", key(p.at(W / 2, H / 2)));
+                let told = said.iter().filter(|w| w.as_str() == pn_model::mattes::BEYOND).count();
+                assert!(said.iter().all(|w| asks(w) || w.as_str() == pn_model::mattes::BEYOND) && told == beyond as usize, "{what}, offset {offset}, frame {f}: {said:?}");
             }
         }
     }

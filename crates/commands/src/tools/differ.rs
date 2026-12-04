@@ -13,7 +13,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
     ]
 }
 /// A grade whose nodes and windows are counted from 1: two grades differ in what they are, not in the numbers that they got. And the numbers they have.
-fn counted(g: &Grade) -> (Grade, Vec<Id>, Vec<Id>) {
+pub(super) fn counted(g: &Grade) -> (Grade, Vec<Id>, Vec<Id>) {
     let nodes: Vec<Id> = g.nodes.iter().map(|n| n.id).collect();
     let windows: Vec<Id> = g.nodes.iter().flat_map(|n| n.windows.iter().map(|w| w.id)).collect();
     let to = |i: &mut Id| *i = nodes.iter().position(|n| n == i).map_or(0, |k| k as Id + 1);

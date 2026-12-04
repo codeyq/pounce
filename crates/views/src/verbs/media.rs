@@ -249,6 +249,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["timeline.save", "subtitle.import", "subtitle.save"] {
         ui.cmds.enable(id, tl);
     }
+    let heard = s.seq().is_some_and(|q| q.audio.iter().any(|t| !t.muted && t.clips.iter().any(|c| c.enabled)));
+    ui.cmds.enable("timeline.turnover", if s.seq().is_none() { tl } else { some(heard, "reason.no_sound_heard") });
     // the object verbs know more than "nothing selected" here
     let v = s.subjects();
     if v.first().is_some_and(|o| matches!(o.kind(), Kind::File | Kind::Bin | Kind::Media | Kind::Lut | Kind::Preset | Kind::Timeline)) {
@@ -337,7 +339,7 @@ pub fn dropped(s: &mut Session, ui: &mut Ui) {
         import(s, ui, v, bin);
     }
 }
-const TIMELINES: [&str; 7] = ["edl", "fcpxml", "fcpxmld", "xml", "otio", "ale", "stl"];
+const TIMELINES: [&str; 8] = ["edl", "fcpxml", "fcpxmld", "xml", "otio", "aaf", "ale", "stl"];
 const SUBTITLES: [&str; 6] = ["srt", "vtt", "ass", "ssa", "ttml", "itt"];
 const LUTS: [&str; 10] = pn_color::lut_text::FILES;
 const BINS: [&str; 1] = ["pouncebin"];
@@ -400,7 +402,12 @@ fn interchange(s: &mut Session, ui: &mut Ui, path: String) {
     if let (true, Some(q)) = (subs, s.seq()) {
         a["timeline"] = json!(format!("timeline:{}", q.id));
     }
-    let name = pn_base::file_name(a["path"].as_str().unwrap_or_default()).to_string();
+    let path = a["path"].as_str().unwrap_or_default().to_string();
+    if pn_base::file_ext(&path).eq_ignore_ascii_case("aaf") {
+        // the sound that it holds lies beside it
+        a["extract"] = json!(format!("{} Media", path.rsplit_once('.').map_or(&*path, |x| x.0)));
+    }
+    let name = pn_base::file_name(&path).to_string();
     background_then(s, ui, &label, "import", "interchange", a, After::Read(name));
 }
 /// Runs a command on a thread as a task with progress and Cancel (G-80).
@@ -663,6 +670,15 @@ fn asks(s: &mut Session, ui: &mut Ui) {
         let label = format!("{} · {}", ui.cmds.label(id), pn_base::file_name(&p.to_string_lossy()));
         if id == "template.export" {
             super::title::export(s, ui, bin, &p.to_string_lossy());
+            continue;
+        }
+        if id == "timeline.turnover" {
+            let mut p = p;
+            // (a name without its ending is meant as one)
+            if pn_base::file_ext(&p.to_string_lossy()) != "aaf" {
+                p = PathBuf::from(format!("{}.aaf", p.to_string_lossy()))
+            }
+            background(s, ui, &label, "save", "interchange", json!({"op": "export", "format": "daw", "path": p, "reference": "queue", "overwrite": true}));
             continue;
         }
         if id == "media.exportList" {
@@ -1015,6 +1031,11 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name, extensions: ext, ..Default::default() });
             s.media.saves.push((if subs { "subtitle.save" } else { "timeline.save" }, 0, t, s.app.here()));
         }
+        "timeline.turnover" => {
+            let name = format!("{}.aaf", s.seq().map(|q| q.name.clone()).unwrap_or_default());
+            let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name, extensions: vec!["aaf".into()], ..Default::default() });
+            s.media.saves.push(("timeline.turnover", 0, t, s.app.here()));
+        }
         "bin.window" => {
             for b in bins_meant(s) {
                 if !s.win.bins.contains(&b) {
@@ -1355,7 +1376,7 @@ pub fn object_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) -> bool {
             s.run(ui, "batch", json!({"ops": ops, "label": label}));
         }
         ("object.copy" | "object.cut", Kind::Media | Kind::Bin | Kind::Timeline) => {
-            put(s, ui, json!({"pounce": "pool", "items": a, "cut": id == "object.cut"}));
+            put(s, ui, json!({"pounce": "pool", "items": a, "cut": id == "object.cut", "opened": s.app.engine.doc.opened()}));
             ui.set_hint(&label);
         }
         ("object.copy", Kind::Lut | Kind::Preset) => {
@@ -1473,7 +1494,7 @@ pub fn object_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) -> bool {
         // out of the favourites; what is delivered stays, what is one's own goes
         ("object.remove" | "object.removeClose", Kind::Preset) if !v.iter().any(|o| matches!(o, Obj::Preset(x) if x.starts_with(crate::favourites::GRADE))) => {
             let starred = crate::browser::apply::starred(ui);
-            let own: Vec<String> = keys_of(v).into_iter().filter(|k| k.starts_with("own:") || k.strip_prefix("generator:").is_some_and(|x| x.starts_with(crate::objects::TEMPLATE))).collect();
+            let own: Vec<String> = keys_of(v).into_iter().filter(|k| k.starts_with("own:") || ["generator:", "fx:", "transition:"].iter().find_map(|p| k.strip_prefix(p)).is_some_and(|x| x.starts_with(crate::objects::TEMPLATE))).collect();
             let mut done = false;
             for o in v.iter().filter(|o| crate::browser::apply::key_of(o).is_some_and(|k| starred.contains(&k))) {
                 crate::browser::apply::star(ui, o);
@@ -1713,6 +1734,19 @@ fn take_made(s: &mut Session, ui: &mut Ui, out: &Value) {
 /// What was cut moves into the bin that is open, what was copied is there a second time.
 pub fn paste(s: &mut Session, ui: &mut Ui, v: &[Obj]) {
     let c = s.app.clipboard();
+    // from another project that is open: with all that it needs
+    if c["opened"].as_u64().is_some_and(|n| n != s.app.engine.doc.opened()) || c["content"].is_object() && c["project"] != *s.f.p.uuid {
+        let bin = match v.first() {
+            Some(Obj::Bin(b)) if !smart::is(*b) => *b,
+            _ => s.media.bin,
+        };
+        let label = ui.cmds.label("object.paste");
+        let to = if bin == 0 || smart::is(bin) { json!(0) } else { json!(format!("bin:{bin}")) };
+        if let Some(o) = s.run(ui, "project", json!({"op": "paste", "bin": to, "label": label})) {
+            take_made(s, ui, &o.json)
+        }
+        return;
+    }
     let (cut, p) = (c["cut"] == true, s.f.p.clone());
     let ids: Vec<String> = c["items"]
         .as_array()

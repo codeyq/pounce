@@ -2,12 +2,34 @@
 //! template has an id of its own and versions counted from 1; the library keeps the older ones, and what was made of one can be brought to another.
 use super::graphics::{put, values};
 use super::*;
-use pn_model::comp::{Comp, FromTemplate};
+use pn_model::comp::{Comp, CompRole, FromTemplate};
 use pn_model::edit as ed;
 use std::sync::Arc;
 
 /// The newest format of the files.
-const FORMAT: u64 = 2;
+const FORMAT: u64 = 3;
+/// That of titles, and of compositions as pictures.
+const PICTURES: u64 = 2;
+/// What a template of a composition is used as.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// A title or a generator: a clip.
+    Picture,
+    Effect,
+    Transition,
+}
+impl Use {
+    pub fn word(self) -> &'static str {
+        ["generator", "effect", "transition"][self as usize]
+    }
+}
+pub(super) fn used_as(t: &Value) -> Use {
+    match t["kind"].as_str() {
+        Some("effect") => Use::Effect,
+        Some("transition") => Use::Transition,
+        _ => Use::Picture,
+    }
+}
 
 fn shelf() -> std::path::PathBuf {
     support_dir().join("Templates")
@@ -121,28 +143,160 @@ pub(super) fn template_save(app: &App, a: &Args) -> Result<Out> {
     }
     if later || !look.plain() || !look.own.is_empty() {
         // (a program that does not know of these would show something else)
-        v["version"] = json!(FORMAT);
+        v["version"] = json!(PICTURES);
         v["look"] = json!(look)
     }
     if !lost.is_empty() {
         value::warn(format!("the template of clip:{id} does not have {}", lost.iter().map(ed::Behind::text).collect::<Vec<_>>().join(", ")))
     }
-    if a.get("path").is_some() {
-        crate::files::put(app, a, &path, serde_json::to_string_pretty(&v)?.as_bytes())?
-    } else {
-        ensure!(a.bool("overwrite") == Some(true) || !path.exists(), "the library has a template '{name}'; overwrite=true replaces it");
-        if let Some(mut b) = before {
-            // (one that had no id has it from now on, its old version as well)
-            b["id"] = json!(own);
-            keep(&older(&own, version_in(&b)), &b)?
-        }
-        keep(&path, &v)?
-    }
+    written(app, a, &path, &v, before)?;
     let mut o = json!({"name": name, "path": path, "version": version});
     if !lost.is_empty() {
         o["left_out"] = lost.iter().map(|x| json!({"what": x.id(), "name": x.name()})).collect()
     }
     Ok(o.into())
+}
+/// Into a file, or into the library, which keeps the one before.
+fn written(app: &App, a: &Args, path: &std::path::Path, v: &Value, before: Option<Value>) -> Result<()> {
+    if a.get("path").is_some() {
+        return crate::files::put(app, a, path, serde_json::to_string_pretty(v)?.as_bytes()).map(|_| ());
+    }
+    ensure!(a.bool("overwrite") == Some(true) || !path.exists(), "the library has a template {}; overwrite=true replaces it", v["name"]);
+    if let Some(mut b) = before {
+        // (one that had no id has it from now on, its old version as well)
+        b["id"] = v["id"].clone();
+        keep(&older(v["id"].as_str().unwrap_or(""), version_in(&b)), &b)?
+    }
+    keep(path, v)
+}
+/// Inputs of a graph by their number.
+fn inputs(g: &Comp) -> Vec<u32> {
+    let mut v: Vec<u32> = g.nodes.iter().filter(|n| n.kind == "input").map(|n| n.stream).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+/// `comp op=template_save`: a composition as a template of a title, a generator, an effect or a transition. Its loaders that are drop zones are asked for where it is
+/// used; its beginning and its end stay as they are, whatever length it is given.
+pub(super) fn comp_save(app: &App, a: &Args) -> Result<Out> {
+    let p = app.project();
+    let id = super::comp::comp_id(app, a)?;
+    let g = p.comp(id).with_context(|| format!("no comp:{id}"))?;
+    let rate = p.active().map_or(FrameRate::new(25, 1), |s| s.rate);
+    let kind = a.str("kind").unwrap_or(match g.role {
+        CompRole::Effect => "effect",
+        CompRole::Transition => "transition",
+        CompRole::Picture => "generator",
+    });
+    let mut a2 = a.raw().clone();
+    if a.get("name").is_none() && a.get("path").is_none() {
+        a2["name"] = json!(g.name.to_string())
+    }
+    let b = Args::new(a2)?;
+    let path = file(&b)?;
+    let before = read(&path).ok();
+    let own = before.as_ref().and_then(|t| id_in(t)).map_or_else(pn_model::new_uuid, str::to_string);
+    let version = before.as_ref().map_or(1, |t| version_in(t) + 1);
+    let name = b.str("name").map_or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), str::to_string);
+    let mut g = Comp::clone(g);
+    (g.id, g.bin, g.name, g.template) = (0, 0, name.clone(), None);
+    let (have, outs) = (inputs(&g), g.output);
+    ensure!(outs != 0, "comp:{id} has no output: there is nothing to keep");
+    let role = match kind {
+        "effect" => {
+            ensure!(have == [0], "an effect has one input (comp op=add, kind=input): the picture that it works on; comp:{id} has {}", have.len());
+            CompRole::Effect
+        }
+        "transition" => {
+            ensure!(have == [0, 1], "a transition has two inputs (comp op=add, kind=input; comp op=set, values={{\"stream\": 1}} for the second): the picture before and the one after; comp:{id} has {}", have.len());
+            CompRole::Transition
+        }
+        "title" | "generator" => {
+            ensure!(have.is_empty(), "a {kind} is a picture of its own and has no input; comp:{id} has {}", have.len());
+            if kind == "title" {
+                ensure!(g.all_nodes().iter().any(|n| n.kind == "text"), "a title has a text node; comp:{id} has none")
+            }
+            CompRole::Picture
+        }
+        k => bail!("kind is title, generator, effect or transition, not '{k}'"),
+    };
+    g.role = role;
+    let time = |k: &str| a.dur(k, rate);
+    if let Some(d) = time("dur")? {
+        g.duration = d
+    }
+    if g.duration.0 == 0 && role != CompRole::Effect {
+        // a picture that nobody gave a length is five seconds long, a transition one
+        g.duration = if role == CompRole::Transition { Time::SECOND } else { Time::SECOND * 5 }
+    }
+    g.intro = time("intro")?.unwrap_or(g.intro);
+    g.outro = time("outro")?.unwrap_or(g.outro);
+    ensure!(g.duration.0 > 0 || g.intro.0 == 0 && g.outro.0 == 0, "intro and outro are parts of a length: give dur");
+    ensure!(g.intro + g.outro <= g.duration, "the beginning and the end are longer than the template");
+    let mut media = serde_json::Map::new();
+    for n in g.all_nodes() {
+        if n.drop_zone || n.media != 0 {
+            let m = p.media.get(&n.media);
+            media.insert(n.id.to_string(), json!({"name": m.map_or(n.title(), |m| &m.name), "path": m.map_or("", |m| &m.path), "drop_zone": n.drop_zone}));
+        }
+        ensure!(n.sequence == 0, "node {} shows a timeline: a template cannot bring one along", n.title())
+    }
+    emptied(&mut g);
+    let frame = p.active().map_or([1920, 1080], |s| [s.width, s.height]);
+    let mut v = json!({"pounce": "template", "version": if role == CompRole::Picture { PICTURES } else { FORMAT }, "name": name, "duration": g.duration, "id": own, "revision": version, "frame": frame, "graph": g, "media": media, "video": ParamSet::default()});
+    if role != CompRole::Picture {
+        v["kind"] = json!(kind)
+    }
+    if a.bool("dry_run") == Some(true) {
+        return Ok(json!({"dry_run": true, "done": false, "undoable": false, "writes": [{"path": path, "there": path.exists()}], "would": format!("a template of kind {kind} is saved")}).into());
+    }
+    written(app, &b, &path, &v, before)?;
+    Ok(json!({"name": name, "path": path, "version": version, "kind": kind, "published": g.published.iter().map(|x| x.id.clone()).collect::<Vec<_>>()}).into())
+}
+/// The template that a call names: one of the library, or a file (where the argument is one that files are named in: `files::PATHS`); of this use.
+pub(super) fn of_use(name: &str, file: bool, want: Use) -> Result<Value> {
+    let path = if file && (name.contains('/') || name.ends_with(".pouncetemplate")) { abs_path(name) } else { of_the_library(name)? };
+    ensure!(path.is_file(), "there is no template '{name}'; title(op=template_list) tells which there are");
+    let t = read(&path)?;
+    let a = |u: Use| if u == Use::Effect { "an" } else { "a" };
+    ensure!(used_as(&t) == want, "the template '{}' is {} {}, not {} {}", t["name"].as_str().unwrap_or(name), a(used_as(&t)), if is_title(&t) { "title" } else { used_as(&t).word() }, a(want), want.word());
+    Ok(t)
+}
+/// `fx op=add type=template:<name>` (or `type=template path=...`): a composition that is an effect, made of a template.
+pub(super) fn effect_add(app: &App, a: &Args) -> Result<Out> {
+    let seq = app.seq(a)?;
+    let t = match a.need("type")?.strip_prefix("template:") {
+        Some(n) => of_use(n, false, Use::Effect)?,
+        None => of_use(a.need("path")?, true, Use::Effect)?,
+    };
+    let mut clips = a.clips("clips", app, &seq)?;
+    if let Some(c) = a.str("target") {
+        clips.push(a.clip("target", app, &seq).with_context(|| format!("'{c}': a composition as an effect is of clips only"))?)
+    }
+    ensure!(!clips.is_empty(), "give target or clips");
+    super::comp::pictures(&seq, &clips)?;
+    let given = a.get("media").and_then(Value::as_object).cloned().unwrap_or_default();
+    let vals = values(a);
+    let index = a.i64("index");
+    let (r, info) = app.mutate(a, "Template", |p| {
+        let id = comp_of(p, &t, &given)?;
+        let s = p.comp(id).map(|g| g.published_schema()).context("composition")?;
+        let mut out = vec![];
+        for c in &clips {
+            let mut e = Effect { comp: id, ..Effect::new(p.new_id(), "comp") };
+            for (k, v) in &vals {
+                value::set(&mut e.params, s, k, v, None, Some(&seq))?
+            }
+            out.push(format!("fx:{}", e.id));
+            let k = p.clip_mut(seq.id, *c)?;
+            let at = index.map_or(k.fx.len(), |i| (i.max(0) as usize).min(k.fx.len()));
+            k.fx.insert(at, e);
+        }
+        // a composition that shows this timeline cannot be in it
+        ed::mutate_comp(p, id, |_, _| Ok(()))?;
+        Ok(json!({"fx": out, "comp": format!("comp:{id}"), "template": t["name"]}))
+    })?;
+    Ok(with(info, r).into())
 }
 /// Where templates are that were taken out of the library: `<when>-<name>.pouncetemplate` (beside those of projects).
 fn aside() -> std::path::PathBuf {
@@ -249,8 +403,7 @@ fn emptied(g: &mut Comp) {
     }
 }
 fn read(path: &std::path::Path) -> Result<Value> {
-    let t = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-    ensure!(t.len() < 64 << 20, "{} is too large for a template", path.display());
+    let t = pn_base::bounded::text(path, 64 << 20).with_context(|| format!("cannot read {}", path.display()))?;
     let v: Value = serde_json::from_str(&t).with_context(|| format!("{} is not a template", path.display()))?;
     ensure!(v["pounce"] == "template", "{} is not a template of Pounce", path.display());
     ensure!(v["version"].as_u64().is_some_and(|v| v <= FORMAT), "{} was made by a later version", path.display());
@@ -264,7 +417,7 @@ pub(super) fn template_list(app: &App) -> Result<Out> {
             Ok(t) => {
                 let zones: Vec<Value> = t["media"].as_object().into_iter().flatten().map(|(k, m)| json!({"node": k, "name": m["name"], "drop_zone": m["drop_zone"]})).collect();
                 let now = version_in(&t);
-                let mut o = json!({"name": t["name"], "path": f, "kind": if t["title"].is_object() { "title" } else { "composition" }, "media": zones, "version": now});
+                let mut o = json!({"name": t["name"], "path": f, "kind": if t["title"].is_object() { "title" } else if used_as(&t) == Use::Picture { "composition" } else { used_as(&t).word() }, "media": zones, "version": now});
                 if let Some(id) = id_in(&t) {
                     o["versions"] = json!(versions(id, now));
                     let used: Vec<Value> = made_of(&p).into_iter().filter(|u| u.1.id == id).map(|u| json!({"clip": cid(u.0), "version": u.1.version, "newer": u.1.version < now})).collect();
@@ -289,20 +442,29 @@ pub(super) fn template_update(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
     let p = app.project();
     let version = a.u32("version");
+    // the composition of a clip, those that are its effects, and those of its transitions
+    let made = |c: &Clip| -> Vec<(Id, Arc<FromTemplate>)> {
+        let own = (c.kind == ClipKind::Comp).then_some(c.comp);
+        let all = own.into_iter().chain(c.fx.iter().map(|f| f.comp)).chain(c.transition_comps());
+        all.filter_map(|i| Some((i, p.comp(i)?.template.clone()?))).collect()
+    };
     let ids: Vec<Id> = match a.get("clips") {
         Some(_) => a.need_clips("clips", app, &seq)?,
-        None => seq.video.iter().flat_map(|t| &t.clips).filter(|c| p.comp(c.comp).is_some_and(|g| g.template.is_some())).map(|c| c.id).collect(),
+        None => seq.video.iter().flat_map(|t| &t.clips).filter(|c| !made(c).is_empty()).map(|c| c.id).collect(),
     };
     ensure!(!ids.is_empty(), "nothing on timeline '{}' was made of a template", seq.name);
     let shelf: Vec<Value> = all().into_iter().filter_map(|t| t.1.ok()).collect();
     let mut todo: Vec<(Id, Value, u32)> = vec![];
     for id in &ids {
         let c = seq.clip(*id).with_context(|| format!("no clip:{id}"))?;
-        let t = p.comp(c.comp).filter(|_| c.kind == ClipKind::Comp).and_then(|g| g.template.clone()).with_context(|| format!("clip:{id} '{}' was not made of a template", c.name))?;
-        let now = shelf.iter().find(|x| id_in(x) == Some(&t.id)).with_context(|| format!("the template '{}' is not in the library", t.name))?;
-        let x = read_version(now.clone(), version)?;
-        if version_in(&x) != t.version && !todo.iter().any(|y| y.0 == c.comp) {
-            todo.push((c.comp, x, t.version))
+        let of = made(c);
+        ensure!(!of.is_empty(), "clip:{id} '{}' was not made of a template, and has no effect or transition that was", c.name);
+        for (comp, t) in of {
+            let now = shelf.iter().find(|x| id_in(x) == Some(&t.id)).with_context(|| format!("the template '{}' is not in the library", t.name))?;
+            let x = read_version(now.clone(), version)?;
+            if version_in(&x) != t.version && !todo.iter().any(|y| y.0 == comp) {
+                todo.push((comp, x, t.version))
+            }
         }
     }
     if todo.is_empty() {
@@ -334,7 +496,8 @@ pub(super) fn template_update(app: &App, a: &Args) -> Result<Out> {
             for (q, c) in p.comp_users(*id) {
                 let c = p.clip_mut(q, c)?;
                 let own = (c.kind == ClipKind::Comp && c.comp == *id).then_some(&mut c.gen_params);
-                for set in own.into_iter().chain(c.fx.iter_mut().filter(|f| f.comp == *id).map(|f| &mut f.params)) {
+                let joins = c.head.iter_mut().chain(&mut c.tail).filter(|t| t.comp == *id).map(|t| &mut t.params);
+                for set in own.into_iter().chain(c.fx.iter_mut().filter(|f| f.comp == *id).map(|f| &mut f.params)).chain(joins) {
                     let gone: Vec<String> = set.iter().map(|v| v.id.to_string()).chain(set.links().map(|l| l.0.to_string())).filter(|k| s.def(k).is_none() && !(pn_model::exact::is_digits(k) && s.def(k.trim_end_matches('#')).is_some())).collect();
                     for k in gone {
                         set.unlink(&k);
@@ -364,6 +527,7 @@ fn from_template(t: &Value) -> Option<Arc<FromTemplate>> {
 pub(super) fn template_apply(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
     let t = read_version(read(&file(a)?)?, a.u32("version"))?;
+    ensure!(used_as(&t) == Use::Picture, "the template {} is a {}: {}", t["name"], used_as(&t).word(), if used_as(&t) == Use::Effect { "fx(op=add, type=\"template:<name>\") puts it on a clip" } else { "transition(op=set, type=custom, template) puts it on an edit" });
     let vals = values(a);
     let given = a.get("media").and_then(Value::as_object).cloned().unwrap_or_default();
     let at = a.time("at", app, &seq)?.unwrap_or(app.playhead(&seq));
@@ -397,6 +561,11 @@ pub(super) fn template_apply(app: &App, a: &Args) -> Result<Out> {
     out["template"] = t["name"].clone();
     out["version"] = json!(version_in(&t));
     Ok(out.into())
+}
+/// A template of a transition, put into a project that shows what it looks like.
+pub fn transition_of(p: &mut Project, name: &str) -> Option<Transition> {
+    let t = of_use(name, false, Use::Transition).ok()?;
+    Some(Transition { kind: pn_model::transition::COMP.into(), comp: comp_of(p, &t, &Default::default()).ok()?, dur: Time::SECOND, ..Default::default() })
 }
 /// The composition of a template in a project: its loaders show what is given, else the same files where they are in this project (drop zones wait for theirs).
 pub(super) fn comp_of(p: &mut Project, t: &Value, given: &serde_json::Map<String, Value>) -> Result<Id> {
@@ -474,6 +643,11 @@ pub(super) fn named(name: &str) -> Result<Value> {
 pub(super) fn is_title(t: &Value) -> bool {
     t["title"].is_object()
 }
+/// How long a clip of a template is when nothing is said (`template_apply`).
+pub(super) fn usual(a: &Args) -> Result<Time> {
+    let t = read(&file(a)?)?;
+    Ok(if is_title(&t) { serde_json::from_value(t["duration"].clone()).unwrap_or(Time::SECOND * 5) } else { length(&t) })
+}
 pub(super) fn length(t: &Value) -> Time {
     serde_json::from_value(t["duration"].clone()).ok().filter(|d: &Time| d.0 > 0).unwrap_or(Time::SECOND * 5)
 }
@@ -485,6 +659,7 @@ pub struct Listed {
     pub id: String,
     pub name: String,
     pub title: bool,
+    pub used: Use,
     pub version: u32,
 }
 /// (of which folder)
@@ -500,7 +675,7 @@ pub fn listed() -> Arc<Vec<Listed>> {
     if c.as_ref().is_none_or(|c| c.0 != here) {
         let v = all().into_iter().filter_map(|(f, t)| {
             let (t, name) = (t.ok()?, f.file_stem()?.to_str()?.to_string());
-            Some(Listed { id: id_in(&t).unwrap_or("").to_string(), title: is_title(&t), version: version_in(&t), name })
+            Some(Listed { id: id_in(&t).unwrap_or("").to_string(), title: is_title(&t), used: used_as(&t), version: version_in(&t), name })
         });
         *c = Some((here, Arc::new(v.collect())))
     }

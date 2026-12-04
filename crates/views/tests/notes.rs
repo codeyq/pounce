@@ -477,8 +477,8 @@ fn quitting_waits_no_longer_than_a_write_takes() {
     assert!(!r.quits(), "it is written first");
     r.until("quit", |r| r.has_quit());
     assert!(r.sh.s.files.busy(), "nothing has answered");
-    // what nobody reads any more is let go of
-    let _ = std::fs::write(&lock, "");
+    // who reads it is let go of (and nobody waits for a reader that there is not)
+    let _ = std::fs::OpenOptions::new().read(true).write(true).open(&lock);
 }
 #[test]
 fn quitting_with_a_write_error() {

@@ -92,8 +92,8 @@ pub fn never(p: &Project, path: &Path) -> Option<String> {
         }
         let (dir, name, stem) = (plain(own.parent().unwrap_or(Path::new("/"))), file_name(&p.path).to_lowercase(), file_stem(&p.path).to_lowercase());
         let saves = crate::saves::all(own, Some(&p.uuid)).iter().map(|d| plain(&d.0)).collect::<Vec<_>>();
-        if me == dir.join(format!(".{name}.lock")) || [dir.join(format!(".{name}.saves")), dir.join(format!(".{stem}.backups"))].iter().chain(&saves).any(|b| me.starts_with(b)) {
-            return Some("it belongs to the open project (its lock or its backups)".into());
+        if me == dir.join(format!(".{name}.lock")) || [dir.join(format!(".{name}.saves")), dir.join(format!(".{stem}.backups")), dir.join(format!(".{name}.shared"))].iter().chain(&saves).any(|b| me.starts_with(b)) {
+            return Some("it belongs to the open project (its lock, its backups, or what those say who share it)".into());
         }
     }
     if crate::saves::inside(path) {

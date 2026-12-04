@@ -301,21 +301,23 @@ impl Thumbs {
     /// Pictures on disk (stills), `h` pixels high inside 16:9, as they are.
     pub fn file(self: &Arc<Self>, path: &str, h: u32, prio: Prio) -> Option<Tex> {
         let path = path.to_string();
-        // (what it was when it was shown first has the key that it had before it was looked at)
-        let now = self.marks.get(&path).map_or(0, |m| {
-            let mut g = self.first.lock();
-            if g.len() > 10_000 {
-                g.clear()
-            }
-            if *g.entry(path.clone()).or_insert(*m) == *m { 0 } else { *m }
-        });
+        // (what it was when it was drawn first has the key that it had before it was looked at)
+        let now = self.marks.get(&path).map_or(0, |m| if self.first.lock().get(&path).is_none_or(|f| f == &*m) { 0 } else { *m });
         let mut k = StableHasher::default();
         (path.as_str(), h, "file").hash(&mut k);
         let key = mix(k.finish(), now);
         if let Some(x) = self.have(key) {
             return Some(x);
         }
+        let me = Arc::downgrade(self);
         self.ask(key, prio, false, key, 0, move |_| {
+            if let (Some(t), Some(m)) = (me.upgrade().filter(|_| now == 0), pn_media::mark(Path::new(&path))) {
+                let mut g = t.first.lock();
+                if g.len() > 10_000 {
+                    g.clear()
+                }
+                g.entry(path.clone()).or_insert(m);
+            }
             let d = Decode { pictures: Pictures::One, ..Default::default() };
             let (w, h, bgra) = pn_media::thumbnail_as(Path::new(&path), 0, Time::ZERO, h * 16 / 9, h, false, &d)?;
             Ok(Made::Picture(gpu().background.texture_from(w, h, fmt::BGRA8, &bgra)))
@@ -712,9 +714,11 @@ fn make_small(m: &MediaItem, stream: u32, t: Time, exact: bool, h: u32) -> Resul
     let v = m.info.video.get(stream as usize).or(m.info.video.first()).context("no picture")?;
     let (w, h) = fit16(v.width, v.height, h);
     let linear = pn_color::space(m.color_space()).tf == pn_color::Transfer::Linear;
-    let f = match v.codec == "image" {
+    // (a film of a sensor is a run of pictures too, and drawn as the renderer develops it)
+    let sensor = m.info.container == "image_sequence" && m.is_raw_movie();
+    let f = match v.codec == "image" || sensor {
         // (a photograph is upright as it is read; one that a person turned is turned by the renderer)
-        true if !linear && m.decode.turn == 0 => {
+        true if !linear && !sensor && m.decode.turn == 0 => {
             let (w, h, bgra) = pn_media::thumbnail_as(Path::new(&m.path), stream, t, w, h, exact, &m.source())?;
             return Ok(wrap(gpu().background.texture_from(w, h, fmt::BGRA8, &bgra)));
         }

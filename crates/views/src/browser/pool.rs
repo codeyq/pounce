@@ -855,8 +855,8 @@ impl Pool {
                         ui.row_right_in(l, |ui| {
                             ui.gap(4.0);
                             if let colour::LutStatus::Missing(h) = &o {
-                                if Button::new(tr("colour.page")).small().ghost().tip(h.page.url()).show(ui).clicked {
-                                    colour::open_page(ui, h.page);
+                                if let Some(page) = h.page && Button::new(tr("colour.page")).small().ghost().tip(page.url()).show(ui).clicked {
+                                    colour::open_page(ui, page);
                                 }
                                 Button::cmd("lut.import").small().show(ui);
                             }
@@ -1092,7 +1092,7 @@ fn name_cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, it: 
                 ui.badge(b.x, b.cy(), tr("browser.source").text, None);
                 c.cut_r(4.0);
             }
-            for (on, icon, ink) in [(cat.is_offline(&m), "offline", t.err), (crate::replaced::marked(&m), "warning", t.warn), (m.proxy_gone || !m.proxy().is_empty(), "proxy", if m.proxy_gone { t.warn } else if s.toggles.proxy { t.accent } else { t.text_3 })] {
+            for (on, icon, ink) in [(cat.is_offline(&m), "offline", t.err), (crate::replaced::marked(&m) || crate::replaced::grew(&m), "warning", t.warn), (m.proxy_gone || !m.proxy().is_empty(), "proxy", if m.proxy_gone { t.warn } else if s.toggles.proxy { t.accent } else { t.text_3 })] {
                 if on {
                     let b = c.cut_r(14.0);
                     ui.draw.icon(b, icon, 12.0, ink);

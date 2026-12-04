@@ -25,7 +25,8 @@ pub(super) fn sampling(m: RetimeMode) -> &'static str {
     match m {
         RetimeMode::Nearest => "floor",
         RetimeMode::Blend => "frame-blending",
-        RetimeMode::OpticalFlow => "optical-flow",
+        // (a file has no word for the frame processor of macOS: what stands in its place where there is none)
+        RetimeMode::OpticalFlow | RetimeMode::Ml => "optical-flow",
     }
 }
 pub(super) struct Timing {

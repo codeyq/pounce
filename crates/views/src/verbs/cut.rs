@@ -395,8 +395,20 @@ fn sources(s: &Session) -> Vec<Part> {
     }
     let t = s.ids(Kind::Timeline);
     let own = s.seq().map_or(0, |q| q.id);
-    if let Some(i) = t.into_iter().find(|i| *i != own) {
+    if let Some(i) = t.into_iter().find(|i| *i != own && s.source.line.as_ref().is_none_or(|l| l.0 != *i)) {
         return vec![Part::Arg(json!({"kind": "compound", "timeline": format!("timeline:{i}")}))];
+    }
+    if let Some((i, _)) = s.source.line.as_ref().filter(|l| l.0 != own) {
+        // the clips between its in and out, as they are
+        let (a, b) = s.source_marks();
+        let mut x = json!({"kind": "timeline", "timeline": format!("timeline:{i}"), "decompose": true});
+        if let Some(a) = a {
+            x["in"] = json!(a.secs())
+        }
+        if let Some(b) = b {
+            x["out"] = json!(b.secs())
+        }
+        return vec![Part::Arg(x)];
     }
     if s.source.reel.is_some() {
         // in and out of a reel are those of the clips that lie between them
@@ -594,7 +606,7 @@ fn through(s: &Session, p: &Point) -> bool {
     }
 }
 /// Several calls as one step.
-pub(super) fn all(s: &mut Session, ui: &mut Ui, label: String, mut calls: Vec<(&'static str, Value)>) -> Option<Value> {
+pub(crate) fn all(s: &mut Session, ui: &mut Ui, label: String, mut calls: Vec<(&'static str, Value)>) -> Option<Value> {
     if calls.len() == 1 {
         let (tool, mut a) = calls.remove(0);
         a["label"] = json!(label);

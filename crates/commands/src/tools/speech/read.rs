@@ -322,7 +322,7 @@ pub(super) fn import(app: &App, a: &Args) -> Result<Out> {
     let mut lines: Vec<(Time, Time, String)> = vec![];
     if let Some(f) = a.str("path") {
         let path = abs_path(f);
-        let bytes = std::fs::read(&path).with_context(|| path.display().to_string())?;
+        let bytes = pn_base::bounded::read(&path, pn_base::bounded::DOCUMENT).with_context(|| path.display().to_string())?;
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let format = pn_interchange::Format::detect(&ext, &bytes)
             .filter(|f| f.info().class == pn_interchange::Class::Subtitles)

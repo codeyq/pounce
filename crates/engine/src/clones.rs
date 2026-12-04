@@ -75,7 +75,7 @@ impl Checked {
 }
 /// Holds a checksum list (MHL 1.1 with xxHash64 or MD5) against the folder that it lies in. `progress`: files done and in all, the name.
 pub fn check_list(list: &Path, progress: &dyn Fn(usize, usize, &str), cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Checked> {
-    let text = std::fs::read_to_string(list).with_context(|| format!("cannot read {}", list.display()))?;
+    let text = pn_base::bounded::text(list, pn_base::bounded::DOCUMENT).with_context(|| format!("cannot read {}", list.display()))?;
     ensure!(text.contains("<hashlist"), "{} is no checksum list (MHL 1.1)", list.display());
     let dir = list.parent().context("no folder")?;
     let entries: Vec<&str> = text.split("<hash>").skip(1).filter_map(|x| x.split("</hash>").next()).collect();

@@ -28,11 +28,11 @@ pub const KINDS: [(&str, &str, &str); 5] = [
     ("window.gradient", "gradient", "window_gradient"),
 ];
 fn outlines() -> Menu {
-    Menu::new().cmd("window.person").cmd("window.object").cmd("window.depth").cmd("window.pick").sep().cmd("window.paint").cmd("window.erase").cmd("window.clearPaint").sep().cmd("window.remake")
+    Menu::new().cmd("window.person").cmd("window.object").cmd("window.depth").cmd("window.sky").cmd("window.pick").sep().cmd("window.paint").cmd("window.erase").cmd("window.clearPaint").sep().cmd("window.remake")
 }
 /// Every kind that can be added.
 pub fn menu() -> Menu {
-    KINDS.iter().fold(Menu::new(), |m, k| m.cmd(k.0)).sep().cmd("window.person").cmd("window.object").cmd("window.depth").cmd("window.pick").sep().cmd("window.remake")
+    KINDS.iter().fold(Menu::new(), |m, k| m.cmd(k.0)).sep().cmd("window.person").cmd("window.object").cmd("window.depth").cmd("window.sky").cmd("window.pick").sep().cmd("window.remake")
 }
 pub fn icon(k: WindowType) -> &'static str {
     match k {

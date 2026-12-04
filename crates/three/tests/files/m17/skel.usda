@@ -1,0 +1,60 @@
+#usda 1.0
+(
+    defaultPrim = "Root"
+    timeCodesPerSecond = 24
+    startTimeCode = 0
+    endTimeCode = 24
+    upAxis = "Y"
+)
+def SkelRoot "Root"
+{
+    def Skeleton "Skel" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token[] joints = ["A", "A/B"]
+        uniform matrix4d[] bindTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1)), ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,1,0,1))]
+        uniform matrix4d[] restTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1)), ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,1,0,1))]
+        rel skel:animationSource = </Root/Skel/Anim>
+        def SkelAnimation "Anim"
+        {
+            uniform token[] joints = ["A/B"]
+            float3[] translations = [(0, 1, 0)]
+            quatf[] rotations.timeSamples = {
+                0: [(1, 0, 0, 0)],
+                24: [(0.70710678, 0, 0, 0.70710678)],
+            }
+            half3[] scales = [(1, 1, 1)]
+            uniform token[] blendShapes = ["Up"]
+            float[] blendShapeWeights.timeSamples = {
+                0: [0],
+                24: [1],
+            }
+        }
+    }
+    def Mesh "M" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        point3f[] points = [(0, 2, 0), (0.1, 2, 0), (0, 2.1, 0), (0, 0.5, 0), (0.1, 0.5, 0), (0, 0.6, 0)]
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5]
+        int[] primvars:skel:jointIndices = [1, 1, 1, 0, 0, 0] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 1, 1, 1, 1, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        matrix4d primvars:skel:geomBindTransform = ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))
+        rel skel:skeleton = </Root/Skel>
+        uniform token[] skel:blendShapes = ["Up"]
+        rel skel:blendShapeTargets = [</Root/M/Up>]
+        def BlendShape "Up"
+        {
+            uniform vector3f[] offsets = [(0, 0, 5)]
+            uniform int[] pointIndices = [3]
+        }
+    }
+}

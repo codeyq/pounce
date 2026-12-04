@@ -182,7 +182,9 @@ impl Rig {
                 // the switch of a section is its power control, except in effects, whose groups are not sections
                 let switch = !matches!(o, Obj::Fx(..)) && pn_views::params::is_group_switch(p.def(i));
                 let got = rows.get(p.addr(i)).copied().unwrap_or(0);
-                assert_eq!(got, if switch { 0 } else { 1 }, "{}: {} rows", p.addr(i), got);
+                // (numbers for the renderer are told in a line: how many stamps, how many pixels, how far it is followed)
+                let told = matches!(o, Obj::Fx(..)) && p.def(i).ty == pn_model::ParamType::Str && ["stamps", "map", "track"].contains(&p.def(i).id);
+                assert_eq!(got, if switch || told { 0 } else { 1 }, "{}: {} rows", p.addr(i), got);
                 n += 1;
             }
         }
@@ -1795,7 +1797,7 @@ fn switch_of(id: &str) -> Option<String> {
     let part = id.split('_').next().unwrap();
     match part {
         _ if matches!(id, "line_spacing" | "line_breaking" | "line_balance") => None,
-        "shadow" | "box" | "line" => Some(part.to_string()),
+        "shadow" | "box" | "line" | "d3" => Some(part.to_string()),
         // the lines under the first one belong to the accent line
         "second" => Some("line".into()),
         p if p.starts_with("eq") && p.len() > 2 => Some("eq_on".into()),
@@ -1987,7 +1989,12 @@ fn chosen_values_equal_commands() {
             for (addr, kind) in list {
                 let Some(path) = r.h.tree().nodes.iter().find(|n| n.reset && n.role == Role::Group && n.addr == *addr).map(|n| n.path.clone()) else { continue };
                 // (there is no other track to hear, 25 frames have no drop frame, and the path is asked for by a panel of the system)
-                let none = ["duck_source", "gate_key", "comp_key", "drop_frame", "path"].contains(&addr.rsplit('.').next().unwrap());
+                let last = addr.rsplit('.').next().unwrap();
+                let none = ["duck_source", "gate_key", "comp_key", "drop_frame", "path"].contains(&last);
+                // (nor a deliverable, nor a configuration of colours)
+                let ocio = matches!(&o, Obj::Fx(_, id) if schemas::VIDEO_FX.get((*id - 100) as usize).is_some_and(|s| s.id == "ocio"));
+                // (and a timeline that is not twice as wide as high is no 360 picture)
+                let none = none || (last == "sphere" && matches!(o, Obj::Timeline(_))) || (last == "target" && matches!(o, Obj::Timeline(_))) || ocio && ["from", "to", "display", "view", "looks"].contains(&last);
                 let off = r.h.tree().nodes.iter().any(|n| (n.path == path || n.path.starts_with(&format!("{path}/"))) && !n.reason.is_empty());
                 if none || off {
                     continue;

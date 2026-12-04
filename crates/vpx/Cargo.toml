@@ -1,0 +1,12 @@
+[package]
+name = "pn-vpx"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+links = "pn_vpx"
+[lints]
+workspace = true
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+# the source of libvpx 1.15.2 as it was published, and nothing else
+hwcodec-libvpx-src = "=0.1.0"

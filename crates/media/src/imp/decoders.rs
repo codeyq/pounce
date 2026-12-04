@@ -68,7 +68,7 @@ fn one(c: &(&'static str, &'static [u8; 4], &'static [u8; 4], bool)) -> DecoderI
         // these need a stream to be opened; all Macs that Pounce runs on decode them in software at least
         o.by = if matches!(name, "AV1" | "VP9") { "none" } else { "system" };
     }
-    if o.by == "none" && ["DNx", "AVC-Intra"].iter().any(|n| name.starts_with(n)) {
+    if o.by == "none" && ["DNx", "AVC-Intra", "AV1", "VP9"].iter().any(|n| name.starts_with(n)) {
         o.by = "Pounce";
     }
     if o.by == "none" && o.note.is_empty() {

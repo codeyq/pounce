@@ -154,6 +154,8 @@ fn thin(dir: &Path) {
     for part in ["apart.part".to_string(), format!("{PERSON}.part")] {
         let _ = std::fs::remove_file(dir.join(part));
     }
+    let parts = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("apart-") && n.ends_with(".part") }));
+    parts.filter(|f| saved_at(f) + 86_400 < now).for_each(|f| _ = std::fs::remove_file(f));
     for f in old.iter().zip(stays).filter(|x| !x.1).map(|x| &x.0.1).chain(&apart) {
         let _ = std::fs::remove_file(f);
         fault::step("thinned");
@@ -179,7 +181,7 @@ impl Saver {
 /// What a person saved last and an agent saved over is kept apart: also when the process that did it died before it had.
 fn keep_person(dir: &Path) {
     let Some(want) = of_person(dir) else { return };
-    let is = |f: &Path| std::fs::read(f).is_ok_and(|b| mark(&b) == want);
+    let is = |f: &Path| pn_base::bounded::read(f, pn_base::bounded::PROJECT).is_ok_and(|b| mark(&b) == want);
     let kept = dir.join(PERSON);
     if is(&kept) {
         return;
@@ -199,11 +201,11 @@ fn mark(bytes: &[u8]) -> String {
 }
 /// Whether an agent has saved it there.
 fn by_agent(dir: &Path, mark: &str) -> bool {
-    std::fs::read_to_string(dir.join(AGENTS)).is_ok_and(|s| s.lines().any(|l| l == mark))
+    pn_base::bounded::text(&dir.join(AGENTS), pn_base::bounded::DOCUMENT).is_ok_and(|s| s.lines().any(|l| l == mark))
 }
 /// What a person saved last and an agent saved over.
 fn of_person(dir: &Path) -> Option<String> {
-    std::fs::read_to_string(dir.join(AGENTS)).ok()?.lines().find_map(|l| Some(l.strip_prefix("person ")?.to_string()))
+    pn_base::bounded::text(&dir.join(AGENTS), pn_base::bounded::DOCUMENT).ok()?.lines().find_map(|l| Some(l.strip_prefix("person ")?.to_string()))
 }
 /// Before an agent's bytes get the name: they and, if it was one's too, what they replace. Whatever is there after a crash is known, and so is what
 /// has to be kept apart.
@@ -260,7 +262,7 @@ impl Backup {
         if !path.exists() {
             return Ok(None);
         }
-        let old = std::fs::read(path)?;
+        let old = pn_base::bounded::read(path, pn_base::bounded::PROJECT)?;
         // a state belongs to the film that it is of; what does not say so to the one that has its place
         let uuid = crate::identity::identity_of(&old).map(|i| i.0).filter(|u| crate::doc::safe_uuid(u)).unwrap_or_else(|| film.uuid.to_string());
         let of = if uuid == film.uuid { *film } else { Film::at(path, &uuid) };
@@ -275,7 +277,7 @@ impl Backup {
         let seen = Seen::of(&old, std::fs::metadata(path).map_or(0, |m| m.ino()));
         let mut b = Backup { agents, old: None, dir, uuid, seen, apart: None, made, done: false, same: old == new, mark };
         // one that a process which died in between had not turned yet
-        if b.pending().exists() && std::fs::read(b.pending()).ok().as_ref() != Some(&old) {
+        if b.pending().exists() && pn_base::bounded::read(&b.pending(), pn_base::bounded::PROJECT).ok().as_ref() != Some(&old) {
             b.rotate();
         }
         if b.same {
@@ -338,7 +340,7 @@ impl Backup {
 /// What `turn` hands out is what it was made from no more: a copy under a name that nothing turns out, until it is old (`thin`) or thrown away. What is
 /// there like that is not there twice.
 fn keep_apart(dir: &Path, from: &Path, bytes: &[u8]) -> Result<(PathBuf, bool)> {
-    let same = |f: &PathBuf| std::fs::metadata(f).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(f).is_ok_and(|b| b == bytes);
+    let same = |f: &PathBuf| std::fs::metadata(f).is_ok_and(|m| m.len() == bytes.len() as u64) && pn_base::bounded::read(f, pn_base::bounded::PROJECT).is_ok_and(|b| b == bytes);
     let there = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| put_apart(f).is_some());
     if let Some(f) = there.into_iter().find(same) {
         return Ok((f, false));
@@ -363,6 +365,41 @@ fn keep_apart(dir: &Path, from: &Path, bytes: &[u8]) -> Result<(PathBuf, bool)> 
     }
     bail!("no free name in {}", dir.display())
 }
+/// A state that loses against another one (what both changed was decided, a lock, a merge): kept as what was put apart is.
+pub(crate) fn keep_lost(film: &Film, bytes: &[u8]) -> Result<PathBuf> {
+    let dir = saves::to_write(film);
+    std::fs::create_dir_all(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
+    saves::sign_new(&dir, film);
+    let m = std::fs::metadata(film.path).ok();
+    if let Some(m) = &m {
+        saves::shut(&dir, m)
+    }
+    let same = |f: &PathBuf| std::fs::metadata(f).is_ok_and(|m| m.len() == bytes.len() as u64) && pn_base::bounded::read(f, pn_base::bounded::PROJECT).is_ok_and(|b| b == bytes);
+    if let Some(f) = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| put_apart(f).is_some()).find(same) {
+        return Ok(f);
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let part = dir.join(format!("apart-{}.part", crate::doc::new_uuid()));
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::options().write(true).create_new(true).mode(m.map_or(0o600, |m| m.permissions().mode() & 0o666 | 0o600)).open(&part)?;
+        std::io::Write::write_all(&mut f, bytes)?;
+        f.sync_all()
+    };
+    let go = || -> Result<PathBuf> {
+        write()?;
+        fault::step("apart");
+        for n in 1..1000 {
+            let to = dir.join(if n == 1 { format!("{APART}-{now}.pounce") } else { format!("{APART}-{now}-{n}.pounce") });
+            match sys::rename_new(&part, &to) {
+                Ok(()) => return Ok(to),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        bail!("no free name in {}", dir.display())
+    };
+    go().inspect_err(|_| _ = std::fs::remove_file(&part))
+}
 /// When a state was put apart because something was saved over it that was not made from it, seconds since 1970.
 pub fn put_apart(f: &Path) -> Option<u64> {
     let n = f.file_name()?.to_str()?.strip_prefix(APART)?.strip_prefix('-')?.strip_suffix(".pounce")?;
@@ -386,9 +423,9 @@ impl Drop for Backup {
 /// What was kept apart becomes the newest of the others. A state that is there anyway is not there twice.
 fn among_others(dir: &Path, path: &Path, f: &Path) {
     // what cannot be read is not the same as anything: it is one of the others, as it is
-    let Ok(bytes) = std::fs::read(f) else { return turn_in(dir, f) };
+    let Ok(bytes) = pn_base::bounded::read(f, pn_base::bounded::PROJECT) else { return turn_in(dir, f) };
     let others = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|o| o != f && o.extension().is_some_and(|x| x == "pounce"));
-    let same = |o: &Path| std::fs::metadata(o).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(o).is_ok_and(|b| b == bytes);
+    let same = |o: &Path| std::fs::metadata(o).is_ok_and(|m| m.len() == bytes.len() as u64) && pn_base::bounded::read(o, pn_base::bounded::PROJECT).is_ok_and(|b| b == bytes);
     if others.chain([path.to_path_buf()]).any(|o| same(&o)) {
         let _ = std::fs::remove_file(f);
     } else {
@@ -414,7 +451,7 @@ pub(crate) fn keep_before(p: &Project, path: &Path) -> Result<()> {
     let dir = saves::to_write(&film);
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
     let (f, first, text) = (dir.join(BEFORE), dir.join(BEFORE_FIRST), crate::serialize::project_bytes(p, real.parent())?);
-    match std::fs::read(&f) {
+    match pn_base::bounded::read(&f, pn_base::bounded::PROJECT) {
         Ok(old) if old == text.as_bytes() => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         // (also what cannot be read)

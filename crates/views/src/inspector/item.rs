@@ -112,6 +112,8 @@ pub const STRINGS: &[Entry] = &[
     ("size.close", "close-up", "特写"),
     ("size.extreme_close", "extreme close-up", "大特写"),
     ("item.heard", "Heard", "听到的内容"),
+    ("item.unheard", "Not heard", "未播放"),
+    ("item.unheard_chain", "Other parts of this chained file: {what}", "串接文件中的其他部分：{what}"),
     ("item.priming", "Codec padding", "编码填充"),
     ("item.priming_n", "{before} samples before and {behind} behind, taken off", "首 {before}、尾 {behind} 个采样,已去除"),
     ("item.priming_unknown", "{before} samples of the decoder taken off; what the encoder added is not in the file", "已去除解码器的 {before} 个采样;文件未记录编码器的填充"),
@@ -257,7 +259,7 @@ fn lut_rows(p: &mut Params) {
 /// What was detected and why.
 fn evidence(g: &mut Grid, ui: &mut Ui, m: &MediaItem) {
     let i = &m.info;
-    let name = if i.color_space.is_empty() { "Rec.709".to_string() } else { pn_color::find_space(&i.color_space).map_or(i.color_space.clone(), |s| crate::said::space(s).to_string()) };
+    let name = if i.color_space.is_empty() { "Rec.709".to_string() } else { pn_color::input_space(&i.color_space).map_or(i.color_space.clone(), |s| crate::said::space(s).to_string()) };
     g.fact(ui, "detected", tr("item.detected").text, &name);
     // the same rows whatever is known and whenever it was found
     let reason = if i.color_reason.is_empty() { tr("colour.no_evidence").text.to_string() } else { crate::said::evidence(&i.color_reason) };
@@ -291,6 +293,7 @@ fn codec_name(id: &str) -> String {
         "prores_4444" => "ProRes 4444".into(),
         "prores_4444_xq" => "ProRes 4444 XQ".into(),
         "prores_raw" => "ProRes RAW".into(),
+        "cinemadng" => "CinemaDNG".into(),
         "prores_raw_hq" => "ProRes RAW HQ".into(),
         "aac" => "AAC".into(),
         x if x.starts_with("pcm") => x.to_uppercase().replace('_', " "),
@@ -457,7 +460,7 @@ fn quality(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &MediaItem) {
     ui.pop_scope();
 }
 /// Of no use to people.
-const HIDDEN: &[&str] = &["ftyp", "video_level", "major_brand", "compatible_brands", "sound.kind", "sound.heard", "sound.priming"];
+const HIDDEN: &[&str] = &["ftyp", "video_level", "major_brand", "compatible_brands", "sound.kind", "sound.heard", "sound.unheard", "sound.priming"];
 /// "decoder 529, encoder 576 and 1000" (or "encoder unknown") in words of the window.
 fn priming(v: &str) -> String {
     let n: Vec<i64> = v.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
@@ -466,6 +469,11 @@ fn priming(v: &str) -> String {
         [d] => trf("item.priming_unknown", &[("before", &d.to_string())]),
         _ => v.into(),
     }
+}
+/// "of a chained file: 3.0 s (vorbis 44100 Hz 1 ch); 1 damaged" in words of the window.
+fn unheard(v: &str) -> String {
+    let what = v.trim_start_matches("of a chained file: ").replace(" damaged", pick(" damaged", " 个已损坏")).replace(" ch", pick(" channels", " 声道")).replace(" s (", pick(" s (", " 秒 ("));
+    trf("item.unheard_chain", &[("what", &what)])
 }
 /// "speech 82 %, music 12 %" in words of the window.
 fn heard(v: &str) -> String {
@@ -521,6 +529,7 @@ pub fn facts(g: &mut Grid, ui: &mut Ui, m: &MediaItem, in_clip: bool) {
             })
             .chain(i.meta.get("sound.priming").map(|v| ("priming".to_string(), tr("item.priming").text.to_string(), priming(v))))
             .chain(i.meta.get("sound.heard").map(|v| ("heard".to_string(), tr("item.heard").text.to_string(), heard(v))))
+            .chain(i.meta.get("sound.unheard").map(|v| ("unheard".to_string(), tr("item.unheard").text.to_string(), unheard(v))))
             .collect();
         owned(g, ui, &key("sound"), tr("item.sound").text, in_clip, &rows);
     }
@@ -709,6 +718,10 @@ fn timeline(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         pinned(g, ui, s, &mut sets);
     }
     let seq = s.f.p.seq(id).cloned();
+    // what is being looked through comes first
+    if objs.len() == 1 {
+        crate::settle::section(g, ui, s, id);
+    }
     if let Some(p) = &mut own {
         g.plain_group(ui, s, p, "general", Head::new("timeline/general"));
         if g.on(Tab::Video) {
@@ -733,6 +746,9 @@ fn timeline(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         // its own, and what it has from the project
         if let Some(p) = &mut own {
             g.plain_group(ui, s, p, "color", Head::new("timeline/color"));
+        }
+        if active && objs.len() == 1 {
+            crate::trims::section(g, ui, s, &[Obj::Timeline(id)]);
         }
         if let Some(p) = &mut color {
             g.plain_group(ui, s, p, "color", Head { note: tr("item.colour_of").text, ..Head::new("timeline/project_color").closed() });
@@ -871,7 +887,7 @@ fn camera(ui: &mut Ui, s: &mut Session, space: &str, cams: &[String], n: usize) 
     let w = ui.draw.text.width(&count, T10).ceil();
     ui.draw.text_in(l.cut_r(w), &count, T10, t.text_3, Align::Right);
     l.cut_r(6.0);
-    let name = pn_color::find_space(space).map_or(space.to_string(), |s| crate::said::space(s).to_string());
+    let name = pn_color::input_space(space).map_or(space.to_string(), |s| crate::said::space(s).to_string());
     let text = if cams.is_empty() { name.clone() } else { format!("{name} · {}", cams.join(", ")) };
     ui.draw.text_elided(l, &text, T11, t.text_1, Align::Left, Elide::End);
     // what is done with it
@@ -1137,7 +1153,7 @@ fn library(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
                 let or = |v: Option<String>| v.filter(|v| !v.is_empty()).unwrap_or("—".into());
                 rows.push(("title".into(), name("item.lut_title"), or(known.map(|x| x.title.clone()))));
                 rows.push(("size".into(), name("item.size"), or(known.map(|x| x.size_text()))));
-                rows.push(("input".into(), name("item.lut_input"), or(known.and_then(|x| pn_color::find_space(x.input)).map(|s| crate::said::space(s).to_string()))));
+                rows.push(("input".into(), name("item.lut_input"), or(known.and_then(|x| pn_color::input_space(x.input)).map(|s| crate::said::space(s).to_string()))));
             }
             rows.push(("path".into(), name("item.path"), if f.starts_with("builtin:") { name("item.look_space") } else { f.to_string() }));
             owned(g, ui, "look/file", tr("item.file").text, false, &rows);

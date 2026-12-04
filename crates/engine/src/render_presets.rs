@@ -249,7 +249,7 @@ pub fn text(id: &str) -> Result<(String, Vec<u8>)> {
 }
 /// Takes a preset file in; the name gets a number when it is taken.
 pub fn import(from: &Path) -> Result<UserPreset> {
-    let d = std::fs::read(from).with_context(|| format!("cannot read {}", from.display()))?;
+    let d = pn_base::bounded::read(from, pn_base::bounded::DOCUMENT).with_context(|| format!("cannot read {}", from.display()))?;
     let mut p = parse(format!("{OWN}{}", slug(&file_stem(&from.to_string_lossy()).to_string())), &d).with_context(|| format!("{}", from.display()))?;
     let base = p.name.clone();
     for n in 1..1000 {

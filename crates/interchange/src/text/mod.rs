@@ -120,16 +120,22 @@ pub(crate) fn decode(bytes: &[u8], stated: Option<Encoding>) -> Result<Decoded> 
     }
     if let Ok(s) = std::str::from_utf8(bytes) {
         ensure!(!s.contains('\0'), "this is binary data, not text (byte 0 at {})", s.find('\0').unwrap_or(0));
-        return Ok(is(s.to_string(), Encoding::Utf8, How::Valid, 1.0, vec![]));
+        // (two bytes of another writing can follow its rules by chance, in a text of a word or two)
+        match double::chance(bytes) {
+            Some((e, sure, others)) => return Ok(is(double::decode(bytes, e)?, e, How::Guessed, sure, others)),
+            None => return Ok(is(s.to_string(), Encoding::Utf8, How::Valid, 1.0, vec![])),
+        }
     }
     let western = windows1252(bytes).ok();
-    if let Some((e, sure, mut others)) = double::guess(bytes) {
-        if western.is_some() {
+    if let Some((e, sure, mut others)) = double::guess(bytes, western.is_some() && (plausible_1252(bytes) || double::short_western(bytes))) {
+        if western.is_some() && e != Encoding::Windows1252 && !others.contains(&Encoding::Windows1252) {
             others.push(Encoding::Windows1252)
         }
-        return Ok(is(double::decode(bytes, e)?, e, How::Guessed, sure, others));
+        // (the other alphabets of one byte are not read)
+        let (text, sure) = if e == Encoding::Windows1252 { (windows1252(bytes)?, sure.min(0.8)) } else { (double::decode(bytes, e)?, sure) };
+        return Ok(is(text, e, How::Guessed, sure, others));
     }
-    if plausible_1252(bytes)
+    if (plausible_1252(bytes) || double::short_western(bytes))
         && let Some(text) = western
     {
         let others: Vec<Encoding> = double::ALL.into_iter().filter(|e| double::decode(bytes, *e).is_ok()).collect();
@@ -223,6 +229,8 @@ mod tests {
         let d = decode(latin, None).unwrap();
         assert_eq!((d.read.encoding, d.text.contains("Café – déjà vu, prêt")), (Encoding::Windows1252, true));
         assert!(d.read.how == How::Guessed && d.read.sure < 0.9 && d.read.said() == "Windows-1252, 80 %", "{:?}", d.read);
+        let d = decode(b"Text\n\xc4rger\n", None).unwrap();
+        assert_eq!((d.text.as_str(), d.read.encoding, d.read.guessed(), d.read.sure <= 0.8), ("Text\nÄrger\n", Encoding::Windows1252, true, true));
         let d = decode(b"\xbe\xc8\xb3\xe7", Some(Encoding::EucKr)).unwrap();
         assert_eq!((d.text.as_str(), d.read.said().as_str(), d.read.how), ("안녕", "EUC-KR", How::Stated));
         assert!(decode(b"\xff\xfe\x00", None).is_err() && decode(b"ab\x00cd", None).is_err());

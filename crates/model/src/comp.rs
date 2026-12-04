@@ -271,6 +271,19 @@ pub struct FromTemplate {
     /// Counted from 1.
     pub version: u32,
 }
+/// What a composition is made to be used as.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum CompRole {
+    /// A picture of its own, or whatever somebody uses it as.
+    #[default]
+    Picture,
+    /// An effect. Its length is that of its clip when it has one of its own.
+    Effect,
+    /// Of two pictures, its first and its second input.
+    Transition,
+}
+crate::foreign::lenient!(CompRole);
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Comp {
@@ -281,6 +294,8 @@ pub struct Comp {
     pub bin: Id,
     #[serde(skip_serializing_if = "dflt")]
     pub light: CompLight,
+    #[serde(skip_serializing_if = "dflt")]
+    pub role: CompRole,
     pub nodes: Vec<CompNode>,
     /// The node whose picture it is. 0: the input as it comes, nothing in a clip.
     pub output: Id,
@@ -590,7 +605,12 @@ pub(crate) fn comp_errors(c: &Comp, next: Id) -> Vec<String> {
                 match (k.port(i), c.node(*id).map(CompNode::out)) {
                     (None, _) => out.push(format!("{who}: node {} has too many inputs", n.id)),
                     (Some(p), Some(from)) if !p.ty.takes(from) => {
-                        out.push(format!("{who}: node {} gets a {} where it needs {}", n.id, from.word(), if p.ty == PortType::Image { "an image" } else { "a shape" }))
+                        out.push(format!("{who}: node {} gets a {} where it needs {}", n.id, from.word(), match p.ty {
+                            PortType::Image => "an image",
+                            PortType::Scene => "a scene",
+                            PortType::Material => "a material",
+                            _ => "a shape",
+                        }))
                     }
                     _ => {}
                 }
@@ -763,7 +783,7 @@ impl Project {
     }
     /// Clips and effects that use a composition: (timeline, clip).
     pub fn comp_users(&self, id: Id) -> Vec<(Id, Id)> {
-        let uses = |c: &Clip| (c.kind == ClipKind::Comp && c.comp == id) || c.fx.iter().any(|f| f.comp == id);
+        let uses = |c: &Clip| (c.kind == ClipKind::Comp && c.comp == id) || c.fx.iter().any(|f| f.comp == id) || c.transition_comps().any(|i| i == id);
         self.sequences.values().flat_map(|s| s.video.iter().flat_map(|t| &t.clips).filter(|c| uses(c)).map(|c| (s.id, c.id))).collect()
     }
 }
@@ -772,7 +792,8 @@ fn comps_of<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = &'a Comp> {
     // (nearly no project has any)
     let fx: &[Effect] = if p.comps.is_empty() { &[] } else { &c.fx };
     let own = if p.comps.is_empty() { 0 } else { c.comp };
-    [own].into_iter().chain(fx.iter().map(|f| f.comp)).filter(|i| *i != 0).filter_map(|id| p.comps.get(&id)).map(|g| &**g)
+    let ends = c.transition_comps().filter(|_| !p.comps.is_empty());
+    [own].into_iter().chain(fx.iter().map(|f| f.comp)).filter(|i| *i != 0).chain(ends).filter_map(|id| p.comps.get(&id)).map(|g| &**g)
 }
 /// Timelines a clip shows: its own, and those its compositions load.
 pub fn timelines_of(p: &Project, c: &Clip) -> Vec<Id> {
@@ -833,7 +854,7 @@ pub fn use_counts(p: &Project) -> HashMap<Id, u32> {
         let (Some(n), Some(o)) = (used.get(&m.id).copied(), m.original.as_ref()) else { continue };
         media_of(p, o).into_iter().filter(|x| *x < m.id).for_each(|x| *used.entry(x).or_default() += n);
     }
-    let with: Vec<(Id, u32)> = p.media.values().filter_map(|m| Some((m, *used.get(&m.id)?))).flat_map(|(m, n)| m.synced.iter().map(move |s| (s.media, n))).collect();
+    let with: Vec<(Id, u32)> = p.media.values().filter_map(|m| Some((m, *used.get(&m.id)?))).flat_map(|(m, n)| m.synced.iter().map(move |s| (s.media, n)).chain(m.mattes.iter().map(move |s| (s.media, n)))).collect();
     for (m, n) in with {
         *used.entry(m).or_default() += n;
     }

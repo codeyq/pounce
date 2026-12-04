@@ -138,6 +138,9 @@ fn single_nodes_at_uhd() {
                 let from = match d.ty {
                     comp_kinds::PortType::Mask => m,
                     comp_kinds::PortType::Shape => add(p, g, "shape.star", json!({})),
+                    comp_kinds::PortType::Particles => add(p, g, "particle.emitter", json!({"rate": 200})),
+                    comp_kinds::PortType::Scene => add(p, g, "3d.shape", json!({})),
+                    comp_kinds::PortType::Material => add(p, g, "mat.pbr", json!({})),
                     _ => l,
                 };
                 connect_comp_nodes(p, g, from, n, i).unwrap()

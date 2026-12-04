@@ -274,6 +274,14 @@ fn cases() -> Vec<Case> {
             is: |r| r.clip(13).gen_params.float(schemas::title(), "shadow", Time::ZERO) < 0.5,
         },
         Case {
+            kind: "Group",
+            inside: false,
+            name: "Title",
+            off: vec![set("title:13", "d3", json!(false))],
+            edits: vec![set("title:13", "d3_depth", json!(9)), set("title:13", "d3_fov", json!(50)), set("title:13", "d3_light_gain", json!(2))],
+            is: |r| r.clip(13).gen_params.float(schemas::title(), "d3", Time::ZERO) < 0.5,
+        },
+        Case {
             kind: "Band",
             inside: false,
             name: "Band 3 · A1",

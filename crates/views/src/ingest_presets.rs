@@ -283,6 +283,7 @@ fn values(ui: &mut Ui, s: &mut Session, p: &Preset) {
     let spaces: Vec<(&str, &str)> = pn_color::spaces().into_iter().filter(|d| d.cat != pn_color::Category::Working).map(|d| (d.id, crate::said::space(d))).collect();
     let mut items = vec![Choice::new("auto", tr("ingest.auto").text)];
     items.extend(spaces.iter().map(|d| Choice::new(d.0, d.1)));
+    items.extend(crate::pipeline::closed_choices());
     let mut n = items.iter().position(|c| Some(c.key) == of("color_space").as_str()).unwrap_or(0);
     if Dropdown::new(Caption::keyed("space", name), &items).searchable().at(r).show(ui, &mut n).changed {
         set(&mut new, "color_space", if n == 0 { Value::Null } else { json!(items[n].key) })

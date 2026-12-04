@@ -1,7 +1,8 @@
 //! Parameter links: values that are made by an expression (`expr`) over other parameters. A link stays beside the parameter's own value, which
 //! is what counts while the link is off or broken. References form a graph without circles (`circles`, part of `validate`).
 use crate::comp::Comp;
-use crate::expr::{Env, Expr, Ref, Val, Var, Who};
+use crate::expr::{Ask, Env, Expr, HEARD, MAX_INSIDE, MAX_WORK, Ref, Told, Val, Var, Who};
+use crate::heard;
 use crate::model::*;
 use crate::params::*;
 use crate::schemas;
@@ -189,7 +190,14 @@ pub fn comp_clock(p: &Project, c: &Clip, tl: Time) -> (Time, f64) {
 }
 impl<'a> User<'a> {
     pub fn new(p: &Project, clip: &'a Clip, fx: Option<Id>, comp: Id, tl: Time) -> User<'a> {
-        let (ct, speed) = comp_clock(p, clip, tl);
+        let (mut ct, mut speed) = comp_clock(p, clip, tl);
+        // an effect that has a length of its own is fitted into its clip, as a picture that has one is
+        if fx.is_some()
+            && let Some(g) = p.comp(comp).filter(|g| g.role == crate::comp::CompRole::Effect && g.duration.0 > 0)
+        {
+            let (from, long) = clip.life_run();
+            (ct, speed) = g.fitted(tl - from, long)
+        }
         User { clip, fx, comp, tl, ct, speed }
     }
     /// Timeline time at which comp time is `ct`.
@@ -213,10 +221,16 @@ pub struct Eval<'a> {
     memo: RefCell<HashMap<(Owner, Arc<str>, At), Rv>>,
     stack: RefCell<Vec<(Owner, Arc<str>)>>,
     left: Cell<u32>,
+    /// Operations that are left, and how deep it is now.
+    work: Cell<u32>,
+    inside: Cell<u32>,
     /// What could not be done as the links ask.
     problems: RefCell<Vec<String>>,
+    /// Where this timeline is shown: clips of others.
+    above: std::cell::OnceCell<Vec<(&'a Sequence, &'a Clip)>>,
 }
 /// Where a parameter set is found.
+#[derive(Copy, Clone)]
 struct Set<'a> {
     set: &'a ParamSet,
     schema: &'static ParamSchema,
@@ -230,7 +244,10 @@ impl<'a> Eval<'a> {
             memo: Default::default(),
             stack: Default::default(),
             left: Cell::new(BUDGET),
+            work: Cell::new(MAX_WORK),
+            inside: Cell::new(0),
             problems: Default::default(),
+            above: Default::default(),
         }
     }
     /// For the nodes of a composition as one clip uses it.
@@ -239,6 +256,39 @@ impl<'a> Eval<'a> {
     }
     pub fn problems(&self) -> Vec<String> {
         self.problems.take()
+    }
+    /// The timeline that has something, and the moment there: this one, else one that shows it, at the time at which it does. (What went into a compound clip goes on
+    /// following what stayed outside.)
+    fn reach(&self, has: &dyn Fn(&Sequence) -> bool, t: Time) -> Option<(&'a Sequence, Time)> {
+        let mut all = vec![(self.seq, t)];
+        for deep in 0..MAX_TIMELINES {
+            let &(s, t) = all.get(deep)?;
+            if has(s) {
+                return Some((s, t));
+            }
+            let found;
+            let of: &[(&Sequence, &Clip)] = if deep == 0 { self.above.get_or_init(|| shown_in(self.p, s.id)) } else { found = shown_in(self.p, s.id); &found };
+            let shows = |c: &Clip| { let (a, b) = c.source_range(); (a..b.max(a + Time(1))).contains(&t) };
+            let &(s, c) = of.iter().find(|x| shows(x.1)).or(of.first())?;
+            all.push((s, moment(c, t)))
+        }
+        None
+    }
+    /// The same of what a parameter belongs to: its value there.
+    fn above(&self, o: Owner, id: &Arc<str>, at: At) -> Option<Rv> {
+        let has = |s: &Sequence| match o {
+            Owner::Clip(c) | Owner::Own(c) | Owner::Node(c, _) => s.clip(c).is_some(),
+            Owner::Fx(f) => s.video.iter().flat_map(|t| &t.clips).any(|c| c.fx.iter().any(|x| x.id == f)),
+            Owner::Comp(..) => false,
+        };
+        let (s, tl) = self.reach(&has, at.tl).filter(|x| x.0.id != self.seq.id)?;
+        // (limits are of all of it)
+        let e = Eval { left: self.left.clone(), work: self.work.clone(), inside: self.inside.clone(), ..Eval::new(self.p, s) };
+        let v = e.get(o, id, At { tl, ct: None });
+        self.left.set(e.left.get());
+        self.work.set(e.work.get());
+        e.problems().into_iter().for_each(|x| self.problem(x));
+        Some(v)
     }
     fn clip(&self, id: Id) -> Option<&'a Clip> {
         if let Some(u) = self.user.filter(|u| u.clip.id == id) {
@@ -287,7 +337,7 @@ impl<'a> Eval<'a> {
         }
     }
     fn first_user(&self, comp: Id) -> Option<&'a Clip> {
-        let uses = |c: &&ClipRef| (c.kind == ClipKind::Comp && c.comp == comp) || c.fx.iter().any(|f| f.comp == comp);
+        let uses = |c: &&ClipRef| (c.kind == ClipKind::Comp && c.comp == comp) || c.fx.iter().any(|f| f.comp == comp) || c.transition_comps().any(|i| i == comp);
         self.seq.video.iter().flat_map(|t| &t.clips).find(uses).map(|c| &**c)
     }
     /// The time an owner's parameters are evaluated at.
@@ -306,9 +356,15 @@ impl<'a> Eval<'a> {
             _ => At { tl, ct: None },
         }
     }
+    /// Every value has the same limits, whatever was asked before.
+    fn afresh(&self) {
+        self.left.set(BUDGET);
+        self.work.set(MAX_WORK);
+        self.inside.set(0)
+    }
     /// The value of a parameter, links followed.
     pub fn value(&self, o: Owner, id: &str, tl: Time) -> Rv {
-        self.left.set(BUDGET);
+        self.afresh();
         self.get(o, &id.into(), self.at(tl, None))
     }
     fn get(&self, o: Owner, id: &Arc<str>, at: At) -> Rv {
@@ -330,7 +386,10 @@ impl<'a> Eval<'a> {
         self.stack.borrow_mut().push(here);
         let v = self.fresh(o, id, at);
         self.stack.borrow_mut().pop();
-        self.memo.borrow_mut().insert(key, v.clone());
+        // (what came out of a limit is not the value: the next one begins afresh)
+        if self.left.get() > 0 && self.work.get() > 0 {
+            self.memo.borrow_mut().insert(key, v.clone());
+        }
         v
     }
     fn fresh(&self, o: Owner, id: &Arc<str>, at: At) -> Rv {
@@ -338,27 +397,39 @@ impl<'a> Eval<'a> {
         if let Some((over, pid)) = self.overridden(o, id) {
             return self.get(over, &pid, at);
         }
-        let s = self.set(o).ok_or_else(|| format!("{} is not there (any more)", o.address()))?;
-        let i = s.schema.find(id).ok_or_else(|| format!("{} has no parameter '{id}'", o.address()))?;
-        let d = &s.schema.defs[i];
-        let own = || -> Val {
-            match d.ty {
-                ParamType::Str => Val::Text(s.set.text(d.id).to_string()),
-                t => match crate::exact::number(s.set, d) {
-                    Some(x) => Val::num(x),
-                    None => Val::Num(s.set.get(s.schema, i, self.time(o, at)).map(f64::from), t.comps()),
-                },
-            }
+        let (s, d) = match self.def(o, id) {
+            Ok(x) => x,
+            Err(why) => return self.above(o, id, at).unwrap_or(Err(why)),
         };
+        let own = || self.own(o, id, at).unwrap_or(Val::num(0.0));
         let Some(e) = s.set.link(id).filter(|_| !s.set.is_off(id)) else { return Ok(own()) };
-        let env = Scope { e: self, o, at, own: &own };
+        let env = Scope { e: self, o, id, at, own: &own };
+        let deep = self.inside.get();
         let v = e.eval(&env).and_then(|v| typed(d, v));
+        // (an error leaves it where it was found)
+        self.inside.set(deep);
         Ok(match v {
             Ok(v) => v,
             Err(why) => {
                 self.problem(format!("{}.{id}: link: {why}; its own value is used", o.address()));
                 own()
             }
+        })
+    }
+    fn def(&self, o: Owner, id: &str) -> std::result::Result<(Set<'a>, &'static ParamDef), String> {
+        let s = self.set(o).ok_or_else(|| format!("{} is not there (any more)", o.address()))?;
+        let i = s.schema.find(id).ok_or_else(|| format!("{} has no parameter '{id}'", o.address()))?;
+        Ok((s, &s.schema.defs[i]))
+    }
+    /// Its own value at a moment, whatever makes it.
+    fn own(&self, o: Owner, id: &str, at: At) -> Rv {
+        let (s, d) = self.def(o, id)?;
+        Ok(match d.ty {
+            ParamType::Str => Val::Text(s.set.text(d.id).to_string()),
+            t => match crate::exact::number(s.set, d) {
+                Some(x) => Val::num(x),
+                None => Val::Num(s.set.value(s.schema, d.id, self.time(o, at)).map(f64::from), t.comps()),
+            },
         })
     }
     fn problem(&self, s: String) {
@@ -403,7 +474,13 @@ impl<'a> Eval<'a> {
                 }
                 continue;
             }
-            let v: Vec<[f32; 4]> = moments.iter().map(|m| self.number(o, id, d, *m)).collect();
+            let v: Vec<[f32; 4]> = moments
+                .iter()
+                .map(|m| {
+                    self.afresh();
+                    self.number(o, id, d, *m)
+                })
+                .collect();
             let times = moments.map(|m| self.time(o, m));
             let still = v[0] == v[1] && v[1] == v[2] || times[0] >= times[1] || times[1] >= times[2] || d.ty.discrete();
             let off = out.is_off(id);
@@ -441,7 +518,7 @@ impl<'a> Eval<'a> {
             return None;
         }
         let ids: Vec<Arc<str>> = set.links().map(|l| l.0.clone()).filter(|id| !set.is_off(id)).collect();
-        self.left.set(BUDGET);
+        self.afresh();
         let m = [tl - frame, tl, tl + frame].map(|t| self.at(t, None));
         Some(self.baked(o, set, s, &ids, m))
     }
@@ -462,7 +539,7 @@ impl<'a> Eval<'a> {
         if ids.is_empty() {
             return None;
         }
-        self.left.set(BUDGET);
+        self.afresh();
         let m = [ct - frame, ct, ct + frame].map(|t| self.at(t, Some(t)));
         Some(self.baked(o, &n.params, s, &ids, m))
     }
@@ -498,11 +575,13 @@ fn absolute(o: Owner, r: &Ref, home: &dyn Fn() -> Option<Id>) -> std::result::Re
         (Who::Title(c) | Who::Generator(c), _) => Owner::Own(c),
         (Who::Node(c, n), _) => Owner::Node(c, n),
         (Who::Comp(c, n), _) => Owner::Comp(c, n),
+        (Who::Track(_) | Who::Timeline | Who::Score(_), _) => return Err(format!("{} has no parameters here: it has what is heard and played", r.who.address())),
     })
 }
 struct Scope<'e, 'a> {
     e: &'e Eval<'a>,
     o: Owner,
+    id: &'e Arc<str>,
     at: At,
     own: &'e dyn Fn() -> Val,
 }
@@ -523,9 +602,95 @@ impl Env for Scope<'_, '_> {
         })
     }
     fn get(&self, r: &Ref) -> Rv {
+        if r.is_signal() {
+            return self.signal(r, None).map(|t| match t {
+                Told::Number(x) => Val::num(x),
+                Told::Hit(h) => Val::num(h.map_or(0.0, |h| h.strength)),
+            });
+        }
         let o = self.e.resolve(self.o, r)?;
         self.e.get(o, &r.param, self.at)
     }
+    fn later(&self, secs: f64, f: &mut dyn FnMut(&dyn Env) -> Rv) -> Rv {
+        let by = Time::from_secs(secs);
+        // the time of a composition runs at its own speed
+        let speed = self.e.user.filter(|_| self.at.ct.is_some()).map_or(1.0, |u| u.speed);
+        let at = match (self.at.ct, self.o) {
+            // asked in its own time
+            (Some((c, t)), Owner::Comp(id, _)) if c == id => At { tl: if speed.abs() < 1e-9 { self.at.tl } else { self.at.tl + by.mul_f64(1.0 / speed) }, ct: Some((c, t + by)) },
+            (Some((c, t)), _) => At { tl: self.at.tl + by, ct: Some((c, t + by.mul_f64(speed))) },
+            (None, _) => At { tl: self.at.tl + by, ct: None },
+        };
+        // (the own value of another moment is looked up anew)
+        let (e, o, id) = (self.e, self.o, self.id);
+        let own = || e.own(o, id, at).unwrap_or(Val::num(0.0));
+        f(&Scope { e, o, id, at, own: &own })
+    }
+    fn ask(&self, r: &Ref, a: Ask) -> std::result::Result<Told, String> {
+        self.signal(r, Some(a))
+    }
+    fn step(&self) -> std::result::Result<(), String> {
+        let e = self.e;
+        match e.work.get() {
+            0 => return Err(format!("it takes more than {MAX_WORK} operations")),
+            n => e.work.set(n - 1),
+        }
+        if e.inside.get() >= MAX_INSIDE {
+            return Err(format!("it is made of more than {MAX_INSIDE} others in each other"));
+        }
+        e.inside.set(e.inside.get() + 1);
+        Ok(())
+    }
+    fn done(&self) {
+        self.e.inside.set(self.e.inside.get().saturating_sub(1))
+    }
+}
+impl Scope<'_, '_> {
+    /// What is heard or played now.
+    fn signal(&self, r: &Ref, a: Option<Ask>) -> std::result::Result<Told, String> {
+        let (p, s, t) = (self.e.p, self.e.seq, self.at.tl);
+        let of = match r.who {
+            Who::Score(id) => {
+                let s = p.scores.iter().find(|s| s.id == id).ok_or_else(|| format!("@midi:{id} is not there (any more)"))?;
+                return match a {
+                    Some(a) => s.ask(t, a),
+                    None => s.word(t, &r.param).map(Told::Number),
+                };
+            }
+            Who::Track(id) => heard::Source::Track(id),
+            Who::Timeline => heard::Source::Timeline,
+            Who::Clip(c) => heard::Source::Clip(c),
+            _ => heard::Source::Clip(self.e.home(self.o).ok_or("it is not in a clip here")?.id),
+        };
+        let has = |s: &Sequence| match of {
+            heard::Source::Clip(c) => s.clip(c).is_some(),
+            heard::Source::Track(t) => s.audio.iter().any(|x| x.id == t),
+            heard::Source::Timeline => true,
+        };
+        let (s, t) = self.e.reach(&has, t).unwrap_or((s, t));
+        match a {
+            Some(a) => heard::ask(p, s, of, t, a),
+            None if HEARD.contains(&&*r.param) => heard::word(p, s, of, t, &r.param).map(Told::Number),
+            None => Err(format!("{} alone is no value", r.who.address())),
+        }
+    }
+}
+/// Timelines in each other that are gone up through.
+const MAX_TIMELINES: usize = 8;
+/// The clips that show a timeline, by the timelines that they lie in.
+fn shown_in(p: &Project, seq: Id) -> Vec<(&Sequence, &Clip)> {
+    let of = |s| Sequence::tracks(s).filter(|t| t.kind == TrackKind::Video).flat_map(|t| &t.clips).filter(move |c| c.is_nested() && c.sequence == seq);
+    p.sequences.values().filter(|s| s.id != seq).flat_map(|s| of(&**s).map(move |c| (&**s, &**c))).collect()
+}
+/// When a clip shows a moment of its source.
+fn moment(c: &Clip, t: Time) -> Time {
+    if c.freeze || c.speed.abs() < 1e-9 {
+        return c.start;
+    }
+    if c.remap.len() > 1 {
+        return c.moments(t).first().copied().unwrap_or(c.start);
+    }
+    if c.reverse { c.end() - (t + Time(1) - c.src_in).mul_f64(1.0 / c.speed) } else { c.start + (t - c.src_in).mul_f64(1.0 / c.speed) }
 }
 /// A clip as it is drawn at `tl`, with values instead of links, and what went wrong. None: nothing is linked.
 pub fn resolved(p: &Project, seq: &Sequence, c: &Clip, tl: Time) -> Option<(Clip, Vec<String>)> {
@@ -601,7 +766,7 @@ fn ways(p: &Project) -> Vec<Vec<Slot>> {
         for c in s.video.iter().flat_map(|t| &t.clips) {
             c.fx.iter().for_each(|f| homes.entry((*sid, f.id)).or_default().push(c.id));
             let own = (c.kind == ClipKind::Comp).then_some(c.comp);
-            let mut v: Vec<Id> = own.into_iter().chain(c.fx.iter().map(|f| f.comp).filter(|i| *i != 0)).collect();
+            let mut v: Vec<Id> = own.into_iter().chain(c.fx.iter().map(|f| f.comp).filter(|i| *i != 0)).chain(c.transition_comps()).collect();
             v.sort_unstable();
             v.dedup();
             v.into_iter().for_each(|k| users.entry(k).or_default().push((c, *sid)));
@@ -619,7 +784,7 @@ fn ways(p: &Project) -> Vec<Vec<Slot>> {
     for (seq, o, id, e) in all(p) {
         let clips = home(seq, o);
         let to = edges.entry((o, id)).or_default();
-        for r in e.refs() {
+        for r in e.refs().iter().filter(|r| !r.is_signal()) {
             let mut add = |c: Option<Id>| to.extend(absolute(o, r, &|| c).ok().map(|x| (x, r.param.clone())));
             if clips.is_empty() { add(None) } else { clips.iter().for_each(|c| add(Some(*c))) }
         }
@@ -781,6 +946,22 @@ pub fn follow_copies(mut pairs: Vec<(&Clip, &mut Clip)>) {
         }
     }
 }
+/// Its tracks have new numbers: what listens to one listens to the same.
+pub(crate) fn follow_tracks(s: &mut Sequence, now: &HashMap<Id, Id>) {
+    let to = |w: Who| match w {
+        Who::Track(t) => Who::Track(now.get(&t).copied().unwrap_or(t)),
+        w => w,
+    };
+    for t in s.tracks_mut().filter(|t| t.clips.iter().any(|c| linked(c))) {
+        for c in Arc::make_mut(t).clips.iter_mut().filter(|c| linked(c)) {
+            let c = Arc::make_mut(c);
+            let f = |e: &Expr| if e.refs().iter().any(|r| matches!(r.who, Who::Track(_))) { e.mapped(&to) } else { e.clone() };
+            let grade = c.grade.as_mut().filter(|g| g.nodes.iter().any(|n| n.params.has_links())).map(Arc::make_mut);
+            let nodes = grade.into_iter().flat_map(|g| &mut g.nodes).map(|n| &mut n.params);
+            [&mut c.video, &mut c.gen_params].into_iter().chain(c.fx.iter_mut().map(|f| &mut f.params)).chain(nodes).for_each(|p| p.map_links(&f))
+        }
+    }
+}
 /// The same for a whole timeline that was copied; `before`: its clips as they were, in the order of `tracks`.
 pub(crate) fn follow_timeline(before: &[ClipRef], s: &mut Sequence) {
     if !before.iter().any(|c| linked(c)) {
@@ -794,7 +975,7 @@ pub fn linkable(s: &ParamSchema) -> Result<()> {
     let sound = schemas::AUDIO_FX.iter().any(|x| std::ptr::eq(x, s)) || ["clip_audio", "track_audio"].contains(&s.id);
     ensure!(!sound, "{}: sound has no links: use keyframes", s.en);
     ensure!(
-        !schemas::TRANSITIONS.iter().any(|x| std::ptr::eq(x, s)),
+        !schemas::all_transitions().any(|x| std::ptr::eq(x, s)),
         "{}: transitions have no links: their progress is their animation",
         s.en
     );

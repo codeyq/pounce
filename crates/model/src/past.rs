@@ -280,6 +280,7 @@ struct Near {
     stills: Vec<u32>,
     snaps: Vec<u32>,
     story: u32,
+    scores: u32,
 }
 #[derive(Clone)]
 struct NearMedia {
@@ -355,8 +356,8 @@ fn moved(a: &Clip, b: &Clip) -> bool {
         }};
     }
     same!(id dur src_in link role kind media sequence comp runs stream conform_lock input burn others angle angle_grade grade_off takes take name enabled off_with label flags note speed reverse
-        freeze preserve_pitch retime flow remap key_origin video fx shared group gen_params generator stabilization audio afx channel_mode channel_order fade_in
-        fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers words)
+        freeze preserve_pitch retime flow remap key_origin video fx shared group trims gen_params generator stabilization audio afx channel_mode channel_order fade_in
+        fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers data words)
 }
 fn stand_by(l: &mut VecDeque<Near>, n: Near) {
     l.push_back(n);
@@ -672,6 +673,11 @@ impl Store {
             None => self.keep(&mut n, shared, crate::story::Story::clone(&p.story))?,
         };
         self.needs(&mut n, story)?;
+        let scores = match near.iter().find(|x| Arc::ptr_eq(&x.p.scores, &p.scores)) {
+            Some(x) => x.scores,
+            None => self.keep(&mut n, shared, Vec::clone(&p.scores))?,
+        };
+        self.needs(&mut n, scores)?;
         let foreign = self.foreign.iter().position(|f| Arc::ptr_eq(f, &p.foreign)).unwrap_or_else(|| {
             self.foreign.push(p.foreign.clone());
             self.foreign.len() - 1
@@ -685,6 +691,7 @@ impl Store {
             stills: vec![],
             snapshots: vec![],
             story: Default::default(),
+            scores: Default::default(),
             ..Project::clone(p)
         };
         let mut v = vec![];
@@ -698,12 +705,13 @@ impl Store {
         put_ids(&mut v, &stills);
         put_ids(&mut v, &snaps);
         put(&mut v, story as u64);
+        put(&mut v, scores as u64);
         let root = self.bytes_in(&mut n, shared, &v)?;
         // consecutive states need the same blocks, mostly
         let same = near.iter().find(|x| x.kept.needs.len() == n.v.len() && x.kept.needs.iter().zip(n.v.keys()).all(|(a, b)| a.no == *b));
         let needs = same.map_or_else(|| n.v.into_values().collect(), |x| x.kept.needs.clone());
         let name = near.iter().find(|x| x.p.name == p.name).map_or_else(|| p.name.as_str().into(), |x| x.kept.name.clone());
-        Ok(Near { p: p.clone(), kept: Kept { root, name, needs }, media, comps, seqs, stills, snaps, story })
+        Ok(Near { p: p.clone(), kept: Kept { root, name, needs }, media, comps, seqs, stills, snaps, story, scores })
     }
     fn sequence(&mut self, n: &mut Needs, shared: &Arc<Shared>, s: &SequenceRef, near: &[&Near]) -> Result<NearSeq> {
         let mut tracks = BTreeMap::new();
@@ -757,7 +765,7 @@ impl Store {
         p.foreign = self.foreign.get(r.get()? as usize).context("no such notes")?.clone();
         p.path = r.text()?;
         let (items, comps, timelines) = (r.pairs()?, r.pairs()?, r.pairs()?);
-        let (stills, snaps, story) = (r.ids()?, r.ids()?, r.id()?);
+        let (stills, snaps, story, scores) = (r.ids()?, r.ids()?, r.id()?, r.id()?);
         let mut media = BTreeMap::new();
         for (id, at) in &items {
             let (m, of) = match near.iter().find(|x| x.media.get(id).is_some_and(|m| m.at == *at)) {
@@ -810,7 +818,11 @@ impl Store {
             Some(x) => x.p.story.clone(),
             None => Arc::new(self.get::<crate::story::Story>(story)?),
         };
-        Ok(Near { p: Arc::new(p), kept: kept.clone(), media, comps, seqs, stills, snaps, story })
+        p.scores = match near.iter().find(|x| x.scores == scores) {
+            Some(x) => x.p.scores.clone(),
+            None => Arc::new(self.get::<Vec<crate::score::Score>>(scores)?),
+        };
+        Ok(Near { p: Arc::new(p), kept: kept.clone(), media, comps, seqs, stills, snaps, story, scores })
     }
     fn sequence_back(&mut self, id: Id, at: u32, near: &[&Near]) -> Result<(SequenceRef, NearSeq)> {
         let d = self.bytes(at)?;

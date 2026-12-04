@@ -76,7 +76,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Subject::EachPerson => OutlineOf::EachPerson,
         _ => OutlineOf::Objects,
     };
-    let o = Outline { of, at: point, frame: if point.is_some() { frame(at) } else { 0 }, first: lo, last: hi, size };
+    let o = Outline { of, at: point, frame: if point.is_some() { frame(at) } else { 0 }, first: lo, last: hi, size, quad: None };
     // made before?
     let t_of = match MaskTrack::load(&file(s.f.media.pictured(), s.f.stream, &o), s.f.media.pictured()) {
         Ok(t) => t,

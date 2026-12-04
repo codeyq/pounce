@@ -1,0 +1,13 @@
+{
+  "pounce_plugin": 1,
+  "id": "sample.ripple",
+  "version": "1.0.0",
+  "kind": "transition",
+  "name": {"en": "Sample Ripple", "zh": "示例涟漪"},
+  "category": "motion",
+  "params": [
+    {"id": "waves", "name": {"en": "Waves", "zh": "波数"}, "type": "int", "default": 8, "min": 1, "max": 40},
+    {"id": "amount", "name": {"en": "Amount", "zh": "强度"}, "type": "float", "default": 40, "min": 0, "max": 200, "unit": "px@1080"},
+    {"id": "center", "name": {"en": "Center", "zh": "中心"}, "type": "vec2", "default": [0.5, 0.5], "min": -1, "max": 2, "slider": [0, 1]}
+  ]
+}

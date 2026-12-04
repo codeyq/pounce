@@ -21,7 +21,7 @@ fn plain(name: &str, clips: usize) -> Kit {
 fn text(p: &Project) -> String {
     let mut q = p.clone();
     q.snapshots.clear();
-    (q.ui, q.path, q.uuid) = (Value::Null, String::new(), String::new());
+    (q.ui, q.path, q.uuid, q.origins) = (Value::Null, String::new(), String::new(), Default::default());
     pn_model::serialize::project_bytes(&q, None).unwrap()
 }
 /// Another Pounce has a project open: it keeps its name and its place, and the answer says who has it. Reading and copying it is nobody's loss.

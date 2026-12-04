@@ -80,7 +80,9 @@ impl Judge<'_> {
             && a.luts == b.luts
             && a.spaces == b.spaces
             && a.draft == b.draft
-            && a.media_fields == b.media_fields;
+            && a.media_fields == b.media_fields
+            && a.scores == b.scores
+            && a.writing == b.writing;
         if !same {
             let own = |p: &Project| Project { media: Default::default(), sequences: Default::default(), comps: Default::default(), ..p.clone() };
             let look = |j: &Self, p: &Project| j.look(|l| l.project(&mut own(p)));
@@ -280,6 +282,7 @@ impl Judge<'_> {
                 && o.grade == s.grade
                 && o.master == s.master
                 && o.sizing == s.sizing
+                && o.trims == s.trims
                 && o.master_fx == s.master_fx
                 && o.fx == s.fx
                 && o.comments == s.comments
@@ -406,6 +409,7 @@ fn same_values(a: &Clip, b: &Clip) -> bool {
         && same_grades(a.grade.as_slice(), b.grade.as_slice())
         && same_grades(&a.versions, &b.versions)
         && a.stabilization == b.stabilization
+        && a.trims == b.trims
 }
 fn same_grades(a: &[Arc<Grade>], b: &[Arc<Grade>]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| Arc::ptr_eq(x, y) || x == y)

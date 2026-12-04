@@ -25,7 +25,7 @@ pub(super) fn template_of(p: &Project, name: &str, clips: bool) -> Project {
     package::strip_private(&mut q);
     q.ui = p.ui.clone();
     q.name = name.into();
-    (q.path, q.uuid) = (String::new(), String::new());
+    (q.path, q.uuid, q.sealed) = (String::new(), String::new(), None);
     q.snapshots.clear();
     q.handoffs.clear();
     q.stills.clear();
@@ -327,7 +327,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         _ => {
             let from = abs_path(a.need("path")?);
-            let v: Value = serde_json::from_slice(&std::fs::read(&from).with_context(|| format!("cannot read {}", from.display()))?).with_context(|| format!("{} is no preset", from.display()))?;
+            let v: Value = serde_json::from_slice(&pn_base::bounded::read(&from, pn_base::bounded::DOCUMENT).with_context(|| format!("cannot read {}", from.display()))?).with_context(|| format!("{} is no preset", from.display()))?;
             ensure!(v["format"] == "pounce-project-preset", "{} is no preset of project settings", from.display());
             let x: Preset = serde_json::from_value(v["settings"].clone()).with_context(|| format!("{} is damaged", from.display()))?;
             checked(&x)?;

@@ -160,6 +160,8 @@ struct Converter {
     /// Packets that may be taken now.
     until: usize,
     ending: bool,
+    /// Which channel is the n-th, where they do not lie in the order of film.
+    order: Option<Vec<usize>>,
 }
 // SAFETY: an AudioConverter may be used from any single thread at a time.
 unsafe impl Send for Converter {}
@@ -204,6 +206,7 @@ pub fn positional(cookie: &[u8]) -> Option<(u32, u32)> {
 fn packet_format(t: &Track, a: &AudioDesc) -> Result<(AudioStreamBasicDescription, Vec<u8>)> {
     let id = match t.codec.as_str() {
         "aac" => kAudioFormatMPEG4AAC,
+        "usac" => kAudioFormatMPEGD_USAC,
         "alac" => kAudioFormatAppleLossless,
         "mp3" => kAudioFormatMPEGLayer3,
         "mp2" => kAudioFormatMPEGLayer2,
@@ -237,6 +240,10 @@ fn packet_format(t: &Track, a: &AudioDesc) -> Result<(AudioStreamBasicDescriptio
                 f = x
             }
         }
+        "usac" => {
+            cookie = aac_cookie(&a.cookie);
+            f = richest_format(&cookie, id).context("its configuration is not understood")?
+        }
         "apac" => f = richest_format(&cookie, id).context("its configuration is not understood")?,
         "alac" | "flac" => {
             f.mFormatFlags = match a.bits {
@@ -247,11 +254,227 @@ fn packet_format(t: &Track, a: &AudioDesc) -> Result<(AudioStreamBasicDescriptio
                 _ => 0,
             }
         }
-        // only CoreAudio's own cookie means something to its decoder
-        "opus" if cookie.len() != 28 => cookie = vec![],
+        // only CoreAudio's own cookie means something to its decoder, and only its own files have packets of one length: of others each says its own (RFC 6716, 3.1),
+        // and the decoder refuses what is not as long as it was told, or keeps silent
+        "opus" if cookie.len() != 28 => (cookie, f.mFramesPerPacket) = (vec![], 0),
         _ => {}
     }
     Ok((f, cookie))
+}
+/// Opus of more than two channels: a packet is one of each of several streams, of one or two channels, which are decoded each by itself.
+struct Surround {
+    streams: Vec<Converter>,
+    /// Of each channel, in the order of film: its stream and which of that; None: silence.
+    from: Vec<Option<(usize, usize)>>,
+    out: Vec<Vec<f32>>,
+}
+impl Surround {
+    fn new(head: &[u8], rate: f64) -> Result<Surround> {
+        let (ch, family) = (head[9] as usize, head[18]);
+        let table = head.get(19..21 + ch).context("Opus of several channels without their places")?;
+        let (n, coupled) = (table[0] as usize, table[1] as usize);
+        ensure!(matches!(family, 1 | 2 | 255) && ch > 0 && n > 0 && coupled <= n && n + coupled <= 255, "Opus with channels of another kind ({family})");
+        let place = |m: u8| match m as usize {
+            m if m < 2 * coupled => Some((m / 2, m % 2)),
+            m if m < n + coupled => Some((m - coupled, 0)),
+            _ => None,
+        };
+        // (RFC 7845, 5.1.1.2: family 1 has the channels of Vorbis)
+        let order = if family == 1 { pn_vorbis::Setup::film_order(ch).to_vec() } else { vec![] };
+        let from = (0..ch).map(|i| place(table[2 + order.get(i).copied().unwrap_or(i)])).collect();
+        let one = |channels| AudioStreamBasicDescription {
+            mSampleRate: rate,
+            mFormatID: kAudioFormatOpus,
+            mFormatFlags: 0,
+            mBytesPerPacket: 0,
+            mFramesPerPacket: 0,
+            mBytesPerFrame: 0,
+            mChannelsPerFrame: channels,
+            mBitsPerChannel: 0,
+            mReserved: 0,
+        };
+        let streams = (0..n).map(|k| Converter::new(&one(if k < coupled { 2 } else { 1 }), &[])).collect::<Result<_>>()?;
+        Ok(Surround { streams, from, out: vec![vec![]; n] })
+    }
+    fn reset(&mut self) {
+        self.streams.iter_mut().for_each(Converter::reset);
+    }
+    /// A packet, appended; or what is wrong with it.
+    fn decode(&mut self, d: &[u8], frames: u32, x: &mut Vec<f32>) -> std::result::Result<(), String> {
+        let parts = opus_streams(d, self.streams.len()).ok_or("a packet makes no sense")?;
+        let mut n = None;
+        for ((c, p), o) in self.streams.iter_mut().zip(parts).zip(&mut self.out) {
+            o.clear();
+            let desc = AudioStreamPacketDescription { mStartOffset: 0, mVariableFramesInPacket: frames, mDataByteSize: p.len() as u32 };
+            c.load(p, vec![desc]);
+            c.pull(o).map_err(os_err)?;
+            let k = o.len() / c.channels;
+            if *n.get_or_insert(k) != k {
+                return Err("its streams are not of one length".into());
+            }
+        }
+        self.weave(n.unwrap_or(0), x);
+        Ok(())
+    }
+    fn weave(&self, frames: usize, x: &mut Vec<f32>) {
+        for i in 0..frames {
+            for f in &self.from {
+                x.push(f.map_or(0.0, |(s, c)| self.out[s][i * self.streams[s].channels + c]));
+            }
+        }
+    }
+    /// What the decoders still hold.
+    fn end(&mut self, x: &mut Vec<f32>) {
+        for (c, o) in self.streams.iter_mut().zip(&mut self.out) {
+            o.clear();
+            c.end(o);
+        }
+        let n = self.streams.iter().zip(&self.out).map(|(c, o)| o.len() / c.channels).min().unwrap_or(0);
+        self.weave(n, x);
+    }
+}
+/// The packets of its streams that a packet is made of: all but the last are delimited by themselves (RFC 6716, appendix B), which is taken out here.
+fn opus_streams(d: &[u8], n: usize) -> Option<Vec<Vec<u8>>> {
+    let mut at = 0;
+    let mut out = Vec::with_capacity(n);
+    for k in 0..n {
+        if k + 1 == n {
+            out.push(d.get(at..)?.to_vec());
+            break;
+        }
+        let begin = at;
+        let byte = |at: &mut usize| {
+            let b = *d.get(*at)?;
+            *at += 1;
+            Some(b as usize)
+        };
+        // (3.2.1: one byte, or two from 252 on)
+        let size = |at: &mut usize| match byte(at)? {
+            b if b < 252 => Some(b),
+            b => Some(b + 4 * byte(at)?),
+        };
+        let toc = byte(&mut at)?;
+        let (head, frames, rest) = match toc & 3 {
+            0 => {
+                let n = size(&mut at)?;
+                (begin..begin + 1, n, 0)
+            }
+            1 => {
+                let n = size(&mut at)?;
+                (begin..begin + 1, n * 2, 0)
+            }
+            2 => {
+                let a = size(&mut at)?;
+                let head = begin..at;
+                (head, a + size(&mut at)?, 0)
+            }
+            _ => {
+                let count = byte(&mut at)?;
+                let (vbr, padded, m) = (count & 0x80 != 0, count & 0x40 != 0, count & 63);
+                let mut pad = 0;
+                while padded {
+                    let b = byte(&mut at)?;
+                    pad += if b == 255 { 254 } else { b };
+                    if b < 255 {
+                        break;
+                    }
+                }
+                let mut sum = 0;
+                if vbr {
+                    for _ in 1..m {
+                        sum += size(&mut at)?;
+                    }
+                }
+                let head = begin..at;
+                let last = size(&mut at)?;
+                (head, if vbr { sum + last } else { last * m }, pad)
+            }
+        };
+        let body = d.get(at..at.checked_add(frames + rest)?)?;
+        out.push([&d[head], body].concat());
+        at += body.len();
+    }
+    Some(out)
+}
+/// The header of Opus in Ogg (RFC 7845, 5.1), of itself or of the box of MP4 that says the same in the other byte order (`dOps`: Encapsulation of Opus in ISO
+/// Base Media File Format 0.6.8, 4.3.2).
+pub fn opus_head(c: &[u8]) -> Option<Vec<u8>> {
+    if c.starts_with(b"OpusHead") {
+        return Some(c.to_vec());
+    }
+    let mut o = b"OpusHead\x01".to_vec();
+    o.push(*c.get(1)?);
+    for r in [2..4, 4..8, 8..10] {
+        o.extend(c.get(r)?.iter().rev());
+    }
+    o.extend(c.get(10..)?);
+    Some(o)
+}
+/// How the channels that a decoder of the system gives lie: which of them is the n-th in the order of film. None: they lie so.
+fn film_order(c: AudioConverterRef, ch: usize) -> Option<Vec<usize>> {
+    let mut n = 0u32;
+    // SAFETY: size query of a valid converter.
+    if unsafe { AudioConverterGetPropertyInfo(c, kAudioConverterOutputChannelLayout, &mut n, std::ptr::null_mut()) } != 0 || (n as usize) < size_of::<AudioChannelLayout>() {
+        return None;
+    }
+    let bytes = |n: u32| vec![0u64; (n as usize).div_ceil(8) + 4];
+    let mut l = bytes(n);
+    // SAFETY: a buffer of that size, aligned for the structure.
+    if unsafe { AudioConverterGetProperty(c, kAudioConverterOutputChannelLayout, NonNull::from(&mut n), NonNull::new(l.as_mut_ptr().cast())?) } != 0 {
+        return None;
+    }
+    // SAFETY: as long as the structure at least, which is plain data.
+    let tag = unsafe { (*l.as_ptr().cast::<AudioChannelLayout>()).mChannelLayoutTag };
+    if tag != kAudioChannelLayoutTag_UseChannelDescriptions && tag != kAudioChannelLayoutTag_UseChannelBitmap {
+        let spec = (&raw const tag).cast::<c_void>();
+        // SAFETY: size query, then a read into a buffer of that size; the tag outlives both calls.
+        unsafe {
+            if AudioFormatGetPropertyInfo(kAudioFormatProperty_ChannelLayoutForTag, 4, spec, NonNull::from(&mut n)) != 0 || (n as usize) < size_of::<AudioChannelLayout>() {
+                return None;
+            }
+            l = bytes(n);
+            if AudioFormatGetProperty(kAudioFormatProperty_ChannelLayoutForTag, 4, spec, &mut n, l.as_mut_ptr().cast()) != 0 {
+                return None;
+            }
+        }
+    }
+    let layout = l.as_ptr().cast::<AudioChannelLayout>();
+    // SAFETY: as above; descriptions are read only as far as the buffer goes.
+    let labels: Vec<u32> = unsafe {
+        let have = (n as usize).saturating_sub(std::mem::offset_of!(AudioChannelLayout, mChannelDescriptions)) / size_of::<AudioChannelDescription>();
+        let first = (&raw const (*layout).mChannelDescriptions).cast::<AudioChannelDescription>();
+        (0..((*layout).mNumberChannelDescriptions as usize).min(have)).map(|i| (*first.add(i)).mChannelLabel).collect()
+    };
+    if labels.len() != ch {
+        return None;
+    }
+    let rank = |l: u32| {
+        const ORDER: [&[u32]; 8] = [
+            &[kAudioChannelLabel_Left],
+            &[kAudioChannelLabel_Right],
+            &[kAudioChannelLabel_Center, kAudioChannelLabel_Mono],
+            &[kAudioChannelLabel_LFEScreen],
+            &[kAudioChannelLabel_LeftSurround, kAudioChannelLabel_LeftSideSurround],
+            &[kAudioChannelLabel_RightSurround, kAudioChannelLabel_RightSideSurround],
+            &[kAudioChannelLabel_LeftSurroundDirect, kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_LeftBackSurround],
+            &[kAudioChannelLabel_RightSurroundDirect, kAudioChannelLabel_RearSurroundRight, kAudioChannelLabel_RightBackSurround],
+        ];
+        ORDER.iter().position(|o| o.contains(&l)).unwrap_or(ORDER.len())
+    };
+    let mut o: Vec<usize> = (0..ch).collect();
+    o.sort_by_key(|i| rank(labels[*i]));
+    o.iter().enumerate().any(|(i, k)| i != *k).then_some(o)
+}
+/// Frames of `ch` channels become frames of those that `order` names; how many samples there are then.
+fn reorder(x: &mut [f32], ch: usize, order: &[usize]) -> usize {
+    let mut f = [0f32; 64];
+    let (ch, n) = (ch.clamp(1, 64), order.len());
+    let frames = x.len() / ch;
+    for i in 0..frames {
+        f[..ch].copy_from_slice(&x[i * ch..][..ch]);
+        order.iter().enumerate().for_each(|(k, o)| x[i * n + k] = f[*o]);
+    }
+    frames * n
 }
 /// Elementary stream descriptor, whether the container gave the whole `esds` payload, the descriptor, or just the AudioSpecificConfig.
 fn aac_cookie(c: &[u8]) -> Vec<u8> {
@@ -322,7 +545,7 @@ impl Converter {
         // SAFETY: valid descriptions and out pointer.
         let r = unsafe { AudioConverterNew(NonNull::from(input), NonNull::from(&output), NonNull::from(&mut c)) };
         check(r, "no decoder for this audio")?;
-        let me = Converter { c, channels: ch as usize, data: vec![], desc: vec![], at: 0, until: 0, ending: false };
+        let mut me = Converter { c, channels: ch as usize, data: vec![], desc: vec![], at: 0, until: 0, ending: false, order: None };
         if !cookie.is_empty() {
             // SAFETY: cookie is valid for its length; formats that need none ignore it.
             let r = unsafe {
@@ -338,7 +561,9 @@ impl Converter {
             }
         }
         // (a scene of sound is handed out as it is)
-        if ch > 2 && input.mFormatID != APAC {
+        if matches!(ch, 3..=5 | 7) && input.mFormatID != APAC {
+            me.order = film_order(c, ch as usize);
+        } else if ch > 2 && input.mFormatID != APAC {
             // film order, as the mixer expects it
             let l = AudioChannelLayout {
                 mChannelLayoutTag: layout_tag(ch),
@@ -353,6 +578,22 @@ impl Converter {
             set(c, kAudioConverterOutputChannelLayout, &l);
         }
         Ok(me)
+    }
+    /// Channels of what `pull` gives.
+    fn gives(&self) -> usize {
+        self.order.as_ref().map_or(self.channels, Vec::len)
+    }
+    /// The places of its channels (`AudioChannelBitmap`), which come in their order.
+    fn places(&mut self, bitmap: u32) {
+        let l = AudioChannelLayout {
+            mChannelLayoutTag: kAudioChannelLayoutTag_UseChannelBitmap,
+            mChannelBitmap: AudioChannelBitmap(bitmap),
+            mNumberChannelDescriptions: 0,
+            mChannelDescriptions: [AudioChannelDescription { mChannelLabel: 0, mChannelFlags: AudioChannelFlags(0), mCoordinates: [0.; 3] }],
+        };
+        if set(self.c, kAudioConverterOutputChannelLayout, &l) == 0 {
+            self.order = None;
+        }
     }
     fn load(&mut self, data: Vec<u8>, desc: Vec<AudioStreamPacketDescription>) {
         (self.data, self.until, self.desc, self.at) = (data, desc.len(), desc, 0)
@@ -385,6 +626,10 @@ impl Converter {
                 )
             };
             out.truncate(from + n as usize * self.channels);
+            if let Some(o) = &self.order {
+                let n = reorder(&mut out[from..], self.channels, o);
+                out.truncate(from + n);
+            }
             if r == PAUSE || (r == 0 && n == 0) {
                 return Ok(());
             }
@@ -392,6 +637,13 @@ impl Converter {
                 return Err(r);
             }
         }
+    }
+    /// What it still holds; then it begins anew.
+    fn end(&mut self, x: &mut Vec<f32>) {
+        self.load(vec![], vec![]);
+        self.ending = true;
+        let _ = self.pull(x);
+        self.reset();
     }
     fn reset(&mut self) {
         // SAFETY: valid converter.
@@ -413,6 +665,9 @@ const MP3_LATE: i64 = pn_demux::MPEG_LATE;
 enum Codec {
     Pcm(PcmFormat),
     Packets(Converter),
+    Surround(Surround),
+    /// Pounce's own.
+    Vorbis(Box<pn_vorbis::Decoder>),
 }
 struct TrackSource {
     c: Container,
@@ -446,10 +701,40 @@ impl TrackSource {
         let a = t.audio.clone().context("not an audio track")?;
         let (codec, rate, channels) = match pcm_format(&t.codec, &a) {
             Some(p) => (Codec::Pcm(p), a.sample_rate, a.channels.max(1)),
+            None if t.codec == "vorbis" => {
+                let h = pn_vorbis::laced(&a.cookie).context("Vorbis without its headers")?;
+                let s = pn_vorbis::Setup::new(h[0], h[2]).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("Vorbis: {e}"))))?;
+                let (rate, channels) = (s.rate as f64, s.channels as u32);
+                (Codec::Vorbis(Box::new(pn_vorbis::Decoder::new(s))), rate, channels)
+            }
+            None if t.codec == "opus" && a.channels > 2 => {
+                let head = opus_head(&a.cookie).filter(|h| h.len() > 18).context("Opus of several channels without its header")?;
+                (Codec::Surround(Surround::new(&head, a.sample_rate)?), a.sample_rate, head[9] as u32)
+            }
             None => {
-                let (f, cookie) = packet_format(&t, &a)?;
-                let conv = Converter::new(&f, &cookie).with_context(|| format!("audio codec '{}'", t.codec))?;
-                (Codec::Packets(conv), f.mSampleRate, f.mChannelsPerFrame.max(1))
+                let (mut f, cookie) = packet_format(&t, &a)?;
+                // (the system's decoder of AC-3 makes what it takes for usual of as many channels as it is asked for: rare ones are taken out of more)
+                let places = matches!(t.codec.as_str(), "ac3" | "eac3")
+                    .then(|| t.samples.first().and_then(|s| c.read_sample(&t, s).ok()).and_then(|d| pn_demux::ac3_places(&d)))
+                    .flatten()
+                    .filter(|m| m.count_ones() == f.mChannelsPerFrame);
+                let of = places.map(|m| match m {
+                    0x4 | 0x3 | 0x7 | 0x37 | 0x3f | 0x107 => m,
+                    0x103 => 0x107,
+                    m if m & !0x37 == 0 => 0x37,
+                    m if m & !0x3f == 0 => 0x3f,
+                    m => m,
+                });
+                f.mChannelsPerFrame = of.map_or(f.mChannelsPerFrame, u32::count_ones);
+                let mut conv = Converter::new(&f, &cookie).with_context(|| format!("audio codec '{}'", t.codec))?;
+                if let (Some(m), Some(of)) = (places, of) {
+                    conv.places(of);
+                    let of = (0..32).filter(|b| of >> b & 1 == 1);
+                    let pick: Vec<usize> = of.enumerate().filter(|x| m >> x.1 & 1 == 1).map(|x| x.0).collect();
+                    conv.order = Some(pick).filter(|p| p.len() < conv.channels);
+                }
+                let channels = conv.gives() as u32;
+                (Codec::Packets(conv), f.mSampleRate, channels.max(1))
             }
         };
         ensure!((1.0..=1e7).contains(&rate), "bad audio sample rate {rate}");
@@ -609,6 +894,39 @@ impl TrackSource {
         }
         Ok(())
     }
+    /// Packets one by one: of Vorbis, the first of a run of which has no frames, and of Opus of several streams.
+    fn each(&mut self, data: &[u8], parts: &[(usize, usize)], durations: &[i64], x: &mut Vec<f32>) -> Result<()> {
+        let ch = self.channels as usize;
+        for (p, d) in parts.iter().zip(durations) {
+            let (from, packet) = (x.len(), &data[p.0..p.0 + p.1]);
+            let done = match &mut self.codec {
+                Codec::Vorbis(v) => {
+                    let r = v.decode(packet, x);
+                    let order = pn_vorbis::Setup::film_order(ch);
+                    if !order.is_empty() {
+                        reorder(&mut x[from..], ch, order);
+                    }
+                    r.map(|n| n as i64).map_err(|e| {
+                        v.reset();
+                        e.0.to_string()
+                    })
+                }
+                Codec::Surround(s) => s.decode(packet, *d as u32, x).map(|()| *d).inspect_err(|_| s.reset()),
+                _ => bail!("not a codec of such packets"),
+            };
+            match done {
+                Ok(n) => self.expected += n,
+                Err(e) => {
+                    x.truncate(from);
+                    self.expected += d;
+                    let have = self.produced + (x.len() / ch) as i64;
+                    let missing = (self.expected - have).max(0) as usize;
+                    self.damaged(&e, missing, x)?;
+                }
+            }
+        }
+        Ok(())
+    }
     /// The frames that are decoded next come into the table.
     fn grow(&mut self) -> Result<()> {
         let Some(w) = &mut self.grow else { return Ok(()) };
@@ -636,6 +954,7 @@ impl TrackSource {
                 self.flush(out)?;
             }
         }
+        self.other(out)?;
         if self.next_at.is_none() {
             let late = if self.t.codec == "mp3" { MP3_LATE } else { 0 };
             (self.run, self.produced, self.expected) = (at + late, 0, 0)
@@ -670,8 +989,12 @@ impl TrackSource {
                         mDataByteSize: p.1 as u32,
                     })
                     .collect();
-                let Codec::Packets(c) = &mut self.codec else { bail!("not a packet codec") };
-                c.load(data, desc);
+                if matches!(self.codec, Codec::Vorbis(_) | Codec::Surround(_)) {
+                    self.each(&data, &parts, &durations, &mut x)?;
+                }
+                if let Codec::Packets(c) = &mut self.codec {
+                    c.load(data, desc);
+                }
                 if self.t.codec == "mp3" {
                     self.mp3(count, &mut x)?
                 }
@@ -711,12 +1034,35 @@ impl TrackSource {
         self.scratch = x;
         Ok(())
     }
+    /// A part of a chained file begins: what its sound is decoded with begins anew, by its own headers.
+    fn other(&mut self, out: &mut Vec<f32>) -> Result<()> {
+        if self.t.ts != Some(pn_demux::ogg::LAYOUT) {
+            return Ok(());
+        }
+        let Some(cookie) = self.t.desc_runs.iter().find(|r| r.first as usize == self.i).and_then(|r| r.atoms.iter().find(|a| a.0 == pn_demux::ogg::PART)).map(|a| a.1.clone()) else { return Ok(()) };
+        self.flush(out)?;
+        match &mut self.codec {
+            Codec::Vorbis(v) => {
+                let h = pn_vorbis::laced(&cookie).context("Vorbis without its headers")?;
+                **v = pn_vorbis::Decoder::new(pn_vorbis::Setup::new(h[0], h[2]).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("Vorbis: {e}"))))?);
+            }
+            Codec::Surround(s) => *s = Surround::new(&cookie, self.rate as f64)?,
+            // (a new one: one that begins anew gives its first packet otherwise than the first time)
+            Codec::Packets(c) => {
+                let (f, cookie) = packet_format(&self.t, &AudioDesc { cookie, ..self.t.audio.clone().context("not an audio track")? })?;
+                *c = Converter::new(&f, &cookie)?
+            }
+            Codec::Pcm(_) => {}
+        }
+        Ok(())
+    }
     fn frames_of(&self, s: &Sample) -> i64 {
         Time::from_scale(s.dur as i64, self.t.timescale).to_scale(self.rate as i64).max(1)
     }
     /// Frame count for the packet description of formats with variable packets.
     fn variable(&self, frames: i64) -> u32 {
         match self.t.audio.as_ref().map_or(0, |a| a.frames_per_packet) {
+            _ if self.t.codec == "opus" => frames as u32,
             0 => frames as u32,
             _ => 0,
         }
@@ -724,12 +1070,13 @@ impl TrackSource {
     /// End of a run: let the decoder give up what it holds, but never more than the packets stand for.
     fn flush(&mut self, out: &mut Vec<f32>) -> Result<()> {
         self.next_at = None;
-        let Codec::Packets(c) = &mut self.codec else { return Ok(()) };
         let mut x = vec![];
-        c.load(vec![], vec![]);
-        c.ending = true;
-        let _ = c.pull(&mut x);
-        c.reset();
+        match &mut self.codec {
+            Codec::Pcm(_) => return Ok(()),
+            Codec::Vorbis(v) => v.reset(),
+            Codec::Surround(s) => s.end(&mut x),
+            Codec::Packets(c) => c.end(&mut x),
+        }
         let left = (self.expected - self.produced).max(0) as usize * self.channels as usize;
         x.truncate(left);
         let at = self.run + self.produced;
@@ -759,7 +1106,7 @@ impl Source for TrackSource {
         if self.i < self.t.samples.len() {
             match self.codec {
                 Codec::Pcm(f) => self.pcm(f, out)?,
-                Codec::Packets(_) => self.packets(out)?,
+                Codec::Packets(_) | Codec::Vorbis(_) | Codec::Surround(_) => self.packets(out)?,
             }
         } else {
             self.ended = true;
@@ -893,7 +1240,7 @@ fn readable(path: &Path, id: &FileId) -> Result<()> {
     if now != *id {
         return Err(gone("it changed while it was being read".into()));
     }
-    let mut f = std::fs::File::open(path).map_err(|e| gone(e.to_string()))?;
+    let mut f = pn_base::bounded::open(path).map_err(|e| gone(e.to_string()))?.0;
     let n = std::io::copy(&mut f, &mut std::io::sink()).map_err(|e| gone(e.to_string()))?;
     if n == id.size { Ok(()) } else { Err(gone(format!("{n} of {} bytes", id.size))) }
 }

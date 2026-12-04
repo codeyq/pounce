@@ -3,7 +3,7 @@ use pn_base::*;
 use pn_commands::{App, Ctx};
 use pn_engine::Engine;
 use pn_engine::background::Why;
-use pn_engine::cache::{Mode, Scale, Settings};
+use pn_engine::cache::{Format, Mode, Scale, Settings};
 use pn_ui::i18n::{Lang, set_thread_lang};
 use pn_ui::prelude::{Headless, Node, Ui};
 use pn_views::{Obj, Page, Shell};
@@ -127,6 +127,62 @@ fn the_ruler_shows_what_is_kept() {
                 Ok(())
             })
             .unwrap();
+    }
+}
+/// What is selected is cached by itself, listed with what is there of it, and let go; what is written is chosen beside it.
+#[test]
+fn parts_are_chosen_and_let_go() {
+    for (lang, name) in [(Lang::En, "en"), (Lang::Zh, "zh")] {
+        let mut r = Rig::new(&format!("parts-{name}"), lang);
+        let of = |r: &Rig| r.sh.s.app.engine.cache.settings().parts_of(&r.sh.s.app.project().uuid, r.sh.s.seq().unwrap().id).map_or(0, |s| s.len());
+        assert!(of(&r) == 0);
+        let c = r.sh.s.seq().unwrap().video[0].clips[0].id;
+        r.sh.s.sel.set([Obj::Clip(c)]);
+        r.settle();
+        r.h.ui.run("cache.keep");
+        r.until("a clip is kept", |r| of(r) == 1);
+        r.sh.s.sel.set([Obj::Track(r.sh.s.seq().unwrap().video[0].id)]);
+        r.settle();
+        r.h.ui.run("cache.keep");
+        r.until("a track is kept", |r| of(r) == 2);
+        r.until("their pictures are made", |r| r.sh.s.app.engine.cache.status().is_some_and(|s| s.parts.len() == 2 && s.parts.iter().all(|p| p.kept == p.frames && p.frames > 0)));
+        // the list: each of them, and how many of its pictures are there
+        r.click("/cache");
+        r.settle();
+        r.shot(&format!("parts-{name}"));
+        let row = format!("part-clip:{c}");
+        assert!(r.node(&row).is_some() && r.node("part-track:V1").is_some(), "{:?}", r.h.tree().nodes.iter().map(|n| n.path.clone()).filter(|p| p.contains("cache")).collect::<Vec<_>>());
+        r.click(&row);
+        r.until("let go", |r| of(r) == 1);
+        // (the list is of the survey, which comes round)
+        r.until("its row goes", |r| r.node(&row).is_none());
+        // what is written
+        for (id, f) in [("10_bit", Format::Ten), ("8_bit", Format::Eight), ("half_float", Format::HalfFloat)] {
+            r.click(&format!("/{id}"));
+            assert_eq!(r.sh.s.app.engine.cache.settings().format, f);
+        }
+        r.h.ui.run("cache.letGo");
+        r.until("nothing is kept", |r| of(r) == 0);
+        // a node with an effect of its clip behind it is not offered, and why is said; without one it is
+        let app = r.sh.s.app.clone();
+        let call = |tool: &str, a: serde_json::Value| pn_gpu::autorelease(|| app.call(&pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() }, tool, a)).unwrap_or_else(|e| panic!("{tool}: {e:#}")).json;
+        let n = call("grade_node", serde_json::json!({"op": "add", "clip": format!("clip:{c}")}))["node"].as_u64().unwrap();
+        r.sh.s.sel.set([Obj::Node(c, n)]);
+        r.settle();
+        assert_eq!(r.h.ui.cmds.reason("cache.keep"), None);
+        let fx = call("fx", serde_json::json!({"op": "add", "target": format!("clip:{c}"), "type": "gaussian_blur"}))["fx"][0].as_str().unwrap().to_string();
+        r.sh.s.sel.set([Obj::Node(c, n)]);
+        r.settle();
+        let why = r.h.ui.cmds.reason("cache.keep").map(|w| w.to_string()).unwrap_or_default();
+        assert!(why.contains(if lang == Lang::En { "Effects come behind this node" } else { "此节点之后还有效果" }), "{why}");
+        call("fx", serde_json::json!({"op": "disable", "fx": fx}));
+        r.settle();
+        assert_eq!(r.h.ui.cmds.reason("cache.keep"), None);
+        // nothing is selected: nothing can be kept, and that is said
+        r.sh.s.sel.clear();
+        r.settle();
+        assert!(r.h.ui.cmds.reason("cache.keep").is_some());
+        r.sh.s.app.engine.cache.set(|s| Ok(*s = Settings::default())).unwrap();
     }
 }
 #[test]

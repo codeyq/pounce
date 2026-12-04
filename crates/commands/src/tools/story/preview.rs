@@ -136,12 +136,67 @@ fn strip(app: &App, c: &Ctx, a: &Args, w: &What) -> Result<Out> {
         at.push(label);
     }
     let img = view::tile(&tiles, cols, 4);
+    let picture = view::pack(&img, a, "strip".into())?;
+    let mut images = vec![picture];
     let mut o = json!({"frames": n, "every_s": r3(secs / n as f64), "from_tc": w.tc(f), "to_tc": w.tc(t), "at": at, "size": [img.w, img.h], "layout": format!("{cols} columns, reading order, timecode at the lower left"), "tokens_estimate": tokens(img.w, img.h), "max_tokens": budget});
     if !lacks.is_empty() {
         o["not_whole"] = json!(lacks)
     }
-    Ok(Out { json: o, images: vec![view::pack(&img, a, "strip".into())?] })
+    if a.bool("embed") == Some(true) {
+        let most = a.i64("max_bytes").unwrap_or(2_000_000) as u64;
+        let mine = images[0].bytes.len() as u64;
+        ensure!(mine < most, "the strip alone is {mine} bytes, more than {most}: give a smaller max_tokens or a larger max_bytes");
+        match listened(app, c, w, most - mine)? {
+            None => o["sound"] = Value::Null,
+            Some((bytes, kbps)) => {
+                o["sound"] = json!({"format": "mp3", "seconds": r3(secs), "kbps": kbps, "bytes": bytes.len()});
+                images.push(Image { bytes, mime: "audio/mpeg", label: "sound".into() })
+            }
+        }
+        let all: u64 = images.iter().map(|i| i.bytes.len() as u64).sum();
+        (o["bytes"], o["max_bytes"]) = (json!(all), json!(most));
+    }
+    Ok(Out { json: o, images })
 }
+/// The sound of a stretch, in one channel, inside of so many bytes: MP3 and its kb/s. None: there is none.
+fn listened(app: &App, c: &Ctx, w: &What, most: u64) -> Result<Option<(Vec<u8>, u32)>> {
+    const RATE: u32 = 48000;
+    let (f, t) = w.range();
+    let secs = (t - f).secs();
+    ensure!(secs <= LONGEST, "{secs:.0} s is too long for a preview with sound ({LONGEST:.0} s at most): give from and to");
+    let (p, q) = stretch(app, w)?;
+    if !heard(&q) {
+        return Ok(None);
+    }
+    let n = (t - f).to_scale(RATE as i64);
+    let x = pn_audio::offline::render_range(&p, &q, RATE, (0, n), &*app.engine.sound.assets, &pn_audio::RenderOpts::offline(), &mut |_| !(c.cancelled)())?;
+    ensure!(!(c.cancelled)(), "cancelled");
+    let mono: Vec<f32> = x.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect();
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = cache_dir().join("previews");
+    std::fs::create_dir_all(&dir)?;
+    for kbps in [96u32, 64, 48, 32] {
+        // (a frame more at both ends, and the first one that says what is in it)
+        if ((secs + 0.2) * kbps as f64 * 125.0) as u64 > most {
+            continue;
+        }
+        let path = dir.join(format!("sound-{}-{}.mp3", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let set = pn_media::SoundSettings { format: pn_media::SoundFormat::Mp3, codec: pn_media::AudioCodec::Aac, rate: RATE, channels: 1, bitrate: kbps * 1000, ..Default::default() };
+        let bytes = (|| {
+            let mut s = pn_media::create_sound(&path, &set)?;
+            s.write(&mono)?;
+            Ok::<_, AnyError>(std::fs::read(s.finish()?.1)?)
+        })();
+        let _ = std::fs::remove_file(&path);
+        let bytes = bytes?;
+        if bytes.len() as u64 <= most {
+            return Ok(Some((bytes, kbps)));
+        }
+    }
+    bail!("{secs:.1} s of sound do not go into {most} bytes: give a shorter stretch or a larger max_bytes")
+}
+/// Seconds of a movie, or of sound, at most.
+const LONGEST: f64 = 120.0;
 /// Only what is shown: a timeline that begins where the stretch does, with the timecode that it has there.
 fn stretch(app: &App, w: &What) -> Result<(ProjectRef, SequenceRef)> {
     let (f, t) = w.range();
@@ -217,7 +272,7 @@ fn within(most: u64, first: f64, make: &mut dyn FnMut(f64) -> Result<u64>) -> Re
 fn movie(app: &App, c: &Ctx, a: &Args, w: &What) -> Result<Out> {
     let (f, t) = w.range();
     let secs = (t - f).secs();
-    ensure!(secs <= 120.0, "{secs:.0} s is too long for a preview (120 s at most): give from and to");
+    ensure!(secs <= LONGEST, "{secs:.0} s is too long for a preview ({LONGEST:.0} s at most): give from and to");
     let most = a.i64("max_bytes").unwrap_or(2_000_000) as u64;
     let asked = a.u32("width").map(|x| (x as f64 / w.shape()) as u32);
     let height = asked.unwrap_or(360).clamp(120, 1080) & !1;
@@ -248,7 +303,9 @@ fn movie(app: &App, c: &Ctx, a: &Args, w: &What) -> Result<Out> {
         ensure!(s.state == JobState::Done, "the preview could not be made: {}", s.error);
         app.engine.exporter.forget(job);
         Ok(std::fs::metadata(&path)?.len())
-    })?;
+    })
+    // (what is too large is nothing to keep)
+    .inspect_err(|_| drop(std::fs::remove_file(&path)))?;
     let set = settings(w, &q, height, 1.0);
     let o = json!({"path": path, "bytes": bytes, "max_bytes": most, "from_tc": w.tc(f), "to_tc": w.tc(t), "seconds": r3(secs), "fps": r3(slower(w.rate()).fps()), "size": [set.width, set.height], "sound": sound, "burnt_in": "timecode"});
     let images = if a.bool("embed") == Some(true) { vec![Image { bytes: std::fs::read(&path)?, mime: "video/mp4", label: "preview".into() }] } else { vec![] };
@@ -431,6 +488,50 @@ mod tests {
                 }
             }
         }
+        app.engine.shutdown(true);
+        let _ = std::fs::remove_dir_all(d);
+    }
+    /// A strip has the sound of its stretch when it is asked for: that of the timeline, as long as it, inside of the bytes that there are; and none where there is none.
+    #[test]
+    fn a_strip_has_the_sound_of_its_stretch() {
+        let (app, d) = film("sound");
+        let call = |a: Value| app.call(&Ctx::none(), "frame_get", a);
+        let (p0, q0) = (app.project(), app.project().active().unwrap().clone());
+        let alone = call(json!({"op": "clip", "from": "2", "to": "6", "max_tokens": 300})).unwrap().images[0].bytes.len() as u64;
+        for (most, kbps) in [(2_000_000u64, 96), (alone + 36_000, 64), (alone + 18_000, 32)] {
+            let o = call(json!({"op": "clip", "from": "2", "to": "6", "max_tokens": 300, "embed": true, "max_bytes": most})).unwrap();
+            let (pic, snd) = (&o.images[0], &o.images[1]);
+            assert!(o.images.len() == 2 && pic.mime == "image/jpeg" && snd.mime == "audio/mpeg", "{}", o.json);
+            let all = (pic.bytes.len() + snd.bytes.len()) as u64;
+            assert!(all <= most && o.json["bytes"].as_u64() == Some(all) && o.json["sound"]["bytes"].as_u64() == Some(snd.bytes.len() as u64) && o.json["sound"]["kbps"] == kbps, "{}", o.json);
+            let f = d.join(format!("s{most}.mp3"));
+            std::fs::write(&f, &snd.bytes).unwrap();
+            let i = pn_media::probe(&f).unwrap();
+            assert!((i.audio[0].duration.secs() - 4.0).abs() < 1e-3 && i.audio[0].channels == 1, "{:?}", i.audio[0]);
+            // what is heard of it is what the timeline has there, and nowhere else
+            let a = pn_media::open_audio(&f, 0, 48000).unwrap();
+            a.wait_ready(a.frames()).unwrap();
+            let mut x = vec![0f32; a.frames() as usize];
+            a.read(0, &mut x);
+            let of = |a: f64| -> Vec<f32> { sound(&app, &p0, &q0, a, a + 4.0).chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect() };
+            let alike = |y: &[f32]| -> f32 {
+                let (n, mut xy, mut xx, mut yy) = (x.len().min(y.len()), 0.0, 1e-9, 1e-9);
+                (0..n).for_each(|i| (xy, xx, yy) = (xy + x[i] * y[i], xx + x[i] * x[i], yy + y[i] * y[i]));
+                xy / f32::sqrt(xx * yy)
+            };
+            assert!(x.len() == 4 * 48000 && alike(&of(2.0)) > 0.3 && alike(&of(3.0)).abs() < 0.05, "{} {} {}", x.len(), alike(&of(2.0)), alike(&of(3.0)));
+        }
+        let e = |a: Value| format!("{:#}", call(a).err().unwrap());
+        for most in [60_000, alone + 9_000] {
+            let e = e(json!({"op": "clip", "from": "2", "to": "6", "max_tokens": 300, "embed": true, "max_bytes": most}));
+            assert!(e.contains("larger max_bytes"), "{most}: {e}");
+        }
+        assert!(e(json!({"op": "clip", "from": "2", "to": "6", "max_bytes": 90_000})).contains("embed=true"));
+        // without sound there is none, and that is said
+        app.call(&Ctx::none(), "edit", json!({"op": "delete", "clips": ["track:A1"]})).unwrap();
+        let o = call(json!({"op": "clip", "from": "2", "to": "6", "max_tokens": 300, "embed": true})).unwrap();
+        assert!(o.images.len() == 1 && o.json["sound"].is_null() && o.json.get("sound").is_some(), "{}", o.json);
+        assert_eq!(call(json!({"op": "clip", "from": "2", "to": "6", "max_tokens": 300})).unwrap().images.len(), 1);
         app.engine.shutdown(true);
         let _ = std::fs::remove_dir_all(d);
     }

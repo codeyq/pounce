@@ -6,6 +6,12 @@ use std::sync::Arc;
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_TERMS: usize = 512;
 pub const MAX_DEPTH: usize = 64;
+/// Operations of one value, what it refers to included.
+pub const MAX_WORK: u32 = 100_000;
+/// How deep a value is made of others, through all that it refers to.
+pub const MAX_INSIDE: u32 = 256;
+/// Modifiers of one expression.
+pub const MAX_MODS: usize = 16;
 
 /// Whose parameter a reference means.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -22,6 +28,12 @@ pub enum Who {
     Generator(Id),
     Node(Id, Id),
     Comp(Id, Id),
+    /// A track, for what is heard of it.
+    Track(Id),
+    /// The timeline it is in, for what is heard.
+    Timeline,
+    /// Notes and controllers of the project (`Project::scores`).
+    Score(Id),
 }
 impl Who {
     /// As it is written.
@@ -36,13 +48,31 @@ impl Who {
             Who::Generator(c) => format!("@generator:{c}"),
             Who::Node(c, n) => format!("@node:{c}/{n}"),
             Who::Comp(c, n) => format!("@comp:{c}/{n}"),
+            Who::Track(t) => format!("@track:{t}"),
+            Who::Timeline => "@timeline".into(),
+            Who::Score(s) => format!("@midi:{s}"),
         }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ref {
     pub who: Who,
+    /// "" where a modifier means the object as a source.
     pub param: Arc<str>,
+}
+/// What is heard of a clip, a track or the timeline now (`Who`).
+pub const HEARD: [&str; 5] = ["level", "db", "beat", "beats", "bar"];
+/// What a score does now.
+pub const PLAYED: [&str; 4] = ["velocity", "gate", "note", "since"];
+impl Ref {
+    /// Not a parameter: what is heard or played.
+    pub fn is_signal(&self) -> bool {
+        match self.who {
+            Who::Track(_) | Who::Timeline | Who::Score(_) => true,
+            Who::Clip(_) | Who::OwnClip => self.param.is_empty() || HEARD.contains(&&*self.param),
+            _ => false,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
@@ -135,6 +165,7 @@ const FUNCS: &[(&str, usize, usize)] = &[
     ("length", 1, 1),
     ("dot", 2, 2),
     ("text", 1, 3),
+    ("at", 2, 2),
 ];
 #[derive(Clone, Debug, PartialEq)]
 enum E {
@@ -148,12 +179,231 @@ enum E {
     If(Box<E>, Box<E>, Box<E>),
     Call(usize, Vec<E>),
     Part(Box<E>, usize),
+    /// A value, and what a modifier of `MODS` makes of it; arguments in the order of its table.
+    Mod(usize, Box<E>, Vec<Option<E>>),
 }
 /// A text and what it means.
 #[derive(Clone, Debug)]
 pub struct Expr {
     pub text: Arc<str>,
-    tree: std::result::Result<(E, Vec<Ref>), String>,
+    tree: std::result::Result<Tree, String>,
+}
+#[derive(Clone, Debug, PartialEq)]
+struct Tree {
+    e: E,
+    refs: Vec<Ref>,
+    stages: Stages,
+}
+/// A formula as what people put together: a value, and modifiers one after the other.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Stages {
+    /// "value" is the own value.
+    pub base: String,
+    pub mods: Vec<Stage>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stage {
+    /// Of `MODS`.
+    pub kind: usize,
+    /// By parameter, as they are written.
+    pub args: Vec<(usize, String)>,
+}
+impl Stages {
+    /// Also of a text that cannot be read: all of it is the value then.
+    pub fn of(text: &str) -> Stages {
+        Parser::read(text).map_or_else(|_| Stages { base: text.trim().into(), mods: vec![] }, |t| t.stages)
+    }
+    pub fn text(&self) -> String {
+        let mut out = self.base.clone();
+        for m in &self.mods {
+            out += &format!(" | {}", m.text())
+        }
+        out
+    }
+}
+impl Stage {
+    pub fn def(&self) -> &'static Mod {
+        &MODS[self.kind]
+    }
+    pub fn text(&self) -> String {
+        let d = self.def();
+        let a: Vec<String> = self.args.iter().map(|(i, t)| format!("{}: {t}", d.params[*i].id)).collect();
+        format!("{}({})", d.id, a.join(", "))
+    }
+    pub fn arg(&self, i: usize) -> Option<&str> {
+        self.args.iter().find(|a| a.0 == i).map(|a| &*a.1)
+    }
+    pub fn set(&mut self, i: usize, text: Option<String>) {
+        self.args.retain(|a| a.0 != i);
+        if let Some(t) = text {
+            self.args.push((i, t));
+            self.args.sort_by_key(|a| a.0)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ modifiers
+/// What an argument of a modifier is.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ArgKind {
+    /// A number, or one for each axis.
+    Number,
+    /// A parameter that is followed.
+    Param,
+    /// Something that is heard: a clip, a track, the timeline.
+    Sound,
+    /// Notes and controllers.
+    Score,
+}
+#[derive(Debug)]
+pub struct ModArg {
+    pub id: &'static str,
+    pub en: &'static str,
+    pub zh: &'static str,
+    pub kind: ArgKind,
+    /// Sources have none.
+    pub def: f64,
+    pub range: [f64; 2],
+    pub unit: &'static str,
+    /// It must be there.
+    pub need: bool,
+}
+#[derive(Debug)]
+pub struct Mod {
+    pub id: &'static str,
+    pub en: &'static str,
+    pub zh: &'static str,
+    pub does: &'static str,
+    pub does_zh: &'static str,
+    pub params: &'static [ModArg],
+}
+const fn n(id: &'static str, en: &'static str, zh: &'static str, def: f64, lo: f64, hi: f64, unit: &'static str) -> ModArg {
+    ModArg { id, en, zh, kind: ArgKind::Number, def, range: [lo, hi], unit, need: false }
+}
+const fn src(kind: ArgKind, en: &'static str, zh: &'static str, need: bool) -> ModArg {
+    ModArg { id: "source", en, zh, kind, def: 0.0, range: [0.0, 0.0], unit: "", need }
+}
+const AMOUNT: ModArg = n("amount", "Amount", "幅度", 10.0, -1e6, 1e6, "");
+const SEED: ModArg = n("seed", "Seed", "种子", 1.0, 0.0, 1e9, "");
+const RELEASE: ModArg = n("release", "Release", "衰减", 0.2, 0.0, 60.0, "s");
+pub static MODS: [Mod; 8] = [
+    Mod {
+        id: "shake",
+        en: "Shake",
+        zh: "抖动",
+        does: "goes to a new place around the value, so many times a second, gliding for a part of the way (smooth 0 jumps, 1 never rests)",
+        does_zh: "每秒若干次移到数值周围的新位置；平滑为 0 时直接跳变，为 1 时不停移动",
+        params: &[AMOUNT, n("speed", "Speed", "速度", 4.0, 0.0, 1000.0, "/s"), n("smooth", "Smooth", "平滑", 1.0, 0.0, 1.0, ""), SEED],
+    },
+    Mod {
+        id: "perturb",
+        en: "Perturb",
+        zh: "扰动",
+        does: "wanders around the value in waves of several sizes",
+        does_zh: "以大小不同的起伏围绕数值漂移",
+        params: &[AMOUNT, n("speed", "Speed", "速度", 1.0, 0.0, 1000.0, "/s"), n("detail", "Detail", "细节", 3.0, 1.0, 8.0, ""), SEED],
+    },
+    Mod {
+        id: "random",
+        en: "Random",
+        zh: "随机",
+        does: "holds a new value around its own every so many seconds",
+        does_zh: "每隔若干秒换一个围绕原值的新数值并保持",
+        params: &[AMOUNT, n("every", "Every", "间隔", 0.5, 0.001, 3600.0, "s"), SEED],
+    },
+    Mod {
+        id: "follow",
+        en: "Follow",
+        zh: "跟随",
+        does: "does what another parameter did some seconds ago, averaged over some seconds",
+        does_zh: "重复另一参数若干秒之前的变化，可在若干秒内取平均",
+        params: &[
+            src(ArgKind::Param, "Follows", "跟随", true),
+            n("delay", "Delay", "延迟", 0.2, -60.0, 60.0, "s"),
+            n("smooth", "Smooth", "平滑", 0.0, 0.0, 60.0, "s"),
+            n("mix", "Mix", "混合", 1.0, 0.0, 1.0, ""),
+        ],
+    },
+    Mod {
+        id: "stretch",
+        en: "Stretch",
+        zh: "拉伸",
+        does: "plays the animation before it at another speed, from a moment on",
+        does_zh: "以另一速度播放之前的动画，可指定起点",
+        params: &[
+            n("speed", "Speed", "速度", 1.0, -100.0, 100.0, ""),
+            n("from", "From", "起点", 0.0, -1e5, 1e5, "s"),
+            n("offset", "Offset", "偏移", 0.0, -1e5, 1e5, "s"),
+        ],
+    },
+    Mod {
+        id: "audio",
+        en: "Audio",
+        zh: "音频驱动",
+        does: "adds as much as there is heard of a clip, a track or the timeline",
+        does_zh: "按片段、轨道或时间线的音量增加数值",
+        params: &[
+            src(ArgKind::Sound, "Listens to", "声音来源", true),
+            AMOUNT,
+            n("threshold", "Threshold", "阈值", 0.0, 0.0, 0.99, ""),
+            RELEASE,
+        ],
+    },
+    Mod {
+        id: "beat",
+        en: "Beat",
+        zh: "节拍",
+        does: "adds on every beat of what is heard, or of a tempo, and goes back",
+        does_zh: "在所听声音的节拍上（或按给定速度）增加数值并回落",
+        params: &[
+            src(ArgKind::Sound, "Listens to", "声音来源", false),
+            AMOUNT,
+            RELEASE,
+            n("every", "Every", "每几拍", 1.0, 1.0, 64.0, ""),
+            n("offset", "Offset", "偏移", 0.0, -64.0, 64.0, ""),
+            n("bpm", "Tempo", "速度", 0.0, 0.0, 999.0, "bpm"),
+        ],
+    },
+    Mod {
+        id: "midi",
+        en: "MIDI",
+        zh: "MIDI",
+        does: "adds what a MIDI file plays: the velocity of its notes (or of one note), or a controller",
+        does_zh: "按 MIDI 文件增加数值：音符力度（可指定音符）或控制器",
+        params: &[
+            src(ArgKind::Score, "Plays", "MIDI 来源", true),
+            AMOUNT,
+            n("note", "Note", "音符", -1.0, -1.0, 127.0, ""),
+            n("controller", "Controller", "控制器", -1.0, -1.0, 127.0, ""),
+            n("channel", "Channel", "通道", 0.0, 0.0, 16.0, ""),
+            n("at", "Begins at", "开始于", 0.0, -1e5, 1e5, "s"),
+            RELEASE,
+        ],
+    },
+];
+/// Something that came: seconds ago, how strong, and whether it lasts (a note that is held; how long it has been over otherwise).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub since: f64,
+    pub strength: f64,
+    pub over: Option<f64>,
+}
+/// What a modifier asks a source.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// 0..1.
+    Level,
+    /// The last of every so many beats, from the one at `offset` of the first bar.
+    Beat { every: i64, offset: i64 },
+    /// The note that is loudest now; note and channel -1: any.
+    Note { note: i64, channel: i64, at: f64 },
+    Controller { number: i64, channel: i64, at: f64 },
+}
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Told {
+    Number(f64),
+    /// None: nothing came yet.
+    Hit(Option<Hit>),
 }
 impl PartialEq for Expr {
     fn eq(&self, o: &Expr) -> bool {
@@ -170,7 +420,11 @@ impl Expr {
         self.tree.as_ref().err().map(String::as_str)
     }
     pub fn refs(&self) -> &[Ref] {
-        self.tree.as_ref().map_or(&[], |t| &t.1)
+        self.tree.as_ref().map_or(&[], |t| &t.refs)
+    }
+    /// The value and the modifiers it is made of.
+    pub fn stages(&self) -> Stages {
+        self.tree.as_ref().map_or_else(|_| Stages { base: self.text.to_string(), mods: vec![] }, |t| t.stages.clone())
     }
     /// Other numbers for the nodes of the own composition.
     pub fn renumbered(&self, to: &dyn Fn(Id) -> Id) -> Expr {
@@ -186,7 +440,7 @@ impl Expr {
             let (head, tail) = rest.split_at(i);
             out.push_str(head);
             let n = 1 + tail[1..].find(|c: char| !(c.is_ascii_alphanumeric() || ":/_".contains(c))).unwrap_or(tail.len() - 1);
-            let mut p = Parser { s: &tail.as_bytes()[..n], text: &tail[..n], i: 1, terms: 0, deep: 0, refs: vec![] };
+            let mut p = Parser { s: &tail.as_bytes()[..n], text: &tail[..n], i: 1, terms: 0, deep: 0, mods: 0, refs: vec![] };
             match p.who() {
                 Ok(w) if p.i == n => out.push_str(&to(w).address()),
                 _ => out.push_str(&tail[..n]),
@@ -197,8 +451,8 @@ impl Expr {
         Expr::new(&out)
     }
     pub fn eval(&self, env: &dyn Env) -> std::result::Result<Val, String> {
-        let (e, refs) = self.tree.as_ref().map_err(Clone::clone)?;
-        let v = run(e, refs, env)?;
+        let t = self.tree.as_ref().map_err(Clone::clone)?;
+        let v = run(&t.e, &t.refs, env)?;
         match &v {
             Val::Num(x, n) if x[..*n].iter().any(|x| !x.is_finite()) => Err("the result is not a number".into()),
             _ => Ok(v),
@@ -209,6 +463,12 @@ impl Expr {
 pub trait Env {
     fn var(&self, v: Var) -> std::result::Result<Val, String>;
     fn get(&self, r: &Ref) -> std::result::Result<Val, String>;
+    /// As it is so many seconds later.
+    fn later(&self, secs: f64, f: &mut dyn FnMut(&dyn Env) -> std::result::Result<Val, String>) -> std::result::Result<Val, String>;
+    fn ask(&self, r: &Ref, a: Ask) -> std::result::Result<Told, String>;
+    /// One operation more, one step deeper; an error when there were too many. `done` goes back up.
+    fn step(&self) -> std::result::Result<(), String>;
+    fn done(&self);
 }
 
 // ------------------------------------------------------------------ reading
@@ -218,17 +478,108 @@ struct Parser<'a> {
     i: usize,
     terms: usize,
     deep: usize,
+    mods: usize,
     refs: Vec<Ref>,
 }
 type Re<T> = Result<T>;
 impl<'a> Parser<'a> {
-    fn read(text: &'a str) -> Re<(E, Vec<Ref>)> {
+    fn read(text: &'a str) -> Re<Tree> {
         ensure!(text.len() <= MAX_TEXT, "an expression has at most {MAX_TEXT} characters");
-        let mut p = Parser { s: text.as_bytes(), text, i: 0, terms: 0, deep: 0, refs: vec![] };
-        let e = p.cond()?;
+        let mut p = Parser { s: text.as_bytes(), text, i: 0, terms: 0, deep: 0, mods: 0, refs: vec![] };
+        let mut stages = Stages::default();
+        let e = p.formula(Some(&mut stages))?;
         p.space();
         ensure!(p.i == p.s.len(), "unexpected '{}' at character {}", p.shown(), p.i + 1);
-        Ok((e, p.refs))
+        Ok(Tree { e, refs: p.refs, stages })
+    }
+    /// A value with the modifiers behind it.
+    fn formula(&mut self, mut note: Option<&mut Stages>) -> Re<E> {
+        self.space();
+        let from = self.i;
+        let mut e = self.cond()?;
+        if let Some(s) = &mut note {
+            s.base = self.text[from..self.i].trim().to_string()
+        }
+        loop {
+            self.space();
+            if !(self.s.get(self.i) == Some(&b'|') && self.s.get(self.i + 1) != Some(&b'|')) {
+                return Ok(e);
+            }
+            self.i += 1;
+            let (kind, args, stage) = self.modifier()?;
+            if let Some(s) = &mut note {
+                s.mods.push(stage)
+            }
+            e = self.term(E::Mod(kind, Box::new(e), args))?;
+            // (one lies in the other)
+            self.mods += 1;
+            ensure!(self.mods <= MAX_MODS, "an expression has at most {MAX_MODS} modifiers")
+        }
+    }
+    fn modifier(&mut self) -> Re<(usize, Vec<Option<E>>, Stage)> {
+        self.space();
+        let w = self.word();
+        let all = || MODS.iter().map(|m| m.id).collect::<Vec<_>>().join(", ");
+        let kind = MODS.iter().position(|m| m.id == w).with_context(|| format!("unknown modifier '{w}' behind '|'; there are {}", all()))?;
+        let d = &MODS[kind];
+        self.want("(")?;
+        let mut args: Vec<Option<E>> = d.params.iter().map(|_| None).collect();
+        let mut stage = Stage { kind, args: vec![] };
+        let mut next = 0;
+        while !self.eat(")") {
+            if !stage.args.is_empty() {
+                self.want(",")?
+            }
+            self.space();
+            // "name: value", or by place
+            let back = self.i;
+            let name = self.word();
+            self.space();
+            let i = if !name.is_empty() && self.s.get(self.i) == Some(&b':') {
+                self.i += 1;
+                let ids = || d.params.iter().map(|p| p.id).collect::<Vec<_>>().join(", ");
+                d.params.iter().position(|p| p.id == name).with_context(|| format!("{w} has no '{name}'; it has {}", ids()))?
+            } else {
+                self.i = back;
+                ensure!(next < d.params.len(), "{w} takes at most {} arguments", d.params.len());
+                next
+            };
+            next = i + 1;
+            ensure!(args[i].is_none(), "{w} has two values for '{}'", d.params[i].id);
+            self.space();
+            let from = self.i;
+            let e = self.argument(d.params[i].kind, w, d.params[i].id)?;
+            stage.args.push((i, self.text[from..self.i].trim().to_string()));
+            args[i] = Some(e);
+        }
+        if let Some(i) = d.params.iter().enumerate().position(|(i, p)| p.need && args[i].is_none()) {
+            bail!("{w} needs '{}'", d.params[i].id)
+        }
+        stage.args.sort_by_key(|a| a.0);
+        Ok((kind, args, stage))
+    }
+    fn argument(&mut self, kind: ArgKind, w: &str, id: &str) -> Re<E> {
+        let like = match kind {
+            ArgKind::Number => return self.cond(),
+            ArgKind::Param => "a parameter, e.g. @clip:12.position",
+            ArgKind::Sound => "@clip, @clip:12, @track:3 or @timeline",
+            ArgKind::Score => "@midi:4",
+        };
+        let e = if self.s.get(self.i) == Some(&b'@') {
+            self.i += 1;
+            self.reference(kind != ArgKind::Param)?
+        } else {
+            bail!("{w}: {id} is {like}")
+        };
+        let E::Ref(i) = &e else { bail!("{w}: {id} is {like}") };
+        let ok = match (kind, self.refs[*i].who) {
+            (ArgKind::Param, _) => !self.refs[*i].is_signal(),
+            (ArgKind::Sound, Who::Clip(_) | Who::OwnClip | Who::Track(_) | Who::Timeline) => true,
+            (ArgKind::Score, Who::Score(_)) => true,
+            _ => false,
+        };
+        ensure!(ok, "{w}: {id} is {like}");
+        Ok(e)
     }
     fn shown(&self) -> String {
         self.text.get(self.i..).map_or(String::new(), |r| r.chars().take(8).collect())
@@ -370,6 +721,9 @@ impl<'a> Parser<'a> {
                 ensure!(self.eat_now(b'/'), "expected '/' and the number of a node after @comp");
                 Who::OwnNode(self.id()?)
             }
+            ("timeline", false) => Who::Timeline,
+            ("track", true) => Who::Track(self.id()?),
+            ("midi", true) => Who::Score(self.id()?),
             ("clip", true) => Who::Clip(self.id()?),
             ("fx", true) => Who::Fx(self.id()?),
             ("title", true) => Who::Title(self.id()?),
@@ -381,14 +735,21 @@ impl<'a> Parser<'a> {
                 if kind == "node" { Who::Node(a, b) } else { Who::Comp(a, b) }
             }
             _ => bail!(
-                "unknown reference '@{kind}': use @this, @clip, @comp/7, @clip:12, @fx:88, @title:9, @generator:9, @node:12/3 or @comp:5/7, each with .parameter"
+                "unknown reference '@{kind}': use @this, @clip, @comp/7, @clip:12, @fx:88, @title:9, @generator:9, @node:12/3 or @comp:5/7, each with .parameter, or @clip, @clip:12, @track:3, @timeline (.level .db .beat .beats .bar), @midi:4 (.velocity .gate .note .since)"
             ),
         })
     }
-    fn reference(&mut self) -> Re<E> {
+    /// `whole`: the object alone is meant, as a source.
+    fn reference(&mut self, whole: bool) -> Re<E> {
         let who = self.who()?;
         let param = if self.eat_now(b'.') { self.word() } else { "" };
-        ensure!(!param.is_empty(), "expected '.parameter' after '{}'", who.address());
+        ensure!(param.is_empty() == whole, "{} '{}'", if whole { "no parameter is expected after" } else { "expected '.parameter' after" }, who.address());
+        let words: &[&str] = match who {
+            Who::Track(_) | Who::Timeline => &HEARD,
+            Who::Score(_) => &PLAYED,
+            _ => &[],
+        };
+        ensure!(whole || words.is_empty() || words.contains(&param), "{} has no '{param}': it has {}", who.address(), words.join(", "));
         let r = Ref { who, param: param.into() };
         let i = self.refs.iter().position(|x| *x == r).unwrap_or_else(|| {
             self.refs.push(r);
@@ -407,13 +768,13 @@ impl<'a> Parser<'a> {
         match c {
             b'(' => {
                 self.i += 1;
-                let e = self.cond()?;
+                let e = self.formula(None)?;
                 self.want(")")?;
                 Ok(e)
             }
             b'@' => {
                 self.i += 1;
-                self.reference()
+                self.reference(false)
             }
             b'"' => {
                 self.i += 1;
@@ -457,6 +818,7 @@ impl<'a> Parser<'a> {
             _ if c.is_ascii_alphabetic() => {
                 let w = self.word();
                 if self.eat("(") {
+                    ensure!(FUNCS.iter().any(|f| f.0 == w) || !MODS.iter().any(|m| m.id == w), "{w} is a modifier: it stands behind what it changes, as in value | {w}(…)");
                     let f = FUNCS.iter().position(|f| f.0 == w).with_context(|| {
                         format!("unknown function '{w}'; there are {}", FUNCS.iter().map(|f| f.0).collect::<Vec<_>>().join(", "))
                     })?;
@@ -568,9 +930,17 @@ fn shown(x: f64, decimals: usize, grouped: bool) -> String {
     }
     format!("{sign}{out}{}{part}", if part.is_empty() { "" } else { "." })
 }
+fn truth(b: bool) -> Val {
+    Val::num(b as u8 as f64)
+}
 fn run(e: &E, refs: &[Ref], env: &dyn Env) -> Rv {
+    env.step()?;
+    let v = inside(e, refs, env);
+    env.done();
+    v
+}
+fn inside(e: &E, refs: &[Ref], env: &dyn Env) -> Rv {
     let go = |e: &E| run(e, refs, env);
-    let truth = |b: bool| Val::num(b as u8 as f64);
     Ok(match e {
         E::Num(x) => Val::num(*x),
         E::Text(t) => Val::Text(t.clone()),
@@ -587,121 +957,283 @@ fn run(e: &E, refs: &[Ref], env: &dyn Env) -> Rv {
             Val::num(x[*k])
         }
         E::If(c, a, b) => go(if yes(&go(c)?)? { a } else { b })?,
-        E::Bin(Op::And, a, b) => truth(yes(&go(a)?)? && yes(&go(b)?)?),
-        E::Bin(Op::Or, a, b) => truth(yes(&go(a)?)? || yes(&go(b)?)?),
-        E::Bin(Op::Cat, a, b) => {
-            let t = |v: Val| match v {
-                Val::Text(t) => Ok(t),
-                Val::Num(x, 1) if x[0].is_finite() => Ok(shown(x[0], if x[0].fract() == 0.0 { 0 } else { 3 }, false)),
-                v => Err(format!("{} cannot be joined to a text", v.word())),
-            };
-            let s = t(go(a)?)? + &t(go(b)?)?;
-            if s.len() > MAX_TEXT {
-                return Err(format!("the text is longer than {MAX_TEXT} characters"));
+        E::Bin(..) => {
+            // a + b + c …: one after the other, not one inside of the other
+            let (mut first, mut rest) = (e, vec![]);
+            while let E::Bin(op, a, b) = first {
+                rest.push((*op, &**b));
+                first = a
             }
-            Val::Text(s)
+            let mut v = go(first)?;
+            for (op, b) in rest.into_iter().rev() {
+                v = match op {
+                    Op::And => truth(yes(&v)? && yes(&go(b)?)?),
+                    Op::Or => truth(yes(&v)? || yes(&go(b)?)?),
+                    op => both(op, v, go(b)?)?,
+                }
+            }
+            v
         }
-        E::Bin(op, a, b) => {
-            let (a, b) = (go(a)?, go(b)?);
-            if let (Val::Text(x), Val::Text(y), Op::Eq | Op::Ne) = (&a, &b, op) {
-                return Ok(truth((x == y) == (*op == Op::Eq)));
-            }
-            match op {
-                Op::Add => each(&a, &b, |x, y| x + y)?,
-                Op::Sub => each(&a, &b, |x, y| x - y)?,
-                Op::Mul => each(&a, &b, |x, y| x * y)?,
-                Op::Div => each(&a, &b, |x, y| x / y)?,
-                Op::Rem => each(&a, &b, f64::rem_euclid)?,
-                Op::Pow => each(&a, &b, f64::powf)?,
-                Op::Lt => truth(one(&a)? < one(&b)?),
-                Op::Le => truth(one(&a)? <= one(&b)?),
-                Op::Gt => truth(one(&a)? > one(&b)?),
-                Op::Ge => truth(one(&a)? >= one(&b)?),
-                Op::Eq => truth(one(&a)? == one(&b)?),
-                Op::Ne => truth(one(&a)? != one(&b)?),
-                Op::And | Op::Or | Op::Cat => return Err("unreachable".into()),
-            }
+        E::Mod(kind, base, args) => modified(*kind, base, args, refs, env)?,
+        E::Call(f, args) if FUNCS[*f].0 == "at" => {
+            let now = one(&env.var(Var::Time)?)?;
+            let to = one(&go(&args[1])?)?;
+            env.later(within(to - now)?, &mut |env| run(&args[0], refs, env))?
         }
-        E::Call(f, args) => {
-            let v: Vec<Val> = args.iter().map(go).collect::<std::result::Result<_, _>>()?;
-            let smooth = |a: f64, b: f64, x: f64| {
-                let t = if a == b { (x >= a) as u8 as f64 } else { ((x - a) / (b - a)).clamp(0.0, 1.0) };
-                t * t * (3.0 - 2.0 * t)
-            };
-            let fold = |f: fn(f64, f64) -> f64| v[1..].iter().try_fold(v[0].clone(), |a, b| each(&a, b, f));
-            let seed = |k: usize| v.get(k).map_or(Ok(0.0), one).map(|x| x.round() as i64);
-            match FUNCS[*f].0 {
-                "sin" => map(&v[0], f64::sin)?,
-                "cos" => map(&v[0], f64::cos)?,
-                "tan" => map(&v[0], f64::tan)?,
-                "asin" => map(&v[0], f64::asin)?,
-                "acos" => map(&v[0], f64::acos)?,
-                "atan2" => each(&v[0], &v[1], f64::atan2)?,
-                "sqrt" => map(&v[0], f64::sqrt)?,
-                "exp" => map(&v[0], f64::exp)?,
-                "ln" => map(&v[0], f64::ln)?,
-                "log2" => map(&v[0], f64::log2)?,
-                "pow" => each(&v[0], &v[1], f64::powf)?,
-                "abs" => map(&v[0], f64::abs)?,
-                "sign" => map(&v[0], |x| if x == 0.0 { 0.0 } else { x.signum() })?,
-                "floor" => map(&v[0], f64::floor)?,
-                "ceil" => map(&v[0], f64::ceil)?,
-                "round" => map(&v[0], f64::round)?,
-                "fract" => map(&v[0], |x| x - x.floor())?,
-                "min" => fold(f64::min)?,
-                "max" => fold(f64::max)?,
-                "mod" => each(&v[0], &v[1], f64::rem_euclid)?,
-                "clamp" => each(&each(&v[0], &v[1], f64::max)?, &v[2], f64::min)?,
-                "lerp" => {
-                    let d = each(&v[1], &v[0], |b, a| b - a)?;
-                    each(&v[0], &each(&d, &v[2], |d, k| d * k)?, |a, d| a + d)?
-                }
-                "step" => each(&v[0], &v[1], |edge, x| (x >= edge) as u8 as f64)?,
-                "smoothstep" => {
-                    let (a, b) = (one(&v[0])?, one(&v[1])?);
-                    map(&v[2], |x| smooth(a, b, x))?
-                }
-                "remap" => {
-                    let k: Vec<f64> = v[1..].iter().map(one).collect::<std::result::Result<_, _>>()?;
-                    map(&v[0], |x| k[2] + (x - k[0]) / (k[1] - k[0]) * (k[3] - k[2]))?
-                }
-                "deg" => map(&v[0], f64::to_degrees)?,
-                "rad" => map(&v[0], f64::to_radians)?,
-                "noise" => {
-                    let s = seed(1)?;
-                    map(&v[0], |x| noise(x, s))?
-                }
-                "random" => {
-                    let s = seed(1)?;
-                    map(&v[0], |x| hash01(x.floor().clamp(-9e15, 9e15) as i64, s))?
-                }
-                "vec" => {
-                    let mut o = [0.0; 4];
-                    for (o, x) in o.iter_mut().zip(&v) {
-                        *o = one(x)?
-                    }
-                    Val::Num(o, v.len())
-                }
-                "length" => {
-                    let (x, n) = nums(&v[0])?;
-                    Val::num(x[..n].iter().map(|x| x * x).sum::<f64>().sqrt())
-                }
-                "dot" => {
-                    let (x, n) = nums(&each(&v[0], &v[1], |a, b| a * b)?)?;
-                    Val::num(x[..n].iter().sum())
-                }
-                _ => {
-                    let decimals = v.get(1).map_or(Ok(0.0), one)?;
-                    let grouped = v.get(2).map_or(Ok(false), yes)?;
-                    let x = one(&v[0])?;
-                    if !x.is_finite() {
-                        return Err("the result is not a number".into());
-                    }
-                    Val::Text(shown(x, decimals.clamp(0.0, 9.0) as usize, grouped))
-                }
+        E::Call(f, args) => call(FUNCS[*f].0, &args.iter().map(go).collect::<std::result::Result<Vec<_>, _>>()?)?,
+    })
+}
+/// An operator of two values (not && and ||, which do not need both).
+fn both(op: Op, a: Val, b: Val) -> Rv {
+    if op == Op::Cat {
+        let t = |v: Val| match v {
+            Val::Text(t) => Ok(t),
+            Val::Num(x, 1) if x[0].is_finite() => Ok(shown(x[0], if x[0].fract() == 0.0 { 0 } else { 3 }, false)),
+            v => Err(format!("{} cannot be joined to a text", v.word())),
+        };
+        let s = t(a)? + &t(b)?;
+        return if s.len() > MAX_TEXT { Err(format!("the text is longer than {MAX_TEXT} characters")) } else { Ok(Val::Text(s)) };
+    }
+    if let (Val::Text(x), Val::Text(y), Op::Eq | Op::Ne) = (&a, &b, op) {
+        return Ok(truth((x == y) == (op == Op::Eq)));
+    }
+    Ok(match op {
+        Op::Add => each(&a, &b, |x, y| x + y)?,
+        Op::Sub => each(&a, &b, |x, y| x - y)?,
+        Op::Mul => each(&a, &b, |x, y| x * y)?,
+        Op::Div => each(&a, &b, |x, y| x / y)?,
+        Op::Rem => each(&a, &b, f64::rem_euclid)?,
+        Op::Pow => each(&a, &b, f64::powf)?,
+        Op::Lt => truth(one(&a)? < one(&b)?),
+        Op::Le => truth(one(&a)? <= one(&b)?),
+        Op::Gt => truth(one(&a)? > one(&b)?),
+        Op::Ge => truth(one(&a)? >= one(&b)?),
+        Op::Eq => truth(one(&a)? == one(&b)?),
+        Op::Ne => truth(one(&a)? != one(&b)?),
+        Op::And | Op::Or | Op::Cat => return Err("unreachable".into()),
+    })
+}
+fn call(name: &str, v: &[Val]) -> Rv {
+    let smooth = |a: f64, b: f64, x: f64| {
+        let t = if a == b { (x >= a) as u8 as f64 } else { ((x - a) / (b - a)).clamp(0.0, 1.0) };
+        t * t * (3.0 - 2.0 * t)
+    };
+    let fold = |f: fn(f64, f64) -> f64| v[1..].iter().try_fold(v[0].clone(), |a, b| each(&a, b, f));
+    let seed = |k: usize| v.get(k).map_or(Ok(0.0), one).map(|x| x.round() as i64);
+    Ok(match name {
+        "sin" => map(&v[0], f64::sin)?,
+        "cos" => map(&v[0], f64::cos)?,
+        "tan" => map(&v[0], f64::tan)?,
+        "asin" => map(&v[0], f64::asin)?,
+        "acos" => map(&v[0], f64::acos)?,
+        "atan2" => each(&v[0], &v[1], f64::atan2)?,
+        "sqrt" => map(&v[0], f64::sqrt)?,
+        "exp" => map(&v[0], f64::exp)?,
+        "ln" => map(&v[0], f64::ln)?,
+        "log2" => map(&v[0], f64::log2)?,
+        "pow" => each(&v[0], &v[1], f64::powf)?,
+        "abs" => map(&v[0], f64::abs)?,
+        "sign" => map(&v[0], |x| if x == 0.0 { 0.0 } else { x.signum() })?,
+        "floor" => map(&v[0], f64::floor)?,
+        "ceil" => map(&v[0], f64::ceil)?,
+        "round" => map(&v[0], f64::round)?,
+        "fract" => map(&v[0], |x| x - x.floor())?,
+        "min" => fold(f64::min)?,
+        "max" => fold(f64::max)?,
+        "mod" => each(&v[0], &v[1], f64::rem_euclid)?,
+        "clamp" => each(&each(&v[0], &v[1], f64::max)?, &v[2], f64::min)?,
+        "lerp" => {
+            let d = each(&v[1], &v[0], |b, a| b - a)?;
+            each(&v[0], &each(&d, &v[2], |d, k| d * k)?, |a, d| a + d)?
+        }
+        "step" => each(&v[0], &v[1], |edge, x| (x >= edge) as u8 as f64)?,
+        "smoothstep" => {
+            let (a, b) = (one(&v[0])?, one(&v[1])?);
+            map(&v[2], |x| smooth(a, b, x))?
+        }
+        "remap" => {
+            let k: Vec<f64> = v[1..].iter().map(one).collect::<std::result::Result<_, _>>()?;
+            map(&v[0], |x| k[2] + (x - k[0]) / (k[1] - k[0]) * (k[3] - k[2]))?
+        }
+        "deg" => map(&v[0], f64::to_degrees)?,
+        "rad" => map(&v[0], f64::to_radians)?,
+        "noise" => {
+            let s = seed(1)?;
+            map(&v[0], |x| noise(x, s))?
+        }
+        "random" => {
+            let s = seed(1)?;
+            map(&v[0], |x| hash01(x.floor().clamp(-9e15, 9e15) as i64, s))?
+        }
+        "vec" => {
+            let mut o = [0.0; 4];
+            for (o, x) in o.iter_mut().zip(v) {
+                *o = one(x)?
             }
+            Val::Num(o, v.len())
+        }
+        "length" => {
+            let (x, n) = nums(&v[0])?;
+            Val::num(x[..n].iter().map(|x| x * x).sum::<f64>().sqrt())
+        }
+        "dot" => {
+            let (x, n) = nums(&each(&v[0], &v[1], |a, b| a * b)?)?;
+            Val::num(x[..n].iter().sum())
+        }
+        _ => {
+            let decimals = v.get(1).map_or(Ok(0.0), one)?;
+            let grouped = v.get(2).map_or(Ok(false), yes)?;
+            let x = one(&v[0])?;
+            if !x.is_finite() {
+                return Err("the result is not a number".into());
+            }
+            Val::Text(shown(x, decimals.clamp(0.0, 9.0) as usize, grouped))
         }
     })
+}
+/// Seconds that a moment may be away.
+fn within(secs: f64) -> std::result::Result<f64, String> {
+    if secs.abs() <= 1e6 { Ok(secs) } else { Err("the moment is too far away".into()) }
+}
+/// What a modifier makes of a value.
+fn modified(kind: usize, base: &E, args: &[Option<E>], refs: &[Ref], env: &dyn Env) -> Rv {
+    let d = &MODS[kind];
+    let at = |id: &str| d.params.iter().position(|p| p.id == id).filter(|i| args[*i].is_some());
+    // a number of the modifier, within its range
+    let num = |id: &str| -> std::result::Result<f64, String> {
+        let Some(i) = d.params.iter().position(|p| p.id == id) else { return Ok(0.0) };
+        let x = match &args[i] {
+            Some(e) => one(&run(e, refs, env)?).map_err(|w| format!("{}: {id}: {w}", d.id))?,
+            None => d.params[i].def,
+        };
+        let [lo, hi] = d.params[i].range;
+        if x.is_finite() { Ok(x.clamp(lo, hi)) } else { Err(format!("{}: {id} is not a number", d.id)) }
+    };
+    let source = |id: &str| -> std::result::Result<&Ref, String> {
+        match at(id).and_then(|i| args[i].as_ref()) {
+            Some(E::Ref(r)) => Ok(&refs[*r]),
+            _ => Err(format!("{} needs '{id}'", d.id)),
+        }
+    };
+    let amount = || -> Rv {
+        match d.params.iter().position(|p| p.id == "amount").and_then(|i| args[i].as_ref()) {
+            Some(e) => run(e, refs, env),
+            None => Ok(Val::num(AMOUNT.def)),
+        }
+    };
+    let time = || one(&env.var(Var::Time)?);
+    // as many different numbers (-1..1) as the value has axes, times the amount
+    let around = |v: Val, f: &dyn Fn(i64) -> f64| -> Rv {
+        let (_, n) = nums(&v)?;
+        let r = Val::Num(std::array::from_fn(|c| if c < n { f(c as i64) } else { 0.0 }), n);
+        each(&v, &each(&r, &amount()?, |a, b| a * b)?, |a, b| a + b)
+    };
+    // each axis has a line of its own
+    let axis = |seed: f64, c: i64| (seed.round() as i64).wrapping_mul(0x1_0000).wrapping_add(c);
+    let by = |v: &Val, k: f64| -> Rv { each(v, &each(&amount()?, &Val::num(k), |a, b| a * b)?, |a, b| a + b) };
+    let fade = |since: f64, release: f64| if since < 0.0 { 0.0 } else if release <= 0.0 { (since <= 0.0) as u8 as f64 } else { (-since / release).exp() };
+    if d.id == "stretch" {
+        let (speed, from, offset, now) = (num("speed")?, num("from")?, num("offset")?, time()?);
+        return env.later(within(from + (now - from) * speed + offset - now)?, &mut |env| run(base, refs, env));
+    }
+    let v = run(base, refs, env)?;
+    match d.id {
+        "shake" => {
+            let (speed, smooth, seed) = (num("speed")?, num("smooth")?, num("seed")?);
+            let x = time()? * speed;
+            let (i, f) = (x.floor().clamp(-9e15, 9e15), x - x.floor());
+            let u = if smooth <= 0.0 { 1.0 } else { (f / smooth).clamp(0.0, 1.0) };
+            let u = u * u * (3.0 - 2.0 * u);
+            around(v, &|c| {
+                let r = |i: f64| hash01(i as i64, axis(seed, c)) * 2.0 - 1.0;
+                r(i - 1.0) + (r(i) - r(i - 1.0)) * u
+            })
+        }
+        "perturb" => {
+            let (speed, detail, seed) = (num("speed")?, num("detail")?.round() as i64, num("seed")?);
+            let x = time()? * speed;
+            around(v, &|c| {
+                let (mut sum, mut all) = (0.0, 0.0);
+                for o in 0..detail {
+                    let k = 0.5f64.powi(o as i32);
+                    sum += k * noise(x / k, axis(seed, c).wrapping_add(o * 64));
+                    all += k
+                }
+                sum / all
+            })
+        }
+        "random" => {
+            let (every, seed) = (num("every")?, num("seed")?);
+            let i = (time()? / every + 1e-9).floor().clamp(-9e15, 9e15) as i64;
+            around(v, &|c| hash01(i, axis(seed, c)) * 2.0 - 1.0)
+        }
+        "follow" => {
+            let (delay, smooth, mix) = (num("delay")?, num("smooth")?, num("mix")?);
+            let s = source("source")?;
+            const N: i32 = 8;
+            let many = if smooth > 0.0 { N } else { 0 };
+            let mut sum: Option<Val> = None;
+            for k in 0..=many {
+                let back = delay + smooth * k as f64 / N as f64;
+                let x = env.later(-back, &mut |env| {
+                    env.step()?;
+                    env.get(s)
+                })?;
+                sum = Some(match sum {
+                    None => x,
+                    Some(s) => each(&s, &x, |a, b| a + b)?,
+                })
+            }
+            let w = map(&sum.unwrap_or(v.clone()), |x| x / (many + 1) as f64)?;
+            each(&v, &each(&w, &v, |w, v| (w - v) * mix)?, |a, b| a + b)
+        }
+        "audio" => {
+            let (threshold, release) = (num("threshold")?, num("release")?);
+            let s = source("source")?;
+            const N: i32 = 24;
+            let mut top = 0.0f64;
+            for k in 0..=if release > 0.0 { N } else { 0 } {
+                let back = release * 3.0 * k as f64 / N as f64;
+                let mut heard = 0.0;
+                env.later(-back, &mut |env| {
+                    env.step()?;
+                    if let Told::Number(x) = env.ask(s, Ask::Level)? {
+                        heard = x
+                    }
+                    Ok(Val::num(0.0))
+                })?;
+                top = top.max(heard * fade(back, release))
+            }
+            by(&v, ((top - threshold) / (1.0 - threshold)).max(0.0))
+        }
+        "beat" => {
+            let (release, every, offset, bpm) = (num("release")?, num("every")?.round().max(1.0), num("offset")?.round(), num("bpm")?);
+            let since = match at("source") {
+                Some(_) => match env.ask(source("source")?, Ask::Beat { every: every as i64, offset: offset as i64 })? {
+                    Told::Hit(h) => h.map(|h| h.since),
+                    Told::Number(_) => None,
+                },
+                None if bpm > 0.0 => {
+                    let x = time()? * bpm / 60.0 - offset;
+                    (x >= -1e-9).then(|| (x - ((x + 1e-9) / every).floor() * every).max(0.0) * 60.0 / bpm)
+                }
+                None => return Err("beat needs 'source' or 'bpm'".into()),
+            };
+            by(&v, since.map_or(0.0, |s| fade(s, release)))
+        }
+        "midi" => {
+            let (note, number, channel, at, release) = (num("note")?.round() as i64, num("controller")?.round() as i64, num("channel")?.round() as i64, num("at")?, num("release")?);
+            // channels are counted from 1; 0: any
+            let channel = channel - 1;
+            let a = if number >= 0 { Ask::Controller { number, channel, at } } else { Ask::Note { note, channel, at } };
+            by(&v, match env.ask(source("source")?, a)? {
+                Told::Number(x) => x,
+                Told::Hit(Some(h)) => h.strength * h.over.map_or(1.0, |o| fade(o, release)),
+                Told::Hit(None) => 0.0,
+            })
+        }
+        _ => Ok(v),
+    }
 }
 /// Names an editor can offer.
 pub fn words() -> (Vec<&'static str>, Vec<&'static str>) {
@@ -711,11 +1243,12 @@ pub fn words() -> (Vec<&'static str>, Vec<&'static str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct T;
+    /// At a moment; `slope` is a hundred times the time.
+    struct T(f64, std::cell::Cell<u32>);
     impl Env for T {
         fn var(&self, v: Var) -> Rv {
             Ok(match v {
-                Var::Time => Val::num(2.0),
+                Var::Time => Val::num(self.0),
                 Var::Value => Val::Num([1.0, 2.0, 0.0, 0.0], 2),
                 _ => Val::num(25.0),
             })
@@ -723,13 +1256,37 @@ mod tests {
         fn get(&self, r: &Ref) -> Rv {
             match &*r.param {
                 "size" => Ok(Val::Num([10.0, 20.0, 0.0, 0.0], 2)),
+                "slope" => Ok(Val::num(self.0 * 100.0)),
                 "text" => Ok(Val::Text("abc".into())),
                 p => Err(format!("no {p}")),
             }
         }
+        fn later(&self, secs: f64, f: &mut dyn FnMut(&dyn Env) -> Rv) -> Rv {
+            f(&T(self.0 + secs, Default::default()))
+        }
+        // (a level that is full from 1 s to 1.5 s, 0.8 from 3 s to 3.5 s; a beat a second; a note of half of the velocity that ended at 1.75 s; a controller)
+        fn ask(&self, _: &Ref, a: Ask) -> std::result::Result<Told, String> {
+            Ok(match a {
+                Ask::Level => Told::Number(if (3.0..3.5).contains(&self.0) { 0.8 } else { (1.0..1.5).contains(&self.0) as u8 as f64 }),
+                Ask::Beat { every, .. } => Told::Hit(Some(Hit { since: self.0.rem_euclid(every as f64), strength: 1.0, over: None })),
+                Ask::Note { note: 61, .. } => Told::Hit(None),
+                Ask::Note { .. } => Told::Hit(Some(Hit { since: 1.0, strength: 0.5, over: (self.0 > 1.75).then(|| self.0 - 1.75) })),
+                Ask::Controller { number, .. } => Told::Number(number as f64 / 100.0),
+            })
+        }
+        fn step(&self) -> std::result::Result<(), String> {
+            self.1.set(self.1.get() + 1);
+            if self.1.get() > MAX_INSIDE { Err("inside".into()) } else { Ok(()) }
+        }
+        fn done(&self) {
+            self.1.set(self.1.get() - 1)
+        }
+    }
+    fn at(t: f64, s: &str) -> Rv {
+        Expr::new(s).eval(&T(t, Default::default()))
     }
     fn ev(s: &str) -> Rv {
-        Expr::new(s).eval(&T)
+        at(2.0, s)
     }
     fn n(s: &str) -> f64 {
         one(&ev(s).unwrap_or_else(|e| panic!("{s}: {e}"))).unwrap()
@@ -802,6 +1359,10 @@ mod tests {
         }
         let deep = "(".repeat(2000) + "1" + &")".repeat(2000);
         assert!(ev(&deep).unwrap_err().contains("nests"));
+        // a long sum is not deep; what is deep for its evaluation is said
+        assert_eq!(n(&("1".to_string() + &"+1".repeat(250))), 251.0);
+        let all = "(1)".to_string() + &".x".repeat(300);
+        assert!(ev(&all).unwrap_err().contains("inside"), "{:?}", ev(&all));
         assert!(ev(&"1+".repeat(3000)).unwrap_err().contains("characters"));
         assert!(ev(&("1".to_string() + &"+1".repeat(1000))).unwrap_err().contains("terms"));
         assert!(ev(&("-".repeat(3000) + "1")).unwrap_err().contains("nests"));
@@ -818,18 +1379,155 @@ mod tests {
             (s % n as u64) as usize
         };
         let parts = [
-            "1", "2.5", "+", "-", "*", "/", "^", "(", ")", ",", "?", ":", "@", "clip", "comp/3", ".x", "[1]", "\"", "é", "中", " ", "sin(",
+            "|", "shake(", "amount:", "midi(", "@midi:1", "@track:3", ".level", "at(", "1", "2.5", "+", "-", "*", "/", "^", "(", ")", ",", "?", ":", "@", "clip", "comp/3", ".x", "[1]", "\"", "é", "中", " ", "sin(",
             "vec(", "&&", "&", "!", "<", "=", "value", "this", "e", ".",
         ];
         for _ in 0..20_000 {
             let t: String = (0..next(24)).map(|_| parts[next(parts.len())]).collect();
             let e = Expr::new(&t);
-            let _ = e.eval(&T);
+            let _ = e.eval(&T(1.0, Default::default()));
             let _ = e.renumbered(&|i| i + 1);
         }
     }
+    /// What every modifier makes, against its formula.
+    #[test]
+    fn modifiers() {
+        let r = |i: i64, seed: i64| hash01(i, seed * 0x1_0000) * 2.0 - 1.0;
+        let s = |u: f64| u * u * (3.0 - 2.0 * u);
+        for (t, e, want) in [
+            // shake: a place every quarter of a second, half of the way moving, then still
+            (2.0625, "5 | shake(amount: 3, speed: 4, smooth: 0.5, seed: 7)", 5.0 + 3.0 * (r(7, 7) + (r(8, 7) - r(7, 7)) * s(0.5))),
+            (2.2, "5 | shake(3, 4, 0.5, 7)", 5.0 + 3.0 * r(8, 7)),
+            (2.01, "5 | shake(3, 4, 0, 7)", 5.0 + 3.0 * r(8, 7)),
+            (2.25, "5 | shake(3, 4, 1)", 5.0 + 3.0 * r(8, 1)),
+            (1.0, "5 | shake(speed: 0)", 5.0 + 10.0 * r(-1, 1)),
+            // perturb: octaves of noise
+            (1.3, "5 | perturb(4, 2, 1, 3)", 5.0 + 4.0 * noise(2.6, 3 << 16)),
+            (1.3, "5 | perturb(4, 2, 2, 3)", 5.0 + 4.0 * (noise(2.6, 3 << 16) + 0.5 * noise(5.2, (3 << 16) + 64)) / 1.5),
+            (1.3, "5 | random(2, 0.5, 9)", 5.0 + 2.0 * r(2, 9)),
+            (1.4999, "5 | random(2, 0.5, 9)", 5.0 + 2.0 * r(2, 9)),
+            (1.5, "5 | random(2, 0.5, 9)", 5.0 + 2.0 * r(3, 9)),
+            // follow: late, averaged, in part
+            (2.0, "5 | follow(@clip:3.slope, delay: 0.5)", 150.0),
+            (2.0, "5 | follow(@clip:3.slope, delay: 0.5, smooth: 1)", 100.0),
+            (2.0, "10 | follow(@clip:3.slope, 0.5, mix: 0.25)", 45.0),
+            (2.0, "10 | follow(@clip:3.slope, -0.5)", 250.0),
+            // stretch: what stands before it, at another time
+            (2.0, "time | stretch(3)", 6.0),
+            (2.0, "time | stretch(0.5, from: 1)", 1.5),
+            (2.0, "time | stretch(1, offset: -0.25)", 1.75),
+            (2.0, "@clip:3.slope | stretch(2) | stretch(2)", 800.0),
+            (2.0, "(time | stretch(2)) + time", 6.0),
+            // audio: the level, and its way down
+            (1.25, "5 | audio(@track:3, amount: 8)", 13.0),
+            (0.5, "5 | audio(@clip, 8)", 5.0),
+            (1.6, "5 | audio(@timeline, 8, release: 0)", 5.0),
+            // (looked at every 0.1 s backwards: the loudest of it, as much as it has faded)
+            (1.95, "5 | audio(@clip:4, 8, release: 0.8)", 5.0 + 8.0 * (-0.5f64 / 0.8).exp()),
+            (1.25, "5 | audio(@track:3, 8, threshold: 0.5)", 13.0),
+            (3.25, "5 | audio(@track:3, 8, threshold: 0.6)", 9.0),
+            // beat: of what is heard, of a tempo
+            (2.5, "5 | beat(@timeline, 8, 0.5)", 5.0 + 8.0 * (-1.0f64).exp()),
+            (2.5, "5 | beat(@timeline, 8, 0.5, every: 2)", 5.0 + 8.0 * (-1.0f64).exp()),
+            (1.5, "5 | beat(bpm: 120, amount: 8, release: 0.25)", 13.0),
+            (1.6, "5 | beat(bpm: 120, amount: 8, release: 0.25)", 5.0 + 8.0 * (-0.1f64 / 0.25).exp()),
+            (1.6, "5 | beat(bpm: 120, amount: 8, release: 0.25, every: 2)", 5.0 + 8.0 * (-0.6f64 / 0.25).exp()),
+            (1.6, "5 | beat(bpm: 120, amount: 8, release: 0.25, every: 2, offset: 1)", 5.0 + 8.0 * (-0.1f64 / 0.25).exp()),
+            (0.25, "5 | beat(bpm: 120, amount: 8, offset: 4)", 5.0),
+            // midi
+            (1.0, "5 | midi(@midi:4, 8)", 9.0),
+            (2.0, "5 | midi(@midi:4, 8, release: 0.5)", 5.0 + 4.0 * (-0.5f64).exp()),
+            (2.0, "5 | midi(@midi:4, 8, note: 61)", 5.0),
+            (2.0, "5 | midi(@midi:4, 8, controller: 25)", 7.0),
+            // one after the other; named or by place; anything as an amount
+            (1.25, "1 | audio(@track:3, 8) | midi(@midi:4, 2)", 10.0),
+            (1.25, "1 | audio(@track:3, amount: @clip:3.slope / 25)", 6.0),
+            (2.0, "at(@clip:3.slope, 0.5)", 50.0),
+            (2.0, "at(@clip:3.slope, time - 0.5) - at(time, 7)", 143.0),
+        ] {
+            let got = one(&at(t, e).unwrap_or_else(|w| panic!("{e}: {w}"))).unwrap();
+            assert!((got - want).abs() < 1e-9, "{e} at {t} = {got}, want {want}");
+            // the same text again, the same number (seeds, not chance)
+            assert_eq!(at(t, e).unwrap(), Val::num(got), "{e}");
+        }
+        // every axis goes its own way, and an amount of two numbers is of two axes
+        let Val::Num(v, 2) = at(1.3, "value | shake(vec(1, 0), 4)").unwrap() else { panic!() };
+        assert!(v[1] == 2.0 && v[0] != 1.0);
+        let Val::Num(v, 2) = at(1.3, "value | shake(100, 4, seed: 2)").unwrap() else { panic!() };
+        assert!((v[0] - 1.0 - (v[1] - 2.0)).abs() > 1.0, "{v:?}");
+        let Val::Num(w, 2) = at(1.3, "value | shake(100, 4, seed: 3)").unwrap() else { panic!() };
+        assert!((v[0] - w[0]).abs() > 1.0, "another seed, another way");
+        // a shake that never rests has no jumps
+        let mut last = n("0 | shake(1, 4)");
+        for i in 0..4000 {
+            let x = one(&at(2.0 + i as f64 / 4000.0, "0 | shake(1, 4)").unwrap()).unwrap();
+            assert!((x - last).abs() < 0.004 && x.abs() <= 1.0, "{i}: {last} {x}");
+            last = x
+        }
+        for (s, says) in [
+            ("value | wobble(1)", "unknown modifier 'wobble'"),
+            ("value | shake(sped: 1)", "has no 'sped'; it has amount, speed, smooth, seed"),
+            ("value | shake(1, amount: 2)", "two values for 'amount'"),
+            ("value | shake(1, 2, 3, 4, 5)", "at most 4 arguments"),
+            ("value | follow()", "needs 'source'"),
+            ("value | follow(@timeline.level)", "is a parameter"),
+            ("value | follow(3)", "is a parameter"),
+            ("value | audio(@clip:3.opacity)", "no parameter is expected"),
+            ("value | audio(@midi:3)", "@track:3 or @timeline"),
+            ("value | midi(@track:3)", "@midi:4"),
+            ("value | audio()", "needs 'source'"),
+            ("value | beat()", "needs 'source' or 'bpm'"),
+            ("shake(1)", "stands behind what it changes"),
+            ("@track:3.volume", "has no 'volume': it has level, db, beat, beats, bar"),
+            ("@midi:3.level", "has no 'level'"),
+            ("@track:3", "'.parameter'"),
+            ("value | shake(\"a\")", "cannot be calculated"),
+            ("at(1, 1e9)", "too far away"),
+            ("value | random(every: 1 / 0)", "is not a number"),
+        ] {
+            let e = ev(s).unwrap_err();
+            assert!(e.contains(says), "{s}: {e}");
+        }
+        let many = "1".to_string() + &" | shake(1)".repeat(MAX_MODS + 1);
+        assert!(ev(&many).unwrap_err().contains("modifiers"));
+        assert!(ev(&("1".to_string() + &" | shake(1)".repeat(MAX_MODS))).is_ok());
+        // every modifier is named with its arguments, defaults lie in their ranges
+        for m in &MODS {
+            assert!(m.params.iter().all(|p| p.def >= p.range[0] && p.def <= p.range[1]), "{}", m.id);
+            assert!(!m.zh.is_empty() && !m.does.is_empty() && !m.does_zh.is_empty());
+        }
+    }
+    #[test]
+    fn a_formula_is_a_value_and_modifiers() {
+        for (text, base, mods, again) in [
+            ("value", "value", vec![], "value"),
+            (" 1 + 2 |shake( 3,seed:4 )| beat(bpm:120)", "1 + 2", vec!["shake(amount: 3, seed: 4)", "beat(bpm: 120)"], "1 + 2 | shake(amount: 3, seed: 4) | beat(bpm: 120)"),
+            ("(value | shake(1)) * 2 | follow(@clip:3.x, smooth: (1 | shake(2)))", "(value | shake(1)) * 2", vec!["follow(source: @clip:3.x, smooth: (1 | shake(2)))"], "(value | shake(1)) * 2 | follow(source: @clip:3.x, smooth: (1 | shake(2)))"),
+            ("1 || 0", "1 || 0", vec![], "1 || 0"),
+            ("1 +", "1 +", vec![], "1 +"),
+        ] {
+            let s = Stages::of(text);
+            assert_eq!((s.base.as_str(), s.mods.iter().map(Stage::text).collect::<Vec<_>>(), s.text()), (base, mods.iter().map(|m| m.to_string()).collect(), again.to_string()), "{text}");
+            assert_eq!(Stages::of(&s.text()), s);
+            assert_eq!(Expr::new(text).stages(), s);
+        }
+        let mut s = Stages::of("value | shake(3, seed: 4)");
+        s.mods[0].set(1, Some("8".into()));
+        s.mods[0].set(0, None);
+        assert_eq!((s.text(), s.mods[0].arg(3), s.mods[0].arg(0)), ("value | shake(speed: 8, seed: 4)".into(), Some("4"), None));
+    }
     #[test]
     fn references() {
+        let e = Expr::new("@clip:3.level + @track:9.db | audio(@track:9) | midi(@midi:4) | follow(@clip:3.opacity) | beat(@timeline)");
+        assert_eq!(e.error(), None);
+        assert_eq!(e.refs().iter().map(Ref::is_signal).collect::<Vec<_>>(), [true, true, true, true, false, true]);
+        let to = e.mapped(&|w| match w {
+            Who::Track(t) => Who::Track(t + 1),
+            Who::Score(t) => Who::Score(t + 2),
+            Who::Clip(t) => Who::Clip(t + 3),
+            w => w,
+        });
+        assert_eq!(&*to.text, "@clip:6.level + @track:10.db | audio(@track:10) | midi(@midi:6) | follow(@clip:6.opacity) | beat(@timeline)");
         let e = Expr::new("@comp/7.center.x + @comp/12.size + @comp:5/7.center");
         assert_eq!(e.refs().len(), 3);
         assert_eq!(&*e.renumbered(&|i| i + 100).text, "@comp/107.center.x + @comp/112.size + @comp:5/7.center");

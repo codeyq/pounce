@@ -111,7 +111,8 @@ pub fn with_handles(p: &mut Project, seq: Id, tracks: &[Id], handles: Time, betw
     all_or_nothing(p, |p| {
         let name = if name.is_empty() { format!("{} handles", s.name) } else { name.into() };
         let mut out = Built { seq: new_sequence(p, &name, s.rate, s.width, s.height, 1, 0)?, ..Default::default() };
-        p.seq_mut(out.seq)?.start_tc = s.start_tc;
+        let q = p.seq_mut(out.seq)?;
+        (q.start_tc, q.sphere, q.stereo) = (s.start_tc, s.sphere, s.stereo);
         let track = p.seq(out.seq).and_then(|q| q.video.first()).context("track")?.id;
         let mut at = Time::ZERO;
         for c in &usable {

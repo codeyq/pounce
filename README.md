@@ -18,7 +18,7 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 
 ![Edit page: media pool, viewer, inspector and timeline](docs/images/edit-en.jpg)
 
-**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them, in twelve milestones. 488 of them are finished (81.4 % when weighted by use) and 84 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
+**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them, in twelve milestones. 534 of them are finished (84.3 % when weighted by use) and 87 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
@@ -29,7 +29,7 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 | Effects and compositions | About eighty effects, masks drawn by hand, synthetic focus and haze by estimated depth, stylised looks, covering faces, plates and screens; compositions as graphs of some 180 nodes with keys, paint, shapes, warps, passes, Cryptomatte and nodes programmed by you |
 | Colour | Managed colour for camera logs, ACES 2.0, or a LUT of your choice, or neither; a graph of nodes, shared nodes; primaries, log wheels, HDR zones, curves, colour slices and warps, qualifiers, windows, outlines of people and things, tracking, matching, colour charts, stills, memories, sizing, CDL, scopes |
 | Audio | Mixer with buses, groups and links, folders and layers of tracks, mono, stereo, 5.1 and 7.1 mains, a control room, automation, equaliser, dynamics, reverb, restoration, matching of recordings, warp markers, ducking, loudness measurement and normalising, Audio Units, cutting of silence |
-| Deliver | A queue; H.264, HEVC, ProRes, image sequences (PNG, TIFF, EXR, DPX, Cineon), animated pictures and sound files (WAV, AIFF, M4A, FLAC, MP3); SDR, PQ and HLG; copying of what is untouched, patches of finished files; EDL, FCPXML, OTIO, XML, conforming, plates for visual effects; a check of the file after it is written, and for flashes |
+| Deliver | A queue; H.264, HEVC, AV1, VP9, ProRes, MP4, MOV, WebM, MKV and HLS, image sequences (PNG, TIFF, EXR, DPX, Cineon), animated pictures and sound files (WAV, AIFF, M4A, FLAC, MP3); SDR, PQ and HLG; copying of what is untouched, patches of finished files; EDL, FCPXML, OTIO, XML, conforming, plates for visual effects; a check of the file after it is written, and for flashes |
 
 | Colour | Audio |
 |---|---|

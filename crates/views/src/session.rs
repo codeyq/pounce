@@ -187,6 +187,8 @@ pub enum Axis {
 pub const FILE_ID: Id = (1 << 53) - 1;
 /// Id of a reel on the source side.
 pub const REEL_ID: Id = (1 << 53) - 2;
+/// A timeline on the source side.
+pub const LINE_ID: Id = (1 << 53) - 3;
 /// Media item in the source side of the viewer with its own marks.
 #[derive(Clone, Debug, Default)]
 pub struct Source {
@@ -195,12 +197,21 @@ pub struct Source {
     pub file: Option<Arc<MediaItem>>,
     /// A bin as one continuous clip.
     pub reel: Option<Reel>,
+    /// A timeline of the project, as it was when it was looked at; `media` is `LINE_ID` then.
+    pub line: Option<(Id, SequenceRef)>,
     /// In and out per media item, media time.
     pub marks: HashMap<Id, (Option<Time>, Option<Time>)>,
     /// Last position per media item.
     pub pos: HashMap<Id, Time>,
     /// What the shown timeline was made from.
     seen: Option<(Arc<MediaItem>, ColorSettings)>,
+}
+/// A timeline as an item.
+fn line_item(q: &Sequence) -> Arc<MediaItem> {
+    let total = q.duration();
+    let v = VideoStream { width: q.width, height: q.height, rate: q.rate, frames: q.rate.to_frame(total), duration: total, par: 1.0, ..Default::default() };
+    let audio = q.audio.iter().map(|_| AudioStream { duration: total, channels: 2, sample_rate: q.sample_rate, ..Default::default() }).collect();
+    Arc::new(MediaItem { id: LINE_ID, name: q.name.clone(), info: MediaInfo { duration: total, video: vec![v], audio, ..Default::default() }, ..Default::default() })
 }
 /// A bin as one continuous clip on the source side (`reel.…`).
 #[derive(Clone, Debug)]
@@ -626,6 +637,9 @@ impl Session {
     fn refresh_source(&mut self) {
         if self.source.reel.is_some() {
             return self.refresh_reel();
+        }
+        if self.source.line.is_some() {
+            return self.refresh_line();
         }
         let Some(m) = self.source_item().filter(|_| self.source.media != 0 && self.skimmed.is_none()) else { return };
         match &self.source.seen {
@@ -1242,6 +1256,7 @@ impl Session {
             Some(Obj::Media(_)) => self.source.media != 0,
             Some(Obj::File(f)) => self.source.file.as_ref().is_some_and(|m| *m.path == **f),
             Some(Obj::Bin(b)) => self.source.reel.as_ref().is_some_and(|r| r.bin == *b),
+            Some(Obj::Timeline(i)) => self.source.line.as_ref().is_some_and(|l| l.0 == *i),
             _ => false,
         };
         if source { Axis::Source } else { Axis::Timeline }
@@ -1353,6 +1368,7 @@ impl Session {
         pb.pause();
         pb.set_program(Some(Program { project: p, seq: s.id }));
         let seen = self.reel_seen(&pieces);
+        self.source.line = None;
         self.source.reel = Some(Reel { bin, order, pieces, rev: self.f.rev, seen });
         (self.source.media, self.source.file, self.source.seen) = (REEL_ID, Some(item), None);
         let at = match here.and_then(|(m, inside)| self.source.reel.as_ref()?.pieces.iter().find(|x| x.media == m.id).map(|x| x.start + inside)) {
@@ -1426,8 +1442,44 @@ impl Session {
             self.app.engine.source.set_program(None);
         }
     }
+    /// Show a timeline of the project on the source side: it is cut from as it is.
+    pub fn show_timeline(&mut self, id: Id) -> bool {
+        let Some(q) = self.f.p.seq(id).cloned() else { return false };
+        if self.source.line.as_ref().is_some_and(|l| l.0 == id) && self.app.engine.source.program().is_some() {
+            return true;
+        }
+        self.end_skim();
+        let pb = self.app.engine.source.clone();
+        if self.source.media != 0 && self.source.media != LINE_ID {
+            self.source.pos.insert(self.source.media, pb.position());
+        }
+        pb.pause();
+        pb.set_program(Some(Program { project: self.f.p.clone(), seq: id }));
+        self.source.reel = None;
+        (self.source.media, self.source.file, self.source.seen) = (LINE_ID, Some(line_item(&q)), None);
+        self.source.line = Some((id, q));
+        pb.seek(Time::ZERO, false);
+        true
+    }
+    /// It follows what is done to the timeline, and goes with it.
+    fn refresh_line(&mut self) {
+        let Some((id, seen)) = self.source.line.clone().filter(|_| self.skimmed.is_none()) else { return };
+        match self.f.p.seq(id).cloned() {
+            Some(q) if Arc::ptr_eq(&q, &seen) => {}
+            Some(q) => {
+                self.source.file = Some(line_item(&q));
+                self.app.engine.source.set_program(Some(Program { project: self.f.p.clone(), seq: id }));
+                self.source.line = Some((id, q));
+            }
+            None => {
+                self.source = Source { marks: std::mem::take(&mut self.source.marks), pos: std::mem::take(&mut self.source.pos), ..Default::default() };
+                self.app.engine.source.set_program(None);
+            }
+        }
+    }
     fn put_source(&mut self, m: &MediaItem, id: Id) {
         self.source.reel = None;
+        self.source.line = None;
         self.end_skim();
         let pb = self.app.engine.source.clone();
         if self.source.media != 0 && self.source.media != id {
@@ -1443,6 +1495,9 @@ impl Session {
     /// Source in and out in media time.
     /// Those of a media item are part of the project (`media_set mark`); a file that is only looked at keeps them here.
     pub fn source_marks(&self) -> (Option<Time>, Option<Time>) {
+        if let Some(q) = self.source.line.as_ref().and_then(|l| self.f.p.seq(l.0)) {
+            return (q.mark_in, q.mark_out);
+        }
         match self.f.p.media.get(&self.source.media) {
             Some(m) => (m.mark_in, m.mark_out),
             None => self.source.marks.get(&self.source.media).copied().unwrap_or_default(),

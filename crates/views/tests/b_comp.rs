@@ -384,7 +384,7 @@ fn routers_are_points_of_a_wire() {
 fn new_kinds_are_in_the_menu() {
     let mut r = R::new();
     let l = r.g().nodes[0].id;
-    for kind in ["filter.defocus", "gen.sky", "shape.star", "warp.displace", "channel.swizzle", "time.average", "custom", "paint"] {
+    for kind in ["filter.defocus", "gen.sky", "shape.star", "warp.displace", "channel.swizzle", "time.average", "custom", "paint", "mat.plain"] {
         r.t.sh.s.set_sub(Obj::CompNode(r.comp, l));
         r.t.frames(4);
         let n = r.steps();
@@ -413,6 +413,111 @@ fn new_kinds_are_in_the_menu() {
     }
 }
 
+// ------------------------------------------------------------------ comp-3d-scene
+/// Something in space is added to what is drawn, is seen there while it is lit, and is one step; a light joins it, a material goes onto the thing that is chosen.
+#[test]
+fn things_in_space_stand_where_they_are_drawn() {
+    let mut r = R::new();
+    let l = r.g().nodes[0].id;
+    let lit = |r: &mut R, node: Id, cat: &str, kind: &str| -> (usize, String) {
+        r.t.sh.s.set_sub(Obj::CompNode(r.comp, node));
+        r.t.frames(4);
+        r.run(&format!("rclick nodes/graph/node.{node}"));
+        let add = r.t.hl.tree().nodes.iter().find(|n| n.path.ends_with("popup/sub.0")).map(|n| n.path.clone()).unwrap();
+        r.run(&format!("click {add}"));
+        let p = r.path(&format!("/sub.{cat}"));
+        r.run(&format!("click {p}"));
+        let p = r.path(&format!("/add:{kind}"));
+        r.run(&format!("hover {p}"));
+        r.t.pass(0.3);
+        r.t.frames(4);
+        let seen = r.t.sh.s.app.engine.playback.program().expect("a program").project.comp(r.comp).unwrap().clone();
+        (seen.nodes.len(), p)
+    };
+    let n = r.steps();
+    let (many, p) = lit(&mut r, l, "three", "3d.shape");
+    assert_eq!((many, r.steps()), (3, n), "the solid and what draws it are seen, and only looked at");
+    let program = r.t.sh.s.app.engine.playback.program().unwrap().project.comp(r.comp).unwrap().clone();
+    let drawn = program.node(program.output).unwrap();
+    assert!(drawn.kind == "3d.render" && drawn.inputs.contains(&l), "over the footage");
+    r.run(&format!("click {p}"));
+    assert_eq!((r.steps(), r.g().nodes.len()), (n + 1, 3));
+    let g = r.g();
+    let solid = g.nodes.iter().find(|n| n.kind == "3d.shape").unwrap().id;
+    let draw = g.nodes.iter().find(|n| n.kind == "3d.render").unwrap().id;
+    assert!(g.output == draw && g.find(draw).unwrap().input(0) == solid);
+    // a light: the two become a merge
+    let (many, p) = lit(&mut r, solid, "three", "3d.light");
+    assert_eq!(many, 5);
+    r.run(&format!("click {p}"));
+    let g = r.g();
+    let merge = g.find(g.find(draw).unwrap().input(0)).unwrap().clone();
+    let light = g.nodes.iter().find(|n| n.kind == "3d.light").unwrap().id;
+    assert!(merge.kind == "3d.merge" && merge.inputs == [solid, light] && r.steps() == n + 2, "{:?}", merge.inputs);
+    // a camera comes into the same one
+    let (_, p) = lit(&mut r, solid, "three", "3d.camera");
+    r.run(&format!("click {p}"));
+    assert_eq!(r.g().find(merge.id).unwrap().inputs.len(), 3);
+    // a material goes onto the solid
+    let (_, p) = lit(&mut r, solid, "material", "mat.pbr");
+    r.run(&format!("click {p}"));
+    let g = r.g();
+    let mat = g.nodes.iter().find(|n| n.kind == "mat.pbr").unwrap().id;
+    assert_eq!(g.find(solid).unwrap().input(0), mat);
+    for _ in 0..4 {
+        r.undo()
+    }
+    assert_eq!(r.g().nodes.len(), 1)
+}
+/// A model is asked for as a file, and stands in the scene; a camera is written where the panel says.
+#[test]
+fn models_come_from_files_and_cameras_go_there() {
+    let mut r = R::new();
+    let l = r.g().nodes[0].id;
+    let file = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../three/tests/files/more.usdc"));
+    r.t.hl.platform().open_answers.push_back(vec![file.clone()]);
+    r.menu(l, &["popup/sub.0", "/sub.three", "/add:3d.model"]);
+    r.t.frames(60);
+    let g = r.g();
+    let m = g.nodes.iter().find(|n| n.kind == "3d.model").unwrap_or_else(|| panic!("no model: {:?}", g.nodes.iter().map(|n| &n.kind).collect::<Vec<_>>()));
+    assert!(m.params.text("path").ends_with("more.usdc") && m.label == "more" && g.nodes.iter().any(|n| n.kind == "3d.render" && n.input(0) == m.id));
+    let id = m.id;
+    let out = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/scratch/views-camera.usda"));
+    let _ = std::fs::remove_file(&out);
+    r.t.hl.platform().save_answers.push_back(Some(out.clone()));
+    r.menu(id, &["/space.export"]);
+    r.t.frames(60);
+    assert!(std::fs::read_to_string(&out).unwrap().contains("def Camera"));
+    // a camera can be tracked from here: what cannot be says why
+    let c = r.add("3d.camera", json!({}));
+    r.t.frames(8);
+    r.menu(c, &["/space.solve"]);
+    r.t.frames(60);
+    assert!(!r.g().find(c).unwrap().params.animated("position"), "a solid has no footage")
+}
+/// title-3d by hand: the sections are in the Inspector, the switch makes bodies in one step.
+#[test]
+fn a_title_is_made_of_bodies_in_the_inspector() {
+    let mut r = R::new();
+    let o = r.call("title", json!({"op": "add", "text": "AB", "at": 0, "dur": 2}));
+    let id: Id = o["clip"].as_str().unwrap()[5..].parse().unwrap();
+    r.t.sh.s.page = Page::Edit;
+    r.t.sh.s.click(Obj::Clip(id), None);
+    r.t.frames(12);
+    // the sections lie far down
+    let find = |r: &R, end: &str| r.t.hl.tree().nodes.iter().find(|n| n.path.ends_with(end)).map(|n| n.path.clone());
+    for x in ["title∕d3", "title∕d3_camera", "title∕d3_light"] {
+        assert!(find(&r, &format!("scroll/{x}")).is_some(), "{x}\n{}", r.t.hl.dump())
+    }
+    let on = |r: &R| r.t.sh.s.app.engine.doc.snapshot().active().unwrap().clip(id).unwrap().gen_params.float(schemas::title(), "d3", Time::ZERO);
+    let n = r.steps();
+    let switch = find(&r, "title∕d3/enable").unwrap_or_else(|| panic!("no switch\n{}", r.t.hl.dump()));
+    r.reveal(&switch);
+    r.run(&format!("click {switch}"));
+    assert_eq!((on(&r), r.steps()), (1.0, n + 1));
+    r.undo();
+    assert_eq!(on(&r), 0.0)
+}
 // ------------------------------------------------------------------ comp-custom
 #[test]
 fn a_program_is_typed_in_the_inspector() {

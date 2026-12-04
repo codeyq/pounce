@@ -106,7 +106,7 @@ fn bits(set: &ExportSettings) -> u32 {
     use pn_media::{AudioCodec::*, ImageFormat, VideoCodec};
     match set.kind {
         Kind::Movie => match set.codec {
-            VideoCodec::H264 | VideoCodec::Hevc => 8,
+            VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1 | VideoCodec::Vp9 => 8,
             VideoCodec::Prores4444 | VideoCodec::Prores4444Xq => 12,
             _ => 10,
         },

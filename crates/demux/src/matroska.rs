@@ -84,7 +84,7 @@ struct Trk {
 }
 /// One frame: file position, size, pts in ns, duration in ns (0 = unknown), keyframe, ns at its end that are not heard.
 #[derive(Copy, Clone)]
-struct Blk { at: u64, size: u32, pts: i64, dur: i64, key: bool, pad: i64 }
+struct Blk { at: u64, size: u32, pts: i64, dur: i64, key: bool, pad: i64, lead: Option<[u8; 2]> }
 
 pub fn make_esds(asc: &[u8]) -> Vec<u8> {
     let n = asc.len().min(64) as u8;
@@ -125,10 +125,16 @@ fn entry(d: &[u8], id: u32) -> Option<Trk> {
             o.top_field_first = !matches!(ku(v, 0x9d), Some(6 | 9));
         }
         o.alpha = ku(v, 0x53c0) == Some(1);
-        if let Some(p) = kid(v, 0x7670) {
+        let kind = kid(v, 0x7670).and_then(|p| ku(p, 0x7671)).unwrap_or(0);
+        if let Some(p) = kid(v, 0x7670).filter(|_| kind == 0) {
             let roll = kf(p, 0x7675).unwrap_or(0.);
             // pose roll is counter-clockwise
             o.rotation = ((-roll / 90.).round() as i64).rem_euclid(4) as u16 * 90;
+        }
+        let p = kid(v, 0x7670).unwrap_or(&[]);
+        let pose = [0x7673, 0x7674, 0x7675].map(|id| kf(p, id).unwrap_or(0.));
+        if let Some(s) = crate::around::matroska(kind, kid(p, 0x7672).unwrap_or(&[]), pose, ku(v, 0x53b8).unwrap_or(0)) {
+            o.projection = s
         }
         if let Some(c) = kid(v, 0x55b0) {
             let g = |id| ku(c, id).unwrap_or(2).min(255) as u16;
@@ -257,6 +263,7 @@ fn entry(d: &[u8], id: u32) -> Option<Trk> {
                 a.sample_rate = 48000.;
                 a.cookie = private.to_vec();
             }
+            "vorbis" => a.cookie = private.to_vec(),
             "alac" => {
                 a.cookie = private.to_vec();
                 if private.len() >= 24 {
@@ -364,7 +371,9 @@ fn block(b: &[u8], e: El, ts: i64, scale: i64, key: Option<bool>, dur: i64, out:
     let total = e.len.saturating_sub(n as u64 + 3);
     let mut add = |at: u64, size: u64| {
         if size <= u32::MAX as u64 {
-            out.push((num, Blk { at, size: size as u32, pts: if out.last().is_some_and(|l| l.0 == num && l.1.pts == pts && l.1.at < at && at < e.end()) { i64::MIN } else { pts }, dur, key, pad: 0 }));
+            // the first two bytes, where they came along with the header (a packet of Opus says in them how long it is)
+            let lead = at.checked_sub(e.at).and_then(|k| b.get(k as usize..)?.first_chunk().copied()).filter(|_| size > 1);
+            out.push((num, Blk { lead, at, size: size as u32, pts: if out.last().is_some_and(|l| l.0 == num && l.1.pts == pts && l.1.at < at && at < e.end()) { i64::MIN } else { pts }, dur, key, pad: 0 }));
         }
     };
     let lace = flags >> 1 & 3;
@@ -628,11 +637,11 @@ fn finish(r: &Reader, t: &mut Trk, scale: i64) -> Option<i64> {
     let frames = |i: usize, x: &Blk| -> i64 {
         match t.t.codec.as_str() {
             "pcm" if a.bytes_per_frame > 0 => (x.size / a.bytes_per_frame) as i64,
-            "opus" => opus_frames(&r.read_some(x.at, 2)),
+            "opus" => opus_frames(&x.lead.map_or_else(|| r.read_some(x.at, x.size.min(2) as usize), |l| l.to_vec())),
             "aac" | "ac3" | "eac3" | "mp3" | "mp2" | "alac" | "flac" | "dts" if a.frames_per_packet > 0 => a.frames_per_packet as i64,
             _ if x.dur > 0 => to(x.dur),
             _ if t.default_dur > 0 => to(t.default_dur as i64),
-            _ => b.get(i + 1).filter(|n| n.pts > x.pts).map_or(0, |n| to(n.pts - x.pts)),
+            _ => b.get(i + 1).filter(|n| n.pts > x.pts).map_or(0, |n| to(n.pts.saturating_sub(x.pts))),
         }
         .clamp(0, 1 << 24)
     };
@@ -640,11 +649,17 @@ fn finish(r: &Reader, t: &mut Trk, scale: i64) -> Option<i64> {
     let mut samples: Vec<Sample> = Vec::with_capacity(b.len());
     // the last packet of lossless sound is mostly shorter, and says so
     let last = b.last().and_then(|x| codec::packet_frames(&t.t.codec, &r.read_some(x.at, x.size.min(32) as usize))).map(|n| (b.len() - 1, n as i64));
-    let opus = t.t.codec == "opus";
+    // (nothing but the last packet itself says how long it is where the file does not)
+    let last = last.or_else(|| {
+        let s = pn_vorbis::laced(&a.cookie).filter(|_| t.t.codec == "vorbis").and_then(|h| pn_vorbis::Setup::new(h[0], h[2]).ok())?;
+        let of = |x: &Blk| s.block(&r.read_some(x.at, 2));
+        let (x, before) = (b.last().filter(|x| x.dur <= 0)?, b.get(b.len().checked_sub(2)?)?);
+        Some((b.len() - 1, (of(before)? / 4 + of(x)? / 4) as i64))
+    });
+    let own = last.filter(|_| t.t.codec == "vorbis");
     for (i, x) in b.iter().enumerate() {
-        // Opus packet sizes vary rarely; reading each header would defeat lazy opening
-        let n = if opus && i > 8 { samples.last().map_or(960, |s| s.dur as i64) } else { frames(i, x) };
-        let n = last.filter(|l| l.0 == i && l.1 < n).map_or(n, |l| l.1);
+        let n = frames(i, x);
+        let n = last.filter(|l| l.0 == i && (l.1 < n || own.is_some())).map_or(n, |l| l.1);
         if x.pts != i64::MIN {
             let want = to(x.pts - t.delay - first);
             if (want - p).abs() > rate / 250 {
@@ -677,5 +692,6 @@ pub fn opus_frames(b: &[u8]) -> i64 {
         12..=15 => [480, 960][(t >> 3 & 1) as usize],
         c => [120, 240, 480, 960][(c & 3) as usize],
     };
-    per * match t & 3 { 0 => 1, 1 | 2 => 2, _ => (b.get(1).copied().unwrap_or(1) & 63).max(1) as i64 }
+    // (3.2.5: 120 ms at most)
+    (per * match t & 3 { 0 => 1, 1 | 2 => 2, _ => (b.get(1).copied().unwrap_or(1) & 63).max(1) as i64 }).min(5760)
 }

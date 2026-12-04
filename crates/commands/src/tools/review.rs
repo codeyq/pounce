@@ -138,9 +138,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "import" | "collect" => {
             let path = abs_path(a.need("path")?);
-            let x = std::fs::metadata(&path).map_err(|e| anyhow!("{}: {}", path.display(), pn_engine::walk::why(&e)))?;
-            ensure!(x.len() <= 4 << 30, "{} is too large", path.display());
-            let b = std::fs::read(&path)?;
+            let b = pn_base::bounded::read(&path, 4 << 30).map_err(|e| anyhow!("{}: {}", path.display(), pn_engine::walk::why(&e)))?;
             let mut m = review::Merged::default();
             let info = edit("Take comments", &mut |s| {
                 m = review::read_with(&b, s, a.str("password").unwrap_or("")).with_context(|| format!("cannot read {}", path.display()))?;
@@ -235,7 +233,7 @@ fn publish(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
     for m in &movies {
         let name = file_stem(&m.to_string_lossy()).to_string();
         let movie = if embed {
-            Movie::Inside(kind_of(m)?, std::fs::read(m).with_context(|| format!("cannot read {}", m.display()))?)
+            Movie::Inside(kind_of(m)?, pn_base::bounded::read(m, 1 << 30).with_context(|| format!("cannot read {}", m.display()))?)
         } else {
             let file = m.file_name().context("no name")?;
             let there = dir.join(file);

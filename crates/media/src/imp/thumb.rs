@@ -1,6 +1,6 @@
 //! Poster and filmstrip pictures.
 use pn_base::numbered::Numbered;
-use super::{convert, image, movie::Movie, open_movie, stills};
+use super::{cdng, convert, image, movie::Movie, open_movie, stills};
 use crate::*;
 use parking_lot::Mutex;
 use std::path::PathBuf;
@@ -52,6 +52,13 @@ pub fn thumbnail(path: &Path, stream: u32, t: Time, max_w: u32, max_h: u32, exac
             }
             return image::thumbnail(path, max_w, max_h, d);
         };
+        // (the mosaic of a film of a sensor is read here sooner than the system develops it)
+        if cdng::is_film(path) {
+            let s = super::open_video(path, 0, OpenOptions { decode: *d, ..Default::default() })?;
+            if s.info().codec == cdng::CODEC {
+                return convert::to_bgra(&*s.get(s.frame_at(t))?, 0, false, 1.0, max_w, max_h);
+            }
+        }
         let n = Numbered::any(path).with_context(|| format!("{} has no number", path.display()))?;
         // (not all of them are looked for, for one small picture)
         let (rate, shape) = match (d.rate.or(rate), shape) {

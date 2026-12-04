@@ -141,7 +141,7 @@ impl Shape {
         if plain && c.retime == RetimeMode::Nearest {
             return None;
         }
-        if c.retime == RetimeMode::OpticalFlow {
+        if matches!(c.retime, RetimeMode::OpticalFlow | RetimeMode::Ml) {
             notes.approximated("optical flow: written as frame blending", at);
         }
         let variable = c.freeze || c.remap.len() > 1;

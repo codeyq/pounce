@@ -21,6 +21,8 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "point" => point(app, c, a),
         "node" => super::attach::node(app, c, a),
         "attach" => super::attach::attach(app, c, a),
+        "camera" => super::solve::camera(app, c, a),
+        "surface" => super::mend::surface(app, c, a),
         _ => planar(app, c, a),
     }
 }

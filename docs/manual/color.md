@@ -37,6 +37,15 @@ There are also Canon, Panasonic, Fujifilm, ARRI, Blackmagic, RED, Leica, GoPro, 
 
 Exposure in the pipeline is exposure of the camera, before everything else: a stop there is a stop of light.
 
+### Logs without a published formula
+
+Blackmagic Film Gen 1 to 3, Gen 4 and Gen 6, Z-Log2, vivo Log and OM-Log400 have no published formula, and Pounce invents none. It recognises them where the metadata of the file say them; else set the Input yourself.
+
+1. Download the maker's LUT and import it (below). It is known by its name, such as `Blackmagic Pocket 6K Film to Video v4.cube` or `Z-Log2 to Rec709.cube`; where there are several, the one for the model of the camera comes first.
+2. Footage that is imported then goes through it, with the codes of the camera as they are; the pipeline shows the log and the LUT. For footage that was there before, set the Input again.
+
+Without the LUT the codes are shown as they are (Blackmagic: as Film Gen 5). A camera rule that you have set counts before all of this. `pounce call color_manage '{"op":"cameras"}' -p film.pounce` says for each camera what is used and what is missing.
+
 ## A LUT of your own
 
 Pounce contains no LUTs of camera makers. Where a maker offers its LUTs publicly, Pounce has a button that opens that page in your browser; Settings, Privacy lists these pages. Download a LUT there, then:
@@ -74,7 +83,7 @@ A grade is a graph of nodes; each takes the picture of the one before it. `⌥N`
 - **Printer lights** are commands that can be given keys.
 - **Pickers**: Pick white, Pick grey and Pick black make a place in the picture neutral.
 - **Auto grade** balances exposure, white and the contrast of flat scenes from the picture. An exposure that nothing in the picture proves is not changed much; Apply suggested exposure sets what it would guess. It takes out at most a moderate cast on purpose: with a tungsten picture that was shot for daylight use the pickers.
-- **Detail**: blur, sharpening, mist, noise reduction in the frame and over time (slow: look at the frame rate).
+- **Detail**: blur, sharpening, mist, noise reduction in the frame and over time (slow: look at the frame rate). Spatial + temporal NR is both by one strength; what you set yourself of either stands in its place.
 
 - **Sizing**: position, zoom, rotation, pitch, yaw and flips in five places. Input sizes the picture inside its own frame, Edit is the transform of the clip, Node works in one node (Key moves too takes its key with it), Output sizes the finished picture and can blank its edges, Reference sizes the still that you compare with. They apply in this order; subtitles lie on the blanked picture. Presets fit every place, Keep as preset makes one of your own.
 - **Warper**: a plane of hue and saturation, or of chroma and lightness. Pull takes a colour elsewhere and what is near goes along, a press makes a pin that stays, `⌫` removes the chosen point. What would fold over is held back, and the panel says how far it goes.
@@ -91,8 +100,9 @@ Select the node, then Qualifier, and hold `'` and press or drag in the picture. 
 
 - Add window: Circle, Rectangle, Polygon, Curve, Gradient. Its shape and softness are dragged in the picture (`⌥7` shows or hides the handles). Windows are added, subtracted or intersected, inverted, switched off one by one.
 - **Outline**: Person outline and Object outline find the subject in every frame on this Mac and follow it; at most four in one grade. Pick subject takes what you press; Outline by name finds what is called so (person, dog, car), with the recognition of macOS. Its rows clean the mask as those of the qualifier do. Paint over mask and Erase from mask mend it with a brush, for this frame or for the whole clip.
+- **Sky**: Sky window works on the sky of the clip, found on this Mac.
 - **Depth**: Depth window (a guess) works on what is near, the more the nearer. What the depth is and is not is in [Effects](effects.md), By depth.
-- **External matte**: Add in the graph makes a node whose key is a picture or a clip of the media pool; connect it like any other key. Nodes of groups and of the timeline have none, and a saved grade leaves it out.
+- **External matte**: Add in the graph makes a node whose key is a picture or a clip of the media pool; connect it like any other key. Nodes of groups and of the timeline have none, and a saved grade leaves it out. A matte lies beside its clip by both timecodes (also over midnight), by the numbers of numbered pictures, or from its first picture; numbered pictures have no timecode. Where a matte has no picture the key is empty, which the node and the check before a render say.
 - **Windows as curves and files**: Convert to curve makes a curve of a circle, rectangle or polygon; its track stays. Matte of a node, a setting of a job, writes the key of a node as a file.
 - **Tracking**: select the window and press `⇧T` forward, `⌥T` backward, or Track both ways. Region follows position, size and rotation, Planar also perspective, Point one or two places. Weak frames are listed; go there, put the window right and track on from it. Clear track removes it. Track features shows what the tracker goes by: press a point to leave it out, another place to add one. With A drag in the viewer moves: Track, this frame a drag corrects one frame.
 - Effects and clips can have outlines of their own (ellipse, rectangle, face), which follow the picture as well. Draw a mask draws one in the viewer: press for corners, drag for curves, the first point closes it. How outlines join, their feather, expand and opacity are in the Inspector under the effect.
@@ -131,6 +141,52 @@ The project setting `contrast` changes the contrast of the rendering (1 is that 
 ## ACES
 
 `pounce call color_manage '{"op":"set","values":{"science":"aces"}}' -p film.pounce` makes a project work in ACEScct and render by ACES 2.0; the pipeline has the same settings by hand. Compress camera colours is the gamut compression of ACES 1.3 for all camera footage. The inputs of S-Log3, Apple Log, ARRI, Canon, Panasonic and RED are those of ACES; other spaces are converted by their published curves and primaries. The output transforms of ACES 1 and ACES Metadata Files are not there.
+
+## OpenColorIO
+
+1. OpenColorIO configuration (in the palette and under File, Import) opens a `config.ocio` of version 1 or 2, or an archive `.ocioz`, for the project. OpenColorIO configuration: CG (built in) and Studio (built in) take the latest configurations that OpenColorIO has built in; the others by their names through the command (`ocio://default`, `ocio://cg-config-latest`, `ocio://studio-config-latest` and the versioned names).
+2. In the pipeline, choose the view of one of its displays (OpenColorIO view): it renders the project, and Output becomes the space that the display is made for. Looks in place of those of the view are set by command.
+3. The effect and node OpenColorIO converts between the spaces of the configuration and uses its views, looks, files and CDLs, on a clip, in a grade or in a composition.
+
+Remove OpenColorIO configuration takes it away; the rendering of Pounce comes back. A view can render the project when the configuration says which of its spaces is ACES (the role `aces_interchange`).
+
+Transforms of files are read of every kind that OpenColorIO 2 reads: cube, 3dl, spi1d, spi3d, spimtx, cc, ccc, cdl, clf, ctf, csp, cub, hdl, lut, itx, look, vf, mga and ICC profiles of a matrix and curves (icc, icm, pf). The grading transforms primary, tone and RGB curve are read; the hue curve is not, and says so. The way into ADX10 and ADX16 of the Studio configuration is not made (a table over every half float is not turned round). Files are read from the folder of the configuration (or the archive) alone, from the folders of its search path where it has one. Where a picture has to come back from the display, as for titles and graphics, the rendering of Pounce stands in for the view. A file of the configuration that has changed is read when the configuration is opened again. The configuration is not in an archive of the project: without it pictures are rendered otherwise, and the viewer and the finished job say so.
+
+## Grades of another edit
+
+Trace grades gives a timeline the grades that the same recordings have in another one, for example after a new conform.
+
+1. Open the timeline that is to get the grades and choose Trace grades (its menu, Conform, or the menu Timeline).
+2. In its Inspector choose whose grades they are, and how clips are found: Timecode (the same moment of the same recording), Name, Similarity (pictures that look alike; off at first).
+3. Look through the list. Each row says the clip, where its grade comes from and by which rule; `look at it` marks what is not sure. A press goes to the clip. A lit choice is seen on it; Left as it is leaves it.
+4. Copy traced grades: everything that is ticked, in one step. Keyframes stay on their pictures, and groups come along.
+
+Where several grades fit equally well nothing is chosen for you. What the timecode alone says, without a reel name, is not chosen for you either; another camera, where the files name it, is never taken. Copied is the grade in use, not its other versions; groups of another project do not come along; titles and generators are not traced; clips at another speed get their keyframes from the head on. Similarity compares three pictures of each clip, so shots that differ in little are alike.
+
+The grades can come from another project by command:
+
+```sh
+pounce call grade '{"op":"trace","from_seq":"timeline:1@/Volumes/Film/v1.pounce","to_seq":"timeline:3","dry_run":true}' -p v2.pounce
+```
+
+## SDR and HDR from one timeline
+
+A target is a deliverable of the timeline with an output and a peak of its own. While the timeline is seen for a target, what you trim is of that target alone.
+
+1. New HDR target or New SDR target (menu of the timeline, Deliverables) makes one and shows it: SDR is Rec.709 with 100 nits, HDR is PQ with 1000. The viewer, the scopes and the cache are for the target that is seen.
+2. The Inspector of a clip has a section Trim for the target: exposure, contrast, saturation, temperature, wheels, highlights and shadows, hue, position, zoom and rotation. It works behind the grade. The Inspector of the timeline has the same for all of it.
+3. Show the next target goes on to the next one, and at the end to the timeline itself. Reset trim and Remove target are beside it.
+4. In a job, Colour, Target says for which one is rendered. Its own is the one that the timeline is seen for, or the timeline itself when that is none.
+
+A trim has no keyframes, windows, curves or LUTs. Other targets, other values, and the sizing and blanking of a whole target are set by command:
+
+```sh
+pounce call color_manage '{"op":"trim","target":"HLG","values":{"output":"hlg","peak_nits":1000}}' -p film.pounce
+pounce call color_manage '{"op":"trim","target":"HLG","whole":true,"values":{"blanking":[0,0,140,140]}}' -p film.pounce
+pounce call color_manage '{"op":"trim","target":"HDR","clips":["selected"],"values":{"exposure":0.3}}' -p film.pounce
+```
+
+Thumbnails of clips and the handles in the viewer show a clip without its trim.
 
 ## HDR
 

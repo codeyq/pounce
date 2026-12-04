@@ -37,6 +37,8 @@ struct Pending {
     save: Option<(For, Ticket<Option<PathBuf>>, Here)>,
     open: Option<(Ticket<Vec<PathBuf>>, Here)>,
     space: Option<Ticket<Vec<PathBuf>>>,
+    /// An OpenColorIO configuration.
+    config: Option<(Ticket<Vec<PathBuf>>, Here)>,
     said: Arc<Mutex<Vec<(Here, Said)>>>,
     /// Where the toast of the still that is being grabbed finds its picture.
     grabbed: Arc<Mutex<Option<String>>>,
@@ -154,6 +156,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let carried = pn_engine::spaces::not_in_library(&s.f.p);
     ui.cmds.enable("space.adopt", some(carried.iter().any(|x| x.1), "grade.no_other_space"));
     ui.cmds.enable("space.keep", some(!carried.is_empty(), "grade.spaces_kept"));
+    ui.cmds.enable("ocio.none", some(!s.f.p.color.ocio.is_empty(), "grade.no_ocio"));
     let sheet = s.seq().is_some_and(|q| q.video.iter().filter(|t| !t.muted).flat_map(|t| &t.clips).any(|c| s.strip.keeps(&s.f.p, c)));
     ui.cmds.enable("frame.saveSheet", some(sheet, "shots.none_left"));
     ui.cmds.enable("frame.save", some(s.seq().is_some() || s.source_item().is_some(), "reason.no_clip"));
@@ -298,9 +301,20 @@ fn finish(s: &mut Session, ui: &mut Ui) {
     if space.is_some() {
         st.space = None;
     }
+    let config = st.config.as_ref().and_then(|(t, h)| t.poll().map(|v| (v, h.clone())));
+    if config.is_some() {
+        st.config = None;
+    }
     let open = st.open.as_ref().and_then(|(t, h)| t.poll().map(|v| (v, h.clone())));
     if open.is_some() {
         st.open = None;
+    }
+    if let Some((v, here)) = config
+        && let Some(f) = v.first()
+        && s.meant(ui, &here)
+    {
+        let label = format!("{} · {}", ui.cmds.label("ocio.config"), pn_base::file_name(&f.to_string_lossy()));
+        s.run(ui, "color_manage", json!({"op": "ocio", "config": f, "label": label}));
     }
     for (here, x) in said {
         match x {
@@ -820,6 +834,18 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let t = ui.plat.open_panel(OpenPanel::file().types(&[pn_engine::spaces::EXT, "json"]).title(name));
             ui.state::<Pending>(pending_id()).space = Some(t);
         }
+        "ocio.config" => {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["ocio", "ocioz"]).title(name));
+            ui.state::<Pending>(pending_id()).config = Some((t, s.app.here()));
+        }
+        "ocio.none" => {
+            s.run(ui, "color_manage", json!({"op": "ocio", "config": "", "label": label}));
+        }
+        // (the latest of those that OpenColorIO has built in; others by name through the command)
+        "ocio.cg" | "ocio.studio" => {
+            let name = if id == "ocio.cg" { "ocio://cg-config-latest" } else { "ocio://studio-config-latest" };
+            s.run(ui, "color_manage", json!({"op": "ocio", "config": name, "label": label}));
+        }
         "space.adopt" => {
             let v: Vec<Value> = pn_engine::spaces::not_in_library(&s.f.p).into_iter().filter(|x| x.1).map(|x| json!({"tool": "color_manage", "args": {"op": "adopt", "space": x.0}})).collect();
             s.run(ui, "batch", json!({"ops": v, "label": label}));
@@ -881,7 +907,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
 fn handles(id: &str) -> bool {
     matches!(
         id,
-        "frame.save" | "frame.saveSheet" | "space.import" | "space.adopt" | "space.keep" | "lut.relink" | "lut.convert" | "pick.white" | "pick.grey" | "pick.black" | "suggestion.take" | "still.grab" | "still.show" | "track.forward" | "track.backward" | "track.both" | "track.stop" | "track.features" | "track.clear" | "curve.key" | "window.key" | "window.convert" | "window.add" | "window.circle" | "window.rectangle" | "window.polygon" | "window.curve" | "window.gradient"
+        "frame.save" | "frame.saveSheet" | "space.import" | "space.adopt" | "space.keep" | "ocio.config" | "ocio.none" | "ocio.cg" | "ocio.studio" | "lut.relink" | "lut.convert" | "pick.white" | "pick.grey" | "pick.black" | "suggestion.take" | "still.grab" | "still.show" | "track.forward" | "track.backward" | "track.both" | "track.stop" | "track.features" | "track.clear" | "curve.key" | "window.key" | "window.convert" | "window.add" | "window.circle" | "window.rectangle" | "window.polygon" | "window.curve" | "window.gradient"
     ) || ["version.", "node.", "grade.", "favourite.", "memory.", "scope.", "printer.", "channels."].iter().any(|p| id.starts_with(p))
 }
 /// What an automatic correction did and why, in words (G-60).

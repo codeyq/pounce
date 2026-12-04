@@ -34,6 +34,7 @@ fn camera(a: &Args, mut s: Stabilize) -> Stabilize {
     match a.str("mode") {
         Some("translation") => s.model = StabModel::Translation,
         Some("perspective") => s.model = StabModel::Perspective,
+        Some("gyro") => s.model = StabModel::Gyro,
         Some(_) => s.model = StabModel::Similarity,
         None => {}
     }
@@ -44,10 +45,19 @@ fn camera(a: &Args, mut s: Stabilize) -> Stabilize {
     s.rolling_shutter = a.str("rolling_shutter").map_or(s.rolling_shutter, |r| r != "off");
     s
 }
+/// What a measurement of one kind can be used for.
+fn serves(measured: StabModel, model: StabModel) -> bool {
+    match (measured, model) {
+        (StabModel::Gyro, m) | (m, StabModel::Gyro) => m == StabModel::Gyro,
+        (m, StabModel::Perspective) => m == StabModel::Perspective,
+        _ => true,
+    }
+}
 /// How the rolling shutter is to be measured.
-fn readout(a: &Args, f: &Footage) -> Result<StabReadout> {
+fn readout(a: &Args, f: &Footage, model: StabModel) -> Result<StabReadout> {
     // the rows of a picture that was turned are columns of it now
-    let upright = f.stream_info().rotation.rem_euclid(360) == 0;
+    // (a recording that says how it turned says it for rows and columns alike)
+    let upright = f.stream_info().rotation.rem_euclid(360) == 0 || model == StabModel::Gyro;
     Ok(match a.str("rolling_shutter") {
         Some("off") => StabReadout::Off,
         None | Some("auto") if upright => StabReadout::Measure,
@@ -94,6 +104,14 @@ fn describe(id: Id, f: &Footage, set: &Stabilize, s: &Stabilization, used: (i64,
     if s.rolling_shutter() {
         o["readout_ms"] = json!(round(s.path.readout / f.fps() * 1e3, 2))
     }
+    if let Some(g) = &s.gyro {
+        let mm = |f: f64| round(f / s.path.aspect * 36.0, 2);
+        let (lo, hi) = g.focal.iter().fold((f32::MAX, f32::MIN), |r, f| (r.0.min(*f), r.1.max(*f)));
+        o["gyro"] = json!({"from": g.from, "sync_ms": round(g.sync * 1e3, 2), "agrees": g.agrees.map(|x| round(x as f64, 3)), "focal_mm": [mm(lo as f64), mm(hi as f64)], "focal_from": g.focal_from, "axes_from": if g.as_said { "file" } else { "picture" }, "lens": g.lens});
+        if g.agrees.is_none() {
+            o["warning"] = json!("the picture stands too still to check the readings against it; they are taken as the file says")
+        }
+    }
     let shots = s.path.shots();
     if shots.len() > 1 {
         o["cuts"] = json!(shots[1..].iter().map(|x| f.at(first + x.0 as i64)).collect::<Vec<_>>())
@@ -136,18 +154,28 @@ fn analyze(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Res
         // what was measured is used again when it is enough
         let enough = old.is_some()
             && !again
-            && a.get("rolling_shutter").is_none()
+            && ["rolling_shutter", "focal", "sync"].iter().all(|k| a.get(k).is_none())
             && (new.first..=new.last).contains(&shown.0)
             && (new.first..=new.last).contains(&shown.1)
-            && (new.model != StabModel::Perspective || new.measured == StabModel::Perspective);
+            && serves(new.measured, new.model);
         if !enough {
             (new.first, new.last) = ((shown.0.min(used.0 - h)).max(0), (shown.1.max(used.1 + h)).min(s.f.src.frame_count() - 1));
-            (new.measured, new.readout) = (new.model, readout(a, &s.f)?);
+            (new.measured, new.readout) = (new.model, readout(a, &s.f, new.model)?);
+            if new.model == StabModel::Gyro {
+                // (0 goes back to what the file and the picture say)
+                new.focal = a.f64("focal").map_or(new.focal, |x| (x > 0.0).then_some(x));
+                new.sync = if a.str("sync") == Some("auto") { None } else { a.f64("sync").or(new.sync) };
+            } else {
+                for k in ["focal", "sync"] {
+                    ensure!(a.get(k).is_none(), "{k} is of recorded motion: stabilize(op=analyze, mode=gyro)")
+                }
+                (new.focal, new.sync) = (None, None)
+            }
         }
         Settings::from(&new).check()?;
         let x = match (!again).then(|| cached(&s.f, &new)).flatten() {
             Some(x) => x,
-            None => part.run(|ctl| make(&s.f.src, s.f.media.pictured(), s.f.stream, &new, ctl))?,
+            None => part.run(|ctl| make(&s.f.src, std::path::Path::new(&s.f.media.path), s.f.media.pictured(), s.f.stream, &new, ctl))?,
         };
         part.report(1.0);
         let about = describe(*id, &s.f, &new, &x, used);
@@ -168,6 +196,15 @@ fn set(app: &App, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Result<Out> {
             )
         }
         let new = camera(a, old.clone());
+        ensure!(
+            (new.model == StabModel::Gyro) == (new.measured == StabModel::Gyro),
+            "clip:{id} was measured {}; stabilize(op=analyze, mode={}) measures it",
+            if new.measured == StabModel::Gyro { "as its camera recorded it" } else { "in its picture" },
+            serde_json::to_value(new.model).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+        );
+        for k in ["focal", "sync"] {
+            ensure!(a.get(k).is_none(), "{k} is an input of the measurement: stabilize(op=analyze, mode=gyro, {k}=...)")
+        }
         Settings::from(&new).check()?;
         let x = match find(s.f.media.pictured(), s.f.stream, &new) {
             Ok(x) => x,

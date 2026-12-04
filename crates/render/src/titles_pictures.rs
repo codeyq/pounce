@@ -11,7 +11,7 @@ pub(super) const HEAD: f32 = 0.88;
 const MOST: u32 = 2048;
 
 /// Straight linear light of sRGB, premultiplied.
-pub(super) struct Picture {
+pub(crate) struct Picture {
     w: u32,
     h: u32,
     px: Vec<[f32; 4]>,
@@ -115,31 +115,58 @@ impl Picture {
         Some(Mask { w: cw as u32, h: ch as u32, left: x0 as i32, top: -y1 as i32, fill, outer, rgba })
     }
 }
-/// Names the file as it lies there now.
+/// Names the file as it lies there now; for a render, as it was when it was first asked for.
 pub(super) fn stamp(path: &str) -> u64 {
+    if crate::held::now().is_some() { held(path).0 } else { stamp_now(path) }
+}
+fn stamp_now(path: &str) -> u64 {
     let m = std::fs::metadata(path).ok();
     let t = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
     hash64(&[t.to_le_bytes(), m.map_or(0, |m| m.len()).to_le_bytes()].concat(), hash64(path.as_bytes(), 11))
 }
 /// The picture of a file; one that is not there is a frame.
 pub(super) fn get(path: &str) -> Arc<Picture> {
+    held(path).1
+}
+/// The name and the picture, and for a render the same ones whenever it asks.
+fn held(path: &str) -> (u64, Arc<Picture>) {
+    let Some(h) = crate::held::now() else { return now(path) };
+    if let Some(x) = h.pictures.lock().get(path) {
+        return x.clone();
+    }
+    let x = now(path);
+    h.name(std::path::Path::new(path));
+    h.pictures.lock().entry(path.into()).or_insert(x).clone()
+}
+fn now(path: &str) -> (u64, Arc<Picture>) {
     static KEPT: OnceLock<Mutex<Vec<(u64, Arc<Picture>)>>> = OnceLock::new();
     const MANY: usize = 32;
-    let key = stamp(path);
+    let key = stamp_now(path);
     let kept = KEPT.get_or_init(Default::default);
     if let Some(p) = kept.lock().iter().find(|k| k.0 == key) {
-        return p.1.clone();
+        return (key, p.1.clone());
     }
     let p = Arc::new(Picture::read(path).unwrap_or_else(|| {
         logw!("titles", "no picture can be read from {path}");
         Picture::lost()
     }));
+    // (one that is being written is not kept as what it is not)
+    if stamp_now(path) != key {
+        return (key, p);
+    }
     let mut k = kept.lock();
     if k.len() >= MANY {
         k.remove(0);
     }
     k.push((key, p.clone()));
-    p
+    (key, p)
+}
+/// Pictures that a title has, held from here on by a render: their names say what it draws.
+pub(crate) fn hold<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) {
+    let Some(h) = crate::held::now() else { return };
+    for p in paths.filter_map(|p| p.to_str()).filter(|p| !h.pictures.lock().contains_key(*p)) {
+        held(p);
+    }
 }
 /// Width for a height of 1 of the picture in a file; None: there is none.
 pub fn aspect_of(path: &str) -> Option<f32> {

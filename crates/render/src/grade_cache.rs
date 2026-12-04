@@ -66,7 +66,7 @@ fn moving(g: &Grade) -> bool {
     g.nodes.iter().any(|n| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated()))
 }
 fn same(a: &Env, b: &Env) -> bool {
-    a.space == b.space && a.aspect.to_bits() == b.aspect.to_bits() && a.shown == b.shown && a.key == b.key
+    a.space == b.space && a.aspect.to_bits() == b.aspect.to_bits() && a.shown == b.shown && a.key == b.key && a.keep == b.keep
 }
 fn luts(g: &Grade, store: &LutStore) -> Vec<(String, Option<Tex>)> {
     g.nodes.iter().filter(|n| !n.lut.is_empty()).map(|n| (n.lut.clone(), store.texture(&n.lut).ok())).collect()
@@ -101,7 +101,7 @@ mod tests {
         g
     }
     fn env() -> Env {
-        Env { space: find_space("rec709").unwrap().space, aspect: 16.0 / 9.0, shown: crate::Rendering::default(), key: None }
+        Env { space: find_space("rec709").unwrap().space, aspect: 16.0 / 9.0, shown: crate::Rendering::default(), key: None, keep: None }
     }
     fn equal(a: &Compiled, b: &Compiled) -> bool {
         bytemuck::cast_slice::<_, u8>(&a.nodes) == bytemuck::cast_slice::<_, u8>(&b.nodes)

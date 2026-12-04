@@ -11,7 +11,7 @@ pub struct Renderer {
 /// Bounds of filters that ring, shared by the layer shader and the effects.
 pub(crate) const BOUND: &str = include_str!("shaders/bound.metal");
 pub(crate) fn layer_source(program: Option<&str>, ext: bool) -> String {
-    let body = include_str!("shaders/layer.metal").replace("//@@XFORM@@", include_str!("shaders/xform.metal"));
+    let body = include_str!("shaders/layer.metal").replace("//@@XFORM@@", include_str!("shaders/xform.metal")).replace("//@@OCIO@@", include_str!("shaders/ocio.metal"));
     let body = body.replace("//@@GRADE@@", program.unwrap_or(""));
     format!("{}{}\n{BOUND}\n{body}", if ext { "#define EXT_OPS 1\n" } else { "" }, pn_color::MSL)
 }
@@ -44,6 +44,8 @@ struct How<'a> {
     progress: f32,
     matte: Option<&'a Tex>,
     seed: Id,
+    /// It is a composition.
+    comp: Option<&'a crate::comp::CompPlan>,
 }
 #[allow(clippy::large_enum_variant)] // one lives at a time
 enum Draw<'a> {
@@ -133,7 +135,8 @@ impl Renderer {
                         Some(l) => self.layer_alone(cmd, &env, l, &mut info)?,
                         None => None,
                     };
-                    let how = How { tr, progress: *progress, matte: matte.as_ref(), seed: *seed };
+                    let comp = [b, a].into_iter().flatten().flat_map(|l| &l.comps).find(|c| c.0 == 0).map(|c| &*c.1);
+                    let how = How { tr, progress: *progress, matte: matte.as_ref(), seed: *seed, comp };
                     if a.iter().chain(b).any(|l| matches!(l.content, Content::Adjustment)) {
                         flush(cmd, &mut run, target, &mut clear, &mut info);
                         self.adjustment_transition(cmd, &env, how, [a, b], target, &mut info)?;
@@ -307,12 +310,16 @@ impl Renderer {
         &self,
         cmd: &mut Cmd,
         env: &Env,
-        How { tr, progress, matte, seed }: How,
+        How { tr, progress, matte, seed, comp }: How,
         pics: &[Option<Tex>; 2],
         frame: Option<(Tex, bool)>,
         info: &mut RenderInfo,
     ) -> Result<Tex> {
         info.passes += 1;
+        // (its ends are its pictures, as of every transition)
+        if let Some(g) = comp.filter(|_| progress > 0.0 && progress < 1.0) {
+            return self.comp_of(cmd, env, g, &Layer::flat(env.plan), [pics[0].as_ref(), pics[1].as_ref()], info);
+        }
         let was = cmd.overlap(true);
         let out = fx::transition(cmd, env, tr, progress, fx::Sides { a: pics[0].as_ref(), b: pics[1].as_ref(), matte, seed }, frame, info);
         cmd.overlap(was);
@@ -403,7 +410,7 @@ impl Renderer {
     pub(crate) fn staged(&self, plan: &Plan, l: &Layer) -> bool {
         let Some(g) = l.grade.as_ref().filter(|_| grades_on(plan)) else { return false };
         // large graphs may not fit one program
-        grade::may_be_staged(g, l.graded.1) || (g.nodes.len() > 12 && self.compile(plan, l, &mut RenderInfo::default()).graph.is_some())
+        l.kept_node.is_some() || grade::may_be_staged(g, l.graded.1) || (g.nodes.len() > 12 && self.compile(plan, l, &mut RenderInfo::default()).graph.is_some())
     }
     /// A layer with the first `upto` effects of its stack. None: nothing to show (yet), or an adjustment layer.
     pub(crate) fn processed(&self, cmd: &mut Cmd, env: &Env, l: &Layer, upto: usize, info: &mut RenderInfo) -> Result<Option<Picture>> {
@@ -529,6 +536,9 @@ impl Renderer {
         info.passes += 1;
         Ok(tex)
     }
+    pub(crate) fn prepared(&self, cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderInfo) -> Result<Option<Prepared>> {
+        self.prepare(cmd, env, l, info)
+    }
     /// Source pixels of a layer. None: nothing to show (yet).
     fn prepare(&self, cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderInfo) -> Result<Option<Prepared>> {
         l.notes.iter().for_each(|n| info.warn("links", n.clone()));
@@ -540,7 +550,13 @@ impl Renderer {
     fn source(&self, cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderInfo) -> Result<Option<Prepared>> {
         let (plan, q) = (env.plan, env.q);
         Ok(Some(match &l.content {
-            Content::Frame { need, blend } => return self.prepare_frame(cmd, env, l, *need, *blend, info),
+            Content::Frame { need, blend } => {
+                let p = self.prepare_frame(cmd, env, l, *need, *blend, info)?;
+                return match (p, fx::enlarge::asked(&l.clip, l.local_t)) {
+                    (Some(p), Some(a)) => self.larger(cmd, env, l, p, *need, &a, info).map(Some),
+                    (p, _) => Ok(p),
+                };
+            }
             Content::Title => titles::render(cmd, q, l, plan, self.lies_flat(plan, l))?,
             Content::Generator => Prepared::picture(plan, fx::generator(cmd, env, l, info)?),
             Content::Nested(p) => {
@@ -555,6 +571,7 @@ impl Renderer {
                 Prepared::picture(p, tex)
             }
             Content::Adjustment => Prepared::dst(plan),
+            Content::Kept(h) => self.held(cmd, plan, h, q)?,
             Content::Comp(c) => Prepared::picture(plan, self.comp(cmd, env, c, l, None, info)?),
             Content::Offline => Prepared::rgba(fx::offline(q), false, true, 16.0, 9.0),
         }))
@@ -603,10 +620,18 @@ impl Renderer {
         if mix > 0.99 {
             return Ok(Some(Prepared::frame(g, w, h)));
         }
-        if l.clip.retime == RetimeMode::OpticalFlow {
+        if l.clip.retime == RetimeMode::Ml {
+            match fx::ml::between(self, env, l, (need, other), &f, mix, w, h, info) {
+                Ok(fx::ml::Got::Here(tex)) => return Ok(Some(Prepared { between: Some((f.index, g.index, mix)), ..Prepared::rgba(tex, false, true, w, h) })),
+                Ok(fx::ml::Got::Soon) => {}
+                Ok(fx::ml::Got::None(why)) => info.warn("retime", format!("machine learning: {why}; optical flow instead")),
+                Err(e) => info.warn("retime", format!("machine learning: {e:#}; optical flow instead")),
+            }
+        }
+        if matches!(l.clip.retime, RetimeMode::OpticalFlow | RetimeMode::Ml) {
             match fx::flow::interpolate(self, cmd, env, l, &f, &g, mix, w, h) {
                 Ok(Some(tex)) => {
-                    let opaque = matches!(f.layout, Layout::BiPlanar { .. } | Layout::Bayer { .. });
+                    let opaque = env.frames.frame(&env.plan.needs[need]).is_some_and(|f| fx::ml::opaque(&f));
                     return Ok(Some(Prepared { between: Some((f.index, g.index, mix)), ..Prepared::rgba(tex, false, opaque, w, h) }));
                 }
                 Ok(None) => {}
@@ -700,7 +725,8 @@ impl Renderer {
         let Some(g) = l.grade.as_ref().filter(|_| grades_on(plan)) else { return Default::default() };
         let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
         let key = plan.opts.key.filter(|k| k.0 == l.clip.id || k.0 == l.graded.0).map(|k| k.1);
-        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key };
+        let keep = l.kept_node.as_ref().map(|k| k.0);
+        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key, keep };
         let mut c = crate::grade_cache::GradeCache::global().compile(g, l.graded.1, &env, luts::LutStore::global());
         info.warnings.append(&mut c.warnings);
         c

@@ -117,3 +117,31 @@ kernel void fl_fill_up(texture2d<float, access::write> o [[texture(0)]], texture
     float4 v = t.read(g); if (v.b > 0) { o.write(v, g); return; }
     o.write(float4(c.sample(sLin, (float2(g) + 0.5f) * 0.5f / tsize(c), level(0)).rg, 1, 0), g);
 }
+// motion for a frame processor: smaller, of the pixels in the middle of its cell (a mean of two things moves as neither), in its own pixels
+kernel void fl_hand(texture2d<float, access::write> o [[texture(0)]], texture2d<float> F [[texture(4)]], constant FlowU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    const float2 p = (float2(g) + 0.5f) / float2(o.get_width(), o.get_height()) * tsize(F); const int2 m = int2(tsize(F)) - 1, q = int2(p); float2 v[5];
+    v[0] = F.read(uint2(clamp(q, int2(0), m))).rg; v[1] = F.read(uint2(clamp(q + int2(1, 0), int2(0), m))).rg; v[2] = F.read(uint2(clamp(q - int2(1, 0), int2(0), m))).rg; v[3] = F.read(uint2(clamp(q + int2(0, 1), int2(0), m))).rg; v[4] = F.read(uint2(clamp(q - int2(0, 1), int2(0), m))).rg;
+    // the one that is nearest to all others
+    int best = 0; float least = 1e9f; for (int i = 0; i < 5; i++) { float s = 0; for (int j = 0; j < 5; j++) s += distance(v[i], v[j]); if (s < least) { least = s; best = i; } }
+    o.write(float4(v[best] * u.a.xy, 0, 0), g);
+}
+// Where both frames show the same thing along the motion it stands as optical flow brings it there; everywhere else (what only one of them shows, what was not
+// found) the picture of the processor stands. Upright pictures, straight code values.
+kernel void fl_join(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], texture2d<float> m [[texture(6)]], texture2d<float> mid [[texture(7)]], texture2d<float> fl [[texture(8)]], constant FlowU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    const float t = u.a.x; const float2 sz = tsize(a), is = 1.0f / sz, bs = tsize(mid), r = (float2(g) + 0.5f) * is; const float3 W = float3(0.2126f, 0.7152f, 0.0722f);
+    const float2 f0 = mid.sample(sLin, r, level(0)).rg / bs; float2 best = f0; float cost = 1e9f; const int2 q = int2(floor(r * bs - 0.5f)), mx = int2(bs) - 1;
+    for (int k = 0; k < 5; k++) {
+        const float2 f = k == 0 ? f0 : mid.read(uint2(clamp(q + int2((k - 1) & 1, (k - 1) >> 1), int2(0), mx))).rg / bs;
+        const float e = abs(dot(a.sample(sLin, r - f * t, level(0)).rgb - b.sample(sLin, r + f * (1 - t), level(0)).rgb, W)) + (k ? 0.004f : 0.0f); if (e < cost) { cost = e; best = f; }
+    }
+    const float2 ra = r - best * t, rb = r + best * (1 - t); const float4 M = m.read(g); const bool in = all(ra > 0) && all(ra < 1) && all(rb > 0) && all(rb < 1);
+    // how unlike the two are around here
+    float e = 0; for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { const float2 d = float2(i, j) * 1.5f * is; const float3 x = a.sample(sLin, ra + d, level(0)).rgb - b.sample(sLin, rb + d, level(0)).rgb; e += max(abs(x.r), max(abs(x.g), abs(x.b))); }
+    const float w = in ? 1 - sstep(u.a.y, u.a.z, e / 9) : 0.0f;
+    o.write(float4(mix(M.rgb, fl.read(g).rgb, w), 1), g);
+}
+// motion that comes back to where it began counts; the rest is hidden in the other picture and moves as what is around it
+kernel void fl_there(texture2d<float, access::write> o [[texture(0)]], texture2d<float> F [[texture(4)]], texture2d<float> R [[texture(5)]], texture2d<float> A [[texture(6)]], texture2d<float> B [[texture(7)]], uint2 g [[thread_position_in_grid]]) {
+    const float2 is = 1.0f / tsize(F), p = float2(g) + 0.5f, f = F.read(g).rg, q = p + f, back = R.sample(sLin, q * is, level(0)).rg; const bool in = all(q > 0) && all(q * is < 1);
+    const float far = length(f + back), e = abs(lum(B, q, is) - A.read(g).r); o.write(float4(f, in && far < 1.0f + 0.05f * length(f) && e < 0.08f ? 1 : 0, 0), g);
+}

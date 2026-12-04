@@ -9,27 +9,115 @@ pub(super) fn tool() -> D {
 }
 /// A timeline of the project, or as it is in another state.
 fn seq_of(app: &App, v: Option<&Value>) -> Result<SequenceRef> {
-    Ok(seq_and_state(app, v)?.0)
-}
-fn seq_and_state(app: &App, v: Option<&Value>) -> Result<(SequenceRef, ed::Others)> {
-    if let Some((id, state)) = v.and_then(Value::as_str).and_then(|t| t.strip_prefix("timeline:")).and_then(|t| t.split_once('@')) {
-        let n: Id = id.trim().parse().ok().with_context(|| format!("'timeline:{id}' is no address: use timeline:3@{state}"))?;
-        let p = super::super::differ::project(app, state)?;
-        let s = p.seq(n).cloned().with_context(|| format!("no timeline:{n} in {state}. Timelines there: {}", p.sequences.values().map(|s| format!("{} (timeline:{})", s.name, s.id)).collect::<Vec<_>>().join(", ")))?;
-        let (n, others) = ed::in_these_numbers(&app.project(), &p, &s, !state.ends_with(".pounce") && !state.starts_with("rev:"));
-        let s = if n == *s { s } else { Arc::new(n) };
-        return Ok((s, others));
+    match there(app, v)? {
+        Some(t) => {
+            let n = t.read(&Way::of(app), &app.project(), None, &Default::default()).timeline;
+            Ok(if n == *t.s { t.s } else { Arc::new(n) })
+        }
+        None => here(app, v),
     }
-    Ok((app.seq(&Args::new(v.map_or(json!({}), |v| json!({"timeline": v})))?)?, Default::default()))
 }
-/// Differences of the other one taken over into this timeline.
+fn here(app: &App, v: Option<&Value>) -> Result<SequenceRef> {
+    app.seq(&Args::new(v.map_or(json!({}), |v| json!({"timeline": v})))?)
+}
+/// A timeline in another state of this project, or in a file.
+struct There {
+    p: ProjectRef,
+    s: SequenceRef,
+    /// A step or a snapshot.
+    same: bool,
+}
+fn there(app: &App, v: Option<&Value>) -> Result<Option<There>> {
+    let Some((id, state)) = v.and_then(Value::as_str).and_then(|t| t.strip_prefix("timeline:")).and_then(|t| t.split_once('@')) else { return Ok(None) };
+    let n: Id = id.trim().parse().ok().with_context(|| format!("'timeline:{id}' is no address: use timeline:3@{state}"))?;
+    let p = super::super::differ::project(app, state)?;
+    let s = p.seq(n).cloned().with_context(|| format!("no timeline:{n} in {state}. Timelines there: {}", p.sequences.values().map(|s| format!("{} (timeline:{})", s.name, s.id)).collect::<Vec<_>>().join(", ")))?;
+    Ok(Some(There { p: Arc::new(p), s, same: !state.ends_with(".pounce") && !state.starts_with("rev:") }))
+}
+/// What is known of the way that the project went (asked before an edit, which holds the history).
+struct Way(std::collections::BTreeSet<u64>, Vec<ProjectRef>);
+impl Way {
+    fn of(app: &App) -> Way {
+        let (givers, states) = app.engine.doc.line();
+        Way(givers, states)
+    }
+}
+impl There {
+    fn with<R>(&self, w: &Way, f: impl FnOnce(&ed::Line) -> R) -> R {
+        // (the newest first)
+        let look = |f: &mut dyn FnMut(&Project) -> bool| w.1.iter().rev().any(|p| f(p));
+        f(&ed::Line { same: self.same, givers: w.0.clone(), states: Some(&look) })
+    }
+    fn read(&self, w: &Way, here: &Project, free: Option<Id>, brought: &std::collections::HashMap<Id, Id>) -> ed::InHere {
+        self.with(w, |l| ed::in_here(here, &self.p, &self.s, l, free, brought))
+    }
+}
+/// Differences of the other one taken over into this timeline. What was here and is not any more (a medium that was removed, a compound clip that was undone) comes back
+/// with the clips that show it.
 pub(crate) fn merge(app: &App, a: &Args, s: &SequenceRef) -> Result<Out> {
-    let (from, others) = seq_and_state(app, Some(a.get("from").context("from is required: another timeline (timeline:4), or a state of this one (timeline:3@snapshot:<name>)")?))?;
-    ensure!(!Arc::ptr_eq(&from, s), "from is this timeline as it is now");
+    let v = Some(a.get("from").context("from is required: another timeline (timeline:4), or a state of this one (timeline:3@snapshot:<name>)")?);
     let keys = a.strings("changes");
-    let (done, info) = app.mutate(a, "Take over changes", |p| ed::take_over_from(p, s.id, &from, &others, &keys))?;
-    let list: Vec<Value> = done.iter().map(|c| json!(c.key)).collect();
-    Ok(with(info, json!({"taken_over": list, "from": {"timeline": format!("timeline:{}", from.id), "name": from.name}})).into())
+    let told = |from: &Sequence, done: &[ed::Difference]| json!({"taken_over": done.iter().map(|c| json!(c.key)).collect::<Vec<_>>(), "from": {"timeline": format!("timeline:{}", from.id), "name": from.name}});
+    let Some(t) = there(app, v)? else {
+        let from = here(app, v)?;
+        ensure!(!Arc::ptr_eq(&from, s), "from is this timeline as it is now");
+        let (done, info) = app.mutate(a, "Take over changes", |p| ed::take_over(p, s.id, &from, &keys))?;
+        return Ok(with(info, told(&from, &done)).into());
+    };
+    let (now, way) = (app.project(), Way::of(app));
+    let free = now.next_id.max(t.p.next_id).max(1);
+    let x = t.read(&way, &now, Some(free), &Default::default());
+    let mut back: Vec<String> = vec![];
+    if !x.gone.is_empty() {
+        let cmp = ed::compare(s, &x.timeline);
+        let want = |c: &&ed::Difference| keys.is_empty() || keys.iter().any(|k| *k == c.key || k.rsplit_once('.').is_some_and(|(k, part)| k == c.key && part == "look"));
+        back = cmp.changes.iter().filter(want).filter_map(|c| x.gone.get(&c.b)).flatten().map(|(kind, id)| format!("{kind}:{id}")).collect();
+        back.sort();
+        back.dedup();
+    }
+    // (with all that they need)
+    let groups: Vec<Id> = back.iter().filter_map(|b| b.strip_prefix("group:")?.parse().ok()).collect();
+    let items: Vec<String> = back.iter().filter(|b| !b.starts_with("group:")).map(|b| b.replacen("composition:", "comp:", 1)).collect();
+    let mut q = if items.is_empty() { Project::default() } else { super::super::bins::some(&t.p, &items)? };
+    for g in t.p.groups.iter().filter(|g| groups.contains(&g.id)) {
+        if !q.groups.iter().any(|x| x.id == g.id) {
+            q.groups.push(g.clone())
+        }
+    }
+    let ((done, from, came), info) = app.mutate(a, "Take over changes", |p| {
+        let (x, came) = match back.is_empty() {
+            true => (t.read(&way, p, Some(free), &Default::default()), vec![]),
+            false => {
+                let bins: std::collections::BTreeSet<Id> = p.bins.iter().map(|b| b.id).collect();
+                let had: std::collections::BTreeSet<Id> = p.media.keys().chain(p.sequences.keys()).chain(p.comps.keys()).copied().chain(p.groups.iter().map(|g| g.id)).collect();
+                let brought = t.with(&way, |l| ed::come_back(p, &t.p, q.clone(), l));
+                // (all that came back with it: what it shows, what that needs, the bins that they lay in)
+                let mut came: Vec<String> = brought.iter().filter(|x| !had.contains(x.1)).filter_map(|(there, here)| {
+                    let (kind, name) = if let Some(m) = t.p.media.get(there) {
+                        ("media", m.name.clone())
+                    } else if let Some(s) = t.p.sequences.get(there) {
+                        ("timeline", s.name.clone())
+                    } else if let Some(k) = t.p.comps.get(there) {
+                        ("composition", k.name.clone())
+                    } else {
+                        ("group", t.p.groups.iter().find(|g| g.id == *there)?.name.clone())
+                    };
+                    Some(format!("{kind} '{name}' ({kind}:{here})").replacen("composition:", "comp:", 1))
+                }).collect();
+                came.extend(p.bins.iter().filter(|b| !bins.contains(&b.id)).map(|b| format!("bin '{}' (bin:{})", b.name, b.id)));
+                came.sort();
+                (t.read(&way, p, Some(free), &brought), came)
+            }
+        };
+        let done = ed::take_over_from(p, s.id, &x.timeline, &x.others, &keys)?;
+        Ok((done, x.timeline, came))
+    })?;
+    let names = came;
+    let mut o = told(&from, &done);
+    if !names.is_empty() {
+        o["came_back"] = json!(names)
+    }
+    Ok(with(info, o).into())
 }
 fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let (x, y) = (seq_of(app, a.get("a"))?, seq_of(app, a.get("b"))?);

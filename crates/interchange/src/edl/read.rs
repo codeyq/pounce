@@ -429,14 +429,14 @@ fn place(t: &mut TrackDraft, x: &Edit, group: Id, ch: Channel, start: i64, rate:
             Some(p) if black => {
                 // the clip plays on under the fade to black
                 grow(p, frames(len));
-                t.cuts.push(Cut { at: p.end(), before: frames(len), after: Time::ZERO, tr });
+                t.cuts.push(Cut { at: p.end(), before: frames(len), after: Time::ZERO, tr, told: false });
             }
             Some(p) if !x.from_black => {
                 let cut = e.comment(C_CUT).and_then(|c| c.parse::<i64>().ok()).unwrap_or(0).clamp(0, len);
                 grow(p, frames(cut));
-                t.cuts.push(Cut { at: at + frames(cut), before: frames(cut), after: frames(len) - frames(cut), tr });
+                t.cuts.push(Cut { at: at + frames(cut), before: frames(cut), after: frames(len) - frames(cut), tr, told: false });
             }
-            None if !black => t.cuts.push(Cut { at, before: Time::ZERO, after: frames(len), tr }),
+            None if !black => t.cuts.push(Cut { at, before: Time::ZERO, after: frames(len), tr, told: false }),
             _ => {}
         }
     }

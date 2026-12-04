@@ -125,6 +125,7 @@ pub fn duplicate_sequence(p: &mut Project, seq: Id, name: &str) -> Result<Id> {
     crate::duck::follow(&mut s, &now);
     let clips = s.video.iter_mut().chain(&mut s.audio).chain(&mut s.subs).flat_map(|t| &mut Arc::make_mut(t).clips).map(Arc::make_mut);
     fresh_links(p, clips);
+    crate::links::follow_tracks(&mut s, &now);
     crate::links::follow_timeline(&before, &mut s);
     Ok(p.add_sequence(s))
 }
@@ -263,6 +264,9 @@ pub fn make_compound_with(p: &mut Project, seq: Id, clips: &[Id], name: &str, fo
             start_tc: if w.timecode { e.s.start_tc + base } else { Time::ZERO },
             scaling: e.s.scaling,
             bin: e.s.bin,
+            // (everything around, and both eyes, are so inside as well)
+            sphere: e.s.sphere,
+            stereo: e.s.stereo,
             ..Default::default()
         };
         // lowest and highest selected track per kind
@@ -449,6 +453,9 @@ pub fn decompose(p: &mut Project, seq: Id, clip: Id) -> Result<()> {
         if all.iter().any(|x| x.0.0 == TrackKind::Video) && !met.alike() {
             lost.push("a frame size of another shape");
         }
+        if inner.sphere != e.s.sphere && all.iter().any(|x| x.0.0 == TrackKind::Video) {
+            lost.push(if inner.sphere { "a picture of everything around (this timeline has none)" } else { "a flat picture (this timeline shows everything around)" });
+        }
         // one that goes on outside has nothing to go on in there
         let across = |t: &Track, (a, b): (Time, Time)| {
             let over = |x: Time, y: Time| [a, b].iter().any(|p| x < *p && *p < y);
@@ -569,6 +576,8 @@ pub fn make_multicam(p: &mut Project, medias: &[Id], offsets: &[Time], name: &st
         width: w,
         height: h,
         multicam: true,
+        sphere: crate::around::all_around(&items, (w, h)),
+        stereo: crate::around::all_eyes(&items),
         start_tc: rate.snap_down(zero.max(Time::ZERO)),
         drop_frame: rate.is_ntsc() && rate.nominal() % 30 == 0,
         ..Default::default()

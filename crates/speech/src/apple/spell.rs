@@ -59,3 +59,11 @@ impl Speller for Apple {
         })
     }
 }
+/// Languages that the person at this Mac reads, the first one first.
+pub fn preferred() -> Vec<String> {
+    autoreleasepool(|_| {
+        // SAFETY: class method without arguments that returns a list of texts.
+        let l: Option<Retained<NSArray<NSString>>> = unsafe { msg_send![class!(NSLocale), preferredLanguages] };
+        l.map_or(vec![], |l| l.iter().map(|s| s.to_string()).collect())
+    })
+}

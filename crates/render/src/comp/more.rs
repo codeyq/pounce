@@ -2,6 +2,7 @@
 use super::*;
 use crate::comp::shapes::{self, Geo, Item};
 use pn_model::comp_kinds::Kind;
+use pn_model::code_here;
 use pn_model::pixel_code as code;
 
 impl<'a> Build<'a, '_> {
@@ -345,6 +346,10 @@ impl<'a> Build<'a, '_> {
                 let v = self.kern("kn_replicate", &[one], &u, &[], None, &e);
                 self.limited(a, v, mask)
             }
+            "particle.render" => self.particles(k, n, p, t, mask),
+            "3d.render" => self.space(k, n, p, t, mask),
+            // what a stream or a scene is made of is looked at by whoever draws it
+            _ if matches!(kind.out, PortType::Particles | PortType::Scene | PortType::Material) => self.empty(),
             "shape.render" => {
                 let below = self.image(k, n, 1);
                 let g = self.geo_of(k, n, 0);
@@ -529,6 +534,12 @@ impl<'a> Build<'a, '_> {
                         return Some(a);
                     }
                 };
+                // (code of a stranger reaches the compiler after a person has reviewed it on this Mac; a picture that is delivered waits while it is compiled apart)
+                let may = if self.plan.opts.live { code_here::may_compile(text) } else { code_here::when_compiled(text, code_here::WAIT) };
+                if let Err(why) = may {
+                    self.warn(format!("{}: the program {}", n.title(), why.words()));
+                    return Some(a);
+                }
                 let (b, c) = (self.image(k, n, 1), self.image(k, n, 2));
                 let rate = self.plan.seq.rate;
                 let mut u = vec![
@@ -664,7 +675,11 @@ impl<'a> Build<'a, '_> {
     /// The picture file that the media of a node shows at a time.
     fn file_at(&mut self, n: &CompNode, t: Time) -> Option<String> {
         let m = self.plan.project.media.get(&n.media)?;
-        crate::comp::crypto::picture_at(m, n.src_in + t, self.plan.seq.rate).map(|f| f.to_string_lossy().to_string())
+        let f = crate::comp::crypto::picture_at(m, n.src_in + t, self.plan.seq.rate)?.to_string_lossy().to_string();
+        if m.info.is_still() && n.kind == "channel.crypto" {
+            crate::comp::crypto::hold(&f)
+        }
+        Some(f)
     }
     /// Reads anywhere in its picture, and is of the frame.
     fn anywhere(&self, a: Vid, p: &P) -> Edges {

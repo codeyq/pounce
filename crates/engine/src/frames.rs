@@ -140,6 +140,20 @@ const PERSON: Who = Who { prio: Priority::Interactive, id: 0, limit: Duration::f
 fn read_as(n: &Need) -> OpenOptions {
     OpenOptions { downscale: n.scale, decode: n.decode, view: n.view }
 }
+/// A file of one picture is held by a render as it was when it was first asked for; of anything else it is remembered what it was.
+fn hold(held: &Option<Arc<pn_render::held::Held>>, key: Key, s: Arc<dyn VideoSource>, stamp: Option<Stamp>) -> Result<Arc<dyn VideoSource>> {
+    let (Some(h), Some(stamp)) = (held, stamp) else { return Ok(s) };
+    let one = s.frame_count() == 1 && key.2.view.long == 0 && pn_media::is_image(Path::new(&key.0));
+    let same = h.saw(&key.0, key.2.decode.pictures, stamp);
+    if !same && key.2.view.long > 0 {
+        // a drawing that is drawn larger: the one that is held stands in for it
+        return Err(MediaError::new(Fault::Unreadable, format!("{} was exchanged while it is being rendered", key.0)).into());
+    }
+    if one {
+        h.keep_source(key, s.clone())
+    }
+    Ok(s)
+}
 #[cfg(test)]
 impl FrameServer {
     /// A source that the test makes, open already.
@@ -166,6 +180,10 @@ impl FrameServer {
     }
     pub fn source_as(&self, path: &str, stream: u32, o: OpenOptions) -> Result<Arc<dyn VideoSource>> {
         let key = (path.to_string(), stream, o);
+        let held = pn_render::held::now();
+        if let Some((s, _)) = held.as_ref().and_then(|h| h.still(&key)) {
+            return Ok(s);
+        }
         let now = Instant::now();
         {
             let mut g = self.open.lock();
@@ -173,14 +191,17 @@ impl FrameServer {
                 x.used = now;
                 match &x.src {
                     Ok(s) => {
-                        if now - x.looked < LOOK {
+                        // (what a render begins with is what lies there when it begins with it)
+                        if now - x.looked < LOOK && held.as_ref().is_none_or(|h| h.was_seen(path, o.decode.pictures)) {
                             return Ok(s.clone());
                         }
                         x.looked = now;
                         let stamp = pn_media::stamp_as(Path::new(path), key.2.decode.pictures).ok();
                         // (what is gone is read on; something else in its place is not it)
                         if x.stamp == stamp || stamp.is_none() && !Path::new(path).exists() {
-                            return Ok(s.clone());
+                            let (s, stamp) = (s.clone(), x.stamp);
+                            drop(g);
+                            return hold(&held, key, s, stamp);
                         }
                         // picture and sound change together
                         if let Some(f) = self.replaced.lock().clone() {
@@ -198,10 +219,12 @@ impl FrameServer {
             Ok(s) => Ok(s.clone()),
             Err(e) => Err((MediaError::fault(e), format!("{e:#}"))),
         };
-        let mut g = self.open.lock();
-        g.retain(|_, o| now.saturating_duration_since(o.used) < IDLE);
-        g.insert(key, Opened { src, at: Instant::now(), used: now, looked: now, stamp });
-        r
+        {
+            let mut g = self.open.lock();
+            g.retain(|_, o| now.saturating_duration_since(o.used) < IDLE);
+            g.insert(key.clone(), Opened { src, at: Instant::now(), used: now, looked: now, stamp });
+        }
+        r.and_then(|s| hold(&held, key, s, stamp))
     }
     fn index(&self, n: &Need) -> Result<(Arc<dyn VideoSource>, i64)> {
         let s = self.source_as(&n.path, n.stream, read_as(n))?;
@@ -274,12 +297,39 @@ impl FrameServer {
                         needs.push(n)
                     }
                 }
+                // (the picture that stands in for it has its own)
+                Err(e) if n.view.long > 0 => logw!("engine", "{}: {e:#}", n.path),
                 Err(e) => out.faults.push(fault(n, -1, &e)),
             }
+        }
+        // (of a render that holds no still nothing is asked)
+        let held = pn_render::held::now().filter(|h| h.holds_stills());
+        let had = held.as_ref().map_or(vec![], |h| needs.iter().map(|n| h.still(&(n.path.clone(), n.stream, read_as(n))).and_then(|s| s.1)).collect());
+        if had.iter().any(Option::is_some) {
+            // (what is held is not asked for again)
+            let mut k = had.into_iter();
+            let mut rest = (vec![], vec![]);
+            for (n, (s, i)) in needs.into_iter().zip(list) {
+                match k.next().flatten() {
+                    Some(f) => drop(out.frames.insert((n.path.clone(), n.stream, read_as(n), i), f)),
+                    None => {
+                        rest.0.push((s, i));
+                        rest.1.push(n)
+                    }
+                }
+            }
+            (list, needs) = rest
         }
         // the list keeps every source open until its frames are there
         let ask = Ask { prio: who.prio, limit: who.limit, stop: who.stop };
         for ((r, n), (s, i)) in need(&list, &ask).into_iter().zip(&needs).zip(&list) {
+            if let Some(h) = &held {
+                let key = (n.path.clone(), n.stream, read_as(n));
+                match &r {
+                    Ok(f) => h.keep_frame(&key, f),
+                    Err(_) => h.forget(&key),
+                }
+            }
             match r {
                 Ok(f) => {
                     if f.concealed {
@@ -599,6 +649,14 @@ impl Reader {
         let now = Instant::now();
         held.extend(using.into_iter().map(|(k, s)| (k, (s, now))));
         set
+    }
+    /// Stills that a plan shows are held from here on, for a render that may take its picture from somewhere else: what it is called by is what they are.
+    pub fn hold(&self, plan: &Plan) {
+        let Some(h) = pn_render::held::now() else { return };
+        let new = |n: &Need| n.still && h.still(&(n.path.clone(), n.stream, read_as(n))).is_none_or(|s| s.1.is_none());
+        if plan.all_needs().into_iter().any(new) {
+            self.collect_of(plan, None, &new);
+        }
     }
     pub fn hint(&self, plan: &Plan, dir: i32, ahead: u32, rate: FrameRate) {
         self.hint_of(plan, dir, ahead, rate, &|_| true)

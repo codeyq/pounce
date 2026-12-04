@@ -1,8 +1,8 @@
 //! Movies that Pounce decodes itself: DNxHD and DNxHR, where the system has no decoder for them, interlaced H.264 of 10 bits or 4:2:2 (AVC-Intra, XAVC,
-//! AVC-LongG), which it refuses, and uncompressed ones. Pictures that stand alone are decoded several at a time, and each by several threads, as `stills`
+//! AVC-LongG), which it refuses, AV1 and VP9 that it does not decode (`soft`), and uncompressed ones. Pictures that stand alone are decoded several at a time, and each by several threads, as `stills`
 //! does with photographs; those that need others one after the other.
-use super::{dnx_alpha, format::Bits, image, jpegs, plain};
-use super::lines::{Counted, Line};
+use super::{dnx_alpha, format::Bits, image, jpegs, plain, soft};
+use super::lines::{self, Counted, Line};
 use super::nal::{AnnexB, Prefixed};
 use super::stills::Pictures;
 use super::track::VTrack;
@@ -34,6 +34,8 @@ pub fn takes(b: &Bits, d: &[u8]) -> bool {
     let nals = units(b, d);
     sets(b, &nals).and_then(|s| s.info(&nals)).is_ok()
 }
+/// Samples behind a picture that are decoded at most so that it comes.
+const BEHIND: u32 = 64;
 pub struct Intra {
     t: VTrack,
     threads: usize,
@@ -138,7 +140,7 @@ impl Intra {
         let mut line = g.take(start, sample, || {
             let run = &self.t.runs[self.t.run_of(start)];
             let sets = sets(&run.bits, &[]).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("{}: {e}", self.t.path.display()))))?;
-            Ok(Line::new(sets, start))
+            Ok(Line::new(lines::Stream::Avc(pn_avc::Stream::new(sets)), start))
         })?;
         let mut failed = None;
         while line.next <= sample {
@@ -152,9 +154,10 @@ impl Intra {
             // (what needs a group that this line did not see is not kept: whoever asks for it begins earlier)
             let lead = leads(n, line.sync);
             let unseen = lead && line.sync == line.from && line.from > 0;
+            let lines::Stream::Avc(stream) = &mut line.stream else { bail!("a line of another codec") };
             let done = self.t.read(s).and_then(|d| {
                 let nals = units(&run.bits, d.bytes());
-                line.stream.decode(&nals, run.proto.coded, self.threads).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display()))))
+                stream.decode(&nals, run.proto.coded, self.threads).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display()))))
             });
             match done {
                 Ok(_) if unseen => {}
@@ -165,7 +168,7 @@ impl Intra {
                         line.bad = true;
                     }
                     let bad = line.bad || lead && line.before;
-                    line.keep(n, p, bad);
+                    line.keep(n, lines::Picture::Avc(p), bad);
                 }
                 Err(e) => {
                     line.bad = true;
@@ -176,12 +179,80 @@ impl Intra {
             }
         }
         let shown = match line.kept.iter().find(|k| k.0 == sample) {
-            Some((_, p, bad)) => self.shown(i, sample, &p.info(), |out| p.write(out).map(|()| *bad).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display()))))),
-            None => Err(failed.unwrap_or_else(|| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {} is not there", self.t.path.display()))))),
+            Some((_, lines::Picture::Avc(p), bad)) => self.shown(i, sample, &p.info(), |out| p.write(out).map(|()| *bad).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e}", self.t.path.display()))))),
+            _ => Err(failed.unwrap_or_else(|| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {} is not there", self.t.path.display()))))),
         };
         g.put(line);
         self.lines.count(&mut g);
         shown
+    }
+    /// A picture of AV1 or VP9 that Pounce decodes. Pictures are shown in the order of their samples.
+    fn coded(&self, i: i64) -> Result<(VideoFrame, Option<Fault>)> {
+        let from = i.max(self.t.first_decodable()).min(self.t.frames() - 1);
+        let sample = self.t.sample_of(from);
+        let run = &self.t.runs[self.t.run_of(sample)];
+        let start = self.t.start_for(sample);
+        let end = self.t.samples.len() as u32;
+        let picture = {
+            let mut g = self.lines.lock();
+            let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let mut line = g.take(start, sample, || Ok(Line::new(lines::Stream::Soft(soft::Stream::new(&run.codec, run.proto.coded, threads)?), start)))?;
+            let Line { stream: lines::Stream::Soft(stream), next, kept, from: began, .. } = &mut line else { bail!("a line of another codec") };
+            // one that is gone on from is being played: what comes next is under way while this one is finished
+            let ahead = if *next == *began && stream.drains() { 0 } else { stream.ahead() };
+            while !kept.iter().any(|k| k.0 == sample) {
+                // (a decoder that is not to be drained gives a picture when enough others are under way; damage may keep them from being it)
+                let more = match stream.drains() {
+                    true => *next < end.min(sample + ahead),
+                    false => *next < end.min(sample + BEHIND) && stream.has_under_way(sample),
+                };
+                if *next <= sample || more {
+                    let n = *next;
+                    *next += 1;
+                    match self.t.read(&self.t.samples[n as usize]) {
+                        Ok(d) => {
+                            if let Err(e) = stream.feed(n, d.bytes()) {
+                                logw!("media", "sample {n} of {}: {e:#}", self.t.path.display());
+                            }
+                        }
+                        Err(e) => {
+                            logw!("media", "sample {n} of {}: {e:#}", self.t.path.display());
+                            stream.lost = stream.lost.max(Some(n));
+                        }
+                    }
+                } else if !stream.drains() && *next < end || !stream.drain() {
+                    break;
+                }
+                let lost = stream.lost;
+                for (n, p) in stream.came_out() {
+                    // a picture is whole again from the next one on that stands alone
+                    let bad = lost.is_some_and(|l| l < n && l >= self.t.sync_at(n));
+                    if kept.len() >= lines::KEPT {
+                        kept.pop_front();
+                    }
+                    kept.push_back((n, lines::Picture::Soft(p), bad));
+                }
+            }
+            let picture = line.kept.iter().find(|k| k.0 == sample).and_then(|k| Some((k.1.soft()?, k.2)));
+            g.put(line);
+            self.lines.count(&mut g);
+            picture
+        };
+        let Some((p, bad)) = picture else {
+            bail!(MediaError::new(Fault::Damaged, format!("frame {i} of {} is not there", self.t.path.display())))
+        };
+        let mut f = run.proto.frame(p.write(self.threads)?, i, self.t.pts(i), self.t.dur(i))?;
+        // (an odd size lies in an even one)
+        let (w, h) = (p.width as f32, p.height as f32);
+        f.crop[2] = f.crop[2].min(w - f.crop[0]);
+        f.crop[3] = f.crop[3].min(h - f.crop[1]);
+        if p.rgb {
+            f.color.matrix = 0;
+        }
+        f.color.full_range = if p.rgb { true } else { self.t.desc.tags.full_range };
+        f.color.siting = p.siting;
+        f.concealed = bad;
+        Ok((f, bad.then_some(Fault::Damaged)))
     }
     /// Motion JPEG: both fields, line by line.
     fn paired(&self, i: i64, sample: u32, d: &[u8]) -> Result<(VideoFrame, Option<Fault>)> {
@@ -248,6 +319,9 @@ impl Pictures for Intra {
     }
     fn decode(&self, i: i64) -> Result<(VideoFrame, Option<Fault>)> {
         let sample = self.t.sample_of(i);
+        if self.t.own && self.t.soft {
+            return self.coded(i);
+        }
         if self.t.own && !self.t.intra() {
             return self.moving(i);
         }

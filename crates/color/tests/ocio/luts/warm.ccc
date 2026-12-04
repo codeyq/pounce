@@ -1,0 +1,4 @@
+<ColorCorrectionCollection xmlns="urn:ASC:CDL:v1.2">
+  <ColorCorrection id="shot1"><SOPNode><Slope>1 1 1</Slope><Offset>0 0 0</Offset><Power>1 1 1</Power></SOPNode><SatNode><Saturation>1</Saturation></SatNode></ColorCorrection>
+  <ColorCorrection id="shot2"><SOPNode><Slope>1.2 0.95 0.9</Slope><Offset>-0.02 0.01 0.03</Offset><Power>0.9 1.1 1.05</Power></SOPNode><SatNode><Saturation>0.8</Saturation></SatNode></ColorCorrection>
+</ColorCorrectionCollection>

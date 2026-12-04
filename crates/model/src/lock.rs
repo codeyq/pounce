@@ -1,5 +1,6 @@
 //! Who has a project open (7.9): a small file beside it. Another Pounce reads the project and says who has it; it writes only after the project
 //! was taken over on purpose. And what the file on disk was when it was read, so that nobody's changes are written over unseen.
+use crate::claims;
 use pn_base::*;
 use serde_json::{Value, json};
 use std::os::unix::fs::MetadataExt;
@@ -15,6 +16,12 @@ static ROLE: OnceLock<String> = OnceLock::new();
 /// What this process is, for the ones that find its lock: "window", "pounce mcp".
 pub fn role(name: &str) {
     let _ = ROLE.set(name.into());
+}
+pub(crate) fn role_name() -> &'static str {
+    ROLE.get().map_or("", String::as_str)
+}
+pub(crate) fn began_later(pid: i32, since: u64) -> bool {
+    later(pid, since)
 }
 fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -56,25 +63,43 @@ fn replaceable(f: &Path) -> bool {
     };
     match std::fs::symlink_metadata(f) {
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        Ok(m) => m.is_file() && m.len() < 4096 && std::fs::read(f).is_ok_and(ours),
+        Ok(m) => m.is_file() && m.len() < 4096 && pn_base::bounded::read(f, 4096).is_ok_and(ours),
     }
 }
 /// The process with this number began after the lock was taken: it is another one.
 fn later(pid: i32, since: u64) -> bool {
     since > 1_000_000_000 && sys::process_began(pid).is_some_and(|t| t > since + 1)
 }
-/// Who else has the project open.
+/// Who else has the project open. One that is shared is open in several places, and held by none of them for the others.
 pub fn holder(project: &Path) -> Option<Holder> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(file_of(project)).ok()?).ok()?;
+    use crate::doc::shared;
+    if shared::is_shared(project) {
+        if shared::here(project) {
+            return None;
+        }
+        if let Some(w) = shared::somebody(project) {
+            return Some(Holder { host: w.host, pid: w.pid, role: w.role, since: w.since });
+        }
+    }
+    let v: Value = serde_json::from_str(&pn_base::bounded::text(&file_of(project), 64 << 10).ok()?).ok()?;
     let h = Holder {
         host: v["host"].as_str()?.into(),
         pid: v["pid"].as_i64().unwrap_or(0) as i32,
         role: v["role"].as_str().unwrap_or("").into(),
         since: v["since"].as_u64().unwrap_or(0),
     };
-    let alive = if h.host == sys::host_name() {
-        h.pid != std::process::id() as i32 && v["boot"] == sys::boot_id() && sys::process_alive(h.pid) && !later(h.pid, h.since)
+    let other = || match v["began"].as_u64() {
+        Some(b) => sys::process_began(h.pid).is_some_and(|t| t != b),
+        None => later(h.pid, h.since),
+    };
+    let alive = if v["boot"] == claims::boot() {
+        // this start of this computer: it is known
+        h.pid != std::process::id() as i32 && sys::process_alive(h.pid) && !other()
+    } else if v["mac"] == claims::mac() {
+        // this computer, before it started again
+        false
     } else {
+        // another one, whatever it is called
         now() < v["at"].as_u64().unwrap_or(0) + STALE
     };
     alive.then_some(h)
@@ -86,6 +111,12 @@ pub(crate) struct Lock {
     since: u64,
     /// It was this process's, and somebody else took it.
     lost: bool,
+    /// Several have the film open: it says so to versions that do not know that.
+    pub(crate) shared: bool,
+    /// The opening that shares it.
+    pub(crate) opening: String,
+    /// Of the lock that is held: the project, whether it was shared, by which opening.
+    held: Option<(PathBuf, bool, String)>,
 }
 impl Lock {
     /// Who else has it: nothing is taken then.
@@ -110,7 +141,11 @@ impl Lock {
         let mine = self.file.as_ref() == Some(&f);
         let since = if mine { self.since } else { now() };
         let role = ROLE.get().map_or("", String::as_str);
-        let v = json!({"host": sys::host_name(), "boot": sys::boot_id(), "pid": std::process::id(), "role": role, "since": since, "at": now()});
+        let pid = std::process::id();
+        let mut v = json!({"host": sys::host_name(), "mac": claims::mac(), "boot": claims::boot(), "pid": pid, "began": sys::process_began(pid as i32), "role": role, "since": since, "at": now()});
+        if self.shared {
+            v["shared"] = json!(true)
+        }
         if !replaceable(&f) {
             return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} is not a lock of Pounce", f.display())));
         }
@@ -121,7 +156,13 @@ impl Lock {
             self.release();
         }
         (self.file, self.since, self.lost) = (Some(f), since, false);
+        self.held = Some((project.into(), self.shared, self.opening.clone()));
         Ok(())
+    }
+    /// Whether the film is shared from now on, and by which opening.
+    pub(crate) fn share(&mut self, opening: Option<String>) {
+        self.shared = opening.is_some();
+        self.opening = opening.unwrap_or_default();
     }
     /// Still meant. Somebody who took the project over meanwhile keeps it, and is returned.
     pub fn beat(&mut self, project: &Path) -> Option<Holder> {
@@ -142,9 +183,20 @@ impl Lock {
     }
     pub fn release(&mut self) {
         self.lost = false;
+        let held = self.held.take();
         let Some(f) = self.file.take() else { return };
+        // a film that others have open as well: its lock is theirs from now on, not given up (a version that knows nothing of sharing knows only this lock)
+        if let Some((project, true, opening)) = &held
+            && let Some(v) = crate::doc::shared::heir(project, opening)
+        {
+            if replaceable(&f) {
+                fault::step("lock");
+                let _ = std::fs::write(&f, v.to_string());
+            }
+            return;
+        }
         // not one that somebody else has put there
-        let mine = std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).is_some_and(|v| v["pid"] == std::process::id() && v["host"] == sys::host_name());
+        let mine = pn_base::bounded::text(&f, 64 << 10).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).is_some_and(|v| v["pid"] == std::process::id() && v["boot"] == claims::boot());
         if mine {
             let _ = std::fs::remove_file(f);
         }
@@ -193,8 +245,16 @@ impl Disk {
         crate::saves::Seen { ino: self.id.1, hash: self.hash }
     }
     pub fn of(p: &Path) -> Option<Disk> {
+        Disk::of_bytes(p, &pn_base::bounded::read(p, pn_base::bounded::PROJECT).ok()?)
+    }
+    /// What was read of it is known.
+    pub fn of_bytes(p: &Path, bytes: &[u8]) -> Option<Disk> {
         let m = std::fs::metadata(p).ok()?;
-        Some(Disk { id: (m.dev(), m.ino()), len: m.len(), at: m.modified().ok(), hash: hash64(&std::fs::read(p).ok()?, 0), volume: sys::volume(p) })
+        Some(Disk { id: (m.dev(), m.ino()), len: m.len(), at: m.modified().ok(), hash: hash64(bytes, 0), volume: sys::volume(p) })
+    }
+    /// What was written here, under the name that it has taken.
+    pub fn written(p: &Path, m: &std::fs::Metadata, bytes: &[u8]) -> Disk {
+        Disk { id: (m.dev(), m.ino()), len: m.len(), at: m.modified().ok(), hash: hash64(bytes, 0), volume: sys::volume(p) }
     }
     /// For work that is begun from it.
     pub fn begun(&self, how: crate::whose::How) -> crate::whose::Begun {

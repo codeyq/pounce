@@ -155,16 +155,17 @@ fn active(id: &str) -> Value {
         "corner_pin" => json!({"top_left": [0.1, 0.12], "top_right": [0.85, 0.02], "bottom_left": [0.04, 0.9], "bottom_right": [0.95, 0.8]}),
         "color_space_transform" => json!({"in_space": "rec709", "out_space": "slog3-sgamut3cine"}),
         "lut" => json!({"path": "builtin:teal_orange"}),
+        "ocio" => json!({"mode": "cdl", "slope": [1.2, 1.0, 0.8], "saturation": 0.7}),
         "matte_tools" => json!({"low": 0.1, "high": 0.4, "gamma": 2.0, "invert": true}),
         "chromatic_correction" => json!({"red": 12, "blue": -12}),
         "flicker_removal" => json!({"mode": "time_lapse", "frames": 4}),
         "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
         "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1]}),
         "focus" => json!({"by": "distance", "distance": 0.1}),
-        _ => json!({}),
+        _ => found_active(id).unwrap_or(json!({})),
     }
 }
-const MOMENTS: [&str; 4] = ["echo", "stop_motion", "smear", "time_displace"];
+const MOMENTS: [&str; 7] = ["echo", "stop_motion", "smear", "time_displace", "dust", "repair_frame", "remove"];
 /// Effects of several moments of a clip do nothing as a node, and say so.
 #[test]
 fn other_moments_are_for_the_clip() {
@@ -260,8 +261,8 @@ fn every_effect_is_limited_by_a_mask_and_by_a_key() {
         assert!(dark < 1.0 / 1023.0 && lit < 4e-3, "{} by a key: {dark} where the key is nothing, {lit} where it is all", s.id);
     }
     println!("{seen} effects do something; these not: {still:?}");
-    // nothing moves that could be blurred along its way, and a mask without outlines takes nothing away (b_vector_blur.rs, b_clip_masks.rs)
-    still.retain(|x| !["vector_blur", "motion_deblur", "mask"].contains(x));
+    // nothing moves that could be blurred along its way, no pixel is named, and a mask without outlines takes nothing away (b_vector_blur.rs, b_clip_masks.rs)
+    still.retain(|x| !["vector_blur", "motion_deblur", "mask", "patch", "dead_pixels"].contains(x));
     assert!(still.len() <= 3, "{still:?}");
     let _ = std::fs::remove_file(mask::file(MEDIA, 0, &o));
 }

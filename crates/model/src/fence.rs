@@ -91,12 +91,12 @@ pub fn back_to<R>(states: Vec<ProjectRef>, f: impl FnOnce() -> R) -> R {
 // ------------------------------------------------------------------ what is a file
 /// Parameters and fields whose text is a file or a folder, also when it does not look like one. (The test `every_text_is_a_file_or_words` fails when a
 /// text of the model is neither here nor below.)
-pub const FILES: &[&str] = &["path", "lut", "look", "ir", "cover", "location", "proxy", "proxy_path", "image_path", "image", "lut_dirs", "viewer_lut", "feed_lut", "scopes_lut"];
+pub const FILES: &[&str] = &["path", "lut", "look", "ir", "cover", "location", "proxy", "proxy_path", "image_path", "image", "lut_dirs", "viewer_lut", "feed_lut", "scopes_lut", "ocio"];
 /// Where people write, or a list of words is chosen from: nothing there is opened. (`file_name` and the words of a name never leave their folder.)
 pub const WORDS: &[&str] = &[
     "text", "texts", "name", "name_zh", "names", "title", "label", "labels", "note", "notes", "keywords", "author", "by", "resolved_by", "language", "languages", "script", "ruby", "features", "axes", "metadata", "comment", "message", "description",
     "lines", "words", "query", "glossary", "prompt", "brief", "with", "find", "about", "file_name", "prefix", "suffix", "burn_top_left", "burn_top", "burn_top_right", "burn_bottom_left", "burn_bottom", "burn_bottom_right", "burn_track", "matte", "matte_of",
-    "fill_stops", "renamed", "why", "album", "reason", "page", "code", "matrix", "pick",
+    "fill_stops", "renamed", "why", "album", "reason", "page", "code", "matrix", "pick", "over",
 ];
 /// Parts of a project that hold words alone, whatever they are called; what a window keeps for itself; and states that were let in when they were made.
 const APART: &[&str] = &["meta", "fields", "vars", "ui", "snapshots", "luts", "transcript"];

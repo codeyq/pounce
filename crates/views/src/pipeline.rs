@@ -48,6 +48,10 @@ pub const STRINGS: &[Entry] = &[
     ("pipe.aces_other", "Another output", "其他输出"),
     ("pipe.drt_hue", "True hue", "保色相"),
     ("pipe.drt_none", "None", "无"),
+    ("pipe.drt_ocio", "OpenColorIO", "OpenColorIO 配置"),
+    ("pipe.ocio_view", "OpenColorIO view", "OpenColorIO 视图"),
+    ("pipe.ocio_gone", "The configuration is not there", "配置文件不在"),
+    ("pipe.no_formula", "no published formula", "无公开公式"),
 ];
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -165,8 +169,9 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
         format!("{} · {}", tr("pipe.auto").text, short_space(if m.info.color_space.is_empty() { "rec709" } else { &m.info.color_space }));
     let mut items = vec![Choice::new("auto", &auto_name)];
     items.extend(spaces.iter().map(|d| Choice::new(d.0, d.1)));
+    items.extend(closed_choices());
     let cur =
-        if m.color_space_override.is_empty() { "auto" } else { pn_color::find_space(&m.color_space_override).map_or("auto", |d| d.id) };
+        if m.color_space_override.is_empty() { "auto" } else { pn_color::input_space(&m.color_space_override).map_or("auto", |d| d.id) };
     let mut i = items.iter().position(|c| c.key == cur).unwrap_or(0);
     let (r, _) = row(ui, &mut ys, tr("pipe.input"), Level::Media.name(), None);
     if Dropdown::new(tr("pipe.input"), &items).searchable().at(r).show(ui, &mut i).changed {
@@ -262,6 +267,10 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
         note(ui, &trf("pipe.n_clips", &[("n", &n.to_string())]));
     }
 }
+/// Curves without a published formula, as what a picture was recorded in.
+pub fn closed_choices() -> Vec<Choice<'static>> {
+    pn_color::UNPUBLISHED.iter().map(|u| Choice::new(u.id, u.name).sub(tr("pipe.no_formula").text)).collect()
+}
 fn label(s: &Session, key: &'static str, c: &ClipRef) -> String {
     format!("{} · {}", tr(key).text, s.name(&Obj::Clip(c.id)))
 }
@@ -289,8 +298,10 @@ fn project_steps(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project, p
         Part::Output => ("output", tr("pipe.output"), p.color.output.clone(), level(same(&p.color.output, &d.output))),
     };
     let items: Vec<Choice> = match part {
-        Part::Drt => [("pounce", "pipe.drt_pounce"), ("filmic", "pipe.drt_filmic"), ("aces", "pipe.drt_aces"), ("aces2", "pipe.drt_aces2"), ("hue", "pipe.drt_hue"), ("none", "pipe.drt_none")]
+        Part::Drt => [("pounce", "pipe.drt_pounce"), ("filmic", "pipe.drt_filmic"), ("aces", "pipe.drt_aces"), ("aces2", "pipe.drt_aces2"), ("hue", "pipe.drt_hue"), ("none", "pipe.drt_none"), ("ocio", "pipe.drt_ocio")]
             .iter()
+            // (a view of a configuration, where there is one)
+            .filter(|x| x.0 != "ocio" || !p.color.ocio_view.is_empty())
             .map(|x| Choice::new(x.0, tr(x.1).text))
             .collect(),
         Part::Working => pn_color::spaces().into_iter().filter(|x| x.cat == Category::Working).map(|x| Choice::new(x.id, x.name)).collect(),
@@ -305,8 +316,43 @@ fn project_steps(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project, p
         let label = format!("{} · {}", name.text, p.name);
         s.run(ui, "color_manage", json!({"op": "set", "values": {key: items[i].key}, "label": label}));
     }
+    if part == Part::Drt && !p.color.ocio.is_empty() {
+        ocio_view(s, ui, ys, p);
+    }
     if part == Part::Output && p.color.drt == "aces2" {
         aces_output(s, ui, ys, p);
+    }
+}
+/// Views of the displays of the project's OpenColorIO configuration.
+fn ocio_view(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project) {
+    let name = tr("pipe.ocio_view");
+    let views: Vec<(String, String, String)> = match pn_render::ocio::config(&p.color.ocio) {
+        Ok(c) => c.shown_displays().iter().flat_map(|d| c.shown_views(d).into_iter().map(|v| (d.name.clone(), v.name.clone(), format!("{} · {}", d.name, v.name))).collect::<Vec<_>>()).collect(),
+        Err(_) => vec![],
+    };
+    let (r, _) = row(ui, ys, name, Level::Project.name(), None);
+    let now = |v: &(String, String, String)| v.0 == p.color.ocio_display && v.1 == p.color.ocio_view;
+    let keys: Vec<String> = (0..views.len()).map(|i| i.to_string()).collect();
+    let mut items = vec![Choice::new("", tr("ui.none").text)];
+    items.extend(views.iter().zip(&keys).map(|(v, k)| Choice::new(k.as_str(), v.2.as_str())));
+    let mut i = views.iter().position(now).map_or(0, |i| i + 1);
+    if views.is_empty() {
+        items[0] = Choice::new("", tr("pipe.ocio_gone").text);
+    }
+    let before = i;
+    let mut lit = None;
+    let o = Dropdown::new(Caption::keyed("ocio_view", name.text), &items).at(r).searchable().show_preview(ui, &mut i, &mut lit);
+    // the view that is lit is seen (G-81)
+    if let Some(v) = lit.filter(|l| *l != before).and_then(|l| l.checked_sub(1)).and_then(|l| views.get(l)) {
+        let key = format!("ocio|{}|{}|{}", s.f.rev, v.0, v.1);
+        s.hover_preview(ui, &v.2, &key, "color_manage", json!({"op": "ocio", "display": v.0, "view": v.1}));
+    }
+    if o.changed && i != before {
+        let label = format!("{} · {}", name.text, p.name);
+        match i.checked_sub(1).and_then(|i| views.get(i)) {
+            Some(v) => s.run(ui, "color_manage", json!({"op": "ocio", "display": v.0, "view": v.1, "label": label})),
+            None => s.run(ui, "color_manage", json!({"op": "set", "values": {"drt": "pounce"}, "label": label})),
+        };
     }
 }
 /// Outputs of ACES 2.0 by name: each is an output, a peak and the gamut that colours stay in.

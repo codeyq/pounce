@@ -166,7 +166,8 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
     // an effect is listed when its name or one of its parameters is what is looked for
     let named = g.hit(&name);
     let rows: Vec<(String, Vec<usize>)> = match &p {
-        Some(p) => p.groups().into_iter().map(|x| (x.to_string(), if named && !g.modified { p.of_group(x) } else { g.rows(p, x, &[]) })).filter(|x| !x.1.is_empty()).collect(),
+        // (what was stamped, found or followed is told in a line, not as its numbers)
+        Some(p) => p.groups().into_iter().map(|x| (x.to_string(), if named && !g.modified { p.of_group(x) } else { g.rows(p, x, &[]) })).map(|(x, v)| (x, v.into_iter().filter(|i| !crate::verbs::mend::numbers(&e.kind, p.def(*i).id)).collect::<Vec<_>>())).filter(|x| !x.1.is_empty()).collect(),
         None => vec![],
     };
     if rows.is_empty() && !(named && !g.modified) {
@@ -191,7 +192,9 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
     }
     g.shown += 1 + rows.iter().map(|r| r.1.len()).sum::<usize>();
     if o.open {
+        g.undrawn(ui, &e.kind);
         match &mut p {
+            None if e.kind.starts_with(pn_model::plug::PLUG) => {}
             None => g.hint(ui, tr("fx.unknown").text, ui.theme.err),
             Some(p) if e.kind == "eq" && g.find.is_empty() && !g.modified => {
                 // the curve is the editor of its bands (C-48)
@@ -222,6 +225,9 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
                     }
                 }
                 ui.pop_scope();
+                if let Some(t) = crate::verbs::mend::told(&e) {
+                    g.hint(ui, &t, ui.theme.text_2)
+                }
                 found(g, ui, s, list, n, clips, &name);
                 limited(g, ui, s, &e);
                 super::outline::rows(g, ui, s, &e, list.owner);
@@ -236,12 +242,21 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
 }
 /// What is found in the clip where the effect stands: what is bright there (glow, halation, light rays), the colour of the screen (chroma key).
 fn found(g: &Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips: &[Obj], name: &str) {
-    let e = &list.fx[n];
+    let e = &list.fx[n].clone();
     let of_a_clip = s.seq().and_then(|q| q.clip(list.owner)).is_some_and(|c| c.kind != pn_model::ClipKind::Adjustment);
+    let on = |id: &str| schemas::video_fx(&e.kind).map_or(0, |d| e.params.float(d, id, pn_base::Time::ZERO).round() as i32);
     let (op, icon, words) = match &e.kind[..] {
         "chroma_key" => ("sample", "eyedropper", "fx.sample"),
         "depth" | "focus" | "haze" => ("depth", "matte", "fx.depth"),
-        "lens_blur" if schemas::video_fx("lens_blur").is_some_and(|d| e.params.float(d, "focus", pn_base::Time::ZERO).round() as i32 == 3) => ("depth", "matte", "fx.depth"),
+        "lens_blur" if on("focus") == 3 => ("depth", "matte", "fx.depth"),
+        "sky" => ("sky", "matte", "mend.sky"),
+        "face" => ("faces", "user", "mend.faces"),
+        "relight" => ("make", "matte", "mend.form"),
+        "remove" if on("what") > 0 => ("make", "matte", "mend.subjects"),
+        "dead_pixels" => ("dead_pixels", "eyedropper", "mend.dead"),
+        "dust" => ("stamp", "eyedropper", "mend.stamp"),
+        "surface" => ("corners", "eyedropper", "mend.corners"),
+        "repair_frame" => ("repair", "eyedropper", "mend.frame"),
         k if pn_model::found_light::MEASURED.contains(&k) => ("measure", "scope_waveform", "fx.measure"),
         _ => return,
     };
@@ -250,14 +265,54 @@ fn found(g: &Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips: &
     }
     let r = ui.alloc_fill(30.0).inset2(dim::PAD, 3.0);
     let b = Button::new(tr(words)).icon(icon).at(r.left_strip(148.0)).show(ui);
-    if op == "depth" {
-        ui.tooltip(&b, tr("fx.depth.hint").text, None, None);
+    let label = format!("{} · {name}", tr(words).text);
+    if matches!(op, "depth" | "sky" | "faces" | "make") {
+        let hint = match op {
+            "depth" => "fx.depth.hint",
+            "sky" => "mend.sky.hint",
+            "faces" => "mend.faces.hint",
+            _ if e.kind == "remove" => "mend.subjects.hint",
+            _ => "mend.form.hint",
+        };
+        ui.tooltip(&b, tr(hint).text, None, None);
         if b.clicked {
-            let label = format!("{} · {name}", tr(words).text);
             for o in clips {
-                let a = json!({"op": "make", "clip": s.addr(o), "subject": "depth", "label": label});
+                let mut a = json!({"op": "make", "clip": s.addr(o), "label": label});
+                if op != "make" {
+                    a["subject"] = json!(op)
+                }
                 crate::verbs::grade::background(s, ui, &label, icon, "mask", a, |_| None)
             }
+        }
+        if e.kind == "sky" && on("from") == 1 {
+            crate::verbs::mend::graphic(ui, s, e)
+        }
+        return;
+    }
+    if matches!(op, "stamp" | "corners" | "dead_pixels" | "repair") {
+        let hint = match op {
+            "stamp" => "mend.stamp.hint",
+            "corners" => "mend.corners.hint",
+            "repair" => "mend.frame.hint",
+            _ => "mend.dead.hint",
+        };
+        ui.tooltip(&b, tr(hint).text, None, None);
+        if b.clicked {
+            use crate::desk::pick::Aim;
+            match op {
+                "stamp" => s.pick.toggle(Aim::Stamp(e.id)),
+                "corners" => {
+                    s.pick.stroke.clear();
+                    s.pick.toggle(Aim::Corner(e.id))
+                }
+                "repair" => {
+                    s.run(ui, "fx", json!({"op": "repair", "target": format!("fx:{}", e.id), "label": label}));
+                }
+                _ => crate::verbs::grade::background(s, ui, &label, icon, "fx", json!({"op": op, "fx": format!("fx:{}", e.id), "label": label}), |_| None),
+            }
+        }
+        if e.kind == "surface" {
+            crate::verbs::mend::graphic(ui, s, e)
         }
         return;
     }
@@ -422,9 +477,9 @@ fn add_row(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, clips: &[Obj
     }
     drop_at(g, ui, s, r, list, clips, list.fx.len(), None);
     let menu = || {
-        let l: &'static [ParamSchema] = if list.sound { schemas::AUDIO_FX } else { schemas::VIDEO_FX };
+        let l: Vec<&'static ParamSchema> = if list.sound { schemas::AUDIO_FX.iter().collect() } else { schemas::all_video_fx().collect() };
         let mut cats: Vec<&str> = vec![];
-        for x in l {
+        for x in &l {
             if !cats.contains(&x.category) {
                 cats.push(x.category);
             }
@@ -433,7 +488,7 @@ fn add_row(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, clips: &[Obj
         for c in cats {
             let mut sub = Menu::new();
             for x in l.iter().filter(|x| x.category == c) {
-                sub = sub.item(x.id, pick(x.en, x.zh));
+                sub = sub.item(x.id, pick(x.en, x.zh)).unavailable(crate::plugs::why_not(x.id).as_deref());
             }
             m = m.sub(category(c), sub);
         }

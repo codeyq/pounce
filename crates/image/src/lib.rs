@@ -5,6 +5,7 @@ pub mod apng;
 pub mod exr;
 pub mod exr_write;
 pub mod gif;
+pub mod lottie;
 pub mod palette;
 pub mod psd;
 pub mod tiff;

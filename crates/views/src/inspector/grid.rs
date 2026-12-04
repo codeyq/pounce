@@ -378,6 +378,17 @@ impl Grid {
         let r = ui.alloc_fill(20.0).inset2(dim::PAD, 0.0);
         ui.draw.text_elided(r, text, T10, color, Align::Left, Elide::End);
     }
+    /// Why something of a plug-in is not drawn, in its section: also for who hears the window.
+    pub fn undrawn(&mut self, ui: &mut Ui, kind: &str) {
+        let Some(why) = crate::plugs::why_not(kind) else { return };
+        if self.modified || !self.find.is_empty() {
+            return;
+        }
+        let r = ui.alloc_fill(20.0).inset2(dim::PAD, 0.0);
+        ui.draw.text_elided(r, &why, T10, ui.theme.warn, Align::Left, Elide::End);
+        let id = ui.make_id("undrawn");
+        ui.node(id, "undrawn", r, Role::Text, &why, |_| {});
+    }
 }
 /// The address is this row or a part of it (component, keyframe).
 fn on_row(p: &Params, i: usize, addr: &str) -> bool {

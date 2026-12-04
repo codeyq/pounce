@@ -126,6 +126,7 @@ fn never(p: &Project, seq: &Sequence, s: &ExportSettings) -> Option<String> {
         _ if rate != seq.rate => "the movie has another frame rate than the timeline",
         _ if (o.w, o.h) != (seq.width, seq.height) => "the movie has another size than the timeline",
         _ if s.use_proxies => "proxies are used",
+        _ if seq.stereo => "the timeline has both eyes",
         _ if o.key.is_some() => "a matte is written",
         _ if texts.iter().any(|t| !t.is_empty()) || s.burn_timecode || !s.watermark.is_empty() => "texts or a watermark are written over the pictures",
         _ if seq.grade.as_ref().is_some_and(|g| !g.nodes.is_empty()) && !s.bypass_grades => "the timeline has a grade",
@@ -153,7 +154,8 @@ impl Exporter {
                 ctl.check()?
             }
             let t = seq.rate.from_frame(f);
-            let (fp, fs) = frame.at(t);
+            // (what is burned in is burned into the frames that have it)
+            let (fp, fs) = if frame.bare(t) { (p.clone(), seq.clone()) } else { frame.at(t) };
             let Some(r) = Plan::build(&fp, &fs, t, &o).as_recorded() else { continue };
             let same = |l: &&mut Stretch| l.to == f && (l.of.clip, l.of.media, l.of.stream) == (r.clip, r.media, r.stream) && l.of.path == r.path;
             match out.last_mut().filter(same) {
@@ -183,6 +185,18 @@ impl Exporter {
         if stretches.is_empty() {
             why.push("nowhere is one recording all that is seen, with nothing done to it".into())
         }
+        // of what is seen from where to where (the frames of its clips): the recording, and its first picture
+        struct Found {
+            from: i64,
+            to: i64,
+            /// Where its clips begin, beside the first.
+            cuts: Vec<i64>,
+            c: Arc<Copyable>,
+            src: Arc<dyn pn_media::VideoSource>,
+            first: usize,
+            name: String,
+        }
+        let mut all_found: Vec<Found> = vec![];
         for x in stretches {
             let Some(m) = p.media.get(&x.of.media) else { continue };
             let found = open.entry((x.of.media, x.of.stream)).or_insert_with(|| {
@@ -218,12 +232,23 @@ impl Exporter {
                 why.push(format!("{}: its pictures are not those of the timeline one by one", m.name));
                 continue;
             };
+            // a recording that was cut and goes on behind the cut is one
+            match all_found.last_mut().filter(|l| l.to == x.from && Arc::ptr_eq(&l.c, &c) && l.first + (l.to - l.from) as usize == at[0]) {
+                Some(l) => {
+                    l.cuts.push(x.from);
+                    l.to = x.to
+                }
+                None => all_found.push(Found { from: x.from, to: x.to, cuts: vec![], c, src, first: at[0], name: m.name.clone() }),
+            }
+        }
+        for x in all_found {
+            let Found { c, src, first, name, .. } = &x;
             // of those that are whole: what is decoded of them as it has to be
-            let (mut from, end, mut none) = (at[0], at[at.len() - 1] + 1, true);
+            let (mut from, end, mut none) = (*first, first + (x.to - x.from) as usize, true);
             while from < end {
                 let Some((a, b)) = c.whole(from, end) else { break };
-                let frames = x.from + (a - at[0]) as i64..x.from + (b - at[0]) as i64;
-                match self.proved(p, seq, s, &src, frames.clone(), a, ctl)? {
+                let frames = x.from + (a - first) as i64..x.from + (b - first) as i64;
+                match self.proved(p, seq, s, src, frames.clone(), &x.cuts, a, ctl)? {
                     None => {
                         none = false;
                         runs.push(Run { at: frames.start - range.0, n: frames.end - frames.start, of: Some((c.clone(), a)) });
@@ -231,11 +256,11 @@ impl Exporter {
                     }
                     Some((k, e)) => {
                         none = false;
-                        why.push(format!("{}: {e} (frame {})", m.name, frames.start + k as i64));
+                        why.push(format!("{name}: {e} (frame {})", frames.start + k as i64));
                         // (what lies before it is whole, or is looked at again without what comes after it)
                         match c.whole(from, a + k).filter(|r| r.1 > r.0) {
-                            Some((a2, b2)) if self.proved(p, seq, s, &src, x.from + (a2 - at[0]) as i64..x.from + (b2 - at[0]) as i64, a2, ctl)?.is_none() => {
-                                runs.push(Run { at: x.from + (a2 - at[0]) as i64 - range.0, n: (b2 - a2) as i64, of: Some((c.clone(), a2)) });
+                            Some((a2, b2)) if self.proved(p, seq, s, src, x.from + (a2 - first) as i64..x.from + (b2 - first) as i64, &x.cuts, a2, ctl)?.is_none() => {
+                                runs.push(Run { at: x.from + (a2 - first) as i64 - range.0, n: (b2 - a2) as i64, of: Some((c.clone(), a2)) });
                             }
                             _ => {}
                         }
@@ -244,13 +269,28 @@ impl Exporter {
                 }
             }
             if none {
-                why.push(format!("{}: no group of its pictures lies whole inside of the cut at frame {}", m.name, x.from));
+                // (Rec. ITU-T H.264, 3.30: an I picture with a recovery point is no beginning, see `Copyable`)
+                let open = if c.codec == VideoCodec::H264 && c.needs_before() { " (its groups are open, and a stream of H.264 begins only with an IDR)" } else { "" };
+                why.push(format!("{name}: no group of its pictures that begins anew lies whole inside of the cut at frame {}{open}", x.from));
             }
         }
         runs.sort_by_key(|r| r.at);
+        // (a run that does not begin anew is taken only where a decoder begins there: not right behind pictures of the same coding, see `Copyable::anew`)
+        let mut kept: Vec<Run> = vec![];
+        for r in runs {
+            let behind = kept.last().filter(|l| l.at + l.n == r.at).and_then(|l| l.of.as_ref());
+            if let (Some((c, a)), Some((l, _))) = (&r.of, behind)
+                && !c.anew(*a)
+                && l.atoms() == c.atoms()
+            {
+                why.push(format!("frame {}: its group of pictures does not begin anew, and pictures of the same coding lie right before it", range.0 + r.at));
+                continue;
+            }
+            kept.push(r)
+        }
         // what lies between them is made
         let (mut out, mut at) = (vec![], 0);
-        for r in runs {
+        for r in kept {
             if r.at > at {
                 out.push(Run { at, n: r.at - at, of: None });
             }
@@ -264,11 +304,11 @@ impl Exporter {
         Ok((out, why))
     }
     /// The pictures of these frames are whole, hold nothing that the movie does not, and are in code values what a render would write; else the first that is
-    /// not, and why. `first`: the picture of the recording that the first frame is.
+    /// not, and why. `cuts`: where clips begin (each of them is held against what a render writes). `first`: the picture of the recording that the first frame is.
     #[allow(clippy::too_many_arguments)]
-    fn proved(&self, p: &ProjectRef, seq: &SequenceRef, s: &ExportSettings, src: &Arc<dyn pn_media::VideoSource>, frames: std::ops::Range<i64>, first: usize, ctl: &Ctl) -> Result<Option<(usize, String)>> {
+    fn proved(&self, p: &ProjectRef, seq: &SequenceRef, s: &ExportSettings, src: &Arc<dyn pn_media::VideoSource>, frames: std::ops::Range<i64>, cuts: &[i64], first: usize, ctl: &Ctl) -> Result<Option<(usize, String)>> {
         let n = (frames.end - frames.start) as usize;
-        let look: std::collections::BTreeSet<usize> = (0..PROVED).map(|k| k * (n - 1) / (PROVED - 1)).collect();
+        let look = looked(frames.clone(), cuts);
         let stream = src as *const _ as u64;
         for k in 0..n {
             ctl.check()?;
@@ -371,6 +411,20 @@ impl Exporter {
         pn_media::patch::patch(path, &at, first, taken)
     }
 }
+/// Which pictures of these frames are held against what a render writes (from 0): of every clip, from a cut to the next one, `PROVED` of them, its first and its
+/// last among them. `cuts`: where clips begin, in order.
+fn looked(frames: std::ops::Range<i64>, cuts: &[i64]) -> std::collections::BTreeSet<usize> {
+    let n = (frames.end - frames.start) as usize;
+    let mut ends: Vec<usize> = cuts.iter().filter(|c| frames.start < **c && **c < frames.end).map(|c| (c - frames.start) as usize).collect();
+    ends.push(n);
+    let mut look = std::collections::BTreeSet::new();
+    let mut a = 0;
+    for b in ends {
+        look.extend((0..PROVED).map(|k| a + k * (b - a - 1) / (PROVED - 1)));
+        a = b
+    }
+    look
+}
 /// The same settings for pictures alone.
 fn silent(s: &ExportSettings) -> ExportSettings {
     ExportSettings { patch: false, passthrough: false, audio: AudioCodec::None, timecode_track: false, embed_subtitles: false, sidecar: String::new(), chapters: false, cover: String::new(), metadata: vec![], faststart: false, ..s.clone() }
@@ -406,7 +460,7 @@ pub(super) fn copy(w: &mut Box<dyn pn_media::MovieWriter>, from: &Whole, go_on: 
         let (mut a, end) = (*i, i + *n as usize);
         while a < end {
             go_on()?;
-            let to = if end - a <= 240 { end } else { x.whole(a, a + 240).filter(|r| r.0 == a).map_or(end, |r| r.1) };
+            let to = if end - a <= 240 { end } else { x.ends(a, a + 240) };
             for p in x.packets(a, to, at + (a - i) as i64)? {
                 w.append_packet(p)?;
             }
@@ -507,7 +561,7 @@ impl Codes {
         let mut c: Vec<f32> = self.c.iter().zip(&o.c).flat_map(|(a, b)| [0, 1].map(|k| (a[k] - b[k]).abs() / range)).collect();
         let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
         let (ym, cm) = (mean(&y), mean(&c));
-        let mut within = |v: &mut Vec<f32>, part: usize, of: usize| {
+        let within = |v: &mut Vec<f32>, part: usize, of: usize| {
             let k = (v.len() - 1) * part / of;
             *v.select_nth_unstable_by(k, f32::total_cmp).1
         };
@@ -548,6 +602,17 @@ mod tests {
         for s in [ExportSettings { raw: true, ..Default::default() }, ExportSettings { tags: Some([9, 16, 9]), ..Default::default() }, ExportSettings { alpha: Alpha::Straight, ..Default::default() }, ExportSettings { patch: true, ..Default::default() }, ExportSettings { video: false, ..Default::default() }, ExportSettings { patch_at: 3, ..Default::default() }] {
             assert!(neutral(&s).is_some(), "{s:?}");
         }
+    }
+    /// Every clip of a stretch that is taken over is held against what a render writes, at its first and its last picture and between them; one of a picture, too.
+    #[test]
+    fn every_clip_is_held_against_a_render() {
+        let look = looked(100..200, &[100, 135, 136, 173, 250]);
+        for (a, b) in [(0usize, 35usize), (35, 36), (36, 73), (73, 100)] {
+            let of: Vec<usize> = look.iter().copied().filter(|k| (a..b).contains(k)).collect();
+            assert!(of.contains(&a) && of.contains(&(b - 1)), "{a}..{b}: {of:?}");
+            assert!(of.len() >= PROVED.min(b - a), "{a}..{b}: {of:?}");
+        }
+        assert!(look.iter().all(|k| *k < 100));
     }
     /// Code values: what is brighter, of another colour, of another range, or beyond it.
     #[test]

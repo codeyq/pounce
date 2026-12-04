@@ -198,6 +198,7 @@ const TOOLKIT: &[Entry] = &[
     ("ui.allowed", "Allowed:", "允许范围："),
     ("ui.wrong_type", "The value does not fit this parameter", "数值类型不符"),
     ("ui.go_to_source", "Go to the source", "前往来源"),
+    ("ui.go_to_expression", "Edit the expression", "编辑表达式"),
     ("ui.drag_to_link", "Drag to a parameter to follow it", "拖到另一参数以跟随"),
     ("ui.keep_ratio", "Keep ratio", "保持比例"),
     ("ui.is_default", "Already at its default", "已是默认值"),

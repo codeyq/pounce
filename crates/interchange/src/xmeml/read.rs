@@ -222,7 +222,7 @@ impl<'x> Reader<'_, 'x, '_> {
         if !same {
             self.imp.notes.approximated("an unknown transition: the nearest known one is used", format!("'{name}' at {}", cut.clock()));
         }
-        Some(Cut { at: cut, before: cut - start, after: end - cut, tr })
+        Some(Cut { at: cut, before: cut - start, after: end - cut, tr, told: false })
     }
 
     // ---- clips

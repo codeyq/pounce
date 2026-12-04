@@ -11,6 +11,7 @@ fn text(p: &Project) -> String {
     q.snapshots.clear();
     // (numbers of what is made go on from where they were, so that none is given twice)
     (q.ui, q.path, q.uuid, q.name, q.next_id) = (Value::Null, String::new(), String::new(), String::new(), 0);
+    q.origins = Default::default();
     pn_model::serialize::project_bytes(&q, None).unwrap()
 }
 /// (timelines, clips in each, media)

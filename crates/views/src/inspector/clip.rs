@@ -130,9 +130,13 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             title::show(g, ui, s, p, objs);
         }
         super::zones::show(g, ui, s, objs);
+        super::slots::show(g, ui, s, objs);
         if let Some(p) = &mut own {
             if p.index("generator").is_some() {
                 g.plain_group(ui, s, p, "generator", Head::new("clip/generator"));
+                if let Some(k) = objs.first().and_then(|o| s.clip_of(o)).map(|c| c.generator.clone()) {
+                    g.undrawn(ui, &k)
+                }
             }
         }
         if let Some(p) = &mut pic {
@@ -151,6 +155,7 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         if !video.is_empty() {
             fx::video(g, ui, s, video);
             colour(g, ui, s, video);
+            crate::trims::section(g, ui, s, video);
             if let Some(p) = &mut input {
                 g.plain_group(ui, s, p, "input", Head::new("clip/input").closed());
                 // (of camera RAW alone)
@@ -174,11 +179,21 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         if let Some(p) = &mut pic {
             stabilisation(g, ui, s, p, own.as_mut(), video);
             g.plain_group(ui, s, p, "lens", Head::new("clip/lens").closed());
+            g.plain_group(ui, s, p, "upscale", Head::new("clip/upscale").closed());
+            // of pictures that show everything around, of both eyes, with depth: where there are such (`applies`)
+            for (group, section) in [("sphere", "clip/sphere"), ("eyes", "clip/eyes"), ("cinematic", "clip/cinematic")] {
+                if p.groups().contains(&group) {
+                    g.plain_group(ui, s, p, group, Head::new(section));
+                }
+            }
         }
     }
     if g.on(Tab::Audio) {
         let own = if only_audio { own.as_mut() } else { sound.as_mut() };
         sound_sections(g, ui, s, snd.as_mut(), own, audio, only_audio);
+    }
+    if g.on(Tab::Video) && !video.is_empty() {
+        super::formulas::show(g, ui, s);
     }
     if g.on(Tab::Video) || g.on(Tab::Audio) && only_audio {
         transitions(g, ui, s, objs);
@@ -214,7 +229,7 @@ fn speed(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[Obj
     // sound has no frames to interpolate
     let sound = objs.iter().all(|o| matches!(o, Obj::Clip(i) if on_audio(s, *i)));
     // how motion is estimated is of optical flow
-    let flows = clips(s, objs).any(|c| c.retime == pn_model::RetimeMode::OpticalFlow);
+    let flows = clips(s, objs).any(|c| matches!(c.retime, pn_model::RetimeMode::OpticalFlow | pn_model::RetimeMode::Ml));
     let mut skip: Vec<&str> = match (sound, flows) {
         (true, _) => vec!["retime", "flow_range", "flow_quality", "freeze"],
         (_, false) => vec!["flow_range", "flow_quality"],
@@ -340,7 +355,7 @@ fn stabilisation(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, own
                 let r = ui.alloc_fill(28.0).inset2(dim::PAD, 3.0);
                 vision::progress(ui, t, r);
             }
-            None => g.buttons(ui, &["clip.stabilize", "clip.unstabilize"]),
+            None => g.buttons(ui, &["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize"]),
         }
     });
 }

@@ -139,7 +139,7 @@ fn safe_name(s: &str) -> bool {
 /// The header, wherever it stands: earlier versions of the window wrote it at the end.
 fn header(file: &Path, window: bool) -> Option<Value> {
     identity::journal(file).or_else(|| {
-        let v: Value = window.then(|| serde_json::from_slice(&std::fs::read(file).ok()?).ok())??;
+        let v: Value = window.then(|| serde_json::from_slice(&pn_base::bounded::read(file, pn_base::bounded::PROJECT).ok()?).ok())??;
         v.get("journal").filter(|j| j.is_object()).cloned()
     })
 }
@@ -317,13 +317,22 @@ pub fn lost() -> Vec<Work> {
 }
 /// The project in a file, without what only says where it lies, as a number.
 pub(crate) fn state(file: &Path) -> Option<[u64; 2]> {
-    state_of(&std::fs::read(file).ok()?)
+    state_of(&pn_base::bounded::read(file, pn_base::bounded::PROJECT).ok()?)
 }
 pub(crate) fn state_of(bytes: &[u8]) -> Option<[u64; 2]> {
-    let mut v: Value = serde_json::from_slice(bytes).ok()?;
+    let b = what_it_is(bytes)?;
+    Some([hash64(b.as_bytes(), 1), hash64(b.as_bytes(), 2)])
+}
+/// What a project (its file, or a state as JSON) is, as text: without what only says where it lies or who gave its numbers, in one order. Two
+/// projects are the same work where this is the same; what compares a project made in two ways (by hand and by a command, in two openings) uses it.
+pub fn what_it_is(bytes: &[u8]) -> Option<String> {
+    let sealed = std::str::from_utf8(bytes).ok().map(crate::sealed::opened)?.ok()?;
+    let mut v: Value = serde_json::from_slice(sealed.as_ref().map_or(bytes, |t| t.0.as_bytes())).ok()?;
     let o = v.as_object_mut()?;
     o.remove("journal");
     o.remove("name");
+    // (who gave which number is not what the project is: the same work, done again in another opening, is in the film)
+    o.remove("origins");
     for m in o.get_mut("media").and_then(Value::as_object_mut).into_iter().flat_map(|m| m.values_mut()) {
         if let Some(m) = m.as_object_mut() {
             m.remove("rel");
@@ -331,8 +340,7 @@ pub(crate) fn state_of(bytes: &[u8]) -> Option<[u64; 2]> {
     }
     // (in whatever order it was written)
     v.sort_all_objects();
-    let b = serde_json::to_vec(&v).ok()?;
-    Some([hash64(&b, 1), hash64(&b, 2)])
+    serde_json::to_string(&v).ok()
 }
 /// How much is read at a time to find out that work is in its file, bytes: what is not read counts as not in it.
 const LOOK: u64 = 48 << 20;

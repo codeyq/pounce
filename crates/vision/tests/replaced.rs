@@ -58,7 +58,7 @@ fn a_stabilisation_is_not_kept() {
     for (media, gone) in [(0x51u64, false), (0x52, true)] {
         let f = stabilize::file(media, 0, &s);
         let _ = std::fs::remove_file(&f);
-        let r = stabilize::make(&reel(gone), media, 0, &s, &Ctl::NONE);
+        let r = stabilize::make(&reel(gone), std::path::Path::new(""), media, 0, &s, &Ctl::NONE);
         assert_eq!((r.is_err(), f.is_file()), (gone, !gone));
         assert_eq!(stabilize::find(media, 0, &s).is_err(), gone, "nor in memory");
     }

@@ -86,7 +86,13 @@ pub(crate) fn idle(p: &Project, seq: &Sequence, t: &Target, id: &str) -> Option<
                 "alpha" if k.kind == ClipKind::Media && p.media.get(&k.media).is_some_and(|m| crate::tools::decode::get(m, "alpha").is_none()) => {
                     Some(format!("alpha is of pictures that have an alpha channel, and those of {} have none", name(*c)))
                 }
+                "sphere" | "look_yaw" | "look_pitch" | "look_roll" | "look_fov" if !(seq.sphere || k.video.i(schemas::clip_video(), schemas::cv::SPHERE, k.key_origin) != 0 || p.media.get(&k.media).map_or_else(|| p.seq(k.sequence).is_some_and(|s| s.sphere), |m| m.around(k.stream) > 0.0)) => {
+                    Some(format!("{id} is of 360 pictures, and {} is none in a flat timeline", name(*c)))
+                }
+                "aperture" | "point" if !p.media.get(&k.media).is_some_and(|m| k.kind == ClipKind::Media && m.depth_track().is_some()) => Some(format!("{id} is of footage that was recorded with depth, and {} has none (the effect focus guesses it)", name(*c))),
+                "convergence" | "swap_eyes" if !p.media.get(&k.media).is_some_and(|m| k.kind == ClipKind::Media && m.both_eyes(k.stream)) => Some(format!("{id} is of footage of both eyes, and {} has one picture", name(*c))),
                 "retime" | "flow_range" | "flow_quality" if s != Sort::Footage => Some(format!("{id} is of the frames of media that moves, and {} is {}", name(*c), if s == Sort::Still { "a still" } else { what })),
+                id if id.starts_with("upscale") && !matches!(s, Sort::Footage | Sort::Still) => Some(format!("{id} makes more pixels than were recorded, and {} is {what}: it is drawn as large as it is shown", name(*c))),
                 id if id.starts_with("input_") && s == Sort::Adjustment => Some(format!("{id} is of the picture inside of its own frame, and {} has none of its own: position and zoom move what is below it", name(*c))),
                 "fit" if matches!(s, Sort::Generator | Sort::Composition | Sort::Title | Sort::Subtitle | Sort::Adjustment) => Some(format!("fit is of pictures with a size of their own; {} is {what}, made as large as the timeline: zoom scales it", name(*c))),
                 // (footage may be told before it is analysed, see `later`)

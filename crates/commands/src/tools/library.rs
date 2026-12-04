@@ -14,6 +14,10 @@ pub fn tools() -> Vec<ToolDef> {
 }
 /// How a template of the library is called among its keys.
 const TEMPLATE: &str = "generator:template:";
+/// The template that a key names: a picture (as a generator), an effect, a transition.
+fn template_of(key: &str) -> Option<&str> {
+    ["generator:", "fx:", "transition:"].iter().find_map(|k| key.strip_prefix(k)).and_then(|k| k.strip_prefix("template:"))
+}
 fn library_folder() -> PathBuf {
     pn_engine::looks::library_folder()
 }
@@ -432,8 +436,7 @@ fn export(app: &App, a: &Args) -> Result<Value> {
 /// What is in a file of presets; everything has to be of this version and fit, or nothing comes in.
 fn import(a: &Args) -> Result<Value> {
     let path = abs_path(a.need("path")?);
-    let text = std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
-    ensure!(text.len() < 16 << 20, "{} is too large for presets", path.display());
+    let text = pn_base::bounded::read(&path, 16 << 20).with_context(|| format!("cannot read {}", path.display()))?;
     let v: Value = serde_json::from_slice(&text).with_context(|| format!("{} is no file of presets", path.display()))?;
     ensure!(v["pounce"] == FILE, "{} is no file of presets", path.display());
     ensure!(v["version"].as_u64().is_some_and(|v| v <= 1), "{} was made by a later version", path.display());
@@ -526,7 +529,7 @@ pub(super) fn copy_lut(path: &str, folder: Option<&str>) -> Result<PathBuf> {
         None => {
             // nothing else comes into the library by this
             pn_color::Lut::load(&from).with_context(|| format!("{} is not a LUT that can be copied", from.display()))?;
-            let data = std::fs::read(&from).with_context(|| format!("{} could not be copied", from.display()))?;
+            let data = pn_base::bounded::read(&from, pn_color::lut::MOST).with_context(|| format!("{} could not be copied", from.display()))?;
             pn_base::write_output(&dir.join(from.file_name().context("not a file")?), &data, pn_base::Taken::Number)
         }
     }
@@ -677,8 +680,8 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 match k.strip_prefix("lut:") {
                     Some(p) if !p.starts_with("builtin:") && in_library(&abs_path(p)) => files.push(p.to_string()),
                     Some(_) => hidden.push(k.clone()),
-                    None if k.starts_with(TEMPLATE) => {
-                        super::title_templates::has(&k[TEMPLATE.len()..])?;
+                    None if template_of(k).is_some() => {
+                        super::title_templates::has(template_of(k).unwrap_or(""))?;
                         if !templates.contains(k) {
                             templates.push(k.clone())
                         }
@@ -702,7 +705,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 Ok(())
             })?;
             for k in &templates {
-                super::title_templates::take_out(&k[TEMPLATE.len()..])?
+                super::title_templates::take_out(template_of(k).unwrap_or(""))?
             }
             let mut o = json!({"removed_presets": removed, "hidden": hidden});
             if !templates.is_empty() {
@@ -716,7 +719,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "restore" => {
             let keys = a.strings("keys");
             // (first: what cannot be done is refused before anything else comes back)
-            let names: Vec<&str> = keys.iter().filter_map(|k| k.strip_prefix(TEMPLATE)).collect();
+            let names: Vec<&str> = keys.iter().filter_map(|k| template_of(k)).collect();
             let templates = super::title_templates::bring_back((!keys.is_empty()).then_some(&names))?;
             let wanted = |k: &str| keys.is_empty() || keys.iter().any(|x| x == k);
             let (own, shown) = lib::edit(|s| {

@@ -102,6 +102,11 @@ pub fn de2000(a: [f64; 3], b: [f64; 3]) -> f64 {
     let rt = -(2.0 * dt).to_radians().sin() * rc;
     ((dl / sl).powi(2) + (dc / sc).powi(2) + (dhh / sh).powi(2) + rt * (dc / sc) * (dhh / sh)).max(0.0).sqrt()
 }
+/// Of every pixel: its difference (CIE 1976, the distance in L*a*b*) of the other picture's.
+pub fn each(a: &Image, b: &Image) -> Vec<f64> {
+    let (la, lb) = (Lab::of(&a.color_space), Lab::of(&b.color_space));
+    a.px.par_iter().zip(b.px.par_iter()).map(|(p, q)| { let (x, y) = (la.at(*p), lb.at(*q)); ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt() }).collect()
+}
 pub fn delta_e(a: &Image, b: &Image) -> DeltaE {
     let (la, lb) = (Lab::of(&a.color_space), Lab::of(&b.color_space));
     let same = la.space == lb.space;

@@ -3,10 +3,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn head_of(file: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut head = vec![];
-    std::fs::File::open(file).ok()?.take(64 << 10).read_to_end(&mut head).ok()?;
-    Some(String::from_utf8_lossy(&head).into_owned())
+    Some(String::from_utf8_lossy(&pn_base::bounded::head(file, 64 << 10).ok()?).into_owned())
 }
 /// The first value of a key. What is looked for stands at the beginning, before anything that could be called the same.
 fn first(head: &str, key: &str) -> Option<Value> {

@@ -307,6 +307,10 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(without.no_grades, "noGrades", named("viewer.bypassGrades"), "bypass", true, Act::Run("viewer.bypassGrades"));
     add(without.no_fx, "noEffects", named("viewer.bypassEffects"), "fx", true, Act::Run("viewer.bypassEffects"));
     add(without.no_comps, "noComps", named("viewer.bypassComps"), "node_layer", true, Act::Run("viewer.bypassComps"));
+    let (round, eyes) = s.seq().map_or((false, false), |q| (q.sphere, q.stereo));
+    add(without.look.is_some() && round, "look", named("viewer.look"), "eye", true, Act::Run("viewer.look"));
+    add(without.eye == 1 && eyes, "leftEye", named("viewer.leftEye"), "eye", true, Act::Run("viewer.leftEye"));
+    add(without.eye == 2 && eyes, "rightEye", named("viewer.rightEye"), "eye", true, Act::Run("viewer.rightEye"));
     add(without.whole.is_some(), "pan", named("pan.rects"), "transform", false, Act::Run("pan.rects"));
     add(g.key, "key", name("viewer.key_on"), "matte", false, Act::Run("viewer.key"));
     let out = crate::viewer::shown_node(s).filter(|_| w.node && !g.key);

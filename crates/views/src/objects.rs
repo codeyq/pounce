@@ -262,10 +262,8 @@ impl Obj {
             Obj::Transition(i, e) => seq
                 .and_then(|s| s.clip(*i))
                 .and_then(|c| if *e == Edge::Head { c.head.as_ref() } else { c.tail.as_ref() })
-                .and_then(|t| schemas::transition(&t.kind))
-                .map(schema_name)
-                .unwrap_or_default()
-                .into(),
+                .map(|t| transition_name(p, t))
+                .unwrap_or_default(),
             Obj::Marker(i) => seq
                 .and_then(|s| crate::marks::find(s, *i))
                 .map(|m| if m.name.is_empty() { Kind::Marker.name().to_string() } else { m.name.clone() })
@@ -346,6 +344,31 @@ pub fn owner_of(addr: &str) -> Option<Obj> {
 pub fn schema_name(s: &ParamSchema) -> &'static str {
     if lang() == Lang::Zh { s.zh } else { s.en }
 }
+/// A kind that nothing is known of: of a plug-in that is not here, what that is called.
+fn plain_kind(k: &str) -> String {
+    k.strip_prefix(pn_model::plug::PLUG).unwrap_or(k).to_string()
+}
+/// What a transition is called: one that is a composition has the name of that.
+pub fn transition_name(p: &Project, t: &Transition) -> String {
+    match p.comp(t.comp).filter(|_| t.comp != 0) {
+        Some(g) => g.name.to_string(),
+        None => schemas::transition(&t.kind).map_or_else(|| plain_kind(&t.kind), |s| schema_name(s).to_string()),
+    }
+}
+/// What it is and what it is set to, as arguments that make it again.
+pub fn transition_again(p: &Project, t: &Transition) -> serde_json::Value {
+    let mut a = serde_json::json!({"type": t.kind, "align": t.align});
+    if t.comp != 0 {
+        (a["type"], a["template"]) = ("custom".into(), format!("comp:{}", t.comp).into())
+    }
+    if let Some(sc) = pn_model::transition::schema(p, t) {
+        let v = t.params.to_view(sc, None);
+        if v.as_object().is_some_and(|o| !o.is_empty()) {
+            a["values"] = v;
+        }
+    }
+    a
+}
 pub fn fx_schema(kind: &str) -> Option<&'static ParamSchema> {
     let kind = schemas::fx_preset(kind).map_or(kind, |p| p.fx());
     schemas::video_fx(kind).or_else(|| schemas::audio_fx(kind))
@@ -359,7 +382,7 @@ pub fn effect_schema(s: &Sequence, id: Id) -> Option<&'static ParamSchema> {
 /// What an effect is called: a composition has a name of its own (one of those that come with Pounce in the language that is spoken).
 pub fn effect_name(p: &Project, e: &Effect) -> String {
     if e.kind != "comp" {
-        return fx_schema(&e.kind).map_or_else(|| e.kind.clone(), |s| schema_name(s).to_string());
+        return fx_schema(&e.kind).map_or_else(|| plain_kind(&e.kind), |s| schema_name(s).to_string());
     }
     let name = p.comp(e.comp).map_or("", |g| g.name.as_str());
     match pn_model::graphics::GRAPHICS.iter().find(|g| g.en == name) {
@@ -377,7 +400,7 @@ pub fn preset_name(x: &str) -> String {
         return pn_ui::i18n::pick(p.en, p.zh).to_string();
     }
     let s = match k {
-        "generator" if id.starts_with(TEMPLATE) => return id[TEMPLATE.len()..].to_string(),
+        "generator" | "fx" | "transition" if id.starts_with(TEMPLATE) => return id[TEMPLATE.len()..].to_string(),
         "fx" | "generator" if pn_model::graphics::graphic(id).is_some() => return pn_model::graphics::graphic(id).map_or(id.into(), |g| pn_ui::i18n::pick(g.en, g.zh).to_string()),
         "fx" => fx_schema(id),
         "afx" => schemas::audio_fx(id),
@@ -394,7 +417,7 @@ pub fn preset_name(x: &str) -> String {
 pub const TEMPLATE: &str = "template:";
 /// An effect of pictures: one of the table, or a graphic that is an effect of a clip.
 pub fn picture_fx(id: &str) -> bool {
-    schemas::video_fx(id).is_some() || id == pn_model::graphics::MAGNIFIER
+    schemas::video_fx(id).is_some() || id == pn_model::graphics::MAGNIFIER || id.starts_with(TEMPLATE)
 }
 pub fn find_fx(s: &Sequence, id: Id) -> Option<&Effect> {
     s.mix_fx()

@@ -19,8 +19,8 @@ struct Kept {
     unwanted: Option<ProjectRef>,
     /// Why it could not be written; said once.
     failed: Option<String>,
-    /// The journal of this opening of the project. Nobody else writes it, and it writes no other one.
-    own: Option<Own>,
+    /// The journals of the openings of this session (several projects may be open). Nobody else writes them, and they write no other one.
+    own: Vec<Own>,
 }
 #[derive(Clone)]
 struct Own {
@@ -31,7 +31,7 @@ struct Own {
 impl Kept {
     /// The journal of the project that is open now.
     fn own(&self, opening: &str, home: &Path) -> Option<PathBuf> {
-        let o = self.own.as_ref().filter(|o| o.opening == opening)?;
+        let o = self.own.iter().find(|o| o.opening == opening)?;
         if o.home == home {
             return Some(o.file.clone());
         }
@@ -43,7 +43,8 @@ impl Kept {
     fn remove(&mut self, doc: &Document) {
         let opening = doc.opening();
         let moved = self.own(&opening, &versions::home(&doc.snapshot()));
-        if let Some(o) = self.own.take_if(|o| o.opening == opening) {
+        if let Some(i) = self.own.iter().position(|o| o.opening == opening) {
+            let o = self.own.remove(i);
             fault::step("journal");
             for f in std::iter::once(o.file).chain(moved) {
                 let _ = std::fs::remove_file(f);
@@ -95,7 +96,7 @@ impl Journal {
         if untouched.is_some() || !dirty && (!p.path.is_empty() || p.media.is_empty() && p.sequences.is_empty()) {
             // what was taken back is not offered after a crash
             if !dirty && let Some(f) = own {
-                g.own = None;
+                g.own.retain(|o| o.opening != now.opening);
                 fault::step("journal");
                 let _ = std::fs::remove_file(f);
             }
@@ -118,8 +119,9 @@ impl Journal {
             session(p, false, Some(&file));
         }
         // of this opening before it had a place, or had another one
-        let before = g.own.replace(Own { opening: now.opening.clone(), home, file: file.clone() });
-        if let Some(b) = before.filter(|b| b.opening == now.opening && b.file != file) {
+        let before = g.own.iter().position(|o| o.opening == now.opening).map(|i| g.own.remove(i));
+        g.own.push(Own { opening: now.opening.clone(), home, file: file.clone() });
+        if let Some(b) = before.filter(|b| b.file != file) {
             let _ = std::fs::remove_file(b.file);
         }
         if first && p.path.is_empty() && doc.opening() == now.opening {
@@ -132,7 +134,7 @@ impl Journal {
     pub fn mark(&self, p: &Project) {
         let mut g = self.g.lock();
         (g.ended, g.marked) = (false, versions::home(p));
-        let own = g.own.as_ref().filter(|o| o.home == g.marked).map(|o| o.file.clone());
+        let own = g.own.iter().rev().find(|o| o.home == g.marked).map(|o| o.file.clone());
         session(p, false, own.as_deref());
     }
     /// The project was written into its file. What was edited meanwhile is not in it.

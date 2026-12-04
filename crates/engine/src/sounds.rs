@@ -82,7 +82,7 @@ fn edit<T>(f: impl FnOnce(&mut Library) -> Result<T>) -> Result<T> {
     Ok(r)
 }
 pub fn is_sound(p: &Path) -> bool {
-    p.extension().is_some_and(|e| ["wav", "wave", "bwf", "aif", "aiff", "aifc", "caf", "flac", "mp3", "m4a", "aac", "ogg", "opus"].contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
+    p.extension().is_some_and(|e| ["wav", "wave", "bwf", "aif", "aiff", "aifc", "caf", "flac", "mp3", "m4a", "aac", "ogg", "oga", "opus", "ac3", "eac3", "ec3", "au", "m4b"].contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
 }
 fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32, cancelled: &dyn Fn() -> bool) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -216,7 +216,7 @@ fn look(root: &Path, f: &Path, st: (u64, i64, u64)) -> Result<SoundFile> {
 /// Description of a WAV file: the broadcast extension, the INFO list, the words in iXML.
 fn riff_text(f: &Path) -> Vec<String> {
     let go = || -> Option<Vec<String>> {
-        let mut f = std::fs::File::open(f).ok()?;
+        let mut f = pn_base::bounded::open(f).ok()?.0;
         let mut h = [0u8; 12];
         f.read_exact(&mut h).ok()?;
         if !matches!(&h[..4], b"RIFF" | b"RF64") || &h[8..] != b"WAVE" {

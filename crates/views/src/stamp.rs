@@ -50,7 +50,7 @@ fn frame(c: &mut Cache, s: &Session) -> u64 {
 }
 /// What a picture of a media item depends on.
 fn media_hash(m: &MediaItem) -> u64 {
-    json(&(&m.path, m.info.stamp(), &m.pipeline, m.color_space(), m.full_range(), m.exposure.to_bits(), m.offline))
+    json(&(&m.path, m.info.stamp(), &m.pipeline, m.color_space(), m.full_range(), m.exposure.to_bits(), m.offline, m.measured.iter().map(|h| (h.stream, hash64(&h.levels, h.beats.len() as u64))).collect::<Vec<_>>()))
 }
 /// Hashes of objects, as long as they are the same objects.
 #[derive(Default)]
@@ -87,6 +87,7 @@ impl Objects {
                 Reach::Media(i) => p.media.get(&i).map(|m| kept(&mut self.media, i, m, media_hash)),
                 Reach::Group(i) => p.groups.iter().find(|g| g.id == i).map(json),
                 Reach::Clip(i) => seq.clip(i).map(|c| json(&**c)),
+                Reach::Score(i) => p.scores.iter().find(|s| s.id == i).map(json),
             };
             h = mix(h, mix(json(&r), x.unwrap_or(0)))
         }

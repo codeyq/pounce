@@ -13,6 +13,7 @@ pn-gpu.workspace = true
 pn-media.workspace = true
 pn-audio.workspace = true
 pn-render.workspace = true
+pn-three.workspace = true
 pn-engine.workspace = true
 pn-commands.workspace = true
 pn-speech.workspace = true

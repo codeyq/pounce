@@ -56,6 +56,9 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj], in_clip: b
     }
     g.shown += 1 + n;
     if out.open {
+        if let Some(k) = at(s, &o).map(|t| t.kind.clone()) {
+            g.undrawn(ui, &k)
+        }
         if let Some(p) = &mut own {
             p.with_ui(ui);
             for group in p.groups() {

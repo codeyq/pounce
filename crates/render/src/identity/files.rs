@@ -76,6 +76,32 @@ impl Files {
         Seen { id, rested: now.saturating_duration_since(e.since) >= REST }
     }
 }
+/// A film of a sensor (CinemaDNG): what takes long to make is worth keeping, and its frames are files that nobody paints over.
+pub(super) fn of_sensor(m: &pn_model::MediaItem) -> bool {
+    m.info.container == "image_sequence" && m.is_raw_movie()
+}
+/// The file of the frame so many frames after the one at a time of the medium. The folder is asked about as often as a file is.
+pub(super) fn frame(m: &pn_model::MediaItem, t: pn_base::Time, step: i32) -> Option<PathBuf> {
+    type Kept = Vec<(String, Instant, std::sync::Arc<Vec<PathBuf>>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
+    if !of_sensor(m) {
+        return None;
+    }
+    let key = format!("{} {:?}", m.path, m.pictures());
+    let have = KEPT.lock().iter().find(|x| x.0 == key && x.1.elapsed() < LOOK).map(|x| x.2.clone());
+    let all = have.unwrap_or_else(|| {
+        let all = crate::comp::crypto::pictures(m);
+        let mut g = KEPT.lock();
+        g.retain(|x| x.0 != key);
+        if g.len() >= 16 {
+            g.remove(0);
+        }
+        g.push((key, Instant::now(), all.clone()));
+        all
+    });
+    let i = m.info.video.first()?.rate.to_frame(t) + step as i64;
+    all.get(i.clamp(0, all.len().checked_sub(1)? as i64) as usize).cloned()
+}
 /// Fonts that can be found: letters of a title may come from any of them.
 pub(super) fn fonts(fresh: bool) -> Seen {
     struct Fonts {

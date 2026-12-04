@@ -30,6 +30,10 @@ pub enum Aim {
     /// A brush over the mask of an outline: every drag is a stroke, until it is put away.
     Paint,
     Erase,
+    /// A mark that is stamped away by this effect; stays until it is put away.
+    Stamp(pn_base::Id),
+    /// A corner of the surface that this effect follows, four of them.
+    Corner(pn_base::Id),
     /// What should have no colour: at white, in between, at black.
     White,
     Grey,
@@ -153,7 +157,7 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
         } else if matches!(aim, Aim::Paint | Aim::Erase) {
             brush(ui, s, r, pic, aim, o);
         } else if o.clicked {
-            if aim != Aim::Feature {
+            if !matches!(aim, Aim::Feature | Aim::Stamp(_) | Aim::Corner(_)) {
                 s.pick.aim = None
             }
             s.pick.place = Some(Place { aim, at: frac(m), shift: ui.input.mods.shift() });
@@ -163,6 +167,8 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
             Aim::Subject => tr("vision.click_subject"),
             Aim::Feature => tr("track.click_feature"),
             Aim::Paint => tr("vision.paint_here"),
+            Aim::Stamp(_) => tr("mend.stamp.hint"),
+            Aim::Corner(_) => tr("mend.corners.hint"),
             Aim::Erase => tr("vision.erase_here"),
             Aim::White => tr("grade.click_white"),
             Aim::Grey => tr("grade.click_grey"),
@@ -170,7 +176,17 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
         };
         ui.set_hint(hint.text);
         // colours are looked at pixel by pixel
-        return !matches!(aim, Aim::Subject | Aim::Feature | Aim::Paint | Aim::Erase);
+        if matches!(aim, Aim::Corner(_)) {
+            let map = pic.map();
+            let pts: Vec<Vec2> = s.pick.stroke.iter().map(|p| map.to_screen(vec2(p.x * pic.size.x, p.y * pic.size.y))).collect();
+            if pts.len() > 1 {
+                ui.draw.polyline(&pts, 1.5, ui.theme.accent, false);
+            }
+            for p in &pts {
+                ui.draw.rect(rect(p.x - 3.0, p.y - 3.0, 6.0, 6.0), ui.theme.accent);
+            }
+        }
+        return !matches!(aim, Aim::Subject | Aim::Feature | Aim::Paint | Aim::Erase | Aim::Stamp(_) | Aim::Corner(_));
     }
     if r.is_empty() || !s.pick.active(ui) {
         s.pick.began = false;

@@ -124,6 +124,10 @@ pub(crate) enum Op {
     /// Outward (> 0) or inward by so many px.
     Grow(f32),
     Raster(Arc<raster::Job>),
+    /// Particles: squares of the frame; its inputs are pictures that they show or come from.
+    Particles(Arc<super::cloud::Cloud>),
+    /// Things in space; its inputs are pictures on surfaces.
+    Space(Arc<crate::three::Job>),
     /// Holes filled from their surroundings (premultiplied, weight in alpha).
     Fill,
     Key(Box<super::keyer::KeyU>),
@@ -138,6 +142,8 @@ pub(crate) enum Op {
 }
 /// How far a screen key and what fills holes look around themselves (px of a 1080-line frame).
 const KEY_REACH: f64 = 64.0;
+/// Of `Op::Input`: the picture behind a transition.
+pub(crate) const AFTER: usize = usize::MAX - 1;
 impl Op {
     /// A function of the same pixel of its inputs.
     pub fn inline(&self) -> bool {
@@ -185,6 +191,24 @@ impl Op {
             Op::Grow(r) => {
                 h.push(6);
                 put(h, &[*r as f64])
+            }
+            Op::Particles(c) => {
+                let super::cloud::Cloud { list, style, add, image, area, key: _ } = &**c;
+                h.extend([16, *style as u8, *add as u8, *image as u8]);
+                if moment {
+                    h.extend((list.len() as u64).to_le_bytes());
+                    h.extend(bytemuck::cast_slice::<_, u8>(list))
+                }
+                put(h, &area.0)
+            }
+            Op::Space(j) => {
+                h.push(17);
+                if moment {
+                    j.write(h)
+                } else {
+                    h.extend([j.moments.len() as u8, j.look.bounces as u8]);
+                    h.extend((j.look.samples as u64).to_le_bytes())
+                }
             }
             Op::Raster(j) => {
                 h.push(7);
@@ -277,6 +301,14 @@ impl Op {
                 h.push(6);
                 put(h, &[*r as f64])
             }
+            Op::Particles(c) => {
+                h.extend([16, c.image as u8]);
+                h.extend(c.key.to_le_bytes())
+            }
+            Op::Space(j) => {
+                h.push(17);
+                h.extend(j.key.to_le_bytes())
+            }
             Op::Raster(j) => {
                 h.push(7);
                 h.extend(j.key.to_le_bytes())
@@ -297,6 +329,9 @@ impl Op {
             Op::Fx(f, t) => {
                 h.push(11);
                 h.extend(f.kind.as_bytes());
+                if f.kind.starts_with(pn_model::plug::PLUG) {
+                    h.extend(pn_model::plug::stamp_of(&f.kind).to_le_bytes())
+                }
                 h.extend(serde_json::to_string(&f.params).unwrap_or_default().as_bytes());
                 let moves = crate::fx::animates(f) || f.params.any_animated();
                 if moves {
@@ -449,6 +484,8 @@ impl Ir {
                         Some(x) => r.grown(x, x),
                         None => self.vals[*i].rod,
                     },
+                    // (their pictures as they are, wherever the particles lie)
+                    Op::Particles(_) | Op::Space(_) => self.vals[*i].rod.union(&frame),
                     Op::Grow(g) => r.grown(g.abs() as f64 + 2.0, g.abs() as f64 + 2.0),
                     op if op.whole() => self.drawn(v, r, frame),
                     _ => r,

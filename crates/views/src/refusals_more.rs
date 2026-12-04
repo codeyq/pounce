@@ -22,6 +22,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("{} is of a grade, and {} is sound: {}", "It is sound: a grade is of a picture", "这是声音，调色仅用于画面"),
     ("{} is of a shape with an outside; {} is a gradient: {}", "A gradient has no outside: softness is its length, centre and rotation its place", "渐变窗口没有外侧：柔化是其长度，中心和旋转是其位置"),
     ("fit is of pictures with a size of their own; {} is {}, made as large as the timeline: {}", "It is as large as the timeline: zoom scales it", "它与时间线一样大，请用缩放"),
+    ("{} makes more pixels than were recorded, and {} is {}", "Only recorded pictures are upscaled: this is drawn as large as it is shown", "只有录制的画面才能放大：此对象按显示大小绘制"),
     ("{} is of the frames of media that moves, and {} is {}", "Only media that moves has frames to retime", "只有活动的素材才有可重定时的帧"),
     ("{} is of media that moves, and {} is {}", "Only media that moves has a speed", "只有活动的素材才有速度"),
     ("{}: {} is {}, which is not stabilised{}", "It is not stabilised", "它没有经过稳定"),

@@ -7,6 +7,11 @@ use std::sync::Arc;
 
 pub const STRINGS: &[Entry] = &[
     ("replaced.mark", "Not the recording that was imported", "不是导入时的那段素材"),
+    (
+        "replaced.grew",
+        "It grew after it came: its writer paused longer than the watched folder waited",
+        "导入后它还在变长：写入程序的停顿比监视文件夹的等待更久",
+    ),
     ("replaced.other", "The file of {name} was replaced: it is another recording now", "{name} 的文件已被替换，现在是另一段素材"),
     ("replaced.members", "Pictures of {name} are missing, replaced, or cannot be read", "{name} 有画面缺失、被替换或无法读取"),
     ("replaced.written", "{name} was written to while it was open", "{name} 在打开期间被改写"),
@@ -53,6 +58,10 @@ fn said(news: &[Arc<MediaItem>]) -> Option<String> {
 /// The item has a mark.
 pub fn marked(m: &MediaItem) -> bool {
     !m.offline && m.replaced.as_ref().is_some_and(|r| r.change.told())
+}
+/// It came out of a watched folder before it was whole and was taken up again (`MediaItem::grew`): its own mark, in the pool and the inspector.
+pub fn grew(m: &MediaItem) -> bool {
+    m.grew.is_some()
 }
 /// What the mark says.
 pub fn text() -> &'static str {

@@ -133,9 +133,9 @@ pub fn uses(p: &Project, timelines: &[Id]) -> BTreeMap<Id, MediaUse> {
             u.shown.push((Time::ZERO, length(m)));
         }
     }
-    // sound that was recorded at the same time goes with its picture, whole
+    // sound that was recorded at the same time goes with its picture, whole; so do its mattes
     let with: Vec<(Id, BTreeSet<Id>)> =
-        out.values().flat_map(|u| p.media.get(&u.media).into_iter().flat_map(|m| m.synced.iter().map(|s| (s.media, u.timelines.clone())))).collect();
+        out.values().flat_map(|u| p.media.get(&u.media).into_iter().flat_map(|m| m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media))).map(|i| (i, u.timelines.clone()))).collect();
     for (id, timelines) in with {
         let Some(m) = p.media.get(&id) else { continue };
         let u = out.entry(id).or_insert_with(|| MediaUse { media: id, ..Default::default() });

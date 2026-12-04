@@ -401,6 +401,20 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
     field(w, "read as full range", &a.input.full, &b.input.full);
     field(w, "read with alpha", &a.input.alpha, &b.input.alpha);
     burns(w, &a.burn, &b.burn);
+    if a.input.over != b.input.over {
+        let keys: std::collections::BTreeSet<&String> = a.input.over.keys().chain(b.input.over.keys()).collect();
+        for k in keys.into_iter().filter(|k| a.input.over.get(*k) != b.input.over.get(*k)).take(8) {
+            let of = |c: &Clip| c.input.over.get(k).map_or("its own".to_string(), |v| format!("\"{v}\""));
+            w.push(format!("{k} {}→{}", of(a), of(b)))
+        }
+    }
+    if a.data != b.data {
+        w.push(match &b.data {
+            None => "filled by hand".into(),
+            Some(d) if d.path.is_empty() => "filled from clips".into(),
+            Some(d) => format!("filled from row {} of {}", d.row, file_name(&d.path)),
+        })
+    }
     if a.input.raw != b.input.raw {
         w.push(match b.input.raw {
             Some(_) => "RAW developed in a way of its own".into(),
@@ -411,6 +425,7 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
     field(w, "grade on its angle", &a.angle_grade, &b.angle_grade);
     flag(w, a.grade_off, b.grade_off, "own grade set aside", "own grade seen");
     flag(w, a.conform_lock, b.conform_lock, "conform locked", "conform unlocked");
+    trimmed(w, &a.trims, &b.trims);
     if a.takes.len() != b.takes.len() {
         w.push(format!("takes {}→{}", a.takes.len().max(1), b.takes.len().max(1)))
     } else if a.takes != b.takes {
@@ -556,6 +571,8 @@ pub fn timeline(a: &Sequence, b: &Sequence) -> Vec<String> {
     let space = |s: &Sequence| if s.output.is_empty() { "project".to_string() } else { s.output.clone() };
     field(w, "output", &space(a), &space(b));
     field(w, "peak_nits", &own(a.peak_nits), &own(b.peak_nits));
+    field(w, "target", &a.target, &b.target);
+    trimmed(w, &a.trims, &b.trims);
     field(w, "loudness_lufs", &own(a.loudness), &own(b.loudness));
     field(w, "true_peak", &own(a.true_peak), &own(b.true_peak));
     frames(w, "start_timecode", b.rate, a.start_tc, b.start_tc);
@@ -566,6 +583,9 @@ pub fn timeline(a: &Sequence, b: &Sequence) -> Vec<String> {
     field(w, "sound_angle", &a.sound_angle, &b.sound_angle);
     flag(w, a.off, b.off, "disabled", "enabled");
     flag(w, a.decompose, b.decompose, "placed as its clips", "placed as one clip");
+    flag(w, a.album, b.album, "an album", "no album");
+    flag(w, a.sphere, b.sphere, "360", "not 360");
+    flag(w, a.stereo, b.stereo, "both eyes", "one picture");
     if a.guides != b.guides {
         w.push(format!("guides {}→{}", a.guides.len(), b.guides.len()))
     }
@@ -808,14 +828,24 @@ pub fn media(a: &MediaItem, b: &MediaItem) -> Vec<String> {
             _ => "external sound changed".into(),
         })
     }
+    if a.mattes != b.mattes {
+        w.push(match b.mattes.len() {
+            0 => "no mattes".into(),
+            n if n != a.mattes.len() => format!("mattes ({n})"),
+            _ => "mattes changed".into(),
+        })
+    }
     if a.proxy_path != b.proxy_path {
         w.push(if b.proxy_path.is_empty() { "no proxy" } else { "proxy" }.into())
     }
     if a.order != b.order {
         w.push("order".into())
     }
-    if a.original != b.original {
+    if (&a.original, a.original_in) != (&b.original, b.original_in) {
         w.push(if b.original.is_some() { "what it was rendered from".into() } else { "nothing it was rendered from".into() })
+    }
+    if a.measured != b.measured {
+        w.push(if b.measured.is_empty() { "what was measured of its sound is gone".into() } else { "its sound measured".to_string() })
     }
     if a.transcripts != b.transcripts {
         w.push(match (a.transcripts.is_empty(), b.transcripts.is_empty()) {
@@ -908,6 +938,18 @@ pub fn project(a: &Project, b: &Project) -> Vec<String> {
     if a.media_fields != b.media_fields {
         let names = |p: &Project| p.media_fields.iter().map(|f| format!("{} ({})", f.name, f.kind.id())).collect::<Vec<_>>().join(", ");
         w.push(format!("fields of one's own [{}]→[{}]", names(a), names(b)))
+    }
+    if a.scores != b.scores {
+        let names = |p: &Project| p.scores.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ");
+        w.push(format!("notes [{}]→[{}]", names(a), names(b)))
+    }
+    if a.writing.fonts != b.writing.fonts {
+        w.push(format!("fonts that may be used [{}]→[{}]", a.writing.fonts.join(", "), b.writing.fonts.join(", ")))
+    }
+    if a.writing.words != b.writing.words {
+        let new = b.writing.words.iter().filter(|x| !a.writing.knows(x)).map(|x| format!("+{x}"));
+        let gone = a.writing.words.iter().filter(|x| !b.writing.knows(x)).map(|x| format!("-{x}"));
+        w.push(format!("words that are right {}", new.chain(gone).take(20).collect::<Vec<_>>().join(" ")))
     }
     burns(w, &a.burn, &b.burn);
     if a.raw != b.raw {
@@ -1064,11 +1106,11 @@ mod tests {
         let t = |f| R.from_frame(f);
         let tr = Transition { kind: "wipe".into(), dur: t(4), align: 0.2, off: true, ..Default::default() };
         Clip {
-            id: 7, link: 3, kind: ClipKind::Generator, media: 4, sequence: 5, comp: 12, runs: vec![TextRun { to: 3, ..Default::default() }], stream: 1, input: pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Ignore, raw: Some(Develop { exposure: 100, ..Default::default() }) }, burn: [("burn_top".to_string(), "x".to_string())].into(), angle: 2, angle_grade: AngleGrade::Replace, grade_off: true, conform_lock: true, takes: vec![Take::default(), Take { name: "t".into(), ..Default::default() }], take: 1, name: "n".into(), enabled: false, off_with: 12, label: LabelColor::Blue, flags: vec![LabelColor::Pink],
-            note: "x".into(), role: "music".into(), keys_go: KeysGo::Stretch, keys_from: Default::default(), start: t(10), dur: t(20), src_in: t(3), speed: 2.0, reverse: true, freeze: true, preserve_pitch: false,
+            id: 7, link: 3, kind: ClipKind::Generator, media: 4, sequence: 5, comp: 12, runs: vec![TextRun { to: 3, ..Default::default() }], stream: 1, input: pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Ignore, raw: Some(Develop { exposure: 100, ..Default::default() }), over: [("text:Title".to_string(), "Hello".to_string())].into() }, burn: [("burn_top".to_string(), "x".to_string())].into(), angle: 2, angle_grade: AngleGrade::Replace, grade_off: true, conform_lock: true, takes: vec![Take::default(), Take { name: "t".into(), ..Default::default() }], take: 1, name: "n".into(), enabled: false, off_with: 12, label: LabelColor::Blue, flags: vec![LabelColor::Pink],
+            note: "x".into(), role: "music".into(), data: Some(Arc::new(pn_model::data_of::DataOf { path: "/a.csv".into(), row: "1".into(), ..Default::default() })), keys_go: KeysGo::Stretch, keys_from: Default::default(), start: t(10), dur: t(20), src_in: t(3), speed: 2.0, reverse: true, freeze: true, preserve_pitch: false,
             retime: RetimeMode::Blend, flow: Flow { range: FlowRange::Large, quality: FlowQuality::Best }, remap: vec![RemapPoint { t: t(0), src: t(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: t(9), src: t(4), interp: Interp::Linear, ..Default::default() }],
             key_origin: t(2), video: set(schemas::clip_video(), &[("opacity", 50.0)]), fx: vec![Effect::new(9, "glow")],
-            grade: Some(Arc::new(Grade::default())), versions: vec![Arc::new(Grade::default())], shared: "Day".into(), group: 6,
+            grade: Some(Arc::new(Grade::default())), versions: vec![Arc::new(Grade::default())], shared: "Day".into(), trims: vec![std::sync::Arc::new(pn_model::trims::Trim { target: "SDR".into(), ..Default::default() })], group: 6,
             gen_params: set(schemas::title(), &[("tracking", 5.0)]), generator: "noise".into(), stabilization: Some(Stabilize::default()),
             audio: set(schemas::clip_audio(), &[("volume", -6.0)]), afx: vec![Effect::new(10, "eq")], channel_mode: 2, channel_order: vec![2, 1], fade_in: t(2), fade_out: t(3),
             fade_in_part: Beyond { before: t(1), after: t(2) }, fade_out_part: Beyond { before: t(3), after: t(4) }, life: Beyond { before: t(5), after: t(6) },
@@ -1105,7 +1147,7 @@ mod tests {
             master: set(schemas::track_audio(), &[("volume", -3.0)]), master_fx: vec![Effect::new(2, "eq")], fx: vec![Effect::new(3, "vignette")], master_muted: true,
             buses: vec![Arc::new(Bus { id: 7, ..Default::default() })], vcas: vec![Vca { id: 8, ..Default::default() }], linked: vec![Linked { id: 9, ..Default::default() }], folders: vec![Folder { id: 10, ..Default::default() }], script: "s".into(), sound_in: Some(Time::SECOND), sound_out: Some(Time::SECOND * 2),
             position_lock: true, markers_stay: true, guides: vec![pn_model::drawn::Guide::default()],
-            notes: "cut two".into(), scaling: 2, output: "pq".into(), peak_nits: Some(600.0), loudness: Some(-16.0), true_peak: Some(-2.0), ..Default::default()
+            notes: "cut two".into(), scaling: 2, output: "pq".into(), peak_nits: Some(600.0), target: "HDR".into(), trims: vec![std::sync::Arc::new(pn_model::trims::Trim { target: "HDR".into(), ..Default::default() })], loudness: Some(-16.0), true_peak: Some(-2.0), ..Default::default()
         };
         let n = every_field(&q, &["id", "name", "video", "audio", "subs", "markers"], timeline);
         assert!(n >= 22, "{n}");
@@ -1141,8 +1183,8 @@ mod tests {
         let m = MediaItem {
             id: 1, name: "n".into(), path: "/p".into(), bin: 2, label: LabelColor::Blue, flags: vec![LabelColor::Pink], rating: 3, notes: "x".into(), keywords: vec!["k".into()],
             mark_in: Some(Time::SECOND), mark_out: Some(Time::SECOND * 2), color_space_override: "slog3".into(), range_override: Some(true), exposure: 1.0,
-            pipeline: ColorPipeline { look: "a".into(), ..Default::default() }, channel_mode: 2, channel_order: vec![2, 1], synced: vec![SyncedSound::default()], proxy_path: "/q".into(), order: 3.0, transcripts: vec![Arc::new(Transcript::default())],
-            fields: [("scene".to_string(), "1".to_string())].into(), good: true, limit: Some([Time::ZERO, Time::SECOND]), original: Some(Arc::new(Clip::default())), grades: vec![Arc::new(Grade::default())], default_grade: "Day".into(), ..Default::default()
+            pipeline: ColorPipeline { look: "a".into(), ..Default::default() }, channel_mode: 2, channel_order: vec![2, 1], synced: vec![SyncedSound::default()], proxy_path: "/q".into(), order: 3.0, transcripts: vec![Arc::new(Transcript::default())], measured: vec![Arc::new(pn_model::heard::Heard::default())],
+            fields: [("scene".to_string(), "1".to_string())].into(), good: true, limit: Some([Time::ZERO, Time::SECOND]), original: Some(Arc::new(Clip::default())), original_in: Some(Time::SECOND), grades: vec![Arc::new(Grade::default())], default_grade: "Day".into(), ..Default::default()
         };
         assert!(every_field(&m, &["id"], media) >= 20);
         let p = Project {
@@ -1153,6 +1195,7 @@ mod tests {
             burn: [("burn_top".to_string(), "x".to_string())].into(), raw: Develop { exposure: 100, ..Default::default() },
             folders: Folders { media: "Media".into(), ..Default::default() }, snapshots: vec![Snapshot { uid: "u".into(), name: "s".into(), ..Default::default() }],
             handoffs: vec![Handoff { uid: "u".into(), name: "h".into(), at: 1 }], media_fields: vec![pn_model::drawn::FieldDef { name: "unit".into(), ..Default::default() }],
+            scores: Arc::new(vec![pn_model::score::Score { id: 9, name: "s".into(), ..Default::default() }]), writing: pn_model::writing::Writing { fonts: vec!["Menlo".into()], words: vec!["Pounce".into()] },
             story: Arc::new(Story { recipes: [("r".to_string(), serde_json::json!({}))].into(), ..Default::default() }), ..Default::default()
         };
         // ids and timelines are told elsewhere, the state of the interface is not an edit
@@ -1209,5 +1252,18 @@ mod tests {
         asked.set(0);
         assert_eq!(fast(&a, &b), [format!("thing:{n} 0→1")]);
         assert!(asked.get() <= 6 * n, "{} ids were asked for in lists of {n}", asked.get());
+    }
+}
+/// What one has for targets, where it changed.
+fn trimmed(w: &mut Vec<String>, a: &[std::sync::Arc<pn_model::trims::Trim>], b: &[std::sync::Arc<pn_model::trims::Trim>]) {
+    let names: std::collections::BTreeSet<&str> = a.iter().chain(b).map(|t| &*t.target).collect();
+    for n in names {
+        let (x, y) = (pn_model::trims::of(a, n), pn_model::trims::of(b, n));
+        match (x, y) {
+            (None, Some(_)) => w.push(format!("trimmed for {n}")),
+            (Some(_), None) => w.push(format!("no longer trimmed for {n}")),
+            (Some(x), Some(y)) if x != y => w.push(format!("trim for {n} changed")),
+            _ => {}
+        }
     }
 }

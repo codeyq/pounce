@@ -52,6 +52,33 @@ fn retime_keys(c: &mut Clip, old_dur: Time, k: f64, mirror: bool) {
     });
     c.markers.sort_by_key(|m| m.t);
 }
+/// A clip that has another place, length or speed now than it had as `old`: its keyframes follow by what they go with, its markers stay on their content.
+pub(super) fn placed(c: &mut Clip, old: &Clip) {
+    let same = |a: &Clip, b: &Clip| (a.speed, a.reverse, a.freeze, &a.remap) == (b.speed, b.reverse, b.freeze, &b.remap);
+    if same(c, old) || !constant(old) || !constant(c) {
+        super::keys_go::go(c, old.key_origin, old.dur);
+        if !same(c, old) {
+            markers_go(c, old)
+        }
+        return;
+    }
+    let markers = c.markers.clone();
+    if c.keys_go == KeysGo::Content {
+        // on the moment of the recording that they were on
+        let (was, now) = (old.clone(), c.clone());
+        let mirror = was.reverse != now.reverse;
+        let src = |t: Time| { let d = t - was.key_origin; if was.reverse { was.src_in + (was.dur - d).mul_f64(was.speed) } else { was.src_in + d.mul_f64(was.speed) } };
+        let map = move |t: Time| { let d = (src(t) - now.src_in).mul_f64(1.0 / now.speed); now.key_origin + if now.reverse { now.dur - d } else { d } };
+        each_params(c, &mut |s, p| p.retime_keys_in(s, &map, mirror));
+        for m in c.fx.iter_mut().flat_map(|e| &mut e.masks).filter(|m| m.animated()) {
+            Arc::make_mut(m).retime(&map, mirror)
+        }
+    } else {
+        super::keys_go::go(c, old.key_origin, old.dur)
+    }
+    c.markers = markers;
+    markers_go(c, old);
+}
 /// Markers stay on their content where a clip runs otherwise than it did; one whose content is not shown any more keeps its place.
 pub(super) fn markers_go(c: &mut Clip, was: &Clip) {
     if c.markers.is_empty() {
@@ -587,8 +614,10 @@ pub fn set_transition(p: &mut Project, seq: Id, clip: Id, head: bool, tr: Option
         };
         let sound = pos.0 == TrackKind::Audio;
         let valid = schemas::TRANSITIONS.iter().filter(|s| (s.category == "audio") == sound);
+        // (one of a plug-in stays what it is where that is not; one that is a composition has it)
+        let of_others = !sound && (t.kind.starts_with(crate::plug::PLUG) || t.kind == crate::transition::COMP && e.p.comps.contains_key(&t.comp));
         ensure!(
-            valid.clone().any(|s| s.id == t.kind),
+            of_others || valid.clone().any(|s| s.id == t.kind),
             "'{}' is not {} transition. Valid: {}",
             t.kind,
             if sound { "an audio" } else { "a video" },

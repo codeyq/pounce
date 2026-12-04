@@ -1,7 +1,7 @@
 //! Colour space transform, LUT, gamut compression.
 use super::*;
 
-pub(super) static M: Module = Module::new("fx.color", &[include_str!("../shaders/xform.metal"), include_str!("color.metal")]);
+pub(super) static M: Module = Module::new("fx.color", &[include_str!("../shaders/xform.metal"), include_str!("../shaders/ocio.metal"), include_str!("color.metal")]);
 
 pub(crate) fn transform(c: &mut Ctx, p: &P, t: &Tex, info: &mut RenderInfo) -> Result<Tex> {
     let a = grade::named_space(p.text("in_space"), c.space, &mut info.warnings);
@@ -62,6 +62,18 @@ pub(crate) fn lut(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     }
     let l = luts::LutStore::global().texture(path)?;
     c.pass(&M, "cl_lut").modes(&[p.i("interpolation")]).ins(&[t, &l]).out(t)
+}
+/// A transform of the project's OpenColorIO configuration.
+pub(crate) fn ocio(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
+    let Some(a) = crate::ocio::asked(&c.env.plan.project.color.ocio, p, c.space.gamut)? else { return Ok(t.clone()) };
+    #[repr(C)]
+    #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+    struct U {
+        drt: DrtU,
+        how: [f32; 4],
+    }
+    let u = U { drt: a.program.uniform(), how: [a.decode as u8 as f32, a.encode as u8 as f32, 0.0, 0.0] };
+    c.pass(&M, "cl_ocio").ins(&[t]).params(&[u]).data(a.program.rows()).out(t)
 }
 pub(crate) fn gamut_compress(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let (th, li) = (p.v("threshold"), p.v("limit"));

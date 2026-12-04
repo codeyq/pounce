@@ -5,14 +5,16 @@ using namespace metal;
 // from what the pixels left of and above them suggest, with as many bits as the largest difference of a quadrant and channel needs.
 // table: one word per quadrant: bits of g, r, b, a (5 each), then 1 where the tile predicts with edges (the same in all four).
 constant uint T = 16;
-struct U { uint w, h, tiles_x, pad; };
+// shift: so many of the last bits of a half are not kept (0: every bit is); a value is rounded to the nearest that is left.
+struct U { uint w, h, tiles_x, shift; };
 
-static ushort4 code(ushort4 v) {
+static ushort4 code(ushort4 v, uint shift) {
     ushort4 m = select(v ^ ushort4(0x8000), ~v, (v & 0x8000) != 0);
+    if (shift) m = ushort4(min(uint4(m) + (1u << (shift - 1)), uint4(0xffff)) >> shift);
     return ushort4(m.g, m.r - m.g, m.b - m.g, m.a);
 }
-static ushort4 uncode(ushort4 c) {
-    ushort4 m = ushort4(c.y + c.x, c.x, c.z + c.x, c.w);
+static ushort4 uncode(ushort4 c, uint shift) {
+    ushort4 m = ushort4(c.y + c.x, c.x, c.z + c.x, c.w) << shift;
     return select(~m, m ^ ushort4(0x8000), (m & 0x8000) != 0);
 }
 static ushort4 fold(ushort4 d) {
@@ -29,7 +31,7 @@ static ushort4 predict(short4 a, short4 b, short4 c, bool edges) {
 }
 static ushort4 pixel(device const ushort4 *px, constant U &u, uint2 at) {
     at = min(at, uint2(u.w, u.h) - 1);
-    return code(px[at.y * u.w + at.x]);
+    return code(px[at.y * u.w + at.x], u.shift);
 }
 // differences of a tile from its prediction, zero for the first pixel
 static void residuals(device const ushort4 *px, constant U &u, uint2 tile, bool edges, thread ushort4 *res) {
@@ -134,7 +136,19 @@ kernel void unpack(device const uint *in [[buffer(0)]], constant U &u [[buffer(1
             up[x] = v;
             left = v;
             uint2 pos = tile * T + uint2(x, y);
-            if (pos.x < u.w && pos.y < u.h) out.write(as_type<half4>(uncode(v)), pos);
+            if (pos.x < u.w && pos.y < u.h) out.write(as_type<half4>(uncode(v, u.shift)), pos);
         }
     }
+}
+// Floats as two halves: the nearest half, and what is missing to the value.
+kernel void split(texture2d<float, access::read> in [[texture(0)]], texture2d<half, access::write> hi [[texture(1)]], texture2d<half, access::write> lo [[texture(2)]],
+                  uint2 at [[thread_position_in_grid]]) {
+    float4 v = clamp(in.read(at), -60000.0f, 60000.0f);
+    half4 h = half4(v);
+    hi.write(h, at);
+    lo.write(half4(v - float4(h)), at);
+}
+kernel void join(texture2d<half, access::read> hi [[texture(0)]], texture2d<half, access::read> lo [[texture(1)]], texture2d<float, access::write> out [[texture(2)]],
+                 uint2 at [[thread_position_in_grid]]) {
+    out.write(float4(hi.read(at)) + float4(lo.read(at)), at);
 }

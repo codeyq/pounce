@@ -26,8 +26,8 @@ fn cut(v: &Value) -> Value {
     match v {
         Value::String(s) if s.len() > LONG => json!(format!("{}… ({} characters)", s.chars().take(200).collect::<String>(), s.chars().count())),
         Value::Array(a) => Value::Array(a.iter().map(cut).collect()),
-        // a password is written down nowhere
-        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), if k == "password" { json!("…") } else { cut(x) })).collect()),
+        // a password is written down nowhere, nor the code of a project that is locked
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), if matches!(k.as_str(), "password" | "recovery") { json!("…") } else { cut(x) })).collect()),
         x => x.clone(),
     }
 }
@@ -60,6 +60,26 @@ fn said(v: &Value) -> usize {
         Value::String(s) => s.len() + 2,
         Value::Array(a) => a.iter().map(|x| said(x) + 1).sum::<usize>() + 2,
         Value::Object(o) => o.iter().map(|(k, x)| k.len() + said(x) + 4).sum::<usize>() + 2,
+    }
+}
+static WRITES: Mutex<()> = Mutex::new(());
+/// A line as it is kept: of a project that is locked with a key, sealed as its file is.
+fn as_kept(p: &Project, v: &Value) -> Result<String> {
+    match &p.sealed {
+        Some(id) => pn_model::sealed::line(&v.to_string(), id, &p.uuid),
+        None => Ok(v.to_string()),
+    }
+}
+/// The project was locked with a key: what its log says already is sealed as well. What cannot be is not kept.
+pub(crate) fn seal(p: &Project) {
+    let _one = WRITES.lock();
+    let now = file(p);
+    for f in [now.with_extension("old.jsonl"), now] {
+        let Ok(text) = pn_base::bounded::text(&f, 4 * MOST) else { continue };
+        let lines: Option<String> = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).map(|v| if v["sealed"].is_object() { Some(format!("{v}\n")) } else { as_kept(p, &v).ok().map(|l| l + "\n") }).collect();
+        if lines.and_then(|l| write_atomic(&f, l.as_bytes()).ok()).is_none() {
+            let _ = std::fs::remove_file(&f);
+        }
     }
 }
 /// Writes a call down. A log that cannot be written stops nobody's work; it is said once in the program's log.
@@ -99,11 +119,13 @@ pub fn record(app: &App, c: &Call) {
         if std::fs::metadata(&path).map_or(0, |m| m.len()) > MOST {
             std::fs::rename(&path, path.with_extension("old.jsonl"))?;
         }
+        let line = as_kept(&p, &v)?;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
         // one write: lines of several threads do not mix
-        f.write_all(format!("{v}\n").as_bytes())?;
+        f.write_all(format!("{line}\n").as_bytes())?;
         Ok(())
     };
+    let _one = WRITES.lock();
     if let Err(e) = go() {
         // a folder that was taken away is made again
         if std::fs::create_dir_all(path.parent().unwrap_or(&path)).is_ok() && go().is_ok() {
@@ -115,7 +137,11 @@ pub fn record(app: &App, c: &Call) {
 /// Calls on disk, oldest first; a damaged line is left out.
 pub fn read(p: &Project) -> Vec<Value> {
     let Ok(f) = std::fs::File::open(file(p)) else { return vec![] };
-    BufReader::new(f).lines().map_while(std::result::Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect()
+    let open = |v: Value| match v["sealed"].is_object() {
+        true => pn_model::sealed::line_opened(&v).and_then(|t| serde_json::from_str(&t).ok()),
+        false => Some(v),
+    };
+    BufReader::new(f).lines().map_while(std::result::Result::ok).filter_map(|l| serde_json::from_str(&l).ok().and_then(open)).collect()
 }
 /// Filter of `history op=log`.
 pub fn select(app: &App, a: &Args) -> Vec<Value> {
@@ -236,7 +262,9 @@ mod tests {
         }
         let hash = |app: &App| {
             let mut v = serde_json::to_value(&*app.engine.doc.snapshot()).unwrap();
+            // (names that every opening takes by chance)
             v["uuid"] = Value::Null;
+            v["origins"] = Value::Null;
             hash64(v.to_string().as_bytes(), 0)
         };
         assert_eq!(hash(&app), hash(&other));

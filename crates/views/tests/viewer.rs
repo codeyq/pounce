@@ -3467,6 +3467,12 @@ fn the_points_of_effects_are_pulled_by_exact_amounts() {
             let apart: serde_json::Map<String, serde_json::Value> = sc.defs.iter().filter(|d| d.id.starts_with("to")).map(|d| (d.id.to_string(), json!([d.def[0] + 0.07, d.def[1] + 0.06]))).collect();
             r.s.app.call(&Ctx::none(), "param_set", json!({"target": format!("fx:{fx}"), "values": apart})).unwrap();
         }
+        // lights that are off have no points
+        if sc.id == "relight" {
+            choose(&mut r);
+            assert!(r.has("viewer/at1") && !r.has("viewer/at2") && !r.has("viewer/at3"));
+            r.s.app.call(&Ctx::none(), "param_set", json!({"target": format!("fx:{fx}"), "values": {"type2": "spot", "type3": "point"}})).unwrap();
+        }
         choose(&mut r);
         let all = |r: &Rig| -> Vec<(&'static str, [f32; 4])> {
             let c = r.clip(ids[0]);

@@ -48,6 +48,7 @@ pub fn command(s: &Session, o: &Obj, clips: &[Id]) -> Result<(&'static str, Valu
         Obj::Lut(p) if video.is_empty() => Err(if p.is_empty() { "" } else { tr("reason.no_clip").text }),
         Obj::Lut(p) => Ok(lut(s, p, &video)),
         Obj::Preset(p) if p.starts_with("own:") => own(s, p, clips),
+        Obj::Preset(p) if crate::plugs::blocked(p).is_some() => Err(crate::plugs::blocked(p).unwrap_or_default()),
         Obj::Preset(p) => match p.split_once(':').unwrap_or(("", p)) {
             ("fx", k) if picture_fx(k) && (!video.is_empty() || schemas::audio_fx(k).is_none()) => {
                 if video.is_empty() { Err(tr("reason.no_clip").text) } else { Ok(("fx", json!({"op": "add", "clips": addr(&video), "type": k, "domain": "video"}))) }
@@ -142,7 +143,7 @@ pub fn transition(s: &Session, kind: &str, at: Option<(Id, Edge)>) -> Option<(&'
     let mut a = json!({"op": "set", "clips": [format!("clip:{c}")], "edge": e.id(), "type": kind});
     match old {
         // another kind in the place of one: its length, place and easing stay
-        Some(_) if video => a["op"] = json!("replace"),
+        Some(_) if video && !kind.starts_with(TEMPLATE) => a["op"] = json!("replace"),
         Some(t) => a["dur"] = json!(t.dur.secs().to_string()),
         // the kind was chosen; length and place are the preferred ones
         None => {
@@ -213,6 +214,7 @@ pub fn preset_title(x: &str) -> String {
     match x.split_once(':') {
         Some(("title", id)) => schemas::TITLE_PRESETS.iter().find(|t| t.id == id).map_or(id.into(), |t| pn_ui::i18n::pick(t.en, t.zh).to_string()),
         Some(("afx", id)) => schemas::audio_fx(id).map_or(id.into(), |f| schema_name(f).to_string()),
+        Some(("transition", id)) if id.starts_with(TEMPLATE) => preset_name(x),
         Some(("transition", id)) => schemas::transition(id).map_or(id.into(), |f| schema_name(f).to_string()),
         Some(("generator", "adjustment")) => tr("browser.adjustment").text.into(),
         Some(("generator", id)) if id.starts_with(TEMPLATE) || pn_model::graphics::graphic(id).is_some() => preset_name(x),

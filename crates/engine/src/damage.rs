@@ -101,8 +101,12 @@ impl Concealed {
         format!("{span}: {} is damaged, {what}", self.name)
     }
 }
+/// Whether a file is the report of an earlier render, and not somebody's.
+pub(crate) fn is_report(f: &std::path::Path) -> bool {
+    pn_base::bounded::head(f, HEADER.len()).is_ok_and(|d| d == HEADER.as_bytes())
+}
 /// How such a table begins.
-pub(crate) const HEADER: &str = "Places of this render where damaged media was replaced.";
+const HEADER: &str = "Places of this render where damaged media was replaced.";
 /// The table that lies beside a render with damage.
 pub(crate) fn report(path: &str, project: &str, timeline: &str, list: &[Concealed]) -> String {
     let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");

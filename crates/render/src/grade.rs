@@ -74,9 +74,15 @@ pub struct Spatial {
     pub nr_t_luma: f32,
     pub nr_t_chroma: f32,
     pub nr_motion: f32,
+    /// One strength of both, per cent (`nr_ml`): over time and in the frame, wherever the node sets neither itself.
+    pub nr_both: f32,
 }
 impl Spatial {
+    /// It compares with other frames.
     pub fn temporal(&self) -> bool {
+        self.own_temporal() || self.nr_both > 0.0
+    }
+    pub fn own_temporal(&self) -> bool {
         self.nr_frames > 0 && (self.nr_t_luma > 0.0 || self.nr_t_chroma > 0.0)
     }
     pub fn spatial_nr(&self) -> bool {
@@ -101,6 +107,8 @@ pub struct Env {
     pub shown: Rendering,
     /// The result is the key of this node as grey.
     pub key: Option<Id>,
+    /// The picture of this node is one by itself (`parts`).
+    pub keep: Option<Id>,
 }
 #[derive(Clone, Default)]
 pub struct Compiled {
@@ -193,7 +201,7 @@ pub fn topo(g: &Grade) -> Vec<&Node> {
 }
 /// `t` is clip-local content time. `space` is the node space. `aspect` = frame width / height.
 pub fn compile(g: &Grade, t: Time, space: ColorSpace, aspect: f32, store: &LutStore) -> Compiled {
-    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None }, store)
+    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None, keep: None }, store)
 }
 /// Cheap test: can this grade contain neighbourhood work at all?
 pub(crate) fn may_be_staged(g: &Grade, t: Time) -> bool {
@@ -226,10 +234,13 @@ fn branch_point(g: &Grade, inputs: &[Id], order: &[&Node]) -> Id {
 fn effect_of(n: &Node) -> Effect {
     Effect { params: n.params.clone(), ..Effect::new(n.id, &n.fx) }
 }
+/// The frames on each side that one strength of both looks at.
+pub(crate) const BOTH_LOOKS: i32 = 2;
 /// The frames on each side that the noise reduction of a node looks at: `Spatial::temporal` of it without the rest, for the plan of every frame.
 fn looks_around(n: &Node, t: Time) -> i32 {
     let (s, p) = (schemas::node(), &n.params);
-    if p.f(s, np::NR_T_LUMA, t) <= 0.0 && p.f(s, np::NR_T_CHROMA, t) <= 0.0 { 0 } else { p.i(s, np::NR_FRAMES, t).clamp(0, 3) }
+    let own = if p.f(s, np::NR_T_LUMA, t) <= 0.0 && p.f(s, np::NR_T_CHROMA, t) <= 0.0 { 0 } else { p.i(s, np::NR_FRAMES, t).clamp(0, 3) };
+    if own == 0 && p.f(s, np::NR_ML, t) > 0.0 { BOTH_LOOKS } else { own }
 }
 /// Largest number of neighbour frames (each side) any active node asks for.
 pub(crate) fn temporal_frames(g: &Grade, t: Time) -> i32 {
@@ -483,6 +494,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 }
             }
         };
+        let out = if env.keep == Some(n.id) { push(&mut vals, Val::Work(Work::Keep, out)) } else { out };
         map.insert(n.id, out);
     }
     let mut out = *map.get(&g.output).unwrap_or(&SOURCE);
@@ -741,6 +753,7 @@ pub fn spatial(n: &Node, t: Time) -> Spatial {
         nr_t_luma: f(np::NR_T_LUMA),
         nr_t_chroma: f(np::NR_T_CHROMA),
         nr_motion: f(np::NR_MOTION),
+        nr_both: f(np::NR_ML),
     }
 }
 impl NodeU {
@@ -1253,12 +1266,12 @@ mod around {
                     panic!("{id}: {e:#}")
                 }
             }
-            let whole = Some(spatial(&x, Time::ZERO)).filter(|s| s.temporal()).map_or(0, |s| s.nr_frames.clamp(0, 3));
+            let whole = Some(spatial(&x, Time::ZERO)).filter(|s| s.own_temporal()).map_or(0, |s| s.nr_frames.clamp(0, 3));
             assert_eq!(looks_around(&x, Time::ZERO), whole, "{l} {c} {n}");
             x.params.add_key(s, "nr_t_luma", Keyframe::new(Time::ZERO, 0.0)).unwrap();
             x.params.add_key(s, "nr_t_luma", Keyframe::new(Time::SECOND, 40.0)).unwrap();
             for t in [Time::ZERO, Time::SECOND / 2, Time::SECOND] {
-                let whole = Some(spatial(&x, t)).filter(|s| s.temporal()).map_or(0, |s| s.nr_frames.clamp(0, 3));
+                let whole = Some(spatial(&x, t)).filter(|s| s.own_temporal()).map_or(0, |s| s.nr_frames.clamp(0, 3));
                 assert_eq!(looks_around(&x, t), whole);
             }
         }

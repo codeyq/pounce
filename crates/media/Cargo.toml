@@ -15,6 +15,11 @@ pn-image.workspace = true
 pn-avc.workspace = true
 pn-dnx.workspace = true
 pn-mp3.workspace = true
+pn-vorbis.workspace = true
+pn-vpx.workspace = true
+pn-svtav1.workspace = true
+pn-dav1d.workspace = true
+filmcraft-vp9.workspace = true
 parking_lot.workspace = true
 crossbeam-channel.workspace = true
 bytemuck.workspace = true
@@ -33,4 +38,5 @@ objc2-av-foundation = { workspace = true, features = ["AVAsset", "AVAssetReader"
 objc2-audio-toolbox.workspace = true
 objc2-core-audio-types.workspace = true
 objc2-core-graphics.workspace = true
+objc2-core-text.workspace = true
 objc2-image-io.workspace = true

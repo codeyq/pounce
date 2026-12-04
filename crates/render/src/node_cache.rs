@@ -204,14 +204,14 @@ impl Memo {
 fn kept(w: &Work) -> bool {
     match w {
         Work::Denoise(sp) => !sp.temporal(),
-        Work::Detail(_) | Work::Matte(_) | Work::KeyBlur(_) | Work::Size(..) => true,
+        Work::Detail(_) | Work::Matte(_) | Work::KeyBlur(_) | Work::Size(..) | Work::Keep => true,
         // a picture of its own
         Work::External(..) => false,
-        // effects of files, of compositions and of neighbouring frames are made every time
+        // effects of files, of compositions, of plug-ins (which may be others by then) and of neighbouring frames are made every time
         Work::Fx(f) => {
             let Some(s) = schemas::video_fx(&f.kind) else { return false };
             let files = s.defs.iter().any(|d| d.ty == ParamType::Str && !f.params.text(d.id).is_empty());
-            f.comp == 0 && f.masks.is_empty() && !files && s.flags & schemas::fx_flags::TEMPORAL == 0 && f.kind != "chroma_key"
+            f.comp == 0 && f.masks.is_empty() && !files && s.flags & schemas::fx_flags::TEMPORAL == 0 && f.kind != "chroma_key" && !f.kind.starts_with(pn_model::plug::PLUG)
         }
     }
 }

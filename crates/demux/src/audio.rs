@@ -11,7 +11,7 @@ pub fn known(h: &[u8]) -> bool {
     matches!((h.get(..4), h.get(8..12)), (Some(b"RIFF" | b"RF64" | b"BW64"), Some(b"WAVE")) | (Some(b"FORM"), Some(b"AIFF" | b"AIFC"))) || h.starts_with(b"caff") || h.starts_with(b"fLaC") || h.starts_with(b"ID3") || h.starts_with(W64)
 }
 /// Headerless MPEG audio or ADTS: two consecutive frame headers.
-pub fn maybe_mp3(r: &Reader, h: &[u8]) -> bool { mpa_start(r, 0, h).is_some() || adts_len(h).is_some_and(|n| adts_len(&r.read_some(n as u64, 9)).is_some()) }
+pub fn maybe_mp3(r: &Reader, h: &[u8]) -> bool { is_ac3(r, h) || mpa_start(r, 0, h).is_some() || adts_len(h).is_some_and(|n| adts_len(&r.read_some(n as u64, 9)).is_some()) }
 pub struct Mpa { pub size: usize, pub samples: u32, pub rate: u32, pub channels: u32, pub layer: u8, pub lsf: bool, pub kbps: u32 }
 pub fn mpa_frame(h: &[u8]) -> Option<Mpa> {
     if h.len() < 4 || h[0] != 0xff || h[1] & 0xe0 != 0xe0 {
@@ -36,6 +36,29 @@ pub fn mpa_frame(h: &[u8]) -> Option<Mpa> {
     (size > 4).then_some(Mpa { size, samples, rate, channels: if h[3] >> 6 == 3 { 1 } else { 2 }, layer, lsf, kbps })
 }
 pub struct Ac3 { pub size: usize, pub samples: u32, pub rate: u32, pub channels: u32, pub eac3: bool, pub dependent: bool }
+/// The loudspeakers of a frame of AC-3 or E-AC-3, as bits: 0 left, 1 right, 2 centre, 3 deep, 4 and 5 beside, 8 behind (ATSC A/52, acmod and lfeon: 5.4.2.3,
+/// 5.4.2.7 and E.2.3.1).
+pub fn ac3_places(h: &[u8]) -> Option<u32> {
+    if h.len() < 8 || h[0] != 0x0b || h[1] != 0x77 {
+        return None;
+    }
+    let (acmod, lfe) = if h[5] >> 3 <= 10 {
+        let mut b = Bits::new(&h[6..]);
+        let acmod = b.u(3);
+        for there in [acmod & 1 != 0 && acmod != 1, acmod & 4 != 0, acmod == 2] {
+            if there {
+                b.u(2);
+            }
+        }
+        (acmod, b.u(1))
+    } else {
+        // strmtyp 2, substreamid 3, frmsiz 11, fscod 2, numblkscod or fscod2 2
+        let mut b = Bits::new(&h[4..]);
+        b.u(4);
+        (b.u(3), b.u(1))
+    };
+    Some([0b11, 0b100, 0b11, 0b111, 0x103, 0x107, 0x33, 0x37][acmod as usize & 7] | lfe << 3)
+}
 pub fn ac3_frame(h: &[u8]) -> Option<Ac3> {
     if h.len() < 8 || h[0] != 0x0b || h[1] != 0x77 {
         return None;
@@ -93,11 +116,11 @@ pub(crate) fn mpa_start(r: &Reader, at: u64, h: &[u8]) -> Option<(u64, Mpa)> {
     }
     None
 }
-fn track(codec: &str, fourcc: [u8; 4], a: AudioDesc) -> Track {
+pub fn track(codec: &str, fourcc: [u8; 4], a: AudioDesc) -> Track {
     let ts = a.sample_rate.round().clamp(1., 1e7) as i64;
     Track { id: 1, kind: Kind::Audio, fourcc, codec: codec.into(), timescale: ts, samples: Arc::new(vec![]), atoms: vec![], framing: Framing::Raw, video: None, audio: Some(a), language: String::new(), start: Time::ZERO, duration: Time::ZERO, timecode: None, meta_head: vec![], open_gop: None, desc_runs: vec![], joins: vec![], nominal_rate: None, ts: None }
 }
-fn layout(ch: u32) -> u32 { match ch { 1 => 100 << 16 | 1, 2 => 101 << 16 | 2, _ => 0 } }
+pub fn layout(ch: u32) -> u32 { match ch { 1 => 100 << 16 | 1, 2 => 101 << 16 | 2, _ => 0 } }
 /// PCM runs over a contiguous byte range.
 fn runs(t: &mut Track, at: u64, len: u64) {
     let bpf = t.audio.as_ref().map_or(0, |a| a.bytes_per_frame).max(1) as u64;
@@ -119,7 +142,53 @@ fn container(r: Reader, format: &str, t: Track, meta: BTreeMap<String, String>) 
     Container { format: format.into(), reader: r, tracks: vec![t], meta, duration: d, blobs: vec![] }
 }
 
+/// AC-3 or E-AC-3 without a container: two frames that follow each other.
+fn is_ac3(r: &Reader, h: &[u8]) -> bool {
+    ac3_frame(h).is_some_and(|f| ac3_frame(h.get(f.size..).filter(|d| d.len() >= 8).map_or_else(|| r.read_some(f.size as u64, 8), <[u8]>::to_vec).as_slice()).is_some())
+}
+/// Frames one after the other; a dependent one (more channels) belongs to the one before.
+fn ac3(r: Reader, first: Ac3) -> Result<Container> {
+    let (mut at, mut lost) = (0u64, 0u64);
+    let mut v: Vec<Sample> = vec![];
+    let (mut base, mut d) = (0u64, vec![]);
+    let mut p = 0i64;
+    while at + 8 <= r.len && v.len() < 8 << 20 {
+        if at + 8 > base + d.len() as u64 {
+            (base, d) = (at, r.read_some(at, 1 << 20));
+        }
+        let Some(f) = d.get((at - base) as usize..).and_then(ac3_frame).filter(|f| f.eac3 == first.eac3 && f.rate == first.rate) else {
+            (at, lost) = (at + 1, lost + 1);
+            ensure!(lost < 16 << 20, "this AC-3 file is damaged");
+            continue;
+        };
+        if at + f.size as u64 > r.len {
+            break;
+        }
+        match v.last_mut() {
+            Some(s) if f.dependent && s.offset + s.size as u64 == at => s.size += f.size as u32,
+            _ => {
+                v.push(Sample { offset: at, size: f.size as u32, dts: p, pts: p, dur: f.samples, sync: true });
+                p += f.samples as i64;
+            }
+        }
+        at += f.size as u64;
+    }
+    let a = AudioDesc { sample_rate: first.rate as f64, channels: first.channels, signed: true, frames_per_packet: first.samples, layout_tag: layout(first.channels), ..Default::default() };
+    let mut t = if first.eac3 { track("eac3", *b"ec-3", a) } else { track("ac3", *b"ac-3", a) };
+    // (a decoder is late by a block: what lies before the first sound is none of it)
+    t.start = Time::from_scale(-AC3_LATE, first.rate as i64);
+    t.duration = Time::from_scale(p, first.rate as i64);
+    t.samples = Arc::new(v);
+    let mut c = container(r, if first.eac3 { "eac3" } else { "ac3" }, t, BTreeMap::new());
+    c.duration = Time::from_scale((p - AC3_LATE).max(0), first.rate as i64);
+    Ok(c)
+}
+/// Frames that a decoder of AC-3 and E-AC-3 is late: half of a transform (ATSC A/52, 7.9.4).
+pub const AC3_LATE: i64 = 256;
 pub fn open(r: Reader, h: &[u8]) -> Result<Container> {
+    if let Some(f) = ac3_frame(h).filter(|_| is_ac3(&r, h)) {
+        return ac3(r, f);
+    }
     match h.get(..4) {
         Some(b"RIFF" | b"RF64" | b"BW64") => wav(r, false),
         Some(b"FORM") => aiff(r),
@@ -360,7 +429,7 @@ fn caf(r: Reader) -> Result<Container> {
     let (rate, f, flags, bpp, fpp, ch, bits) = (d.f64(), d.tag(), d.u32(), d.u32(), d.u32(), d.u32(), d.u32());
     ensure!((1. ..=1e7).contains(&rate), "CAF file with a bad sample rate");
     let mut a = AudioDesc { sample_rate: rate, channels: ch.clamp(1, 1024), bits: bits.min(64), float: flags & 1 != 0, big_endian: flags & 2 == 0, signed: true, bytes_per_frame: 0, frames_per_packet: fpp, layout_tag: if chan > 0 && chan != 0x10000 { chan } else { layout(ch) }, cookie: kuki };
-    let codec = match &f { b"lpcm" => "pcm", b"aac " | b"aach" | b"aacp" => "aac", b"alac" => "alac", b".mp3" => "mp3", b"ac-3" => "ac3", b"ec-3" => "eac3", b"opus" => "opus", b"flac" => "flac", b"ulaw" => "mulaw", b"alaw" => "alaw", b"ima4" => "ima4", _ => "unknown" }.to_string();
+    let codec = match &f { b"lpcm" => "pcm", b"aac " | b"aach" | b"aacp" => "aac", b"alac" => "alac", b".mp3" => "mp3", b"ac-3" => "ac3", b"ec-3" => "eac3", b"opus" => "opus", b"flac" => "flac", b"usac" => "usac", b"ulaw" => "mulaw", b"alaw" => "alaw", b"ima4" => "ima4", _ => "unknown" }.to_string();
     if fpp <= 1 && bpp > 0 && matches!(codec.as_str(), "pcm" | "mulaw" | "alaw") {
         a.bytes_per_frame = bpp.min(65536);
         a.frames_per_packet = 1;

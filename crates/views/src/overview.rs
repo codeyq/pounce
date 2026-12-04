@@ -80,7 +80,7 @@ fn nearest(q: &Sequence, frame: i64) -> i64 {
     q.rate.to_frame_round(pn_commands::nearest::cut(q, q.rate.from_frame(frame), &own))
 }
 /// Colour of a kind of clip.
-fn head(c: &Clip, audio: bool) -> Color {
+pub(crate) fn head(c: &Clip, audio: bool) -> Color {
     if c.label != LabelColor::None {
         if let Some(l) = serde_json::to_value(c.label).ok().and_then(|v| LABELS.iter().find(|l| v == l.id)) {
             return l.head;

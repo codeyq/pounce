@@ -374,7 +374,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         _ => {
             let from = abs_path(a.need("path")?);
-            let mut m = parse(&std::fs::read(&from).with_context(|| format!("cannot read {}", from.display()))?).with_context(|| format!("{} is no macro", from.display()))?;
+            let mut m = parse(&pn_base::bounded::read(&from, pn_base::bounded::DOCUMENT).with_context(|| format!("cannot read {}", from.display()))?).with_context(|| format!("{} is no macro", from.display()))?;
             if let Some(n) = a.str("name") {
                 m.name = n.into();
             }

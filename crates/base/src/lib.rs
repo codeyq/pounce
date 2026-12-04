@@ -1,6 +1,7 @@
 //! Pounce base: exact time, frame rates, timecode, logging, perf stats, files. Safe Rust except `sys`.
 #![deny(unsafe_code)]
 
+pub mod bounded;
 pub mod cache;
 pub mod diag;
 pub mod fault;
@@ -13,6 +14,7 @@ pub mod person;
 pub mod skips;
 pub mod sys;
 pub mod time;
+pub mod zip;
 
 pub use anyhow::{Context, Error as AnyError, Result, anyhow, bail, ensure};
 pub use cache::{cache_dir, set_cache_dir};

@@ -41,6 +41,12 @@ pub fn of_digits(v: u32, rate: Option<FrameRate>) -> Option<String> {
     let f = digits(if drop { v & 0x3f } else { v & 0xff })?;
     label(digits(v >> 24)?, digits(v >> 16 & 0xff)?, digits(v >> 8 & 0xff)?, f, drop)
 }
+/// The same from the first four bytes of SMPTE 331M, 8.3 (CinemaDNG 1.1, table 1): frames, seconds, minutes, hours, with flags in the high bits.
+pub fn of_bytes(t: [u8; 4], rate: Option<FrameRate>) -> Option<String> {
+    let drop = t[0] & 0x40 != 0 && rate.is_some_and(|r| r.den == 1001 && r.nominal() == 30);
+    let n = |v: u8| digits(v as u32);
+    label(n(t[3] & 0x3f)?, n(t[2] & 0x7f)?, n(t[1] & 0x7f)?, n(t[0] & 0x3f)?, drop)
+}
 /// Writes it into a picture file that was encoded without. Formats that have no place for it stay as they are.
 pub fn write(d: &mut Vec<u8>, format: ImageFormat, n: i64, rate: FrameRate, drop: bool) {
     match format {

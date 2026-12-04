@@ -286,7 +286,7 @@ impl Ui {
         let expr = text.strip_prefix(['=', '＝']);
         let why = match parse_number(expr.unwrap_or(&text), v as f64, fmt.unit) {
             // it names something (`=@clip:12.opacity`): the application says what it cannot read
-            None if c.names && expr.is_some_and(|e| e.contains('@')) => {
+            None if c.names && expr.is_some_and(|e| e.contains(|c: char| c == '@' || c.is_ascii_alphabetic())) => {
                 out.expr = true;
                 st.t.text = text;
                 None

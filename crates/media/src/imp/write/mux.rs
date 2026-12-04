@@ -62,6 +62,8 @@ pub struct Track {
     pub language: String,
     /// Width and height of a pixel.
     pub par: (u32, u32),
+    /// Further boxes of the track.
+    pub around: Vec<u8>,
     /// QuickTime graphics mode of pictures.
     pub graphics: u16,
     /// Another audio stream than the first: not played unless it is chosen.
@@ -77,6 +79,7 @@ impl Track {
             media,
             timescale,
             entry: vec![],
+            around: vec![],
             more: vec![],
             of: 0,
             unit,
@@ -399,6 +402,7 @@ fn trak(t: &Track, id: u32, brand: Brand, movie: u32, link: (Option<u32>, Option
         // what players list the track as
         body.extend(bx(b"udta", bx(b"name", t.name.as_bytes())))
     }
+    body.extend_from_slice(&t.around);
     (bx(b"trak", body), presented)
 }
 

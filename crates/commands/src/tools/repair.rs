@@ -50,6 +50,7 @@ fn look(p: &Project, structure: Vec<String>) -> Vec<Problem> {
         let (kind, help) = match k {
             Place::Lut => ("lut", "lut(op=list), then grade or media settings name another one"),
             Place::Response => ("impulse_response", "fx(op=list), then param_set(target=fx:…, values={\"ir\": …}) names another one"),
+            Place::Model => ("model", "comp(op=get), then param_set(target=comp:…, values={\"path\": …}) names another one"),
             Place::Picture => ("picture", "still(op=grab) again; the grade of the still is there"),
             _ => continue,
         };
@@ -108,7 +109,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     if let Some(path) = a.str("path") {
         ensure!(a.op() == "report", "a file that is not open is not written to; open it (project op=open repairs it), then save it");
         let path = abs_path(path);
-        let s = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let s = pn_base::bounded::text(&path, pn_base::bounded::PROJECT).with_context(|| format!("cannot read {}", path.display()))?;
         let mut p = pn_model::serialize::project_unrepaired(&s, path.parent())?;
         // what opening would put right, and say; or why it would not open it
         let known = p.minor <= FORMAT_MINOR;

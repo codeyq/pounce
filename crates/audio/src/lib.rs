@@ -32,6 +32,6 @@ mod voice;
 pub use meter::{BusMeter, MeterFrame, TrackMeter};
 pub use mixer::{Mixer, RenderOpts};
 pub use offline::OfflineMix;
-pub use plan::{FadeCurve, Plays, transition_curve};
+pub use plan::{FadeCurve, Plays, crossfades, transition_curve};
 pub use player::{DeviceChoice, OFFSET_MAX, Player, PlayerConfig, PlayerStats};
 pub use source::{Assets, MediaAssets, MemAsset};

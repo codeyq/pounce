@@ -174,6 +174,7 @@ pub const STRINGS: &[Entry] = &[
     ("grade.one_version", "There is only one version", "只有一个版本"),
     ("grade.space_kept", "Colour space in the library: {name}", "色彩空间已存入资料库：{name}"),
     ("grade.no_other_space", "The library has no other definition of the project's colour spaces", "资料库中没有与项目色彩空间不同的定义"),
+    ("grade.no_ocio", "The project has no OpenColorIO configuration", "项目没有 OpenColorIO 配置"),
     ("grade.spaces_kept", "The library has every colour space of the project", "项目的色彩空间都已在资料库中"),
     ("grade.space_refused", "{file} is no colour space: {why}", "{file} 不是可用的色彩空间：{why}"),
     ("grade.sheet_part", "{path}: {n} of {all} clips; a PDF has more pages", "{path}：{all} 个片段中的 {n} 个；PDF 可容纳更多页"),

@@ -1,0 +1,120 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    timeCodesPerSecond = 24
+    startTimeCode = 0
+    endTimeCode = 48
+    upAxis = "Z"
+)
+
+def Xform "World" (
+    doc = """some words
+    and more"""
+)
+{
+    double3 xformOp:translate = (1, 2, 3)
+    float3 xformOp:rotateXYZ = (0, 0, 90)
+    float3 xformOp:scale = (2, 2, 2)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+
+    def Mesh "Quad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 3, 2, 4, 5]
+        point3f[] points.timeSamples = {
+            0: [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1), (1, 0, 2), (0, 0, 2)],
+            24: [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1), (1, 1, 2), (0, 1, 2)],
+        }
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:st:indices = [0, 1, 2, 3, 0, 1, 2, 3]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Red>
+
+        def GeomSubset "top" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            int[] indices = [1]
+            uniform token familyName = "materialBind"
+            rel material:binding = </World/Blue>
+        }
+    }
+
+    def Sphere "Ball"
+    {
+        double radius = 0.5
+        color3f[] primvars:displayColor = [(0, 1, 0)]
+        double xformOp:rotateZ.timeSamples = {
+            0: 0,
+            48: 360,
+        }
+        uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+    }
+
+    def Points "Dust"
+    {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        float[] widths = [0.1, 0.2, 0.3]
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+    }
+
+    def Camera "Eye"
+    {
+        float focalLength.timeSamples = {
+            0: 35,
+            48: 70,
+        }
+        float horizontalAperture = 20.955
+        float verticalAperture = 11.787188
+        float focusDistance = 4
+        float fStop = 2
+        quatf xformOp:orient = (0.7071068, 0.7071068, 0, 0)
+        double3 xformOp:translate = (0, -4, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 2
+        color3f inputs:color = (1, 0.5, 0.25)
+    }
+
+    def Material "Red"
+    {
+        token outputs:surface.connect = </World/Red/S.outputs:surface>
+
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (1, 0, 0)
+            float inputs:roughness = 0.25
+            float inputs:metallic = 1
+            token outputs:surface
+        }
+    }
+
+    def Material "Blue"
+    {
+        token outputs:surface.connect = </World/Blue/S.outputs:surface>
+
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 1)
+            float inputs:opacity = 0.5
+            token outputs:surface
+        }
+    }
+}
+
+over "Nothing"
+{
+}

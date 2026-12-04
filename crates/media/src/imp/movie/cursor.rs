@@ -453,7 +453,7 @@ impl Inner {
         let mut fallback: Option<(u32, Decoder)> = None;
         let mut err = None;
         for f in list {
-            let o = vt::Options { realtime, reduced, raw: &f.to_be_bytes() == b"bp16" };
+            let o = vt::Options { realtime, reduced, raw: &f.to_be_bytes() == b"bp16", eye: self.eye };
             #[cfg(debug_assertions)]
             if let Some(status) = crate::inject::open(&t.path) {
                 return Err(vt::Status(status).into());

@@ -823,8 +823,8 @@ fn select_term<'a>(app: &App, seq: &'a Sequence, set: &mut Set<'a>, term: &str) 
                 })
             }),
             "space" => {
-                ensure!(pn_color::find_space(&lv).is_some() || lv == "unknown", "unknown color space '{v}' in '{term}'. Similar: {}", crate::nearest(&lv, pn_color::SPACES.iter().map(|s| s.id)).join(", "));
-                let id = pn_color::find_space(&lv).map_or(lv.as_str(), |s| s.id);
+                ensure!(pn_color::input_space(&lv).is_some() || lv == "unknown", "unknown color space '{v}' in '{term}'. Similar: {}", crate::nearest(&lv, pn_color::SPACES.iter().map(|s| s.id)).join(", "));
+                let id = pn_color::input_space(&lv).map_or(lv.as_str(), |s| s.id);
                 set.retain(|x| p.read_by(&x.1).is_some_and(|m| m.color_space() == id))
             }
             "codec" if !pn_engine::query::codec_known(&lv) => bail!("unknown codec '{v}' in '{term}'. Similar: {}", crate::nearest(&lv, pn_engine::query::CODECS.iter().copied()).join(", ")),

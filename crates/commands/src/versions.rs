@@ -292,9 +292,11 @@ fn keep_at(p: &Project, always: bool, now: u64, k: &Keeping) -> Result<Option<Pa
 }
 /// Contents of `old` in the place of `p`: same file, same identity, ids never reused.
 pub fn bring_back(p: &mut Project, old: Project) {
-    let (path, uuid, next) = (p.path.clone(), p.uuid.clone(), p.next_id.max(old.next_id));
+    let (path, uuid, next, lane) = (p.path.clone(), p.uuid.clone(), p.next_id, p.lane);
+    let (origins, last) = (p.origins.behind(&old.origins, old.next_id), old.next_id);
     *p = old;
-    (p.path, p.uuid, p.next_id) = (path, uuid, next);
+    (p.path, p.uuid, p.next_id, p.origins, p.lane) = (path, uuid, next, origins, lane);
+    p.come_back(last);
 }
 /// What an archive has made so far; dropped before it is complete, all of it goes.
 struct Made {

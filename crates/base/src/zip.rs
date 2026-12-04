@@ -1,6 +1,7 @@
 //! Zip archives: a writer that stores, a reader of one entry that also inflates.
-use super::inflate::inflate;
-use pn_base::*;
+mod inflate;
+use crate::*;
+use inflate::inflate;
 
 const LOCAL: u32 = 0x0403_4B50;
 const CENTRAL: u32 = 0x0201_4B50;
@@ -11,7 +12,11 @@ const DATE: u16 = 0x0021;
 const UTF8: u16 = 1 << 11;
 const ENCRYPTED: u16 = 1;
 
-pub(super) fn crc32(data: &[u8]) -> u32 {
+/// A deflate stream (RFC 1951), at most `limit` bytes of it; more is an error.
+pub fn unpacked(data: &[u8], limit: usize) -> Result<Vec<u8>> {
+    inflate::inflate(data, limit)
+}
+pub fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |mut c, b| {
         c ^= *b as u32;
         for _ in 0..8 {
@@ -20,7 +25,7 @@ pub(super) fn crc32(data: &[u8]) -> u32 {
         c
     })
 }
-pub(super) fn write(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+pub fn write(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
     let (mut out, mut dir) = (vec![], vec![]);
     let put = |v: &mut Vec<u8>, fields: &[(u32, usize)]| fields.iter().for_each(|(x, n)| v.extend(&x.to_le_bytes()[..*n]));
     for (name, data) in files {
@@ -53,7 +58,7 @@ fn u32_at(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(i..i.checked_add(4)?)?.try_into().ok()?))
 }
 /// The entry with this name, in the top folder or below exactly one.
-pub(super) fn read(b: &[u8], name: &str, limit: usize) -> Result<Vec<u8>> {
+pub fn read(b: &[u8], name: &str, limit: usize) -> Result<Vec<u8>> {
     // the end record is followed by a comment of at most 64 KiB
     let from = b.len().saturating_sub(22 + 0xFFFF);
     let end =
@@ -75,6 +80,30 @@ pub(super) fn read(b: &[u8], name: &str, limit: usize) -> Result<Vec<u8>> {
     found.sort_by_key(|f| f.1.len());
     let dir = found.first().with_context(|| format!("no {name} in the archive"))?.0;
     entry(b, dir, limit).with_context(|| format!("cannot read {name}"))
+}
+/// Every entry that is a file: its name as the archive writes it, and where its record lies (for `take`).
+pub fn names(b: &[u8]) -> Result<Vec<(String, usize)>> {
+    let from = b.len().saturating_sub(22 + 0xFFFF);
+    let end =
+        (from..b.len().saturating_sub(21)).rev().find(|i| u32_at(b, *i) == Some(END)).context("not a zip archive or a truncated one")?;
+    let (count, start) = (u16_at(b, end + 10).unwrap_or(0), u32_at(b, end + 16).unwrap_or(0));
+    ensure!(start != u32::MAX && count != 0xFFFF, "zip64 archives are not read");
+    let mut at = start as usize;
+    let mut out = vec![];
+    for _ in 0..count {
+        ensure!(u32_at(b, at) == Some(CENTRAL), "damaged zip directory");
+        let sizes = [28, 30, 32].map(|o| u16_at(b, at + o).unwrap_or(0));
+        let name = b.get(at + 46..at + 46 + sizes[0]).context("damaged zip directory")?;
+        if !name.ends_with(b"/") {
+            out.push((String::from_utf8_lossy(name).into_owned(), at));
+        }
+        at += 46 + sizes.iter().sum::<usize>();
+    }
+    Ok(out)
+}
+/// The entry whose record lies there (of `names`), at most so many bytes.
+pub fn take(b: &[u8], record: usize, limit: usize) -> Result<Vec<u8>> {
+    entry(b, record, limit)
 }
 fn entry(b: &[u8], dir: usize, limit: usize) -> Result<Vec<u8>> {
     let field = |o: usize| u32_at(b, dir + o).context("damaged zip directory");

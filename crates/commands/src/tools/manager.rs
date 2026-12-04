@@ -83,7 +83,7 @@ fn card(p: &Path, kept: &mut BTreeMap<String, Card>) -> Card {
         return c.clone();
     }
     let base = Card { bytes, modified_ns, ..Default::default() };
-    let c = match std::fs::read_to_string(p).map_err(AnyError::from).and_then(|s| pn_model::serialize::project_unrepaired(&s, p.parent())) {
+    let c = match pn_base::bounded::text(p, pn_base::bounded::PROJECT).map_err(AnyError::from).and_then(|s| pn_model::serialize::project_unrepaired(&s, p.parent())) {
         Err(e) => Card { problem: format!("{e:#}"), name: file_stem(&key).into(), ..base },
         Ok(q) => {
             let s = q.active();
@@ -144,7 +144,7 @@ fn states_along(m: Option<Moving>, from: &Path, to: &Path) {
     use pn_model::serialize::shared_saves_of;
     let copy = |a: &Path, b: &Path, which: &dyn Fn(&Path) -> bool| {
         for f in std::fs::read_dir(a).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|e| e == "pounce") && which(f)) {
-            let r = std::fs::create_dir_all(b).map_err(AnyError::from).and_then(|_| Ok(write_output(&b.join(f.file_name().context("no name")?), &std::fs::read(&f)?, Taken::Fail)?));
+            let r = std::fs::create_dir_all(b).map_err(AnyError::from).and_then(|_| Ok(write_output(&b.join(f.file_name().context("no name")?), &pn_base::bounded::read(&f, pn_base::bounded::PROJECT)?, Taken::Fail)?));
             if let Err(e) = r {
                 logw!("project", "{}: {e:#}", f.display())
             }
@@ -299,7 +299,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 crate::files::allowed(app, &to, false)?;
                 return Ok(json!({"would_move": p, "to": to}).into());
             }
-            let before = std::fs::read(&p)?;
+            let before = pn_base::bounded::read(&p, pn_base::bounded::PROJECT)?;
             let mut q = pn_model::serialize::load_project(&p)?;
             if !moving {
                 q.uuid = pn_model::new_uuid();
@@ -311,7 +311,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 bail!("the project in {} is not the same; nothing was changed", dir.display());
             }
             if moving {
-                ensure!(std::fs::read(&p)? == before, "{} changed meanwhile; it was copied, not moved", p.display());
+                ensure!(pn_base::bounded::read(&p, pn_base::bounded::PROJECT)? == before, "{} changed meanwhile; it was copied, not moved", p.display());
                 let along = Moving::of(&p);
                 std::fs::remove_file(&p).with_context(|| format!("it was copied to {}, but {} cannot be removed", to.display(), p.display()))?;
                 states_along(along, &p, &to);
@@ -365,7 +365,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             for (i, f) in files.iter().enumerate() {
                 ensure!(!(c.cancelled)(), "cancelled");
                 (c.progress)(i as f64 / files.len().max(1) as f64, file_name(&f.to_string_lossy()));
-                let r = std::fs::read_to_string(f).map_err(|e| anyhow!("{}", pn_engine::walk::why(&e))).and_then(|s| pn_model::serialize::project_unrepaired(&s, f.parent()));
+                let r = pn_base::bounded::text(f, pn_base::bounded::PROJECT).map_err(|e| anyhow!("{}", pn_engine::walk::why(&e))).and_then(|s| pn_model::serialize::project_unrepaired(&s, f.parent()));
                 let r = r.and_then(|mut q| {
                     let known = q.minor <= FORMAT_MINOR;
                     pn_model::load::settle(&mut q, known)
@@ -446,7 +446,7 @@ fn backup(a: &Args, c: &Ctx) -> Result<Value> {
 fn restore(a: &Args, c: &Ctx) -> Result<Value> {
     let from = abs_path(a.need("path")?);
     let to = abs_path(a.need("to")?);
-    let b = std::fs::read(from.join(CONTENTS)).with_context(|| format!("{} is no backup of a library", from.display()))?;
+    let b = pn_base::bounded::read(&from.join(CONTENTS), pn_base::bounded::DOCUMENT).with_context(|| format!("{} is no backup of a library", from.display()))?;
     let v: Value = serde_json::from_slice(&b).context("its list of contents cannot be read")?;
     ensure!(v["format"] == "pounce-library", "{} is no backup of a library", from.display());
     let items: Vec<(PathBuf, String)> = v["files"].as_object().into_iter().flatten().map(|(k, s)| Ok((pn_engine::carry::inside(Path::new(""), k)?, s.as_str().unwrap_or("").to_string()))).collect::<Result<_>>()?;
@@ -461,7 +461,7 @@ fn copy_all(from: &Path, to: &Path, items: Vec<(PathBuf, String)>, name: &str, m
         ensure!(!(c.cancelled)(), "cancelled; nothing was left behind");
         (c.progress)(i as f64 / n.max(1) as f64, &rel.to_string_lossy());
         let src = from.join(rel);
-        let data = std::fs::read(&src).map_err(|e| anyhow!("{}: {}", src.display(), pn_engine::walk::why(&e)))?;
+        let data = pn_base::bounded::read(&src, pn_base::bounded::PROJECT).map_err(|e| anyhow!("{}: {}", src.display(), pn_engine::walk::why(&e)))?;
         let s = sum(&data);
         ensure!(want.is_empty() || *want == s, "{} is damaged: its checksum is another one; nothing was restored", src.display());
         let dst = made.dir.join(rel);

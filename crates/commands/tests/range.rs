@@ -191,6 +191,14 @@ fn reaches(i: Ids) -> Vec<Reach> {
         (("transcript", json!({"op": "import", "id": m, "language": "en", "items": [{"text": "far", "start": 1e30, "end": 1e31}]})), ""),
         (("transcript", json!({"op": "import", "id": m, "language": too_long, "items": [{"text": "a", "start": 0, "end": 1}]})), ""),
     ]);
+    never!("media.measured", "what is measured of a sound is measured by the program (`keyframe op=measure`)");
+    never!("project.scores", "a MIDI file is read into notes that can be (`score::Score::read`)");
+    reach!("project.writing", in [
+        ("title", json!({"op": "words", "words": ["Pouncey", "pouncey"]})),
+        ("title", json!({"op": "words", "words": ["Pouncey"], "remove": true})),
+    ], out [
+        (("title", json!({"op": "words", "words": ["", "  "]})), ""),
+    ]);
     reach!("media.marks", in [
         ("media_set", json!({"op": "mark", "ids": [m], "in": "0s", "out": "60s"})),
         ("media_set", json!({"op": "mark", "ids": [m], "in": "5s", "out": ""})),
@@ -360,6 +368,15 @@ fn reaches(i: Ids) -> Vec<Reach> {
         ("grade_group", json!({"op": "add", "clips": [v], "name": "g"})),
         ("edit", json!({"op": "delete", "clips": [v]})),
     ], out [(("grade_group", json!({"op": "add", "clips": [v], "group": "group:999999"})), "")]);
+    reach!("trims", in [
+        ("color_manage", json!({"op": "trim", "target": "SDR", "values": {"output": "rec709", "peak_nits": 100}})),
+        ("color_manage", json!({"op": "trim", "target": "SDR", "clips": [v], "values": {"exposure": 1e9, "zoom": -1e9}})),
+        ("color_manage", json!({"op": "trim", "target": "SDR", "clips": [v], "values": {"exposure": 0.5}})),
+        ("color_manage", json!({"op": "trim", "target": "SDR", "whole": true, "values": {"saturation": 0.0}})),
+    ], out [
+        (("color_manage", json!({"op": "trim", "target": "SDR", "clips": [v], "values": {"exposure": {"keys": [{"t": 0, "v": 0}, {"t": 1, "v": 1}]}}})), ""),
+        (("color_manage", json!({"op": "trim", "target": "", "clips": [v], "values": {"exposure": 1}})), ""),
+    ]);
     reach!("clip.link", in [
         ("track", json!({"op": "set", "track": "A1", "values": {"locked": true}})),
         ("edit", json!({"op": "unlink", "clips": [v]})),
@@ -496,7 +513,7 @@ const TEXTS: &[&str] = &["", " ", "a", "name", "标题", "\u{0}", "line\nline", 
 /// Tools that work on the project alone: no pictures, no files.
 const TOOLS: &[&str] = &[
     "audio_automation", "audio_bus", "color_manage", "comp", "compound", "crop", "duration", "edit", "fade", "flag", "fx", "gap", "generator",
-    "grade", "grade_group", "grade_node", "grade_version", "history", "keyframe", "keywords", "link", "lut", "marker", "mask", "media_set",
+    "grade", "grade_group", "grade_node", "grade_version", "history", "immersive", "keyframe", "keywords", "link", "lut", "marker", "mask", "media_set",
     "media_subclip", "media_sync", "media_usage", "multicam", "nudge", "pan_zoom", "param_set", "place", "project_settings", "replace",
     "review", "select", "snapshot", "speed", "stabilize", "still", "subtitle", "take", "timeline", "timeline_build",
     "title", "track", "transcript", "transition", "trim", "variables", "variant",

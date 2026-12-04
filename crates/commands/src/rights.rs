@@ -1,8 +1,8 @@
 //! What an agent does only when a person said that it may, one rule with and without a window: replacing files that this session did not make,
-//! wherever they lie (what the agent opens does not decide what it may replace; other projects, their media and what a camera wrote it never replaces), moving, renaming or removing files of the person, taking a project away from another process, ejecting disks.
+//! wherever they lie (what the agent opens does not decide what it may replace; other projects, their media and what a camera wrote it never replaces), moving, renaming or removing files of the person, taking a project away from another process, ejecting disks, taking off the lock of a project (then its file is written so that anybody reads it).
 //! What each command does with files that are there is in `TOUCHES`. In the window the person is asked
 //! (Settings › Agent: ask, allow, refuse). Without a window nobody can be asked: it is refused, unless the settings of this Mac allow it or the
-//! session was started with the right (`pounce mcp --allow replace,move,take_over,eject`). What was done with a right is said in the reply and in the
+//! session was started with the right (`pounce mcp --allow replace,move,take_over,eject,unlock`). What was done with a right is said in the reply and in the
 //! history of the project. An agent that operates the interface has no more rights there than elsewhere. A person, in the window or at the terminal, decides on their own.
 use crate::*;
 
@@ -12,12 +12,14 @@ pub enum Right {
     TakeOver,
     Eject,
     Move,
+    /// The lock that a person has put on a project, with its key.
+    Unlock,
 }
 use Right::*;
-pub const ALL: [Right; 4] = [Replace, TakeOver, Eject, Move];
+pub const ALL: [Right; 5] = [Replace, TakeOver, Eject, Move, Unlock];
 impl Right {
     pub fn id(self) -> &'static str {
-        ["replace", "take_over", "eject", "move"][self as usize]
+        ["replace", "take_over", "eject", "move", "unlock"][self as usize]
     }
     fn words(self, on: &str) -> String {
         match self {
@@ -25,6 +27,7 @@ impl Right {
             TakeOver => format!("take {on}"),
             Eject => format!("eject {on}"),
             Move => format!("move, rename or remove {on}"),
+            Unlock => format!("take the lock off {on}"),
         }
     }
 }
@@ -55,6 +58,8 @@ pub const TOUCHES: &[(&str, &[&str], Touch)] = &[
     ("project", &["take_over"], Touch::Takes),
     ("media_release", &[""], Touch::Ejects),
     ("project", &["close"], Touch::Opens),
+    // the one that is open goes back to its file; what was not saved stays in the history, or is kept as anywhere
+    ("project", &["revert"], Touch::Opens),
     ("project_package", &["restore"], Touch::Opens),
     ("project_manager", &["library_restore"], Touch::New),
     // the picture of the wipe, beside the project, under a name that is free
@@ -80,7 +85,7 @@ pub const TOUCHES: &[(&str, &[&str], Touch)] = &[
     // an entry of the list of recent projects; the project stays. Unsaved work that Pounce keeps, for a month more (whose it is, is asked by the command)
     ("project", &["recent_remove", "forget"], Touch::Own),
     // caches
-    ("cache", &["unmark", "clear"], Touch::Own),
+    ("cache", &["unmark", "let_go", "clear"], Touch::Own),
     ("media_proxy", &["clear"], Touch::Own),
     ("mask", &["remove"], Touch::Own),
     // what is not finished yet
@@ -110,10 +115,11 @@ pub const TOUCHES: &[(&str, &[&str], Touch)] = &[
     ("fade", &["clear"], Touch::Project),
     ("pan_zoom", &["clear"], Touch::Project),
     ("transition", &["replace", "remove"], Touch::Project),
-    ("title", &["replace"], Touch::Project),
+    ("title", &["replace", "data_release"], Touch::Project),
     ("subtitle", &["clear", "unpair", "unlink", "replace"], Touch::Project),
     ("transcript", &["remove", "delete", "move"], Touch::Project),
     ("keyframe", &["remove", "clear", "move"], Touch::Project),
+    ("fx", &["uninstall"], Touch::Own),
     ("fx", &["remove", "move", "reset", "clear"], Touch::Project),
     ("motion_track", &["clear"], Touch::Project),
     ("stabilize", &["remove"], Touch::Project),
@@ -186,6 +192,7 @@ fn of(app: &App, tool: &str, args: &Value, dry: bool) -> Vec<(Right, String)> {
             let what = |h| format!("{} from {h}", doc.path().unwrap_or_default().display());
             doc.holder().map(|h| (TakeOver, what(h))).into_iter().collect()
         }
+        ("project", "seal") if a["on"] == false && doc.sealed().is_some() => vec![(Unlock, doc.path().unwrap_or_default().display().to_string())],
         ("media_release", _) if a["eject"] == true => vec![(Eject, a["volume"].as_str().unwrap_or("the disk").into())],
         _ => files::replaces(app, tool, &a).into_iter().map(|f| (Replace, f.display().to_string())).collect(),
     }
@@ -333,6 +340,7 @@ pub(crate) fn tell(app: &App, actor: &str, (tool, args): (&str, &Value), needs: 
         Replace if queued => vec![format!("{on} is replaced when the job has rendered it: {by}")],
         Replace => vec![format!("{on} was replaced: {by}")],
         TakeOver => vec![format!("{} was taken over: {by}", on.replacen(" from ", ", open in ", 1))],
+        Unlock => (out["sealed"] == false).then(|| format!("the lock of {on} was taken off: {by}")).into_iter().collect(),
         // a disk that is in use stays
         Eject => out["ejected"].is_string().then(|| format!("{on} was ejected: {by}")).into_iter().collect(),
         // all of it with the first

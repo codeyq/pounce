@@ -38,12 +38,14 @@ fn now() -> u32 {
 pub struct Raw<'a> {
     pub w: u32,
     pub h: u32,
+    /// Last bits of its halves that are left out.
+    pub shift: u32,
     pub parts: [&'a [u8]; 3],
 }
 /// Packed picture as a file.
 pub fn encode(key: Key, p: &Packed) -> Vec<u8> {
     let [a, b, c] = p.parts();
-    encode_raw(key, &Raw { w: p.w, h: p.h, parts: [&a, &b, &c] })
+    encode_raw(key, &Raw { w: p.w, h: p.h, shift: p.shift, parts: [&a, &b, &c] })
 }
 pub fn encode_raw(key: Key, p: &Raw) -> Vec<u8> {
     let parts = p.parts;
@@ -59,6 +61,7 @@ pub fn encode_raw(key: Key, p: &Raw) -> Vec<u8> {
     for (i, b) in parts.iter().enumerate() {
         put(32 + i * 4, &(b.len() as u32).to_le_bytes());
     }
+    put(44, &p.shift.to_le_bytes());
     let body = hash64(&v[HEAD..], 0x70);
     v[48..56].copy_from_slice(&body.to_le_bytes());
     let head = hash64(&v[..56], 0x71);
@@ -68,7 +71,7 @@ pub fn encode_raw(key: Key, p: &Raw) -> Vec<u8> {
 /// The picture of a file, if the file is whole and this picture.
 pub fn decode(key: Key, v: &[u8], q: &Queue) -> Result<Packed> {
     let r = whole(key, v)?;
-    Packed::from_parts(q, r.w, r.h, r.parts[0], r.parts[1], r.parts[2])
+    Packed::from_parts(q, r.w, r.h, r.shift, r.parts[0], r.parts[1], r.parts[2])
 }
 /// The bytes of a file, if the file is whole and this picture.
 pub fn whole(key: Key, v: &[u8]) -> Result<Raw<'_>> {
@@ -82,7 +85,7 @@ pub fn whole(key: Key, v: &[u8]) -> Result<Raw<'_>> {
     ensure!(u64at(48) == hash64(&v[HEAD..], 0x70), "damaged");
     let (a, rest) = v[HEAD..].split_at(lens[0]);
     let (b, c) = rest.split_at(lens[1]);
-    Ok(Raw { w: u32at(24), h: u32at(28), parts: [a, b, c] })
+    Ok(Raw { w: u32at(24), h: u32at(28), shift: u32at(44), parts: [a, b, c] })
 }
 #[derive(Copy, Clone, Debug)]
 struct Entry {
@@ -354,7 +357,7 @@ impl Store {
     /// Keeps a picture. What was used since `since` is not given up for it.
     pub fn put(&self, k: Key, p: &Packed, since: u32) -> Result<Result<(), Full>> {
         let [a, b, c] = p.parts();
-        self.put_raw(k, &Raw { w: p.w, h: p.h, parts: [&a, &b, &c] }, since)
+        self.put_raw(k, &Raw { w: p.w, h: p.h, shift: p.shift, parts: [&a, &b, &c] }, since)
     }
     pub fn put_raw(&self, k: Key, p: &Raw, since: u32) -> Result<Result<(), Full>> {
         let _p = perf::scope("cache.write");
@@ -440,7 +443,7 @@ mod tests {
         a.parts() == b.parts() && (a.w, a.h) == (b.w, b.h)
     }
     fn raw() -> Raw<'static> {
-        Raw { w: 16, h: 16, parts: [&[1; 64], &[2; 32], &[3; 4]] }
+        Raw { w: 16, h: 16, shift: 0, parts: [&[1; 64], &[2; 32], &[3; 4]] }
     }
     fn nth(n: u64) -> Key {
         Key([n.wrapping_mul(0x9e37_79b9_7f4a_7c15), n])

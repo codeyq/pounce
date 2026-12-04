@@ -336,7 +336,7 @@ fn an_unchanged_field_closes_without_a_word() {
 fn what_is_no_number_says_so() {
     for (text, field) in [
         ("abc", Field::Float),
-        ("=abc", Field::Float),
+        ("=1 2", Field::Float),
         ("@clip:1.opacity", Field::Float),
         ("=100*3", Field::Float),
         ("1/0", Field::Float),
@@ -355,6 +355,17 @@ fn what_is_no_number_says_so() {
         a.run(&format!("type {text}\nkey enter\nwait 0.3"));
         assert_eq!(a.editing().as_deref(), Some(text));
         assert!(a.note().is_some() && a.log.is_empty(), "{text}: {:?}", a.log);
+    }
+}
+/// A formula that names something is for the application to read, which says what it cannot: the field lets go of it, and sets nothing itself.
+#[test]
+fn a_formula_is_handed_on() {
+    for text in ["=abc", "=time*2", "=@clip:1.opacity"] {
+        let mut a = App::new(Field::Float);
+        let p = a.path();
+        a.run(&format!("dblclick {p}\nwait 0.1\nkey cmd+a\ntype {text}\nkey enter\nwait 0.3"));
+        assert!(a.editing().is_none() && a.note().is_none(), "{text}: {:?}", a.note());
+        assert_eq!(a.v[0], 2.0, "{text}");
     }
 }
 /// Hours to 23, minutes and seconds to 59, frames below the rate; digits that fill from the right are counted on.

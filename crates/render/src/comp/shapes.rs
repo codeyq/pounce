@@ -394,7 +394,7 @@ pub(crate) fn text(s: &str, face: &Face, k: f64, tracking: f64, tol: f64) -> Vec
     out
 }
 /// Outlines of a glyph as lines (y up).
-fn flattened(v: &[Seg], tol: f64) -> Vec<Line> {
+pub(crate) fn flattened(v: &[Seg], tol: f64) -> Vec<Line> {
     let mut out: Vec<Line> = vec![];
     let mut now: Vec<P> = vec![];
     let end = |now: &mut Vec<P>, out: &mut Vec<Line>| {

@@ -21,7 +21,7 @@ pub(super) struct Want<'a> {
     /// Seconds of timecode it shows, when there is one.
     tc: Option<(f64, f64)>,
 }
-fn day(m: &MediaItem, t: Time) -> Option<f64> {
+pub(super) fn day(m: &MediaItem, t: Time) -> Option<f64> {
     let r = m.info.tc_rate.or(m.info.video.first().map(|v| v.rate))?;
     // as it is written: two rates that count alike agree
     Some((m.info.start_tc? as f64) / r.nominal() as f64 + t.secs() * r.fps() / r.nominal() as f64)

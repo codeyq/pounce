@@ -176,8 +176,10 @@ const ABOUT: &[Line] = &[
         "{0} transcripts had words that are none or stood twice, that is gone",
         "{0} 份转写里有无效或重复的内容，已移除",
     ),
+    ("what was measured of its sound had {}, that is gone", "what was measured of its sound was none, it is measured again", "对其声音的测量结果无效，将重新测量"),
     ("comments stood at impossible times or had drawings that are none", "", "批注的时间或图形不可能成立，已整理"),
     ("guides that lie far outside were left out", "", "远离画面的参考线已移除"),
+    ("trims that move, or are there twice, were left out", "", "带关键帧或重复的版本修整已移除"),
     ("shapes that cannot be drawn were left out", "", "无法绘制的图形已移除"),
     ("fields of one's own without a name, or of one name, were left out", "", "没有名称或重名的自定义字段已移除"),
     (
@@ -218,6 +220,8 @@ const ABOUT: &[Line] = &[
 ];
 /// Sentences without an object of their own.
 const WHOLE: &[Line] = &[
+    ("words and fonts that stood there twice are gone", "Words and fonts that stood there twice are gone", "重复的词与字体已移除"),
+    ("notes that cannot be are gone", "Notes of a MIDI file that cannot be are gone", "MIDI 中不可能的音符已移除"),
     ("the counter of ids was {}, it is {}", "The numbering inside the project was wrong and is corrected", "项目内部的编号不一致，已更正"),
     (
         "the identity of the project was damaged: it has a new one, so the steps and versions kept under the old one are not found",
@@ -268,6 +272,11 @@ const WHOLE: &[Line] = &[
         "{} job(s) of the render queue had no range of their own and followed the marks, now each has the one that the marks give: {}",
         "{0} jobs of the render queue followed the marks, they have a range of their own now: {1}",
         "渲染队列中有 {0} 个任务原来随出入点变化，现已按当前出入点固定各自的范围：{1}",
+    ),
+    (
+        "{} document(s) in grey with a colour profile are drawn by the tone curve of their profile now, and look a little otherwise than when the project was saved: {}",
+        "{0} documents in grey with a colour profile are drawn by the tone curve of their profile now and look a little different: {1}",
+        "{0} 个带色彩配置文件的灰度文档现在按配置文件的色调曲线显示，看起来与存储时略有不同：{1}",
     ),
     ("made by a newer Pounce (format {}, this one writes {})", "Made by a newer version", "由较新版本创建"),
     (
@@ -408,6 +417,7 @@ const NOUNS: &[(&str, &str, &str)] = &[
     ("rate", "frame rate", "帧率"),
     ("id", "identity", "编号"),
     ("next_id", "counter of identities", "编号的计数"),
+    ("origins", "origin of identities", "编号的来源"),
     ("fade_in", "fade in", "淡入"),
     ("fade_out", "fade out", "淡出"),
     ("clips", "clips", "片段"),

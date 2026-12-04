@@ -187,7 +187,7 @@ pub(super) fn corrected(app: &App, a: &Args) -> Result<Out> {
     let (m, i) = transcript_of(&app.project(), id, a)?;
     let t = &m.transcripts[i];
     let path = abs_path(a.str("path").context("corrected: give path, the corrected document (.txt, .csv, .srt)")?);
-    let bytes = std::fs::read(&path).with_context(|| path.display().to_string())?;
+    let bytes = pn_base::bounded::read(&path, pn_base::bounded::DOCUMENT).with_context(|| path.display().to_string())?;
     let known: Vec<String> = t.speakers.iter().map(|s| t.speaker_name(s.id)).collect();
     let ext = file_ext(&path.to_string_lossy());
     let pieces = match ext.as_str() {

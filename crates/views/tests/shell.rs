@@ -952,9 +952,16 @@ fn gestures_of_agents_do_not_change_the_persons_settings() {
         assert_eq!(value("contrast"), "system");
         press(&size);
         assert_eq!(value("contrast"), "on", "the gestures of this test change nothing at all");
-        a.call(&ctx, "ui_control", json!({"op": "script", "value": "scroll edit/inspector/body/scroll 0 -4000\nwait 0.3\nscroll edit/inspector/body/scroll 0 110\nwait 0.3"})).unwrap();
+        a.call(&ctx, "ui_control", json!({"op": "script", "value": "scroll edit/inspector/body/scroll 0 -4000\nwait 0.3"})).unwrap();
         // the person's own: the gesture is answered by what it did not do (V-6)
         let told = |v: Value| format!("{:#}", a.call(&ctx, "ui_control", v).err().expect("an answer like a success"));
+        // (down the list to it)
+        let mut far = 0;
+        while told(json!({"op": "act", "path": pressed[0]})).contains("out of view") {
+            far += 1;
+            assert!(far < 60, "it is not in the list");
+            a.call(&ctx, "ui_control", json!({"op": "script", "value": "scroll edit/inspector/body/scroll 0 60\nwait 0.3"})).unwrap();
+        }
         for p in &pressed {
             let e = told(json!({"op": "act", "path": p}));
             assert!(e.contains("did nothing") && e.contains("the person at this Mac decides"), "{e}");

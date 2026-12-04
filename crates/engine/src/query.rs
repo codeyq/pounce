@@ -296,9 +296,9 @@ fn tokens(s: &str) -> Vec<Tok> {
 }
 /// Codecs of media, as they are written.
 pub const CODECS: &[&str] = &[
-    "aac", "ac3", "ac4", "aes3_d10", "aic", "alac", "alaw", "amr", "apac", "apv", "arriraw", "av1", "braw", "canon_raw", "cineform", "dnxhd", "dts", "dv", "eac3", "ffv1", "flac", "h264", "hap", "hevc", "iamf", "ima4", "image", "jpeg2000",
+    "aac", "ac3", "ac4", "aes3_d10", "aic", "alac", "alaw", "amr", "apac", "apv", "arriraw", "av1", "braw", "canon_raw", "cineform", "cinemadng", "dnxhd", "dts", "dv", "eac3", "ffv1", "flac", "h264", "hap", "hevc", "iamf", "ima4", "image", "jpeg2000",
     "legacy_video", "mjpeg", "mp2", "mp3", "mpeg1", "mpeg2", "mpeg4", "mpegh", "mulaw", "opus", "pcm", "png", "prores_422", "prores_422_hq", "prores_422_lt", "prores_422_proxy", "prores_4444", "prores_4444_xq", "prores_raw", "prores_raw_hq",
-    "raw_video", "truehd", "unknown", "uyvy", "v210", "vorbis", "vp8", "vp9", "vvc", "xocn", "yuyv",
+    "raw_video", "truehd", "unknown", "usac", "uyvy", "v210", "vorbis", "vp8", "vp9", "vvc", "xocn", "yuyv",
 ];
 /// Some codec can be meant by this.
 pub fn codec_known(v: &str) -> bool {
@@ -308,7 +308,7 @@ pub fn codec_known(v: &str) -> bool {
 }
 /// Some colour space can be meant by this.
 pub fn space_known(v: &str) -> bool {
-    v == "unknown" || pn_color::spaces().iter().any(|s| has(s.id, v) || has(s.name, v)) || pn_color::find_space(v).is_some()
+    v == "unknown" || pn_color::spaces().iter().any(|s| has(s.id, v) || has(s.name, v)) || pn_color::input_space(v).is_some() || pn_color::UNPUBLISHED.iter().any(|u| has(u.name, v))
 }
 impl Query {
     /// What can match nothing, whatever there is: a colour space that does not exist, a number that is none. One sentence each.
@@ -503,7 +503,7 @@ pub fn text_of(m: &MediaItem) -> String {
     for x in [m.name.as_str(), &m.notes, &m.info.reel, &m.info.container, m.color_space(), &m.path] {
         add(x)
     }
-    if let Some(d) = pn_color::find_space(m.color_space()) {
+    if let Some(d) = pn_color::input_space(m.color_space()) {
         add(d.name)
     }
     for k in &m.keywords {
@@ -549,7 +549,7 @@ impl Term {
         match FIELDS[f].0 {
             "name" => has(&m.name, v) || self.op == Op::Same && pn_base::file_stem(&m.name).to_lowercase() == v,
             "cam" => has(m.info.camera(), v) || has(meta("camera.make"), v) || has(&format!("{} {}", meta("camera.make"), m.info.camera()), v),
-            "space" => has(m.color_space(), v) || pn_color::find_space(m.color_space()).is_some_and(|d| has(d.name, v)),
+            "space" => has(m.color_space(), v) || pn_color::input_space(m.color_space()).is_some_and(|d| has(d.name, v)),
             "codec" => m.info.video.iter().any(|s| has(&s.codec, v) || has(&s.profile, v)) || m.info.audio.iter().any(|s| has(&s.codec, v)),
             "fps" => first.is_some_and(|s| {
                 let whole = v.parse::<i64>().is_ok();

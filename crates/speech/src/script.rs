@@ -30,7 +30,7 @@ impl Script {
     /// `{"en": [[start, end, "word", confidence], …], "state": "ready"}`.
     pub fn read(path: &Path) -> Script {
         let parse = || -> Result<Script> {
-            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).with_context(|| path.display().to_string())?)?;
+            let v: serde_json::Value = serde_json::from_slice(&pn_base::bounded::read(path, pn_base::bounded::DOCUMENT).with_context(|| path.display().to_string())?)?;
             let mut s = Script::new("", vec![]);
             s.said.clear();
             for (k, v) in v.as_object().context("an object of languages")? {

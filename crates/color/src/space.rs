@@ -29,6 +29,10 @@ pub enum Gamut {
     Protune,
     KineWide,
     AdobeRgb,
+    /// Rec.709, P3 and Rec.2020 about the white of ACES: what outputs of ACES 2.0 stay in that show that white on another display.
+    Rec709D60,
+    P3D60,
+    Rec2020D60,
     /// Of a space of one's own (`own`): its place.
     Own(u16),
 }
@@ -41,6 +45,9 @@ impl Gamut {
             Rec2020 => ((0.708, 0.292), (0.170, 0.797), (0.131, 0.046), D65),
             P3D65 => ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060), D65),
             P3Dci => ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060), DCI),
+            Rec709D60 => ((0.640, 0.330), (0.300, 0.600), (0.150, 0.060), D60),
+            P3D60 => ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060), D60),
+            Rec2020D60 => ((0.708, 0.292), (0.170, 0.797), (0.131, 0.046), D60),
             Ap0 => ((0.7347, 0.2653), (0.0, 1.0), (0.0001, -0.0770), D60),
             Ap1 => ((0.713, 0.293), (0.165, 0.830), (0.128, 0.044), D60),
             SGamut3 => ((0.730, 0.280), (0.140, 0.855), (0.100, -0.050), D65),
@@ -72,9 +79,9 @@ impl Gamut {
         }
     }
     /// Those that Pounce has, in the order in which they are numbered.
-    const ORDER: [Gamut; 23] = [
+    const ORDER: [Gamut; 26] = [
         Gamut::Rec709, Gamut::Rec2020, Gamut::P3D65, Gamut::P3Dci, Gamut::Ap0, Gamut::Ap1, Gamut::SGamut3, Gamut::SGamut3Cine, Gamut::DGamut, Gamut::DGamut2, Gamut::DLogM, Gamut::VGamut,
-        Gamut::CinemaGamut, Gamut::Awg3, Gamut::Awg4, Gamut::FGamutC, Gamut::BmdWide5, Gamut::DavinciWide, Gamut::RedWide, Gamut::AppleWide, Gamut::Protune, Gamut::KineWide, Gamut::AdobeRgb,
+        Gamut::CinemaGamut, Gamut::Awg3, Gamut::Awg4, Gamut::FGamutC, Gamut::BmdWide5, Gamut::DavinciWide, Gamut::RedWide, Gamut::AppleWide, Gamut::Protune, Gamut::KineWide, Gamut::AdobeRgb, Gamut::Rec709D60, Gamut::P3D60, Gamut::Rec2020D60,
     ];
     pub fn white(self) -> Xy {
         self.primaries().3
@@ -300,9 +307,9 @@ pub fn delivered(id: &str) -> Option<&'static SpaceDef> {
     // "rec709_g24", "slog3_sgamut3cine"
     known(&id).or_else(|| known(&id.replace('_', "-"))).or_else(|| apart(&id))
 }
-/// Registry lookup, falling back to Rec.709.
+/// Registry lookup (of a curve without a formula: what stands in for it), falling back to Rec.709.
 pub fn space(id: &str) -> ColorSpace {
-    find_space(id).map(|s| s.space).unwrap_or(ColorSpace { gamut: Gamut::Rec709, tf: Transfer::Gamma24 })
+    crate::input_space(id).map(|s| s.space).unwrap_or(ColorSpace { gamut: Gamut::Rec709, tf: Transfer::Gamma24 })
 }
 
 #[cfg(test)]

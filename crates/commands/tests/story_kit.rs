@@ -101,9 +101,13 @@ fn a_montage_is_on_the_beat_explained_and_one_step() {
     // one step
     assert!(r.app.engine.doc.undo());
     assert!(r.app.project().sequences.is_empty());
-    // the same question, the same answer; another seed, another film
+    // the same question, the same answer; another seed, another film. (The numbers of the clips are not the same: after an undo they go on behind those that
+    // were given, 1a1cbfe09)
     let again = r.call("assemble", json!({"op": "montage", "music": music, "secs": 30, "seed": 4, "dry_run": true, "images": false}));
-    assert_eq!(again["cuts"], o.json["cuts"]);
+    let unnumbered = |v: &Value| -> Vec<String> {
+        v.as_array().unwrap().iter().map(|l| l.as_str().unwrap().split(' ').filter(|w| !w.starts_with("clip:")).collect::<Vec<_>>().join(" ")).collect()
+    };
+    assert_eq!(unnumbered(&again["cuts"]), unnumbered(&o.json["cuts"]));
     let else_ = (5..9).any(|k| r.call("assemble", json!({"op": "montage", "music": music, "secs": 30, "seed": k, "dry_run": true, "images": false}))["cuts"] != o.json["cuts"]);
     assert!(else_);
     assert!(r.no("assemble", json!({"op": "montage", "music": "media:9999"})).contains("media_get"));

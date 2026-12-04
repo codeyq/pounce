@@ -67,23 +67,43 @@ fn store() -> parking_lot::MutexGuard<'static, Store> {
 pub fn place(o: &Outline, m: &MediaItem, stream: u32) -> std::path::PathBuf {
     pn_vision::mask::file(m.pictured(), stream, &piece(o, 0))
 }
-/// Something of a clip goes by how near things are: an effect, an effect that is a node (of its own grade or its group's). Whatever the moment.
-pub fn by_depth(p: &Project, c: &Clip) -> bool {
-    let wants = |kind: &str, set: &ParamSet| {
-        let Some(s) = schemas::video_fx(kind) else { return false };
-        let at = std::iter::once(Time::ZERO).chain(set.keys("focus").into_iter().flat_map(|k| k.iter().map(|k| k.t).collect::<Vec<_>>()));
-        at.into_iter().any(|t| fx::depth::wanted(kind, &fx::P::new(s, set, t)))
+/// What the effects of a clip go by and that is found in its recording (how near things are, the sky, faces, a surface, who or what is there): of its effects,
+/// and of effects that are nodes (of its own grade or its group's). Whatever the moment. Depth that was recorded has not to be found.
+pub fn wanted(p: &Project, c: &Clip) -> Vec<Outline> {
+    let recorded = p.media.get(&c.media).is_some_and(|m| m.depth_track().is_some());
+    let mut v: Vec<Outline> = vec![];
+    let mut add = |kind: &str, set: &ParamSet| {
+        let Some(s) = schemas::video_fx(kind) else { return };
+        let keyed = ["focus", "what"].into_iter().filter_map(|k| set.keys(k)).flat_map(|k| k.iter().map(|k| k.t).collect::<Vec<_>>());
+        for t in std::iter::once(Time::ZERO).chain(keyed) {
+            for o in fx::found_in(kind, &fx::P::new(s, set, t)) {
+                if !v.contains(&o) && !(recorded && o.of == OutlineOf::Depth) {
+                    v.push(o)
+                }
+            }
+        }
     };
-    let of = |g: &Grade| g.nodes.iter().any(|n| n.kind == NodeType::Fx && wants(&n.fx, &n.params));
     let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
-    c.fx.iter().any(|f| wants(&f.kind, &f.params)) || c.grade.iter().any(|g| of(g)) || group.is_some_and(|g| g.pre.iter().chain(&g.post).any(|g| of(g)))
+    c.fx.iter().for_each(|f| add(&f.kind, &f.params));
+    for g in c.grade.iter().chain(group.iter().flat_map(|g| g.pre.iter().chain(&g.post))) {
+        g.nodes.iter().filter(|n| n.kind == NodeType::Fx).for_each(|n| add(&n.fx, &n.params))
+    }
+    v
+}
+/// Something of a clip goes by how near things are, which has to be guessed.
+pub fn by_depth(p: &Project, c: &Clip) -> bool {
+    wanted(p, c).iter().any(|o| o.of == OutlineOf::Depth)
 }
 /// The mask of an outline in a media stream, read once and again when its file has changed.
 pub(crate) fn track(o: &Outline, media: u64, stream: u32) -> Result<Arc<Track>> {
     let file = pn_vision::mask::file(media, stream, o);
     let Some(modified) = std::fs::metadata(&file).and_then(|m| m.modified()).ok() else {
-        if o.of == OutlineOf::Depth {
-            bail!("how near things are has not been guessed yet (mask op=make)")
+        match o.of {
+            OutlineOf::Depth => bail!("how near things are has not been guessed yet (mask op=make)"),
+            OutlineOf::Sky => bail!("the sky has not been found yet (mask op=make)"),
+            OutlineOf::Faces => bail!("the faces have not been found yet (mask op=make)"),
+            OutlineOf::Surface => bail!("the surface has not been followed yet (mask op=make)"),
+            _ => {}
         }
         bail!("the mask has to be made again (mask op=object)")
     };
@@ -280,7 +300,7 @@ impl Renderer {
     /// What lays a mask over the frame depends on how the picture lies (a lens, a stabilisation) and on nothing else of a layer.
     fn matte_pso(&self, bits: u32) -> Result<ComputePso> {
         use crate::layer::bit;
-        let c = [0, 1, 2, 3, 4, 5].map(|i| (i, Const::Uint(0))).into_iter().chain([(6, Const::Uint(bits & (bit::DISTORT | bit::STEADY)))]);
+        let c = [0, 1, 2, 3, 4, 5].map(|i| (i, Const::Uint(0))).into_iter().chain([(6, Const::Uint(bits & (bit::DISTORT | bit::STEADY | bit::TURNED)))]);
         gpu().compute_pipeline(&self.ext_lib()?, "matte_cs", &c.collect::<Vec<_>>())
     }
     /// The usual one, ahead of its first use.
@@ -289,6 +309,10 @@ impl Renderer {
     }
     /// How near everything in the picture of a layer is, over the frame, 1 what is nearest: the guess of its recording. None: there is none, which is said.
     pub(crate) fn depth(&self, cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderInfo) -> Result<Option<Tex>> {
+        self.laid(cmd, env, l, pn_vision::mask::depth(), "depth", info)
+    }
+    /// What was found in the recording of a layer, over the frame (R16F). None: it is not there, which is said.
+    pub(crate) fn laid(&self, cmd: &mut Cmd, env: &Env, l: &Layer, o: Outline, name: &str, info: &mut RenderInfo) -> Result<Option<Tex>> {
         let p = match l.content {
             // (of two that are mixed the one that is more to be seen)
             Content::Frame { need, blend } => {
@@ -299,18 +323,96 @@ impl Renderer {
                 }
             }
             _ => {
-                complain("depth: it is guessed of a recording; what is shown here is none".into(), info);
+                complain(if name == "depth" { "depth: it is guessed of a recording; what is shown here is none".into() } else { format!("{name}: it is found in a recording; what is shown here is none") }, info);
                 return Ok(None);
             }
         };
-        let r = Request { outline: Some(pn_vision::mask::depth()), soft: 0.0, fine: None, paint: vec![], win: 0 };
+        if let Some((n, far)) = l.deep.filter(|_| o.of == OutlineOf::Depth) {
+            let Some(f) = env.frames.frame(&env.plan.needs[n]) else {
+                info.complete = false;
+                return Ok(None);
+            };
+            return match self.recorded_depth(cmd, env, l, &p, &f, far) {
+                Ok(t) => Ok(Some(t)),
+                Err(e) => {
+                    complain(format!("depth: {e:#}"), info);
+                    Ok(None)
+                }
+            };
+        }
+        let r = Request { outline: Some(o), soft: 0.0, fine: None, paint: vec![], win: 0 };
         match self.matte(cmd, env, l, &p, &r) {
             Ok(t) => Ok(Some(t)),
             Err(e) => {
-                complain(format!("depth: {e:#}"), info);
+                // (of a window it is made by hand; what an effect goes by is found with the rest of it)
+                let e = format!("{e:#}").replace("the mask has to be made again (mask op=object)", "who and what is in the picture has not been found yet (mask op=make)");
+                complain(format!("{name}: {e}"), info);
                 Ok(None)
             }
         }
+    }
+    /// The depth that was recorded beside a picture, as it lies over the frame: 1 is nearest. It is turned as the picture is.
+    fn recorded_depth(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: &Prepared, f: &pn_media::FrameRef, far: bool) -> Result<Tex> {
+        let t = f.planes.first().context("no picture")?;
+        ensure!(matches!(f.layout, Layout::BiPlanar { .. }), "the recorded depth is no plain picture");
+        // brightness of 8 bits, or of ten in the upper bits of sixteen
+        let (black, span) = if f.color.full_range { (0.0, 1.0) } else { (16.0 / 255.0, 219.0 / 255.0) };
+        let turn = crate::layer::orientation_of(l, p);
+        let (w, h) = (f.crop[2].max(1.0), f.crop[3].max(1.0));
+        let (uw, uh) = if turn & 1 == 1 { (h, w) } else { (w, h) };
+        let rows = [[black, 1.0 / span, far as u8 as f32, turn as f32], [f.crop[0], f.crop[1], w, h]];
+        let near = fx::depth::nearness(&mut fx::Ctx::new(cmd, env, l.local_t, env.plan.stages(l).node), t, rows, uw as u32, uh as u32)?;
+        self.over_frame(cmd, env, l, p, &near)
+    }
+    /// A map of a picture, as it lies over the frame.
+    fn over_frame(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: &Prepared, tex: &Tex) -> Result<Tex> {
+        let o = &env.plan.opts;
+        let out = env.q.texture(o.w, o.h, fmt::R16F);
+        let set = self.setup(env.plan, l, p, o.w, o.h).context("not visible")?;
+        let pso = self.matte_pso(set.bits)?;
+        cmd.compute("matte", |e| {
+            e.pipeline(&pso);
+            e.data(0, &[set.u]);
+            e.data(7, if set.steady.is_empty() { bytemuck::cast_slice(&[0f32; 12]) } else { &set.steady });
+            e.tex(0, tex);
+            e.tex(24, &out);
+            e.dispatch(o.w as usize, o.h as usize);
+        });
+        Ok(out)
+    }
+    /// Numbers that were found in the recording of a layer for the frame that it shows (or the two that it lies between, and how far). Some((what, None)): there are
+    /// none for that frame. None: they are not there, which is said.
+    pub(crate) fn numbers(&self, env: &Env, l: &Layer, o: &Outline, name: &str, info: &mut RenderInfo) -> Option<Vec<(f32, Option<Arc<Mask>>)>> {
+        let Content::Frame { need, blend } = l.content else {
+            complain(format!("{name}: it is found in a recording; what is shown here is none"), info);
+            return None;
+        };
+        let m = l.media.as_ref()?;
+        let mut list = vec![(need, 1.0)];
+        if let Some((b, k)) = blend {
+            list = vec![(need, 1.0 - k), (b, k)]
+        }
+        let mut out = vec![];
+        for (n, k) in list.into_iter().filter(|x| x.1 > 0.01) {
+            let Some(f) = env.frames.frame(&env.plan.needs[n]) else {
+                info.complete = false;
+                return None;
+            };
+            let of = || -> Result<Option<Arc<Mask>>> {
+                let piece = piece(o, f.index);
+                let t = track(&piece, m.pictured(), l.clip.stream)?;
+                ensure!((piece.first..=piece.last).contains(&f.index), "what was found covers frames {} to {}, not {}: make it again for the longer clip (mask op=make)", piece.first, piece.last, f.index);
+                Ok(frame(&t, f.index))
+            };
+            match of() {
+                Ok(x) => out.push((k, x)),
+                Err(e) => {
+                    complain(format!("{name}: {e:#}"), info);
+                    return None;
+                }
+            }
+        }
+        Some(out)
     }
     fn matte(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: &Prepared, r: &Request) -> Result<Tex> {
         let m = l.media.as_ref().context("a mask belongs to the picture of a clip; there is none here")?;
@@ -327,24 +429,13 @@ impl Renderer {
             o.first,
             o.last
         );
-        let o = &env.plan.opts;
         // where the subject is not seen there is nothing
         let mut mask = frame(&t, i).unwrap_or_else(|| Arc::new(Mask::empty(8, 8)));
         if r.paint.iter().any(|s| (s.first..=s.last).contains(&i)) {
             mask = Arc::new(painted(&t, &mask, i, &r.paint, m.info.video.get(l.clip.stream as usize).or(m.info.video.first()).map_or(16.0 / 9.0, |v| v.width.max(1) as f32 / v.height.max(1) as f32)))
         }
         let tex = env.q.texture_from(mask.w, mask.h, fmt::R8, &mask.v);
-        let out = env.q.texture(o.w, o.h, fmt::R16F);
-        let set = self.setup(env.plan, l, p, o.w, o.h).context("not visible")?;
-        let pso = self.matte_pso(set.bits)?;
-        cmd.compute("matte", |e| {
-            e.pipeline(&pso);
-            e.data(0, &[set.u]);
-            e.data(7, if set.steady.is_empty() { bytemuck::cast_slice(&[0f32; 12]) } else { &set.steady });
-            e.tex(0, &tex);
-            e.tex(24, &out);
-            e.dispatch(o.w as usize, o.h as usize);
-        });
+        let out = self.over_frame(cmd, env, l, p, &tex)?;
         let out = match &r.fine {
             Some(f) => fx::spatial::matte(&mut fx::Ctx::new(cmd, env, l.local_t, env.plan.stages(l).node), &out, f)?,
             None => out,
@@ -353,7 +444,7 @@ impl Renderer {
             return Ok(out);
         }
         // most of a gaussian step is as wide as the edge
-        let sigma = r.soft * 0.25 * o.h as f32;
+        let sigma = r.soft * 0.25 * env.plan.opts.h as f32;
         fx::blur::gaussian(&mut fx::Ctx::new(cmd, env, l.local_t, env.plan.stages(l).node), &out, sigma, sigma)
     }
 }

@@ -133,6 +133,30 @@ fn every_change_of_a_job_is_a_line() {
     let last = v.last().unwrap();
     assert!(last.0 == "cancelled" && last.1.starts_with("after ") && last.1.ends_with(" of 100 frames"), "{v:?}");
 }
+/// Whoever sees that a job has ended finds how it ended in its log, at once: the line is there before the state is.
+#[test]
+fn how_a_job_ended_is_in_its_log_when_it_is_seen() {
+    let r = Rig::new("seen");
+    let mut missed = vec![];
+    for i in 0..40 {
+        let a = r.pictures(&format!("s{i}"), "timeline:1001", [64, 36]);
+        r.start(&a);
+        // (asked as often as it can be)
+        let end = Instant::now() + Duration::from_secs(120);
+        let s = loop {
+            let s = r.status(&a);
+            if !matches!(s["state"].as_str(), Some("queued" | "running")) {
+                break s;
+            }
+            assert!(Instant::now() < end, "{a} never ends: {s}");
+        };
+        let v = r.words(&a);
+        if v.last().map(String::as_str) != s["state"].as_str() {
+            missed.push(format!("{a} is {} and its log ends with {:?}", s["state"], v.last()));
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}
 /// What a job could not do as asked, why it failed, and the next try: all in one log.
 #[test]
 fn a_failure_its_warnings_and_the_next_try() {

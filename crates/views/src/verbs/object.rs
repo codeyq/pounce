@@ -500,16 +500,10 @@ pub fn edges_json(v: &[(Id, Edge)]) -> Value {
 fn transition(c: &Clip, e: Edge) -> Option<&Transition> {
     if e == Edge::Head { c.head.as_ref() } else { c.tail.as_ref() }
 }
-fn transition_args(c: &Clip, e: Edge) -> Option<Value> {
+fn transition_args(p: &Project, c: &Clip, e: Edge) -> Option<Value> {
     let x = transition(c, e)?;
-    let mut a = json!({"type": x.kind, "align": x.align});
+    let mut a = transition_again(p, x);
     a["dur"] = json!(x.dur.secs().to_string());
-    if let Some(sc) = schemas::transition(&x.kind) {
-        let v = x.params.to_view(sc, None);
-        if v.as_object().is_some_and(|o| !o.is_empty()) {
-            a["values"] = v;
-        }
-    }
     Some(a)
 }
 /// Values back to their defaults, for the parameters that differ.
@@ -1496,12 +1490,18 @@ fn transition_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: Str
         "object.reset" => {
             let calls = list
                 .iter()
-                .filter_map(|(c, e)| transition(c, *e).map(|x| ("transition", json!({"op": "set", "clips": [format!("clip:{}", c.id)], "edge": e.id(), "type": x.kind}))))
+                .filter_map(|(c, e)| transition(c, *e).map(|x| ("transition", {
+                    let mut a = transition_again(&s.f.p, x);
+                    a.as_object_mut().map(|o| o.remove("values"));
+                    (a["op"], a["clips"], a["edge"]) = (json!("set"), json!([format!("clip:{}", c.id)]), json!(e.id()));
+                    a.as_object_mut().map(|o| o.remove("align"));
+                    a
+                })))
                 .collect();
             many(s, ui, label, calls);
         }
         "object.copy" | "object.cut" => {
-            if let Some(a) = list.first().and_then(|(c, e)| transition_args(c, *e)) {
+            if let Some(a) = list.first().and_then(|(c, e)| transition_args(&s.f.p, c, *e)) {
                 let payload = json!({"pounce": "transition", "transition": a});
                 ui.plat.set_clipboard_text(&payload.to_string());
                 s.app.set_clipboard(payload);
@@ -1515,7 +1515,7 @@ fn transition_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: Str
             let Some((c, e)) = list.first() else { return };
             let Some((k, i, _)) = q.find(c.id) else { return };
             let next = (i + 1..k.clips.len()).find(|n| k.adjacent_prev(*n).is_some() && k.clips[*n].head.is_none());
-            match (next, transition_args(c, *e)) {
+            match (next, transition_args(&s.f.p, c, *e)) {
                 (Some(n), Some(mut a)) => {
                     let id2 = k.clips[n].id;
                     a["op"] = json!("set");

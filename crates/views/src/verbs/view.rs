@@ -370,7 +370,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "ui.larger" => scale(s, ui, 1),
         "ui.smaller" => scale(s, ui, -1),
         "cache.clear" => clear_cache(s, ui),
-        "cache.mark" | "cache.unmark" | "clip.renderInPlace" | "clip.revertInPlace" => crate::kept::run(s, ui, id),
+        "cache.mark" | "cache.unmark" | "cache.keep" | "cache.letGo" | "clip.renderInPlace" | "clip.revertInPlace" => crate::kept::run(s, ui, id),
         _ => return false,
     }
     ui.relayout();

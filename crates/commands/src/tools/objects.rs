@@ -16,8 +16,8 @@ pub const LABELS: &[&str] = &[
 pub const CHANNELS: &[&str] =
     &["stereo", "left", "right", "mono", "channel_1", "channel_2", "channel_3", "channel_4", "channel_5", "channel_6", "channel_7", "channel_8"];
 /// `StabModel` by index.
-const STABILIZE: &[&str] = &["translation", "similarity", "perspective"];
-const RETIME: &[&str] = &["nearest", "blend", "optical_flow"];
+const STABILIZE: &[&str] = &["translation", "similarity", "perspective", "gyro"];
+const RETIME: &[&str] = &["nearest", "blend", "optical_flow", "ml"];
 /// What keyframes do when a clip is trimmed or gets another speed.
 pub const KEYS_GO: &[&str] = &["content", "edges", "stretch"];
 /// `FlowRange`, `FlowQuality` by index.
@@ -32,7 +32,7 @@ const TRANSITIONS: &[&str] = &[
 ];
 const RANGE: &[&str] = &["auto", "video", "full"];
 const MODE: &[&str] = &["inherit", "managed", "lut", "bypass"];
-const DRT: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "none"];
+const DRT: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "none", "ocio"];
 /// The first of each is stored as "" (`pn_model::colour_ids`).
 const GAMUT_LIMIT: &[&str] = &["none", "p3", "rec709"];
 const WHITE: &[&str] = &["own", "d60", "dci"];
@@ -89,7 +89,7 @@ static CLIP: [ParamDef; 39] = [
 ];
 /// What people write about a take (`MediaItem::field`), in the order of a camera report.
 pub const TAKE: [&str; 5] = ["scene", "shot", "take", "camera", "reel"];
-static MEDIA: [ParamDef; 47] = [
+static MEDIA: [ParamDef; 48] = [
     txt("name", "Name", "名称", "general"),
     ch("label", "Label colour", "标签颜色", LABELS, 0, "general"),
     int("rating", "Rating", "评分", 0., RATING, "general"),
@@ -125,6 +125,7 @@ static MEDIA: [ParamDef; 47] = [
     decode::PULL,
     decode::PART,
     decode::LONG_SIDE,
+    decode::PROJECTION,
     decode::SPACE,
     decode::GAMUT,
     decode::EXPOSURE,
@@ -200,7 +201,7 @@ static PROJECT: [ParamDef; 41] = [
     decode::SIZE,
     decode::DEMOSAIC,
 ];
-static TIMELINE: [ParamDef; 17] = [
+static TIMELINE: [ParamDef; 21] = [
     txt("name", "Name", "名称", "general"),
     v2("size", "Size", "尺寸", [3840., 2160.], SIDE, [16., 8192.], "px", "format"),
     ParamDef { group: "format", ..ASPECT },
@@ -210,9 +211,13 @@ static TIMELINE: [ParamDef; 17] = [
     ch("scaling", "Scaling of other shapes", "异形画面缩放", pn_model::schemas::FIT, 0, "format"),
     txt("output", "Colour output", "色彩输出", "color"),
     f("peak_nits", "Display peak", "显示峰值", 100., limits::PEAK, [100., 4000.], "nits", "color"),
+    txt("target", "Seen for", "查看版本", "color"),
     ch("sample_rate", "Sample rate", "采样率", SAMPLE, 1, "audio"),
     f("loudness_lufs", "Loudness target", "响度目标", -14., AIM, [-36., -5.], "LUFS", "audio"),
     f("true_peak", "True peak limit", "真峰值上限", -1., TRUE, [-6., 0.], "dBTP", "audio"),
+    on("sphere", "360 video", "360 视频", false, "format"),
+    on("stereo", "Both eyes", "双眼立体", false, "format"),
+    on("album", "Album of photos", "照片相册", false, "general"),
     on("enabled", "Enabled", "启用", true, "general"),
     on("decompose", "Placed as its clips", "放入时拆成片段", false, "general"),
     on("position_lock", "Position lock", "位置锁定", false, "general"),
@@ -220,7 +225,7 @@ static TIMELINE: [ParamDef; 17] = [
     txt("note", "Notes", "备注", "notes"),
 ];
 /// What a timeline can have of its own (`timeline op=settings`), in the order in which it is told.
-pub const OF_TIMELINE: [&str; 12] = ["rate", "size", "pixel_aspect", "scaling", "output", "peak_nits", "sample_rate", "loudness_lufs", "true_peak", "start_timecode", "drop_frame", "note"];
+pub const OF_TIMELINE: [&str; 14] = ["rate", "size", "pixel_aspect", "scaling", "sphere", "stereo", "output", "peak_nits", "sample_rate", "loudness_lufs", "true_peak", "start_timecode", "drop_frame", "note"];
 /// What the meters of a timeline can aim at.
 const AIM: [f32; 2] = [-60., 0.];
 const TRUE: [f32; 2] = [-24., 0.];
@@ -306,7 +311,7 @@ pub fn table(t: &Target) -> Option<&'static ParamSchema> {
         Target::CompNode(..) => super::comp_own::node(),
         Target::Bus(_) => super::mixer::bus_table(),
         Target::Vca(_) => super::mixer::vca_table(),
-        Target::Title(_) | Target::Generator(_) | Target::Master | Target::Job(_) | Target::Send(_) | Target::Group(_) => return None,
+        Target::Title(_) | Target::Generator(_) | Target::Trim(..) | Target::Master | Target::Job(_) | Target::Send(_) | Target::Group(_) => return None,
     })
 }
 fn label(l: LabelColor) -> Value {
@@ -507,12 +512,16 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
                 "drop_frame" => json!(s.drop_frame),
                 "sample_rate" => json!(s.sample_rate.to_string()),
                 "scaling" => json!(pn_model::schemas::FIT.get(s.scaling as usize).unwrap_or(&"fit")),
-                "output" => { let o = p.color_of(s).output.clone(); json!(pc::find_space(&o).map_or(o.as_str(), |d| d.id)) }
-                "peak_nits" => num(p.color_of(s).peak_nits),
+                "output" => { let o = p.color_own(s).output.clone(); json!(pc::find_space(&o).map_or(o.as_str(), |d| d.id)) }
+                "peak_nits" => num(p.color_own(s).peak_nits),
+                "target" => json!(s.target),
                 "loudness_lufs" => num(super::audio::delivery_target(p, s).0 as f32),
                 "true_peak" => num(super::audio::delivery_target(p, s).1 as f32),
                 "enabled" => json!(!s.off),
                 "decompose" => json!(s.decompose),
+                "sphere" => json!(s.sphere),
+                "stereo" => json!(s.stereo),
+                "album" => json!(s.album),
                 "position_lock" => json!(s.position_lock),
                 "ripple_markers" => json!(!s.markers_stay),
                 "note" => json!(s.notes),
@@ -593,7 +602,7 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
             }
         }
         Target::Bus(_) | Target::Vca(_) => return super::mixer::get(seq?, t, id),
-        Target::Title(_) | Target::Generator(_) | Target::Master | Target::Job(_) | Target::Send(_) | Target::Group(_) => return None,
+        Target::Title(_) | Target::Generator(_) | Target::Trim(..) | Target::Master | Target::Job(_) | Target::Send(_) | Target::Group(_) => return None,
     })
 }
 /// What a property of this object is when nothing was set: the table's default, except where the object has a better one.
@@ -675,6 +684,12 @@ fn stays(cur: &Value, v: Value) -> Value {
         v => v,
     }
 }
+/// Another kind of transition: what the new kind does not know is of no use.
+fn becomes(t: &mut Transition, s: &ParamSchema) {
+    (t.kind, t.comp) = (s.id.into(), 0);
+    let gone: Vec<String> = t.params.iter().filter(|v| s.find(&v.id).is_none()).map(|v| v.id.to_string()).collect();
+    gone.iter().for_each(|g| t.params.reset(g));
+}
 /// Sets one own property. Relative changes: {"add": x}, {"mul": x}; null = default.
 pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef, v: &Value, at: Option<Time>) -> Result<()> {
     let seq = p.seq(sid).cloned();
@@ -718,6 +733,25 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
         }
     };
     let v = if let Target::Media(_) = t { decode::degrees(d.id, &v) } else { v };
+    // a plug-in is no choice of the table, and chosen as those are
+    if let (Some(k), "type" | "generator", ParamType::Choice) = (v.as_str().filter(|k| k.starts_with(pn_model::plug::PLUG)), d.id, d.ty) {
+        let key = super::plug::found(k)?;
+        match t {
+            Target::Clip(id) => {
+                ensure!(schemas::generator(&key).is_some(), "plug-in {key} is no generator");
+                p.clip_mut(sid, *id)?.generator = key
+            }
+            Target::Transition(c, head) => {
+                let sc = schemas::transition(&key).with_context(|| format!("plug-in {key} is no transition"))?;
+                let clip = seq.as_deref().and_then(|s| s.clip(*c)).with_context(|| format!("no clip:{c}"))?;
+                let mut x = if *head { clip.head.clone() } else { clip.tail.clone() }.context("no transition on that edge")?;
+                becomes(&mut x, sc);
+                ed::set_transition(p, sid, *c, *head, Some(x))?;
+            }
+            _ => bail!("{}: {key} is nothing that can stand there", d.id),
+        }
+        return Ok(());
+    }
     let text = || v.as_str().with_context(|| format!("{}: expected a text", d.id));
     // numbers, switches and choices are checked against the table
     crate::value::named(d, &v)?;
@@ -770,7 +804,7 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
             let r = seq.rate;
             // the channels of the sound that it plays
             let channels = p.seq(sid).and_then(|s| s.clip(id)).and_then(|c| p.media.get(&c.media)?.info.audio.get(c.stream as usize).map(|a| a.channels)).unwrap_or(0);
-            let read_as = if d.id == "color_space" { space(text()?, &["auto"])? } else { String::new() };
+            let read_as = if d.id == "color_space" { input(text()?, &["auto"])? } else { String::new() };
             if matches!(d.id, "color_space" | "range" | "alpha") {
                 if let Some(m) = seq.clip(id).and_then(|c| p.media.get(&c.media)) {
                     crate::applies::check_media(m, d.id)?;
@@ -798,7 +832,13 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                     let v = (x[0] as f64 * 1e4).round() / 1e4;
                     match k {
                         "stab_mode" => {
-                            s.model = [StabModel::Translation, StabModel::Similarity, StabModel::Perspective][(x[0] as usize).min(2)];
+                            s.model = [StabModel::Translation, StabModel::Similarity, StabModel::Perspective, StabModel::Gyro][(x[0] as usize).min(3)];
+                            ensure!(
+                                (s.model == StabModel::Gyro) == (s.measured == StabModel::Gyro),
+                                "clip:{id} was measured {}; stabilize(op=analyze, mode={}) measures it",
+                                if s.measured == StabModel::Gyro { "as its camera recorded it" } else { "in its picture" },
+                                STABILIZE[(x[0] as usize).min(3)]
+                            );
                             ensure!(
                                 s.model != StabModel::Perspective || s.measured == StabModel::Perspective,
                                 "clip:{id} was measured without perspective; stabilize(op=analyze, mode=perspective) measures it"
@@ -853,7 +893,11 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 "rating" => m.rating = x[0].round() as i8,
                 "keywords" => m.keywords = text()?.split([',', '，', '、']).map(str::trim).filter(|s| !s.is_empty()).map(Into::into).collect(),
                 "note" => m.notes = text()?.into(),
-                "color_space" => m.color_space_override = space(text()?, &["auto"])?,
+                "color_space" => {
+                    let was = m.color_space().to_string();
+                    m.color_space_override = input(text()?, &["auto"])?;
+                    super::closed::settle(p, &[(*id, was)], None);
+                }
                 "range" => m.range_override = [None, Some(false), Some(true)][x[0] as usize],
                 "exposure" => m.exposure = x[0],
                 "channel_mode" => m.channel_mode = x[0] as u8,
@@ -861,7 +905,13 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 "proxy" => m.proxy_path = if text()?.is_empty() { String::new() } else { abs_path(text()?).to_string_lossy().into_owned() },
                 "path" => bail!("a file is replaced with media_relink"),
                 id if TAKE.contains(&id) => set_field(m, id, text()?),
-                id if decode::is(id) => decode::set(m, id, x, if d.ty == ParamType::Str { text()? } else { "" })?,
+                id if decode::is(id) => {
+                    let (of, before) = (m.id, m.clone());
+                    decode::set(m, id, x, if d.ty == ParamType::Str { text()? } else { "" })?;
+                    if m.decode.turn != before.decode.turn {
+                        super::photo::crops_go(p, of, &before)?;
+                    }
+                }
                 _ => set_pipeline(&mut m.pipeline, d.id, &v, x[0])?,
             }
         }
@@ -878,7 +928,11 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
             "note" => p.notes = text()?.into(),
             "working" => p.color.working = space(text()?, &[])?,
             "output" => super::color::set_output(&mut p.color, space(text()?, &[])?, false),
-            "drt" => p.color.drt = DRT[x[0] as usize].into(),
+            "drt" => {
+                let to = DRT[x[0] as usize];
+                ensure!(to != "ocio" || !p.color.ocio_view.is_empty(), "drt ocio needs a view of a configuration: color_manage(op=ocio, config, display, view)");
+                p.color.drt = to.into()
+            }
             "peak_nits" => p.color.peak_nits = x[0],
             "drt_contrast" => p.color.contrast = x[0],
             "viewer_lut" => p.color.viewer_lut = super::color::lut_id(text()?)?,
@@ -904,11 +958,16 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
             pn_model::edit::set_frame(p, *id, size, aspect)?;
             p.seq_mut(*id)?.auto = false
         }
+        Target::Timeline(id) if d.id == "target" => {
+            let t = text()?.to_string();
+            super::trims::known(p, &t)?;
+            p.seq_mut(*id)?.target = t
+        }
         // what is the project's anyway is not the timeline's own
         Target::Timeline(id) if matches!(d.id, "output" | "peak_nits" | "loudness_lufs" | "true_peak") => {
             let of = p.seq(*id).context("no such timeline")?.clone();
             let aim = super::audio::project_target(p);
-            let (mut c, base) = (p.color_of(&of).into_owned(), (p.color.output.clone(), p.color.peak_nits));
+            let (mut c, base) = (p.color_own(&of).into_owned(), (p.color.output.clone(), p.color.peak_nits));
             // (a space has several names)
             let same = |a: &str, b: &str| pc::find_space(a).map_or(a, |d| d.id) == pc::find_space(b).map_or(b, |d| d.id);
             let s = match d.id {
@@ -959,6 +1018,12 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 }
                 "enabled" => s.off = !b,
                 "decompose" => s.decompose = b,
+                "sphere" => {
+                    ensure!(!b || (s.width as f64 / s.height.max(1) as f64 - 2.0).abs() < 0.02, "a 360 picture is twice as wide as high: set the size of '{}' first ({}x{} is not)", s.name, s.width, s.height);
+                    s.sphere = b
+                }
+                "stereo" => s.stereo = b,
+                "album" => s.album = b,
                 "position_lock" => s.position_lock = b,
                 "ripple_markers" => s.markers_stay = !b,
                 _ => s.sample_rate = SAMPLE[x[0] as usize].parse()?,
@@ -1044,11 +1109,7 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
             let mut t = if *head { clip.head.clone() } else { clip.tail.clone() }.context("no transition on that edge")?;
             match d.id {
                 "type" => {
-                    t.kind = TRANSITIONS[x[0] as usize].into();
-                    // what the new kind does not know is of no use
-                    let keep = schemas::transition(&t.kind).map(|s| s.defs.iter().map(|d| d.id).collect::<Vec<_>>()).unwrap_or_default();
-                    let gone: Vec<String> = t.params.iter().filter(|v| !keep.contains(&&*v.id)).map(|v| v.id.to_string()).collect();
-                    gone.iter().for_each(|g| t.params.reset(g));
+                    becomes(&mut t, schemas::transition(TRANSITIONS[x[0] as usize]).context("transition")?)
                 }
                 "duration" => t.dur = seq.rate.snap(Time::from_secs(n)).max(seq.rate.frame_dur()),
                 "enabled" => t.off = !b,
@@ -1097,7 +1158,7 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 Ok(())
             })?
         }
-        Target::Title(_) | Target::Generator(_) | Target::Master | Target::Job(_) | Target::Send(_) | Target::Group(_) => bail!("'{}' cannot be set here", d.id),
+        Target::Title(_) | Target::Generator(_) | Target::Trim(..) | Target::Master | Target::Job(_) | Target::Send(_) | Target::Group(_) => bail!("'{}' cannot be set here", d.id),
     }
     let _ = app;
     Ok(())
@@ -1116,6 +1177,13 @@ fn space(s: &str, none: &[&str]) -> Result<String> {
         return Ok(String::new());
     }
     Ok(crate::reasons::space(s)?.id.into())
+}
+/// What a picture is read as: also a curve without a published formula.
+fn input(s: &str, none: &[&str]) -> Result<String> {
+    if s.is_empty() && !none.is_empty() || none.contains(&s) {
+        return Ok(String::new());
+    }
+    Ok(crate::reasons::input_space(s)?.id.into())
 }
 fn set_pipeline(c: &mut ColorPipeline, id: &str, v: &Value, x: f32) -> Result<()> {
     let text = || v.as_str().with_context(|| format!("{id}: expected a text"));

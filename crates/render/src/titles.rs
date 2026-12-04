@@ -11,6 +11,8 @@ use std::borrow::Cow;
 
 #[path = "titles_anim.rs"]
 mod anim;
+#[path = "titles_body.rs"]
+pub(crate) mod body;
 #[path = "titles_draw.rs"]
 mod draw;
 #[path = "titles_glyphs.rs"]
@@ -48,6 +50,7 @@ pub fn ease_curve(choice: i32, x: f32) -> Option<f32> {
 pub use draw::{render_framed, render_part, render_title, render_words, warm};
 pub use path::points as path_points;
 pub use pictures::aspect_of as picture_aspect;
+pub(crate) use pictures::{Picture, hold};
 pub use place::{subtitle_base, title_safe};
 pub use raster::purge;
 pub use readings::{readings, words_of};
@@ -215,7 +218,7 @@ const PAINT: [&str; 19] = [
     "shadow_blur", "shadow_strength", "inner_color", "glow_color", "glow_strength", "bevel_angle", "bevel_strength", "box_color", "word_color",
 ];
 /// Parameters of the letters one by one.
-const LETTERS: [(usize, &str); 7] = [
+const LETTERS: [(usize, &str); 9] = [
     (tt::WRITE_ON, "write_on"),
     (tt::UNIT_OFFSET, "unit_offset"),
     (tt::UNIT_SCALE, "unit_scale"),
@@ -223,6 +226,8 @@ const LETTERS: [(usize, &str); 7] = [
     (tt::UNIT_OPACITY, "unit_opacity"),
     (tt::UNIT_BLUR, "unit_blur"),
     (tt::UNIT_DELAY, "unit_delay"),
+    (tt::UNIT_TURN, "unit_turn"),
+    (tt::UNIT_AWAY, "unit_away"),
 ];
 impl Style {
     /// `draw`: for a picture, not just for its bounds.

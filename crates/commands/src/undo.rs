@@ -25,7 +25,10 @@ pub fn take_back(app: &App, a: &Args) -> Result<Out> {
         let pos = hist.iter().position(|h| h.current).unwrap_or(0);
         let serials: Vec<u64> = hist.iter().take(pos + 1).map(|h| h.serial).collect();
         let open = |i: usize| i > 0 && i <= pos && !taken(hist[i].serial, &serials);
-        let steps: Vec<usize> = match a.str("actor") {
+        // (undo does not go behind what others have saved: one's own steps of before are taken back from under it)
+        let me = pn_model::actor();
+        let who = a.str("actor").or((a.op() == "undo").then_some(me.as_str()));
+        let steps: Vec<usize> = match who {
             Some(who) if a.op() == "undo" => {
                 let n = a.i64("count").unwrap_or(1);
                 ensure!((1..=1000).contains(&n), "count must be 1 to 1000, not {n}");
@@ -68,7 +71,7 @@ pub fn take_back(app: &App, a: &Args) -> Result<Out> {
         // what those steps took away was in the project before
         let had = steps.iter().filter_map(|i| doc.state(*i - 1)).collect();
         let take = |p: &mut Project| {
-            if *p != *base {
+            if !p.is_as(&base) {
                 late = true;
                 bail!("late")
             }

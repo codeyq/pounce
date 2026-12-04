@@ -7,6 +7,8 @@ macOS 15 or later, Apple Silicon, the Xcode command line tools and the stable Ru
     cargo build --release -p pounce
     tools/bundle.sh dist out
 
+dav1d, SVT-AV1 and the VP9 encoder of libvpx are compiled from packages of crates.io that hold their source (`crates/dav1d`, `crates/svtav1`, `crates/vpx`), by the C compiler of the command line tools; no assembler, CMake or Meson is needed.
+
 The DNxHD and DNxHR decoder in `crates/dnx` is under the LGPL 2.1 or later ([NOTICE](../crates/dnx/NOTICE.md)). A changed one is used by building Pounce again.
 
 ## Test

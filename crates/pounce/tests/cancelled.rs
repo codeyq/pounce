@@ -106,7 +106,7 @@ impl Session {
         let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
         std::fs::remove_file(&f).unwrap();
         let p = if v["project"].is_object() { &mut v["project"] } else { &mut v };
-        for k in ["uuid", "path", "name", "saved", "modified"] {
+        for k in ["uuid", "origins", "path", "name", "saved", "modified"] {
             p.as_object_mut().unwrap().remove(k);
         }
         v

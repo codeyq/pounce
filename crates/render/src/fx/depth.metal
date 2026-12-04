@@ -1,6 +1,14 @@
 // Effects that work in the depth of a picture: 1 is nearest, 0 farthest (R16F, over the frame).
 constant int FC_MODE [[function_constant(0)]];
 constant int FC_EDGE [[function_constant(1)]];
+// ---- depth that was recorded beside the picture: its brightness, in the orientation of the picture (quarter turns, + 4 mirrored: `orient` of layers)
+struct RecU { float4 a; /* black, scale, more is farther, turn */ float4 b; /* where it lies in the plane: x, y, width, height */ };
+kernel void dp_recorded(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant RecU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    const float2 p = (float2(g) + 0.5f) / float2(o.get_width(), o.get_height()); float2 s = p; const uint k = uint(u.a.w);
+    switch (k & 3) { case 1: s = float2(p.y, 1 - p.x); break; case 2: s = 1 - p; break; case 3: s = float2(1 - p.y, p.x); break; default: break; }
+    if (k & 4) s.x = 1 - s.x;
+    const float v = saturate((t.read(uint2(clamp(s, 0.0f, 0.999999f) * u.b.zw + u.b.xy)).r - u.a.x) * u.a.y); o.write(float4(u.a.z > 0.5f ? 1 - v : v), g);
+}
 // ---- depth that follows the edges of the picture: the local straight line from its tone to the depth (guided filter), found at a quarter
 struct GuideU { float4 a; /* reduction, 1/reduction, share, - */ };
 kernel void dp_pair(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> d [[texture(5)]], constant GuideU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {

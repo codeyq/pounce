@@ -46,7 +46,7 @@ pub(super) fn hash(v: &Value) -> String {
 pub(super) fn state_hash(p: &Project, by_file: bool) -> Result<String> {
     let mut v = pn_model::serialize::project_value(p)?;
     if let Some(o) = v.as_object_mut() {
-        for k in ["uuid", "ui", "offline"] {
+        for k in ["uuid", "ui", "offline", "origins"] {
             o.remove(k);
         }
         if by_file && (unnamed(p) || p.name == file_stem(&p.path)) {
@@ -121,6 +121,28 @@ pub(super) fn marked(p: &Project, name: &str) -> Result<Project> {
     add(&mut q, name, "")?;
     Ok(q)
 }
+/// Snapshots of `from` (`come`) beside those of `p`, without some (`go`).
+pub(super) fn joined(p: &mut Project, from: &Project, come: &std::collections::BTreeSet<String>, go: &std::collections::BTreeSet<String>) -> Result<()> {
+    if come.is_empty() && !p.snapshots.iter().any(|s| go.contains(&s.uid)) {
+        return Ok(());
+    }
+    let of = |p: &Project| -> Result<Vec<(Snapshot, Value)>> { Ok(p.snapshots.iter().cloned().zip(values(p)?).collect()) };
+    let mut all: Vec<(Snapshot, Value)> = of(p)?.into_iter().filter(|(s, _)| !go.contains(&s.uid)).collect();
+    all.extend(of(from)?.into_iter().filter(|(s, _)| come.contains(&s.uid)));
+    all.sort_by_key(|(s, _)| s.at);
+    // (two of one name are told apart)
+    let mut seen = std::collections::BTreeSet::new();
+    for (s, _) in &mut all {
+        let name = s.name.clone();
+        let mut n = 2;
+        while !seen.insert(s.name.clone()) {
+            s.name = format!("{name} {n}");
+            n += 1
+        }
+    }
+    store(p, all);
+    Ok(())
+}
 /// Snapshots of `from` that `p` does not have.
 pub(super) fn take_over(p: &mut Project, from: &Project) {
     p.snapshots = from.snapshots.clone();
@@ -185,6 +207,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let path = super::project::project_path(a.need("path")?)?;
             let mut q = state(&p, &s.uid)?;
             q.name = format!("{} {}", p.name, s.name);
+            q.sealed = p.sealed.clone();
             q.uuid = new_uuid();
             q.path = path.to_string_lossy().into_owned();
             let dir = path.parent().context("no folder")?;
@@ -310,6 +333,10 @@ fn backup(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let s = old.active().cloned().context("the backup holds no timeline")?;
             let at = path.file_stem().and_then(|x| x.to_str()).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
             let (id, info) = app.mutate(a, &format!("Restore timeline {}", s.name), |p| {
+                // (what has its number here may be another thing by now)
+                let (old, next) = pn_model::ways::as_here(p, &old);
+                let s = old.active().cloned().context("the backup holds no timeline")?;
+                p.come_back(next);
                 // media and groups that were removed since come back; what is nested is the timeline that is here, if it is here
                 for (id, m) in &old.media {
                     if !p.media.contains_key(id) && *id < p.next_id {

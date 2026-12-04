@@ -101,9 +101,11 @@ fn stage() -> Stage {
     ok("fx", json!({"op": "add", "clips": [c], "type": "gaussian_blur"}));
     ok("fx", json!({"op": "add", "clips": [c], "type": "sharpen"}));
     ok("fx", json!({"op": "add", "clips": [c], "type": "chroma_key"}));
+    ok("fx", json!({"op": "add", "clips": [c], "type": "sky"}));
     let s = app.project().active().unwrap().clone();
     n.insert("fx", format!("fx:{}", s.clip(pn_commands::parse_id(&c).unwrap()).unwrap().fx[0].id));
     n.insert("key_fx", format!("fx:{}", s.clip(pn_commands::parse_id(&c).unwrap()).unwrap().fx[2].id));
+    n.insert("sky_fx", format!("fx:{}", s.clip(pn_commands::parse_id(&c).unwrap()).unwrap().fx[3].id));
     ok("transition", json!({"op": "set", "clips": [n["clip2"]], "edge": "head", "type": "cross_dissolve", "dur": "10f"}));
     for (t, v) in [("10f", 20), ("40f", 80)] {
         ok("keyframe", json!({"op": "add", "target": c, "param": "opacity", "at": t, "value": v}));
@@ -168,6 +170,8 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
     let mut add = |t: &'static str, l: Vec<Value>| v.extend(l.into_iter().map(|a| (t, a)));
     let out = s.dir.join("out");
     let png = out.join("out.png");
+    add("immersive", vec![json!({"op": "get", "clips": [pic]}), json!({"op": "view", "at": "1s", "width": 64})]);
+    add("photo", vec![json!({"op": "album", "name": "An album", "ids": [g("still_media")]}), json!({"op": "list"}), json!({"op": "tag", "ids": [g("still_media")], "rating": 3, "add": ["word"]})]);
     add(
         "frame_get",
         vec![
@@ -377,6 +381,7 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"op": "move", "fx": g("fx"), "target": c2}),
             json!({"op": "reset", "fx": g("fx")}),
             json!({"op": "sample", "fx": g("key_fx"), "at": "1s", "points": [[0.5, 0.5]]}),
+            json!({"op": "graphic", "fx": g("sky_fx"), "source": g("still_media")}),
             json!({"op": "list", "target": c}),
             json!({"op": "clear", "target": c}),
             json!({"op": "remove", "fxs": [g("fx")]}),
@@ -713,7 +718,7 @@ fn calls_of_edits(s: &Stage) -> Vec<(&'static str, Value)> {
         ],
     );
     let cams = g("cams");
-    add("cache", vec![json!({"op": "mark", "from": "1s", "to": "3s"}), json!({"op": "unmark", "clips": [c]}), json!({"op": "clear", "what": "range", "from": "1s", "to": "3s"})]);
+    add("cache", vec![json!({"op": "mark", "from": "1s", "to": "3s"}), json!({"op": "unmark", "clips": [c]}), json!({"op": "keep", "of": [c]}), json!({"op": "let_go", "of": [c]}), json!({"op": "clear", "what": "range", "from": "1s", "to": "3s"})]);
     add(
         "media_sync",
         vec![json!({"op": "find", "ids": [g("still_media"), g("sound")], "method": "start", "reference": g("sound")}), json!({"op": "list", "ids": [g("sound")]})],
@@ -781,6 +786,7 @@ fn only_wrong(s: &Stage) -> Vec<(&'static str, Value)> {
     let mut v: Vec<(&'static str, Value)> = vec![];
     let mut add = |t: &'static str, l: Vec<Value>| v.extend(l.into_iter().map(|a| (t, a)));
     add("qc", vec![json!({"op": "verify", "job": g("job")})]);
+    add("edit", vec![json!({"op": "split_layers", "clip": g("pic")})]);
     add("render", ["start", "cancel", "pause", "resume"].map(|op| json!({"op": op, "job": g("job")})).to_vec());
     add("render", vec![json!({"op": "remove", "jobs": [g("job")]})]);
     add("library", vec![json!({"op": "save", "from": g("fx"), "name": "p"}), json!({"op": "apply", "keys": ["own:1"], "clips": [g("clip")]})]);
@@ -938,6 +944,7 @@ fn absent(s: &Stage, tool: &str, a: &Value, key: &str) -> Vec<(Value, &'static s
         "window" | "still" | "group" | "id" => vec![(json!("99999"), "99999")],
         "fx" => vec![(json!("fx:99999"), "99999")],
         "track" | "audio_track" => vec![(json!("V99"), "V99")],
+        "source" if tool == "fx" => vec![(json!("media:99999"), "99999"), (json!("comp:99999"), "99999"), (json!("nix"), "nix")],
         "source" if tool == "track" => vec![(json!("V99"), "V99"), (json!("A1"), "A1")],
         "tracks" => vec![(json!(["V99"]), "V99"), (json!([v[0], "V99"]), "V99"), (json!([]), "tracks")],
         "bin" => vec![(json!("bin:99999"), "99999")],
@@ -1102,6 +1109,7 @@ swept!(
     grade_version,
     help,
     history,
+    immersive,
     interchange,
     job,
     keyframe,
@@ -1137,6 +1145,7 @@ swept!(
     pan_zoom,
     param_get,
     param_set,
+    photo,
     place,
     playback,
     privacy,
@@ -1223,6 +1232,11 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("ui_control", "id", "a command of the interface"),
     ("ui_control", "clips", "needs the window"),
     ("project", "media", "a switch"),
+    ("project", "id", "a project that is open: b_collab.rs"),
+    ("project", "ids", "onto the clipboard: b_collab.rs"),
+    ("project", "bin", "from the clipboard: b_collab.rs"),
+    ("project", "a", "a file: b_collab.rs"),
+    ("project", "b", "a file: b_collab.rs"),
     ("audio_monitor", "reference", "a level"),
     ("audio_monitor", "to", "a choice of sides"),
     ("audio_monitor", "source", "a bus of the open timeline: room.rs in pn-views"),
@@ -1250,7 +1264,14 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("project_package", "media", "a switch"),
     ("project_template", "clips", "a switch"),
     ("collab", "after", "the number of an event: sa_core.rs"),
+    ("keyframe", "index", "the place of a modifier: b_formulas.rs"),
+    ("title", "key", "a column of a table: b_title_data.rs"),
+    ("color_manage", "target", "a deliverable, which has to be one: b_trims.rs"),
+    ("interchange", "reference", "a choice"),
     ("diff", "to", "the clip that gets the grade of a patch: sa_core.rs"),
+    ("fx", "to", "a folder"),
+    ("fx", "media", "of the loaders of a template: b_comp_template.rs"),
+    ("transition", "media", "of the loaders of a template: b_comp_template.rs"),
 ];
 /// Of commands that were made beside the sweep: not in it yet, with the branch that they are from. This list only gets shorter.
 const NOT_YET: &[(&str, &str, &str)] = &[
@@ -1305,7 +1326,7 @@ fn changes(s: &Stage) -> Vec<(&'static str, Value)> {
 /// answered; each has tests of its own with it.
 const WITH_FOOTAGE: &[&str] = &[
     "assemble", "conform", "diff", "interchange", "lens", "media_analyze", "media_location", "media_manage", "media_proxy", "media_relink", "media_sync", "media_text", "motion_track", "privacy", "project_check", "project_package", "vfx",
-    "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
+    "immersive", "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
 ];
 /// Tools that change no project, or work outside of the history.
 const NO_STEP: &[&str] = &[

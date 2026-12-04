@@ -8,14 +8,14 @@ pub(super) fn tools() -> Vec<ToolDef> {
         D { name: "param_set", title: "Set parameters", zh: "设置参数", core: true, ro: false, destr: false, idem: true, ops: &[],
             desc: "Set parameters on one or many targets (same addresses as param_get; targets may also be a clip selector for clip transforms/audio). values: {\"position\":[100,0], \"opacity\":50, \"zoom\":1.2, \"volume\":-6, \"exposure\":0.7, \"gain\":[1.05,1,0.95,1], \"blend\":\"screen\", \"fade_in\":\"12f\"}. Relative: {\"exposure\":{\"add\":0.3}} or {\"mul\":1.1}; printer points of a node: {\"offset\":{\"points\":[1,0,-2,0]}} (red, green, blue, all; or one number for all; a point is 0.025 of density, a twelfth of a stop). null resets. {\"keys\":[{\"t\":0,\"v\":0,\"interp\":\"bezier\"}]} animates; t counts seconds from the head of the clip as it was placed, {\"at\":\"clip:12.start\"} instead of t is a time on the timeline; keys outside of what the clip shows are reported. at sets a key of a parameter that has keys (one without is refused: keyframe op=add sets the first). [100,null] leaves a component as it is; components have names: {\"gain\":{\"master\":1.2}}, {\"position\":{\"y\":40}} (one number sets both parts of a pair, so zoom and scale grow in both directions - in keys, presets and recipes too, and from a link that makes one number - and is refused for colours). speed is a factor (2 = twice as fast). Values outside of a range are brought into it and listed under clamped. {\"enabled\":false} takes a parameter out of the result (its default is used, the value is kept). Numbers may carry their unit (\"-6 dB\", \"150 %\"). Own properties of every kind are parameters too: clip name, label, note, speed, reverse, fade_in, fade_out, channel_mode; media name, rating, keywords, note, color_space, range, exposure, mode, lut, look; project working, output, drt, rate, size; timeline size, rate, start_timecode; track locked, solo, label; marker name, note, time; transition type, duration, align, enabled. Title text via target title:12 values {text,size,color:\"#ff9d33\",...}.",
             schema: || req(obj(json!({"target": st("Object address."), "targets": strs("Several addresses or clip selectors."), "values": free("Parameter id -> value."), "at": time_s(), "merge": boolean("Key repeats: joins the same change of the last second in one undo step."), "timeline": tl_s()})), &["values"]), run: set }.into(),
-        D { name: "keyframe", title: "Keyframes", zh: "关键帧", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "clear", "list", "move", "ease", "loop", "smooth", "edit", "scale", "reverse", "sheet", "separate", "join", "auto", "record", "policy"],
-            desc: "Keyframes of one parameter, or of a whole node. op=add(target, param, at, value, interp? linear|hold|bezier|spline|path|bounce|elastic|spring, ease? [x1,y1,x2,y2], handles? {out, in}, preset?) ; remove(at) ; clear ; without param add, remove and clear are of everything that is set in a node (target node:12/3): its values, curves (curve_shape) and windows, one step ; the curves of a node (param curve_shape) and the points of a window (param shape) have keys that hold what is there ; list ; move(at, to) ; ease(at, interp, ease, handles, or preset: back, bounce, elastic, spring and ease with _in, _out, _in_out) ; loop(mode loop|ping_pong|relative|stay, side? before|after|both) repeats them outside of their range ; smooth(at? or all keys, path?) smooth tangents. spline = a free curve per component: handles.out and handles.in are offsets in value units from this key and from the next one, ease x1 and x2 their shares of the time; path = a place moves along a curve with these handles, ease is the progress along it. Times are timeline times inside the clip. edit(edits:[{target, param, at, to?, v?, interp?, ease?, preset?, handles?, enabled?, remove?, copy?, add?}]) changes many keyframes of any parameters at once: every one is found at its time before any of them moves; copy leaves the original, add makes a new one, a null component of v stays. scale(edits:[{target, param, at}], factor, around? start|end|middle|time) brings these keyframes closer together or further apart, on frames. reverse(edits:[{target, param, at}]) plays what lies between the first and the last of them backwards, every parameter for itself; reverse(target, param) all of it. sheet(target, or targets; from?, to?) a table: a row for every moment that has a keyframe, a column for every parameter that is animated, what each of them is there and whether it has a keyframe. separate(target, param) gives every axis of a vector keyframes of its own: each is then a parameter by its name (position_x, position_y: param of every other op here; colours _r _g _b _a, crop _left ...), nothing about the value changes ; join(target, param) one list for all of them again, at all of their times (straight: between how many the axes did not go alike and are straight now). auto(on?) the mode in which a value that is set at a time (param_set with at; a person's hand at the playhead) sets a keyframe there, also the first one, of pictures, titles, effects, nodes and windows; without on: whether it is on. record(target, param, points: [[seconds, value], ...], tolerance?) a move that was played: the fewest keyframes whose lines stay within the tolerance of every point (default half a pixel, a tenth of a degree, a thousandth of the slider), in place of those between its first and last point. ; policy(target: a clip or several, mode: content (they stay on what they were set on, the usual), edges (as far from the edges of the clip), stretch (on the same part of it)) what all keyframes of a clip do when it is trimmed or gets another speed; those that come to lie outside of it are kept.",
-            schema: || obj(json!({"target": st("Object address (see param_get)."), "targets": strs("sheet: several objects."), "from": time_s(), "param": st("Parameter id."), "edits": objs("op=edit: changes of single keyframes; op=scale: which."), "factor": num("scale: 2 = twice as far apart."), "around": st("scale: what stays, start (the first of them, default), end, middle, or a time."), "at": time_s(), "to": time_s(), "value": json!({"description": "The value as param_set takes it: number, [numbers], text, or named components.", "type": ["number", "array", "string", "boolean", "object"]}), "v": num("Same as value (older name)."), "vec": nums("Same as value (older name)."), "interp": en(INTERPS, "Interpolation of the segment after the key."), "ease": nums("Bezier handles x1,y1,x2,y2."), "preset": en(&pn_model::curves::PRESETS, "Ease by name."), "mode": en(&["loop", "ping_pong", "relative", "stay", "content", "edges", "stretch"], "loop: the first four; policy: the others."), "side": en(&["before", "after", "both"], "op=loop: where (default both)."), "handles": free("Handles in value units: {out: number or [numbers], in: ...}."), "path": boolean("smooth: one curve in the picture (positions) instead of one over time per component."), "on": boolean("auto: on or off."), "points": json!({"type": "array", "items": {"type": "array"}, "description": "record: [seconds of the timeline, value], as it was seen."}), "tolerance": num("record: how far the keyframes may be from the points, in the unit of the parameter."), "timeline": tl_s()})), run: keyframe }.into(),
-        D { name: "fx", title: "Effects", zh: "特效", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "enable", "disable", "reorder", "move", "copy", "reset", "list", "clear", "pip", "collage", "measure", "sample"],
-            desc: "Video and audio effects on clips, tracks, the whole picture of a timeline (target=timeline), grade groups (target=group:5: all its clips, after their own) or the master. Effects of a video track work on what the track shows, those of the timeline on everything below an adjustment clip would; their keyframes are in timeline time. op=list(target) or list without target = available effects with parameters (filter with text) ; add(target clip:12 / track:A1 / track:V1 / timeline / group:5 / bus:B1 / master or clips selector, type, or own:<n> a preset of library (one effect or a whole stack), values?, index?) ; remove(fx or fxs) ; enable/disable(fx or fxs) ; reorder(fx, index) ; move(fx or fxs, target, index?) to another clip, track or the master ; copy(fx or fxs, target, index?) ; reset(fx or fxs) parameters ; clear(target) ; pip(clips, values: anchor bottom_right.., width 30 % of the frame, margin 4 % of its height, ratio?, and the look: shape rectangle|rounded|ellipse|polygon|star|heart, radius, border and color, shadow, anim none|fade|pop|slide, anim_dur) puts pictures small over others ; collage(clips in order, values: layout \"2x2\" or auto, spacing, margin px at 1080 lines, sync, stagger s, and the look) puts each into a tile, on tracks of their own from the same moment to the end of the shortest ; measure(fx, fxs, target or clips) what is bright where a glow, halation or light_rays of a clip stands: its threshold, when it is not set, is then the smaller of the usual one and 0.75 x that; stored, and measured again after a regrade (reset forgets it) ; sample(fx of a chroma_key, at?, points?: one place or two corners, 0..1 of the frame) sets its colour to that of the screen as the key sees it; without points the green or blue along the edges of the frame. Set parameters later with param_set target fx:<id>.",
-            schema: || obj(json!({"target": st("clip:12, track:V1, timeline, group:5, master."), "clips": clips_s(), "type": st("Effect id, e.g. gaussian_blur, film_grain, compressor."), "domain": en(&["video", "audio"], "For ids that exist as both (noise_reduction); by the target when left out."), "values": free("Initial parameters."), "fx": st("Effect id fx:88."), "fxs": strs("Several effects."), "index": int("New position."), "text": st("Filter for list."), "at": time_s(), "points": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "sample: [[x, y]] or two corners of a field, 0..1 of the frame."}), "timeline": tl_s()})), run: fx }.into(),
+        D { name: "keyframe", title: "Keyframes", zh: "关键帧", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "clear", "list", "move", "ease", "loop", "smooth", "edit", "scale", "reverse", "sheet", "separate", "join", "auto", "record", "policy", "expression", "modifier", "measure"],
+            desc: "Keyframes of one parameter, or of a whole node. op=add(target, param, at, value, interp? linear|hold|bezier|spline|path|bounce|elastic|spring, ease? [x1,y1,x2,y2], handles? {out, in}, preset?) ; remove(at) ; clear ; without param add, remove and clear are of everything that is set in a node (target node:12/3): its values, curves (curve_shape) and windows, one step ; the curves of a node (param curve_shape) and the points of a window (param shape) have keys that hold what is there ; list ; move(at, to) ; ease(at, interp, ease, handles, or preset: back, bounce, elastic, spring and ease with _in, _out, _in_out) ; loop(mode loop|ping_pong|relative|stay, side? before|after|both) repeats them outside of their range ; smooth(at? or all keys, path?) smooth tangents. spline = a free curve per component: handles.out and handles.in are offsets in value units from this key and from the next one, ease x1 and x2 their shares of the time; path = a place moves along a curve with these handles, ease is the progress along it. Times are timeline times inside the clip. edit(edits:[{target, param, at, to?, v?, interp?, ease?, preset?, handles?, enabled?, remove?, copy?, add?}]) changes many keyframes of any parameters at once: every one is found at its time before any of them moves; copy leaves the original, add makes a new one, a null component of v stays. scale(edits:[{target, param, at}], factor, around? start|end|middle|time) brings these keyframes closer together or further apart, on frames. reverse(edits:[{target, param, at}]) plays what lies between the first and the last of them backwards, every parameter for itself; reverse(target, param) all of it. sheet(target, or targets; from?, to?) a table: a row for every moment that has a keyframe, a column for every parameter that is animated, what each of them is there and whether it has a keyframe. separate(target, param) gives every axis of a vector keyframes of its own: each is then a parameter by its name (position_x, position_y: param of every other op here; colours _r _g _b _a, crop _left ...), nothing about the value changes ; join(target, param) one list for all of them again, at all of their times (straight: between how many the axes did not go alike and are straight now). auto(on?) the mode in which a value that is set at a time (param_set with at; a person's hand at the playhead) sets a keyframe there, also the first one, of pictures, titles, effects, nodes and windows; without on: whether it is on. record(target, param, points: [[seconds, value], ...], tolerance?) a move that was played: the fewest keyframes whose lines stay within the tolerance of every point (default half a pixel, a tenth of a degree, a thousandth of the slider), in place of those between its first and last point. ; policy(target: a clip or several, mode: content (they stay on what they were set on, the usual), edges (as far from the edges of the clip), stretch (on the same part of it)) what all keyframes of a clip do when it is trimmed or gets another speed; those that come to lie outside of it are kept. expression(target, param, expr) the value is made by a formula from now on, its own value and keyframes stay (value in the formula): 50 + 20 * sin(time * 3), @clip:14.opacity / 2, 100 - 60 * @A1.level; without expr what stands there and makes; remove=true takes it away ; check=true only the value (link op=help: the language, op=list: all of them). modifier(target, param, type, params?) puts a modifier behind the value or the formula: shake, perturb, random (with a seed), follow another parameter, stretch the animation, audio level, beat, midi (file: a MIDI file); index with params changes one, with remove=true takes it away; without type and index the kinds with their arguments and those that are there. measure(target?) how loud recordings are and where their beats are, which formulas follow (done by itself when a formula is set; again after other sound came).",
+            schema: || obj(json!({"target": st("Object address (see param_get)."), "targets": strs("sheet: several objects."), "from": time_s(), "param": st("Parameter id."), "edits": objs("op=edit: changes of single keyframes; op=scale: which."), "factor": num("scale: 2 = twice as far apart."), "around": st("scale: what stays, start (the first of them, default), end, middle, or a time."), "at": time_s(), "to": time_s(), "value": json!({"description": "The value as param_set takes it: number, [numbers], text, or named components.", "type": ["number", "array", "string", "boolean", "object"]}), "v": num("Same as value (older name)."), "vec": nums("Same as value (older name)."), "interp": en(INTERPS, "Interpolation of the segment after the key."), "ease": nums("Bezier handles x1,y1,x2,y2."), "preset": en(&pn_model::curves::PRESETS, "Ease by name."), "mode": en(&["loop", "ping_pong", "relative", "stay", "content", "edges", "stretch"], "loop: the first four; policy: the others."), "side": en(&["before", "after", "both"], "op=loop: where (default both)."), "handles": free("Handles in value units: {out: number or [numbers], in: ...}."), "path": boolean("smooth: one curve in the picture (positions) instead of one over time per component."), "on": boolean("auto: on or off."), "expr": st("expression: the formula, e.g. 50 + 20 * sin(time) | shake(5)."), "type": en(&["shake", "perturb", "random", "follow", "stretch", "audio", "beat", "midi"], "modifier: which is added."), "params": free("modifier: its arguments: {amount: 10, seed: 3, source: \"@A1\"}; numbers, formulas, null for the default."), "index": int("modifier: which one of the parameter, from 0."), "remove": boolean("expression, modifier: take it away."), "check": boolean("expression, modifier: only what it would make."), "file": st("modifier type=midi: a MIDI file."), "points": json!({"type": "array", "items": {"type": "array"}, "description": "record: [seconds of the timeline, value], as it was seen."}), "tolerance": num("record: how far the keyframes may be from the points, in the unit of the parameter."), "timeline": tl_s()})), run: keyframe }.into(),
+        D { name: "fx", title: "Effects", zh: "特效", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "enable", "disable", "reorder", "move", "copy", "reset", "list", "clear", "pip", "collage", "measure", "sample", "stamp", "dead_pixels", "repair", "graphic", "install", "uninstall", "review", "seal", "new"],
+            desc: "Video and audio effects on clips, tracks, the whole picture of a timeline (target=timeline), grade groups (target=group:5: all its clips, after their own) or the master. Effects of a video track work on what the track shows, those of the timeline on everything below an adjustment clip would; their keyframes are in timeline time. op=list(target) or list without target = available effects with parameters (filter with text) ; add(target clip:12 / track:A1 / track:V1 / timeline / group:5 / bus:B1 / master or clips selector, type, or own:<n> a preset of library (one effect or a whole stack), values?, index?) ; remove(fx or fxs) ; enable/disable(fx or fxs) ; reorder(fx, index) ; move(fx or fxs, target, index?) to another clip, track or the master ; copy(fx or fxs, target, index?) ; reset(fx or fxs) parameters ; clear(target) ; pip(clips, values: anchor bottom_right.., width 30 % of the frame, margin 4 % of its height, ratio?, and the look: shape rectangle|rounded|ellipse|polygon|star|heart, radius, border and color, shadow, anim none|fade|pop|slide, anim_dur) puts pictures small over others ; collage(clips in order, values: layout \"2x2\" or auto, spacing, margin px at 1080 lines, sync, stagger s, and the look) puts each into a tile, on tracks of their own from the same moment to the end of the shortest ; measure(fx, fxs, target or clips) what is bright where a glow, halation or light_rays of a clip stands: its threshold, when it is not set, is then the smaller of the usual one and 0.75 x that; stored, and measured again after a regrade (reset forgets it) ; sample(fx of a chroma_key, at?, points?: one place or two corners, 0..1 of the frame) sets its colour to that of the screen as the key sees it; without points the green or blue along the edges of the frame ; stamp(fx of a dust, at?, points, radius?, erase?) marks of the frame at at that are mended from the frames beside it ; dead_pixels(fx of a dead_pixels) finds the pixels of the sensor that are wrong in every frame ; repair(target: clip or fx of a repair_frame, at?, to?, by?=between|before|after|blend, erase?) replaces frames by what the good ones beside them say ; graphic(fx of a surface or sky, source: media:7, comp:5 or none) what lies on the surface, or stands behind. remove, patch work in outlines (mask op=add, motion_track op=node); sky, face, relight, remove of people or things want mask(op=make) first. Set parameters later with param_set target fx:<id>. Plug-ins of pictures (effects, also of grade nodes as fx, transitions, generators; type plug:<id>@<major>): install(path: a folder with plugin.json and kernels in a part of the Metal shading language, or one .metal file; follow=true: what is changed there is seen at once; overwrite; password of a sealed one) puts one into the library ; list(type) all that one is ; uninstall(type) ; review(type, hash) is for the person at this Mac: until then one is kept, not compiled and not drawn ; add(target, type=shader, path) installs a shader and adds it ; seal(path, to, password) a copy whose kernels only the password opens ; new(to, kind?, name?) a folder to begin with.",
+            schema: || obj(json!({"target": st("clip:12, track:V1, timeline, group:5, master."), "clips": clips_s(), "type": st("Effect id, e.g. gaussian_blur, film_grain, compressor."), "domain": en(&["video", "audio"], "For ids that exist as both (noise_reduction); by the target when left out."), "values": free("Initial parameters."), "fx": st("Effect id fx:88."), "fxs": strs("Several effects."), "index": int("New position."), "text": st("Filter for list."), "at": time_s(), "points": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "sample: [[x, y]] or two corners of a field, 0..1 of the frame."}), "path": st("Plug-in: a folder, or a .metal file. add with type=template: the file of one."), "follow": boolean("What is changed at path later is seen at once; with review: whatever is written there is reviewed."), "overwrite": boolean("Also in the place of a newer one, or of one that projects could not be brought from."), "password": st("Of a sealed plug-in; kept nowhere."), "hash": st("review: of what was read."), "to": st("seal, new: folder that is made. repair: where the frames end."), "media": free("add of a template: what its loaders show, {\"<node or name>\": \"media:7\"}."), "source": st("graphic: media:7, comp:5, or none."), "radius": num("stamp: of the height of the frame (default 0.012)."), "erase": boolean("stamp, repair: takes away."), "by": en(&["between", "before", "after", "blend"], "repair: what the frames are made from."), "kind": en(&["effect", "transition", "generator"], "new: what it becomes (default effect)."), "name": st("new: what it is called."), "timeline": tl_s()})), run: fx }.into(),
         super::transitions::tool(),
-        D { name: "title", title: "Titles", zh: "标题", core: false, ro: false, destr: false, idem: false, ops: &["add", "set", "presets", "fonts", "get", "style", "ruby", "replace", "check", "fit", "animations", "watermark", "burnin", "template_save", "template_apply", "template_list", "template_update", "template_import"],
+        D { name: "title", title: "Titles", zh: "标题", core: false, ro: false, destr: false, idem: false, ops: &["add", "set", "presets", "fonts", "get", "style", "ruby", "replace", "check", "fit", "animations", "watermark", "burnin", "template_save", "template_apply", "template_list", "template_update", "template_import", "from_csv", "from_clips", "data", "data_update", "data_release", "slots", "override", "font_set", "words"],
             desc: super::titles::DESC, schema: super::titles::schema, run: title }.into(),
     ]
 }
@@ -48,6 +48,8 @@ pub enum Target {
     CompNode(Id, Id),
     /// A grade group, where its effects are meant.
     Group(Id),
+    /// What a clip, or a timeline, has for a target.
+    Trim(Id, String),
 }
 /// The timeline of a call; render jobs, media items and the project do not need one.
 pub(super) fn seq_for(app: &App, a: &Args) -> Result<SequenceRef> {
@@ -113,6 +115,13 @@ pub fn resolve(app: &App, seq: &Sequence, s: &str) -> Result<Target> {
         "timeline" => Target::Timeline(id("timeline", &|i| p.sequences.contains_key(&i))?),
         "marker" => Target::Marker(id("marker", &|i| pn_model::edit::marker(&seq, i).is_some())?),
         "bin" => Target::Bin(id("bin", &|i| p.bins.iter().any(|b| b.id == i))?),
+        "trim" => {
+            let (c, t) = v.split_once('/').unwrap_or((v, &seq.target));
+            let i = parse_id(c).with_context(|| format!("'{s}': use trim:<clip>/<target>, or trim:<timeline>/<target>"))?;
+            ensure!(i == seq.id || seq.clip(i).is_some(), no_clip(&p, seq, i));
+            super::trims::is_one(&p, t)?;
+            Target::Trim(i, t.into())
+        }
         "still" => Target::Still(id("still", &|i| p.stills.iter().any(|b| b.id == i))?),
         "clip" => {
             let id = parse_id(v).with_context(|| format!("'{s}' names nothing here. {ADDRESSES}"))?;
@@ -218,7 +227,7 @@ pub fn resolve(app: &App, seq: &Sequence, s: &str) -> Result<Target> {
         }
     })
 }
-const ADDRESSES: &str = "Use clip:12, node:12/1, fx:88, title:12, generator:12, transition:12.head, window:5, track:A1, bus:B1, send:34, group:7, master, media:7, job:5, project, timeline:3, marker:9, bin:2, still:4, comp:5/7";
+const ADDRESSES: &str = "Use clip:12, node:12/1, fx:88, title:12, generator:12, transition:12.head, window:5, track:A1, bus:B1, send:34, group:7, master, media:7, job:5, project, timeline:3, marker:9, bin:2, still:4, comp:5/7, trim:12/HDR";
 type SchemaRef = &'static ParamSchema;
 /// Visit the ParamSet(s) behind a target. Clip has two (video, audio).
 /// A copy of the project to read the parameters of an object from: a locked track is no reason not to look at its grades.
@@ -314,9 +323,10 @@ pub(crate) fn with_sets<R>(p: &mut Project, sid: Id, t: &Target, mut f: impl FnM
             f(&mut node.params, s)
         })?],
         Target::Transition(c, head) => {
+            let s = p.seq(sid).and_then(|s| s.clip(*c)).and_then(|c| if *head { c.head.as_ref() } else { c.tail.as_ref() }).context("no transition on that edge")?;
+            let s = pn_model::transition::schema(p, s).context("unknown transition type")?;
             let c = p.clip_mut(sid, *c)?;
             let t = if *head { c.head.as_mut() } else { c.tail.as_mut() }.context("no transition on that edge")?;
-            let s = schemas::transition(&t.kind).context("unknown transition type")?;
             vec![f(&mut t.params, s)?]
         }
         Target::Track(t) => vec![f(&mut p.track_mut(sid, *t)?.audio, schemas::track_audio())?],
@@ -383,6 +393,7 @@ pub(crate) fn with_sets<R>(p: &mut Project, sid: Id, t: &Target, mut f: impl FnM
             vec![f(&mut e.params, sc)?]
         }
         Target::Timeline(id) => vec![f(&mut p.seq_mut(*id)?.sizing, schemas::output_sizing())?],
+        Target::Trim(id, name) => super::trims::with(p, sid, *id, name, f)?,
         Target::Still(id) => {
             let x = p.stills.iter_mut().find(|x| x.id == *id).with_context(|| format!("no still:{id}"))?;
             let r = f(&mut x.sizing, schemas::reference_sizing())?;
@@ -1014,6 +1025,7 @@ fn spoken(seq: &Sequence, t: &Target) -> String {
         Target::Marker(i) => format!("marker:{i}"),
         Target::Bin(i) => format!("bin:{i}"),
         Target::Still(i) => format!("still:{i}"),
+        Target::Trim(i, t) => trim_address(seq, *i, t),
         Target::Job(i) => format!("job:{i}"),
         Target::Bus(i) => format!("bus:{i}"),
         Target::Send(i) => format!("send:{i}"),
@@ -1021,6 +1033,9 @@ fn spoken(seq: &Sequence, t: &Target) -> String {
         Target::Comp(i) => format!("comp:{i}"),
         Target::CompNode(c, n) => format!("comp:{c}/{n}"),
     }
+}
+pub(crate) fn trim_address(_: &Sequence, id: Id, target: &str) -> String {
+    format!("trim:{id}/{target}")
 }
 /// A key is set inside of what the clip shows.
 fn keyed(seq: &Sequence, t: &Target, name: &str, at: Option<Time>, vals: &serde_json::Map<String, Value>) -> Result<()> {
@@ -1038,7 +1053,7 @@ fn keyed(seq: &Sequence, t: &Target, name: &str, at: Option<Time>, vals: &serde_
 /// The clip that a target belongs to.
 pub(super) fn owner(seq: &Sequence, t: &Target) -> Option<ClipRef> {
     match t {
-        Target::Clip(c) | Target::Node(c, _) | Target::Title(c) | Target::Generator(c) | Target::Transition(c, _) => seq.clip(*c).cloned(),
+        Target::Clip(c) | Target::Node(c, _) | Target::Title(c) | Target::Generator(c) | Target::Transition(c, _) | Target::Trim(c, _) => seq.clip(*c).cloned(),
         Target::Fx(id) => seq.tracks().flat_map(|t| &t.clips).find(|c| c.fx.iter().chain(&c.afx).any(|e| e.id == *id)).cloned(),
         Target::Window(w) => seq.tracks().flat_map(|t| &t.clips).find(|c| c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| n.windows.iter().any(|x| x.id == *w)))).cloned(),
         _ => None,
@@ -1277,7 +1292,7 @@ fn policy(app: &App, a: &Args) -> Result<Out> {
     })?;
     Ok(with(info, json!({"clips": clips.iter().map(|c| cid(*c)).collect::<Vec<_>>(), "mode": mode})).into())
 }
-fn keyframe(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+fn keyframe(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
         "edit" => return edit_keys(app, a),
         "scale" => return scale_keys(app, a),
@@ -1286,6 +1301,9 @@ fn keyframe(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "auto" => return super::auto_key::auto(app, a),
         "record" => return super::auto_key::record(app, a),
         "policy" => return policy(app, a),
+        "expression" => return super::formulas::expression(app, c, a),
+        "modifier" => return super::formulas::modifier(app, c, a),
+        "measure" => return super::formulas::measured(app, c, a),
         _ => {}
     }
     let seq = app.seq(a)?;
@@ -1536,16 +1554,51 @@ pub(super) fn fx_owner(app: &App, seq: &Sequence, s: &str) -> Result<Target> {
     }
     Ok(t)
 }
-fn fx(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let op = a.op();
     if matches!(op, "pip" | "collage") {
         return super::collage::run(app, a);
     }
     if op == "measure" {
-        return super::found::run(app, _c, a);
+        return super::found::run(app, c, a);
     }
-    if op == "sample" {
-        return super::screen::run(app, a);
+    match op {
+        "sample" => return super::screen::run(app, a),
+        "stamp" => return super::vision::mend::stamp(app, a),
+        "dead_pixels" => return super::vision::mend::dead_pixels(app, c, a),
+        "repair" => return super::vision::mend::repair(app, a),
+        "graphic" => return super::vision::mend::graphic(app, a),
+        _ => {}
+    }
+    if super::plug::OPS.contains(&op) {
+        return super::plug::run(app, c, a);
+    }
+    if op == "add" && a.str("type").is_some_and(|t| t == "template" || t.starts_with("template:")) {
+        return super::title_templates::effect_add(app, a);
+    }
+    ensure!(op != "add" || a.get("media").is_none(), "media goes with a template");
+    // what is drawn about a place of the frame cannot go round
+    if let Some(s) = a.str("type").filter(|_| op == "add").and_then(pn_model::schemas::video_fx).filter(|s| pn_model::around::SEAM.contains(&s.id)) {
+        if app.seq(a).is_ok_and(|q| q.sphere) {
+            crate::value::warn(format!("{}: it is drawn about places of the frame, not of everything around: in this 360 timeline it ends at the seam behind", s.id))
+        }
+    }
+    // a shader that a person wrote: into the library, then as any effect
+    let shader;
+    let a = match op == "add" && a.str("type") == Some(super::plug::SHADER) {
+        true => {
+            let mut v = a.raw().clone();
+            v["type"] = json!(super::plug::shader(app, a)?);
+            shader = Args::new(v)?;
+            &shader
+        }
+        false => {
+            ensure!(op != "add" || a.get("path").is_none(), "path goes with type=shader");
+            a
+        }
+    };
+    if op == "list" && a.get("type").is_some() {
+        return Ok(super::plug::get(a.need("type")?)?.into());
     }
     if op == "add" && a.str("type") == Some(pn_model::graphics::MAGNIFIER) {
         return super::graphics::magnify(app, a);
@@ -1556,6 +1609,10 @@ fn fx(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             l.iter().filter(|s| t.is_empty() || s.id.contains(&t) || s.en.to_ascii_lowercase().contains(&t) || s.zh.contains(&t) || s.category.contains(&t)).map(|s| json!({"type": s.id, "name": s.en, "name_zh": s.zh, "category": s.category, "kind": k, "params": if t.is_empty() { json!(s.defs.iter().map(|d| d.id).collect::<Vec<_>>()) } else { json!(s.defs.iter().map(|d| describe(s, d)).collect::<Vec<_>>()) }})).collect::<Vec<_>>()
         };
         let mut o = json!({"video": f(schemas::VIDEO_FX, "video"), "audio": f(schemas::AUDIO_FX, "audio")});
+        let plugs = super::plug::list(&t);
+        if !plugs.is_empty() {
+            o["plug_ins"] = json!(plugs)
+        }
         pn_audio::au::load_known();
         let units: Vec<Value> = pn_model::plugins::all().into_iter().filter(|s| t.is_empty() || s.id.contains(&t) || s.en.to_ascii_lowercase().contains(&t)).map(|s| json!({"type": s.id, "name": s.en, "kind": "audio", "params": s.defs.len()})).collect();
         o["audio_units"] = json!(units);
@@ -1883,8 +1940,12 @@ pub(super) fn with_fx(p: &mut Project, sid: Id, id: Id, f: impl FnOnce(&mut Vec<
     f(l, i);
     Ok(())
 }
-fn title(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+fn title(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
+        op if super::title_data::OPS.contains(&op) => return super::title_data::run(app, c, a),
+        op if super::title_slots::OPS.contains(&op) => return super::title_slots::run(app, a),
+        "font_set" => return super::spelling::font_set(app, a),
+        "words" => return super::spelling::words(app, a),
         "template_save" => return super::title_templates::template_save(app, a),
         "template_apply" => return super::title_templates::template_apply(app, a),
         "template_list" => return super::title_templates::template_list(app),
@@ -1914,6 +1975,9 @@ fn title(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let text = c.gen_params.text("text").to_string();
             c.gen_params = look.clone();
             c.gen_params.set_text("text", &text);
+        }
+        if let Some(ty) = a.str("type") {
+            value::set(&mut c.gen_params, schemas::title(), "d3", &json!(ty == "text3d"), None, None)?
         }
         for (k, v) in own.iter().flat_map(|o| &o.values).filter(|x| x.0 != "text" || look.is_none()) {
             value::set(&mut c.gen_params, schemas::title(), k, v, None, None)?
@@ -2037,7 +2101,7 @@ pub(super) fn subtitle(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "import_srt" => {
             let off = a.f64("offset").unwrap_or(0.0);
-            let text = std::fs::read_to_string(abs_path(a.need("path")?))?;
+            let text = pn_base::bounded::text(&abs_path(a.need("path")?), pn_base::bounded::DOCUMENT)?;
             let mut early = 0;
             let (cues, left) = parse_srt(&text)?;
             if !left.is_empty() {

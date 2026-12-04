@@ -1,10 +1,11 @@
 use super::*;
 use pn_interchange as ix;
+use std::path::PathBuf;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "interchange", title: "Exchange with other applications", zh: "与其他软件交换", core: false, ro: false, destr: true, idem: false, ops: &["formats", "import", "export"],
-            desc: "Timelines, subtitles, markers and media lists from and for other applications. op=formats lists them (EDL, FCPXML, Final Cut 7 XML, OpenTimelineIO, SRT, VTT, ASS, TTML, iTT, EBU STL, marker and shot lists, ALE) ; import(path, kind?, name?, search?:[folders], rate?, offset?) reads a file into the project and reports what could not be taken over ; export(path, format?, timeline?, track?, overwrite?, version?) writes the timeline; format defaults to the file extension. paths=names writes file names only: the paths of this Mac, with the user's name in them, stay at home (default for lists and EDL; timelines for other applications name media by path so that they are found, paths=names leaves that out).",
-            schema: || obj(json!({"path": st("File."), "format": st("Format id for export (see op=formats)."), "kind": st("Format id for import when the content is ambiguous."), "name": st("Name of the new timeline."), "search": strs("Folders searched for media."), "rate": st("Frame rate of documents that do not state one."), "offset": dur_s("Added to subtitle and marker times."), "track": st("Only this video or subtitle track."), "from": time_s(), "to": time_s(), "timed_for": st("Subtitles: frame rate they were (or will be) timed for, when it is not the timeline's."), "encoding": en(ENCODINGS, "Text encoding (import: detected)."), "plain_text": boolean("Subtitles without style tags."), "language": st("Subtitle language, e.g. zh-Hans."), "overwrite": boolean("Replace an existing file."), "paths": en(&["full", "names"], "Media by their paths on this Mac, or by name only."), "version": en(&["1.10", "1.11", "1.12", "1.13", "1.14"], "FCPXML: for applications that read it (default 1.10, Final Cut Pro 10.6 and later)."), "timeline": tl_s()})), run: interchange }.into(),
+            desc: "Timelines, subtitles, markers and media lists from and for other applications. op=formats lists them (EDL, FCPXML, Final Cut 7 XML, OpenTimelineIO, AAF, SRT, VTT, ASS, TTML, iTT, EBU STL, marker and shot lists, ALE) ; import(path, kind?, name?, search?:[folders], rate?, offset?, extract?) reads a file into the project and reports what could not be taken over ; export(path, format?, timeline?, track?, overwrite?, version?) writes the timeline; format defaults to the file extension. format=daw (path .aaf, embed?, handles?, reference?, notes?, depth?, from?, to?) turns the sound over to an audio workstation: tracks by their names, every clip with handles, its sound inside of the AAF or beside it as Broadcast Wave, what is played at another speed or made of several clips as it is played, a movie with timecode or the mix to work against, and notes of the session as text ; paths=names writes file names only: the paths of this Mac, with the user's name in them, stay at home (default for lists and EDL; timelines for other applications name media by path so that they are found, paths=names leaves that out).",
+            schema: || obj(super::with(super::daw::args(), json!({"path": st("File."), "format": st("Format id for export (see op=formats)."), "kind": st("Format id for import when the content is ambiguous."), "name": st("Name of the new timeline."), "search": strs("Folders searched for media."), "rate": st("Frame rate of documents that do not state one."), "offset": dur_s("Added to subtitle and marker times."), "extract": st("Import of AAF: the folder that sound which it holds itself is written to, as WAVE files."), "track": st("Only this video or subtitle track."), "from": time_s(), "to": time_s(), "timed_for": st("Subtitles: frame rate they were (or will be) timed for, when it is not the timeline's."), "encoding": en(ENCODINGS, "Text encoding (import: detected)."), "plain_text": boolean("Subtitles without style tags."), "language": st("Subtitle language, e.g. zh-Hans."), "overwrite": boolean("Replace an existing file."), "paths": en(&["full", "names"], "Media by their paths on this Mac, or by name only."), "version": en(&["1.10", "1.11", "1.12", "1.13", "1.14"], "FCPXML: for applications that read it (default 1.10, Final Cut Pro 10.6 and later)."), "timeline": tl_s()}))), run: interchange }.into(),
     ]
 }
 fn warnings(w: &[ix::Warning]) -> Vec<String> {
@@ -71,8 +72,15 @@ fn made(app: &App, a: &Args, seq: &Sequence, f: &ix::FormatInfo, want: &str, pat
         pn_model::places::rename(&mut p, |_, s| s.starts_with('/').then(|| format!("{}{}", if list { "" } else { "/" }, file_name(s))));
     }
     let (files, notes) = ix::export(&p, seq.id, f.format, &o)?;
-    told &= files.iter().any(|x| String::from_utf8_lossy(&x.1).contains(&home));
+    told &= files.iter().any(|x| names_home(&x.1, &home));
     Ok((files, notes, told))
+}
+/// The home folder stands in it: as text, or (AAF) as a URL in UTF-16.
+pub(super) fn names_home(b: &[u8], home: &str) -> bool {
+    let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let url: String = home.bytes().map(|c| if c.is_ascii_alphanumeric() || b"/-._~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect();
+    let has = |n: &[u8]| !n.is_empty() && b.windows(n.len()).any(|w| w == n);
+    String::from_utf8_lossy(b).contains(home) || b.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) && (has(&wide(home)) || has(&wide(&url)))
 }
 fn format_of(a: &Args, path: &std::path::Path) -> Option<(&'static ix::FormatInfo, String)> {
     let want = a.str("format").map(str::to_string).unwrap_or_else(|| file_ext(&path.to_string_lossy()));
@@ -88,6 +96,9 @@ pub(crate) fn names(app: &App, args: &Value) -> Vec<std::path::PathBuf> {
         let a = Args::new(args.clone()).ok().filter(|a| a.op() == "export")?;
         let path = abs_path(a.str("path").filter(|s| !s.trim().is_empty())?);
         let seq = app.seq(&a).ok()?;
+        if a.str("format") == Some("daw") {
+            return Some(super::daw::names(&a, &path));
+        }
         let (f, want) = format_of(&a, &path)?;
         let (files, ..) = made(app, &a, &seq, f, &want, &path).ok()?;
         Some(named(&path, path.parent()?, files.iter().map(|x| &*x.0).collect()))
@@ -112,11 +123,12 @@ fn in_takes(f: &ix::FormatInfo) -> &'static [&'static str] {
     match (f.class, f.id) {
         (ix::Class::Subtitles, _) => &["name", "offset", "timed_for", "encoding"],
         (ix::Class::Markers, _) => &["offset", "encoding"],
+        (_, "aaf") => &["name", "search", "extract"],
         _ => &["name", "search", "rate", "encoding"],
     }
 }
+const ALL: [&str; 17] = ["extract", "track", "from", "to", "offset", "timed_for", "plain_text", "language", "encoding", "search", "rate", "version", "embed", "handles", "reference", "notes", "depth"];
 fn only(a: &Args, f: &ix::FormatInfo, takes: &[&str], what: &str) -> Result<()> {
-    const ALL: [&str; 11] = ["track", "from", "to", "offset", "timed_for", "plain_text", "language", "encoding", "search", "rate", "version"];
     let odd: Vec<&str> = ALL.into_iter().filter(|k| a.get(k).is_some_and(|v| !v.is_null()) && !takes.contains(k)).collect();
     ensure!(
         odd.is_empty() || pn_model::actor() == "person",
@@ -127,7 +139,41 @@ fn only(a: &Args, f: &ix::FormatInfo, takes: &[&str], what: &str) -> Result<()> 
     );
     Ok(())
 }
-fn interchange(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+/// Writes the sound that a document holds itself as files: those that are there already, whole, stay. What cannot be taken out, and why.
+fn take_out(app: &App, bytes: &[u8], held: &[ix::Inside]) -> Result<(Vec<PathBuf>, Vec<String>)> {
+    let (mut out, mut not) = (vec![], vec![]);
+    for h in held {
+        life::check()?;
+        if std::fs::metadata(&h.path).is_ok_and(|m| m.is_file() && m.len() == h.whole()) {
+            continue;
+        }
+        crate::files::allowed(app, &h.path, false)?;
+        if let Some(d) = h.path.parent() {
+            std::fs::create_dir_all(d)?
+        }
+        let made = (|| {
+            let o = pn_base::output::Output::create(&h.path, pn_base::output::Taken::Fail)?;
+            let mut at = 0u64;
+            ix::take_out(bytes, h, &mut |b: &[u8]| {
+                life::check()?;
+                o.write_all_at(b, at)?;
+                at += b.len() as u64;
+                Ok(())
+            })?;
+            o.commit_exactly()
+        })();
+        match made {
+            Ok(f) => {
+                crate::files::remember(app, &f);
+                out.push(f)
+            }
+            Err(e) if life::check().is_err() => return Err(e),
+            Err(e) => not.push(format!("{}: {e:#}", h.name)),
+        }
+    }
+    Ok((out, not))
+}
+fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
         "formats" => {
             let l: Vec<Value> = ix::FORMATS
@@ -156,6 +202,13 @@ fn interchange(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 None => None,
             };
             let probe = |p: &std::path::Path| pn_media::probe(p);
+            let aaf = ix::Format::detect(&kind, &bytes) == Some(ix::Format::Aaf);
+            let folder = a.str("extract").filter(|_| aaf).map(abs_path);
+            let held = if aaf { ix::inside(&bytes, folder.as_deref().unwrap_or(std::path::Path::new("")))? } else { vec![] };
+            let (mut out, mut not): (Vec<PathBuf>, Vec<String>) = Default::default();
+            if folder.is_some() && a.bool("dry_run") != Some(true) {
+                (out, not) = take_out(app, &bytes, &held)?
+            }
             let opts = ix::ImportOptions {
                 base_dir: Some(src.base_dir),
                 search_roots: a.strings("search").iter().map(|s| abs_path(s)).collect(),
@@ -166,6 +219,7 @@ fn interchange(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 timed_for: timed_for(a)?,
                 encoding: a.str("encoding").map(encoding).transpose()?,
                 name: a.str("name").unwrap_or("").into(),
+                taken_out: folder.clone(),
                 ..Default::default()
             };
             let (rep, info) = app.mutate(a, &format!("Import {}", file_name(&path.to_string_lossy())), |p| {
@@ -186,12 +240,27 @@ fn interchange(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 Some(r) => with(info, json!({"encoding": r})),
                 None => info,
             };
+            let info = if held.is_empty() {
+                info
+            } else {
+                let size: u64 = held.iter().map(|h| h.bytes).sum();
+                let mut v = json!({"held": held.len(), "bytes": size, "taken_out": out, "not_taken_out": not});
+                if folder.is_none() {
+                    v["hint"] = json!("the document holds sound itself, which is offline: import again with extract = a folder that it is written to");
+                }
+                with(info, json!({"inside": v}))
+            };
             Ok(with(info, json!({"active": rep.sequences.first().map(|i| format!("timeline:{i}")), "timelines": rep.sequences.iter().map(|i| format!("timeline:{i}")).collect::<Vec<_>>(), "media_created": rep.media_created.len(), "media_updated": rep.media_updated.len(), "offline": rep.unresolved, "tracks": rep.tracks, "markers": rep.markers + own, "warnings": warnings(&rep.warnings)})).into())
         }
         _ => {
             let path = abs_path(a.need("path")?);
             let seq = app.seq(a)?;
             let want = a.str("format").map(str::to_string).unwrap_or_else(|| file_ext(&path.to_string_lossy()));
+            if want == "daw" {
+                let odd: Vec<&str> = ALL.into_iter().filter(|k| a.get(k).is_some_and(|v| !v.is_null()) && !super::daw::TAKES.contains(k)).collect();
+                ensure!(odd.is_empty() || pn_model::actor() == "person", "a turnover does not take {} (it takes {}); nothing was done", odd.join(", "), super::daw::TAKES.join(", "));
+                return super::daw::export(app, c, a, &seq, &path);
+            }
             let (f, want) = format_of(a, &path).with_context(|| format!("'{want}' cannot be written; formats: {}", ix::FORMATS.iter().filter(|f| f.export).map(|f| f.id).collect::<Vec<_>>().join(", ")))?;
             let ext = file_ext(&path.to_string_lossy());
             ensure!(f.exts.contains(&ext.as_str()), "cannot write {}: {} needs a name that ends in {}", path.display(), f.en, f.exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" or "));

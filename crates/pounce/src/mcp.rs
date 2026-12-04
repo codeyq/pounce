@@ -256,7 +256,7 @@ fn run(app: &Arc<App>, untold: &Arc<Untold>, d: &'static ToolDef, c: &CallCtx, a
     // nobody at this Mac can be asked: the person is, through the program that calls, where the session was started so (--allow ask)
     let agreed = match pn_commands::rights::question(app, &who, d.name, &a) {
         Some((needs, q)) => {
-            c.confirm("right", &q, "This program cannot show the question. A session that may is started with pounce mcp --allow replace,move,take_over,eject. Nothing was done.")?;
+            c.confirm("right", &q, "This program cannot show the question. A session that may is started with pounce mcp --allow replace,move,take_over,eject,unlock. Nothing was done.")?;
             needs
         }
         None => vec![],

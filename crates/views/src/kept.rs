@@ -7,7 +7,8 @@ use crate::status::{bytes, percent, span};
 use pn_base::pace::Class;
 use pn_base::{Rect, rect};
 use pn_engine::background::{Item, State, Why};
-use pn_engine::cache::{Mode, What};
+use pn_engine::cache::{Format, Mode, What};
+use pn_render::parts::PartOf;
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
 use serde_json::json;
@@ -30,6 +31,17 @@ pub const STRINGS: &[Entry] = &[
     ("kept.measuring", "Measuring {n} frames", "正在测量 {n} 帧"),
     ("kept.off_reason", "The render cache is off", "渲染缓存已关闭"),
     ("kept.not_rendered", "Was not rendered in place", "不是原位渲染的片段"),
+    ("kept.format", "Written as", "保存格式"),
+    ("kept.half", "Half float", "半浮点"),
+    ("kept.ten", "10 bit", "10 位"),
+    ("kept.eight", "8 bit", "8 位"),
+    ("kept.half_note", "Bit for bit what rendering gives", "与渲染结果逐位相同"),
+    ("kept.ten_note", "Smaller; at most half a step of 10 bits off", "更小；误差不超过 10 位的半级"),
+    ("kept.eight_note", "Smallest; at most half a step of 8 bits off", "最小；误差不超过 8 位的半级"),
+    ("kept.parts", "Parts", "局部"),
+    ("kept.none_alone", "Is not cached alone", "没有单独缓存"),
+    ("kept.behind", "Effects come behind this node: cache the effect or the clip alone", "此节点之后还有效果，请单独缓存该效果或片段"),
+    ("kept.no_part", "Select a clip, an effect, a node or a track", "请选择片段、效果、节点或轨道"),
     ("kept.clear", "Clear pictures", "清除画面"),
     ("kept.cleared", "{n} pictures removed, {b}", "已清除 {n} 帧画面，{b}"),
     ("kept.reached", "At full size {n} of {of} frames per second", "全尺寸时每秒 {n} / {of} 帧"),
@@ -92,6 +104,33 @@ const MODES: [(Mode, &str, &str, &str); 3] = [
     (Mode::Smart, "smart", "kept.smart", "kept.smart_note"),
     (Mode::Manual, "manual", "kept.manual", "kept.manual_note"),
 ];
+const FORMATS: [(Format, &str, &str, &str); 3] = [
+    (Format::HalfFloat, "half_float", "kept.half", "kept.half_note"),
+    (Format::Ten, "10_bit", "kept.ten", "kept.ten_note"),
+    (Format::Eight, "8_bit", "kept.eight", "kept.eight_note"),
+];
+/// A part by its address and by the name that a person knows it by.
+fn named(s: &Session, of: PartOf) -> (String, String) {
+    let q = s.seq();
+    let clip = |c: pn_base::Id| q.as_ref().and_then(|q| q.clip(c).map(|c| c.name.clone())).unwrap_or_default();
+    match of {
+        PartOf::Track(t) => {
+            let l = q.as_ref().map_or_else(String::new, |q| q.track_label(t));
+            (format!("track:{l}"), l)
+        }
+        PartOf::Clip(c) => (format!("clip:{c}"), clip(c)),
+        PartOf::Fx(f) => {
+            let of = q.as_ref().and_then(|q| q.video.iter().flat_map(|t| &t.clips).find_map(|c| Some((c.name.clone(), c.fx.iter().find(|x| x.id == f)?.kind.clone()))));
+            let (name, kind) = of.unwrap_or_default();
+            let kind = pn_model::schemas::video_fx(&kind).map_or(kind.as_str(), |s| if pn_ui::i18n::lang() == pn_ui::i18n::Lang::Zh { s.zh } else { s.en });
+            (format!("fx:{f}"), format!("{name} · {kind}"))
+        }
+        PartOf::Node(c, n) => {
+            let i = q.as_ref().and_then(|q| q.clip(c)?.grade.as_ref()?.nodes.iter().position(|x| x.id == n)).map_or(0, |i| i + 1);
+            (format!("node:{c}/{n}"), format!("{} · {} {i}", clip(c), pn_ui::i18n::pick("Node", "节点")))
+        }
+    }
+}
 /// The part of the cache list about kept pictures.
 pub fn popover(s: &mut Session, ui: &mut Ui) {
     let c = s.app.engine.cache.clone();
@@ -106,6 +145,12 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
         s.run(ui, "cache", json!({"op": "set", "mode": MODES[i].1}));
     }
     note(ui, tr(MODES[i].3).text);
+    let items: Vec<Choice> = FORMATS.iter().map(|m| Choice::new(m.1, tr(m.2).text)).collect();
+    let mut i = FORMATS.iter().position(|m| m.0 == set.format).unwrap_or(0);
+    if Segmented::new(tr("kept.format").text, &items).show(ui, &mut i).changed {
+        s.run(ui, "cache", json!({"op": "set", "format": FORMATS[i].1}));
+    }
+    note(ui, tr(FORMATS[i].3).text);
     pair(ui, tr("kept.in_memory").text, &format!("{} / {}", bytes(st.memory_bytes), bytes(st.memory_budget)));
     pair(ui, tr("kept.pictures").text, &format!("{} / {}", bytes(st.disk.bytes), bytes(st.disk_limit)));
     let seq = s.f.seq.as_ref().map(|q| q.id);
@@ -118,12 +163,37 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
         if let Some(f) = &x.full {
             note(ui, tr(if *f == pn_engine::cache::store::Full::Limit { "kept.full" } else { "kept.volume" }).text);
         }
+        if !x.parts.is_empty() {
+            ui.space(4.0);
+            let r = ui.alloc_fill(20.0);
+            ui.draw.text_elided(r, tr("kept.parts").text, T11.weight(600), t.text_1, Align::Left, Elide::End);
+        }
+        for p in &x.parts {
+            let Some(of) = p.of else { continue };
+            let (addr, name) = named(s, of);
+            let r = ui.alloc_fill(20.0);
+            let cross = rect(r.r() - 20.0, r.y, 20.0, 20.0);
+            let count = rect(r.r() - 120.0, r.y, 96.0, r.h);
+            let text = rect(r.x, r.y, r.w - 124.0, r.h);
+            ui.draw.text_elided(text, &name, T11, t.text_1, Align::Left, Elide::Middle);
+            let said = p.why.clone().unwrap_or_else(|| trf("kept.frames_of", &[("n", &p.kept.to_string()), ("of", &p.frames.to_string())]));
+            ui.draw.text_elided(count, &said, T11, t.text_2, Align::Right, Elide::End);
+            let label = format!("{} · {name}", ui.cmds.label("cache.letGo"));
+            let key = format!("part-{addr}");
+            if IconButton::new("close", Caption::keyed(&key, &label)).small().at(cross).show(ui).clicked {
+                s.run(ui, "cache", json!({"op": "let_go", "of": [addr]}));
+            }
+        }
         ui.repaint_after(0.5);
     }
     ui.space(4.0);
     ui.row(22.0, |ui| {
         Button::cmd("cache.mark").show(ui);
         Button::cmd("cache.unmark").show(ui);
+    });
+    ui.row(22.0, |ui| {
+        Button::cmd("cache.keep").show(ui);
+        Button::cmd("cache.letGo").show(ui);
     });
     ui.row(22.0, |ui| {
         if Button::new(tr("kept.clear")).ghost().show(ui).clicked {
@@ -175,6 +245,20 @@ fn parts(s: &Session) -> Vec<String> {
     let sub: Vec<String> = s.sub.iter().filter_map(of).collect();
     if sub.is_empty() { s.sel.iter().filter_map(of).collect() } else { sub }
 }
+/// What of the subject can be kept by itself: effects, nodes and tracks, else the clips.
+fn kept_by_itself(s: &Session) -> Vec<String> {
+    let of = parts(s);
+    if of.is_empty() { clips(s) } else { of }
+}
+/// A node among them cannot be kept by itself.
+fn behind(s: &Session, of: &[String]) -> bool {
+    let Some(q) = s.seq() else { return false };
+    let clip = |a: &String| a.strip_prefix("node:")?.split('/').next()?.parse::<pn_base::Id>().ok();
+    // (asked for of clips that have an effect alone: a plan is built for it)
+    let mut clips: Vec<pn_base::Id> = of.iter().filter_map(clip).filter(|c| q.clip(*c).is_some_and(|c| c.fx.iter().any(|f| f.enabled))).collect();
+    clips.dedup();
+    clips.iter().any(|c| !s.app.engine.cache.keeps_nodes(&s.f.p, &q, *c))
+}
 /// Was this clip rendered in place?
 fn rendered(s: &Session, c: &pn_model::Clip) -> bool {
     s.f.p.media.get(&c.media).is_some_and(|m| m.original.is_some())
@@ -185,6 +269,17 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let off = s.app.engine.cache.mode() == Mode::Off;
     ui.cmds.enable("cache.mark", if off { Err(tr("kept.off_reason").text) } else { seq });
     ui.cmds.enable("cache.unmark", seq);
+    let of = kept_by_itself(s);
+    let some = match () {
+        _ if of.is_empty() => Err(tr("kept.no_part").text),
+        _ if behind(s, &of) => Err(tr("kept.behind").text),
+        _ => Ok(()),
+    };
+    ui.cmds.enable("cache.keep", if off { Err(tr("kept.off_reason").text) } else { some });
+    // (only what is kept by itself can be let go)
+    let kept = s.seq().and_then(|q| s.app.engine.cache.parts_of(&s.f.p.uuid, q.id));
+    let held = kept.is_some_and(|k| k.iter().any(|x| of.contains(&named(s, *x).0)));
+    ui.cmds.enable("cache.letGo", if held { Ok(()) } else { some.and(Err(tr("kept.none_alone").text)) });
     let video: Vec<pn_model::ClipRef> = s.target_clips();
     let none = if video.is_empty() { Err(tr("reason.no_clip").text) } else { Ok(()) };
     ui.cmds.enable("clip.renderInPlace", none);
@@ -210,6 +305,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) {
                 s.say(ui, trf("said.nothing", &[("what", &label)]));
             }
         }
+        "cache.keep" | "cache.letGo" => {
+            let op = if id == "cache.keep" { "keep" } else { "let_go" };
+            s.run(ui, "cache", json!({"op": op, "of": kept_by_itself(s)}));
+        }
         "clip.revertInPlace" => {
             let v: Vec<String> = s.target_clips().iter().filter(|c| rendered(s, c)).map(|c| format!("clip:{}", c.id)).collect();
             s.run(ui, "render_in_place", json!({"op": "revert", "clips": v, "label": label}));
@@ -217,10 +316,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) {
         _ => {
             let v: Vec<String> = s.target_clips().iter().map(|c| format!("clip:{}", c.id)).collect();
             let (app, here) = (s.app.clone(), s.app.here());
+            let codec = crate::prefs::INPLACE_CODECS.get(s.prefs.inplace_codec as usize).map_or("prores422_hq", |c| c.0);
+            let handles = s.prefs.inplace_handles;
             s.tasks.spawn(label.clone(), "render", ui.waker(), move |t| {
                 let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
                 let call = |a| app.for_project(&here, || app.call(&c, "render_in_place", a));
-                let o = call(json!({"op": "start", "clips": v}))?;
+                let o = call(json!({"op": "start", "clips": v, "codec": codec, "handles": handles}))?;
                 let jobs: Vec<pn_base::Id> = o.json["jobs"]
                     .as_array()
                     .into_iter()

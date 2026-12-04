@@ -498,7 +498,7 @@ constant uint FC_TAPS [[function_constant(1)]];
 constant uint FC_OUT [[function_constant(2)]];
 constant uint FC_BLEND [[function_constant(3)]];
 constant uint FC_NODE_TF [[function_constant(5)]];
-constant uint FC_BITS [[function_constant(6)]];   // 1 convert source to node space, 2 has look, 4 has nodes, 8 identity transform, 32 lut output conversion, 64 blend with a second frame, 128 transform motion blur, 256 lens distortion, 512 coverage stored with the node image, 1024 graph output carries alpha, 2048 stabilised, 4096 display light into a scene-referred output, 8192 look on an HDR output, 16384 half float target, 32768 crop that stays, 65536 rendering by ACES 2.0, 131072 light compressed into AP1
+constant uint FC_BITS [[function_constant(6)]];   // 1 convert source to node space, 2 has look, 4 has nodes, 8 identity transform, 32 lut output conversion, 64 blend with a second frame, 128 transform motion blur, 256 lens distortion, 512 coverage stored with the node image, 1024 graph output carries alpha, 2048 stabilised, 4096 display light into a scene-referred output, 8192 look on an HDR output, 16384 half float target, 32768 crop that stays, 65536 rendering by ACES 2.0, 131072 light compressed into AP1, 524288 stabilised by recorded turns
 
 // Looks are made for SDR pictures: on HDR outputs they see the display light up to paper white in Rec.709 gamma 2.4. What is brighter keeps its
 // ratio to that, what is outside Rec.709 its distance.
@@ -513,8 +513,52 @@ inline float3 layer_point(float3 h, constant LayerU& u) {
     return float3(uv, h.z);
 }
 inline float3 layer_uv(float2 p, float3x3 m, constant LayerU& u) { return layer_point(m * float3(p, 1), u); }
-// point of a stabilised picture -> point of its source frame (rolling shutter: one homography per source row)
-inline float2 steady_uv(float2 uv, constant float3x3* rows, uint n) {
+// a lens: a point over the focal length from the middle -> its direction, and back (the angle a lies at a + k0 a^3 + ... from the middle)
+inline float3 lens_ray(float2 p, float4 k) {
+    float r = length(p); if (r < 1e-6f) return float3(p, 1);
+    float a = min(r, 1.5f);
+    for (int i = 0; i < 6; i++) { float t = a * a, d = 1 + t * (3 * k.x + t * (5 * k.y + t * (7 * k.z + t * 9 * k.w))); if (abs(d) < 1e-3f) break; a = clamp(a - (a * (1 + t * (k.x + t * (k.y + t * (k.z + t * k.w)))) - r) / d, 0.0f, 3.1f); }
+    return float3(p / r * sin(a), cos(a));
+}
+inline float2 lens_point(float3 d, float4 k) {
+    float s = length(d.xy), a = atan2(s, d.z), t = a * a;
+    return s > 1e-9f ? d.xy * (a * (1 + t * (k.x + t * (k.y + t * (k.z + t * k.w)))) / s) : d.xy;
+}
+// point of a stabilised picture -> point of its source frame (rolling shutter: one homography per source row; recorded turns: before them lie what comes
+// before the turn, and k0 k1 k2 | k3, scale | bends, by columns)
+// everything around: 1 a flat view of it, 2 the whole of it turned, 3 a flat picture inside of it (l[0].x: how much of the way round the picture holds)
+inline float2 around_uv(float2 uv, constant float3x3* rows, uint from, uint kind) {
+    float3 d; float3x3 l = rows[1];
+    if (kind == 1) { float3 h = rows[0] * float3(uv, 1); d = float3(h.xy, 1); }
+    else { float lon = (uv.x - 0.5f) * 2 * M_PI_F, lat = (uv.y - 0.5f) * M_PI_F, c = cos(lat); d = float3(sin(lon) * c, sin(lat), cos(lon) * c); }
+    d = rows[2 + from] * d;
+    if (kind == 3) return d.z > 1e-4f ? 0.5f + l[1].yz * d.xy / d.z : float2(-9);
+    // of all of it, then of the part that the picture holds (l[0].xz how much, l[0].y and l[1].x where it begins), then of the eye (l[2].x: 1 left, 2 right, 3 top, 4 bottom half)
+    float2 f = (float2(atan2(d.x, d.z) / (2 * M_PI_F) + 0.5f, atan2(d.y, length(d.xz)) / M_PI_F + 0.5f) - float2(l[0].y, l[1].x)) / l[0].xz;
+    uint part = uint(l[2].x);
+    if (part == 0) return f;
+    if (any(f < 0) || any(f > 1)) return float2(-9);
+    return part <= 2 ? float2(f.x * 0.5f + (part == 2 ? 0.5f : 0), f.y) : float2(f.x, f.y * 0.5f + (part == 4 ? 0.5f : 0));
+}
+// the picture goes on from its right border at its left one
+inline bool endless(constant float3x3* rows) { if (!(FC_BITS & 524288)) return false; uint k = uint(rows[1][2].z), part = uint(rows[1][2].x); return (k == 1 || k == 2) && rows[1][0].x == 1 && rows[1][0].z == 1 && (part == 0 || part >= 3); }
+inline float2 turned_uv(float2 uv, constant float3x3* rows, uint n, uint from) {
+    float3x3 l = rows[1]; if (l[2].z > 0) return around_uv(uv, rows, from, uint(l[2].z)); float4 k = float4(l[0], l[1].x); float2 f = l[1].yz; bool bends = l[2].x > 0, across = l[2].y > 0;
+    float3 h = rows[0] * float3(uv, 1); if (h.z <= 0) return float2(-9);
+    float2 p = h.xy / h.z; float3 d = bends ? lens_ray(p, k) : float3(p, 1);
+    rows += 2 + from;
+    float3 q = rows[n / 2] * d; if (!bends && q.z <= 0) return float2(-9);
+    float2 s = 0.5f + f * (bends ? lens_point(q, k) : q.xy / q.z);
+    if (n > 1) {
+        float r = saturate(across ? s.x : s.y) * float(n - 1); uint i = min(uint(r), n - 2); float3 a = rows[i] * d, b = rows[i + 1] * d;
+        q = mix(a, b, r - float(i)); if (!bends && q.z <= 0) return float2(-9);
+        s = 0.5f + f * (bends ? lens_point(q, k) : q.xy / q.z);
+    }
+    return s;
+}
+inline float2 steady_uv(float2 uv, constant float3x3* rows, uint n, uint from) {
+    if (FC_BITS & 524288) return turned_uv(uv, rows, n, from);
+    rows += from;
     float3 p = float3(uv, 1), q = rows[n / 2] * p; if (q.z <= 0) return float2(-9); float2 s = q.xy / q.z;
     if (n > 1) { float r = saturate(s.y) * float(n - 1); uint i = min(uint(r), n - 2); float3 a = rows[i] * p, b = rows[i + 1] * p; s = mix(a.xy / a.z, b.xy / b.z, r - float(i)); }
     return s;
@@ -525,17 +569,22 @@ inline float layer_cover(float3 uv, float2 g, constant LayerU& u, constant float
     float2 lo = (uv.xy - u.crop.xy) / soft + 0.5f, hi = (u.crop.zw - uv.xy) / soft + 0.5f;
     if (uv.z <= 0) return 0;
     float a = saturate(lo.x) * saturate(lo.y) * saturate(hi.x) * saturate(hi.y);
-    if (FC_BITS & 2048) { if (u.staySoft.y > 0) g *= u.staySoft.y; float2 s = steady_uv(uv.xy, rows, u.flags.x), l = s / g + 0.5f, h = (1.0f - s) / g + 0.5f; a *= saturate(l.x) * saturate(l.y) * saturate(h.x) * saturate(h.y); }
+    if ((FC_BITS & 2048) && !endless(rows)) { if (u.staySoft.y > 0) g *= u.staySoft.y; float2 s = steady_uv(uv.xy, rows, u.flags.x, 0), l = s / g + 0.5f, h = (1.0f - s) / g + 0.5f; a *= saturate(l.x) * saturate(l.y) * saturate(h.x) * saturate(h.y); }
     return a;
 }
 inline float dither_ign(float2 p) { return fract(52.9829189f * fract(dot(p, float2(0.06711056f, 0.00583715f)))); }
 // source colour (straight, source encoding) and source alpha at a layer uv
 inline float4 source_at(float2 uv, float2 dx, float2 dy, constant LayerU& u, constant float3x3* rows, constant float2* table, texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, texture2d<float> t3, texture2d<float> t4, texture2d<float> t5) {
     float2 p = uv, px = dx, py = dy; uint n = u.flags.x;
-    if (FC_BITS & 2048) { p = steady_uv(uv, rows, n); px = steady_uv(uv + dx, rows, n) - p; py = steady_uv(uv + dy, rows, n) - p; p = saturate(p); }
+    if (FC_BITS & 2048) { p = steady_uv(uv, rows, n, 0); px = steady_uv(uv + dx, rows, n, 0) - p; py = steady_uv(uv + dy, rows, n, 0) - p; if (endless(rows)) { px.x -= round(px.x); py.x -= round(py.x); p.x -= floor(p.x); } p = saturate(p); }
     float4 c = fetch(p, px, py, u, FC_KIND, FC_TAPS, table, t0, t1, t2);
+    if (endless(rows)) { // the last column lies beside the first one
+        float w = u.ext.z, x = p.x * w;
+        if (x < 0.5f) c = mix(fetch(float2(1 - 0.5f / w, p.y), px, py, u, FC_KIND, FC_TAPS, table, t0, t1, t2), fetch(float2(0.5f / w, p.y), px, py, u, FC_KIND, FC_TAPS, table, t0, t1, t2), x + 0.5f);
+        else if (x > w - 0.5f) c = mix(fetch(float2(1 - 0.5f / w, p.y), px, py, u, FC_KIND, FC_TAPS, table, t0, t1, t2), fetch(float2(0.5f / w, p.y), px, py, u, FC_KIND, FC_TAPS, table, t0, t1, t2), x - w + 0.5f);
+    }
     if (FC_BITS & 64) { // frame blending mixes light, not code values
-        if (FC_BITS & 2048) p = saturate(steady_uv(uv, rows + n, n));
+        if (FC_BITS & 2048) p = saturate(steady_uv(uv, rows, n, n));
         float4 d = fetch(p, px, py, u, FC_KIND, FC_TAPS, table, t3, t4, t5);
         float wc = c.a * (1 - u.ext.x), wd = d.a * u.ext.x, w = wc + wd;
         if (w > 1e-5f) c.rgb = tf_encode(FC_SRC_TF, u.srcTf.k, (tf_decode(FC_SRC_TF, u.srcTf.k, c.rgb) * wc + tf_decode(FC_SRC_TF, u.srcTf.k, d.rgb) * wd) / w);
@@ -565,7 +614,8 @@ inline float3 to_node(float3 v, constant LayerU& u) {
 }
 
 // light rendered for the display, and the way back
-inline float3 rendered(constant LayerU& u, constant float* aces, float3 l) { return FC_BITS & 65536 ? aces2_apply(u.drt, aces, l) : drt_apply(u.drt, l); }
+//@@OCIO@@
+inline float3 rendered(constant LayerU& u, constant float* aces, float3 l) { if (FC_BITS & 262144) return ocio_run(aces + u.drt.light, u.drt, aces, l); return FC_BITS & 65536 ? aces2_apply(u.drt, aces, l) : drt_apply(u.drt, l); }
 inline float3 unrendered(constant LayerU& u, constant float* aces, float3 l) { return FC_BITS & 65536 ? u.fromDisplay * aces2_unrender(u.drt, aces, saturate(l)) : drt_inverse(u.drt, u.fromDisplay, l); }
 
 struct FOut { float4 c [[color(0)]]; };
@@ -674,7 +724,7 @@ kernel void matte_cs(constant LayerU& u [[buffer(0)]], constant float3x3* steady
     uint n = uint(clamp(ceil(max(length((ux.xy - uv.xy) * z), length((uy.xy - uv.xy) * z)) - 0.25f), 1.0f, 4.0f)); float m = 0;
     for (uint j = 0; j < n; j++) for (uint i = 0; i < n; i++) {
         float2 q = uv.xy + (ux.xy - uv.xy) * ((float(i) + 0.5f) / float(n) - 0.5f) + (uy.xy - uv.xy) * ((float(j) + 0.5f) / float(n) - 0.5f);
-        if (FC_BITS & 2048) q = steady_uv(q, steady, u.flags.x);
+        if (FC_BITS & 2048) q = steady_uv(q, steady, u.flags.x, 0);
         if (uv.z > 0 && all(q >= 0) && all(q <= 1)) m += n == 1 ? mask_at(mask, q) : mask.sample(sLin, q).r;
     }
     out.write(float4(m / float(n * n)), g);

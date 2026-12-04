@@ -188,8 +188,7 @@ fn le(b: &[u8], at: usize, n: usize) -> Result<u64> {
 }
 impl Reader {
     pub fn open(path: &Path) -> Result<Reader> {
-        let mut f = File::open(path).map_err(|e| anyhow!("{}: {}", path.display(), crate::walk::why(&e)))?;
-        let len = f.metadata()?.len();
+        let (mut f, len) = pn_base::bounded::open(path).map_err(|e| anyhow!("{}: {}", path.display(), crate::walk::why(&e)))?;
         let entries = directory(&mut f, len).with_context(|| format!("{} is not a package that can be read", path.display()))?;
         Ok(Reader { f, len, entries })
     }

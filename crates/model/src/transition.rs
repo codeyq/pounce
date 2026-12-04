@@ -73,6 +73,15 @@ pub fn own_ease(kind: &str) -> Ease {
     }
 }
 
+/// What a transition can be set to: of one that is a composition, what that publishes.
+pub fn schema(p: &Project, t: &Transition) -> Option<&'static crate::params::ParamSchema> {
+    match t.comp {
+        0 => schemas::transition(&t.kind),
+        c => p.comp(c).map(|g| g.published_schema()),
+    }
+}
+/// The type of a transition that is a composition.
+pub const COMP: &str = "comp";
 /// The media item whose brightness drives a transition ("media:7" in its parameters). An item and not a file: it is found again, archived and counted
 /// as used like every other.
 pub fn picture(t: &Transition) -> Option<Id> {

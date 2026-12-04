@@ -895,7 +895,7 @@ fn values_are_nothing_outside_of_their_domain() {
         let seq = p.seq(s).unwrap().clone();
         let (tr, clip) = (seq.video[0].clone(), seq.video[0].clips[0].clone());
         let space = plan.out;
-        let f = For { clip: &clip, fx: None, seq_t: Time::ZERO, depth: 0, space: Light::new(space, false, None), echo: false };
+        let f = For { clip: &clip, fx: None, seq_t: Time::ZERO, depth: 0, space: Light::new(space, false, None), echo: false, sides: false };
         let cp = plan.comp(&tr, c, &f).unwrap();
         (plan, cp)
     };

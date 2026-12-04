@@ -5,9 +5,11 @@ mod avf;
 mod avi;
 mod cache;
 mod cadence;
+mod cdng;
 mod cf;
 mod cineon;
 mod convert;
+mod dav1d;
 mod decoders;
 mod dnx_alpha;
 mod dpx;
@@ -21,14 +23,16 @@ pub mod ident;
 mod image;
 mod intra;
 mod lines;
+mod lottie;
 mod jpegs;
-mod layers;
+pub(crate) mod layers;
 mod movie;
 mod nal;
 mod plain;
 pub mod power;
 mod raw;
 mod runs;
+mod soft;
 mod source;
 mod stamp;
 mod stills;
@@ -116,7 +120,7 @@ fn shared<T>(slots: impl Fn(&mut Registry) -> &mut Slots<T>, key: VideoKey, open
 fn open_movie(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<movie::Movie>> {
     let mut tries = 0;
     loop {
-        let key = VideoKey { file: FileId::of(path)?, stream, opts: OpenOptions { decode: Decode::default(), view: View::default(), ..o } };
+        let key = VideoKey { file: FileId::of(path)?, stream, opts: OpenOptions { decode: Decode { eye: o.decode.eye, ..Decode::default() }, view: View::default(), ..o } };
         let m = shared(|r| &mut r.movies, key.clone(), |id| Ok(movie::Movie::new(id, track::VTrack::open(path, stream)?, o)))?;
         tries += 1;
         // what was opened is what it is called (not where somebody writes all the time)
@@ -145,7 +149,7 @@ fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Video
     let decode = o.decode.source();
     let how = stills::meant(path, &decode)?;
     // (a picture of a sequence has the shape of the sequence)
-    let view = if matches!(how, Pictures::Run { .. }) || !vector::is_vector(path) { View::default() } else { o.view };
+    let view = if matches!(how, Pictures::Run { .. }) || !(vector::is_vector(path) || lottie::is_lottie(path)) { View::default() } else { o.view };
     let opts = OpenOptions { downscale: 0, decode: Decode { pictures: how, ..decode }, view };
     // a run of which one picture went, came or was made again is a different source; its identity is taken before its files are looked for
     let file = match how {
@@ -157,6 +161,7 @@ fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Video
     Ok(shared(|r| &mut r.stills, key, |id| stills::Stills::open(id, path, how, f, &opts))?)
 }
 pub use audio::{conforming, forget as forget_audio};
+pub use lottie::is_lottie;
 pub use vector::is_vector;
 pub use crypto::{CryptoLayer, Cryptomatte, cryptomatte};
 /// The first picture of the image sequence that a path stands for, when it is none by itself.
@@ -169,11 +174,15 @@ pub fn first_of_run(path: &Path, how: Pictures) -> Option<std::path::PathBuf> {
 }
 pub use stills::{is_film, is_image, new_beside, other_shapes};
 pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
+    if let Some(s) = cdng::size(path) {
+        return Some(s);
+    }
     pn_gpu::autorelease(|| image::facts(path).ok().map(|x| (x.w, x.h)))
 }
 pub use movie::Work;
 pub use wait::{Ticket, need};
 pub use write::animation::{Animation, animation_size};
+pub use write::package::{Whole as WholeHls, problem as container_problem};
 pub use write::sound as write_sound;
 pub use write::encoder::level_problem;
 pub use write::parallel::{Split, engines};
@@ -221,6 +230,7 @@ pub fn key_frame_off(path: &Path, stream: u32, t: Time) -> Result<Time> {
 }
 pub use decoders::list as decoders;
 pub use layers::list as layers;
+pub use layers::kept as layers_kept;
 pub fn develops(model: &str) -> bool {
     raw::supports(model)
 }
@@ -228,11 +238,20 @@ pub use runs::{run_of, runs};
 pub fn poster(path: &Path, stream: u32, t: Time, exact: bool) -> Result<FrameRef> {
     thumb::poster(path, stream, t, exact)
 }
+pub fn stored_image(data: &[u8], most: usize) -> Result<Image> {
+    image::stored(data, most)
+}
 pub fn load_image(p: &Path) -> Result<Image> {
     image::load(p)
 }
 pub fn save_image(p: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()> {
     image::save(p, img, f, quality)
+}
+pub fn encode_said(img: &Image, f: ImageFormat, quality: f32, said: &Said) -> Result<Vec<u8>> {
+    image::encode_said(img, f, quality, said)
+}
+pub fn says(path: &Path) -> Result<std::collections::BTreeMap<String, String>> {
+    image::says(path)
 }
 pub fn encode_image(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
     image::encode(img, f, quality)

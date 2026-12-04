@@ -139,7 +139,7 @@ impl Reader<'_, '_> {
                 .iter()
                 .map(|c| Clip { kind: ClipKind::Title, media: 0, sequence: 0, ..(**c).clone() })
                 .collect();
-            d.subs.push(TrackDraft { track, clips, cuts: vec![] });
+            d.subs.push(TrackDraft { track, clips, ..Default::default() });
         }
     }
     fn track(&mut self, v: &Value, audio: bool, angles: bool) -> TrackDraft {
@@ -255,7 +255,7 @@ impl Reader<'_, '_> {
             tr
         });
         let others = self.others(&[("item", v)], "a transition");
-        Some(Cut { at, before, after, tr: Transition { others, ..tr } })
+        Some(Cut { at, before, after, tr: Transition { others, ..tr }, told: false })
     }
 
     // ---- clips

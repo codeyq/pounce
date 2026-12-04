@@ -122,6 +122,8 @@ pub struct Inner {
     id: u32,
     t: VTrack,
     downscale: u8,
+    /// Of a recording of both eyes: which one.
+    eye: u8,
     st: Mutex<State>,
     cv: Condvar,
     /// 0 unknown, 1 hardware, 2 software.
@@ -264,6 +266,7 @@ impl Movie {
             i: Arc::new(Inner {
                 id,
                 downscale: o.downscale.max(1),
+                eye: if t.desc.spatial && o.decode.eye > 0 { o.decode.eye | if t.desc.crossed { vt::CROSSED } else { 0 } } else { 0 },
                 thin: Thin::of(&t),
                 reads: Reads::default(),
                 work: Default::default(),
@@ -538,13 +541,15 @@ impl Inner {
 }
 
 #[cfg(test)]
+pub(super) use tests::ALONE;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Ask;
     use std::process::Command;
     use std::sync::Weak;
     /// The tests make decoders misbehave for all of them.
-    pub(super) static ALONE: Mutex<()> = Mutex::new(());
+    pub(in crate::imp) static ALONE: Mutex<()> = Mutex::new(());
     /// The watchdog in ms: longer than any load can take, but where it is what is tested.
     pub(super) static WATCH: AtomicU64 = AtomicU64::new(120_000);
     struct Watch;

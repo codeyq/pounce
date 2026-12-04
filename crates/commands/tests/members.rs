@@ -166,6 +166,8 @@ fn cases() -> Vec<Of> {
             ("v", Other(json!(50), vec![json!(true), json!("x"), json!([1, 2]), json!({})])), ("at", Moment), ("to", Moment), ("interp", Word("hold")), ("ease", Other(json!([0, 0, 1, 1]), vec![json!([0, 1]), json!(["a", 0, 1, 1]), json!(5), json!(true)])),
             ("enabled", Switch), ("handles", Other(json!({"out": 1, "in": -1}), vec![json!(true), json!("x"), json!([1]), json!({"no": 1})])), ("remove", Other(json!(false), vec![json!(1), json!("yes")])), ("copy", Other(json!(false), vec![json!(1), json!("yes")])), ("add", Other(json!(true), vec![json!(1), json!("yes")])), ("param", Word("opacity")),
         ]),
+        of("keyframe", "params", json!({"op": "modifier", "target": "clip:10", "param": "opacity", "type": "shake", "dry_run": true}), json!({}), vec![("speed", Num(0.0, 1000.0)), ("smooth", Num(0.0, 1.0))]),
+        of("title", "mapping", json!({"op": "from_clips", "clips": ["clip:10"], "dry_run": true}), json!({"text": "x"}), vec![("text", Text("{clip}")), ("size", Other(json!("50"), vec![json!(true), json!([1]), json!("big"), json!({})])), ("name", Text("x"))]),
         of("fx", "values", json!({"op": "add", "target": "clip:10", "type": "gaussian_blur", "dry_run": true}), json!({}), fx(vec![("radius", Num(0.0, 500.0)), ("axis", Word("both"))])),
         of("transition", "values", json!({"op": "set", "clips": ["clip:11"], "type": "dip_to_color", "dur": "10f", "dry_run": true}), json!({}), vec![("color", Other(json!("#000000"), vec![json!(true), json!("black"), json!(5), json!([1, "a", 1])]))]),
         of("title", "values", json!({"op": "set", "clips": ["clip:12"], "dry_run": true}), json!({}), vec![("size", Num(1.0, 2000.0)), ("align", Word("left")), ("shadow", Switch), ("color", Other(json!("#ffffff"), vec![json!(true), json!("white"), json!(5)]))]),
@@ -222,12 +224,22 @@ const EXEMPT: &[(&str, &str)] = &[
     ("variables", "values"),
     // it comes from compare and is held by its hashes: one that was changed is refused (a_difference_that_is_applied_gives_the_other_state)
     ("diff", "patch"),
+    // clips of two timelines, which the command looks for (b_trace)
+    ("grade", "choose"),
     // any word is a term (captions_are_translated_by_the_caller)
     ("subtitle", "glossary"),
     // a preset of an ingest checks its own words and kinds (b_ingest)
     ("media_manage", "values"),
+    // any word is the name of a loader of a template; which are, and which media are there, is in b_comp_template
+    ("fx", "media"),
+    ("transition", "media"),
+    // the keys of conflicts, which are there or not: b_collab.rs and b_sharing.rs
+    ("project", "resolve"),
+    ("collab", "resolve"),
     // any word is the name of a person
     ("media_analyze", "names"),
+    // parameters of nodes, and words of its own (b_photo: values_are_checked)
+    ("photo", "values"),
 ];
 fn free(p: &Value) -> bool {
     let open = |v: &Value| v["type"] == "object" && v["properties"].is_null();

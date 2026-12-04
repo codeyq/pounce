@@ -118,11 +118,21 @@ pub struct Steps {
     /// The state after the last of them.
     last: Value,
     lines: usize,
+    /// Of projects that are open beside this one.
+    beside: std::collections::HashMap<u64, Steps>,
 }
 impl Steps {
     /// Append what is new; start over when the file does not fit the document.
     pub fn write(&mut self, doc: &pn_model::Document) -> Result<()> {
-        let file = file_of(&doc.snapshot());
+        let now = doc.snapshot();
+        let file = file_of(&now);
+        // (the steps of a project that is locked are in no file)
+        if now.sealed.is_some() {
+            *self = Steps { beside: std::mem::take(&mut self.beside), ..Default::default() };
+            let _ = std::fs::remove_file(&file);
+            return Ok(());
+        }
+        self.follow(doc);
         if self.opened != doc.opened() || self.file.as_os_str().is_empty() {
             // another project was opened, by an agent perhaps
             if let Err(e) = self.bring_back(doc) {
@@ -164,6 +174,31 @@ impl Steps {
         f.write_all(out.as_bytes())?;
         Ok(())
     }
+    /// Another project may have the place: what is written of each is known.
+    fn follow(&mut self, doc: &pn_model::Document) {
+        let now = doc.opened();
+        if self.opened == now {
+            return;
+        }
+        let mut beside = std::mem::take(&mut self.beside);
+        let was = std::mem::take(self);
+        if !was.file.as_os_str().is_empty() {
+            beside.insert(was.opened, Steps { last: Value::Null, ..was });
+        }
+        let open: Vec<u64> = doc.open_projects().into_iter().map(|p| p.id).collect();
+        beside.retain(|k, _| open.contains(k));
+        if let Some(mut s) = beside.remove(&now) {
+            // (what the last step in the file led to; without it the file is written anew)
+            let hist = doc.history();
+            let last = s.serials.last().and_then(|k| hist.iter().position(|i| key(i) == *k)).and_then(|i| doc.state(i)).and_then(|p| value_of(&p).ok());
+            match last {
+                Some(v) => s.last = v,
+                None => s.serials.clear(),
+            }
+            *self = s
+        }
+        self.beside = beside;
+    }
     fn rewrite(&mut self, doc: &pn_model::Document, file: PathBuf) -> Result<()> {
         // a state that cannot be read back is no step any more: then once more without it
         let mut r = Ok(());
@@ -177,7 +212,7 @@ impl Steps {
         r
     }
     fn rewrite_once(&mut self, doc: &pn_model::Document, file: &Path) -> Result<()> {
-        *self = Steps { file: file.into(), opened: doc.opened(), ..Default::default() };
+        *self = Steps { file: file.into(), opened: doc.opened(), beside: std::mem::take(&mut self.beside), ..Default::default() };
         let (items, skip) = newest(doc);
         let mut out = String::new();
         for (i, e) in items.iter().enumerate() {
@@ -203,7 +238,7 @@ impl Steps {
     // -------------------------------------------------------------- reading
     /// The project was opened: put the steps of earlier sessions around its state. Returns how many came back.
     pub fn bring_back(&mut self, doc: &pn_model::Document) -> Result<usize> {
-        *self = Steps { opened: doc.opened(), ..Default::default() };
+        *self = Steps { opened: doc.opened(), beside: std::mem::take(&mut self.beside), ..Default::default() };
         let Some(first) = doc.history().first().map(|i| i.serial) else { return Ok(0) };
         let p = doc.state(0).context("the history changed")?;
         let path = file_of(&p);
@@ -265,7 +300,7 @@ impl Steps {
         let adopted = if hist.len() == n + 1 + m { n + 1 + m } else { n + 1 };
         let mut serials = vec![(0, 0); from];
         serials.extend(hist.iter().take(adopted).map(key));
-        *self = Steps { file: path.clone(), opened: doc.opened(), serials, last: state, lines: count };
+        *self = Steps { file: path.clone(), opened: doc.opened(), serials, last: state, lines: count, beside: std::mem::take(&mut self.beside) };
         if adopted < n + 1 + m {
             let mut f = std::fs::OpenOptions::new().append(true).open(&path)?;
             f.write_all(format!("{}\n", json!({"cut": k + 1})).as_bytes())?;

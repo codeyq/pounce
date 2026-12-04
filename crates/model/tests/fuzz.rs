@@ -692,13 +692,15 @@ impl World {
                 assert!(on == t.id || carried, "{}: {} left {label}", at(), c.id);
                 if retimed && c.link != 0 { continue }
                 // (an insert cuts those that are linked to what it falls into: the other part is there too)
-                let goes_on = |m: &&ClipRef| a.clip(m.id).is_none() && m.start > n.start && m.key_origin == n.key_origin + n.dur && m.dur == c.dur - n.dur;
+                // (and loses an end of it where another one is in its way, which is told of it)
+                let less = |m: &ClipRef| report.shortened.contains(&m.id) && m.key_origin >= n.key_origin + n.dur && m.key_origin + m.dur <= c.key_origin + c.dur;
+                let goes_on = |m: &&ClipRef| a.clip(m.id).is_none() && m.start > n.start && (m.key_origin == n.key_origin + n.dur && m.dur == c.dur - n.dur || less(m));
                 let rest = b.track(t.id).unwrap().clips.iter().find(|m| opens && n.dur < c.dur && c.link != 0 && goes_on(m));
                 let (lost, head) = (c.dur - n.dur - rest.map_or(Time::ZERO, |m| m.dur), n.key_origin - c.key_origin);
                 // (one whose edge is the edge of its clip is trimmed with it)
                 let with_edge = c.link != 0 && then.iter().filter(|x| x.2.link == c.link).any(|x| b.clip(x.2.id).is_some_and(|y| x.2.end() == c.end() && y.end() == n.end() || x.2.start == c.start && y.start == n.start));
                 if with_edge && lost.0 != 0 && !report.shortened.contains(&c.id) { continue }
-                assert!(lost.0 == 0 || lost.0 > 0 && report.shortened.contains(&c.id), "{}: {} on {label} is {:?}, it was {:?}", at(), c.id, n.dur, c.dur);
+                assert!(lost.0 == 0 || lost.0 > 0 && (report.shortened.contains(&c.id) || rest.is_some_and(|m| less(m))), "{}: {} on {label} is {:?}, it was {:?}\nbefore {}after  {}", at(), c.id, n.dur, c.dur, detail_of(a), detail_of(b));
                 assert!(head.0 >= 0 && head <= lost, "{}: {} on {label} says something else: {head:?} of {lost:?}", at(), c.id);
                 let by = content(n) - content(c);
                 // (several ripples, one after the other: what it lies over changes between them)

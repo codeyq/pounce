@@ -14,6 +14,10 @@ use std::borrow::Cow;
 
 #[path = "more.rs"]
 mod more;
+#[path = "stream.rs"]
+mod stream;
+#[path = "space.rs"]
+mod space;
 
 /// A node of a graph inside of the composition (0) or of one of its groups, at a time.
 type Key = (usize, Id, Time);
@@ -32,6 +36,8 @@ pub(crate) struct For<'a> {
     pub space: Light,
     /// For an effect that looks at other frames: no further looking around.
     pub echo: bool,
+    /// It is a transition: its inputs are the picture before and the one after.
+    pub sides: bool,
 }
 struct Build<'a, 'p> {
     plan: &'p mut Plan,
@@ -84,31 +90,34 @@ impl Plan {
         let project = self.project.clone();
         let seq = self.seq.clone();
         let g = project.comps.get(&comp)?;
-        let user = User::new(&project, of.clip, of.fx.map(|f| f.id), comp, of.seq_t);
-        let given = match of.fx {
-            Some(f) => &f.params,
-            None => &of.clip.gen_params,
-        };
-        let published = g.published.iter().any(|x| given.find(&x.id).is_some()) || given.has_links();
-        let inner = g.all_nodes().iter().any(|n| n.inner.is_some() && !n.params.is_empty());
-        let eval = (published || inner || pn_model::links::comp_linked(g)).then(|| Eval::of_comp(&project, &seq, user));
-        let (w, h) = (self.opts.w as f64, self.opts.h as f64);
-        let fd = self.seq.rate.frame_dur();
-        let step = if user.speed.abs() < 1e-9 { fd } else { fd.mul_f64(user.speed.abs()) };
-        let c = &self.project.color;
-        let text = format!(
-            "{} {} {} {:?} {:?} {} {:?}",
-            self.opts.w,
-            self.opts.h,
-            self.opts.proxy,
-            // (all of it: whatever is chosen there may be of the picture)
-            c.rendered(),
-            self.out,
-            self.peak,
-            (of.space.space, of.space.scene, self.opts.quality)
-        );
-        let seed = hash64(text.as_bytes(), 0x736565);
-        let mut b = Build {
+        Some(self.graphed(tr, &project, &seq, g, of, None))
+    }
+    /// A title whose letters are bodies: as the graph that it stands for.
+    pub(crate) fn title_body(&mut self, tr: &TrackRef, of: &For, params: &ParamSet) -> CompPlan {
+        let (project, seq) = (self.project.clone(), self.seq.clone());
+        let g = Comp { name: "3D".into(), nodes: vec![CompNode { params: params.clone(), ..CompNode::new(1, "3d.text") }], ..Default::default() };
+        self.graphed(tr, &project, &seq, &g, of, Some(params))
+    }
+    /// The camera of a node (of one, or of what is drawn with one) at a moment.
+    pub(crate) fn comp_camera(&mut self, tr: &TrackRef, comp: Id, node: Id, of: &For) -> Option<pn_three::Camera> {
+        let (project, seq) = (self.project.clone(), self.seq.clone());
+        let g = project.comps.get(&comp)?;
+        let path = g.path_to(node)?;
+        let user = User::new(&project, of.clip, None, comp, of.seq_t);
+        let eval = (pn_model::links::comp_linked(g) || !of.clip.gen_params.is_empty() || path.len() > 1).then(|| Eval::of_comp(&project, &seq, user));
+        let size = (self.opts.w as f64, self.opts.h as f64);
+        let step = self.seq.rate.frame_dur();
+        let mut b = self.builder(tr, &seq, g, of, eval, user, 0, size, step);
+        let mut scope = 0;
+        for id in &path[..path.len().saturating_sub(1)] {
+            let n = b.scopes[scope].graph.node(*id)?;
+            scope = b.enter(scope, n)?
+        }
+        b.camera_of(scope, node, user.ct)
+    }
+    fn builder<'a, 'p>(&'p mut self, tr: &'a TrackRef, seq: &Sequence, g: &'a Comp, of: &'a For<'a>, eval: Option<Eval<'a>>, user: User<'a>, seed: u64, (w, h): (f64, f64), step: Time) -> Build<'a, 'p> {
+        let _ = seq;
+        Build {
             plan: self,
             of,
             tr,
@@ -128,13 +137,48 @@ impl Plan {
             seed,
             echo_at: vec![],
             disk: HashSet::new(),
+        }
+    }
+    /// `title`: the title that the graph's only node is.
+    fn graphed(&mut self, tr: &TrackRef, project: &Project, seq: &Sequence, g: &Comp, of: &For, title: Option<&ParamSet>) -> CompPlan {
+        let comp = g.id;
+        let user = User::new(project, of.clip, of.fx.map(|f| f.id), comp, of.seq_t);
+        let given = match of.fx {
+            Some(f) => &f.params,
+            None => &of.clip.gen_params,
         };
-        let mut out = b.run(0, g.output, user.ct);
+        let published = g.published.iter().any(|x| given.find(&x.id).is_some()) || given.has_links();
+        let inner = g.all_nodes().iter().any(|n| n.inner.is_some() && !n.params.is_empty());
+        let eval = (title.is_none() && (published || inner || pn_model::links::comp_linked(g))).then(|| Eval::of_comp(project, seq, user));
+        let (w, h) = (self.opts.w as f64, self.opts.h as f64);
+        let fd = self.seq.rate.frame_dur();
+        let step = if user.speed.abs() < 1e-9 { fd } else { fd.mul_f64(user.speed.abs()) };
+        let c = &self.project.color;
+        let text = format!(
+            "{} {} {} {:?} {:?} {} {:?}",
+            self.opts.w,
+            self.opts.h,
+            self.opts.proxy,
+            // (all of it: whatever is chosen there may be of the picture)
+            c.rendered(),
+            self.out,
+            self.peak,
+            (of.space.space, of.space.scene, self.opts.quality)
+        );
+        let seed = hash64(text.as_bytes(), 0x736565);
+        let mut b = self.builder(tr, seq, g, of, eval, user, seed, (w, h), step);
+        let mut out = match title {
+            Some(p) => b.titled(p, user.ct),
+            None => b.run(0, g.output, user.ct),
+        };
         // no output: the effect changes nothing
         if g.output == 0 && of.fx.is_some() {
             out = b.input(user.ct)
         }
-        // what is looked at alone (a mask, a shape): as a picture of it
+        // what is looked at alone (a mask, a shape, a thing in space): as a picture of it
+        if let Some(v) = b.looked_at_alone(0, g.output, user.ct) {
+            out = v
+        }
         if let Some(g) = b.geo.get(&(0, g.output, user.ct)).cloned() {
             out = b.covered(&g, 0.0)
         }
@@ -150,7 +194,7 @@ impl Plan {
         }
         let ir = std::mem::take(&mut b.ir);
         let disk = std::mem::take(&mut b.disk);
-        Some(CompPlan { name: g.name.clone(), ir, out, space: of.space, warnings, fx: of.fx.map(|f| f.id), disk })
+        CompPlan { name: g.name.clone(), ir, out, space: of.space, warnings, fx: of.fx.map(|f| f.id), disk }
     }
 }
 impl<'a> Build<'a, '_> {
@@ -462,6 +506,14 @@ impl<'a> Build<'a, '_> {
         self.ir.layers.push(s);
         self.ir.push(Op::Layer(self.ir.layers.len() - 1), &[], &[], false, rod)
     }
+    /// A picture of a transition.
+    fn side(&mut self, stream: u32) -> Vid {
+        match stream {
+            0 => self.ir.push(Op::Input(None), &[], &[], false, self.frame),
+            1 => self.ir.push(Op::Input(Some(AFTER)), &[], &[], false, self.frame),
+            _ => self.empty(),
+        }
+    }
     /// The picture the effect works on, at a time.
     fn input(&mut self, t: Time) -> Vid {
         if self.of.fx.is_none() {
@@ -600,6 +652,7 @@ impl<'a> Build<'a, '_> {
                         _ => self.empty(),
                     }
                 }
+                None if self.of.sides => self.side(n.stream),
                 None => self.input(t),
             };
         }
@@ -664,6 +717,11 @@ impl<'a> Build<'a, '_> {
                     dur: long,
                     ..Default::default()
                 };
+                if titles::body::is_body(&set) {
+                    let p = titles::with_runs(&set, &clip).into_owned();
+                    let v = self.titled(&p, t);
+                    return self.over(below, v, mask);
+                }
                 let v = self.drawn(clip, Content::Title, t, Some(hash));
                 self.over(below, v, mask)
             }

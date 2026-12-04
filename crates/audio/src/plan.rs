@@ -28,14 +28,7 @@ impl FadeCurve {
     }
     /// Rising gain for x in 0..1; the falling side of a crossfade is `gain(1 - x)`.
     pub fn gain(self, x: f64) -> f32 {
-        let x = x.clamp(0.0, 1.0);
-        (match self {
-            FadeCurve::Linear => x,
-            FadeCurve::EqualPower => (x * std::f64::consts::FRAC_PI_2).sin(),
-            FadeCurve::SCurve => 0.5 - 0.5 * (x * std::f64::consts::PI).cos(),
-            FadeCurve::Exponential => (1000f64.powf(x) - 1.0) / 999.0,
-            FadeCurve::Logarithmic => (1.0 + 9.0 * x).log10(),
-        }) as f32
+        pn_model::heard::fade(self as i32, x) as f32
     }
 }
 /// A fade between two (fractional) timeline samples.
@@ -449,46 +442,21 @@ pub(crate) fn compile_pair(p: &Project, track: &Track, pair: u8, rate: u32, edge
     };
     let pieces: Vec<Option<Identity>> = clips.iter().map(|c| piece(p, c, track.feed.format, which, rate, rest)).collect();
     let micro = (edge * rate as f64).round() as i64;
-    let touching = |i: usize| i > 0 && clips[i - 1].end() == clips[i].start;
-    let pair = |i: usize| if touching(i) { pieces[i - 1].as_ref().zip(pieces[i].as_ref()) } else { None };
-    let through = |i: usize| pair(i).is_some_and(|(a, b)| a.same(b));
-    let head = |i: usize| clips[i].head.as_ref().filter(|t| t.dur.0 > 0 && !t.off);
+    let cuts = Cuts { clips, pieces: &pieces };
+    let touching = |i: usize| cuts.touching(i);
+    let pair = |i: usize| cuts.pair(i);
+    let through = |i: usize| cuts.through(i);
+    let head = |i: usize| cuts.head(i);
     let fade_curve = |c: &Clip, idx: usize| FadeCurve::from_index(c.audio.i(sch, idx, c.key_origin));
-    let same_curves = |a: &Clip, b: &Clip| {
-        let same = |i: usize| fade_curve(a, i) == fade_curve(b, i);
-        (b.fade_in.0 <= 0 || same(ca::FADE_IN_CURVE)) && (a.fade_out.0 <= 0 || same(ca::FADE_OUT_CURVE))
-    };
-    // the same source goes on, and a fade that lies on the cut
-    let on = |i: usize| through(i) && head(i).is_none() && pn_model::through::fades_go_on(&clips[i - 1], &clips[i]);
-    let merge = |i: usize| {
-        on(i)
-            && same_fx(&clips[i - 1].afx, &clips[i].afx)
-            && same_curves(&clips[i - 1], &clips[i])
-    };
-    // how long the parts are that are heard as one, up to the cut before clip i and from it on
-    let ends = |i: usize| -> Time {
-        let mut k = i - 1;
-        while k > 0 && merge(k) {
-            k -= 1
-        }
-        clips[i].start - clips[k].start
-    };
-    let begins = |i: usize| -> Time {
-        let mut k = i;
-        while k + 1 < clips.len() && merge(k + 1) {
-            k += 1
-        }
-        clips[k].end() - clips[i].start
-    };
-    // crossfade region at the cut before clip i
+    let on = |i: usize| cuts.on(i);
+    let merge = |i: usize| cuts.merge(i);
+    // crossfade region at the cut before clip i: as long as the parts that are heard as one on either side (what is written for others says the same)
     let cross = |i: usize| -> Option<Ramp> {
         pair(i)?;
         let t = head(i)?;
-        let al = t.align.clamp(0.0, 1.0) as f64;
-        let before = Time((t.dur.0 as f64 * al).round() as i64).min(ends(i));
-        let after = (t.dur - before).min(begins(i));
-        let curve = if through(i) { FadeCurve::Linear } else { transition_curve(t) };
-        Some(Ramp { x0: samples(clips[i].start - before, rate), x1: samples(clips[i].start + after, rate), curve })
+        let x = pn_model::crossfade::cross(clips, i, &through, &merge)?;
+        let curve = if x.straight { FadeCurve::Linear } else { transition_curve(t) };
+        Some(Ramp { x0: samples(clips[i].start - x.before, rate), x1: samples(clips[i].start + x.after, rate), curve })
     };
     // the same source continues but level structure or effects differ: a tiny equal-gain crossfade using the handle
     let splice = |i: usize| -> Option<Ramp> {
@@ -515,12 +483,8 @@ pub(crate) fn compile_pair(p: &Project, track: &Track, pair: u8, rate: u32, edge
         if let Some(r) = cross(i).or_else(|| splice(i)) {
             a = r.x0.ceil() as i64;
             rise = Some(r);
-        } else if let Some(t) = head(i) {
-            rise = Some(Ramp {
-                x0: samples(first.start, rate),
-                x1: samples(first.start + t.dur.min(last.end() - first.start), rate),
-                curve: transition_curve(t),
-            });
+        } else if let Some((t, n)) = head(i).zip(pn_model::crossfade::from_nothing(clips, i, &merge)) {
+            rise = Some(Ramp { x0: samples(first.start, rate), x1: samples(first.start + n, rate), curve: transition_curve(t) });
         } else if first.fade_in.0 > 0 {
             // (over the whole of the fade, also where a cut fell into it)
             let (from, long) = first.fade_in_run();
@@ -540,12 +504,8 @@ pub(crate) fn compile_pair(p: &Project, track: &Track, pair: u8, rate: u32, edge
         if let Some(r) = (j + 1 < clips.len()).then(|| cross(j + 1).or_else(|| splice(j + 1))).flatten() {
             b = r.x1.ceil() as i64;
             fall = Some(r);
-        } else if let Some(t) = last.tail.as_ref().filter(|t| t.dur.0 > 0 && !t.off && !next_touches) {
-            fall = Some(Ramp {
-                x0: samples(last.end() - t.dur.min(last.end() - first.start), rate),
-                x1: samples(last.end(), rate),
-                curve: transition_curve(t),
-            });
+        } else if let Some((t, n)) = last.tail.as_ref().filter(|_| !next_touches).zip(pn_model::crossfade::to_nothing(clips, i, j)) {
+            fall = Some(Ramp { x0: samples(last.end() - n, rate), x1: samples(last.end(), rate), curve: transition_curve(t) });
         } else if last.fade_out.0 > 0 {
             let (to, long) = last.fade_out_run();
             fall = Some(Ramp {
@@ -576,6 +536,47 @@ pub(crate) fn compile_pair(p: &Project, track: &Track, pair: u8, rate: u32, edge
         i = j + 1;
     }
     out
+}
+
+/// The transitions of sound of a track as the mixer plays them (by the clip whose head each is): how far each reaches, and which go straight because one
+/// sound goes on through them. What is turned over for other programmes is written by it.
+pub fn crossfades(p: &Project, track: &Track, rate: u32) -> Vec<(Id, pn_model::crossfade::Cross)> {
+    let pieces: Vec<Option<Identity>> = track.clips.iter().map(|c| piece(p, c, track.feed.format, 0, rate, 0.0)).collect();
+    let cuts = Cuts { clips: &track.clips, pieces: &pieces };
+    (1..track.clips.len())
+        .filter(|i| cuts.pair(*i).is_some())
+        .filter_map(|i| pn_model::crossfade::cross(&track.clips, i, &|k| cuts.through(k), &|k| cuts.merge(k)).map(|x| (track.clips[i].id, x)))
+        .collect()
+}
+/// What the mixer finds at the cut before clip i of a track: whose sound goes on, and what is heard as one there (a blade cut vanishes).
+struct Cuts<'a> {
+    clips: &'a [Arc<Clip>],
+    pieces: &'a [Option<Identity>],
+}
+impl Cuts<'_> {
+    fn touching(&self, i: usize) -> bool {
+        i > 0 && self.clips[i - 1].end() == self.clips[i].start
+    }
+    fn pair(&self, i: usize) -> Option<(&Identity, &Identity)> {
+        if self.touching(i) { self.pieces[i - 1].as_ref().zip(self.pieces[i].as_ref()) } else { None }
+    }
+    fn through(&self, i: usize) -> bool {
+        self.pair(i).is_some_and(|(a, b)| a.same(b))
+    }
+    fn head(&self, i: usize) -> Option<&Transition> {
+        self.clips[i].head.as_ref().filter(|t| t.dur.0 > 0 && !t.off)
+    }
+    /// The same source goes on, and a fade that lies on the cut.
+    fn on(&self, i: usize) -> bool {
+        self.through(i) && self.head(i).is_none() && pn_model::through::fades_go_on(&self.clips[i - 1], &self.clips[i])
+    }
+    fn merge(&self, i: usize) -> bool {
+        let sch = schemas::clip_audio();
+        let (a, b) = (&self.clips[i - 1], &self.clips[i]);
+        let curve = |c: &Clip, idx: usize| FadeCurve::from_index(c.audio.i(sch, idx, c.key_origin));
+        let same_curves = (b.fade_in.0 <= 0 || curve(a, ca::FADE_IN_CURVE) == curve(b, ca::FADE_IN_CURVE)) && (a.fade_out.0 <= 0 || curve(a, ca::FADE_OUT_CURVE) == curve(b, ca::FADE_OUT_CURVE));
+        self.on(i) && same_fx(&a.afx, &b.afx) && same_curves
+    }
 }
 
 #[cfg(test)]
@@ -632,6 +633,73 @@ mod tests {
             let r = compile(&p, &track(vec![left, right]), R, 0.001, 0.0);
             assert_eq!(r.len(), 1, "speed {speed}");
         }
+    }
+    /// What the mixer plays of transitions is what `pn_model::crossfade` says where the mixer is not asked (what is written for other programmes): where
+    /// one sound goes on through a dissolve, how far it reaches over short clips and over clips that are heard as one, of every way a clip can play.
+    #[test]
+    fn what_is_written_is_what_is_played() {
+        let mut p = proj();
+        let mut other = p.media[&1].as_ref().clone();
+        other.id = 2;
+        p.add_media(other);
+        fn d(n: f64, al: f32) -> Option<Transition> {
+            Some(Transition { kind: "audio_fade".into(), dur: Time::from_secs(n), align: al, ..Default::default() })
+        }
+        let s = schemas::clip_audio();
+        let base = |id| clip(id, 0.0, 1.0, 0.0);
+        // the left clip, and how the right one is set up behind it: (what, it, goes on)
+        type Make = Box<dyn Fn(&Clip) -> Clip>;
+        fn on(l: &Clip) -> Clip {
+            Clip { id: 2, start: l.end(), src_in: l.source_range().1, key_origin: l.key_origin + l.dur, head: d(0.4, 0.5), ..l.clone() }
+        }
+        let cases: Vec<(&str, Clip, Make)> = vec![
+            ("goes on", base(1), Box::new(move |l| on(l))),
+            ("a sample later", base(1), Box::new(move |l| Clip { src_in: on(l).src_in + Time::from_scale(1, 48_000), ..on(l) })),
+            ("a third of a sample later", base(1), Box::new(move |l| Clip { src_in: on(l).src_in + Time::from_scale(1, 144_000), ..on(l) })),
+            ("another recording", base(1), Box::new(move |l| Clip { media: 2, ..on(l) })),
+            ("faster, goes on", Clip { speed: 1.5, ..base(1) }, Box::new(move |l| on(l))),
+            ("backwards, goes on", Clip { reverse: true, src_in: Time::SECOND * 3, ..base(1) }, Box::new(move |l| Clip { src_in: l.src_in - l.dur, ..on(l) })),
+            ("its left channel", base(1), Box::new(move |l| Clip { channel_mode: 1, ..on(l) })),
+            ("higher", base(1), Box::new(move |l| { let mut c = on(l); c.audio.set_f(s, "pitch", 2.0).unwrap(); c })),
+            ("its pitch kept", base(1), Box::new(move |l| Clip { preserve_pitch: true, ..on(l) })),
+            ("standing still", base(1), Box::new(move |l| Clip { freeze: true, ..on(l) })),
+            ("off", base(1), Box::new(move |l| Clip { enabled: false, ..on(l) })),
+            ("longer than both", base(1), Box::new(move |l| Clip { head: d(3.0, 0.5), ..on(l) })),
+            ("before its cut", base(1), Box::new(move |l| Clip { head: d(0.6, 1.0), ..on(l) })),
+        ];
+        let mut bad = vec![];
+        for (what, l, make) in &cases {
+            // alone, and behind a part that is heard as one with it, and before another
+            let r = make(l);
+            let tail = Clip { id: 3, start: r.end(), src_in: r.source_range().1, key_origin: r.key_origin + r.dur, head: None, ..r.clone() };
+            let front = Clip { id: 4, start: l.start - Time::SECOND / 2, dur: Time::SECOND / 2, src_in: l.src_in - Time::SECOND / 2, key_origin: l.key_origin - Time::SECOND / 2, ..l.clone() };
+            let shift = |c: &Clip| Clip { start: c.start + Time::SECOND * 2, ..c.clone() };
+            for list in [vec![l.clone(), r.clone()], vec![front.clone(), l.clone(), r.clone(), tail.clone()]] {
+                let t = track(list.iter().map(shift).collect());
+                let mixer: Vec<_> = crossfades(&p, &t, R);
+                let written = pn_model::crossfade::of_track(&p, &t, R);
+                if mixer != written {
+                    bad.push(format!("{what} ({} clips): the mixer {mixer:?}, written {written:?}", list.len()))
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+        // (and the mixer does what it says)
+        let l = base(1);
+        let t = track(vec![l.clone(), on(&l)]);
+        let r = compile(&p, &t, R, 0.001, 0.0);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[1].rise.unwrap().curve, FadeCurve::Linear);
+        assert_eq!(crossfades(&p, &t, R)[0].1, pn_model::crossfade::Cross { before: Time::SECOND / 5, after: Time::SECOND / 5, straight: true });
+        // as far as the sound on either side goes: a clip, or the parts that are heard as one with it
+        let r = Clip { head: d(3.0, 0.5), ..on(&l) };
+        let x = |list: Vec<Clip>| crossfades(&p, &track(list), R).into_iter().find(|c| c.0 == 2).map(|c| (c.1.before.secs(), c.1.after.secs()));
+        assert_eq!(x(vec![l.clone(), r.clone()]), Some((1.0, 1.0)));
+        let front = Clip { id: 4, start: l.start - Time::SECOND / 2, dur: Time::SECOND / 2, key_origin: l.key_origin - Time::SECOND / 2, ..l.clone() };
+        let l2 = Clip { src_in: l.src_in + Time::SECOND / 2, ..l.clone() };
+        let tail = Clip { id: 3, start: r.end(), src_in: r.source_range().1, key_origin: r.key_origin + r.dur, head: None, ..r.clone() };
+        let shift = |c: Clip| Clip { start: c.start + Time::SECOND, ..c };
+        assert_eq!(x(vec![shift(front), shift(l2.clone()), shift(Clip { src_in: l2.source_range().1, ..r.clone() }), shift(Clip { src_in: l2.source_range().1 + r.dur, ..tail })]), Some((1.5, 1.5)));
     }
     #[test]
     fn transitions_use_handles() {

@@ -54,6 +54,45 @@ pub const STRINGS: &[Entry] = &[
     ("param.no_keys", "Keyframes do not fit this parameter", "关键帧不适用于此参数"),
 ];
 
+/// What the expression of a parameter makes at some moments of the timeline (stored values). None: there is none.
+pub fn made(s: &Session, o: &Obj, table: Table, id: &str, times: &[Time]) -> Option<Vec<[f32; 4]>> {
+    let q = s.seq()?;
+    let r = s.table_ref(o, table)?;
+    let d = r.schema.def(id).filter(|_| r.set.link(id).is_some())?;
+    let owner = link_owner(o, table)?;
+    let n = d.ty.comps();
+    let user = if let Obj::CompNode(c, _) = o { s.comp_clip(*c).map(|k| (k, *c)) } else { None };
+    Some(
+        times
+            .iter()
+            .map(|t| {
+                let eval = match &user {
+                    Some((k, c)) => links::Eval::of_comp(&s.f.p, q, links::User::new(&s.f.p, k, comp_fx(k, *c), *c, *t)),
+                    None => links::Eval::new(&s.f.p, q),
+                };
+                match eval.value(owner, id, *t) {
+                    Ok(expr::Val::Num(v, m)) => std::array::from_fn(|c| if c < n { (v[if m == 1 { 0 } else { c }] as f32).clamp(d.min, d.max) } else { 0.0 }),
+                    _ => d.def,
+                }
+            })
+            .collect(),
+    )
+}
+/// The effect by which a clip uses a composition; None: it is its picture.
+fn comp_fx(k: &Clip, c: pn_base::Id) -> Option<pn_base::Id> {
+    k.fx.iter().find(|f| f.comp == c).map(|f| f.id).filter(|_| k.kind != ClipKind::Comp || k.comp != c)
+}
+fn link_owner(o: &Obj, table: Table) -> Option<links::Owner> {
+    Some(match (o, table) {
+        (Obj::Clip(i), Table::Main) => links::Owner::Clip(*i),
+        (Obj::Clip(i), Table::Content) => links::Owner::Own(*i),
+        (Obj::Node(c, n), _) => links::Owner::Node(*c, *n),
+        (Obj::Fx(_, f), _) => links::Owner::Fx(*f),
+        (Obj::CompNode(c, n), _) => links::Owner::Comp(*c, *n),
+        _ => return None,
+    })
+}
+
 /// Parameter table and values behind one address.
 pub struct ParamRef<'a> {
     pub schema: &'static ParamSchema,
@@ -74,6 +113,8 @@ pub enum Table {
     Own,
     /// Output sizing of a timeline, reference sizing of a still.
     Sizing,
+    /// What a clip or a timeline has for the target that the timeline is seen for.
+    Trim,
 }
 pub(crate) fn empty() -> &'static ParamSet {
     static E: OnceLock<ParamSet> = OnceLock::new();
@@ -161,6 +202,7 @@ impl Session {
                 Some(ClipKind::Generator | ClipKind::Comp) => format!("generator:{i}"),
                 _ => format!("title:{i}"),
             },
+            (Obj::Clip(i) | Obj::Timeline(i), Table::Trim) => format!("trim:{i}"),
             (Obj::Timeline(_), Table::Main) | (Obj::Bus(0), _) => "master".into(),
             (o, _) => self.addr(o),
         }
@@ -169,6 +211,16 @@ impl Session {
     pub fn table_ref(&self, o: &Obj, t: Table) -> Option<ParamRef<'_>> {
         match t {
             Table::Own => None,
+            Table::Trim => {
+                let q = self.seq()?;
+                let target = self.f.p.target_of(q)?.name.clone();
+                let list = match o {
+                    Obj::Clip(i) => &self.clip_ref(*i)?.trims,
+                    Obj::Timeline(i) if *i == q.id => &q.trims,
+                    _ => return None,
+                };
+                Some(ParamRef { schema: schemas::node(), set: pn_model::trims::of(list, &target).map_or(empty(), |t| &t.params), t: Time::ZERO })
+            }
             Table::Sizing => match o {
                 Obj::Timeline(i) => self.f.p.seq(*i).map(|q| ParamRef { schema: schemas::output_sizing(), set: &q.sizing, t: self.f.t }),
                 Obj::Still(i) => self.f.p.stills.iter().find(|x| x.id == *i).map(|x| ParamRef { schema: schemas::reference_sizing(), set: &x.sizing, t: Time::ZERO }),
@@ -427,7 +479,7 @@ pub struct Params {
 }
 /// Which parameter switches a whole group on ("qual_on" for the qualifier).
 pub fn is_group_switch(d: &ParamDef) -> bool {
-    d.ty == ParamType::Bool && (d.id.ends_with("_on") || (d.id, d.group) == ("enabled", "transition") || matches!((d.id, d.group), ("shadow", "shadow") | ("box", "box") | ("line", "line")))
+    d.ty == ParamType::Bool && (d.id.ends_with("_on") || (d.id, d.group) == ("enabled", "transition") || matches!((d.id, d.group), ("shadow", "shadow") | ("box", "box") | ("line", "line") | ("d3", "d3")))
 }
 /// Evaluated value of one object.
 struct Eval {
@@ -538,6 +590,18 @@ impl Cache {
         }
         self.0.push(Cached { p: s.f.p.clone(), seq: s.f.seq.clone(), lang: pn_ui::i18n::lang(), t: s.f.t, table, objs: objs.to_vec(), params: params.clone() });
     }
+}
+/// Groups of parameters of pictures that show everything around, of both eyes, with depth.
+const KINDS: [&str; 3] = ["sphere", "eyes", "cinematic"];
+/// Whether all of the clips are such pictures (`pn_commands::applies` says why the others have none of it).
+fn kinds_of_picture(s: &Session, objs: &[Obj]) -> [bool; 3] {
+    let around = s.seq().is_some_and(|q| q.sphere);
+    objs.iter().filter_map(|o| if let Obj::Clip(i) = o { s.clip_ref(*i) } else { None }).fold([true; 3], |k, c| {
+        let m = s.f.p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media);
+        let nested = || s.f.p.seq(c.sequence).is_some_and(|q| q.sphere);
+        let round = around || c.video.i(schemas::clip_video(), schemas::cv::SPHERE, c.key_origin) != 0 || m.map_or_else(nested, |m| m.around(c.stream) > 0.0);
+        [k[0] && round, k[1] && m.is_some_and(|m| m.both_eyes(c.stream)), k[2] && m.is_some_and(|m| m.depth_track().is_some())]
+    })
 }
 /// The object behind a target, found once: thousands of objects are asked for many properties.
 enum Found<'a> {
@@ -686,7 +750,8 @@ impl Params {
         let frame = s.rate().frame_dur();
         // (the number of a kept shape is shown where it has keys alone)
         let shaped: Vec<&'static str> = [pn_model::shapes::CURVES, pn_model::shapes::POINTS].into_iter().filter(|i| refs.iter().any(|r| r.set.animated(i))).collect();
-        let keep = |d: &ParamDef| (d.group != "shapes" || shaped.contains(&d.id)) && keep(d);
+        let kinds = if table == Table::Main { kinds_of_picture(s, objs) } else { [true; 3] };
+        let keep = |d: &ParamDef| (d.group != "shapes" || shaped.contains(&d.id)) && KINDS.iter().zip(kinds).all(|(g, there)| there || d.group != *g) && keep(d);
         let mut p = Params::build(&name, owners, refs, table, frame, &keep)?;
         if let Some(j) = jobs.iter().flatten().next() {
             let of_job = Automatic::of(s, j);
@@ -815,19 +880,11 @@ impl Params {
     fn links(&mut self, s: &Session, objs: &[Obj], table: Table) {
         let (Some(o), Some(q)) = (objs.first(), s.seq()) else { return };
         let Some(r) = s.table_ref(o, table).filter(|r| r.set.has_links()) else { return };
-        let owner = match (o, table) {
-            (Obj::Clip(i), Table::Main) => links::Owner::Clip(*i),
-            (Obj::Clip(i), Table::Content) => links::Owner::Own(*i),
-            (Obj::Node(c, n), _) => links::Owner::Node(*c, *n),
-            (Obj::Fx(_, f), _) => links::Owner::Fx(*f),
-            (Obj::CompNode(c, n), _) => links::Owner::Comp(*c, *n),
-            _ => return,
-        };
+        let Some(owner) = link_owner(o, table) else { return };
         let user = if let Obj::CompNode(c, _) = o { s.comp_clip(*c).map(|k| (k, *c)) } else { None };
         let eval = match &user {
             Some((k, c)) => {
-                let fx = k.fx.iter().find(|f| f.comp == *c).map(|f| f.id).filter(|_| k.kind != ClipKind::Comp || k.comp != *c);
-                links::Eval::of_comp(&s.f.p, q, links::User::new(&s.f.p, k, fx, *c, s.f.t))
+                links::Eval::of_comp(&s.f.p, q, links::User::new(&s.f.p, k, comp_fx(k, *c), *c, s.f.t))
             }
             None => links::Eval::new(&s.f.p, q),
         };
@@ -835,7 +892,15 @@ impl Params {
             let Some(e) = r.set.link(x.def.id) else { continue };
             let plain = e.refs().len() == 1 && e.text.starts_with('@') && !e.text.contains([' ', '+', '-', '*', '(']);
             x.link = Some((plain, if plain { e.text[1..].into() } else { e.text.clone() }));
-            match eval.value(owner, x.def.id, s.f.t) {
+            let made = eval.value(owner, x.def.id, s.f.t);
+            // (what cannot be made is said, and the own value is there)
+            if let Some(why) = e.error().map(String::from).or(eval.problems().into_iter().next()) {
+                // (said of the parameter itself, where it is)
+                let why = why.split_once(": link: ").map_or(&*why, |x| x.1).split("; its ").next().unwrap_or("").to_string();
+                let why = crate::said::error(&why).unwrap_or(why);
+                x.broken = Some(trf("param.broken", &[("why", &why)]))
+            }
+            match made {
                 Ok(expr::Val::Num(v, n)) => {
                     let m = x.def.ty.comps();
                     x.v = std::array::from_fn(|c| if c < m { v[if n == 1 { 0 } else { c }] as f32 * x.k } else { x.v[c] });
@@ -846,6 +911,10 @@ impl Params {
             }
         }
         self.moving = true
+    }
+    /// Why its expression makes nothing.
+    pub fn broken(&self, i: usize) -> Option<&str> {
+        self.rows[i].broken.as_deref()
     }
     /// What stands under a row.
     pub fn note(&self, i: usize) -> Option<&str> {
@@ -883,7 +952,7 @@ impl Params {
                 let x = val.as_str().unwrap_or("");
                 e.text = Some(if x.is_empty() { own::default_of(&s.f.p, &t[n].1, d).as_str().unwrap_or("").into() } else { x.into() });
             } else {
-                e.v = pn_model::params::parse_value(d, &val).unwrap_or(d.def);
+                e.v = pn_model::params::parse_value(d, &val).unwrap_or_else(|_| look::beyond(d, &val));
             }
             e
         };
@@ -941,6 +1010,23 @@ impl Params {
             let def = own::default_of(&s.f.p, &t[0].1, r.def);
             r.modified = get(0, r.def.id).is_some_and(|v| v != def);
             match r.def.ty {
+                // kinds: plug-ins are in the list, and what it is when it is no kind of Pounce's
+                ParamType::Choice if matches!(r.def.id, "type" | "generator") => {
+                    let cur = get(0, r.def.id).and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+                    let name = || match (&t[0].0, &found[0]) {
+                        (o @ Obj::Transition(..), _) => s.name(o),
+                        _ => pn_model::schemas::generator(&cur).map_or_else(|| cur.clone(), |x| pn_ui::i18n::pick(x.en, x.zh).to_string()),
+                    };
+                    if let Some((c, at)) = look::kinds(r.def, &cur, name) {
+                        (r.desc.choices, r.pick) = (c, true);
+                        if let Some(at) = at.filter(|_| !r.mixed) {
+                            r.v = [at as f32, 0.0, 0.0, 0.0]
+                        }
+                    }
+                    if let Ok(x) = pn_model::params::parse_value(r.def, &def) {
+                        r.desc.def = x;
+                    }
+                }
                 ParamType::Str if !r.pick => {
                     // a name is what it is; other texts have a default
                     let own = matches!(r.def.id, "name" | "path");
@@ -953,7 +1039,7 @@ impl Params {
                         (Target::Media(m), "color_space") => s.f.p.media.get(m).map(|m| if m.info.color_space.is_empty() { "rec709" } else { &m.info.color_space }).unwrap_or(""),
                         _ => "",
                     };
-                    let auto = pn_color::find_space(auto).map_or("", crate::said::space);
+                    let auto = pn_color::input_space(auto).map_or("", crate::said::space);
                     let pick = look::looks(schema)[schema.find(r.def.id).unwrap_or(0)].pick;
                     let cur = r.text.as_deref().unwrap_or("").to_string();
                     let (c, at) = look::list(pick, &cur, auto, Some(s));
@@ -1291,8 +1377,14 @@ impl Params {
                 } else {
                     // it refers to something: it stays an expression
                     let text = text.trim().trim_start_matches('=').trim().to_string();
-                    let l = format!("{} · {}", tr("param.link"), r.desc.name);
-                    self.each(ui, s, &l, |a| ("link", json!({"op": "set", "target": format!("{a}.{}", d.id), "expression": text})));
+                    let l = format!("{} · {}", tr("formula.text").text, r.desc.name);
+                    // of one object: what cannot be read stays in the field of its expression, with why
+                    if let [one] = &self.owners[..] {
+                        let addr = format!("{}.{}", one.addr(), d.id);
+                        crate::inspector::formulas::typed(s, ui, &addr, &text, &l);
+                    } else {
+                        self.each(ui, s, &l, |a| ("link", json!({"op": "set", "target": format!("{a}.{}", d.id), "expression": text})));
+                    }
                 }
             }
             ParamAct::Copied => self.copy_keys(ui, s, i),
@@ -1300,7 +1392,7 @@ impl Params {
             ParamAct::Pin => {
                 pins::toggle(ui, self.schema.id, d.id);
             }
-            ParamAct::LinkTo(_) | ParamAct::GoToSource | ParamAct::Why => {
+            ParamAct::LinkTo(_) | ParamAct::GoToSource | ParamAct::Formula | ParamAct::Why => {
                 let addr = self.addr(i).to_string();
                 ui.post(ParamRequest { addr, act });
             }

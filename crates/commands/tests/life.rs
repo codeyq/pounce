@@ -109,8 +109,9 @@ impl Rig {
             ("project", json!({"op": "save"})),
             ("project", json!({"op": "save_copy", "path": d("b.pounce")})),
             ("project", json!({"op": "save_as", "path": d("c.pounce")})),
-            ("project", json!({"op": "new", "path": d("n.pounce")})),
-            ("project", json!({"op": "open", "path": d("other.pounce")})),
+            // (what the person made and did not save is given up with a word: 280db4db8)
+            ("project", json!({"op": "new", "path": d("n.pounce"), "discard": true})),
+            ("project", json!({"op": "open", "path": d("other.pounce"), "discard": true})),
             ("media_proxy", json!({"op": "generate", "height": 180})),
             ("project", json!({"op": "autosave"})),
             ("marker", json!({"op": "add", "at": 1, "name": "x"})),

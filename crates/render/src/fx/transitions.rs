@@ -80,6 +80,14 @@ pub(crate) fn transition(
     if p >= 1.0 {
         return Ok(b);
     }
+    // one that is not here or was not reviewed is a dissolve, and says so
+    let plugged = match tr.kind.starts_with(pn_model::plug::PLUG) {
+        true => match plug::known(&tr.kind, env.plan.opts.live, info) {
+            Some(p) => Some(p),
+            None => return mix(c, MIX, &a, &b, [p, 0.0, 0.0], [0.0; 4]),
+        },
+        false => None,
+    };
     let Some(s) = schemas::transition(&tr.kind) else {
         info.warn("fx", format!("unknown transition '{}'", tr.kind));
         return mix(c, MIX, &a, &b, [p, 0.0, 0.0], [0.0; 4]);
@@ -94,6 +102,13 @@ pub(crate) fn transition(
         secs: p as f64 * tr.dur.secs(),
     };
     let e = course.at();
+    if let Some(x) = plugged {
+        let when = plug::When { progress: e, secs: course.secs as f32, frame: (course.secs * env.plan.seq.rate.fps()).round() as f32, seed: course.seed };
+        return match plug::run(c, &v, &x, &[&a, &b], when, info)? {
+            Some(t) => Ok(t),
+            None => mix(c, MIX, &a, &b, [e, 0.0, 0.0], [0.0; 4]),
+        };
+    }
     match tr.kind.as_str() {
         "cross_dissolve" => mix(c, if v.i("light") == 1 { FILM } else { MIX }, &a, &b, [e, 0.0, 0.0], [0.0; 4]),
         "additive_dissolve" => mix(c, ADD, &a, &b, [e, 0.0, 0.0], [0.0; 4]),

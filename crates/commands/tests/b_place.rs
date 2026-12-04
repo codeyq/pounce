@@ -223,7 +223,7 @@ fn recordings_that_are_not_what_they_seem() {
     let vfr = ["-vf", "select='not(eq(mod(n\\,7)\\,3))'", "-fps_mode", "vfr", "-video_track_timescale", "25000"];
     assert!(ffmpeg(&[&["-i", at("pr.mov").to_str().unwrap()], &vfr[..], PR, TAGS].concat(), &at("vfr.mov")));
     nothing(says("vfr.mov", "prores422_hq"), "irregular", "variable rate");
-    // H.264 and H.265: closed groups are taken, open ones are not
+    // H.264 and H.265: closed groups are taken; open ones of H.264 are not, those of H.265 from a CRA on (e5035be53: what is seen before it is left out)
     let closed = [AVC, &["-x264-params", "open-gop=0"]].concat();
     let open = [AVC, &["-x264-params", "open-gop=1"]].concat();
     assert!(make(&at("closed.mp4"), "25", &closed, TAGS) && make(&at("open.mp4"), "25", &open, TAGS));
@@ -233,7 +233,7 @@ fn recordings_that_are_not_what_they_seem() {
     let (c5, o5) = (x265(0), x265(1));
     assert!(make(&at("closed5.mov"), "25", &[HEVC, &["-x265-params", &c5]].concat(), TAGS) && make(&at("open5.mov"), "25", &[HEVC, &["-x265-params", &o5]].concat(), TAGS));
     assert_eq!(says("closed5.mov", "hevc10"), Taken::All(30));
-    nothing(says("open5.mov", "hevc10"), "no group", "open groups of H.265");
+    assert_eq!(says("open5.mov", "hevc10"), Taken::All(30), "open groups of H.265, from their CRA on");
     // pictures of their own, but only the first one begins anew (the file says of none that it cannot be begun with)
     let list = at("types.txt");
     std::fs::write(&list, (0..100).map(|i| format!("{i} {}\n", if i == 0 { "I" } else { "i" })).collect::<String>()).unwrap();
@@ -252,7 +252,7 @@ fn recordings_that_are_not_what_they_seem() {
     copied(&["-ss", "0.5"], "closed.mp4", "hidden.mp4");
     copied(&["-ss", "0.5"], "closed5.mov", "hidden5.mov");
     copied(&["-itsoffset", "0.4"], "closed.mp4", "late.mp4");
-    for (f, codec) in [("closed.mp4", "h264"), ("closed5.mov", "hevc10"), ("hidden.mp4", "h264"), ("hidden5.mov", "hevc10"), ("late.mp4", "h264")] {
+    for (f, codec) in [("closed.mp4", "h264"), ("closed5.mov", "hevc10"), ("open5.mov", "hevc10"), ("hidden.mp4", "h264"), ("hidden5.mov", "hevc10"), ("late.mp4", "h264")] {
         let m = import(&k, &at(f));
         let all = seen(&at(f));
         let mut some = 0;

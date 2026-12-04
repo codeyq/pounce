@@ -107,8 +107,8 @@ fn heard_of(app: &App, w: &Wanted, path: &std::path::Path) -> Result<Vec<(String
 /// xxHash64 and MD5 of a file.
 fn sums(path: &std::path::Path, told: &dyn Fn(f64) -> bool) -> Result<[String; 2]> {
     use std::io::Read;
-    let mut f = std::fs::File::open(path).with_context(|| format!("{} cannot be read", path.display()))?;
-    let all = f.metadata()?.len().max(1) as f64;
+    let (mut f, all) = pn_base::bounded::open(path).with_context(|| format!("{} cannot be read", path.display()))?;
+    let all = all.max(1) as f64;
     let (mut x, mut m, mut b, mut done) = (Sum::new(Verify::Xxh64), Sum::new(Verify::Md5), vec![0u8; 1 << 20], 0f64);
     loop {
         let n = f.read(&mut b)?;
@@ -121,13 +121,35 @@ fn sums(path: &std::path::Path, told: &dyn Fn(f64) -> bool) -> Result<[String; 2
         ensure!(told(done / all), "cancelled")
     }
 }
-/// The index (moov) of a movie lies before its pictures (mdat): it can be played while it comes.
+/// The index of a movie lies before its pictures: it can be played while it comes. (MP4, MOV: moov before mdat; Matroska, RFC 9559: Cues before the first Cluster.)
 fn index_first(path: &std::path::Path) -> Result<bool> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path)?;
-    let mut at = 0u64;
+    let mut f = pn_base::bounded::open(path)?.0;
+    let (mut at, mut h) = (0u64, [0u8; 16]);
+    f.read_exact(&mut h[..4])?;
+    if h[..4] == [0x1a, 0x45, 0xdf, 0xa3] {
+        // an element: a number, whose first byte says how long it is and is kept with it, and a length, whose first byte is not (RFC 8794)
+        loop {
+            f.seek(SeekFrom::Start(at))?;
+            let mut h = [0u8; 12];
+            let n = f.by_ref().take(12).read(&mut h)?;
+            let id = h[0].leading_zeros() as usize + 1;
+            ensure!(id <= 4 && n > id, "no boxes of a movie");
+            let name = h[..id].iter().fold(0u64, |v, b| v << 8 | *b as u64);
+            let long = h[id].leading_zeros() as usize + 1;
+            ensure!(long <= 8 && n >= id + long, "no boxes of a movie");
+            let size = h[id + 1..id + long].iter().fold(h[id] as u64 & ((1 << (8 - long)) - 1), |v, b| v << 8 | *b as u64);
+            at += (id + long) as u64;
+            match name {
+                0x1c53_bb6b => return Ok(true),
+                0x1f43_b675 => return Ok(false),
+                // (what is in the segment)
+                0x1853_8067 => {}
+                _ => at = at.saturating_add(size),
+            }
+        }
+    }
     loop {
-        let mut h = [0u8; 16];
         f.seek(SeekFrom::Start(at))?;
         f.read_exact(&mut h[..8])?;
         let mut n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
@@ -258,6 +280,9 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         say("checksum", *own == x, json!(own), json!(x), if *own == x { "the file is the one that was written".into() } else { "the file is not the one that was written".into() })
     }
     let file = json!({"path": path, "bytes": std::fs::metadata(&path)?.len(), "xxh64": xxh, "md5": md5});
+    // a list of segments is looked at as the movie that they are
+    let whole = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("m3u8")) { Some(pn_media::WholeHls::of(&path)?) } else { None };
+    let path = whole.as_ref().map_or(path.clone(), |w| w.path().to_path_buf());
     let report = |v: Vec<Check>, f: Vec<Value>, file: Value, looked: Value| -> Out {
         let pass = v.iter().all(|c| c.ok) && f.iter().all(|f| f["meant"] == true);
         let list: Vec<Value> = v.iter().map(|c| {
@@ -319,7 +344,10 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     if let Some(set) = want.as_ref().and_then(|w| w.set.as_ref()) {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         if set.kind == Kind::Movie {
-            let of = if ext == "mov" { "mov" } else { "mp4" };
+            let of = match ext.as_str() {
+                "mov" | "webm" | "mkv" => ext.as_str(),
+                _ => "mp4",
+            };
             say("container", m.info.container == of, json!(m.info.container), json!(of), format!("it is a {} inside", m.info.container));
             if set.faststart {
                 let first = index_first(&path).unwrap_or(false);

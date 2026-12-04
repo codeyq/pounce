@@ -16,6 +16,124 @@ pub enum Block {
 pub enum Encoder {
     Pcm { bits: u32, float: bool },
     Conv(Converter),
+    Opus(Opus),
+}
+/// Opus, also of 5.1 and 7.1: pairs and single channels are encoded each by themselves, and a packet is one of each of them (RFC 7845, 5.1.1.2: mapping family 1).
+pub struct Opus {
+    streams: Vec<(Converter, Vec<usize>)>,
+    /// Packets of each stream that wait for those of the others.
+    wait: Vec<std::collections::VecDeque<Vec<u8>>>,
+    /// Of each channel in the order of Vorbis, which of the decoded ones it is.
+    mapping: Vec<u8>,
+    coupled: usize,
+    channels: usize,
+    total: i64,
+}
+pub const OPUS_FRAMES: u32 = 960;
+impl Opus {
+    pub fn new(rate: u32, channels: u32, bitrate: u32) -> Result<Opus> {
+        ensure!(rate == 48000, "Opus has 48 kHz, not {rate} Hz");
+        // (channels in the order of film)
+        let (streams, coupled, mapping): (&[&[usize]], usize, &[u8]) = match channels {
+            1 => (&[&[0]], 0, &[0]),
+            2 => (&[&[0, 1]], 1, &[0, 1]),
+            6 => (&[&[0, 1], &[4, 5], &[2], &[3]], 2, &[0, 4, 1, 2, 3, 5]),
+            8 => (&[&[0, 1], &[4, 5], &[6, 7], &[2], &[3]], 3, &[0, 6, 1, 2, 3, 4, 5, 7]),
+            n => bail!("Opus is written mono, stereo, 5.1 or 7.1, not with {n} channels"),
+        };
+        // (the deep channel takes a quarter of what another one does)
+        let weight = |s: &[usize]| if channels > 2 && s == [3] { 0.25 } else { s.len() as f64 };
+        let all: f64 = streams.iter().map(|s| weight(s)).sum();
+        let each = |s: &[usize]| if bitrate == 0 { 0 } else { ((bitrate as f64 * weight(s) / all) as u32).clamp(8000 * s.len() as u32, 256_000 * s.len() as u32) };
+        let streams = streams.iter().map(|s| Ok((Converter::raw(kAudioFormatOpus, 0, OPUS_FRAMES, rate, s.len() as u32, each(s))?, s.to_vec()))).collect::<Result<Vec<_>>>()?;
+        Ok(Opus { wait: streams.iter().map(|_| Default::default()).collect(), streams, mapping: mapping.to_vec(), coupled, channels: channels as usize, total: 0 })
+    }
+    fn packets(&mut self, x: &[f32], end: bool) -> Result<Vec<Vec<u8>>> {
+        self.total += (x.len() / self.channels) as i64;
+        for ((c, of), wait) in self.streams.iter_mut().zip(&mut self.wait) {
+            let own: Vec<f32> = x.chunks_exact(self.channels).flat_map(|f| of.iter().map(|k| f[*k])).collect();
+            let mut v = c.push(&own)?;
+            if end {
+                v.extend(c.end()?);
+            }
+            wait.extend(v);
+        }
+        let mut out = vec![];
+        while self.wait.iter().all(|w| !w.is_empty()) {
+            let n = self.wait.len();
+            let mut p = vec![];
+            for (k, w) in self.wait.iter_mut().enumerate() {
+                let one = w.pop_front().unwrap_or_default();
+                p.extend(if k + 1 < n { delimited(&one).context("a packet of the Opus encoder is not understood")? } else { one });
+            }
+            out.push(p);
+        }
+        Ok(out)
+    }
+    fn leading(&self) -> u32 {
+        self.streams.first().map_or(0, |s| s.0.prime())
+    }
+    fn family(&self, o: &mut Vec<u8>) {
+        if self.channels <= 2 {
+            return o.push(0);
+        }
+        o.extend([1, self.streams.len() as u8, self.coupled as u8]);
+        o.extend(&self.mapping);
+    }
+    /// The same in MP4 (Encapsulation of Opus in ISO Base Media File Format 0.6.8, 4.3.2).
+    fn dops(&self) -> Vec<u8> {
+        let mut o = vec![0, self.channels as u8];
+        o.extend((self.leading() as u16).to_be_bytes());
+        o.extend(48000u32.to_be_bytes());
+        o.extend([0, 0]);
+        self.family(&mut o);
+        o
+    }
+}
+/// A packet of Opus that says how long it is (RFC 6716, appendix B).
+fn delimited(d: &[u8]) -> Option<Vec<u8>> {
+    let size = |n: usize| if n < 252 { vec![n as u8] } else { vec![252 + (n & 3) as u8, ((n - 252 - (n & 3)) / 4) as u8] };
+    let read = |at: &mut usize| {
+        let b = *d.get(*at)? as usize;
+        *at += 1;
+        if b < 252 {
+            return Some(b);
+        }
+        let c = *d.get(*at)? as usize;
+        *at += 1;
+        Some(b + 4 * c)
+    };
+    let mut at = 1;
+    let n = match d.first()? & 3 {
+        0 => d.len() - 1,
+        1 => (d.len() - 1) / 2,
+        2 => {
+            let a = read(&mut at)?;
+            d.len().checked_sub(at + a)?
+        }
+        _ => {
+            let count = *d.get(at)? as usize;
+            at += 1;
+            let (vbr, m, mut pad) = (count & 0x80 != 0, count & 63, 0);
+            while count & 0x40 != 0 {
+                let b = *d.get(at)? as usize;
+                at += 1;
+                pad += if b == 255 { 254 } else { b };
+                if b < 255 {
+                    break;
+                }
+            }
+            let mut sum = 0;
+            if vbr {
+                for _ in 1..m {
+                    sum += read(&mut at)?;
+                }
+            }
+            let body = d.len().checked_sub(at + pad)?;
+            if vbr { body.checked_sub(sum)? } else { body.checked_div(m)? }
+        }
+    };
+    Some([&d[..at], &size(n), &d[at..]].concat())
 }
 /// What the muxer needs to know once encoding has ended.
 #[derive(Copy, Clone, Debug, Default)]
@@ -226,6 +344,16 @@ impl Converter {
         me.cookie = get_bytes(c, kAudioConverterCompressionMagicCookie);
         Ok(me)
     }
+    /// Frames that the encoder puts in front.
+    fn prime(&self) -> u32 {
+        #[derive(Default)]
+        #[repr(C)]
+        struct Prime {
+            leading: u32,
+            _trailing: u32,
+        }
+        get::<Prime>(self.c, kAudioConverterPrimeInfo).unwrap_or_default().leading
+    }
     pub fn push(&mut self, x: &[f32]) -> Result<Vec<Vec<u8>>> {
         self.total += (x.len() / self.channels) as i64;
         self.fifo.extend_from_slice(x);
@@ -293,6 +421,7 @@ impl Encoder {
             AudioCodec::Pcm16 => Encoder::Pcm { bits: 16, float: false },
             AudioCodec::Pcm24 => Encoder::Pcm { bits: 24, float: false },
             AudioCodec::Pcm32f => Encoder::Pcm { bits: 32, float: true },
+            AudioCodec::Opus => Encoder::Opus(Opus::new(s.audio_rate, s.audio_channels, s.audio_bitrate)?),
             _ => Encoder::Conv(Converter::new(s)?),
         }))
     }
@@ -305,6 +434,7 @@ impl Encoder {
                 c.fifo.extend_from_slice(x);
                 Block::Packets(c.pull()?)
             }
+            Encoder::Opus(o) => Block::Packets(o.packets(x, false)?),
         })
     }
     pub fn finish(&mut self) -> Result<(Block, Summary)> {
@@ -313,14 +443,11 @@ impl Encoder {
             Encoder::Conv(c) => {
                 c.ending = true;
                 let p = c.pull()?;
-                #[derive(Default)]
-                #[repr(C)]
-                struct Prime {
-                    leading: u32,
-                    _trailing: u32,
-                }
-                let prime: Prime = get(c.c, kAudioConverterPrimeInfo).unwrap_or_default();
-                (Block::Packets(p), Summary { leading: prime.leading, frames: c.total })
+                (Block::Packets(p), Summary { leading: c.prime(), frames: c.total })
+            }
+            Encoder::Opus(o) => {
+                let p = o.packets(&[], true)?;
+                (Block::Packets(p), Summary { leading: o.leading(), frames: o.total })
             }
         })
     }
@@ -371,6 +498,10 @@ pub fn entry(s: &WriterSettings, e: &Encoder, brand: Brand) -> Vec<u8> {
             let pcmc = full(b"pcmC", 0, 0, [1, *bits as u8]);
             let chnl = if ch > 2 { full(b"chnl", 0, 0, Out::default().u8(1).u8(0).raw(vec![127u8; ch as usize]).0) } else { vec![] };
             bx(if *float { b"fpcm" } else { b"ipcm" }, v0(*bits as u16).raw(pcmc).raw(chnl).0)
+        }
+        Encoder::Opus(o) => {
+            let d = bx(b"dOps", o.dops());
+            bx(b"Opus", v0(16).raw(d).0)
         }
         Encoder::Conv(c) if s.audio == AudioCodec::Alac => {
             let cookie = alac_config(&c.cookie);

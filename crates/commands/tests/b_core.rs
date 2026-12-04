@@ -164,7 +164,7 @@ fn a_project_from_a_template_is_the_template() {
             let mut out = vec![];
             for k in a.as_object().unwrap().keys().chain(b.as_object().unwrap().keys()) {
                     // (a template has no identity, no place and no folders of this Mac; jobs are compared by themselves)
-                if !["uuid", "name", "places", "queue", "saved_at", "lut_dirs", "folders"].contains(&k.as_str()) && a[k] != b[k] {
+                if !["uuid", "origins", "name", "places", "queue", "saved_at", "lut_dirs", "folders"].contains(&k.as_str()) && a[k] != b[k] {
                     out.push(format!("{k}: {} | {}", a[k], b[k]))
                 }
             }
@@ -330,6 +330,7 @@ fn projects_are_the_same_in_another_library() {
         v.as_object_mut().unwrap().remove("places");
         if !identity {
             v.as_object_mut().unwrap().remove("uuid");
+            v.as_object_mut().unwrap().remove("origins");
         }
         hash64(v.to_string().as_bytes(), 0)
     };

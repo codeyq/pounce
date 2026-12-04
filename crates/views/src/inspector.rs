@@ -2,6 +2,7 @@
 //! (G-11): a column here, the desk of the Color page in `desk.rs`.
 pub mod clip;
 pub mod custom;
+pub mod formulas;
 pub mod fx;
 pub mod gap;
 pub mod grid;
@@ -12,6 +13,7 @@ pub mod length;
 pub mod nodes;
 pub mod outline;
 pub mod rules;
+pub mod slots;
 pub mod title;
 pub mod transition;
 pub mod why;

@@ -371,6 +371,8 @@ fn what_is_read_of_the_pool_is_the_whole_pool() {
     let mut bad = vec![];
     // (chosen: the first footage does not decide the settings; no read is needed to make the same film of it)
     q.default_chosen = p.default_chosen;
+    // (which opening gave a number is told to nobody)
+    q.origins = p.origins.clone();
     differ("", &serde_json::to_value(&*p).unwrap(), &serde_json::to_value(&q).unwrap(), &mut bad);
     assert!(bad.is_empty(), "{} differences: {bad:#?}", bad.len());
     let file = |p: &Project| pn_model::serialize::project_bytes(p, None).unwrap();

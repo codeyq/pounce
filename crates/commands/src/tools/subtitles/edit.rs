@@ -416,7 +416,7 @@ fn language(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
 pub(super) fn import(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
     let path = abs_path(a.need("path")?);
-    let bytes = std::fs::read(&path).with_context(|| path.display().to_string())?;
+    let bytes = pn_base::bounded::read(&path, pn_base::bounded::DOCUMENT).with_context(|| path.display().to_string())?;
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let format = ix::Format::detect(&ext, &bytes).filter(|f| f.info().class == ix::Class::Subtitles).unwrap_or(ix::Format::Srt);
     let o = ix::ImportOptions { encoding: a.str("encoding").map(super::super::interchange::encoding).transpose()?, ..Default::default() };
@@ -467,7 +467,8 @@ pub(super) fn spell(app: &App, a: &Args) -> Result<Out> {
     use pn_speech::spell;
     let seq = app.seq(a)?;
     let chosen: Vec<(Id, Id)> = if a.get("clips").is_some() || a.get("clip").is_some() { captions_of(app, a, &seq)? } else { vec![] };
-    let known = a.strings("known");
+    // (and words that are right in this project)
+    let known: Vec<String> = a.strings("known").into_iter().chain(app.project().writing.words.iter().cloned()).collect();
     let given = match a.str("language") {
         Some(l) => Some(pn_speech::Language::find(l).with_context(|| format!("language: '{}' is not known", l.chars().take(40).collect::<String>()))?.id),
         None => None,

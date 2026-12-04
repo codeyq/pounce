@@ -136,6 +136,33 @@ pub fn as_it_is(p: &ProjectRef, s: &Sequence, a: Time, b: Time) -> ProjectRef {
     }
     out
 }
+/// Files that a range of a timeline is made of, as they are now: of the media on its tracks, also inside of compounds.
+pub fn files_of(p: &Project, s: &Sequence, range: (i64, i64)) -> Vec<(String, Pictures, pn_media::Stamp)> {
+    let mut out: Vec<(String, Pictures, pn_media::Stamp)> = vec![];
+    let mut ids = std::collections::BTreeSet::new();
+    used(p, s, s.rate.from_frame(range.0), s.rate.from_frame(range.1), &mut |u| drop(ids.insert(u.clip.media)));
+    for m in ids.iter().filter_map(|i| p.media.get(i)) {
+        out.extend(pn_media::stamp_as(Path::new(&m.path), m.pictures()).ok().map(|s| (m.path.clone(), m.pictures(), s)))
+    }
+    out
+}
+/// What is said of files that are others now than when a render began with them, where it could not hold them: its pictures may be of both. One that went away was
+/// read to its end.
+pub fn others(p: &Project, began: Vec<(String, Pictures, pn_media::Stamp)>, held: &pn_render::held::Held) -> Vec<String> {
+    let mut all: Vec<(String, Pictures, pn_media::Stamp)> = began.into_iter().filter(|b| !held.has(&b.0)).collect();
+    let opened = held.opened();
+    all.extend(opened.into_iter().filter(|o| !all.iter().any(|b| b.0 == o.0)).collect::<Vec<_>>());
+    let mut out: Vec<String> = vec![];
+    for (path, how, was) in all {
+        if pn_media::stamp_as(Path::new(&path), how).is_ok_and(|now| now != was) {
+            let name = p.media.values().find(|m| m.path == path || m.proxy() == path).map_or_else(|| pn_base::file_name(&path).to_string(), |m| m.name.clone());
+            out.push(format!("'{name}' became another file while this was rendered: its pictures and its sound may be of both"))
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
 /// A medium of which the two states of one project know other recordings: its name.
 pub fn another_in(a: &Project, b: &Project) -> Option<String> {
     a.media.values().find(|m| b.media.get(&m.id).is_some_and(|n| n.info.stamp() != m.info.stamp())).map(|m| m.name.clone())

@@ -477,7 +477,9 @@ fn many_objects_are_read_like_single_ones() {
                         assert_eq!(of.len(), objs.len(), "{table:?} {} is listed although not every object has it", r.def.id);
                         let n = r.def.ty.comps();
                         let mixed = of.iter().any(|x| if r.def.ty == ParamType::Str { x.text != of[0].text } else { x.v[..n] != of[0].v[..n] });
-                        assert_eq!(r.mixed, mixed, "seed {seed} {table:?} {}", r.def.id);
+                        // (of one clip that has a fit of its own and one that has that of its timeline, which is the same)
+                        let own = r.def.id == "fit" && of.iter().any(|x| x.modified) && of.iter().any(|x| !x.modified);
+                        assert_eq!(r.mixed, mixed || own, "seed {seed} {table:?} {}", r.def.id);
                         assert_eq!(r.v, of[0].v, "{table:?} {}", r.def.id);
                         assert_eq!(r.text, of[0].text);
                         if r.def.ty != ParamType::Str {

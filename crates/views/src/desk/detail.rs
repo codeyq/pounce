@@ -8,7 +8,7 @@ use pn_gpu::Tex;
 use pn_ui::prelude::*;
 
 const DETAIL: [&str; 8] = ["blur", "blur_rgb", "sharpen", "sharpen_radius", "sharpen_coring", "sharpen_rgb", "mist", "mist_rgb"];
-const NR: [&str; 9] = ["nr_luma", "nr_chroma", "nr_radius", "nr_mode", "nr_blend", "nr_frames", "nr_t_luma", "nr_t_chroma", "nr_motion"];
+const NR: [&str; 10] = ["nr_luma", "nr_chroma", "nr_radius", "nr_mode", "nr_blend", "nr_frames", "nr_t_luma", "nr_t_chroma", "nr_motion", "nr_ml"];
 const KEY: [&str; 14] = ["key_gain", "key_offset", "key_blur", "key_invert", "key_combine", "mix", "alpha_out", "node_space", "channel_1", "channel_2", "channel_3", "matte", "matte_channel", "matte_offset"];
 
 const SLICES: [&str; 7] = ["red", "skin", "yellow", "green", "cyan", "blue", "magenta"];

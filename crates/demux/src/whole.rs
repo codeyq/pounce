@@ -1,8 +1,10 @@
 //! Whether a file is there to its end, as far as it says itself how long it is: what is being copied or recorded can often be read from its beginning long before.
 //!
 //! Sources: ISO/IEC 14496-12 §4.2 (boxes); RIFF (Multimedia Programming Interface and Data Specifications 1.0), EBU Tech 3306 (RF64); AIFF 1.3; FLAC, RFC 9639 §8 to §10;
-//! Matroska, RFC 9559 and EBML, RFC 8794; JPEG, ITU-T T.81 B.1; PNG §5; TIFF 6.0; DPX, SMPTE ST 268; Cineon 4.5; MXF, SMPTE ST 377-1 §7.
-use crate::Reader;
+//! Matroska, RFC 9559 and EBML, RFC 8794; JPEG, ITU-T T.81 B.1; PNG §5; TIFF 6.0; DPX, SMPTE ST 268; Cineon 4.5; MXF, SMPTE ST 377-1 §7; CAF, Apple Core Audio Format
+//! Specification 1.0; Ogg, RFC 3533 §6; GIF89a (CompuServe, 1990) §12 to §27; OpenEXR, "OpenEXR File Layout"; Truevision TGA File Format Specification 2.0; MPEG-2 systems,
+//! ISO/IEC 13818-1 §2.4.3 and §2.5.3; ADTS, ISO/IEC 13818-7 §6.2; JPEG 2000, ITU-T T.800 A.4 and I.
+use crate::{Kind, Reader};
 use std::path::Path;
 
 /// `Some(false)`: there is less than it says. `None`: it says nothing of its length, or is none of these.
@@ -55,7 +57,277 @@ pub fn whole(p: &Path) -> Option<bool> {
     if is(0, &[6, 0x0e, 0x2b, 0x34, 2, 5, 1, 1, 0x0d, 1, 2, 1, 1, 2]) {
         return mxf(&r);
     }
+    if is(0, b"caff") {
+        return caf(&r);
+    }
+    if is(0, b"OggS") {
+        return ogg(&r);
+    }
+    if is(0, b"GIF8") {
+        return Some(gif(&r));
+    }
+    if is(0, &[0x76, 0x2f, 0x31, 1]) {
+        return exr(&r);
+    }
+    if is(0, &[0, 0, 0, 12, b'j', b'P', b' ', b' ']) || is(0, &[0xff, 0x4f, 0xff, 0x51]) {
+        return jpeg2000(&r, is(0, &[0xff, 0x4f]));
+    }
+    // a stream of packets: each is whole, how many there are is nowhere said
+    if let Some(n) = packets(&r) {
+        return (r.len % n != 0).then_some(false);
+    }
+    // a program stream ends with its end code, where its writer wrote one
+    if is(0, &[0, 0, 1, 0xba]) {
+        let n = r.len.min(1 << 16);
+        return r.read_some(r.len - n, n as usize).windows(4).any(|w| w == [0, 0, 1, 0xb9]).then_some(true);
+    }
+    if is(0, &[0xff, 0xf1]) || is(0, &[0xff, 0xf9]) {
+        return adts(&r);
+    }
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga")) {
+        return tga(&r);
+    }
     mp3(&r)
+}
+/// The length of the packets of a transport stream.
+fn packets(r: &Reader) -> Option<u64> {
+    [188u64, 192].into_iter().find(|n| { let at = if *n == 192 { 4 } else { 0 }; (0..3).all(|k| r.read_some(at + k * n, 1) == [0x47] || at + k * n >= r.len) })
+}
+/// A file that does not say how long it is, made of pieces that do (packets, pages, frames of sound), of which the last one is there: what breaks off does so in the
+/// middle of one nearly always.
+pub fn ends_with_a_piece(p: &Path) -> bool {
+    let Ok(r) = Reader::open(p) else { return false };
+    let h = r.read_some(0, 4);
+    whole(p).is_none() && (h == b"OggS" || h.starts_with(&[0xff, 0xf1]) || h.starts_with(&[0xff, 0xf9]) || packets(&r).is_some())
+}
+/// Whether what is there was written: a file may have the room of all of it, and noughts where nothing was written yet (`holes`: some of it has no room on the disk).
+/// `None`: it ends with noughts, as silence does. Pictures that are coded are never all noughts; sound that is there and breaks off into a hole of a quarter of the file
+/// and more was not written to its end.
+pub fn written(p: &Path, holes: bool) -> Option<bool> {
+    let r = Reader::open(p).ok()?;
+    let n = r.len.min(1 << 16);
+    let ends = r.read_some(r.len - n, n as usize).iter().any(|b| *b != 0);
+    if ends && !holes {
+        return Some(true);
+    }
+    let c = crate::open(p).ok();
+    let of = |k: Kind| c.iter().flat_map(|c| &c.tracks).filter(move |t| t.kind == k).flat_map(|t| t.samples.iter().map(|s| (s.offset, s.size))).filter(|s| s.1 > 0);
+    let pictures: Vec<(u64, u32)> = of(Kind::Video).collect();
+    if pictures.is_empty() {
+        let first = of(Kind::Audio).map(|s| s.0).min().filter(|_| holes && !ends)?;
+        let some = |at: u64, to: u64| {
+            let mut p = crate::Peek::new(&r, 1 << 20);
+            (at..to).step_by(1 << 16).any(|x| p.get(x, ((to - x) as usize).min(1 << 16)).iter().any(|b| *b != 0))
+        };
+        let quarter = r.len - r.len / 4;
+        return (!some(quarter.max(first), r.len) && some(first, quarter.min(first + (4 << 20)).max(first))).then_some(false);
+    }
+    let step = pictures.len().div_ceil(20_000);
+    let mut pictures: Vec<(u64, u32)> = pictures.into_iter().collect();
+    pictures.sort_unstable();
+    let some = |s: &(u64, u32)| r.read_some(s.0, (s.1 as usize).min(64)).iter().any(|b| *b != 0);
+    Some(pictures.iter().step_by(step).chain(pictures.last()).all(some))
+}
+/// Chunks one after the other, whose sizes do not count their heads; that of the sound may be unknown.
+fn caf(r: &Reader) -> Option<bool> {
+    let (mut at, mut data) = (8u64, false);
+    while at + 12 <= r.len {
+        let h = r.read_some(at, 12);
+        let n = i64::from_be_bytes(h.get(4..12)?.try_into().ok()?);
+        if n < 0 {
+            return None;
+        }
+        data |= h.starts_with(b"data");
+        at = at.saturating_add(12).saturating_add(n as u64);
+        if at > r.len {
+            return Some(false);
+        }
+    }
+    Some(data && at == r.len)
+}
+/// The last page: there to its end, and marked as the last one.
+fn ogg(r: &Reader) -> Option<bool> {
+    // (a page is at most 65,307 bytes)
+    let n = r.len.min(1 << 17);
+    let d = r.read_some(r.len - n, n as usize);
+    let at = (0..d.len().saturating_sub(3)).rev().find(|i| d[*i..].starts_with(b"OggS\0"))?;
+    let page = &d[at..];
+    let Some(k) = page.get(26) else { return Some(false) };
+    let Some(sizes) = page.get(27..27 + *k as usize) else { return Some(false) };
+    let end = 27 + *k as usize + sizes.iter().map(|b| *b as usize).sum::<usize>();
+    // (a page of which the first letters alone are there)
+    if end > page.len() || end < page.len() && b"OggS".starts_with(&page[end..]) {
+        return Some(false);
+    }
+    // (a stream that was cut off has no last page: nothing is said)
+    (page[5] & 4 != 0).then_some(true)
+}
+fn gif(r: &Reader) -> bool {
+    let mut p = crate::Peek::new(r, 1 << 16);
+    let table = |b: u8| if b & 0x80 != 0 { 3u64 << ((b & 7) + 1) } else { 0 };
+    let Some(b) = p.get(10, 1).first().copied() else { return false };
+    let mut at = 13 + table(b);
+    loop {
+        let sub = match p.get(at, 1).first() {
+            Some(0x3b) => return true,
+            Some(0x21) => at + 2,
+            Some(0x2c) => {
+                let Some(b) = p.get(at + 9, 1).first().copied() else { return false };
+                at + 10 + table(b) + 1
+            }
+            _ => return false,
+        };
+        at = sub;
+        loop {
+            match p.get(at, 1).first() {
+                Some(0) => break at += 1,
+                Some(n) => at += 1 + *n as u64,
+                None => return false,
+            }
+        }
+    }
+}
+/// The chunks of its pictures, where the tables behind the heads say that they lie.
+fn exr(r: &Reader) -> Option<bool> {
+    let h = r.read_some(0, 8);
+    let flags = u32::from_le_bytes(h.get(4..8)?.try_into().ok()?);
+    let (tiled, many, deep) = (flags & 0x200 != 0, flags & 0x1000 != 0, flags & 0x800 != 0);
+    let d = r.read_some(8, 1 << 20);
+    let mut at = 0usize;
+    let mut count = 0u64;
+    loop {
+        if many && d.get(at) == Some(&0) {
+            at += 1;
+            break;
+        }
+        // a head: names, kinds, sizes and values, to an empty name
+        let (mut chunks, mut window, mut lines, mut tile) = (None, None, 1u64, None);
+        while d.get(at) != Some(&0) {
+            let text = |at: usize| -> Option<(&[u8], usize)> {
+                let n = d.get(at..)?.iter().take(256).position(|b| *b == 0)?;
+                Some((&d[at..at + n], at + n + 1))
+            };
+            let Some((name, next)) = text(at) else { return Some(false) };
+            let Some((_, next)) = text(next) else { return Some(false) };
+            let Some(n) = d.get(next..next + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize) else { return Some(false) };
+            let Some(v) = d.get(next + 4..(next + 4).checked_add(n)?) else { return Some(false) };
+            let int = |k: usize| v.get(k * 4..k * 4 + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i64);
+            match name {
+                b"chunkCount" => chunks = int(0),
+                b"dataWindow" => window = Some((int(2)? - int(0)? + 1, int(3)? - int(1)? + 1)),
+                // (lines that are coded together, by the kind of compression)
+                b"compression" => lines = *[1u64, 1, 1, 16, 32, 16, 32, 32, 32, 256].get(*v.first()? as usize)?,
+                b"tiles" => tile = Some((int(0)?, int(1)?, *v.get(8)?)),
+                _ => {}
+            }
+            at = next + 4 + n;
+        }
+        at += 1;
+        let own = match (chunks, window) {
+            (Some(n), _) if many => n,
+            (_, Some((w, h))) if w > 0 && h > 0 => match tile {
+                Some((tw, th, 0 | 16)) if tiled && tw > 0 && th > 0 => (w as u64).div_ceil(tw as u64).checked_mul((h as u64).div_ceil(th as u64))? as i64,
+                // (pictures of several sizes)
+                Some(_) if tiled => return None,
+                _ => (h as u64).div_ceil(lines) as i64,
+            },
+            _ => return None,
+        };
+        count = count.checked_add(u64::try_from(own).ok()?)?;
+        if !many {
+            break;
+        }
+    }
+    if count == 0 || count > 1 << 22 || deep {
+        return None;
+    }
+    let table = r.read_some(8 + at as u64, count as usize * 8);
+    if (table.len() as u64) < count * 8 {
+        return Some(false);
+    }
+    let of: Vec<u64> = table.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().expect("eight"))).collect();
+    let last = *of.iter().max()?;
+    let head = if many { 4 } else { 0 } + if tiled { 16 } else { 4 };
+    let Some(n) = r.read_some(last.checked_add(head)?, 4).get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64) else { return Some(false) };
+    Some(!of.contains(&0) && last + head + 4 + n <= r.len)
+}
+/// A header without a word of what it is: as many points as it says, or the foot that newer ones have.
+fn tga(r: &Reader) -> Option<bool> {
+    let h = r.read_some(0, 18);
+    let le = |a: usize| h.get(a..a + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u64);
+    let (w, hi, bytes) = (le(12)?, le(14)?, (*h.get(16)? as u64).div_ceil(8));
+    if w * hi * bytes == 0 || bytes > 4 {
+        return None;
+    }
+    let colours = if h[1] == 1 { le(5)? * (h[7] as u64).div_ceil(8) } else { 0 };
+    let first = 18 + h[0] as u64 + colours;
+    match h[2] {
+        1..=3 => Some(first + w * hi * bytes <= r.len),
+        9..=11 => {
+            let mut p = crate::Peek::new(r, 1 << 16);
+            let (mut at, mut left) = (first, w * hi);
+            while left > 0 {
+                let Some(b) = p.get(at, 1).first().copied() else { return Some(false) };
+                let n = (b & 0x7f) as u64 + 1;
+                at += 1 + if b & 0x80 != 0 { bytes } else { n * bytes };
+                left = left.saturating_sub(n)
+            }
+            Some(at <= r.len)
+        }
+        _ => None,
+    }
+}
+/// Frames that say how long they are: the last one of those that follow each other is there, or it is not.
+fn adts(r: &Reader) -> Option<bool> {
+    let n = r.len.min(1 << 16);
+    let d = r.read_some(r.len - n, n as usize);
+    let frame = |i: usize| -> Option<usize> {
+        let h = d.get(i..i + 7)?;
+        let n = (h[3] as usize & 3) << 11 | (h[4] as usize) << 3 | h[5] as usize >> 5;
+        (h[0] == 0xff && h[1] & 0xf6 == 0xf0 && n >= 7).then_some(n)
+    };
+    // (a chain of at least four that begins in what is looked at)
+    let starts = |i: usize| {
+        let mut at = i;
+        for _ in 0..4 {
+            at += frame(at)?;
+        }
+        Some(at)
+    };
+    let mut at = (0..d.len()).find_map(starts)?;
+    while let Some(n) = frame(at) {
+        at += n
+    }
+    // (what is behind the last one: less than a head, or a tag)
+    (at > d.len() || at < d.len() && d.len() - at < 7).then_some(false)
+}
+/// The end of its code stream, the last thing that is in it.
+fn jpeg2000(r: &Reader, raw: bool) -> Option<bool> {
+    let ends = |at: u64| at >= 2 && r.read_some(at - 2, 2) == [0xff, 0xd9];
+    if raw {
+        return Some(ends(r.len));
+    }
+    let mut at = 0u64;
+    let mut code = false;
+    while at + 8 <= r.len {
+        let h = r.read_some(at, 16);
+        let n = match u32::from_be_bytes(h.get(..4)?.try_into().ok()?) as u64 {
+            0 => r.len - at,
+            1 => u64::from_be_bytes(h.get(8..16)?.try_into().ok()?),
+            n => n,
+        };
+        if n < 8 || at.checked_add(n).is_none_or(|e| e > r.len) {
+            return Some(false);
+        }
+        if h.get(4..8) == Some(b"jp2c") {
+            code = ends(at + n);
+            if !code {
+                return Some(false);
+            }
+        }
+        at += n
+    }
+    Some(code)
 }
 /// A size that a header says; 0 and one that is all ones are not known.
 fn size(n: u64, r: &Reader) -> Option<bool> {
@@ -374,6 +646,42 @@ mod tests {
         std::fs::write(&p, d).unwrap();
         p
     }
+    /// A picture of four by thirty-two, sixteen lines or four by sixteen points a chunk.
+    fn exr_of(tiled: bool) -> Vec<u8> {
+        let mut d = vec![0x76, 0x2f, 0x31, 1, 2, if tiled { 2 } else { 0 }, 0, 0];
+        let mut put = |name: &str, kind: &str, v: &[u8]| {
+            d.extend([name.as_bytes(), &[0], kind.as_bytes(), &[0]].concat());
+            d.extend((v.len() as u32).to_le_bytes());
+            d.extend(v)
+        };
+        put("compression", "compression", &[3]);
+        put("dataWindow", "box2i", &[0i32, 0, 3, 31].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>());
+        if tiled {
+            put("tiles", "tiledesc", &[4, 0, 0, 0, 16, 0, 0, 0, 0])
+        }
+        d.push(0);
+        let head = if tiled { 16 } else { 4 };
+        let from = d.len() as u64 + 16;
+        let second = from + head as u64 + 4 + 30;
+        d.extend([from, second].iter().flat_map(|x| x.to_le_bytes()));
+        for n in [30u32, 25] {
+            d.extend(vec![0u8; head]);
+            d.extend(n.to_le_bytes());
+            d.extend(vec![6u8; n as usize])
+        }
+        d
+    }
+    /// Room that was taken and not written to: a movie whose pictures are noughts, sound that may be silence.
+    #[test]
+    fn what_was_not_written_yet() {
+        let mut d = vec![7u8; 200_000];
+        let p = file("w1.bin", &d);
+        assert_eq!(written(&p, false), Some(true));
+        d[100_000..].fill(0);
+        let p = file("w2.wav", &d);
+        assert_eq!((written(&p, false), written(&p, true)), (None, None));
+        let _ = (std::fs::remove_file(p), std::fs::remove_file(file("w1.bin", &d)));
+    }
     /// Every length of a small file of each kind: whole only when it is there to its end; and no length of damaged ones panics.
     #[test]
     fn only_what_is_there_to_its_end() {
@@ -407,6 +715,15 @@ mod tests {
             ("png", png),
             ("dpx", dpx),
             ("tif", tif),
+            ("caf", [&b"caff\0\x01\0\0desc"[..], &32u64.to_be_bytes(), &[1; 32], b"data", &40u64.to_be_bytes(), &[5; 40]].concat()),
+            ("gif", [&b"GIF89a\x04\0\x04\0\x80\0\0"[..], &[1; 6], &[0x21, 0xf9, 4, 0, 1, 0, 0, 0], &[0x2c, 0, 0, 0, 0, 4, 0, 4, 0, 0, 2, 3, 9, 9, 9, 2, 7, 7, 0], &[0x3b]].concat()),
+            ("exr", exr_of(false)),
+            ("tiled.exr", exr_of(true)),
+            ("a.tga", [&[0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 3, 0, 24, 0][..], &[8; 36]].concat()),
+            ("b.tga", [&[0u8, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 3, 0, 24, 0][..], &[0x85, 1, 2, 3, 0x05], &[9; 18]].concat()),
+            ("jp2", [&[0u8, 0, 0, 12, b'j', b'P', b' ', b' ', 13, 10, 0x87, 10][..], &bx(b"ftyp", 12), &bx(b"jp2h", 20), &[0, 0, 0, 0, b'j', b'p', b'2', b'c', 0xff, 0x4f, 0xff, 0x51, 1, 2, 3, 0xff, 0xd9]].concat()),
+            ("j2k", [&[0xff, 0x4f, 0xff, 0x51][..], &[3; 30], &[0xff, 0xd9]].concat()),
+            ("mpg", [&[0, 0, 1, 0xba][..], &[0x44; 40], &[0, 0, 1, 0xb9]].concat()),
         ];
         for (name, d) in &all {
             for n in 0..=d.len() {
@@ -429,6 +746,20 @@ mod tests {
             let _ = std::fs::remove_file(file(name, d));
         }
         assert_eq!(whole(&file("ts", &[0x47; 188 * 4])), None, "what says nothing");
+        assert_eq!(whole(&file("ts", &[0x47; 188 * 4 - 20])), Some(false), "a packet that is not there to its end");
+        // pages: the last one, one that is not the last, one that is cut
+        let page = |kind: u8, n: u8| [&b"OggS\0"[..], &[kind], &[0; 20], &[1, n], &vec![7u8; n as usize]].concat();
+        let d = [page(2, 30), page(0, 200), page(4, 100)].concat();
+        for n in 0..=d.len() {
+            let w = whole(&file("ogg", &d[..n]));
+            let joint = n == 58 || n == 58 + 228;
+            assert_eq!(w, if n == d.len() { Some(true) } else if joint { None } else { Some(false) }, "ogg: {n}");
+        }
+        // frames of sound that say how long they are
+        let frame = |n: usize| { let mut f = vec![0xff, 0xf1, 0x50, 0x80 | (n >> 11) as u8, (n >> 3) as u8, (n << 5) as u8 | 0x1f, 0xfc]; f.resize(n, 5); f };
+        let d: Vec<u8> = (0..8).flat_map(|k| frame(100 + k)).collect();
+        assert!(ends_with_a_piece(&file("aac", &d)) && !ends_with_a_piece(&file("aac", &d[..d.len() - 50])) && ends_with_a_piece(&file("ts", &[0x47; 188 * 4])) && !ends_with_a_piece(&file("ps", &[0, 0, 1, 0xba, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])));
+        assert_eq!((whole(&file("aac", &d)), whole(&file("aac", &d[..d.len() - 50])), whole(&file("aac", &d[..d.len() - 104])), whole(&file("aac", &d[..d.len() - 107]))), (None, Some(false), Some(false), None));
         assert_eq!(whole(&file("frag", &[bx(b"ftyp", 8), bx(b"moov", 30), bx(b"moof", 8), bx(b"mdat", 50)].concat())), None);
     }
 }

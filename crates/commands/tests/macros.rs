@@ -14,7 +14,7 @@ fn fresh(name: &str) -> Kit {
 }
 fn state(k: &Kit) -> String {
     let mut p = Project::clone(&k.p());
-    (p.uuid, p.path, p.ui) = (String::new(), String::new(), Value::Null);
+    (p.uuid, p.path, p.ui, p.origins) = (String::new(), String::new(), Value::Null, Default::default());
     pn_model::serialize::project_bytes(&p, None).unwrap()
 }
 #[test]

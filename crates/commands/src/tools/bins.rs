@@ -31,27 +31,52 @@ pub(super) fn alone(p: &Project, bin: Id) -> Result<Project> {
     ensure!(!root.trash, "the Trash is not exported");
     let bins = below(p, bin);
     let own: Vec<Id> = p.sequences.values().filter(|s| bins.contains(&s.bin)).map(|s| s.id).collect();
-    let mut comps: BTreeSet<Id> = p.comps.values().filter(|c| bins.contains(&c.bin)).map(|c| c.id).collect();
-    let mut timelines = needs::reached(p, &own);
+    let comps: BTreeSet<Id> = p.comps.values().filter(|c| bins.contains(&c.bin)).map(|c| c.id).collect();
+    let media: BTreeSet<Id> = p.media.values().filter(|m| bins.contains(&m.bin)).map(|m| m.id).collect();
+    of_these(p, &root.name, bin, bins, own, comps, media)
+}
+/// A project with these things of the pool and what they need.
+pub(super) fn some(p: &Project, items: &[String]) -> Result<Project> {
+    let (mut bins, mut own, mut comps, mut media) = (BTreeSet::new(), vec![], BTreeSet::new(), BTreeSet::new());
+    for x in items {
+        let (kind, id) = x.split_once(':').and_then(|(k, i)| Some((k, i.parse::<Id>().ok()?))).with_context(|| format!("'{x}' is no address: use media:7, timeline:3, bin:2 or comp:4"))?;
+        match kind {
+            "media" if p.media.contains_key(&id) => drop(media.insert(id)),
+            "timeline" if p.sequences.contains_key(&id) => own.push(id),
+            "comp" if p.comps.contains_key(&id) => drop(comps.insert(id)),
+            "bin" if p.bins.iter().any(|b| b.id == id && !b.trash) => bins.extend(below(p, id)),
+            _ => bail!("there is no {x} that can be copied"),
+        }
+    }
+    own.extend(p.sequences.values().filter(|s| bins.contains(&s.bin) && s.bin != 0).map(|s| s.id).filter(|i| !own.contains(i)).collect::<Vec<_>>());
+    comps.extend(p.comps.values().filter(|c| c.bin != 0 && bins.contains(&c.bin)).map(|c| c.id));
+    media.extend(p.media.values().filter(|m| m.bin != 0 && bins.contains(&m.bin)).map(|m| m.id));
+    of_these(p, &p.name, 0, bins, own, comps, media)
+}
+fn of_these(p: &Project, name: &str, bin: Id, bins: BTreeSet<Id>, own: Vec<Id>, mut comps: BTreeSet<Id>, mut media: BTreeSet<Id>) -> Result<Project> {
+    let mut timelines = if own.is_empty() { Default::default() } else { needs::reached(p, &own) };
     // compositions show media and timelines; those may hold compositions again
     loop {
         let shown: Vec<Id> = comps.iter().filter_map(|c| p.comp(*c)).flat_map(|c| c.sources().1).collect();
-        let t = needs::reached(p, &timelines.iter().copied().chain(shown).collect::<Vec<_>>());
+        let roots: Vec<Id> = timelines.iter().copied().chain(shown).collect();
+        if roots.is_empty() {
+            break;
+        }
+        let t = needs::reached(p, &roots);
         let c: BTreeSet<Id> = comps.iter().copied().chain(needs::comps(p, &t.iter().copied().collect::<Vec<_>>())).collect();
         if (t.len(), c.len()) == (timelines.len(), comps.len()) {
             break;
         }
         (timelines, comps) = (t, c);
     }
-    let mut media: BTreeSet<Id> = p.media.values().filter(|m| bins.contains(&m.bin)).map(|m| m.id).collect();
     // an empty list would mean every timeline
     if !timelines.is_empty() {
         media.extend(needs::uses(p, &timelines.iter().copied().collect::<Vec<_>>()).into_keys());
     }
     media.extend(comps.iter().filter_map(|c| p.comp(*c)).flat_map(|c| c.sources().0));
-    // the sounds beside them, and beside those
+    // the sounds and the mattes beside them, and beside those
     loop {
-        let with: Vec<Id> = media.iter().filter_map(|m| p.media.get(m)).flat_map(|m| m.synced.iter().map(|s| s.media)).filter(|i| !media.contains(i)).collect();
+        let with: Vec<Id> = media.iter().filter_map(|m| p.media.get(m)).flat_map(|m| m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media))).filter(|i| !media.contains(i)).collect();
         if with.is_empty() {
             break;
         }
@@ -66,10 +91,10 @@ pub(super) fn alone(p: &Project, bin: Id) -> Result<Project> {
     let mut q = Project {
         next_id: p.next_id,
         uuid: String::new(),
-        name: root.name.clone(),
+        name: name.into(),
         default_rate: p.default_rate,
         color: p.color.clone(),
-        bins: p.bins.iter().filter(|b| bins.contains(&b.id)).map(|b| Bin { parent: if b.id == bin { 0 } else { b.parent }, ..b.clone() }).collect(),
+        bins: p.bins.iter().filter(|b| bins.contains(&b.id)).map(|b| Bin { parent: if b.id == bin || !bins.contains(&b.parent) { 0 } else { b.parent }, ..b.clone() }).collect(),
         groups: p.groups.iter().filter(|g| groups.contains(&g.id)).cloned().collect(),
         ..Default::default()
     };
@@ -97,7 +122,7 @@ pub(super) fn alone(p: &Project, bin: Id) -> Result<Project> {
     // the colour spaces of one's own that it names
     pn_model::own_spaces::settle(&mut q);
     let bad = pn_model::validate::validate(&q);
-    ensure!(bad.is_empty(), "the bin cannot be written alone: {}", bad.iter().take(3).cloned().collect::<Vec<_>>().join("; "));
+    ensure!(bad.is_empty(), "this cannot be taken alone: {}", bad.iter().take(3).cloned().collect::<Vec<_>>().join("; "));
     Ok(q)
 }
 /// The bins that a file brings, at the top.
@@ -147,7 +172,7 @@ pub(super) fn spaces_told(q: &Project) -> Vec<String> {
     crate::spaces_came::lines(&pn_model::own_spaces::taken_with(&q.spaces, &pn_model::own_spaces::of_project(&r)))
 }
 /// "2 recipes (…)", as files of other applications say it.
-fn left_out(l: &str) -> String {
+pub(super) fn left_out(l: &str) -> String {
     let n = l.split_once(' ').and_then(|(n, what)| Some((n.parse::<usize>().ok()?, what)));
     let (count, what) = n.unwrap_or((1, l));
     pn_interchange::Warning { outcome: pn_interchange::Outcome::Dropped, what: what.into(), count, first: String::new() }.to_string()

@@ -483,6 +483,7 @@ fn a9_a_grade_is_of_its_working_space() {
     f.app.engine.doc.undo();
     says(&f.ok("batch", json!({"ops": [{"tool": "color_manage", "args": {"op": "set", "values": {"working": "acescct"}}}]})), &["2 graded clips"]);
     f.app.engine.doc.undo();
+    // a person is not told of the grades; what alice undid and this step drops is kept and said (5fd25747a)
     let o = run_as(&f.app, "person", "color_manage", json!({"op": "set", "values": {"working": "acescct"}})).unwrap();
-    assert!(said(&o).is_empty(), "{o}");
+    assert!(said(&o).iter().all(|w| w.starts_with("the steps of agent:alice that were undone ('Batch') went with this one")) && o["kept"]["whose"] == "agent:alice", "{o}");
 }

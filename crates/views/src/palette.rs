@@ -606,7 +606,7 @@ impl Palette {
             push(&mut v, s.addr(&o), n.clone(), o.kind().name().into(), icon, Sec::Objects, find_words(&[&n, &s.addr(&o)]), What::Obj(o));
         }
         self.parameters(s, &mut v);
-        for x in schemas::VIDEO_FX.iter().chain(schemas::AUDIO_FX) {
+        for x in schemas::all_video_fx().chain(schemas::AUDIO_FX) {
             push(
                 &mut v,
                 format!("fx:{}", x.id),
@@ -628,7 +628,7 @@ impl Palette {
                 let (name, words) = graphic(x);
                 push(&mut v, format!("generator:{}", x.id), name, tr(crate::browser::library::cat_key(x.cat)).text.into(), "generator", Sec::Generators, words, What::Generator(x.id));
             }
-            for x in schemas::TRANSITIONS {
+            for x in schemas::all_transitions() {
                 push(
                     &mut v,
                     format!("transition:{}", x.id),
@@ -640,7 +640,7 @@ impl Palette {
                     What::Transition(x.id),
                 );
             }
-            for x in schemas::GENERATORS {
+            for x in schemas::all_generators() {
                 push(
                     &mut v,
                     format!("generator:{}", x.id),
@@ -1257,6 +1257,7 @@ impl Palette {
 /// Why it cannot be used now.
 fn unavailable(s: &Session, ui: &Ui, what: &What) -> Option<String> {
     match what {
+        What::Fx(k) | What::Transition(k) | What::Generator(k) if crate::plugs::why_not(k).is_some() => crate::plugs::why_not(k),
         What::Cmd(id) => ui.cmds.reason(id).map(str::to_string),
         What::Fx(_) | What::Look(_) | What::Transition(_) if s.target_clip().is_none() => Some(s.no_target().into()),
         _ => None,

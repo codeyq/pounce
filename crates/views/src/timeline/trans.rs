@@ -19,6 +19,8 @@ pub struct Trans {
     /// Fraction before the cut.
     pub align: f32,
     pub kind: String,
+    /// What it is called.
+    pub name: String,
     /// How it runs: the share of what comes over the share of time; of sound its gain.
     pub course: Course,
     /// It stands between two touching clips.
@@ -63,14 +65,14 @@ impl Trans {
                     Some(l) => ((after - handle_tail(p, l)).max(Time::ZERO), (before - handle_head(p, c)).max(Time::ZERO)),
                     None => (Time::ZERO, Time::ZERO),
                 };
-                Trans { clip: c.id, edge, from: c.start - before, to: c.start + after, cut: c.start, dur: h.dur, align: h.align, kind: h.kind.clone(), course: Course::of(h), joined: prev.is_some(), missing }
+                Trans { clip: c.id, edge, from: c.start - before, to: c.start + after, cut: c.start, dur: h.dur, align: h.align, kind: h.kind.clone(), name: crate::objects::transition_name(p, h), course: Course::of(h), joined: prev.is_some(), missing }
             }
             Edge::Tail => {
                 let h = c.tail.as_ref()?;
                 if t.adjacent_next(i).is_some() {
                     return None;
                 }
-                Trans { clip: c.id, edge, from: c.end() - h.dur, to: c.end(), cut: c.end(), dur: h.dur, align: 1.0, kind: h.kind.clone(), course: Course::of(h), joined: false, missing: (Time::ZERO, Time::ZERO) }
+                Trans { clip: c.id, edge, from: c.end() - h.dur, to: c.end(), cut: c.end(), dur: h.dur, align: 1.0, kind: h.kind.clone(), name: crate::objects::transition_name(p, h), course: Course::of(h), joined: false, missing: (Time::ZERO, Time::ZERO) }
             }
         })
     }
@@ -148,7 +150,7 @@ pub fn paint(ui: &mut Ui, cx: &Cx, l: &Lane, x: &Trans, hover: bool, live: bool,
         ui.draw.rect(rect(cut - hair, r.y, hair, r.h), t.bg_app);
     }
     if r.w >= 64.0 && r.h >= 30.0 {
-        let name = schemas::transition(&x.kind).map(schema_name).unwrap_or(&x.kind);
+        let name = x.name.as_str();
         let f = T10;
         let base = ui.draw.snap(r.y + 2.0 + f.bl);
         super::text::name(ui, r.x + 4.0, base, name, f, t.text_1, r.w - 8.0);

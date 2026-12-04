@@ -11,6 +11,7 @@ pn-model.workspace = true
 pn-color.workspace = true
 pn-gpu.workspace = true
 pn-media.workspace = true
+pn-demux.workspace = true
 bytemuck.workspace = true
 crossbeam-channel.workspace = true
 half.workspace = true
@@ -21,6 +22,9 @@ objc2.workspace = true
 objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSIndexSet", "NSObjCRuntime", "NSString", "NSValue"] }
 objc2-core-foundation.workspace = true
 objc2-core-video.workspace = true
+objc2-core-media.workspace = true
+objc2-video-toolbox.workspace = true
+parking_lot.workspace = true
 objc2-vision = { workspace = true, features = [
     "objc2-core-foundation", "objc2-core-video", "VNCalculateImageAestheticsScoresRequest", "VNClassifyImageRequest",
     "VNDetectFaceCaptureQualityRequest", "VNDetectFaceLandmarksRequest", "VNDetectFaceRectanglesRequest", "VNDetectHumanRectanglesRequest", "VNDetectRectanglesRequest",
@@ -29,5 +33,4 @@ objc2-vision = { workspace = true, features = [
     "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNStatefulRequest", "VNTrackObjectRequest", "VNTrackingRequest", "VNTypes",
 ] }
 [dev-dependencies]
-parking_lot.workspace = true
 anyhow.workspace = true

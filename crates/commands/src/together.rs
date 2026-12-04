@@ -64,20 +64,22 @@ pub struct Touched {
     pub at: BTreeMap<Id, Vec<(Id, Id, i64, i64)>>,
     /// Names of clips, for people.
     pub names: BTreeMap<Id, String>,
+    /// Track → timeline.
+    pub tracks: BTreeMap<Id, Id>,
 }
 impl Touched {
     pub fn is_empty(&self) -> bool {
         self.places.is_empty()
     }
     /// Whether something reserved or changed by others is what this changed, or holds it.
-    fn meets(&self, o: &Place) -> bool {
+    pub(crate) fn meets(&self, o: &Place) -> bool {
         if self.places.contains(o) {
             return true;
         }
         let clips = |f: &dyn Fn(&(Id, Id, i64, i64)) -> bool| self.at.values().flatten().any(f);
         match o {
             Place::Track(t) => clips(&|x| x.1 == *t),
-            Place::Timeline(s) => clips(&|x| x.0 == *s) || self.places.iter().any(|p| matches!(p, Place::Header(h) | Place::Stretch(h, ..) | Place::Timeline(h) if h == s)),
+            Place::Timeline(s) => clips(&|x| x.0 == *s) || self.places.iter().any(|p| matches!(p, Place::Header(h) | Place::Stretch(h, ..) | Place::Timeline(h) if h == s) || matches!(p, Place::Track(t) if self.tracks.get(t) == Some(s))),
             Place::Stretch(s, a, b) => clips(&|x| x.0 == *s && x.2 < *b && *a < x.3) || self.places.iter().any(|p| matches!(p, Place::Stretch(h, c, d) if h == s && c < b && a < d)),
             Place::Header(s) => self.places.contains(&Place::Timeline(*s)),
             Place::Clip(_) | Place::Media(_) | Place::Project => false,
@@ -123,7 +125,9 @@ pub fn touched(a: &Project, b: &Project) -> Touched {
 }
 fn timeline(id: Id, a: &Sequence, b: &Sequence, t: &mut Touched) {
     let bare = |s: &Sequence| Sequence { video: vec![], audio: vec![], subs: vec![], ..s.clone() };
-    if bare(a) != bare(b) {
+    // (in which order the tracks that both have stand)
+    let order = |s: &Sequence, o: &Sequence| s.tracks().map(|t| t.id).filter(|i| o.track(*i).is_some()).collect::<Vec<Id>>();
+    if bare(a) != bare(b) || order(a, b) != order(b, a) {
         t.places.insert(Place::Header(id));
     }
     let f = |s: &Sequence, x: Time| s.rate.to_frame_round(x);
@@ -135,6 +139,7 @@ fn timeline(id: Id, a: &Sequence, b: &Sequence, t: &mut Touched) {
             (Some(x), Some(y)) if Arc::ptr_eq(x, y) || strip(x) == strip(y) => {}
             _ => {
                 t.places.insert(Place::Track(tr.id));
+                t.tracks.insert(tr.id, id);
             }
         }
     }
@@ -223,6 +228,11 @@ impl Together {
             std::thread::sleep(Duration::from_millis(1));
         }
         None
+    }
+    /// A project is not open any more: its states are let go of.
+    pub(crate) fn let_go(&self, uuid: &str) {
+        let none = ProjectRef::default();
+        self.log.lock().iter_mut().filter(|s| s.p.uuid == uuid).for_each(|s| s.p = none.clone());
     }
     /// The project at a revision of this session, of the last `KEEP`.
     pub(crate) fn state(&self, rev: u64) -> Option<ProjectRef> {
@@ -372,7 +382,7 @@ pub fn rebased<R>(app: &App, a: &Args, label: &str, f: impl Fn() -> Result<R>) -
         }
         let mut late = false;
         let done = doc.edit_in(bound::opened(), None, a.label(label), "", |p| {
-            if *p != *base {
+            if !p.is_as(&base) {
                 late = true;
                 bail!("late")
             }
@@ -445,6 +455,7 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             json!({"reserved": show(&l), "rev": app.engine.doc.revision(), "note": "Edits of other agents to these objects are refused while it lasts; every edit you make to them renews it. Release it when you are done: collab(op=release). A person is never refused; you are told at your next call."})
         }
         "follow" => crate::events::run(app, c, a)?,
+        "share" | "unshare" | "lock" | "unlock" | "refresh" | "say" => crate::sharing::run(app, a)?,
         "release" => {
             let id = a.i64("lease").and_then(|i| u64::try_from(i).ok());
             let n = t.release(me, id);
@@ -458,7 +469,12 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 let e = active.entry(format!("agent:{}", o.client)).or_default();
                 *e = (*e).max(o.at);
             }
-            json!({"rev": app.engine.doc.revision(), "leases": t.live().iter().filter(|l| l.project == uuid).map(show).collect::<Vec<_>>(), "agents": active.into_iter().map(|(k, v)| json!({"actor": k, "last_call_unix": v})).collect::<Vec<_>>()})
+            let mut o = json!({"rev": app.engine.doc.revision(), "leases": t.live().iter().filter(|l| l.project == uuid).map(show).collect::<Vec<_>>(), "agents": active.into_iter().map(|(k, v)| json!({"actor": k, "last_call_unix": v})).collect::<Vec<_>>()});
+            let s = crate::sharing::told(app);
+            if !s.is_null() {
+                o["sharing"] = s
+            }
+            o
         }
         _ => {
             let rev = a.i64("since").and_then(|r| u64::try_from(r).ok()).context("since is required: the revision you read last")?;

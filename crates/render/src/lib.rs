@@ -11,6 +11,8 @@ pub mod fx;
 pub mod grade;
 pub mod grade_cache;
 mod node_cache;
+pub mod held;
+pub mod ocio;
 mod graph;
 mod groups;
 pub mod identity;
@@ -20,6 +22,7 @@ pub mod luts;
 pub mod mattes;
 pub mod optimised;
 pub mod output;
+pub mod parts;
 pub mod plan;
 pub mod recorded;
 mod resample;
@@ -29,8 +32,10 @@ pub mod sizing;
 pub mod slice;
 mod stages;
 pub mod steady;
+pub mod three;
 pub mod text_ffi;
 pub mod titles;
+mod trims;
 mod titles_area;
 pub mod uniforms;
 pub mod warp;
@@ -169,12 +174,14 @@ const SHOWN: [(&str, Step); 2] = [
     ("viewer", || WINDOWS.into_iter().try_for_each(viewer::warm)),
     ("scopes", || WINDOWS.into_iter().try_for_each(scopes::warm)),
 ];
-const WARM: [(&str, Step); 5] = [
+/// (scenes in space last: what most films use does not wait behind their kernel, which is the largest)
+const WARM: [(&str, Step); 6] = [
     ("layers", || Renderer::global().warm()),
     ("titles", titles::warm),
     ("effects", fx::warm),
     ("first uses", fx::first::warm),
     ("delivery", output::warm),
+    ("scenes in space", three::warm),
 ];
 
 /// `Clip::generator` of a watermark that lies on a timeline.

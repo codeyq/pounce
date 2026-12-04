@@ -5,6 +5,7 @@ use super::transaction::{Ed, in_place};
 use crate::duck;
 use crate::mixing::{Bus, Feed, Vca};
 use crate::model::*;
+use crate::origins::{Here, Reads};
 use pn_base::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -124,9 +125,12 @@ fn place_of(c: &Clip) -> Clip {
     out.remap = c.remap.clone();
     out
 }
+/// The place of `from`: a trim, or another speed, of what stands there, whose keyframes follow as they do by hand.
 fn set_place(c: &mut Clip, from: &Clip) {
+    let old = c.clone();
     (c.start, c.dur, c.src_in, c.speed, c.reverse, c.freeze, c.key_origin, c.life) = (from.start, from.dur, from.src_in, from.speed, from.reverse, from.freeze, from.key_origin, from.life);
     c.remap = from.remap.clone();
+    super::retime::placed(c, &old);
 }
 /// What is set on a track, without what it is called by, its clips and its routing.
 fn strip(t: &Track) -> Track {
@@ -272,12 +276,8 @@ fn as_first(b: &Sequence, clips: &HashMap<Id, Id>, p: &mut Project) -> HashMap<I
         other.extend(s.markers.iter().map(|m| m.id).chain(s.tracks().map(|t| t.id)).chain(crate::mixing::all_ids(s)));
     }
     other.extend(p.comps.values().flat_map(|c| &c.nodes).map(|n| n.id));
-    // (the next number is above all that come with theirs)
-    if here {
-        let mut all = HashSet::default();
-        olds.iter().for_each(|c| ids_of(c, &mut all));
-        p.next_id = all.into_iter().fold(p.next_id, |x, i| x.max(i + 1));
-    }
+    // (one that was not given here yet, or means something else here, comes under another one)
+    let given = p.given();
     let mut news: Vec<Clip> = olds
         .iter()
         .map(|c| {
@@ -288,7 +288,7 @@ fn as_first(b: &Sequence, clips: &HashMap<Id, Id>, p: &mut Project) -> HashMap<I
                 if let Some(x) = p.seq(b.id).and_then(|s| s.clip(c.id)).filter(|_| clips.get(&c.id) == Some(&c.id)) {
                     ids_of(x, &mut mine);
                 }
-                if own.iter().all(|i| !other.contains(i) && used.get(i).is_none_or(|k| *k == 1 && mine.contains(i))) {
+                if own.iter().all(|i| *i < given && !other.contains(i) && used.get(i).is_none_or(|k| *k == 1 && mine.contains(i))) {
                     return n;
                 }
             }
@@ -352,7 +352,8 @@ pub fn compare(a: &Sequence, b: &Sequence) -> Compared {
         x.moved = origin(c) != origin(d);
         x.trimmed = { let mut y = place_of(d); y.start = y.key_origin + origin(c); y != place_of(c) };
         x.source = !same_source(c, d);
-        let look = |c: &Clip, like: &Clip| { let mut k = plain(c); set_place(&mut k, like); k };
+        // (what is remembered of where keyframes were set is nothing that is seen)
+        let look = |c: &Clip, like: &Clip| { let mut k = plain(c); set_place(&mut k, like); k.keys_from = None; k };
         x.look = x.source || look(c, c) != look(n, c) || oa.get(&c.id) != ob.get(&d.id);
         x.links = la.get(&c.id) != lb.get(&c.id);
         match x.place() || x.look || x.links {
@@ -410,109 +411,200 @@ pub fn compare(a: &Sequence, b: &Sequence) -> Compared {
 }
 /// What a clip of another state shows that is something else here: what it is there, what the number is here.
 pub type Others = HashMap<Id, (String, String)>;
+/// Looks through states until one is found.
+pub type States<'a> = &'a dyn Fn(&mut dyn FnMut(&Project) -> bool) -> bool;
+/// What is known of the way that a project went.
+#[derive(Default)]
+pub struct Line<'a> {
+    /// The other state is a step or a snapshot of it.
+    pub same: bool,
+    /// Who has given numbers in it, also those that were undone.
+    pub givers: std::collections::BTreeSet<u64>,
+    /// States that it went through since it was opened: what had a number then has it still, or is gone.
+    pub states: Option<States<'a>>,
+}
+/// A timeline of another state in the numbers of a project.
+pub struct InHere {
+    pub timeline: Sequence,
+    pub others: Others,
+    /// What its clips show that was here and is not any more (media, timelines, compositions, groups), by its number there.
+    pub gone: HashMap<Id, Vec<(&'static str, Id)>>,
+}
 /// Numbers of another state, read as those of this one.
 struct Numbers<'a> {
     here: &'a Project,
     there: &'a Project,
-    /// It is a state of this very project (a step, a snapshot): a number is the same thing, whatever was done to it. In a file beside it, which may have gone its own
-    /// way, it is the same only where what it is says so.
-    line: bool,
+    /// What was noted of them: a number of one origin is one thing, whatever was done to it.
+    reads: Reads<'a>,
+    /// Of what nobody noted: it is a state of this very project (a step, a snapshot), so a number is the same thing. In a file beside it, which may have gone its own
+    /// way, it is the same only where what it is says so, or a state that this project went through.
+    line: &'a Line<'a>,
+    /// What came back a moment ago, by its number there.
+    brought: &'a HashMap<Id, Id>,
+    /// What was here and is not any more, of the clip that is read.
+    gone: std::cell::RefCell<Vec<(&'static str, Id)>>,
     /// Timelines of that file that were looked at.
     known: std::cell::RefCell<HashMap<Id, bool>>,
     /// One that nothing has here.
     none: Id,
 }
 impl Numbers<'_> {
+    /// It is there under this number, or (where it went and came again) under another one.
+    fn under(&self, id: Id, m: Id, has: &dyn Fn(Id) -> bool) -> Option<Id> {
+        if has(m) {
+            return Some(m);
+        }
+        let o = self.there.origins.of(id).or_else(|| self.here.origins.of(m))?;
+        self.here.origins.numbers(o).into_iter().find(|n| has(*n))
+    }
+    /// A state that this project went through says what nobody has noted.
+    fn went(&self, as_is: Here, f: &dyn Fn(&Project) -> bool) -> bool {
+        as_is == Here::Unknown && !self.line.same && self.line.states.is_some_and(|s| s(&mut |p| f(p)))
+    }
+    /// It was here, as far as anybody knows.
+    fn was_here(&self, kind: &str, id: Id, as_is: Here) -> bool {
+        // (given here, and undone: who gave it says so)
+        let given_here = || self.there.origins.of(id).is_some_and(|o| self.line.givers.contains(&o.0));
+        match as_is {
+            Here::Is(_) => true,
+            Here::Other => given_here(),
+            Here::Unknown => given_here() || self.line.same || self.went(as_is, &|p| match kind {
+                "media" => p.media.get(&id).zip(self.there.media.get(&id)).is_some_and(|(a, b)| crate::merge::alike(a, b)),
+                "timeline" => p.sequences.get(&id).zip(self.there.sequences.get(&id)).is_some_and(|(a, b)| a == b),
+                "composition" => p.comps.get(&id).is_some_and(|a| self.there.comps.get(&id) == Some(a)),
+                _ => p.groups.iter().any(|g| g.id == id && self.there.groups.contains(g)),
+            }),
+        }
+    }
     /// The media of this project that one of that state is.
-    fn media(&self, id: Id) -> Option<Id> {
-        let (a, b) = (self.here.media.get(&id), self.there.media.get(&id));
-        let Some(b) = b else { return a.is_none().then_some(id) };
+    fn media(&self, id: Id, as_is: Here) -> Option<Id> {
+        let m = match as_is {
+            Here::Is(m) => Some(self.under(id, m, &|n| self.here.media.contains_key(&n)).unwrap_or(m)),
+            _ => Some(id),
+        };
+        let (a, b) = (m.and_then(|m| self.here.media.get(&m)), self.there.media.get(&id)?);
+        let line = self.line.same && as_is == Here::Unknown;
         // (two items of one file are read in two ways: in a file beside this one they are one only where they are read alike)
-        let known = |m: &MediaItem| m.info.fingerprint != 0 && m.info.fingerprint == b.info.fingerprint && (self.line || crate::merge::alike(m, b));
+        let known = |m: &MediaItem| m.info.fingerprint != 0 && m.info.fingerprint == b.info.fingerprint && (line || crate::merge::alike(m, b));
         match a {
+            Some(_) if matches!(as_is, Here::Is(_)) => m,
             // (a generated one has no file that could be known again)
             Some(a) if known(a) || a.info.fingerprint == 0 && b.info.fingerprint == 0 && (&a.path, &a.name) == (&b.path, &b.name) => Some(id),
-            Some(a) if self.line && (a.path == b.path || a.name == b.name) => Some(id),
-            None if self.line => Some(id),
+            Some(a) if line && (a.path == b.path || a.name == b.name) => Some(id),
+            Some(_) if self.went(as_is, &|p| p.media.get(&id).is_some_and(|x| crate::merge::alike(x, b))) => Some(id),
+            // (it was here, and comes back as what it was; one that was imported again in its place is the same)
+            _ if matches!(as_is, Here::Is(_)) || self.was_here("media", id, as_is) => self.here.media.iter().find(|m| known(m.1) && m.1.path == b.path && m.1.name == b.name).map(|m| *m.0),
             _ => self.here.media.iter().find(|m| known(m.1)).map(|m| *m.0),
         }
     }
-    fn line(&self, id: Id, depth: u32) -> bool {
-        match (self.here.sequences.get(&id), self.there.sequences.get(&id)) {
-            (Some(a), Some(b)) if self.line => {
-                let part = |x: &ClipRef| b.clip(x.id).is_some_and(|y| (x.kind, x.media) == (y.kind, y.media));
-                a.name == b.name || a.tracks().flat_map(|t| &t.clips).any(part)
-            }
-            (Some(a), Some(b)) => {
-                if let Some(k) = self.known.borrow().get(&id) {
-                    return *k;
+    /// The same of a timeline.
+    fn line(&self, id: Id, as_is: Here, depth: u32) -> Option<Id> {
+        let Some(b) = self.there.sequences.get(&id) else { return None };
+        let here = |i: Id| self.here.sequences.get(&i);
+        if let Here::Is(m) = as_is {
+            return self.under(id, m, &|n| here(n).is_some());
+        }
+        let Some(a) = here(id) else { return None };
+        if self.line.same && as_is == Here::Unknown {
+            let part = |x: &ClipRef| b.clip(x.id).is_some_and(|y| (x.kind, x.media) == (y.kind, y.media));
+            return (a.name == b.name || a.tracks().flat_map(|t| &t.clips).any(part)).then_some(id);
+        }
+        if let Some(k) = self.known.borrow().get(&id) {
+            return k.then_some(id);
+        }
+        let same = depth < 16 && (a.rate, a.width, a.height) == (b.rate, b.width, b.height) && {
+            let (b, others) = self.sequence(b, depth + 1);
+            others.is_empty() && compare(a, &b).changes.is_empty()
+        };
+        let same = same || self.went(as_is, &|p| p.sequences.get(&id).is_some_and(|x| **x == **b));
+        self.known.borrow_mut().insert(id, same);
+        same.then_some(id)
+    }
+    fn comp(&self, id: Id, as_is: Here, depth: u32) -> Option<Id> {
+        let b = self.there.comps.get(&id)?;
+        if let Here::Is(m) = as_is {
+            return self.under(id, m, &|n| self.here.comps.contains_key(&n));
+        }
+        let a = self.here.comps.get(&id)?;
+        if self.line.same && as_is == Here::Unknown {
+            return (a == b || a.name == b.name).then_some(id);
+        }
+        // (what it loads is the same as well)
+        let same = a == b && depth < 16 && {
+            let other = std::cell::Cell::new(false);
+            let mut c = b.clone();
+            crate::merge::map_comp(&mut c, &|id| {
+                let was = *id;
+                if was != b.id && self.read(id, depth + 1).is_some() || *id != was {
+                    other.set(true)
                 }
-                let same = depth < 16 && (a.rate, a.width, a.height) == (b.rate, b.width, b.height) && {
-                    let (b, others) = self.sequence(b, depth + 1);
-                    others.is_empty() && compare(a, &b).changes.is_empty()
-                };
-                self.known.borrow_mut().insert(id, same);
-                same
-            }
-            (a, None) => a.is_none(),
-            (None, _) => self.line,
-        }
+            });
+            !other.get()
+        };
+        let same = same || self.went(as_is, &|p| p.comps.get(&id) == Some(b));
+        same.then_some(id)
     }
-    fn comp(&self, id: Id, depth: u32) -> bool {
-        match (self.here.comps.get(&id), self.there.comps.get(&id)) {
-            (Some(a), Some(b)) if self.line => a == b || a.name == b.name,
-            // (what it loads is the same as well)
-            (Some(a), Some(b)) => a == b && depth < 16 && {
-                let other = std::cell::Cell::new(false);
-                let mut c = b.clone();
-                crate::merge::map_comp(&mut c, &|id| {
-                    let was = *id;
-                    if was != b.id && self.read(id, depth + 1).is_some() || *id != was {
-                        other.set(true)
-                    }
-                });
-                !other.get()
-            },
-            (a, None) => a.is_none(),
-            (None, _) => self.line,
+    fn group(&self, id: Id, as_is: Here) -> Option<Id> {
+        let of = |p: &Project, id: Id| p.groups.iter().find(|g| g.id == id).cloned();
+        let b = of(self.there, id)?;
+        if let Here::Is(m) = as_is {
+            return self.under(id, m, &|n| of(self.here, n).is_some());
         }
+        let a = of(self.here, id)?;
+        (a == b || self.line.same && as_is == Here::Unknown && a.name == b.name || self.went(as_is, &|p| of(p, id).as_ref() == Some(&b))).then_some(id)
     }
-    fn group(&self, id: Id) -> bool {
-        let of = |p: &Project| p.groups.iter().find(|g| g.id == id).cloned();
-        match (of(self.here), of(self.there)) {
-            (Some(a), Some(b)) => a == b || self.line && a.name == b.name,
-            (a, None) => a.is_none(),
-            (None, _) => self.line,
+    /// A number that names nothing which clips show: of something that was made there it is one that nothing has.
+    fn own(&self, id: &mut Id, as_is: Here) {
+        match as_is {
+            Here::Is(m) => *id = m,
+            Here::Other => *id += self.none,
+            Here::Unknown => {}
         }
     }
     /// A number of that state as one of these; and, where it is something else here, what it is there and what the number is here (the number is one that nothing has).
     fn read(&self, id: &mut Id, depth: u32) -> Option<(String, String)> {
         let i = *id;
-        let name = |x: Option<&str>| x.map_or("nothing".to_string(), |n| format!("'{n}'"));
-        let other = |id: &mut Id, kind: &str, there: &str, here: Option<&str>| {
-            *id += self.none;
-            Some((name(Some(there)), format!("{kind}:{i} is {}", name(here))))
-        };
-        let group = |p: &Project, id: Id| p.groups.iter().find(|g| g.id == id).map(|g| g.name.clone());
-        if let Some(m) = self.there.media.get(&i) {
-            match self.media(i) {
-                Some(x) => *id = x,
-                None => return other(id, "media", &m.name, self.here.media.get(&i).map(|m| m.name.as_str())),
-            }
-        } else if let Some(q) = self.there.sequences.get(&i) {
-            if !self.line(i, depth) {
-                return other(id, "timeline", &q.name, self.here.sequences.get(&i).map(|q| q.name.as_str()));
-            }
-        } else if let Some(x) = self.there.comps.get(&i) {
-            if !self.comp(i, depth) {
-                return other(id, "composition", &x.name, self.here.comps.get(&i).map(|x| x.name.as_str()));
-            }
-        } else if let Some(g) = group(self.there, i)
-            && !self.group(i)
-        {
-            return other(id, "group", &g, group(self.here, i).as_deref());
+        if i == 0 {
+            return None;
         }
-        None
+        if let Some(n) = self.brought.get(&i) {
+            *id = *n;
+            return None;
+        }
+        let as_is = self.reads.number(i);
+        let group = |p: &Project, id: Id| p.groups.iter().find(|g| g.id == id).map(|g| g.name.clone());
+        let n = match as_is {
+            Here::Is(m) => m,
+            _ => i,
+        };
+        let (kind, there, here, now) = if let Some(m) = self.there.media.get(&i) {
+            ("media", m.name.clone(), self.media(i, as_is), self.here.media.get(&n).map(|m| m.name.clone()))
+        } else if let Some(q) = self.there.sequences.get(&i) {
+            ("timeline", q.name.clone(), self.line(i, as_is, depth), self.here.sequences.get(&n).map(|q| q.name.clone()))
+        } else if let Some(x) = self.there.comps.get(&i) {
+            ("composition", x.name.clone(), self.comp(i, as_is, depth), self.here.comps.get(&n).map(|x| x.name.clone()))
+        } else if let Some(g) = group(self.there, i) {
+            ("group", g, self.group(i, as_is), group(self.here, n))
+        } else {
+            self.own(id, as_is);
+            return None;
+        };
+        match here {
+            Some(x) => {
+                *id = x;
+                None
+            }
+            None => {
+                *id += self.none;
+                let was = self.was_here(kind, i, as_is);
+                if was {
+                    self.gone.borrow_mut().push((kind, i))
+                }
+                // (a project of before: nobody has noted whose its numbers are)
+                let untold = if as_is == Here::Unknown && !was && self.there.origins.of(i).is_none() { " (it was made before it was noted whose a number is, and no state of this project says that they are one)" } else { "" };
+                Some((format!("'{there}'"), format!("{kind}:{n} is {}{untold}", now.map_or("nothing".into(), |n| format!("'{n}'")))))
+            }
+        }
     }
     /// A clip in these numbers; and what it shows that is something else here: wherever it names it (numbers are unique in a project, so what is one of a kind is
     /// of that kind wherever it stands).
@@ -529,13 +621,29 @@ impl Numbers<'_> {
         (c, what)
     }
     fn sequence(&self, b: &Sequence, depth: u32) -> (Sequence, Others) {
-        let (mut q, mut others) = (b.clone(), Others::default());
+        let x = self.in_here(b, depth);
+        (x.timeline, x.others)
+    }
+    fn in_here(&self, b: &Sequence, depth: u32) -> InHere {
+        let (mut q, mut others, mut gone) = (b.clone(), Others::default(), HashMap::default());
+        crate::merge::map_frame(&mut q, &|id| {
+            if *id != 0 {
+                self.own(id, self.reads.number(*id))
+            }
+        });
         for t in q.tracks_mut() {
             let mut changed = vec![];
             for (i, c) in t.clips.iter().enumerate() {
+                let before = std::mem::take(&mut *self.gone.borrow_mut());
                 let (n, what) = self.clip(c, depth);
+                let mut of = std::mem::replace(&mut *self.gone.borrow_mut(), before);
                 if let Some(w) = what {
-                    others.insert(c.id, w);
+                    others.insert(n.id, w);
+                }
+                if !of.is_empty() {
+                    of.sort_unstable();
+                    of.dedup();
+                    gone.insert(n.id, of);
                 }
                 if !Arc::ptr_eq(&n, c) {
                     changed.push((i, n))
@@ -546,14 +654,127 @@ impl Numbers<'_> {
                 changed.into_iter().for_each(|(i, n)| t.clips[i] = n);
             }
         }
-        (q, others)
+        InHere { timeline: q, others, gone }
     }
 }
 /// A timeline of another state in the numbers of this project, and its clips that show something else than the numbers are here. `line`: a step or a snapshot of this
 /// project; else a file beside it.
 pub fn in_these_numbers(here: &Project, there: &Project, b: &Sequence, line: bool) -> (Sequence, Others) {
-    let none = here.next_id.max(there.next_id).max(1);
-    Numbers { here, there, line, known: Default::default(), none }.sequence(b, 0)
+    let x = in_here(here, there, b, &Line { same: line, ..Default::default() }, None, &HashMap::default());
+    (x.timeline, x.others)
+}
+/// The same, with all that is known of the way that this project went. `free`: numbers from here on are those of nothing here (None: behind all that there are); `brought`:
+/// what came back a moment ago.
+pub fn in_here(here: &Project, there: &Project, b: &Sequence, line: &Line, free: Option<Id>, brought: &HashMap<Id, Id>) -> InHere {
+    let none = free.unwrap_or(here.next_id.max(there.next_id).max(1));
+    Numbers { here, there, reads: here.reads(there), line, brought, gone: Default::default(), known: Default::default(), none }.in_here(b, 0)
+}
+/// What of `q` (a part of another state, with all that it needs) is not here comes back, under the numbers that it had where nothing else has them, with who gave them.
+/// Numbers there → numbers here, of media, timelines, compositions and groups.
+pub fn come_back(p: &mut Project, there: &Project, mut q: Project, line: &Line) -> HashMap<Id, Id> {
+    let mut to: HashMap<Id, Id> = HashMap::default();
+    {
+        let none = HashMap::default();
+        let n = Numbers { here: p, there, reads: p.reads(there), line, brought: &none, gone: Default::default(), known: Default::default(), none: p.next_id.max(there.next_id).max(1) };
+        let things = q.media.keys().chain(q.sequences.keys()).chain(q.comps.keys()).copied().chain(q.groups.iter().map(|g| g.id));
+        for i in things.collect::<Vec<_>>() {
+            let mut m = i;
+            // (what is here already is that)
+            if n.read(&mut m, 0).is_none() {
+                to.insert(i, m);
+            }
+        }
+    }
+    q.media.retain(|i, _| !to.contains_key(i));
+    q.sequences.retain(|i, _| !to.contains_key(i));
+    q.comps.retain(|i, _| !to.contains_key(i));
+    q.groups.retain(|g| !to.contains_key(&g.id));
+    let homes: HashSet<Id> = p.bins.iter().filter(|b| !b.trash).map(|b| b.id).collect();
+    // (the bins that it lay in there and that are gone here come back as well, all the way up)
+    {
+        let reads = p.reads(there);
+        let here = |b: Id| match reads.number(b) {
+            Here::Is(m) => homes.contains(&m),
+            Here::Unknown => homes.contains(&b),
+            Here::Other => false,
+        };
+        let mut need: HashSet<Id> = HashSet::default();
+        let mut todo: Vec<Id> = q.media.keys().filter_map(|i| there.media.get(i)).map(|m| m.bin).chain(q.sequences.keys().filter_map(|i| there.sequences.get(i)).map(|s| s.bin)).chain(q.comps.keys().filter_map(|i| there.comps.get(i)).map(|k| k.bin)).collect();
+        while let Some(b) = todo.pop() {
+            if b == 0 || here(b) || need.contains(&b) {
+                continue;
+            }
+            if let Some(x) = there.bins.iter().find(|x| x.id == b && !x.trash) {
+                need.insert(b);
+                todo.push(x.parent)
+            }
+        }
+        q.bins = there.bins.iter().filter(|b| need.contains(&b.id)).cloned().collect();
+    }
+    (q.stills, q.queue) = (vec![], vec![]);
+    let things: Vec<Id> = q.media.keys().chain(q.sequences.keys()).chain(q.comps.keys()).copied().chain(q.groups.iter().map(|g| g.id)).collect();
+    let used = crate::ways::numbers_of(p);
+    let given = p.given();
+    let mut all = to.clone();
+    for i in crate::ways::numbers_of(&q) {
+        if all.contains_key(&i) {
+            continue;
+        }
+        let own = match p.reads(there).number(i) {
+            Here::Is(m) => Some(m),
+            Here::Unknown => Some(i),
+            Here::Other => None,
+        };
+        // (the bin that it lay in, where it is here)
+        if let Some(m) = own.filter(|m| homes.contains(m)) {
+            all.insert(i, m);
+            continue;
+        }
+        let m = own.filter(|m| *m < given && !used.contains(m)).unwrap_or_else(|| {
+            let m = p.new_id();
+            if let Some((of, from)) = there.origins.of(i) {
+                p.origins.lay(m, m + 1, of, from)
+            }
+            m
+        });
+        all.insert(i, m);
+    }
+    crate::merge::map_ids(&mut q, &|id| {
+        if let Some(m) = all.get(id) {
+            *id = *m
+        }
+    });
+    // (into the bin that it lay in there, where that is here, or came back with it)
+    let back: HashMap<Id, Id> = all.iter().map(|(i, m)| (*m, *i)).collect();
+    let mine = p.origins.clone();
+    let reads = mine.reads(&there.origins);
+    let came: HashSet<Id> = q.bins.iter().map(|b| b.id).collect();
+    p.bins.append(&mut q.bins);
+    let home = |b: &mut Id, there: Option<Id>| {
+        let was = there.map(|b| match (all.get(&b).filter(|m| came.contains(m)), reads.number(b)) {
+            (Some(m), _) => *m,
+            (None, Here::Is(m)) => m,
+            (None, Here::Unknown) => b,
+            (None, Here::Other) => 0,
+        });
+        *b = was.filter(|b| homes.contains(b) || came.contains(b)).unwrap_or(0)
+    };
+    for (i, mut m) in std::mem::take(&mut q.media).into_inner() {
+        home(&mut Arc::make_mut(&mut m).bin, back.get(&i).and_then(|o| there.media.get(o)).map(|x| x.bin));
+        p.media.insert(i, m);
+    }
+    for (i, mut s) in std::mem::take(&mut q.sequences) {
+        home(&mut Arc::make_mut(&mut s).bin, back.get(&i).and_then(|o| there.sequences.get(o)).map(|x| x.bin));
+        p.sequences.insert(i, s);
+    }
+    for (i, mut c) in std::mem::take(&mut q.comps) {
+        home(&mut Arc::make_mut(&mut c).bin, back.get(&i).and_then(|o| there.comps.get(o)).map(|x| x.bin));
+        p.comps.insert(i, c);
+    }
+    p.groups.append(&mut q.groups);
+    crate::own_spaces::remember(p, &q.spaces);
+    to.extend(things.into_iter().filter_map(|i| Some((i, *all.get(&i)?))));
+    to
 }
 /// Takes changes over into a timeline; none named: all of them. They are those of `compare` of it and the other one.
 pub fn take_over(p: &mut Project, seq: Id, b: &Sequence, keys: &[String]) -> Result<Vec<Difference>> {
@@ -573,7 +794,8 @@ pub fn take_over_from(p: &mut Project, seq: Id, b: &Sequence, others: &Others, k
             _ => (k.as_str(), (true, true)),
         };
         let c = cmp.changes.iter().find(|c| c.key == key).with_context(|| format!("there is no change '{k}' between the two. There are: {}", some(&cmp)))?;
-        ensure!(part == (true, true) || c.parts().iter().any(|x| x == k), "'{k}' is taken over as a whole: {key}");
+        // (of one that is another in one way alone, the other part is nothing)
+        ensure!(part == (true, true) || key.starts_with("clip:") && !c.source, "'{k}' is taken over as a whole: {key}");
         if !want.iter().any(|w| w.key == c.key) {
             want.push(c)
         }
@@ -716,7 +938,7 @@ impl Ed<'_> {
             // (one that comes back to its timeline is called as it was)
             // (where the others are paired by their places, it is too)
             let by_id = a.list(t.kind).is_empty() || a.list(t.kind).iter().any(|x| list.iter().any(|y| y.id == x.id));
-            let back = by_id && self.p.sequences.contains_key(&b.id) && !self.p.sequences.values().any(|s| s.track(t.id).is_some()) && self.s.track(t.id).is_none();
+            let back = by_id && t.id < self.p.given() && self.p.sequences.contains_key(&b.id) && !self.p.sequences.values().any(|s| s.track(t.id).is_some()) && self.s.track(t.id).is_none();
             let id = if back { t.id } else { id };
             let mut n = Track { id, clips: vec![], feed: Feed { format: t.feed.format, channels: t.feed.channels, auto: t.feed.auto, ..Default::default() }, locked: false, ..(**t).clone() };
             n.fx.iter_mut().chain(&mut n.afx).for_each(|e| fresh_fx(self.p, e));

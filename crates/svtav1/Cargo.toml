@@ -1,0 +1,12 @@
+[package]
+name = "pn-svtav1"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+links = "pn_svtav1"
+[lints]
+workspace = true
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+# the source of SVT-AV1 4.2.0 as it was published, and nothing else
+hwcodec-svt-av1-src = "=0.1.0"

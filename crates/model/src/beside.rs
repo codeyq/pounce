@@ -79,7 +79,7 @@ fn content(old: &Path, there: &Path) -> Option<u64> {
     if file.st_flags() & DATALESS != 0 {
         return None;
     }
-    let f = std::fs::File::open(there).ok()?;
+    let (f, _) = pn_base::bounded::open(there).ok()?;
     let failed = std::cell::Cell::new(false);
     let read = |at: u64, n: usize| {
         let mut v = vec![0; n];

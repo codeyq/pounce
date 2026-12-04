@@ -314,3 +314,103 @@ fn sound(f: &Path) -> Vec<u8> {
     let t = c.tracks.iter().find(|t| t.kind == Kind::Audio).unwrap();
     t.samples.iter().flat_map(|s| c.reader.read_vec(s.offset, s.size as usize).unwrap()).collect()
 }
+/// What begins with a picture of its own and goes on with groups that need the one before them, as cameras write them: untouched, all of it is the recording, byte for byte, and
+/// seen by others as that is; also cut with the blade. A head that is trimmed: of H.264 nothing begins anew, and it is said; of H.265 the next CRA does (b-mend21),
+/// and what lies before it is made.
+#[test]
+fn open_groups_are_taken_over_behind_each_other() {
+    const OPEN264: &[&str] = &["-c:v", "libx264", "-g", "10", "-keyint_min", "10", "-sc_threshold", "0", "-bf", "3", "-x264-params", "open-gop=1", "-qp", "14", "-pix_fmt", "yuv420p"];
+    const OPEN265: &[&str] = &["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=10:min-keyint=10:scenecut=0:open-gop=1:bframes=3:log-level=none:qp=14", "-tag:v", "hvc1", "-pix_fmt", "yuv420p10le"];
+    for (name, coding, codec, ext) in [("avc", OPEN264, "h264", "mp4"), ("hevc", OPEN265, "hevc10", "mov")] {
+        for blade in [false, true] {
+            let Some((k, m)) = film(&format!("b-through-open-{name}-{blade}"), coding, ext, &[]) else { return };
+            place(&k, &m[0].1, 0, 100);
+            if blade {
+                for at in ["7f", "35f", "36f"] {
+                    k.ok("edit", json!({"op": "split", "at": at}));
+                }
+            }
+            let out = k.dir.join(format!("out.{ext}"));
+            let r = render(&k, &out, json!({"codec": codec, "passthrough": true, "audio": "none"}));
+            assert_eq!((r["state"].as_str(), r["copied_frames"].as_u64()), (Some("done"), Some(100)), "{name}: {r}");
+            assert!(coded(&out) == coded(&m[0].0), "{name}: other bytes");
+            assert!(seen(&out) == seen(&m[0].0), "{name}: another program sees other pictures");
+        }
+        let Some((k, m)) = film(&format!("b-through-open-{name}-late"), coding, ext, &[]) else { return };
+        place(&k, &m[0].1, 5, 100);
+        let r = render(&k, &k.dir.join(format!("out.{ext}")), json!({"codec": codec, "passthrough": true, "audio": "none"}));
+        let said = r["warnings"].to_string();
+        if name == "avc" {
+            assert!(r["copied_frames"].as_u64().unwrap_or(0) == 0 && said.contains("begins anew"), "{name}: {r}");
+        } else {
+            // (here is no encoder: what is not taken over whole ends with that)
+            assert!(r["error"].as_str().unwrap_or("").contains(".parts-") && !said.contains("begins anew"), "{name}: {r}");
+        }
+    }
+}
+/// A recording that was cut and not touched is one; one that slips behind its cut, that is longer ago there, or that is changed there, is another.
+#[test]
+fn what_goes_on_behind_a_cut_is_one() {
+    for what in ["nothing", "slipped", "another recording", "a grade on one of them", "a frame is gone"] {
+        let Some((k, m)) = film(&format!("b-through-cut-{}", what.replace(' ', "-")), AVC, "mp4", &[]) else { return };
+        place(&k, &m[0].1, 0, 100);
+        k.ok("edit", json!({"op": "split", "at": "35f"}));
+        k.ok("edit", json!({"op": "split", "at": "73f"}));
+        let clips: Vec<String> = k.p().active().unwrap().video[0].clips.iter().map(|c| format!("clip:{}", c.id)).collect();
+        match what {
+            "slipped" => drop(k.ok("trim", json!({"op": "slip", "clip": clips[1], "delta": "1f"}))),
+            "another recording" => {
+                k.ok("edit", json!({"op": "delete", "clips": [clips[2]]}));
+                place(&k, &m[1].1, 73, 100);
+            }
+            "a grade on one of them" => {
+                let n = k.ok("grade_node", json!({"op": "add", "clip": clips[1]}))["node"].as_u64().unwrap();
+                k.ok("param_set", json!({"target": format!("node:{}/{n}", &clips[1][5..]), "values": {"exposure": 0.5}}));
+            }
+            "a frame is gone" => drop(k.ok("edit", json!({"op": "ripple_delete", "clips": [clips[1]]}))),
+            _ => {}
+        }
+        let r = render(&k, &k.dir.join("out.mp4"), json!({"codec": "h264", "passthrough": true, "audio": "none"}));
+        // (here is no encoder: what is not taken over whole ends with that)
+        let all = r["state"] == "done" && r["copied_frames"] == 100;
+        assert_eq!(all, what == "nothing", "{what}: {r}");
+        assert!(all || r["error"].as_str().is_some_and(|e| e.contains(".parts-")), "{what}: {r}");
+    }
+}
+/// What is burned in for a moment, in the middle of a recording that was cut: the group of that moment is made, every other one is copied, and what is seen is the
+/// timeline with the burn-in on its frames alone.
+#[test]
+#[ignore = "uses the hardware encoder"]
+fn what_is_burned_in_for_a_moment_is_made_alone() {
+    const OPEN265: &[&str] = &["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=10:min-keyint=10:scenecut=0:open-gop=1:bframes=3:log-level=none:qp=14", "-tag:v", "hvc1", "-pix_fmt", "yuv420p10le"];
+    for (name, coding, codec, ext, copied) in [("pr", PR, "prores422_hq", "mov", 98u64), ("avc", AVC, "h264", "mp4", 90), ("hevc", HEVC, "hevc10", "mov", 90), ("open", OPEN265, "hevc10", "mov", 0)] {
+        let Some((k, m)) = film(&format!("b-through-moment-{name}"), coding, ext, &[]) else { return };
+        place(&k, &m[0].1, 0, 100);
+        k.ok("edit", json!({"op": "split", "at": "35f"}));
+        k.ok("edit", json!({"op": "split", "at": "73f"}));
+        let id = k.ok("marker", json!({"op": "add", "at": "44f", "dur": "2f", "name": "look"}))["id"].clone();
+        k.ok("marker", json!({"op": "annotate", "id": id, "shapes": [{"kind": "rectangle", "points": [[0.2, 0.2], [0.8, 0.8]], "color": "#ff0000", "width": 60}]}));
+        let out = k.dir.join(format!("out.{ext}"));
+        let r = render(&k, &out, json!({"codec": codec, "passthrough": true, "audio": "none", "quality": 0.9, "burn_annotations": true}));
+        assert_eq!(r["state"], "done", "{name}: {r}");
+        let (now, was) = (coded(&out), coded(&m[0].0));
+        let (there, whole) = (seen(&out), seen(&m[0].0));
+        assert_eq!((now.len(), there.len()), (100, 100), "{name}");
+        // (of open groups what lies before the moment: none behind it begins anew)
+        let n = r["copied_frames"].as_u64().unwrap();
+        if name == "open" { assert!((30..=44).contains(&n), "{name}: {r}") } else { assert_eq!(n, copied, "{name}: {r}") }
+        let kept: Vec<usize> = (0..100).filter(|i| now[*i] == was[*i]).collect();
+        assert_eq!(kept.len() as u64, n, "{name}: {kept:?}");
+        assert!(kept.iter().all(|i| there[*i] == whole[*i] && !(44..46).contains(i)), "{name}: another program sees other pictures");
+        for n in [43i64, 44, 45, 46] {
+            let f = pn_media::open_video(&out, 0, Default::default()).unwrap().get(n).unwrap();
+            let g = pn_media::open_video(&m[0].0, 0, Default::default()).unwrap().get(n).unwrap();
+            let luma = |f: &pn_media::VideoFrame| -> Vec<f64> {
+                let wide = matches!(f.layout, pn_media::Layout::BiPlanar { bits, .. } if bits > 8);
+                f.pb.map_read(0, |b, row| (0..180usize).flat_map(|y| (0..320usize).map(move |x| (x, y))).map(|(x, y)| if wide { u16::from_le_bytes([b[y * row + x * 2], b[y * row + x * 2 + 1]]) as f64 / 256.0 } else { b[y * row + x] as f64 }).collect()).unwrap()
+            };
+            let off = luma(&f).iter().zip(luma(&g)).map(|(a, b)| (a - b).abs()).sum::<f64>() / (320.0 * 180.0);
+            assert_eq!(off > 3.0, (44..46).contains(&n), "{name}: picture {n} is {off:.2} from the recording");
+        }
+    }
+}

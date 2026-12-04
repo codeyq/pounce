@@ -517,6 +517,8 @@ pub fn copy_file(from: &std::path::Path, to: &std::path::Path, on: &dyn Fn() -> 
     use std::os::unix::ffi::OsStrExt;
     let c = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::from);
     let (a, b) = (c(from)?, c(to)?);
+    // (a pipe would be waited for; a folder is cloned whole)
+    crate::bounded::open(from).map(drop).or_else(|e| if e.raw_os_error() == Some(libc::EISDIR) { Ok(()) } else { Err(e) })?;
     // SAFETY: two paths that end in 0.
     if unsafe { libc::clonefile(a.as_ptr(), b.as_ptr(), 0) } == 0 {
         return Ok(());
@@ -639,6 +641,14 @@ pub fn rename_exclusive(from: &std::path::Path, to: &std::path::Path) -> std::io
     // SAFETY: both are NUL-terminated strings that outlive the call.
     if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
+/// Two names change places in one step: what had the second one has the first one then. `Unsupported` on volumes that cannot do that.
+pub fn rename_swap(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (a, b) = (c(a)?, c(b)?);
+    // SAFETY: both are NUL-terminated strings that outlive the call.
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
 /// Files may be made in this folder; this file may be changed.
 pub fn may_write(dir: &std::path::Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
@@ -753,6 +763,63 @@ pub fn process_began(pid: i32) -> Option<u64> {
         (libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut i).cast(), n) == n).then_some(i.pbi_start_tvsec)
     }
 }
+/// What a process has taken so far.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Use {
+    /// Of processors.
+    pub time: std::time::Duration,
+    /// Memory that is its own, now.
+    pub memory: u64,
+    /// When it began, as `mach_absolute_time` has it.
+    pub began: u64,
+}
+/// Of one of this person's processes.
+pub fn process_use(pid: i32) -> Option<Use> {
+    // SAFETY: plain data that the calls fill; what they answer is checked.
+    unsafe {
+        let mut u: libc::rusage_info_v4 = std::mem::zeroed();
+        if libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, (&raw mut u).cast()) != 0 {
+            return None;
+        }
+        Some(Use { time: ticks(u.ri_user_time.saturating_add(u.ri_system_time)), memory: u.ri_phys_footprint, began: u.ri_proc_start_abstime })
+    }
+}
+fn ticks(n: u64) -> std::time::Duration {
+    #[repr(C)]
+    struct Base {
+        numer: u32,
+        denom: u32,
+    }
+    unsafe extern "C" {
+        fn mach_timebase_info(b: *mut Base) -> i32;
+    }
+    let mut b = Base { numer: 1, denom: 1 };
+    // SAFETY: plain data that the call fills.
+    unsafe { mach_timebase_info(&mut b) };
+    std::time::Duration::from_nanos((n as u128 * b.numer as u128 / b.denom.max(1) as u128) as u64)
+}
+/// The processes whose program is called so.
+pub fn processes_of(program: &str) -> Vec<i32> {
+    let mut v = vec![0i32; 16384];
+    // SAFETY: the buffer is as long as stated.
+    let n = unsafe { libc::proc_listallpids(v.as_mut_ptr().cast(), std::mem::size_of_val(&v[..]) as i32) };
+    v.truncate(n.max(0) as usize);
+    let mut b = [0u8; 4096];
+    v.retain(|p| {
+        // SAFETY: the buffer is as long as stated.
+        let n = unsafe { libc::proc_pidpath(*p, b.as_mut_ptr().cast(), b.len() as u32) };
+        n > 0 && std::path::Path::new(&*String::from_utf8_lossy(&b[..n as usize])).file_name().is_some_and(|x| x == program)
+    });
+    v
+}
+/// Now, as `Use::began` has it.
+pub fn absolute_time() -> u64 {
+    unsafe extern "C" {
+        fn mach_absolute_time() -> u64;
+    }
+    // SAFETY: it takes nothing and gives a number.
+    unsafe { mach_absolute_time() }
+}
 pub fn host_name() -> String {
     let mut b = [0u8; 256];
     // SAFETY: the buffer is as long as stated; the last byte stays 0.
@@ -766,6 +833,25 @@ pub fn about(name: &std::ffi::CStr) -> String {
     // SAFETY: the buffer is as long as stated.
     let r = unsafe { libc::sysctlbyname(name.as_ptr(), b.as_mut_ptr().cast(), &mut n, std::ptr::null_mut(), 0) };
     if r != 0 { String::new() } else { String::from_utf8_lossy(&b[..n.min(b.len())]).trim_end_matches('\0').to_string() }
+}
+/// What this computer is told by from all others, as the system has it. It is told to nobody: names are made of it by a hash.
+pub fn hardware() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    let wait = libc::timespec { tv_sec: 2, tv_nsec: 0 };
+    // SAFETY: the buffer has the sixteen bytes that the call fills; on failure it stays zero.
+    unsafe { libc::gethostuuid(b.as_mut_ptr(), &wait) };
+    b
+}
+/// This computer in names of unfinished files on storage that several share: not what it is called, which another one may be called as well.
+pub fn this_computer() -> u32 {
+    static O: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *O.get_or_init(|| {
+        let id = match hardware() {
+            none if none == [0; 16] => host_name().into_bytes(),
+            id => id.to_vec(),
+        };
+        crate::hash64(&id, 11) as u32
+    })
 }
 /// Different after every start of the computer.
 pub fn boot_id() -> String {
@@ -1005,6 +1091,110 @@ pub fn aes(encrypt: bool, key: &[u8; 32], iv: &[u8; 16], data: &[u8]) -> Option<
     out.truncate(n);
     (e == 0).then_some(out)
 }
+// ------------------------------------------------------------------ keychain (Security)
+/// Secrets of this program in the person's keychain, by a name of the service and one of the secret.
+pub mod keychain {
+    use std::ffi::c_void;
+    type Ref = *const c_void;
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        static kSecClass: Ref;
+        static kSecClassGenericPassword: Ref;
+        static kSecAttrService: Ref;
+        static kSecAttrAccount: Ref;
+        static kSecAttrLabel: Ref;
+        static kSecValueData: Ref;
+        static kSecReturnData: Ref;
+        fn SecItemAdd(attributes: Ref, result: *mut Ref) -> i32;
+        fn SecItemCopyMatching(query: Ref, result: *mut Ref) -> i32;
+        fn SecItemDelete(query: Ref) -> i32;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: Ref;
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFStringCreateWithBytes(a: Ref, bytes: *const u8, n: isize, enc: u32, external: u8) -> Ref;
+        fn CFDataCreate(a: Ref, bytes: *const u8, n: isize) -> Ref;
+        fn CFDataGetLength(d: Ref) -> isize;
+        fn CFDataGetBytePtr(d: Ref) -> *const u8;
+        fn CFDictionaryCreate(a: Ref, keys: *const Ref, values: *const Ref, n: isize, kc: *const c_void, vc: *const c_void) -> Ref;
+        fn CFRelease(r: Ref);
+    }
+    /// Why the keychain did not do it.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    pub struct Refused(pub i32);
+    impl std::fmt::Display for Refused {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            match self.0 {
+                -128 => f.write_str("it was cancelled"),
+                -25308 => f.write_str("the keychain is locked, and nobody can be asked"),
+                -25293 => f.write_str("the keychain did not accept it"),
+                e => write!(f, "the keychain refused (OSStatus {e})"),
+            }
+        }
+    }
+    struct Own(Ref);
+    impl Drop for Own {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: made by a Create function, and released once
+                unsafe { CFRelease(self.0) }
+            }
+        }
+    }
+    fn text(s: &str) -> Own {
+        // SAFETY: the bytes are UTF-8 (0x08000100) for the length that is given
+        Own(unsafe { CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, 0x0800_0100, 0) })
+    }
+    fn data(b: &[u8]) -> Own {
+        // SAFETY: the bytes come with their length
+        Own(unsafe { CFDataCreate(std::ptr::null(), b.as_ptr(), b.len() as isize) })
+    }
+    fn dict(pairs: &[(Ref, Ref)]) -> Own {
+        let (k, v): (Vec<Ref>, Vec<Ref>) = pairs.iter().copied().unzip();
+        // SAFETY: both lists have the number that is given; the callbacks are those of CoreFoundation, and keep what they are given
+        Own(unsafe { CFDictionaryCreate(std::ptr::null(), k.as_ptr(), v.as_ptr(), k.len() as isize, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks) })
+    }
+    /// Kept; what had the name is replaced.
+    pub fn set(service: &str, account: &str, label: &str, secret: &[u8]) -> Result<(), Refused> {
+        delete(service, account)?;
+        let (s, a, l, d) = (text(service), text(account), text(label), data(secret));
+        // SAFETY: the constants are of the framework and never go; what is made here lives until the call is over
+        let e = unsafe {
+            let q = dict(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, s.0), (kSecAttrAccount, a.0), (kSecAttrLabel, l.0), (kSecValueData, d.0)]);
+            SecItemAdd(q.0, std::ptr::null_mut())
+        };
+        if e == 0 { Ok(()) } else { Err(Refused(e)) }
+    }
+    /// None: there is none of that name.
+    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, Refused> {
+        let (s, a) = (text(service), text(account));
+        let mut out: Ref = std::ptr::null();
+        // SAFETY: as above; what comes back is data that is ours to release, and is copied before that
+        unsafe {
+            let q = dict(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, s.0), (kSecAttrAccount, a.0), (kSecReturnData, kCFBooleanTrue)]);
+            match SecItemCopyMatching(q.0, &mut out) {
+                0 => {
+                    let d = Own(out);
+                    let n = CFDataGetLength(d.0).max(0) as usize;
+                    Ok(Some(if n == 0 { vec![] } else { std::slice::from_raw_parts(CFDataGetBytePtr(d.0), n).to_vec() }))
+                }
+                -25300 => Ok(None),
+                e => Err(Refused(e)),
+            }
+        }
+    }
+    pub fn delete(service: &str, account: &str) -> Result<(), Refused> {
+        let (s, a) = (text(service), text(account));
+        // SAFETY: as above
+        let e = unsafe {
+            let q = dict(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, s.0), (kSecAttrAccount, a.0)]);
+            SecItemDelete(q.0)
+        };
+        if e == 0 || e == -25300 { Ok(()) } else { Err(Refused(e)) }
+    }
+}
 #[cfg(test)]
 mod sealing {
     use super::*;
@@ -1042,11 +1232,16 @@ mod waited {
         let t = std::thread::spawn(move || {
             set_thread_qos(Qos::Utility);
             let until = |n: u32| while s2.load(SeqCst) < n { std::thread::yield_now() };
-            let first = thread_priority();
+            // (a class takes effect at once or when the thread is scheduled next)
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let mut first = thread_priority();
+            while first > 20 && std::time::Instant::now() < end {
+                std::thread::yield_now();
+                first = thread_priority();
+            }
             let inside = w2.enter();
             s2.store(1, SeqCst);
             until(2);
-            // it takes effect at once or when the thread is scheduled next
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
             let mut lifted = thread_priority();
             while lifted <= first && std::time::Instant::now() < end {

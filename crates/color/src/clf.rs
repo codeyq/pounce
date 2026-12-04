@@ -5,7 +5,7 @@ use pn_base::*;
 
 /// One process. Everything is in the units of 0 to 1; what the file says in code values has been scaled.
 #[derive(Clone, Debug)]
-enum Op {
+pub(crate) enum Op {
     Range { scale: [f64; 2], min: Option<f64>, max: Option<f64> },
     Matrix([[f64; 4]; 3]),
     /// Rows of rgb over 0..1, or over every half float there is.
@@ -17,7 +17,7 @@ enum Op {
     Curve([Curve; 3]),
 }
 #[derive(Copy, Clone, Debug)]
-enum Curve {
+pub enum Curve {
     /// base, forward (to the logarithm)
     Plain(f64, bool),
     /// lin slope, lin offset, log slope, log offset, base, break (with the slope below it), forward
@@ -28,12 +28,13 @@ enum Curve {
     Mon(f64, f64, bool, bool),
 }
 impl Curve {
-    fn apply(&self, x: f64) -> f64 {
+    pub(crate) fn apply(&self, x: f64) -> f64 {
         match *self {
-            Curve::Plain(b, true) => x.max(f64::MIN_POSITIVE).ln() / b.ln(),
+            // (the smallest normal float, as ST 2136-1 has it in its logarithms)
+            Curve::Plain(b, true) => x.max(f32::MIN_POSITIVE as f64).ln() / b.ln(),
             Curve::Plain(b, false) => b.powf(x),
             Curve::Log { lin, log, base, brk, forward } => {
-                let curve = |x: f64| log[0] * (lin[0] * x + lin[1]).max(f64::MIN_POSITIVE).ln() / base.ln() + log[1];
+                let curve = |x: f64| log[0] * (lin[0] * x + lin[1]).max(f32::MIN_POSITIVE as f64).ln() / base.ln() + log[1];
                 match (forward, brk) {
                     (true, Some((at, slope))) if x <= at => curve(at) + slope * (x - at),
                     (true, _) => curve(x),
@@ -75,7 +76,7 @@ fn row(rows: &[[f32; 3]], x: f64, c: usize) -> f64 {
     let (a, b) = (rows[i][c] as f64, rows[(i + 1).min(m)][c] as f64);
     a + (b - a) * (p - i as f64)
 }
-fn half(x: f64) -> u16 {
+pub(crate) fn half(x: f64) -> u16 {
     // nearest below in size, for a table over every half float
     let f = (x as f32).clamp(-65504.0, 65504.0);
     let b = f.to_bits();
@@ -86,7 +87,7 @@ fn half(x: f64) -> u16 {
         _ => sign,
     }
 }
-fn unhalf(h: u16) -> f64 {
+pub(crate) fn unhalf(h: u16) -> f64 {
     let (s, e, m) = (if h & 0x8000 != 0 { -1.0 } else { 1.0 }, (h >> 10 & 31) as i32, (h & 1023) as f64);
     s * match e {
         0 => m * 2f64.powi(-24),
@@ -386,6 +387,12 @@ fn ops(t: &Tag) -> Result<Vec<Op>> {
 /// How large the cube and the shaper of a baked list are.
 const SIDE: usize = 65;
 const ROWS: usize = 65536;
+/// The processes of a list, as they are.
+pub(crate) fn processes(text: &str) -> Result<Vec<Op>> {
+    let top = children(text)?;
+    let list = top.iter().find(|t| t.name == "ProcessList").context("not a CLF file: no ProcessList")?;
+    Ok(children(list.body)?.iter().map(ops).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect())
+}
 /// Reads a process list. The second is what of it was baked: a cube cannot hold it exactly.
 pub fn parse(text: &str) -> Result<(Lut, bool)> {
     let top = children(text)?;

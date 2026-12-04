@@ -1179,9 +1179,8 @@ fn buttons_open_the_listed_hosts_only() {
     let mut seen: Vec<&str> = opened.iter().filter_map(|u| of(u)).collect();
     seen.sort();
     seen.dedup();
-    let mut all: Vec<&str> = hosts.iter().map(|h| h.host).collect();
-    all.sort();
-    assert_eq!(seen, all, "{opened:?}");
+    // (the makers of the cameras that the page has; the other hosts are of cameras that a project may have)
+    assert_eq!(seen, ["developer.apple.com", "downloadcenter.nikonimglib.com", "sony-cinematography.com", "www.dji.com"], "{opened:?}");
 }
 #[test]
 fn library_applies_to_the_target() {

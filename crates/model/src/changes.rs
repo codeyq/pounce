@@ -1,9 +1,10 @@
 //! What changed in a timeline between two snapshots, at the cost of what changed. A clip an edit did not touch is the same object in both
 //! (`Arc::ptr_eq`); a kept `ClipRef` therefore names its content as long as it is kept (not its address: that is used again).
 use crate::comp::Comp;
-use crate::expr::Who;
+use crate::expr::{Ref, Who};
 use crate::links;
 use crate::model::*;
+use crate::params::ParamSet;
 use pn_base::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -160,7 +161,10 @@ impl Project {
             name,
             path,
             foreign: _,
+            sealed: _,
             next_id: _,
+            lane: _,
+            origins: _,
             default_rate,
             default_w,
             default_h,
@@ -184,6 +188,7 @@ impl Project {
             lut_dirs,
             luts,
             spaces,
+            targets,
             vars,
             raw,
             burn,
@@ -191,6 +196,8 @@ impl Project {
             snapshots,
             handoffs,
             story,
+            scores,
+            writing,
             ui,
         } = self;
         ProjectChanges {
@@ -201,12 +208,16 @@ impl Project {
             bins: ObjectChanges::listed(bins, &old.bins, |b| b.id),
             stills: ObjectChanges::listed(stills, &old.stills, |s| s.id),
             jobs: ObjectChanges::listed(queue, &old.queue, |j| j.id),
-            look: (color, camera_rules, lut_dirs, luts) != (&old.color, &old.camera_rules, &old.lut_dirs, &old.luts),
+            look: (color, camera_rules, lut_dirs, luts, targets) != (&old.color, &old.camera_rules, &old.lut_dirs, &old.luts, &old.targets),
             other: (uuid, name, path, default_rate, default_w, default_h) != (&old.uuid, &old.name, &old.path, &old.default_rate, &old.default_w, &old.default_h)
                 || (active_sequence, draft, ui) != (&old.active_sequence, &old.draft, &old.ui)
                 || (default_chosen, default_sample_rate, default_scaling, default_pixels, notes, folders) != (&old.default_chosen, &old.default_sample_rate, &old.default_scaling, &old.default_pixels, &old.notes, &old.folders)
                 // words of one's own stand in names and burn-ins, which are made when a job runs
                 || (vars, raw, burn, snapshots, handoffs, story) != (&old.vars, &old.raw, &old.burn, &old.snapshots, &old.handoffs, &old.story)
+                // (pictures that follow notes are asked about in `timeline_changes`)
+                || scores != &old.scores
+                // (it is asked about, nothing is drawn by it)
+                || writing != &old.writing
                 // fields of one's own: what is written in them, and how it is edited
                 || media_fields != &old.media_fields
                 // (what is under a name never changes)
@@ -233,6 +244,13 @@ impl Project {
         // links pass on from one to the next
         let linked: Vec<(&ClipRef, Vec<Who>)> = new.tracks().flat_map(|t| &t.clips).map(|c| (c, refs_through(self, c))).filter(|x| !x.1.is_empty()).collect();
         let of_fx: HashMap<Id, Id> = new.tracks().flat_map(|t| &t.clips).flat_map(|c| c.fx.iter().map(|f| (f.id, c.id))).collect();
+        // what is heard or played
+        let sound = !d.media.is_empty() || !d.seqs.is_empty() || heard_apart(new, was);
+        let score = !Arc::ptr_eq(&self.scores, &old.scores) && self.scores != old.scores;
+        if sound || score {
+            let follows = |c: &&ClipRef| signals(self, c).iter().any(|r| if matches!(r.who, Who::Score(_)) { score } else { sound });
+            shown.extend(new.tracks().flat_map(|t| &t.clips).filter(|c| !own.contains(&c.id)).filter(follows).map(|c| c.id))
+        }
         // effects that are gone say nothing of where they were: the timeline they were in changed
         let gone_fx = |f: &Id| !of_fx.contains_key(f);
         loop {
@@ -240,7 +258,7 @@ impl Project {
             for (c, refs) in linked.iter().filter(|x| !own.contains(&x.0.id) && !shown.contains(&x.0.id)) {
                 let touched = |id: &Id| own.contains(id) || shown.contains(id);
                 let hit = refs.iter().any(|r| match r {
-                    Who::This | Who::OwnClip | Who::OwnNode(_) => false,
+                    Who::This | Who::OwnClip | Who::OwnNode(_) | Who::Track(_) | Who::Timeline | Who::Score(_) => false,
                     Who::Clip(x) | Who::Title(x) | Who::Generator(x) | Who::Node(x, _) => touched(x),
                     Who::Fx(f) => of_fx.get(f).is_some_and(touched) || gone_fx(f) && !own.is_empty(),
                     // `direct` has seen to it
@@ -268,6 +286,28 @@ pub enum Reach {
     Group(Id),
     /// Of the same timeline: one of its parameters is linked to.
     Clip(Id),
+    /// Notes that a parameter follows.
+    Score(Id),
+}
+/// What the parameters of a clip and of its compositions hear and play.
+fn signals(p: &Project, c: &Clip) -> Vec<Ref> {
+    let mut out = vec![];
+    let mut add = |s: &ParamSet| out.extend(s.links().flat_map(|l| l.1.refs()).filter(|r| r.is_signal()).cloned());
+    if links::linked(c) {
+        [&c.video, &c.gen_params].into_iter().for_each(&mut add);
+        c.fx.iter().for_each(|f| add(&f.params));
+        c.grade.iter().flat_map(|g| &g.nodes).for_each(|n| add(&n.params));
+    }
+    for g in used(c).filter_map(|i| p.comp(i)).filter(|g| links::comp_linked(g)) {
+        g.visit(&mut |n| add(&n.params))
+    }
+    out
+}
+/// The sound of two states of a timeline is not the same object.
+fn heard_apart(a: &Sequence, b: &Sequence) -> bool {
+    a.audio.len() != b.audio.len()
+        || a.audio.iter().zip(&b.audio).any(|(x, y)| !Arc::ptr_eq(x, y) && **x != **y)
+        || (&a.master, a.master_muted) != (&b.master, b.master_muted)
 }
 /// What the parameters of a clip and of its compositions refer to.
 fn refs(p: &Project, c: &Clip) -> Vec<Who> {
@@ -301,7 +341,7 @@ fn refs_through(p: &Project, c: &Clip) -> Vec<Who> {
 }
 /// Compositions of a clip and of its effects.
 fn used(c: &Clip) -> impl Iterator<Item = Id> {
-    (c.kind == ClipKind::Comp).then_some(c.comp).into_iter().chain(c.fx.iter().map(|f| f.comp)).filter(|i| *i != 0)
+    (c.kind == ClipKind::Comp).then_some(c.comp).into_iter().chain(c.fx.iter().map(|f| f.comp)).filter(|i| *i != 0).chain(c.transition_comps())
 }
 impl Project {
     /// Clips of a timeline that have an effect.
@@ -336,6 +376,14 @@ impl Project {
                     add(Reach::Timeline(c.sequence))
                 }
                 used(c).for_each(|g| add(Reach::Comp(g)));
+                for r in signals(self, c) {
+                    match r.who {
+                        Who::Score(i) => add(Reach::Score(i)),
+                        // the whole of another timeline is in it already
+                        _ if s != seq => {}
+                        _ => add(Reach::Timeline(seq)),
+                    }
+                }
                 for w in refs(self, c) {
                     match w {
                         Who::Comp(g, _) => add(Reach::Comp(g)),
@@ -343,13 +391,13 @@ impl Project {
                         _ if s != seq => {}
                         Who::Clip(x) | Who::Title(x) | Who::Generator(x) | Who::Node(x, _) => add(Reach::Clip(x)),
                         Who::Fx(f) => self.clips_with(seq, f).for_each(|c| add(Reach::Clip(c.id))),
-                        Who::This | Who::OwnClip | Who::OwnNode(_) => {}
+                        Who::This | Who::OwnClip | Who::OwnNode(_) | Who::Track(_) | Who::Timeline | Who::Score(_) => {}
                     }
                 }
             }
             match todo.pop() {
                 None => break,
-                Some(Reach::Media(_) | Reach::Group(_)) => {}
+                Some(Reach::Media(_) | Reach::Group(_) | Reach::Score(_)) => {}
                 Some(Reach::Clip(x)) => clips.extend(self.seq(seq).and_then(|q| q.clip(x)).map(|c| (seq, &**c))),
                 Some(Reach::Timeline(x)) => clips.extend(self.seq(x).into_iter().flat_map(|q| q.tracks()).flat_map(|t| &t.clips).map(|c| (x, &**c))),
                 Some(Reach::Comp(x)) => {
@@ -360,10 +408,12 @@ impl Project {
                         more.extend((n.sequence != 0).then_some(Reach::Timeline(n.sequence)));
                         for r in n.params.links().flat_map(|l| l.1.refs()) {
                             match r.who {
+                                Who::Score(i) => more.push(Reach::Score(i)),
+                                _ if r.is_signal() => more.push(Reach::Timeline(seq)),
                                 Who::Comp(g, _) => more.push(Reach::Comp(g)),
                                 Who::Clip(x) | Who::Title(x) | Who::Generator(x) | Who::Node(x, _) => more.push(Reach::Clip(x)),
                                 Who::Fx(f) => more.extend(self.clips_with(seq, f).map(|c| Reach::Clip(c.id))),
-                                Who::This | Who::OwnClip | Who::OwnNode(_) => {}
+                                Who::This | Who::OwnClip | Who::OwnNode(_) | Who::Track(_) | Who::Timeline => {}
                             }
                         }
                     });

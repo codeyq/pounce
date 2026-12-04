@@ -127,7 +127,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("'{}' is no media item: matte \"media:7\"", "That is not in the media pool", "它不在媒体池中"),
     ("a matte lies on the picture of a clip: nodes of a timeline and of groups have none", "Nodes of clips have mattes, not those of a timeline or a group", "只有片段的节点可用外部遮罩，时间线和分组的节点不行"),
     ("'{}' (media:{}) has no picture", "{0} has no picture", "{0} 没有画面"),
-    ("kind=matte needs media: the picture or clip of the pool that is the key", "Choose a picture for the matte", "请选择作为遮罩的画面"),
+    ("kind=matte needs media: the picture or clip of the pool that is the key (or media_set values.mattes attaches one to the recording)", "Choose a picture for the matte", "请选择作为遮罩的画面"),
     ("node {} is no corrector: connect the key of a matte node to it", "Correctors have mattes: connect the key of a matte node", "校正节点才有遮罩：请连接遮罩节点的键"),
     ("media is of kind=matte", "A matte has its own kind of node", "遮罩有专门的节点"),
     // the key as the transparency

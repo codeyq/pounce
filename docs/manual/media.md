@@ -5,9 +5,9 @@
 ## Importing
 
 - `⌘I` (Import media), or drop files and folders on the window. Files stay where they are; folders become bins. What is refused is named with its reason.
-- Numbered pictures are stills. Import as sequence makes one clip of them, and Stills as one clip of those that are in the Pool already. OpenEXR and DPX in numbers, and photographs taken at equal intervals, are one clip by themselves.
+- Numbered pictures are stills. Import as sequence makes one clip of them, and Stills as one clip of those that are in the Pool already. OpenEXR and DPX in numbers, CinemaDNG that says its rate or timecode, and photographs taken at equal intervals, are one clip by themselves.
 - Recordings that a camera wrote in several files are one item ([Formats and cameras](formats.md)).
-- **Watch folder** (File, Import): what is written into this folder from now on is imported, each file once, when it has not changed for two seconds. The same command ends it.
+- **Watch folder** (File, Import): what is written into this folder from now on is imported, each file once, when it has not changed for two seconds and is there to its end. Files that do not say how long they are are waited for longer (transport streams and AAC five seconds, others half a minute), and what is written into them later comes to the same item. `pounce call media_import` with `watch` lists what waits and why. The same command ends it.
 
 ## Copying cards
 
@@ -74,10 +74,36 @@ pounce call media_analyze '{"op":"faces","ids":["media:1","media:2"],"names":{"1
 
 Detect scenes finds the cuts and dissolves of a movie and shows them in a list, with a sensitivity; every one can be left out. Subclips of scenes makes an item of each scene, Timeline of scenes a timeline that is cut there. Split at scenes does the same to a clip on the timeline.
 
+## Photographs
+
+- **New album of photos** (menu of media items) makes an album: a timeline in which every photo is a clip of its own size. Grades, versions, comparing and the lightbox work on it as on film.
+- Crop, straighten and the shapes of a crop, ratings, labels and keywords of many at a time, and the export of many files with their sizes, formats and what they say are commands:
+
+```sh
+pounce call photo '{"op":"edit","ids":["media:3"],"values":{"aspect":"4:5","straighten":1.5,"exposure":0.4}}' -p set.pounce
+pounce call photo '{"op":"export","album":"Wedding","folder":"~/Out","format":"jpeg","within":{"long":3000}}' -p set.pounce
+```
+
+- Photos are developed at the size of their files. An export has the pixels of the file and what its album shows over them (effects of the album and its track, adjustment clips, titles). A TIFF or PSD with layers becomes a stack of clips with **Split layers** (menu Clip); what a layer cannot keep is named, and how far the stack is from the flattened picture; where the stack looks different, the layers that show there are named. Documents in CMYK or Lab, and documents whose flattened picture differs from the stack mostly where no layer is, are not split. A PSD saved without its flattened picture is drawn from its layers. A grey document is shown by the tone curve of its profile.
+
+## 360 video, both eyes, depth
+
+- A **360 video** that says so is one at once; of others a person says it (`media_set`, `projection`). In a timeline of everything around (settings of the timeline) **Look around** shows a flat view that a drag turns; clips, titles and pictures are put into it, turned, or made a flat view in the Inspector under 360 video. Exports with the shape 2:1 say that they are 360 video (MP4, MOV, WebM, MKV). Files of both eyes side by side or above each other (VR180), of a part of everything around, or turned by a pose are drawn so; other projections (cube maps, meshes) are named at import and shown flat. A compound clip of a 360 timeline is one of everything around as well.
+- **Spatial video** (MV-HEVC) is edited with both eyes in a timeline that has them; Left eye and Right eye show one of them, the Inspector adjusts the convergence, and an HEVC export writes both.
+- Recordings **with depth** have an aperture and a focus point in the Inspector under Depth of field. Both can have keyframes.
+
 ## Proxies and copies
 
 - Create proxies, Attach proxies, Remove proxies; Use proxies (`⌥⌘P`) switches them on and off. Copies that the camera made are used when they hold the same frames.
 - Transcode makes ProRes copies, for example of recordings of variable rate.
+- **Optimised media** are copies of full size in ProRes that are used while playing only, with proxies switched off too. They lie in the cache, and are not used any more when the recording changes; recordings with transparency have none. Without `ids` they are made of what is hard to play on this Mac:
+
+```sh
+pounce call media_proxy '{"op":"optimize","ids":["media:1"]}' -p film.pounce
+pounce call media_proxy '{"op":"clear"}' -p film.pounce
+```
+
+- What else makes slow passages play, the cache and rendering in place, is in [Editing in depth](editing.md#playing-what-is-slow).
 - `media_manage` copies or moves the media of a project into one place, with handles if you like, and links them there. `media_usage` finds what is not used and what is there twice.
 
 Next: [Editing in depth](editing.md).

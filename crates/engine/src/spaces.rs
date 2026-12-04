@@ -162,7 +162,7 @@ pub fn json_of(o: &Own) -> Value {
 pub fn read(path: &Path) -> Result<(Own, Value)> {
     let d = std::fs::metadata(path).with_context(|| format!("there is no file {}", path.display()))?;
     ensure!(d.is_file() && d.len() < 1 << 20, "{} is no colour space", path.display());
-    let v: Value = serde_json::from_slice(&std::fs::read(path)?).with_context(|| format!("{} is no JSON", path.display()))?;
+    let v: Value = serde_json::from_slice(&pn_base::bounded::read(path, 1 << 20)?).with_context(|| format!("{} is no JSON", path.display()))?;
     parse(&v, path.parent())
 }
 /// What a folder of the library holds.

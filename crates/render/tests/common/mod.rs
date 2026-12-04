@@ -762,7 +762,7 @@ pub fn render_info(plan: &Plan, f: &dyn Frames) -> (Pic, RenderInfo) {
 /// Renders and insists that everything could be done as asked.
 pub fn render_plan(plan: &Plan, f: &dyn Frames) -> Pic {
     let (p, info) = render_info(plan, f);
-    assert!(info.complete && info.warnings.is_empty(), "complete {} warnings {:?}", info.complete, info.warnings);
+    assert!(info.complete && info.warnings.iter().all(|w| asks(w)), "complete {} warnings {:?}", info.complete, info.warnings);
     p
 }
 pub fn opts(w: u32, h: u32) -> RenderOpts {
@@ -807,6 +807,67 @@ pub fn deep_of(media: u64) {
             t.keep(&piece(&depth(), k * PIECE)).unwrap()
         }
     }
+    found_of(media)
+}
+/// What else is found in recordings: a sky above, a thing in the middle, a face, a surface (`surface_track`).
+fn found_of(media: u64) {
+    use pn_vision::mask::{self, Mask, MaskTrack, PIECE, Subject, piece};
+    use pn_vision::{landmarks, points, surface};
+    let (w, h) = (256u32, 144u32);
+    let of = |f: &dyn Fn(f32, f32) -> f32| Mask { w, h, v: (0..w * h).map(|i| (f(((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32).clamp(0.0, 1.0) * 255.0) as u8).collect() };
+    let keep = |o: &Outline, s: Subject, m: Mask| {
+        let last = if mask::is_open(o) { 2 } else { 1 };
+        for k in 0..last {
+            let p = piece(o, k * PIECE);
+            let mut t = MaskTrack::new(media, 0, s, 1, p.first, m.w, m.h);
+            (p.first..=p.last).for_each(|_| t.push(&m));
+            t.keep(&p).unwrap()
+        }
+    };
+    keep(&mask::sky(), Subject::Sky, of(&|_, y| (0.35 - y) * h as f32 + 0.5));
+    for (o, s) in [(OutlineOf::Objects, Subject::Objects), (OutlineOf::People, Subject::People)] {
+        keep(&mask::open(o, 960), s, of(&|x, y| (0.3 - ((x - 0.5) * 16.0 / 9.0).hypot(y - 0.5)) * h as f32 + 0.5))
+    }
+    let mut m = Mask::empty((landmarks::FACES * landmarks::POINTS) as u32, points::ROWS);
+    for (i, p) in face_points().iter().enumerate() {
+        points::put(&mut m, i, *p, 1.0)
+    }
+    keep(&mask::faces(), Subject::Faces, m);
+    let n = surface::CELLS + 1;
+    let mut m = Mask::empty((n * n) as u32, points::ROWS + surface::MAP as u32);
+    for i in 0..n * n {
+        let (u, v) = ((i % n) as f32 / (n - 1) as f32, (i / n) as f32 / (n - 1) as f32);
+        points::put(&mut m, i, [0.2 + 0.6 * u, 0.2 + 0.6 * v + 0.05 * (u * 5.0).sin()], 1.0)
+    }
+    keep(&serde_json::from_str(&surface_track()).unwrap(), Subject::Surface, m)
+}
+/// The parameter `track` of a surface that `deep_of` makes.
+pub fn surface_track() -> String {
+    serde_json::to_string(&Outline { of: OutlineOf::Surface, frame: 0, first: 0, last: 255, size: 1280, quad: Some([[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]]), ..Default::default() }).unwrap()
+}
+/// A face in the middle of the picture (0..1), its eyes a quarter of the height apart.
+fn face_points() -> Vec<[f32; 2]> {
+    use std::f32::consts::{PI, TAU};
+    let ring = |cx: f32, cy: f32, a: f32, b: f32, n: usize| (0..n).map(move |i| { let t = PI + i as f32 / n as f32 * TAU; [cx + a * t.cos(), cy + b * t.sin()] }).collect::<Vec<_>>();
+    let line = |x0: f32, x1: f32, y: f32, n: usize| (0..n).map(move |i| [x0 + (x1 - x0) * i as f32 / (n - 1) as f32, y]).collect::<Vec<_>>();
+    let mut v = [ring(-0.125, 0.0, 0.05, 0.022, 8), ring(0.125, 0.0, 0.05, 0.022, 8), line(-0.18, -0.07, -0.06, 5), line(0.07, 0.18, -0.06, 5), line(-0.04, 0.04, 0.13, 6), ring(0.0, 0.23, 0.09, 0.035, 12), ring(0.0, 0.23, 0.06, 0.012, 8)].concat();
+    v.extend((0..15).map(|i| { let t = PI * (1.0 - i as f32 / 14.0); [0.27 * t.cos(), 0.03 + 0.35 * t.sin()] }));
+    v.extend([[-0.125, 0.0], [0.125, 0.0]]);
+    v.into_iter().map(|p: [f32; 2]| [0.5 + p[0] * 9.0 / 16.0, 0.45 + p[1]]).collect()
+}
+/// Settings of effects that go by what was found, or by what was said of their clip.
+pub fn found_active(id: &str) -> Option<serde_json::Value> {
+    use serde_json::json;
+    Some(match id {
+        "face" => json!({"smooth": 80, "forehead": 60, "lips_amount": 100, "eyes_size": 60, "slim": 60}),
+        "surface" => json!({"track": surface_track(), "show_mesh": true}),
+        "dead_pixels" => json!({"map": "[[30, 30], [100, 60], [200, 90]]", "size": 4}),
+        _ => return None,
+    })
+}
+/// What an effect says that has not been told yet where it works, or has nothing to work with (a frame that is replaced where every frame is).
+pub fn asks(w: &str) -> bool {
+    ["no outline", "follows nothing", "no picture yet", "no good frame is near"].iter().any(|x| w.contains(x))
 }
 /// Effect with JSON parameters.
 pub fn effect(kind: &str, params: serde_json::Value) -> Effect {
@@ -902,7 +963,7 @@ pub fn png(w: usize, h: usize, px: &[[u8; 3]]) -> Vec<u8> {
     chunk(&mut o, b"IEND", &[]);
     o
 }
-fn chunk(o: &mut Vec<u8>, ty: &[u8; 4], d: &[u8]) {
+pub fn chunk(o: &mut Vec<u8>, ty: &[u8; 4], d: &[u8]) {
     o.extend((d.len() as u32).to_be_bytes());
     let s = o.len();
     o.extend(ty);

@@ -4,14 +4,14 @@
 
 Pounce is a video editor, colour grader and audio mixer for macOS. It is written in Rust and draws with Metal. Every function is a command: the window, the command line and programs that connect over MCP call the same commands, and what one of them changes the others see, with the same undo history.
 
-This manual describes the version of 2 December 2026 (0.2.0, under development). 488 of the 707 functions of the plan are done; weighted by how often they are used that is 81.4 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
+This manual describes the version of 3 December 2026 (0.3.0, under development). 534 of the 707 functions of the plan are done; weighted by how often they are used that is 84.3 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
 
 ## What it runs on
 
 - macOS 15 or later.
 - A Mac with Apple silicon (M1 or later). The program is built for arm64 only; there is no version for Intel.
 - The main window needs at least 1180 × 720 points.
-- 108 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
+- 131 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
 
 Pounce connects to nothing by itself (Settings, Privacy). Speech recognition, the detection of people and text and all other analysis run on the Mac. Audio Units of other makers are programs of their own and may use the network.
 
@@ -40,13 +40,13 @@ Do not open the same project in two versions of Pounce at once. A newer version 
 1. This page: requirements, installation, where files lie, resetting, uninstalling
 2. [Quick start](quick-start.md): a film in ten minutes
 3. [The pages](pages.md): Media, Edit, Color, Audio, Deliver
-4. [Media](media.md): importing, cards, finding
-5. [Editing in depth](editing.md)
-6. [Effects](effects.md)
-7. [Compositions](compositions.md): graphs of nodes
-8. [Colour](color.md)
+4. [Media](media.md): importing, cards, finding, proxies
+5. [Editing in depth](editing.md): placing, trimming, titles, subtitles, keyframes and expressions, the cache
+6. [Effects](effects.md) and plug-ins
+7. [Compositions](compositions.md): graphs of nodes, particles, templates
+8. [Colour](color.md): logs, LUTs, nodes, OpenColorIO, HDR
 9. [Audio](audio.md)
-10. [Deliver](deliver.md)
+10. [Deliver](deliver.md): rendering, checking, other programs, archives
 11. [Agents](agents.md): the MCP server
 12. [Command line](command-line.md)
 13. [Keyboard](keys.md): all keys
@@ -61,9 +61,19 @@ The first time there is one step with three choices that take effect at once: la
 
 Then the start panel: New project (`⌘N`), Open project (`⌘O`), a demo project, and the recent projects. Files may be dropped on it: a project opens, media make a new project.
 
+Several projects can be open at the same time. Open beside (menu File) keeps the open project in memory; the list beside the name of the project, or Next open project, changes to another one with its undo history, at once. What is copied in the Pool (media, timelines, bins) or on a timeline (clips) can be pasted in another project.
+
+Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, its unsaved work and the log of what agents called from then on; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. What was kept, rendered, exported or archived before is not encrypted.
+
 Permissions are asked for when they are first needed: the microphone for recording, speech recognition for transcripts, notifications for finished work. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk.
 
 All settings stand in the Inspector: `⌘,`. The language can be changed there or in the menu Pounce at any time.
+
+## Working together
+
+Share with other computers (menu File, Work together) lets several computers open the same project file at the same time; it lies on storage that all of them see. A mark beside the name of the project lists who has it open, what is locked, and whether others have saved. Keep from others locks the selected bins, timelines, media or clips: nobody else can change them until they are free again or that computer is gone for a minute. What somebody changed before they were locked is not lost: it is asked about like any other change. Bring in changes of others, and every save, merges what others have saved. Where both changed the same value Pounce asks which one holds, and writes nothing before that; what does not hold is kept as a state of the project, and the panel History brings it back. Undo takes back your own steps and leaves those of others.
+
+Merge with file brings two copies of a project together that went their own ways: choose the other file, then the state that both come from (a copy or a version of before). What only one of them changed is taken; what both changed is listed, and you decide whose holds. The order of tracks, effects and other lists counts as one such value.
 
 ## Where files lie
 
@@ -71,7 +81,7 @@ All settings stand in the Inspector: `⌘,`. The language can be changed there o
 |---|---|
 | Your project | The `.pounce` file where you saved it. It is text (JSON) and names the media by their paths; media are never copied into it |
 | Older states of a project | A hidden folder beside the project, `.Name.pounce.saves` |
-| Work that has not been saved, recent projects, LUTs, presets, settings | `~/Library/Application Support/Pounce` (LUTs in `LUTs`, settings in `settings.json`) |
+| Work that has not been saved, recent projects, LUTs, presets, templates, plug-ins, settings | `~/Library/Application Support/Pounce` (LUTs in `LUTs`, templates in `Templates`, plug-ins in `Plug-ins`, settings in `settings.json`) |
 | What can be made again: thumbnails, waveforms, analyses, render cache, optimised media | `~/Library/Caches/Pounce`, or the folder chosen in Settings |
 | Logs | `~/Library/Logs/Pounce` |
 
@@ -85,13 +95,13 @@ When the environment variable `POUNCE_HOME` names a folder, Pounce keeps everyth
 - Keys: Settings, Shortcuts, choose the set Pounce.
 - All settings: Reset settings, in the command palette. Settings about agents, the cache folder and autosaving are yours and stay.
 - A value: select it and press `R`.
-- Everything: quit Pounce and move `~/Library/Application Support/Pounce` somewhere else. Projects stay where they are; LUTs, presets, recent projects and unsaved work are in that folder.
+- Everything: quit Pounce and move `~/Library/Application Support/Pounce` somewhere else. Projects stay where they are; LUTs, presets, templates, plug-ins, recent projects and unsaved work are in that folder.
 - The cache: Clear cache in the command palette.
 
 ## Uninstalling
 
 1. Quit Pounce and move Pounce.app to the Trash.
-2. Remove `~/Library/Application Support/Pounce`, `~/Library/Caches/Pounce` and `~/Library/Logs/Pounce` if you do not want to keep them. Look into the first one before: it has your LUTs, presets and work that was never saved.
+2. Remove `~/Library/Application Support/Pounce`, `~/Library/Caches/Pounce` and `~/Library/Logs/Pounce` if you do not want to keep them. Look into the first one before: it has your LUTs, presets, templates, plug-ins and work that was never saved.
 3. If you connected an assistant, disconnect it first in the agent panel, or take the entry `pounce` out of its settings.
 4. Projects and the hidden folders `.Name.pounce.saves` beside them stay where you put them.
 

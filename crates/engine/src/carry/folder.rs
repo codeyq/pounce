@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 /// Copies a file; with `verify` the copy is read back from the disk and compared. Returns the checksum of what was read.
 pub fn copy_file(from: &Path, to: &Path, (size, modified): (u64, SystemTime), verify: bool, buf: &mut [u8], w: &Watch, step: &mut dyn FnMut(u64)) -> Result<String> {
-    let mut src = std::fs::File::open(from).map_err(|e| anyhow!("{}: {}", from.display(), crate::walk::why(&e)))?;
+    let (mut src, _) = pn_base::bounded::open(from).map_err(|e| anyhow!("{}: {}", from.display(), crate::walk::why(&e)))?;
     let mut out = Output::create(to, Taken::Fail)?;
     let mut sum = Sum::new(Verify::Xxh64);
     let mut total = 0;
@@ -95,7 +95,7 @@ pub fn contents(dir: &Path) -> Result<Manifest> {
 }
 fn bytes(dir: &Path) -> Result<Vec<u8>> {
     let f = dir.join(MANIFEST);
-    std::fs::read(&f).map_err(|e| anyhow!("{}: {}", f.display(), crate::walk::why(&e)))
+    pn_base::bounded::read(&f, pn_base::bounded::DOCUMENT).map_err(|e| anyhow!("{}: {}", f.display(), crate::walk::why(&e)))
 }
 /// Sixteen zeros, where the sum of a list stands while it is made.
 const BLANK: &str = "0000000000000000";
@@ -173,7 +173,7 @@ pub fn saved(path: &Path, text_of: &[u8]) {
 /// The project of an archive is another one than the list says.
 pub fn project_changed(dir: &Path) -> bool {
     let Ok(m) = contents(dir) else { return false };
-    let is = std::fs::read(dir.join(&m.project)).unwrap_or_default();
+    let is = pn_base::bounded::read(&dir.join(&m.project), pn_base::bounded::PROJECT).unwrap_or_default();
     m.files.iter().any(|x| x.kind == Kind::Project && x.path == m.project && unlike(x, is.len() as u64, &package::sum_of(&is)).is_some())
 }
 /// What a look at an archive says.

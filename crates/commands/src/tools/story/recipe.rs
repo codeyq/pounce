@@ -528,8 +528,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "import" => {
             let path = abs_path(a.need("path")?);
-            let t = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
-            ensure!(t.len() < 1 << 20, "{} is larger than a recipe", path.display());
+            let t = pn_base::bounded::text(&path, 1 << 20).with_context(|| path.display().to_string())?;
             return save(app, c, a, Recipe::parse(&t)?, false);
         }
         "export" => {

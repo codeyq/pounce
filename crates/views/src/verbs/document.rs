@@ -41,6 +41,31 @@ pub const STRINGS: &[Entry] = &[
     ("doc.newer_body", "Made by a newer version; this would be lost: {list}", "由较新版本创建，以下内容会丢失：{list}"),
     ("doc.newer_unknown", "details this version cannot read", "此版本无法读取的内容"),
     ("doc.open_read_only", "Open read-only", "只读打开"),
+    ("doc.one_project", "Only one project is open", "只打开了一个项目"),
+    ("doc.no_file", "It was never saved", "尚未存储"),
+    ("doc.not_shared", "The project is not shared", "项目未共享"),
+    ("doc.nothing_to_lock", "Select bins, timelines, media or clips", "请选择素材箱、时间线、媒体或片段"),
+    ("doc.pick_timeline", "Select another timeline in the pool", "请在媒体池中选择另一条时间线"),
+    ("doc.locked_for_others", "Others cannot change {n}", "他人无法修改 {n} 项"),
+    ("doc.locked_behind", "Others cannot change {n}. They have saved since: bring in their changes", "他人无法修改 {n} 项。他人之后又存储过，请合入他人的更改"),
+    ("doc.lock_lost", "Others can change {names} again: this computer was not heard of for a while", "本机一段时间没有响应，他人又可以修改 {names}"),
+    ("doc.unlocked", "Others can change {n} again", "他人又可以修改 {n} 项"),
+    ("seal.title", "{name} is locked", "{name} 已加锁"),
+    ("seal.body", "The key is in your keychain. Keep this code: it opens the project on another Mac", "密钥已存入钥匙串。请保管此恢复码，在其他 Mac 上凭它打开项目"),
+    ("seal.plain", "{n} older states were kept before and are not encrypted", "之前保留的 {n} 个旧状态未加密"),
+    ("seal.copy", "Copy code", "拷贝恢复码"),
+    ("seal.done", "Done", "完成"),
+    ("seal.off", "The project is not locked any more", "项目已解除加锁"),
+    ("merge.base", "The state that both come from", "两者共同的来源状态"),
+    ("merge.both", "Both changed the same things. Which hold?", "双方修改了相同内容，保留哪一方？"),
+    ("merge.mine", "Keep mine", "保留我的"),
+    ("merge.theirs", "Take theirs", "采用对方的"),
+    ("merge.more", "and {n} more", "另有 {n} 项"),
+    ("merge.came", "The changes of others are here", "已合入他人的更改"),
+    ("merge.kept", "The changes of others are here. What was given up is in History, Restore points", "已合入他人的更改。未保留的内容存于“历史记录”的“还原点”中"),
+    ("merge.done_kept", "Merged with {name}. What was given up is in History, Restore points", "已与 {name} 合并。未保留的内容存于“历史记录”的“还原点”中"),
+    ("merge.nothing", "Nobody has saved since", "没有新的更改"),
+    ("merge.done", "Merged with {name}", "已与 {name} 合并"),
     ("doc.open", "Open", "打开"),
     ("doc.no_timeline", "There is no timeline", "没有时间线"),
     ("doc.no_change", "Nothing was changed on the timeline", "时间线上没有更改"),
@@ -48,9 +73,14 @@ pub const STRINGS: &[Entry] = &[
 
 pub fn update(s: &mut Session, ui: &mut Ui) {
     let doc = s.app.engine.doc.clone();
+    // (what was lost while this computer slept)
+    for n in doc.shared().map_or(vec![], |x| x.news()) {
+        let names = n.rsplit_once(": ").map_or(n.as_str(), |x| x.1).to_string();
+        s.toast(ui, Toast::new(ToastKind::Warn, trf("doc.lock_lost", &[("names", &names)])))
+    }
     // a removal from the library stands between the steps of the project
     let (last, next) = (super::taken::last(s, ui), super::taken::next(s, ui));
-    ui.cmds.enable("edit.undo", if doc.can_undo() || last.is_some() { Ok(()) } else { Err(tr("reason.no_undo").text) });
+    ui.cmds.enable("edit.undo", if doc.can_undo() || doc.undo_stops() || last.is_some() { Ok(()) } else { Err(tr("reason.no_undo").text) });
     ui.cmds.enable("edit.redo", if doc.can_redo() || next.is_some() { Ok(()) } else { Err(tr("reason.no_redo").text) });
     let l = last.or(doc.undo_label()).map(|l| trf("doc.undo_of", &[("label", &l)]));
     ui.cmds.set_label("edit.undo", l.as_deref());
@@ -72,6 +102,25 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ] {
         ui.cmds.enable(id, open);
     }
+    let doc = &s.app.engine.doc;
+    let filed = |r: &'static str| if s.f.p.path.is_empty() { Err(tr(r).text) } else { open };
+    ui.cmds.enable("project.openBeside", open);
+    ui.cmds.enable("project.next", if doc.several() { Ok(()) } else { Err(tr("doc.one_project").text) });
+    ui.cmds.enable("project.revert", if s.files.read_only || doc.reading() { Err(tr("doc.read_only").text) } else { filed("doc.no_file") });
+    ui.cmds.enable("project.seal", if doc.reading() { Err(tr("doc.read_only").text) } else { filed("doc.no_file") });
+    ui.cmds.set_on("project.seal", s.f.p.sealed.is_some());
+    ui.cmds.enable("project.merge", if doc.reading() { Err(tr("doc.read_only").text) } else { open });
+    let shared = doc.shared().is_some();
+    ui.cmds.enable("project.share", if doc.reading() { Err(tr("doc.read_only").text) } else { filed("doc.no_file") });
+    ui.cmds.set_on("project.share", shared);
+    let ours = if shared { Ok(()) } else { Err(tr("doc.not_shared").text) };
+    ui.cmds.enable("project.refresh", ours);
+    ui.cmds.enable("project.keepFromOthers", if shared && lockable(s).is_empty() { Err(tr("doc.nothing_to_lock").text) } else { ours });
+    let other = if crate::stack::others(s).is_empty() { Err(tr("stack.none").text) } else { Ok(()) };
+    ui.cmds.enable("timeline.stack", other);
+    ui.cmds.set_on("timeline.stack", crate::stack::shown(s).is_some());
+    let picked = s.ids(crate::objects::Kind::Timeline).iter().any(|i| s.seq().is_none_or(|q| q.id != *i));
+    ui.cmds.enable("timeline.toSource", if picked { Ok(()) } else { Err(tr("doc.pick_timeline").text) });
     ui.cmds.enable("project.save", if s.files.read_only { Err(tr("doc.read_only").text) } else { open });
     let tl = if s.seq().is_some() { Ok(()) } else { Err(tr("doc.no_timeline").text) };
     ui.cmds.enable("timeline.settings", tl);
@@ -113,6 +162,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     reopen(s, ui);
     crate::settings_presets::frame(s, ui);
     crate::recipes::frame(s, ui);
+    crate::plugs::frame(s, ui);
     crate::macros::frame(s, ui);
     crate::render_presets::frame(s, ui);
     crate::browser::preset_files::frame(s, ui);
@@ -182,6 +232,42 @@ fn panels(s: &mut Session, ui: &mut Ui) {
                 Some(_) => {}
                 None => keep.push(win::Panel::OpenProject(t)),
             },
+            win::Panel::OpenBeside(t) => match t.poll() {
+                Some(v) => {
+                    if let Some(p) = v.into_iter().next() {
+                        leave::go(s, ui, To::Beside(p))
+                    }
+                }
+                None => keep.push(win::Panel::OpenBeside(t)),
+            },
+            win::Panel::OpenReadOnly(t) => match t.poll() {
+                Some(v) => {
+                    if let Some(p) = v.into_iter().next() {
+                        leave::go(s, ui, To::ReadOnly(p))
+                    }
+                }
+                None => keep.push(win::Panel::OpenReadOnly(t)),
+            },
+            win::Panel::MergeOther(t, here) => match t.poll() {
+                Some(v) if s.meant(ui, &here) => {
+                    if let Some(p) = v.into_iter().next() {
+                        let dir = Path::new(&s.f.p.path).parent().map(Path::to_path_buf);
+                        let t = ui.plat.open_panel(OpenPanel { title: tr("merge.base").text.into(), dir, ..OpenPanel::file().types(&["pounce"]) });
+                        keep.push(win::Panel::MergeBase(t, here, p))
+                    }
+                }
+                Some(_) => {}
+                None => keep.push(win::Panel::MergeOther(t, here)),
+            },
+            win::Panel::MergeBase(t, here, other) => match t.poll() {
+                Some(v) if s.meant(ui, &here) => {
+                    if let Some(base) = v.into_iter().next() {
+                        merge(s, ui, &base, &other, None)
+                    }
+                }
+                Some(_) => {}
+                None => keep.push(win::Panel::MergeBase(t, here, other)),
+            },
             win::Panel::SaveProject(t, here) => match t.poll() {
                 Some(Some(p)) if s.meant(ui, &here) => s.files.save(Some(project_file(p))),
                 Some(_) => {}
@@ -238,6 +324,94 @@ fn panels(s: &mut Session, ui: &mut Ui) {
     keep.append(&mut s.win.panels);
     s.win.panels = keep;
 }
+/// What is chosen that can be kept from others: bins, timelines, media, clips.
+fn lockable(s: &Session) -> Vec<String> {
+    let v = s.subjects();
+    v.iter().filter(|o| matches!(o, Obj::Bin(_) | Obj::Timeline(_) | Obj::Media(_) | Obj::Clip(_))).map(|o| s.addr(o)).collect()
+}
+/// Locked for the others, or free again when all of it was.
+fn keep_from_others(s: &mut Session, ui: &mut Ui) {
+    let v = lockable(s);
+    let Some(x) = s.app.engine.doc.shared() else { return };
+    let mine: Vec<String> = x.locks(&s.f.p).iter().filter(|h| h.mine).map(|h| format!("{}:{}", h.thing.kind, h.thing.id)).collect();
+    let free = v.iter().all(|a| mine.contains(a));
+    let todo: Vec<String> = v.into_iter().filter(|a| free || !mine.contains(a)).collect();
+    if let Some(o) = s.run(ui, "collab", json!({"op": if free { "unlock" } else { "lock" }, "objects": todo})) {
+        let behind = o.json["saved_by_others"].is_string();
+        let t = trf(if free { "doc.unlocked" } else if behind { "doc.locked_behind" } else { "doc.locked_for_others" }, &[("n", &todo.len().to_string())]);
+        s.toast(ui, Toast::new(if behind { ToastKind::Warn } else { ToastKind::Ok }, t))
+    }
+}
+/// Locked with a key of the keychain: the code that opens it elsewhere is shown, and can be copied.
+fn seal(s: &mut Session, ui: &mut Ui) {
+    let on = s.f.p.sealed.is_none();
+    let Some(o) = s.run(ui, "project", json!({"op": "seal", "on": on})) else { return };
+    let Some(code) = o.json["recovery"].as_str().filter(|_| on).map(str::to_string) else {
+        return s.toast(ui, Toast::new(ToastKind::Ok, tr("seal.off").text.to_string()));
+    };
+    let plain = o.json["plain_states"].as_u64().filter(|n| *n > 0).map_or(String::new(), |n| format!("\n{}", trf("seal.plain", &[("n", &n.to_string())])));
+    s.win.ask.push_back(Ask {
+        key: "seal",
+        title: trf("seal.title", &[("name", &s.f.p.name)]),
+        body: format!("{}\n{code}{plain}", tr("seal.body").text),
+        safe: tr("seal.copy").text.into(),
+        proceed: tr("seal.done").text.into(),
+        then: Box::new(|_, _| {}),
+        otherwise: Some(Box::new(move |_, ui| ui.plat.set_clipboard_text(&code))),
+        cancel: None,
+    });
+}
+/// What stands against it, in words: the first ones.
+fn conflicts(v: &Value) -> String {
+    let l: Vec<String> = v.as_array().into_iter().flatten().take(6).map(|c| format!("{} {}", c["key"].as_str().unwrap_or(""), c["text"].as_str().unwrap_or(""))).collect();
+    let more = v.as_array().map_or(0, Vec::len).saturating_sub(l.len());
+    if more > 0 { format!("{}\n{}", l.join("\n"), trf("merge.more", &[("n", &more.to_string())])) } else { l.join("\n") }
+}
+/// The changes of others come in; where both changed a thing somebody says whose holds.
+fn refresh(s: &mut Session, ui: &mut Ui, prefer: Option<&str>) {
+    let mut a = json!({"op": "refresh"});
+    if let Some(p) = prefer {
+        a["prefer"] = json!(p)
+    }
+    let Some(o) = s.run(ui, "collab", a) else { return };
+    if o.json["done"] == false {
+        s.win.ask.push_back(Ask {
+            key: "merge",
+            title: tr("merge.both").text.into(),
+            body: conflicts(&o.json["conflicts"]),
+            safe: tr("merge.mine").text.into(),
+            proceed: tr("merge.theirs").text.into(),
+            then: Box::new(|s, ui| refresh(s, ui, Some("theirs"))),
+            otherwise: Some(Box::new(|s, ui| refresh(s, ui, Some("mine")))),
+            cancel: Some(Box::new(|_, _| {})),
+        });
+        return;
+    }
+    let t = tr(if o.json["kept"].is_array() { "merge.kept" } else if o.json["changed"] == true { "merge.came" } else { "merge.nothing" }).text;
+    s.toast(ui, Toast::new(ToastKind::Ok, t.to_string()));
+}
+fn merge(s: &mut Session, ui: &mut Ui, base: &Path, other: &Path, prefer: Option<&'static str>) {
+    let mut a = json!({"op": "merge", "base": base, "b": other, "label": format!("{} · {}", ui.cmds.label("project.merge"), short(other))});
+    if let Some(p) = prefer {
+        a["prefer"] = json!(p)
+    }
+    let Some(o) = s.run(ui, "project", a) else { return };
+    if o.json["merged"] == false {
+        let (b1, o1, b2, o2) = (base.to_path_buf(), other.to_path_buf(), base.to_path_buf(), other.to_path_buf());
+        s.win.ask.push_back(Ask {
+            key: "merge",
+            title: tr("merge.both").text.into(),
+            body: conflicts(&o.json["conflicts"]),
+            safe: tr("merge.mine").text.into(),
+            proceed: tr("merge.theirs").text.into(),
+            then: Box::new(move |s, ui| merge(s, ui, &b1, &o1, Some("b"))),
+            otherwise: Some(Box::new(move |s, ui| merge(s, ui, &b2, &o2, Some("a")))),
+            cancel: Some(Box::new(|_, _| {})),
+        });
+        return;
+    }
+    s.toast(ui, Toast::new(ToastKind::Ok, trf(if o.json["kept"].is_array() { "merge.done_kept" } else { "merge.done" }, &[("name", &short(other))])));
+}
 pub fn project_file(p: PathBuf) -> PathBuf {
     if p.extension().is_some_and(|e| e == "pounce") { p } else { p.with_extension("pounce") }
 }
@@ -249,7 +423,7 @@ fn event(s: &mut Session, ui: &mut Ui, e: FileEvent) {
     match e {
         FileEvent::Opened(_) => {
             s.open = true;
-            s.files.read_only = std::mem::take(&mut s.win.read_only_next);
+            s.files.read_only = std::mem::take(&mut s.win.read_only_next) || s.app.engine.doc.reading();
             s.win.elsewhere = None;
         }
         FileEvent::Left { name } => {
@@ -486,6 +660,51 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             s.win.panels.push(win::Panel::SaveProject(t, s.app.here()));
         }
         "project.save" => s.files.save(None),
+        "project.openBeside" => {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["pounce"]));
+            s.win.panels.push(win::Panel::OpenBeside(t));
+        }
+        "project.openReadOnly" => {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["pounce"]));
+            s.win.panels.push(win::Panel::OpenReadOnly(t));
+        }
+        // (the one that was worked in before comes first in the list: pressed again and again it goes through all of them)
+        "project.next" => {
+            if let Some(x) = s.app.engine.doc.open_projects().last() {
+                leave::go(s, ui, To::Activate(x.id))
+            }
+        }
+        "project.revert" => {
+            let label = ui.cmds.label(id);
+            if s.run(ui, "project", json!({"op": "revert"})).is_some() {
+                s.toast(ui, Toast::new(ToastKind::Ok, label))
+            }
+        }
+        "project.seal" => seal(s, ui),
+        "project.merge" => {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["pounce"]));
+            s.win.panels.push(win::Panel::MergeOther(t, s.app.here()));
+        }
+        "project.share" => {
+            let on = s.app.engine.doc.shared().is_some();
+            s.run(ui, "collab", json!({"op": if on { "unshare" } else { "share" }}));
+        }
+        "project.refresh" => refresh(s, ui, None),
+        "project.keepFromOthers" => keep_from_others(s, ui),
+        "timeline.stack" => {
+            let next = match s.win.stack {
+                Some(_) => None,
+                None => s.ids(crate::objects::Kind::Timeline).into_iter().find(|i| s.seq().is_none_or(|q| q.id != *i)).or_else(|| crate::stack::others(s).first().map(|q| q.id)),
+            };
+            crate::stack::set(s, ui, next)
+        }
+        "timeline.toSource" => {
+            if let Some(i) = s.ids(crate::objects::Kind::Timeline).into_iter().find(|i| s.seq().is_none_or(|q| q.id != *i))
+                && s.show_timeline(i)
+            {
+                crate::stack::picked(s, i)
+            }
+        }
         "project.saveCopy" => {
             let dir = Path::new(&s.f.p.path).parent().filter(|d| d.is_dir()).map(Path::to_path_buf);
             let t = ui.plat.save_panel(SavePanel {
@@ -513,6 +732,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "app.guide" => return crate::guide::run(s, ui, id),
         id if id.starts_with("workspace.") => return crate::workspaces::run(s, ui, id),
         id if id.starts_with("macro.") => return crate::macros::run(s, ui, id),
+        id if id.starts_with("plugin.") => return crate::plugs::run(s, ui, id),
         id if id.starts_with("settings.") => return crate::settings_presets::run(s, ui, id),
         "app.about" => {
             s.win.show_about = true;

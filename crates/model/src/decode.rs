@@ -193,6 +193,9 @@ pub struct Decode {
     /// Which files are meant: of an item what was imported says it (`MediaItem::source`), it is no setting.
     #[serde(skip)]
     pub pictures: Pictures,
+    /// Of a clip, it is no setting of a medium.
+    #[serde(skip)]
+    pub over: Over,
     #[serde(skip_serializing_if = "dflt")]
     pub numbered: Numbered,
     /// Rate of a run of pictures; None = what the files say, else 24.
@@ -228,11 +231,47 @@ pub struct Decode {
     /// `Pulldown::of`; 0 = there is none.
     #[serde(skip_serializing_if = "dflt")]
     pub pulldown: u8,
+    /// Which eye of a spatial recording: 0 = the one that a flat picture shows, 1 the left, 2 the right one. Of what is drawn, it is no setting.
+    #[serde(skip)]
+    pub eye: u8,
+    /// What the picture shows of everything around, in place of what the file says.
+    #[serde(skip_serializing_if = "dflt")]
+    pub around: crate::around::Around,
+}
+/// What stands in the place of texts and colours that a file holds (Lottie: `lottie.slots`). The same object for the same words, so that how something is decoded can
+/// be compared and kept as ever; it is of clips (`Reading::over`).
+#[derive(Copy, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Over(Option<&'static str>);
+impl Over {
+    pub fn of(m: &std::collections::BTreeMap<String, String>) -> Over {
+        static KNOWN: std::sync::Mutex<std::collections::BTreeSet<&'static str>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        if m.is_empty() {
+            return Over(None);
+        }
+        let text = serde_json::to_string(m).unwrap_or_default();
+        let mut k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        Over(Some(match k.get(text.as_str()) {
+            Some(t) => t,
+            None => {
+                let t: &'static str = Box::leak(text.into_boxed_str());
+                k.insert(t);
+                t
+            }
+        }))
+    }
+    pub fn map(self) -> std::collections::BTreeMap<String, String> {
+        self.0.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default()
+    }
+}
+impl std::fmt::Debug for Over {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.0.unwrap_or("-"))
+    }
 }
 impl Decode {
     /// Settings that decide what the decoder hands out. The others (alpha, pixel aspect, how it is turned, when it was recorded) are not its business.
     pub fn source(&self) -> Decode {
-        Decode { alpha: AlphaMode::Auto, par: 0, turn: 0, start_tc: None, conform: None, deinterlace: Deinterlace::Adaptive, field_order: FieldOrder::Auto, pulldown: 0, ..*self }
+        Decode { alpha: AlphaMode::Auto, par: 0, turn: 0, start_tc: None, conform: None, deinterlace: Deinterlace::Adaptive, field_order: FieldOrder::Auto, pulldown: 0, around: Default::default(), ..*self }
     }
     /// Pixel aspect, when it was set.
     pub fn aspect(&self) -> Option<f64> {
@@ -293,7 +332,7 @@ impl MediaItem {
     }
     /// A movie of what a sensor saw, which the renderer develops.
     pub fn is_raw_movie(&self) -> bool {
-        self.info.video.first().is_some_and(|v| v.raw && v.codec.starts_with("prores_raw"))
+        self.info.video.first().is_some_and(|v| v.raw && (v.codec.starts_with("prores_raw") || v.codec == "cinemadng"))
     }
     pub fn is_raw(&self) -> bool {
         self.is_raw_photo() || self.is_raw_movie()

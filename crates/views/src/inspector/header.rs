@@ -69,6 +69,7 @@ fn alarm(s: &Session, objs: &[Obj]) -> Option<&'static str> {
     objs.iter().take(64).find_map(|o| match o {
         Obj::Media(i) if s.f.p.media.get(i).is_some_and(|m| m.offline) => Some(tr("inspector.offline").text),
         Obj::Media(i) if s.f.p.media.get(i).is_some_and(|m| crate::replaced::marked(m)) => Some(crate::replaced::text()),
+        Obj::Media(i) if s.f.p.media.get(i).is_some_and(|m| crate::replaced::grew(m)) => Some(tr("replaced.grew").text),
         Obj::Job(i) if s.job_status(*i).is_some_and(|x| !x.damage.is_empty()) => Some(tr("queue.damage").text),
         _ => None,
     })

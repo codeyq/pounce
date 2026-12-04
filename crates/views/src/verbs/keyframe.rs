@@ -67,6 +67,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     }
     let again = parameters(s);
     ui.cmds.enable("keyframe.reverse", any);
+    let sub = ui.subject().split(['[', '@']).next().unwrap_or("").to_string();
+    ui.cmds.enable("param.expression", if crate::inspector::formulas::able(s, &sub) { Ok(()) } else { Err(tr("formula.none").text) });
     for (id, how) in AGAIN {
         ui.cmds.enable(id, any);
         ui.cmds.set_on(id, !again.is_empty() && again.iter().all(|p| repeats(s, p) == Some(how)));
@@ -116,6 +118,14 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 (None, true) => n - 1,
             };
             ui.choose_subject(&list[k]);
+        }
+        "param.expression" => {
+            let a = ui.subject().split(['[', '@']).next().unwrap_or("").to_string();
+            if crate::inspector::formulas::able(s, &a) {
+                crate::inspector::formulas::ask(s, ui, &a)
+            } else {
+                s.toast(ui, Toast::new(ToastKind::Info, tr("formula.none").text))
+            }
         }
         "keyframe.set" => set(s, ui, lead),
         "keyframe.separate" => separate(s, ui),

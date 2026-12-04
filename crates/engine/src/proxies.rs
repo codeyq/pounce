@@ -349,10 +349,13 @@ pub fn made(p: &Project, ex: &Exporter) -> Vec<(Id, String)> {
 }
 fn attach_made(doc: &Document, ex: &Exporter) -> Result<()> {
     let (opened, p) = doc.here();
-    let found = made(&p, ex);
+    attach(doc, opened, &made(&p, ex))
+}
+/// Proxies that were made, each to its item, in the opening of the project that they were found in.
+fn attach(doc: &Document, opened: u64, found: &[(Id, String)]) -> Result<()> {
     if !found.is_empty() {
         doc.edit_in(Some(opened), None, "Attach proxies", "", |p| {
-            for (id, f) in &found {
+            for (id, f) in found {
                 if let Ok(m) = p.media_mut(*id) {
                     m.proxy_path = f.clone()
                 }
@@ -421,9 +424,40 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
                 {
                     logw!("proxies", "{x:#}")
                 }
+                if let Err(x) = attach_asked(&e.doc, &e.exporter) {
+                    logw!("proxies", "{x:#}")
+                }
             }
         });
     });
+}
+/// Proxies that were asked for an item by something that does not wait for them (a watched folder): attached to it when they are made, while it is what
+/// they were made of. (job, item, file)
+static ASKED: Mutex<Vec<(Id, Id, PathBuf)>> = Mutex::new(vec![]);
+pub(crate) fn attach_when_made(job: Id, media: Id, path: PathBuf) {
+    ASKED.lock().push((job, media, path))
+}
+fn attach_asked(doc: &Document, ex: &Exporter) -> Result<()> {
+    let ready: Vec<(Id, PathBuf)> = {
+        let mut l = ASKED.lock();
+        let mut out = vec![];
+        l.retain(|(job, m, f)| match ex.status(*job) {
+            Some(s) if s.live() => true,
+            Some(s) if s.state == JobState::Done => {
+                out.push((*m, f.clone()));
+                false
+            }
+            _ => false,
+        });
+        out
+    };
+    if ready.is_empty() {
+        return Ok(());
+    }
+    let (opened, p) = doc.here();
+    // (of an item that grew, the proxy of the whole: one of a part is no proxy of it any more)
+    let fit: Vec<(Id, String)> = ready.into_iter().filter(|(m, f)| p.media.get(m).is_some_and(|x| check(x, f).is_ok())).map(|(m, f)| (m, f.to_string_lossy().into_owned())).collect();
+    attach(doc, opened, &fit)
 }
 fn automatic(e: &Arc<crate::Engine>, p: &Project) {
     let queued: Vec<String> = e.exporter.list().into_iter().map(|j| j.path).collect();

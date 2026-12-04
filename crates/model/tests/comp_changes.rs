@@ -312,6 +312,7 @@ fn reached(p: &Project, seq: Id, clip: &Clip) -> BTreeSet<String> {
         Reach::Timeline(i) => json("s", p.seq(i).map(|s| &**s)),
         Reach::Group(i) => json("g", p.groups.iter().find(|g| g.id == i)),
         Reach::Clip(i) => json("c", p.seq(seq).unwrap().clip(i).map(|c| &**c)),
+        Reach::Score(i) => json("n", p.scores.iter().find(|s| s.id == i)),
     };
     p.reach(seq, clip).iter().map(of).collect()
 }

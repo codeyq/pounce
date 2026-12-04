@@ -45,12 +45,17 @@ impl Font {
         Font { tracking, ..self }
     }
     fn key(&self) -> u64 {
-        (self.family as u64) << 61
-            | (self.tab as u64) << 60
+        let rest = (self.tab as u64) << 60
             | (self.colon as u64) << 59
             | (self.weight as u64 & 0x3ff) << 48
             | ((self.size * 64.0) as u64 & 0xffff) << 16
-            | ((self.tracking * 256.0) as i16 as u16 as u64)
+            | ((self.tracking * 256.0) as i16 as u16 as u64);
+        match self.family {
+            Family::Ui => rest,
+            Family::Mono => 1 << 61 | rest,
+            Family::Rounded => 2 << 61 | rest,
+            Family::Named(n) => 3 << 61 | hash64(n.as_bytes(), rest) >> 3,
+        }
     }
 }
 /// Which end of a too long string is replaced by an ellipsis.

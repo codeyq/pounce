@@ -19,6 +19,7 @@ fn settings(id: &str) -> Value {
         "corner_pin" => json!({"top_left": [0.1, 0.12], "bottom_right": [0.95, 0.8]}),
         "color_space_transform" => json!({"in_space": "rec709", "out_space": "slog3-sgamut3cine"}),
         "lut" => json!({"path": "builtin:teal_orange"}),
+        "ocio" => json!({"mode": "cdl", "slope": [1.2, 1.0, 0.8], "saturation": 0.7}),
         "camera_shake" => json!({"motion_blur": 50}),
         _ => json!({}),
     }
@@ -38,6 +39,9 @@ fn draw(plan: &Plan, frames: &dyn Frames) -> u64 {
     let mut cmd = q.cmd("first use");
     Renderer::global().render(&mut cmd, plan, frames, &t, q).unwrap();
     let n = made_here() - before;
+    if n > 0 {
+        println!("{:?}", pn_gpu::made_here_since(before))
+    }
     cmd.commit().wait().unwrap();
     n
 }

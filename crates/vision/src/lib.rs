@@ -9,9 +9,13 @@
 //! | Track a window region / points / a box | [`cloud::track_region`], [`cloud::track_points`], [`object::track_box`]; interactive: [`cloud::CloudTracker`] |
 //! | Track -> keyframes | [`track::PlaneTrack::window_keys`], [`keys::clip_frames`] |
 //! | Camera motion, stabilization | [`camera::analyze`], [`stabilize::analyze`], [`stabilize::Stabilization::transform`] |
+//! | Camera motion as a recording says it | [`gyro::read`], [`gyro::measure`] |
 //! | Faces, people | [`faces::analyze`], [`faces::group`], [`faces::find`] |
 //! | Masks | [`mask::segment`], [`mask::MaskTrack::texture`] |
 //! | How near everything is, guessed | [`depth::guess`] |
+//! | Where the sky is | [`sky::mask`] |
+//! | A surface that bends | [`surface::track`] |
+//! | Points of faces | [`landmarks::analyze`] |
 //! | Reframe to another aspect | [`reframe::sight`], [`reframe::ReframePath::plan`], [`reframe::ReframePath::keys`] |
 //! | What a reframing holds | [`framed::held`], [`framed::only`] |
 //! | Similar pictures, duplicates, labels | [`search::index`], [`search::find`], [`search::duplicates`] |
@@ -34,30 +38,37 @@
 pub mod apple;
 pub mod camera;
 pub mod cloud;
+pub mod defects;
 pub mod depth;
 pub mod faces;
+pub mod features;
 mod fit;
 pub mod framed;
 pub mod frames;
 pub mod geom;
+pub mod gyro;
 pub mod image;
 pub mod keys;
 pub mod lens;
 pub mod lips;
 mod klt;
+pub mod landmarks;
 pub mod mask;
 pub mod object;
 pub mod palette;
 pub mod screens;
 mod path;
 pub mod point;
+pub mod points;
 pub mod quality;
 pub mod reframe;
 mod register;
 pub mod search;
 pub mod shot;
+pub mod sky;
 pub mod stabilize;
 pub mod stats;
+pub mod surface;
 #[doc(hidden)]
 pub mod synth;
 pub mod text;

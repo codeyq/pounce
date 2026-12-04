@@ -119,7 +119,8 @@ fn other(d: &Value) -> Option<Value> {
 /// main output), `what_a_track_without_sound_has_is_not_heard` (picture tracks). A parameter that is lost by mistake is not in this list.
 const NOT_OFFERED: &[(&str, &str)] = &[
     // of sound, on a clip that is a picture: its sound is the clip on the audio track
-    ("picture", "volume pan fade_in_curve fade_out_curve preserve_pitch stretch channel_mode channel_order alpha"),
+    // (and of everything around, of both eyes, of depth: this footage has none)
+    ("picture", "sphere look_yaw look_pitch look_roll look_fov aperture point convergence swap_eyes volume pan fade_in_curve fade_out_curve preserve_pitch stretch channel_mode channel_order alpha"),
     // of the frames of a picture, on a clip that is sound
     ("sound", "retime flow_range flow_quality freeze color_space range alpha"),
     // the main output has nothing to duck under or to listen to, and nothing to be late against
@@ -138,14 +139,14 @@ const NOT_OFFERED: &[(&str, &str)] = &[
 /// What cannot be set to the other value that this test tries, and why.
 const REFUSED: &[(&str, &str)] = &[
     ("picture.fade_in", "clip length"), ("picture.fade_out", "clip length"), ("sound.fade_in", "clip length"), ("sound.fade_out", "clip length"),
-    ("project.mode", "nothing to inherit"), ("timeline.drop_frame", "29.97"),
+    ("project.mode", "nothing to inherit"), ("timeline.drop_frame", "29.97"), ("timeline.sphere", "twice as wide"),
     // (chapter was just set to false: chapters.rs sets it)
     ("marker.thumbnail", "no chapter"),
 ];
 /// Parameters that are set, and those that have no other value in the list (texts, files, addresses: `texts_files_and_addresses_are_set_and_read`). Exactly:
 /// who adds a parameter, an effect or a target counts it here; who finds fewer has lost one.
-const SET: usize = 1609;
-const NO_OTHER_VALUE: usize = 91;
+const SET: usize = 1772;
+const NO_OTHER_VALUE: usize = 103;
 impl Kit {
     /// What a target is, for the lists.
     fn sort(&self, t: &str) -> String {
@@ -332,6 +333,7 @@ fn texts_files_and_addresses_are_set_and_read() {
     k.ok("subtitle", json!({"op": "add", "text": "said", "at": 0, "dur": 1}));
     k.ok("audio_bus", json!({"op": "add", "name": "Voices"}));
     k.ok("audio_bus", json!({"op": "group", "name": "All", "sources": ["A2"]}));
+    k.ok("color_manage", json!({"op": "trim", "target": "Qa 7", "values": {"output": "pq"}}));
     let cube = file("a.cube");
     let words = |sort: &str, id: &str| -> Vec<Value> {
         let v: Vec<String> = match (sort, id) {

@@ -9,11 +9,13 @@
 //! * `strength` 0..1 is `stab_strength / 100`; 0 gives the identity.
 //! * `zoom` is `stab_zoom`: 0 = automatic (the smallest zoom of the shot that never shows a border), otherwise the zoom factor itself.
 //!   Positions outside 0..1 lie outside the source and are transparent; they occur only with an explicit zoom below `auto_zoom`.
+//! * A recorded path (`gyro`) that has to look through a lens, or whose rows are columns, is drawn by `lens` and the turns of `rows` instead.
 //! * When `rolling_shutter()` is true, `rows(frame, strength, zoom, n)` gives one matrix per source row `k / (n - 1)`: evaluate the middle matrix,
 //!   interpolate linearly between the two matrices around the resulting row, evaluate once more.
 use crate::camera::*;
 use crate::frames::Ctl;
 use crate::geom::*;
+use crate::gyro::{self, Gyro};
 use crate::path::*;
 use pn_base::*;
 use pn_media::VideoSource;
@@ -104,6 +106,8 @@ pub struct Stabilization {
     pub stream: u32,
     pub rate: FrameRate,
     pub path: Arc<CameraPath>,
+    /// What a recorded path has beside it.
+    pub gyro: Option<Arc<Gyro>>,
     settings: Settings,
     /// Stabilized -> source at full strength without zoom, centered coordinates.
     pull: Arc<Vec<Mat3>>,
@@ -128,11 +132,17 @@ const STEPS: usize = 32;
 
 impl Stabilization {
     pub fn new(fingerprint: u64, stream: u32, rate: FrameRate, path: CameraPath, settings: Settings) -> Result<Stabilization> {
+        Stabilization::recorded(fingerprint, stream, rate, path, None, settings)
+    }
+    /// With what a recorded path has beside it.
+    pub fn recorded(fingerprint: u64, stream: u32, rate: FrameRate, path: CameraPath, gyro: Option<Gyro>, settings: Settings) -> Result<Stabilization> {
         ensure!(!path.is_empty(), "the camera path is empty");
+        ensure!(gyro.as_ref().is_none_or(|g| [g.focal.len(), g.turns.len(), g.rows.len()] == [path.len(); 3]), "the recorded path has not as many frames as it says");
         let mut path = path;
         path.motion.iter_mut().for_each(|m| m.m = stored(&m.m));
-        let pull = solved(&path, &settings, rate)?;
-        Ok(Stabilization { fingerprint, stream, rate, path: Arc::new(path), settings, pull: Arc::new(pull), zooms: Zooms::default() })
+        let pull = solved(&path, gyro.as_ref(), &settings, rate)?;
+        let gyro = gyro.map(Arc::new);
+        Ok(Stabilization { fingerprint, stream, rate, path: Arc::new(path), gyro, settings, pull: Arc::new(pull), zooms: Zooms::default() })
     }
     /// The same measurement with other settings; the camera is solved again only when it moves differently with them. The model can only be reduced,
     /// not raised above what was measured.
@@ -140,9 +150,9 @@ impl Stabilization {
         settings.check()?;
         let pull = match settings.moves_like(&self.settings) {
             true => self.pull.clone(),
-            false => Arc::new(solved(&self.path, &settings, self.rate)?),
+            false => Arc::new(solved(&self.path, self.gyro.as_deref(), &settings, self.rate)?),
         };
-        Ok(Stabilization { settings, pull, path: self.path.clone(), zooms: Zooms::default(), ..*self })
+        Ok(Stabilization { settings, pull, path: self.path.clone(), gyro: self.gyro.clone(), zooms: Zooms::default(), ..*self })
     }
     /// Works out what drawing at full strength needs.
     pub fn prepare(&self) {
@@ -159,6 +169,10 @@ impl Stabilization {
         for m in &self.path.motion {
             b.push(m.cut as u8);
             m.m.0[..8].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        }
+        if let Some(g) = &self.gyro {
+            g.rows.iter().flatten().flatten().chain(&g.focal).chain(g.turns.iter().flatten()).for_each(|v| b.extend(v.to_le_bytes()));
+            g.lens.iter().flatten().for_each(|v| b.extend((*v as f32).to_le_bytes()));
         }
         hash64(&b, 5)
     }
@@ -196,12 +210,69 @@ impl Stabilization {
     }
     pub fn transform(&self, frame: i64, strength: f64, zoom: f64) -> Mat3 {
         let i = self.index(frame);
-        self.to_unit(&self.centered(i, strength, self.zoom(i, strength, zoom)))
+        let zoom = self.zoom(i, strength, zoom);
+        match self.glass() {
+            Some(g) if g.lens.is_some() => self.through(g, i, strength, zoom),
+            _ => self.to_unit(&self.centered(i, strength, zoom)),
+        }
+    }
+    /// What has to be drawn through a lens, or by columns.
+    fn glass(&self) -> Option<&Gyro> {
+        self.gyro.as_deref().filter(|g| g.lens.is_some() || g.across && self.rolling_shutter())
+    }
+    /// How a recorded path is drawn that homographies cannot draw: point of the stabilised picture -> `before` -> direction (through the lens, if there is
+    /// one) -> the turn of its row -> picture: `0.5 + scale * point`.
+    pub fn lens(&self, frame: i64, strength: f64, zoom: f64) -> Option<Lens> {
+        let g = self.glass()?;
+        let i = self.index(frame);
+        let (f, a) = (g.focal[i] as f64, self.path.aspect);
+        let k = 1.0 / self.zoom(i, strength, zoom) / f;
+        let before = scaling(k * a, k).mul(&translation([-0.5, -0.5]));
+        Some(Lens { before, scale: [f / a, f], bend: g.lens, across: g.across })
+    }
+    /// The turn of a frame's row, `r` from -0.5 to 0.5, that takes a direction of the steady camera to one of the camera as it was.
+    fn turned(&self, g: &Gyro, i: usize, strength: f64, r: f64) -> Mat3 {
+        let steady = gyro::turn(gyro::axis_of(&gyro::unseen(&self.pull[i], g.focal[i] as f64)).map(|v| v * strength));
+        gyro::matrix(gyro::times(gyro::turn(self.late_turn(g, i, strength, r)), steady))
+    }
+    /// How much further than at its middle row the camera had turned at a row, `r` from -0.5 to 0.5.
+    fn late_turn(&self, g: &Gyro, i: usize, strength: f64, r: f64) -> gyro::V3 {
+        if !self.rolling_shutter() {
+            return [0.0; 3];
+        }
+        let x = (r + 0.5).clamp(0.0, 1.0) * (gyro::ROWS - 1) as f64;
+        let k = (x as usize).min(gyro::ROWS - 2);
+        let t = x - k as f64;
+        std::array::from_fn(|c| (g.rows[i][k][c] as f64 * (1.0 - t) + g.rows[i][k + 1][c] as f64 * t) * strength)
+    }
+    /// Where a centred point of the steady picture lies in the source, centred, through the lens.
+    fn place(&self, g: &Gyro, i: usize, turn: &Mat3, zoom: f64, p: P2) -> Option<P2> {
+        let f = g.focal[i] as f64;
+        let d = turn.apply(gyro::ray(g.lens.as_ref(), [p[0] / zoom / f, p[1] / zoom / f]));
+        gyro::point(g.lens.as_ref(), d).map(|q| [q[0] * f, q[1] * f])
+    }
+    /// The homography that comes nearest to what a lens does: exact in four places of the picture.
+    fn through(&self, g: &Gyro, i: usize, strength: f64, zoom: f64) -> Mat3 {
+        let turn = self.turned(g, i, strength.clamp(0.0, 1.0), 0.0);
+        let from = CORNERS.map(|c| [c[0] * self.path.aspect * 0.3, c[1] * 0.3]);
+        let to = from.map(|p| self.place(g, i, &turn, zoom, p));
+        match to {
+            [Some(a), Some(b), Some(c), Some(d)] => four(&from, &[a, b, c, d]).map_or(Mat3::ID, |m| self.to_unit(&m)),
+            _ => self.to_unit(&self.centered(i, strength, zoom)),
+        }
     }
     /// One matrix per source row k / (n - 1), for rolling shutter.
     pub fn rows(&self, frame: i64, strength: f64, zoom: f64, n: usize) -> Vec<Mat3> {
         let i = self.index(frame);
+        if let Some(g) = self.glass() {
+            return (0..n.max(2)).map(|k| self.turned(g, i, strength.clamp(0.0, 1.0), k as f64 / (n.max(2) - 1) as f64 - 0.5)).collect();
+        }
         let m = self.centered(i, strength, self.zoom(i, strength, zoom));
+        if let Some(g) = &self.gyro {
+            let (f, s) = (g.focal[i] as f64, strength.clamp(0.0, 1.0));
+            let late = |k: usize| gyro::seen(&gyro::matrix(gyro::turn(self.late_turn(g, i, s, k as f64 / (n.max(2) - 1) as f64 - 0.5))), f, f);
+            return (0..n.max(2)).map(|k| self.to_unit(&compose(&late(k), &m))).collect();
+        }
         let readout = if self.rolling_shutter() { self.path.readout * strength.clamp(0.0, 1.0) } else { 0.0 };
         (0..n.max(2)).map(|k| self.to_unit(&compose(&self.late(i, readout * (k as f64 / (n.max(2) - 1) as f64 - 0.5)), &m))).collect()
     }
@@ -267,11 +338,18 @@ impl Stabilization {
     }
     /// Zoom at which frame `i` covers the whole output.
     fn needed(&self, i: usize, strength: f64) -> f64 {
+        if let Some(g) = self.glass() {
+            return self.needed_through(g, i, strength.clamp(0.0, 1.0));
+        }
         let b = blend(&self.pull[i], strength.clamp(0.0, 1.0));
         let readout = if self.rolling_shutter() { self.path.readout * strength.clamp(0.0, 1.0) } else { 0.0 };
-        let ends = match readout > 0.0 {
-            true => [-0.5, 0.0, 0.5].map(|r| normalized(&compose(&self.late(i, readout * r), &b))),
-            false => [b; 3],
+        let ends = match (readout > 0.0, &self.gyro) {
+            (true, Some(g)) => {
+                let (f, s) = (g.focal[i] as f64, strength.clamp(0.0, 1.0));
+                [-0.5, 0.0, 0.5].map(|r| normalized(&compose(&gyro::seen(&gyro::matrix(gyro::turn(self.late_turn(g, i, s, r))), f, f), &b)))
+            }
+            (true, None) => [-0.5, 0.0, 0.5].map(|r| normalized(&compose(&self.late(i, readout * r), &b))),
+            (false, _) => [b; 3],
         };
         let half = [self.path.aspect * 0.5, 0.5];
         // a corner of the output lies at m * (corner / zoom): how small the crop has to be follows from each border by itself
@@ -304,20 +382,157 @@ impl Stabilization {
         (1.0 / size(EDGE).max(1.0 / MOST)).min(MOST)
     }
 }
+impl Stabilization {
+    /// The same through a lens: how small the crop has to be so that its border lies in the source.
+    fn needed_through(&self, g: &Gyro, i: usize, strength: f64) -> f64 {
+        let half = [self.path.aspect * 0.5, 0.5];
+        let turns = [-0.5, 0.0, 0.5].map(|r| self.turned(g, i, strength, r));
+        let border: Vec<P2> = (0..24)
+            .map(|k| {
+                let (side, t) = (k / 6, (k % 6) as f64 / 3.0 - 1.0);
+                match side {
+                    0 => [half[0] * t, -half[1]],
+                    1 => [half[0], half[1] * t],
+                    2 => [-half[0] * t, half[1]],
+                    _ => [-half[0], -half[1] * t],
+                }
+            })
+            .collect();
+        let inside = |zoom: f64, margin: f64| {
+            turns.iter().all(|t| border.iter().all(|p| self.place(g, i, t, zoom, *p).is_some_and(|q| q[0].abs() <= half[0] - margin && q[1].abs() <= half[1] - margin)))
+        };
+        if inside(1.0, -1e-6) {
+            return 1.0;
+        }
+        let (mut lo, mut hi) = (1.0, 2.0);
+        while hi < MOST && !inside(hi, EDGE) {
+            (lo, hi) = (hi, hi * 2.0)
+        }
+        for _ in 0..16 {
+            let m = (lo + hi) * 0.5;
+            if inside(m, EDGE) { hi = m } else { lo = m }
+        }
+        hi.min(MOST)
+    }
+}
+/// How a picture that was recorded through a lens is drawn (`Stabilization::lens`).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Lens {
+    pub before: Mat3,
+    pub scale: P2,
+    /// None: a pinhole.
+    pub bend: Option<[f64; 4]>,
+    /// The turn is that of a column.
+    pub across: bool,
+}
+/// The homography that takes four points to four others.
+fn four(a: &[P2; 4], b: &[P2; 4]) -> Option<Mat3> {
+    let mut m = [[0.0f64; 9]; 8];
+    for i in 0..4 {
+        let ([x, y], [u, v]) = (a[i], b[i]);
+        m[i * 2] = [x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y, u];
+        m[i * 2 + 1] = [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y, v];
+    }
+    for i in 0..8 {
+        let p = (i..8).max_by(|p, q| m[*p][i].abs().total_cmp(&m[*q][i].abs()))?;
+        m.swap(i, p);
+        if m[i][i].abs() < 1e-12 {
+            return None;
+        }
+        for r in 0..8 {
+            if r != i {
+                let k = m[r][i] / m[i][i];
+                for c in i..9 {
+                    m[r][c] -= k * m[i][c]
+                }
+            }
+        }
+    }
+    Some(Mat3(std::array::from_fn(|i| if i == 8 { 1.0 } else { m[i][8] / m[i][i] })))
+}
 /// Border of the source that is never shown, picture heights: half a pixel of 1080 lines.
 const EDGE: f64 = 0.0005;
 /// Frames that cannot cover the output (a measurement gone wrong) are not enlarged further.
 const MOST: f64 = 16.0;
 /// The virtual camera of every shot.
-fn solved(path: &CameraPath, settings: &Settings, rate: FrameRate) -> Result<Vec<Mat3>> {
+fn solved(path: &CameraPath, gyro: Option<&Gyro>, settings: &Settings, rate: FrameRate) -> Result<Vec<Mat3>> {
     settings.check()?;
+    ensure!(
+        (settings.model == Model::Gyro) == gyro.is_some(),
+        "the camera was {} for this clip; analyse it again with mode={}",
+        if gyro.is_some() { "taken as it was recorded" } else { "measured in the picture" },
+        if gyro.is_some() { "similarity" } else { "gyro" }
+    );
     ensure!(
         settings.model != Model::Perspective || path.model == Model::Perspective,
         "the clip was analysed without perspective; analyse it again with model=perspective"
     );
+    if let Some(g) = gyro {
+        return solved_turns(path, g, settings, rate);
+    }
     let parts: Vec<Vec<Mat3>> =
-        path.shots().into_par_iter().map(|(a, b)| solve::solve_shot(path, a, b, settings, rate.fps())).collect::<Result<_>>()?;
+        path.shots().into_par_iter().map(|(a, b)| solve::solve_shot(path, gyro, a, b, settings, rate.fps())).collect::<Result<_>>()?;
     Ok(parts.iter().flatten().map(stored).collect())
+}
+/// The virtual camera of recorded turns. The solver knows shifts and rolls alone: what perspective, the lens and the rows take beside them is seen
+/// afterwards, the crop it plans with is made tighter until that fits, and what still does not turns less.
+fn solved_turns(path: &CameraPath, g: &Gyro, settings: &Settings, rate: FrameRate) -> Result<Vec<Mat3>> {
+    let fps = rate.fps();
+    let base = Stabilization { fingerprint: 0, stream: 0, rate, path: Arc::new(path.clone()), gyro: Some(Arc::new(g.clone())), settings: *settings, pull: Arc::new(vec![]), zooms: Zooms::default() };
+    let mut all: Vec<Mat3> = vec![Mat3::ID; path.len()];
+    for (a, b) in path.shots() {
+        let mut tight = *settings;
+        let mut need = vec![];
+        for _ in 0..4 {
+            let part = solve::solve_shot(path, Some(g), a, b, &tight, fps)?;
+            all[a..b].iter_mut().zip(&part).for_each(|(o, m)| *o = stored(m));
+            let now = Stabilization { pull: Arc::new(all.clone()), ..base.clone() };
+            need = (a..b).into_par_iter().map(|i| now.needed(i, 1.0)).collect();
+            let worst = need.iter().cloned().fold(1.0, f64::max);
+            if worst <= settings.max_zoom * 1.01 || tight.max_zoom <= 1.011 {
+                break;
+            }
+            let k = ((settings.max_zoom - 1.0) / (worst - 1.0)).clamp(0.4, 0.97);
+            tight.max_zoom = (1.0 + (tight.max_zoom - 1.0) * k).max(1.01);
+        }
+        if need.iter().all(|z| *z <= settings.max_zoom * 1.01) {
+            continue;
+        }
+        let free: Vec<f64> = (a..b)
+            .into_par_iter()
+            .map(|i| {
+                if need[i - a] <= settings.max_zoom {
+                    return 1.0;
+                }
+                let f = g.focal[i] as f64;
+                let v = gyro::axis_of(&gyro::unseen(&all[i], f));
+                let mut one = Stabilization { pull: Arc::new(vec![Mat3::ID; i + 1]), ..base.clone() };
+                let mut fits = |k: f64| {
+                    let mut p = vec![Mat3::ID; i + 1];
+                    p[i] = gyro::seen(&gyro::matrix(gyro::turn(v.map(|x| x * k))), f, f);
+                    one.pull = Arc::new(p);
+                    one.needed(i, 1.0)
+                };
+                let (mut lo, mut hi) = (0.0, 1.0);
+                // (the rows alone may take more than that)
+                let most = settings.max_zoom.max(fits(0.0) * 1.001);
+                for _ in 0..8 {
+                    let m = (lo + hi) * 0.5;
+                    if fits(m) <= most { lo = m } else { hi = m }
+                }
+                lo
+            })
+            .collect();
+        let part = lower_envelope(&free, (fps * 0.5).ceil().max(2.0) as usize);
+        for (i, k) in (a..b).zip(part) {
+            if k < 1.0 {
+                let f = g.focal[i] as f64;
+                let v = gyro::axis_of(&gyro::unseen(&all[i], f));
+                all[i] = gyro::seen(&gyro::matrix(gyro::turn(v.map(|x| x * k))), f, f);
+            }
+        }
+    }
+    Ok(all.iter().map(stored).collect())
 }
 /// With the digits a file holds, so that what was solved and what was read again are the same.
 fn stored(m: &Mat3) -> Mat3 {
@@ -349,9 +564,25 @@ struct Header {
     frames: usize,
     #[serde(default)]
     solver: u32,
+    /// Behind the frames lie what each of them has of a recorded path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gyro: Option<Told>,
 }
+#[derive(Serialize, Deserialize)]
+struct Told {
+    from: String,
+    sync: f64,
+    agrees: Option<f32>,
+    focal: gyro::FocalFrom,
+    #[serde(default)]
+    as_said: bool,
+    lens: Option<[f64; 4]>,
+    across: bool,
+}
+/// Numbers of a frame of a recorded path.
+const TURNS: usize = 1 + 4 + gyro::ROWS * 3;
 impl Stabilization {
-    /// 8 + 4 + JSON header + 66 bytes per frame + 8.
+    /// 8 + 4 + JSON header + 66 bytes per frame (+ 224 per frame of a recorded path) + 8.
     pub fn to_bytes(&self) -> Vec<u8> {
         let h = Header {
             fingerprint: format!("{:016x}", self.fingerprint),
@@ -364,6 +595,7 @@ impl Stabilization {
             settings: self.settings,
             frames: self.path.len(),
             solver: SOLVER,
+            gyro: self.gyro.as_ref().map(|g| Told { from: g.from.clone(), sync: g.sync, agrees: g.agrees, focal: g.focal_from, as_said: g.as_said, lens: g.lens, across: g.across }),
         };
         let json = serde_json::to_vec(&h).unwrap_or_default();
         let mut o = MAGIC.to_vec();
@@ -374,6 +606,11 @@ impl Stabilization {
             o.push((m.confidence.clamp(0.0, 1.0) * 255.0).round() as u8);
             for v in m.m.0[..8].iter().chain(&p.0[..8]) {
                 o.extend_from_slice(&(*v as f32).to_le_bytes());
+            }
+        }
+        if let Some(g) = &self.gyro {
+            for ((f, t), r) in g.focal.iter().zip(&g.turns).zip(&g.rows) {
+                std::iter::once(f).chain(t).chain(r.iter().flatten()).for_each(|v| o.extend_from_slice(&v.to_le_bytes()))
             }
         }
         o.extend_from_slice(&hash64(&o, 1).to_le_bytes());
@@ -388,7 +625,9 @@ impl Stabilization {
         ensure!(body.len() >= 12 + n, "the stabilization file is damaged; analyse the clip again");
         let h: Header = serde_json::from_slice(&body[12..12 + n]).context("stabilization header")?;
         let rows = &body[12 + n..];
-        ensure!(h.frames > 0 && rows.len() == h.frames.saturating_mul(66), "the stabilization file is damaged; analyse the clip again");
+        let each = 66 + if h.gyro.is_some() { TURNS * 4 } else { 0 };
+        ensure!(h.frames > 0 && rows.len() == h.frames.saturating_mul(each), "the stabilization file is damaged; analyse the clip again");
+        let (rows, turns) = rows.split_at(h.frames * 66);
         ensure!(
             h.aspect.is_finite() && h.aspect > 0.0 && (0.0..=1.0).contains(&h.readout) && h.rate.num > 0 && h.rate.den > 0,
             "the stabilization file has impossible values"
@@ -409,14 +648,26 @@ impl Stabilization {
             pull.push(p);
         }
         let path = CameraPath { first: h.first, aspect: h.aspect, model: h.model, readout: h.readout, motion };
+        let gyro = h.gyro.map(|t| {
+            let v: Vec<f32> = turns.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+            let mut g = Gyro { from: t.from, sync: t.sync, agrees: t.agrees, focal_from: t.focal, as_said: t.as_said, lens: t.lens, across: t.across, focal: vec![], turns: vec![], rows: vec![] };
+            for r in v.as_chunks::<TURNS>().0 {
+                g.focal.push(r[0]);
+                g.turns.push([r[1], r[2], r[3], r[4]]);
+                g.rows.push(std::array::from_fn(|k| std::array::from_fn(|c| r[5 + k * 3 + c])))
+            }
+            (v.iter().all(|v| v.is_finite()) && g.focal.iter().all(|f| *f > 1e-3)).then_some(g).context("the stabilization file has impossible values")
+        });
+        let gyro = gyro.transpose()?;
         if h.solver != SOLVER {
-            pull = solved(&path, &h.settings, h.rate)?
+            pull = solved(&path, gyro.as_ref(), &h.settings, h.rate)?
         }
         Ok(Stabilization {
             fingerprint: u64::from_str_radix(&h.fingerprint, 16).context("stabilization fingerprint")?,
             stream: h.stream,
             rate: h.rate,
             path: Arc::new(path),
+            gyro: gyro.map(Arc::new),
             settings: h.settings,
             pull: Arc::new(pull),
             zooms: Zooms::default(),
@@ -427,7 +678,7 @@ impl Stabilization {
     }
     /// `media`: fingerprint the file must belong to.
     pub fn load(path: &Path, media: u64) -> Result<Stabilization> {
-        let d = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let d = pn_base::bounded::read(path, pn_base::bounded::PICTURE).with_context(|| format!("cannot read {}", path.display()))?;
         let s = Stabilization::from_bytes(&d).with_context(|| path.display().to_string())?;
         ensure!(s.fingerprint == media, "{} belongs to other media; analyse the clip again", path.display());
         Ok(s)
@@ -439,11 +690,17 @@ pub fn file(fingerprint: u64, stream: u32, s: &pn_model::Stabilize) -> PathBuf {
     cache::cached("stabilize", &name(fingerprint, stream, s))
 }
 fn name(fingerprint: u64, stream: u32, s: &pn_model::Stabilize) -> String {
-    let key = serde_json::to_vec(&(s.first, s.last, s.measured, s.readout)).unwrap_or_default();
+    // what a person says of a recorded path counts for it alone: the names of the others are as they were
+    let key = match s.measured {
+        pn_model::StabModel::Gyro => serde_json::to_vec(&(s.first, s.last, s.measured, s.readout, s.focal, s.sync)),
+        _ => serde_json::to_vec(&(s.first, s.last, s.measured, s.readout)),
+    };
+    let key = key.unwrap_or_default();
     format!("{fingerprint:016x}-{stream}-{:016x}.pnstab", hash64(&key, 3))
 }
 /// Measures what the settings of a clip ask for, keeps the measurement and solves the virtual camera.
-pub fn make(src: &Arc<dyn VideoSource>, fingerprint: u64, stream: u32, s: &pn_model::Stabilize, ctl: &Ctl) -> Result<Arc<Stabilization>> {
+/// `file`: where the recording is, whose own words a recorded path is taken from.
+pub fn make(src: &Arc<dyn VideoSource>, file: &Path, fingerprint: u64, stream: u32, s: &pn_model::Stabilize, ctl: &Ctl) -> Result<Arc<Stabilization>> {
     let readout = match s.readout {
         pn_model::StabReadout::Off => Readout::Off,
         pn_model::StabReadout::Measure => Readout::Measure,
@@ -453,9 +710,21 @@ pub fn make(src: &Arc<dyn VideoSource>, fingerprint: u64, stream: u32, s: &pn_mo
     ensure!(s.first <= s.last && s.first <= last, "frames {} to {} are not in the media", s.first, s.last);
     let set = Settings::from(s);
     set.check()?;
-    let o = CameraOptions { model: s.measured.into(), readout, ..Default::default() };
-    let path = crate::camera::analyze(src, s.first.max(0), s.last.min(last), &o, ctl)?;
-    let x = Stabilization::new(fingerprint, stream, src.info().rate, path, set)?;
+    let (path, recorded) = match s.measured {
+        pn_model::StabModel::Gyro => {
+            let rec = gyro::read(file, stream, s.first.max(0), s.last.min(last))?;
+            let i = src.info();
+            // a picture 36 mm wide
+            let focal = s.focal.map(|mm| mm / 36.0 * i.width.max(1) as f64 / i.height.max(1) as f64);
+            let (p, g) = gyro::measure(src, &rec, &gyro::Given { focal, sync: s.sync.map(|ms| ms * 1e-3), readout }, ctl)?;
+            (p, Some(g))
+        }
+        _ => {
+            let o = CameraOptions { model: s.measured.into(), readout, ..Default::default() };
+            (crate::camera::analyze(src, s.first.max(0), s.last.min(last), &o, ctl)?, None)
+        }
+    };
+    let x = Stabilization::recorded(fingerprint, stream, src.info().rate, path, recorded, set)?;
     // kept under the name of what was measured, if it still is that
     src.unchanged()?;
     let p = cache_dir().join("stabilize").join(name(fingerprint, stream, s));

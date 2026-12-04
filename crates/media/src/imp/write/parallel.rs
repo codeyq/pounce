@@ -35,7 +35,8 @@ impl Split {
         // no more encoders than segments; transparency is a layer of its own in HEVC, with configurations of its own
         let lanes = lanes.min(((total + segment - 1) / segment.max(1)).clamp(0, 16) as u32);
         let layered = s.codec == VideoCodec::Hevc && s.alpha.is_some();
-        (lanes > 1 && !layered).then_some(Split { segment, lanes, alone })
+        // (the processor's encoders use all of it by themselves)
+        (lanes > 1 && !layered && s.eyes.is_none() && !s.codec.is_soft()).then_some(Split { segment, lanes, alone })
     }
     pub fn segment_of(&self, frame: i64) -> i64 {
         frame.div_euclid(self.segment.max(1))

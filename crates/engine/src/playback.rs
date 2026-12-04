@@ -70,6 +70,9 @@ pub struct ViewSettings {
     pub no_grades: bool,
     pub no_fx: bool,
     pub no_comps: bool,
+    /// Of a timeline that shows everything around: a flat view of it (to the right, up, how wide); which eye of both (0: the one that a flat picture shows).
+    pub look: Option<[f32; 3]>,
+    pub eye: u8,
     pub raw: bool,
     pub proxy: bool,
     pub only: Option<Id>,
@@ -92,7 +95,7 @@ pub struct ViewSettings {
 impl ViewSettings {
     /// Something of the timeline is left out or laid otherwise: not the picture that is kept of it.
     pub(crate) fn altered(&self) -> bool {
-        self.bypass || self.no_grades || self.no_fx || self.no_comps || self.whole.is_some() || self.without.is_some() || self.upto.is_some()
+        self.bypass || self.no_grades || self.no_fx || self.no_comps || self.look.is_some() || self.eye > 0 || self.whole.is_some() || self.without.is_some() || self.upto.is_some()
     }
 }
 /// The timeline with a clip as it lies before it is moved and scaled.
@@ -146,6 +149,8 @@ impl Default for ViewSettings {
             no_grades: false,
             no_fx: false,
             no_comps: false,
+            look: None,
+            eye: 0,
             raw: false,
             proxy: false,
             only: None,
@@ -726,6 +731,17 @@ impl Playback {
         let mut g = self.m.lock();
         if (g.view.no_grades, g.view.no_fx, g.view.no_comps) != (grades, fx, comps) {
             (g.view.no_grades, g.view.no_fx, g.view.no_comps) = (grades, fx, comps);
+            self.dirty.fetch_add(1, AcqRel);
+            drop(g);
+            self.queue.lock().truncate(2);
+            self.cv.notify_all();
+        }
+    }
+    /// Where a timeline that shows everything around is looked at, and which eye of both is seen; nothing of the project changes.
+    pub fn set_look(&self, look: Option<[f32; 3]>, eye: u8) {
+        let mut g = self.m.lock();
+        if (g.view.look, g.view.eye) != (look, eye) {
+            (g.view.look, g.view.eye) = (look, eye);
             self.dirty.fetch_add(1, AcqRel);
             drop(g);
             self.queue.lock().truncate(2);
@@ -1342,6 +1358,8 @@ impl Playback {
             bypass_grades: v.bypass || v.no_grades,
             bypass_fx: v.bypass || v.no_fx,
             bypass_comps: v.no_comps,
+            look: v.look,
+            eye: v.eye,
             raw: v.raw,
             proxy: v.proxy,
             only: v.only,
@@ -1432,6 +1450,10 @@ impl Playback {
             self.begin(cmd, &v, playing);
             return Some(Made::Drawing(v));
         }
+        // what is kept of its parts is not made again
+        let parts = cache.as_ref().and_then(|c| c.with_parts(&plan, view));
+        let on_parts = parts.is_some();
+        let plan = parts.unwrap_or(plan);
         let set = self.reader.collect_until(&plan, Some(stale));
         if self.over.load(Acquire) || set.faults.iter().any(|f| f.fault == pn_media::Fault::Cancelled) {
             // nobody wants it any more
@@ -1491,7 +1513,7 @@ impl Playback {
         let room = |c: &crate::cache::Cache| {
             !playing || self.m.lock().st.looping || c.has_room(self.gpu_us.load(Relaxed), (1e6 / seq.rate.fps().max(1.0)) as u32)
         };
-        if let Some(c) = cache.filter(|c| set.faults.is_empty() && room(c)) {
+        if let Some(c) = cache.filter(|c| !on_parts && set.faults.is_empty() && room(c)) {
             c.keep(&plan, view, frame, &info, &v.tex, fence)
         }
         Some(Made::Drawing(v))

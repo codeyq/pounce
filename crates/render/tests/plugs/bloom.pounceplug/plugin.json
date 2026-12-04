@@ -1,0 +1,25 @@
+{
+  "pounce_plugin": 1,
+  "id": "sample.bloom",
+  "version": "1.0.0",
+  "kind": "effect",
+  "name": {"en": "Sample Bloom", "zh": "示例泛光"},
+  "about": {"en": "Light that is brighter than a threshold spreads around itself.", "zh": "比阈值亮的光向四周扩散。"},
+  "author": "Pounce",
+  "license": "MIT",
+  "category": "light",
+  "params": [
+    {"id": "radius", "name": {"en": "Radius", "zh": "半径"}, "type": "float", "default": 24, "min": 0, "max": 120, "slider": [0, 80], "unit": "px@1080", "group": "glow"},
+    {"id": "threshold", "name": {"en": "Threshold", "zh": "阈值"}, "type": "float", "default": 0.5, "min": 0, "max": 2, "slider": [0, 1], "group": "glow"},
+    {"id": "amount", "name": {"en": "Amount", "zh": "强度"}, "type": "float", "default": 60, "min": 0, "max": 200, "slider": [0, 100], "unit": "%", "group": "glow"},
+    {"id": "tint", "name": {"en": "Tint", "zh": "色调"}, "type": "color", "default": [1, 0.9, 0.7, 1], "group": "look"},
+    {"id": "blend", "name": {"en": "Blend", "zh": "混合"}, "type": "choice", "default": "screen", "choices": [{"id": "screen", "name": {"en": "Screen", "zh": "滤色"}}, {"id": "add", "name": {"en": "Add", "zh": "相加"}}], "group": "look"}
+  ],
+  "groups": {"glow": {"en": "Glow", "zh": "辉光"}, "look": {"en": "Look", "zh": "外观"}},
+  "passes": [
+    {"kernel": "bright", "inputs": ["source"], "scale": 0.5},
+    {"kernel": "across", "inputs": ["bright"], "scale": 0.5},
+    {"kernel": "down", "inputs": ["across"], "scale": 0.5},
+    {"kernel": "together", "inputs": ["source", "down"]}
+  ]
+}

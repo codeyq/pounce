@@ -281,7 +281,7 @@ pub fn media(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, m: &Arc<Media
     if m.proxy_gone || !m.proxy().is_empty() {
         x = mark(ui, x, y0, "proxy", "", if m.proxy_gone { t.warn } else if s.toggles.proxy { t.accent } else { t.text_1 }) + 2.0;
     }
-    if crate::replaced::marked(m) {
+    if crate::replaced::marked(m) || crate::replaced::grew(m) {
         mark(ui, x, y0, "warning", "", t.warn);
     }
     if m.rating != 0 {

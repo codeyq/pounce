@@ -46,9 +46,12 @@ fn project(rng: &mut Rng) -> Project {
         Arc::new(Track { id, kind, clips, locked: rng.to(6) == 0, target: rng.to(3) > 0, sync_lock: rng.to(2) == 0, ..Default::default() })
     };
     let video = (0..3).map(|i| track(rng, TrackKind::Video, 1 + i, 12)).collect();
-    let audio = (0..4).map(|i| track(rng, TrackKind::Audio, 10 + i, 13)).collect();
+    // (numbers of their own: a project whose media and tracks share one is not sound, and an edit of it is refused where that is seen)
+    let audio = (0..4).map(|i| track(rng, TrackKind::Audio, 20 + i, 13)).collect();
     let id = p.add_sequence(Sequence { name: "T".into(), rate: R, width: 1920, height: 1080, video, audio, ..Default::default() });
     p.active_sequence = id;
+    let errors = validate::validate(&p);
+    assert!(errors.is_empty(), "{errors:?}");
     p
 }
 type Kept = BTreeMap<Id, (Time, Time, f64, u32)>;

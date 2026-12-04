@@ -12,6 +12,14 @@ kernel void ut_channel(texture2d<float, access::write> o [[texture(0)]], texture
     float4 c = t.read(min(g, uint2(t.get_width() - 1, t.get_height() - 1))); float v = UT_CHANNEL == 0 ? dot(c.rgb, float3(0.2126f, 0.7152f, 0.0722f)) : UT_CHANNEL == 1 ? c.a : c[UT_CHANNEL - 2];
     o.write(float4(saturate(v)), g);
 }
+// a picture of everything around with what lies beyond its borders: at the sides the other side, above and below what lies on the other side of the pole
+kernel void ut_around(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    int w = t.get_width(), h = t.get_height(), x = int(g.x) - int(u.x), y = int(g.y) - int(u.y);
+    if (y < 0) { y = -1 - y; x += w / 2; } else if (y >= h) { y = 2 * h - 1 - y; x += w / 2; }
+    o.write(t.read(uint2(((x % w) + w) % w, clamp(y, 0, h - 1))), g);
+}
+// and the picture out of it again
+kernel void ut_within(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) { o.write(t.read(g + uint2(u.xy)), g); }
 kernel void ut_scale(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) { o.write(t.read(g) * u.x, g); }
 kernel void ut_solid(texture2d<float, access::write> o [[texture(0)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) { o.write(u, g); }
 kernel void ut_mix(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) { o.write(mix(a.read(g), b.read(g), u.x), g); }

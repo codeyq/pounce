@@ -11,6 +11,8 @@ pub struct Framing {
     s: SequenceRef,
     /// Outer timeline when one is needed: (the first free id, template).
     outer: Option<(Id, Sequence)>,
+    /// The picture has another shape than the timeline.
+    shaped: bool,
     marks: Option<Marks>,
     /// The picture of the watermark.
     media: Id,
@@ -30,7 +32,7 @@ impl Framing {
         let (pw, ph) = set.par_of(s);
         let w = if pw == ph { w } else { ((w as f64 * pw as f64 / ph as f64).round() as u32).max(1) };
         let other = (shape(w, h) / shape(s.width, s.height) - 1.0).abs() > 0.005 && !matches!(set.fit, Fit::Stretch | Fit::Inside);
-        let mut f = Framing { p: p.clone(), s: s.clone(), outer: None, marks: Marks::of(set, p, s), media: 0 };
+        let mut f = Framing { p: p.clone(), s: s.clone(), outer: None, shaped: other, marks: Marks::of(set, p, s), media: 0 };
         if !(other || f.marks.is_some()) {
             return f;
         }
@@ -90,6 +92,11 @@ impl Framing {
         }
         f.outer = Some((next + 1, outer));
         f
+    }
+    /// Nothing is written over frame time `t`, and it has the shape of the timeline: the timeline itself shows it.
+    pub fn bare(&self, t: Time) -> bool {
+        let Some(marks) = self.marks.as_ref().filter(|_| !self.shaped) else { return !self.shaped };
+        marks.clips(&self.p, &self.s, t, (self.s.width, self.s.height), 1, self.media).is_empty()
     }
     /// Project and timeline that show frame time `t`.
     pub fn at(&self, t: Time) -> (ProjectRef, SequenceRef) {

@@ -356,6 +356,13 @@ fn nothing_is_done_for_what_is_not_there() {
                 if (tool, k.as_str(), what) == ("keywords", "names", "unknown") && matches!(op, "add" | "favourite" | "apply") {
                     continue;
                 }
+                if (tool, op, k.as_str(), what) == ("photo", "tag", "add", "unknown") {
+                    continue;
+                }
+                // (so does a word that is right)
+                if (tool, op, k.as_str(), what) == ("title", "words", "words", "unknown") {
+                    continue;
+                }
                 // (one that is named besides is meant; the window may send more than an operation needs)
                 if a.get("job").is_some() && k == "jobs" {
                     continue;

@@ -10,8 +10,12 @@ const FOLDERS: &[&str] = &["media", "proxies", "stills", "renders", "cache"];
 /// Texts that name something inside of the project or of Pounce (an id, a kind, a space, a codec), or come from a file that was read. The gate is on them
 /// too: text that looks like a path is held to the folders. What is in `WORDS` is let through.
 const NAMES: &[&str] = &[
+    // the key that a project is locked with
+    "sealed",
     // what a recording says of itself
-    "codec", "profile", "fourcc", "role", "container", "reel", "camera", "log_transfer", "color_space", "color_reason", "timecode", "start_tc", "meta", "fields",
+    "codec", "profile", "projection", "fourcc", "role", "container", "reel", "camera", "log_transfer", "color_space", "color_reason", "timecode", "start_tc", "meta", "fields",
+    // names inside of an OpenColorIO configuration, and of deliverables
+    "ocio_display", "ocio_view", "ocio_looks", "display", "view", "looks", "correction", "target",
     // ids, kinds and choices
     "id", "kind", "format", "uuid", "uid", "of", "space", "param", "fx", "generator", "shared", "method", "preset", "query", "working", "output", "drt", "gamut_limit", "white", "sdr_to_hdr", "hdr_to_sdr", "lut_input", "lut_output", "color_space_override", "default_grade", "version", "color",
     "layout", "raw", "hash", "state", "ui", "vars", "source", "text", "link", "matches", "input", "track", "object", "field", "choices", "unit", "font", "group", "key", "value", "keys",
@@ -68,7 +72,7 @@ fn every_text_is_a_file_or_words() {
         for (i, _) in text.match_indices("txt(\"") {
             let id = text[i + 5..].split('"').next().unwrap();
             p += 1;
-            let names = ["in_space", "out_space", "node_space", "color_space", "duck_source", "gate_key", "comp_key", "media", "audio_of", "grade_version", "watermark", "path_points", "audio_languages", "layer", "curve", "edits", "roles"];
+            let names = ["in_space", "out_space", "node_space", "color_space", "duck_source", "gate_key", "comp_key", "media", "audio_of", "grade_version", "watermark", "path_points", "audio_languages", "layer", "curve", "edits", "roles", "stamps", "map"];
             if !FILES.contains(&id) && !WORDS.contains(&id) && !NAMES.contains(&id) && !names.contains(&id) {
                 open.push(format!("{f}: the parameter {id}: is it a file?"));
             }

@@ -25,6 +25,7 @@ impl Deliver {
         if self.broken.is_some() {
             return None;
         }
+        reader.hold(plan);
         let id = plan.identity().ok()?;
         let p = self.cache.store().get(id.key, q)?;
         if first || self.used % PROOF == 0 {

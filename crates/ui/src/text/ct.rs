@@ -25,6 +25,8 @@ pub enum Family {
     Mono,
     /// SF Pro Rounded.
     Rounded,
+    /// An installed family, by its name (the browser of fonts).
+    Named(&'static str),
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct Metrics {
@@ -86,6 +88,17 @@ impl Face {
         let ns = if family == Family::Rounded { rounded(&ns, s).unwrap_or(ns) } else { ns };
         // SAFETY: NSFont and CTFont are toll-free bridged; retaining through the CF pointer is valid.
         let ct = unsafe { CFRetained::retain(NonNull::from(&*ns).cast::<CTFont>()) };
+        let ct = match family {
+            Family::Named(n) => {
+                let n = CFString::from_str(n);
+                // SAFETY: a dictionary with a constant key and a string, as documented.
+                unsafe {
+                    let a = CFDictionary::<CFString, CFType>::from_slices(&[kCTFontFamilyNameAttribute], &[n.as_ref() as &CFType]);
+                    CTFont::with_font_descriptor(&CTFontDescriptor::with_attributes(a.as_opaque()), s, std::ptr::null())
+                }
+            }
+            _ => ct,
+        };
         // Han glyphs always come from PingFang SC in the matching weight, whatever the user's language order is.
         let han = CFString::from_str(match weight {
             0..=449 => "PingFangSC-Regular",

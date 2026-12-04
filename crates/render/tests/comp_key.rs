@@ -101,6 +101,9 @@ fn another_picture_has_other_words() {
                 let from = match d.ty {
                     comp_kinds::PortType::Mask => mask,
                     comp_kinds::PortType::Shape => add(p, g, "shape.star", json!({"rotation": 10})),
+                    comp_kinds::PortType::Particles => add(p, g, "particle.emitter", json!({"rate": 200})),
+                    comp_kinds::PortType::Scene => add(p, g, "3d.shape", json!({})),
+                    comp_kinds::PortType::Material => add(p, g, "mat.pbr", json!({})),
                     _ if i == 0 => l,
                     _ => shape,
                 };
@@ -142,6 +145,26 @@ fn another_picture_has_other_words() {
             if k.out == comp_kinds::PortType::Shape {
                 last = add(p, g, "shape.render", json!({}));
                 connect_comp_nodes(p, g, id, last, 0).unwrap()
+            }
+            if k.out == comp_kinds::PortType::Particles {
+                last = add(p, g, "particle.render", json!({}));
+                connect_comp_nodes(p, g, id, last, 0).unwrap()
+            }
+            if k.out == comp_kinds::PortType::Material {
+                let o = add(p, g, "3d.shape", json!({"shape": "sphere", "size": [700, 700, 700]}));
+                connect_comp_nodes(p, g, id, o, 0).unwrap();
+                last = o
+            }
+            if matches!(k.out, comp_kinds::PortType::Material | comp_kinds::PortType::Scene) {
+                // (with something to be seen beside lights and cameras)
+                let m = add(p, g, "3d.merge", json!({}));
+                let o = add(p, g, "3d.shape", json!({"shape": "sphere", "position": [300, 100, 200]}));
+                let k = add(p, g, "3d.light", json!({"position": [300, -700, -600]}));
+                connect_comp_nodes(p, g, last, m, 0).unwrap();
+                connect_comp_nodes(p, g, o, m, 1).unwrap();
+                connect_comp_nodes(p, g, k, m, 2).unwrap();
+                last = add(p, g, "3d.render", json!({"samples": 16}));
+                connect_comp_nodes(p, g, m, last, 0).unwrap()
             }
             connect_comp_nodes(p, g, last, 0, 0).unwrap()
         });

@@ -5,6 +5,7 @@ pub mod audit;
 pub mod steps;
 pub mod strip;
 pub mod tiles;
+pub mod sharing;
 pub mod together;
 pub mod undo;
 pub mod args;
@@ -56,6 +57,7 @@ mod size;
 pub mod there;
 pub mod tools;
 pub(crate) mod unsaved;
+mod undone;
 pub use tools::everyday::pan_parts;
 /// A bin as one continuous clip.
 pub mod reel {
@@ -123,6 +125,8 @@ pub struct App {
     pub(crate) may_review: std::sync::atomic::AtomicBool,
     /// Who is told that a recipe came, went or was reviewed.
     pub(crate) recipes_told: RwLock<Vec<Box<dyn Fn() + Send + Sync>>>,
+    /// Who is told that a plug-in of pictures came, went or was reviewed.
+    pub(crate) plugs_told: RwLock<Vec<Box<dyn Fn() + Send + Sync>>>,
     /// The command line of this session may write into the settings of other programs (`--allow assistants`); an agent never.
     pub(crate) may_connect: std::sync::atomic::AtomicBool,
     /// What programs may do at all (`scopes`): by the settings of this Mac, and of this session.
@@ -242,6 +246,7 @@ impl App {
     pub fn new(engine: Arc<Engine>) -> Arc<App> {
         diagnostics::declare();
         tools::templates::at_start(&engine.doc);
+        sharing::guard(&engine.doc);
         Arc::new(App {
             together: together::Together::of(&engine.doc),
             events: events::Events::of(&engine),
@@ -259,6 +264,7 @@ impl App {
             asks: Default::default(),
             may_review: Default::default(),
             recipes_told: RwLock::default(),
+            plugs_told: RwLock::default(),
             may_connect: Default::default(),
             limits: RwLock::default(),
             session_limits: RwLock::default(),
@@ -339,7 +345,7 @@ impl App {
             bound::still_here(doc)?;
             let (before, rev) = doc.now();
             unchanged_since(expect, rev)?;
-            let mut draft = (*before).clone();
+            let mut draft = doc.draft_of(&before);
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, &mut draft, f));
             let (r, rip) = r?;
             pn_model::edit::spread_nodes(&before, &mut draft, true)?;
@@ -394,7 +400,7 @@ impl App {
                 bound::still_here(doc)?;
                 let (base, rev) = doc.now();
                 unchanged_since(expect, rev)?;
-                let mut draft = (*base).clone();
+                let mut draft = doc.draft_of(&base);
                 let r = change(&mut draft)?;
                 // what a person did is seen at once, the number follows into the same step
                 let follows = pn_model::actor() == "person" && doc.gesture_base().is_none() && tools::found::changed(&draft);
@@ -449,7 +455,7 @@ impl App {
         bound::still_here(&self.engine.doc)?;
         let (base, rev) = self.engine.doc.now();
         unchanged_since(expect, rev)?;
-        BATCH.with(|b| *b.borrow_mut() = Some((*base).clone()));
+        BATCH.with(|b| *b.borrow_mut() = Some(self.engine.doc.draft_of(&base)));
         REHEARSED.set(dry);
         keyed::FORCED.set(force);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -495,7 +501,7 @@ impl App {
     /// Runs `f` on a draft of `base`; commands inside see and change the draft only.
     fn on_draft<R>(&self, base: &Project, f: impl FnOnce() -> Result<R>) -> Result<(R, Project)> {
         ensure!(BATCH.with(|b| b.borrow().is_none()), "a draft is already open");
-        BATCH.with(|b| *b.borrow_mut() = Some(base.clone()));
+        BATCH.with(|b| *b.borrow_mut() = Some(self.engine.doc.draft_of(base)));
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
         let draft = BATCH.with(|b| b.borrow_mut().take()).context("draft lost")?;
         Ok((r.map_err(|_| anyhow!("internal error in a command"))??, draft))
@@ -566,10 +572,30 @@ impl App {
         let _project = outer.then(|| bound::enter(&self.engine.doc));
         // what names of colour spaces mean
         let _spaces = outer.then(|| pn_color::own::here(pn_engine::spaces::names(&self.engine.doc.snapshot(), ctx.actor != "person")));
+        // (asked only where something is called as a plug-in is)
+        let args = if outer && args_name_plug(&args) { tools::plug::full(args) } else { args };
+        let plugs = (outer && args_name_plug(&args)).then(|| args.clone());
+        // (programs of custom nodes that a call writes as it is given them are its caller's own)
+        let wrote = (outer && find(tool).is_some_and(|t| !t.read_only)).then(|| (self.project(), args.clone()));
         let r = self.call_inner(ctx, tool, args);
+        if let (Some((before, a)), Ok(_)) = (&wrote, &r) {
+            tools::comp_code::written(self, ctx, before, &self.project(), a)
+        }
         if outer {
             self.observe()
         }
+        let r = r.map(|mut o| {
+            if let (Some(a), Some(m)) = (&plugs, o.json.as_object_mut())
+                && !find(tool).is_some_and(|t| t.read_only)
+                && !m.contains_key("installed")
+            {
+                let said = tools::plug::told(a);
+                if !said.is_empty() {
+                    m.insert("plug_ins".into(), json!(said));
+                }
+            }
+            o
+        });
         // unsaved work that cannot be kept: said once, to whoever asks next (the window has words of its own)
         let r = r.map(|mut o| {
             if let Some(m) = o.json.as_object_mut().filter(|_| outer && ctx.actor != "person")
@@ -715,6 +741,13 @@ impl App {
             if !t.read_only {
                 life::check()?
             }
+            // the person was asked about a plug-in by its name: that is their review of it
+            if !t.read_only && args_name_plug(a.raw()) {
+                let client = ctx.actor.strip_prefix("agent:").or((ctx.actor == "cli").then_some("cli"));
+                if let Some(client) = client {
+                    tools::plug::agreed(self, client, t.name, a.raw())
+                }
+            }
             let r = pn_model::fence::within(scopes::fence(self, ctx.actor), || pn_model::acting_as(ctx.actor, || (t.run)(self, &own, &a)));
             if let Some(k) = &task {
                 k.finish(r.as_ref().map(drop).map_err(|e| format!("{e:#}")))
@@ -728,6 +761,7 @@ impl App {
             value::take_clamped();
             value::take_read();
             value::take_warnings();
+            pn_model::kept_undone();
             pn_base::output::not_kept();
             #[cfg(test)]
             args::READ.take();
@@ -738,6 +772,10 @@ impl App {
         self.activity.done(self, ctx.actor, (t.name, a.raw()), needs, &mut out.json);
         // (what is typed on the command line is asked about by nobody: what it replaced or took is said)
         rights::tell(self, ctx.actor, (t.name, a.raw()), &taken, rights::TYPED, &mut out.json);
+        // (steps that were undone, of others, which this call dropped: where they are kept)
+        if outer {
+            undone::told(self, &mut out.json)
+        }
         // nothing is brought into its range without a word
         let clamped = if outer { value::take_clamped() } else { vec![] };
         let read = if outer { value::take_read() } else { vec![] };
@@ -894,16 +932,27 @@ fn unchanged_since(expect: Option<u64>, rev: u64) -> Result<()> {
     let Some(e) = expect.filter(|e| *e != rev) else { return Ok(()) };
     bail!("project changed: expected revision {e} but it is {rev}. Re-read the state (timeline_get / project_get) and retry.")
 }
+fn args_name_plug(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.contains(pn_model::plug::PLUG),
+        Value::Array(l) => l.iter().any(args_name_plug),
+        Value::Object(o) => o.values().any(args_name_plug),
+        _ => false,
+    }
+}
 /// (can be rehearsed, can be taken back together with a batch). Commands that only change the project can do both.
 fn reach(tool: &str, a: &Args) -> (bool, bool) {
     if let Some(r) = tools::outside(tool, a.op()) {
         return r;
     }
     match (tool, a.op()) {
-        ("project", "validate" | "versions" | "restore" | "recent") | ("history" | "library", "list") | ("library", "apply") | ("prefs", "get" | "presets" | "keymap_get") | ("ui_control", "state" | "menu") => (true, true),
+        ("project", "validate" | "versions" | "restore" | "recent" | "opened" | "copy" | "paste") | ("history" | "library", "list") | ("library", "apply") | ("prefs", "get" | "presets" | "keymap_get") | ("ui_control", "state" | "menu") => (true, true),
         ("project", "recover") if a.get("path").is_none() => (true, true),
+        ("project", "merge") if a.str("a").is_none_or(|x| x == "now") => (true, true),
+        ("project", "merge" | "revert" | "seal") => (true, false),
         ("history", "undo" | "revert") if a.get("actor").is_some() || a.op() == "revert" => (true, false),
         ("history", "log") | ("collab", "list" | "changes" | "follow") => (true, true),
+        ("fx", "install" | "uninstall" | "review" | "seal" | "new") => (true, false),
         ("collab", _) | ("recipe", "setup" | "start" | "next" | "stop" | "export" | "eval") => (false, false),
         ("media_import", _) | ("assistants", "connect" | "disconnect") => (true, false),
         ("media_table", "export") => (false, false),
@@ -927,7 +976,7 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         | ("frame_save", _)
         | ("bin_file", "export")
         | ("diagnostics", "save")
-        | ("comp", "macro_save")
+        | ("comp", "macro_save" | "template_save" | "export_camera")
         | ("title", "template_save" | "template_import")
         | ("render", "start" | "cancel" | "pause" | "resume") => (false, false),
         // a profile of a lens is kept for every project; what it would be is told
@@ -985,6 +1034,10 @@ pub fn rename(t: &ToolDef, v: &mut Value) {
         }
     };
     let (Some(props), Some(m)) = (s["properties"].as_object(), v.as_object_mut()) else { return };
+    // (a profile of checks is a check)
+    if t.name == "qc" && !m.contains_key("op") && m.get("profile").is_some_and(|p| p == "spelling") {
+        m.insert("op".into(), "spelling".into());
+    }
     let odd: Vec<String> = m.keys().filter(|k| !props.contains_key(*k)).cloned().collect();
     for k in odd {
         let own = args::OTHER_NAMES.iter().filter(|x| x.0 == k).map(|x| x.1).find(|b| props.contains_key(*b) && !m.contains_key(*b));

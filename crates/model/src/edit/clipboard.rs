@@ -159,7 +159,7 @@ pub(super) fn copied(p: &Project, seq: Id, clips: &[Id], range: bool) -> Result<
 /// The compositions a clip uses.
 fn comps_of(c: &Clip) -> Vec<Id> {
     let own = (c.kind == ClipKind::Comp).then_some(c.comp);
-    own.into_iter().chain(c.fx.iter().map(|f| f.comp).filter(|i| *i != 0)).collect()
+    own.into_iter().chain(c.fx.iter().map(|f| f.comp).filter(|i| *i != 0)).chain(c.transition_comps()).collect()
 }
 
 /// The same graph, whatever its nodes and windows are numbered.
@@ -285,6 +285,7 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
             Ok(())
         };
         comp(&mut c.comp)?;
+        c.head.iter_mut().chain(&mut c.tail).try_for_each(|t| comp(&mut t.comp))?;
         c.fx.iter_mut().try_for_each(|f| comp(&mut f.comp))
     };
     for g in new_comps {

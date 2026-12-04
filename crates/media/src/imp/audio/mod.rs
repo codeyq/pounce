@@ -1,5 +1,6 @@
 //! Audio assets: background conform of one stream to f32 at the requested rate, cached on disk, readable while it grows.
 mod decode;
+pub use decode::opus_head;
 mod resample;
 mod store;
 
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 use store::{Build, Paths, Store};
 
 /// Bump when the meaning of cached data changes.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// Disk space the cache may use.
 const BUDGET: u64 = 100 << 30;
 
@@ -248,7 +249,9 @@ fn paths(k: &Key) -> Paths {
     let joined = pn_demux::spans::spans(&k.file.path).several() as u64;
     // (MP3 was kept late where the system does not know the header of its file)
     let mpeg = (pn_demux::mpeg_sound(&k.file.path) as u64) << 32;
-    let h = [k.stream as u64, k.rate as u64, VERSION as u64 + joined + mpeg].iter().fold(h, |h, v| hash64(&v.to_le_bytes(), h));
+    // (of chained Ogg the first part alone was kept)
+    let ogg = (pn_demux::ogg::is(&k.file.path) as u64) << 33;
+    let h = [k.stream as u64, k.rate as u64, VERSION as u64 + joined + mpeg + ogg].iter().fold(h, |h, v| hash64(&v.to_le_bytes(), h));
     let d = store::dir();
     Paths { data: d.join(format!("{h:016x}.f32")), peaks: d.join(format!("{h:016x}.peaks")) }
 }

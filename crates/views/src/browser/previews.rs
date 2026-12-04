@@ -100,13 +100,22 @@ impl Previews {
     }
     /// Picture of an item `h` pixels high; `phase` 0..1 for transitions.
     pub fn picture(&self, s: &Session, o: &Obj, h: u32, phase: f32, prio: Prio) -> Option<Tex> {
-        let name = match o {
+        let mut name = match o {
             Obj::Preset(p) | Obj::Lut(p) => p.to_string(),
             o => s.addr(o),
         };
         if let Obj::Preset(p) = o {
             // one's own transition, title or generator looks like what it is made from
             let (base, own) = if p.starts_with("own:") { apply::resolve(p) } else { (p.to_string(), Default::default()) };
+            if crate::plugs::blocked(&base).is_some() {
+                return None;
+            }
+            // (another version of a template is another picture, and a plug-in that was changed)
+            match base.split_once(':') {
+                Some((_, k)) if k.starts_with(pn_model::plug::PLUG) => name = format!("{name}#{:x}", pn_model::plug::stamp_of(k)),
+                Some(("fx", k)) if k.starts_with(TEMPLATE) => name = format!("{name}#{}", version_of(k)),
+                _ => {}
+            }
             match base.split_once(':')? {
                 ("transition", k) => return self.transition(s, k, own, h, phase, prio),
                 ("title", k) => return mini(s, stage(s, vec![title(k)?])?, &name, DUR / 2, h.max(405), prio),
@@ -114,7 +123,6 @@ impl Previews {
                 ("generator", k) if graphic(k) => {
                     let p = generated(s, k)?;
                     let t = middle(&p);
-                    // (another version of a template is another picture)
                     return mini(s, p, &format!("{name}#{}", version_of(k)), t, if k.starts_with(TEMPLATE) { h.max(405) } else { h }, prio);
                 }
                 ("generator", k) => return mini(s, generated(s, k)?, &name, DUR / 2, h, prio),
@@ -200,6 +208,8 @@ impl Previews {
     }
     fn transition(&self, s: &Session, kind: &str, own: serde_json::Map<String, Value>, h: u32, phase: f32, prio: Prio) -> Option<Tex> {
         let name = match own.is_empty() {
+            true if kind.starts_with(pn_model::plug::PLUG) => format!("transition:{kind}:{phase:.3}#{:x}", pn_model::plug::stamp_of(kind)),
+            true if kind.starts_with(TEMPLATE) => format!("transition:{kind}:{phase:.3}#{}", version_of(kind)),
             true => format!("transition:{kind}:{phase:.3}"),
             false => format!("transition:{kind}:{phase:.3}:{}", Value::Object(own.clone())),
         };
@@ -405,8 +415,18 @@ pub fn closer(o: &Obj) -> Option<[f32; 4]> {
 }
 /// Two pictures of the project and a transition between them, for when there is no cut to show; two colours where there are no pictures.
 fn between(s: &Session, kind: &str) -> Option<ProjectRef> {
-    let kind = schemas::transition(kind)?.id;
-    let head = || Some(Transition { kind: kind.into(), dur: Time::SECOND, ..Default::default() });
+    let mut made = Project::default();
+    let t = match kind.strip_prefix(TEMPLATE) {
+        Some(n) => pn_commands::tools::template_transition(&mut made, n)?,
+        None => Transition { kind: schemas::transition(kind)?.id.into(), dur: Time::SECOND, ..Default::default() },
+    };
+    let head = || Some(t.clone());
+    let with = |p: ProjectRef| {
+        let mut p = (*p).clone();
+        p.next_id = p.next_id.max(made.next_id);
+        p.comps = made.comps.clone();
+        Arc::new(p)
+    };
     let list: Vec<&Arc<MediaItem>> = s.f.p.media.values().filter(|m| m.info.has_video() && !m.offline && m.info.duration > Time::SECOND * 4).take(2).collect();
     if let (Some(a), Some(b)) = (list.first(), list.last()) {
         let clip = |m: &MediaItem, start: Time, share: i64| Clip {
@@ -422,7 +442,7 @@ fn between(s: &Session, kind: &str) -> Option<ProjectRef> {
         for m in [a, b] {
             p.media.insert(m.id, (*m).clone());
         }
-        return Some(Arc::new(p));
+        return Some(with(Arc::new(p)));
     }
     let solid = |k: &str, rgb: [f32; 3], start: Time| {
         let mut c = generator(k)?;
@@ -434,7 +454,7 @@ fn between(s: &Session, kind: &str) -> Option<ProjectRef> {
     let a = solid("gradient", [0.75, 0.62, 0.42], Time::ZERO)?;
     let mut b = solid("gradient", [0.2, 0.42, 0.62], Time::SECOND)?;
     b.head = head();
-    stage(s, vec![a, b])
+    stage(s, vec![a, b]).map(with)
 }
 #[cfg(test)]
 mod tests {

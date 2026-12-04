@@ -702,8 +702,13 @@ pub fn open(r: Reader, layout: (usize, usize)) -> Result<Container> {
         }
     }
     let origin = tracks.iter().find(|t| t.0.kind == Kind::Video).or(tracks.iter().min_by_key(|t| t.1)).map_or(0, |t| t.1);
+    let no_picture = tracks.iter().all(|t| t.0.kind != Kind::Video);
     for (mut t, s) in tracks {
         t.start = Time::from_scale(s - origin, 90_000);
+        // (sound alone begins with what the decoder is late: that is none of it)
+        if no_picture && matches!(t.codec.as_str(), "ac3" | "eac3") {
+            t.start -= Time::from_scale(crate::audio::AC3_LATE, t.timescale);
+        }
         c.tracks.push(t);
     }
     c.tracks.sort_by_key(|t| t.kind != Kind::Video);

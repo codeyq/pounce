@@ -229,6 +229,29 @@ fn it_is_thrown_away_with_a_word() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 /// To which file it belongs.
+/// The thread that keeps work finds an edit that has just been given up: it is not kept again, and what somebody does after that is.
+#[test]
+fn what_was_given_up_is_not_kept_again() {
+    let _home = Home::new();
+    let d = Arc::new(Document::new(film("given up")));
+    d.keep_safe();
+    edit(&d, "person", "one");
+    let f = d.give_up().unwrap().expect("it was thrown away");
+    assert_eq!(note(&f), "one");
+    let of = d.opening();
+    let kept = || std::fs::read_dir(unsaved::folder()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(&of)).collect::<Vec<_>>();
+    // (a quarter of a second after the edit it would be)
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(kept(), Vec::<String>::new());
+    assert_eq!(d.autosave_at_end(LIMIT).unwrap(), None);
+    edit(&d, "person", "two");
+    let t0 = std::time::Instant::now();
+    while kept().is_empty() && t0.elapsed() < LIMIT {
+        std::thread::sleep(Duration::from_millis(20))
+    }
+    assert_eq!(kept().len(), 1, "an edit after that is work again");
+    drop(d.give_up());
+}
 #[test]
 fn it_belongs_to_its_file() {
     let _home = Home::new();

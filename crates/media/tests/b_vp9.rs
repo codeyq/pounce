@@ -1,5 +1,4 @@
-//! VP9 of every profile in WebM: what the system decodes is the picture, and what it does not is an error of a decoder that says what would help;
-//! never a black picture without a word.
+//! VP9 of every profile in WebM: the system's decoder or Pounce's makes the picture that another one makes.
 mod common;
 use common::*;
 use pn_media::*;
@@ -14,7 +13,7 @@ fn made(name: &str, size: &str, fmt: &str, more: &[&str]) -> Option<std::path::P
     })
 }
 #[test]
-fn every_profile_is_seen_or_told() {
+fn every_profile_is_seen() {
     home();
     let mut seen = vec![];
     for (name, size, fmt, more) in [
@@ -45,16 +44,26 @@ fn every_profile_is_seen_or_told() {
         let deep = if fmt.contains("12") { 4 } else { 2 };
         let want: Vec<u8> = if fmt.contains("le") { all[..w * h * 2].as_chunks::<2>().0.iter().map(|b| (u16::from_le_bytes(*b) >> deep) as u8).collect() } else { all[..w * h].to_vec() };
         match open_video(&p, 0, OpenOptions::default()).and_then(|s| s.get(12)) {
-            Err(e) => {
-                assert_eq!(MediaError::of(&e), Some(Fault::Decoder), "{name}: {e:#}");
-                seen.push(format!("{name}: {e:#}"));
-            }
+            Err(e) => panic!("{name}: {e:#}"),
             Ok(f) => {
                 assert!(!f.concealed, "{name}: not decoded, and no error");
                 let ten = matches!(f.layout, Layout::BiPlanar { bits, .. } | Layout::BiPlanarAlpha { bits, .. } if bits > 8);
+                // (its luma, or its green)
+                let rgb = f.layout == Layout::Rgba;
+                let full = f.pb.format() == u32::from_be_bytes(*b"BGRA");
+                assert!(!rgb || full == i.video[0].tags.full_range, "{name}");
+                let half = |b: &[u8]| (half::f16::from_le_bytes([b[2], b[3]]).to_f32() * 219.0 + 16.0).round() as u8;
                 let got: Vec<u8> = f
                     .pb
-                    .map_read(0, |b, row| (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| if ten { b[y * row + x * 2 + 1] } else { b[y * row + x] }).collect())
+                    .map_read(0, |b, row| {
+                        let of = |x: usize, y: usize| match (rgb, full, ten) {
+                            (true, true, _) => b[y * row + x * 4 + 1],
+                            (true, false, _) => half(&b[y * row + x * 8..]),
+                            (_, _, true) => b[y * row + x * 2 + 1],
+                            _ => b[y * row + x],
+                        };
+                        (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| of(x, y)).collect()
+                    })
                     .unwrap();
                 let far = got.iter().zip(&want).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>() / got.len() as f64;
                 seen.push(format!("{name}: {:?}, {far:.2} from the judge", f.layout));

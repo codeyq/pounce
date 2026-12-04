@@ -220,7 +220,7 @@ impl Activity {
     /// What it needs, and by whose word.
     pub(crate) fn within(&self, app: &App, tool: &str, args: &Value) -> Result<(Vec<Need>, String)> {
         let op = args["op"].as_str().unwrap_or("");
-        if args["overwrite"] != true && !matches!(rights::touch(tool, op), Some(rights::Touch::Moves | rights::Touch::Takes)) && tool != "media_release" {
+        if args["overwrite"] != true && !matches!(rights::touch(tool, op), Some(rights::Touch::Moves | rights::Touch::Takes)) && tool != "media_release" && (tool, op) != ("project", "seal") {
             return Ok(Default::default());
         }
         let needs = rights::needed(app, tool, args);

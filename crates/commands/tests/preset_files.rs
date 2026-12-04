@@ -82,6 +82,8 @@ fn software(k: &Kit, r: &Row, to: &Path, change: &[&str]) {
     let vf = format!("setparams=color_primaries={}:color_trc={}:colorspace={m}:range=tv", names(p), names(t));
     let coder: &[&str] = match codec {
         "h264" => &["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"],
+        "av1" => &["-c:v", "libsvtav1", "-preset", "12", "-crf", "50"],
+        "vp9" => &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-crf", "50", "-b:v", "0"],
         "hevc" => &["-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", "-tag:v", "hvc1", "-x265-params", "log-level=error:pools=2:frame-threads=1"],
         _ => &["-c:v", "prores_ks"],
     };
@@ -94,12 +96,15 @@ fn software(k: &Kit, r: &Row, to: &Path, change: &[&str]) {
         "prores_4444_xq" => &["-profile:v", "5"],
         _ => &[],
     };
-    let audio = match (sound, sbits) { ("pcm", 16) => "pcm_s16le", ("pcm", _) => "pcm_s24le", _ => "aac" };
+    let audio = match (sound, sbits) { ("opus", _) => "libopus", ("pcm", 16) => "pcm_s16le", ("pcm", _) => "pcm_s24le", _ => "aac" };
     let (src, wav, out) = (format!("color=c=gray:s={w}x{h}:r=5:d=1"), k.d.0.join("tone.wav").to_string_lossy().to_string(), to.to_string_lossy().to_string());
     let mut a: Vec<&str> = vec!["-f", "lavfi", "-i", &src, "-i", &wav, "-threads", "4", "-vf", &vf];
     a.extend(coder);
     a.extend(profile);
     a.extend(["-pix_fmt", fmt, "-c:a", audio, "-ar", "48000", "-ac", "2", "-b:a", "256k", "-movflags", "+faststart"]);
+    if out.ends_with(".webm") {
+        a.extend(["-cues_to_front", "1"])
+    }
     if out.ends_with(".mov") {
         a.extend(["-timecode", "00:00:00:00"])
     }
@@ -142,8 +147,8 @@ fn a_file_as_the_table_says_is_taken() {
     }
     let k = kit("taken");
     for r in MOVIES {
-        // (H.265 with alpha is made by the hardware alone)
-        if r.0 == "alpha_hevc" {
+        // (H.265 with alpha is made by the hardware alone; an HLS as Pounce writes it by Pounce alone)
+        if matches!(r.0, "alpha_hevc" | "hls_1080") {
             continue;
         }
         let (job, f) = k.job(r.0, r.1);

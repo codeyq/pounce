@@ -64,7 +64,14 @@ impl Renderer {
         let memo = Memo::of(env, l, p, &set, &comp);
         // pictures of nodes that did not change; what only led to them is not made
         let all: Vec<&Stage> = stages.iter().collect();
-        let found = memo.as_ref().map(|m| m.found(&comp, graph, &all)).unwrap_or_default();
+        let mut found = memo.as_ref().map(|m| m.found(&comp, graph, &all)).unwrap_or_default();
+        // (a kept one is read for its place, or not at all)
+        if let Some((_, h)) = &l.kept_node
+            && let Some(v) = graph.vals.iter().position(|v| matches!(v, Val::Work(Work::Keep, _)))
+        {
+            found.retain(|f| f.0 != v);
+            found.push((v, h.pic.tex(cmd, env.q)?))
+        }
         let (run, works) = crate::node_cache::needed(graph, &all, &found.iter().map(|f| f.0).collect(), alpha);
         info.kept += found.len() as u32;
         let mut last = stages.pop().context("empty schedule")?;
@@ -90,6 +97,27 @@ impl Renderer {
         let imgs = ev.loads(&last)?;
         Ok(Some(Staged { comp, stage: last, imgs, alpha_slot }))
     }
+    /// The picture of a node alone, in the light of the node space, as the programs behind it load it. None: nothing visible.
+    pub(crate) fn node_picture(&self, cmd: &mut Cmd, env: &Env, l: &Layer, node: Id, info: &mut RenderInfo) -> Result<Option<Tex>> {
+        let Some(p) = self.prepared(cmd, env, l, info)? else { return Ok(None) };
+        let Some(g) = l.grade.as_ref() else { bail!("no grade") };
+        let (plan, o) = (env.plan, &env.plan.opts);
+        let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
+        let ge = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key: None, keep: Some(node) };
+        let mut comp = grade::compile_env(g, l.graded.1, &ge, luts::LutStore::global());
+        info.warnings.append(&mut comp.warnings);
+        self.mattes(cmd, env, l, &p, &mut comp, info)?;
+        let Some(set) = self.setup(plan, l, &p, o.w, o.h) else { return Ok(None) };
+        let graph = comp.graph.take().context("the node does nothing: nothing of it can be kept")?;
+        let v = graph.vals.iter().position(|v| matches!(v, Val::Work(Work::Keep, _))).context("the node does nothing: nothing of it can be kept")?;
+        let Some(stages) = graph.schedule(&[v], false, set.alpha) else { bail!("the grade is too complex to keep a node of it") };
+        let mut ev = Eval { env, l, p: &p, set, comp: &comp, graph: &graph, imgs: HashMap::new(), temporal: true, memo: None, works: None };
+        for (i, s) in stages.iter().enumerate() {
+            self.works(cmd, &mut ev, s, info)?;
+            self.program_pass(cmd, &mut ev, s, i == 0, info)?;
+        }
+        ev.img(v).map(Some)
+    }
     /// One fused segment: evaluates its ops for every pixel and stores the registers later stages need.
     fn program_pass(&self, cmd: &mut Cmd, ev: &mut Eval, s: &Stage, first: bool, info: &mut RenderInfo) -> Result<()> {
         if s.stores.is_empty() {
@@ -106,7 +134,7 @@ impl Renderer {
             set.bits |= bit::NODES
         }
         if !first {
-            set.bits &= !(bit::CONVERT | bit::SECOND | bit::MOTION | bit::DISTORT | bit::STEADY);
+            set.bits &= !(bit::CONVERT | bit::SECOND | bit::MOTION | bit::DISTORT | bit::STEADY | bit::TURNED);
             (set.kind, set.tex) = (kind::NODE, vec![]);
         }
         set.out_kind = 0;
@@ -147,8 +175,8 @@ impl Renderer {
             let input = ev.img(*src)?;
             let near = match w {
                 Work::Denoise(sp) if ev.temporal && sp.temporal() => {
-                    let mut v = self.neighbours(cmd, ev, *src, sp.nr_frames, info)?;
-                    v.drain(..).map(|(k, t, _)| (k, t)).collect()
+                    let n = if sp.own_temporal() { sp.nr_frames } else { grade::BOTH_LOOKS };
+                    self.neighbours(cmd, ev, *src, n, info)?.into_iter().map(|(k, t, _)| (k, t)).collect()
                 }
                 Work::Fx(f) => self.compared(cmd, ev, *src, f, info)?,
                 _ => vec![],
@@ -156,12 +184,31 @@ impl Renderer {
             let weights = ev.imgs.get(&SOURCE).filter(|_| ev.set.alpha).cloned();
             let weights = weights.as_ref();
             let mut c = fx::Ctx::new(cmd, ev.env, ev.l.local_t, ev.env.plan.stages(ev.l).node);
+            // of everything around: over its left and right borders, as far as it looks
+            let reach = match w {
+                Work::Detail(sp) | Work::Denoise(sp) => fx::spatial::reach(sp, c.k, ev.env.plan.opts.h),
+                Work::Matte(m) => 16.0 + 3.0 * c.k * (m.blur + m.grow.abs() + m.denoise.min(100.0) * 0.06),
+                Work::KeyBlur(r) => 16.0 + 1.5 * r * c.k,
+                _ => 0.0,
+            };
+            let around = match w {
+                Work::Denoise(sp) if near.is_empty() => fx::round(&mut c, &[&input], reach.ceil() as u32, |c, t| c.overlap(|c| fx::spatial::denoise(c, sp, &t[0], &[])))?,
+                Work::Detail(sp) => match weights {
+                    Some(wt) => fx::round(&mut c, &[&input, wt], reach.ceil() as u32, |c, t| fx::spatial::detail(c, sp, &t[0], Some(&t[1])))?,
+                    None => fx::round(&mut c, &[&input], reach.ceil() as u32, |c, t| fx::spatial::detail(c, sp, &t[0], None))?,
+                },
+                Work::Matte(m) => fx::round(&mut c, &[&input], reach.ceil() as u32, |c, t| fx::spatial::matte(c, &t[0], m))?,
+                Work::KeyBlur(r) => fx::round(&mut c, &[&input], reach.ceil() as u32, |c, t| fx::spatial::key_blur(c, &t[0], *r))?,
+                _ => None,
+            };
             let out = match w {
+                _ if around.is_some() => around.unwrap_or(input),
                 Work::Denoise(sp) => c.overlap(|c| fx::spatial::denoise(c, sp, &input, &near))?,
                 Work::Detail(sp) => fx::spatial::detail(&mut c, sp, &input, weights)?,
                 Work::Matte(m) => fx::spatial::matte(&mut c, &input, m)?,
                 Work::KeyBlur(r) => fx::spatial::key_blur(&mut c, &input, *r)?,
                 Work::Size(x, key) => fx::spatial::sized(&mut c, x, &input, weights, *key)?,
+                Work::Keep => input,
                 Work::External(n, channel) => self.external(cmd, ev.env, ev.l, *n, *channel, info)?,
                 Work::Fx(f) => {
                     // effects see premultiplied pictures; a node's key channel is not alpha
@@ -187,7 +234,9 @@ impl Renderer {
         let pic = match l.mattes.iter().find(|m| m.0 == node) {
             Some((_, m)) => self.layer_alone(cmd, env, m, info)?,
             None => {
-                info.warn("grade", "an external matte is not there: its node keys nothing".into());
+                if !l.notes.iter().any(|n| n == pn_model::mattes::BEYOND) {
+                    info.warn("grade", "an external matte is not there: its node keys nothing".into());
+                }
                 None
             }
         };

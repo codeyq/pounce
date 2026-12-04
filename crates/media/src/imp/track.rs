@@ -69,7 +69,7 @@ impl File {
             return Ok(f.clone());
         }
         self.unchanged()?;
-        let open = |id: &FileId| std::fs::File::open(&id.path).with_context(|| format!("cannot open {}", id.path.display()));
+        let open = |id: &FileId| pn_base::bounded::open(&id.path).map(|f| f.0).with_context(|| format!("cannot open {}", id.path.display()));
         let f = Arc::new(self.ids.iter().map(open).collect::<Result<Vec<_>>>()?);
         *g = Some(f.clone());
         Ok(f)
@@ -169,6 +169,8 @@ pub struct VTrack {
     open_gop: AtomicBool,
     /// Pounce decodes it, because the system does not.
     pub own: bool,
+    /// AV1 or VP9 that Pounce decodes.
+    pub soft: bool,
     /// Motion JPEG whose samples are two fields.
     pub paired: bool,
     /// Uncompressed pictures, and how they lie.
@@ -237,7 +239,12 @@ impl VTrack {
     /// `stream`: n-th video track in file order.
     pub fn open(path: &Path, stream: u32) -> Result<VTrack> {
         let super::source::Opened { c, data } = super::source::open(path)?;
-        let t = c.nth(Kind::Video, stream).with_context(|| format!("{} has no video stream {stream}", path.display()))?.clone();
+        let depth = stream.checked_sub(pn_model::around::DEPTH);
+        let t = match depth {
+            // what says how near everything is, beside the pictures
+            Some(id) => c.tracks.iter().find(|t| t.id == id && t.video.is_some()).with_context(|| format!("{} has no recorded depth in track {id}", path.display()))?.clone(),
+            None => c.nth(Kind::Video, stream).with_context(|| format!("{} has no video stream {stream}", path.display()))?.clone(),
+        };
         let file = File::joined(&data)?;
         let index = pn_demux::frame_index(&t);
         ensure!(!index.frames.is_empty(), "video track has no frames");
@@ -262,6 +269,10 @@ impl VTrack {
         }
         let mut desc = t.video.clone().unwrap_or_default();
         desc.alpha |= format::hevc_alpha(&t);
+        if depth.is_some() && desc.chroma == 0 {
+            // (brightness alone: the colours beside it are grey)
+            desc.chroma = 420
+        }
         let sync = *index.syncs.first().unwrap_or(&0);
         let (fd, bits) = format::track_format(&t, &first(&t.samples[sync as usize]))?;
         if desc.coded_w == 0 || desc.coded_h == 0 {
@@ -318,19 +329,14 @@ impl VTrack {
             }
         }
         // a decoder that has none of these fails in ways that look like a passing trouble
-        if matches!(t.codec.as_str(), "vp9" | "av1")
-            && (desc.bit_depth > 10 || !matches!(desc.chroma, 0 | 400 | 420))
-            && refused(&c, &t, &file, &index, &runs[0], true)
-        {
-            let name = t.codec.to_uppercase();
-            let shape = format!("{}:{}:{}", desc.chroma / 100, desc.chroma / 10 % 10, desc.chroma % 10);
-            let why = format!("{name} of {} bits and {shape} is not decoded by this Mac; a media extension may add a decoder, and ProRes that another program makes of it is", desc.bit_depth);
-            bail!(MediaError::new(Fault::Decoder, format!("{}: {why}", path.display())))
-        }
+        let soft = matches!(t.codec.as_str(), "vp9" | "av1")
+            && runs.iter().all(|r| r.codec == t.codec)
+            && (super::soft::needed(&t.codec) || super::soft::rare(&desc) && refused(&c, &t, &file, &index, &runs[0], true));
+        own |= soft;
         let gather = (t.ts.is_some() || t.atom("icpf").is_some()).then(|| Gather { t: t.clone(), c: Mutex::default() });
         // an opened clip that nobody looks at holds no handle
         file.release();
-        Ok(VTrack { own, paired, ..Self::assemble(path, file, gather, runs, index, desc, &t) })
+        Ok(VTrack { own, soft, paired, ..Self::assemble(path, file, gather, runs, index, desc, &t) })
     }
     fn assemble(path: &Path, file: File, gather: Option<Gather>, runs: Vec<Run>, index: FrameIndex, desc: VideoDesc, t: &Track) -> VTrack {
         let samples = t.samples.clone();
@@ -362,6 +368,7 @@ impl VTrack {
             info,
             open_gop: AtomicBool::new(t.open_gop.is_some()),
             own: false,
+            soft: false,
             paired: false,
             plain_kind: plain::kind(&t.codec, &t.atoms),
         };
@@ -507,6 +514,8 @@ fn video_info(t: &Track, ix: &FrameIndex, v: &VideoDesc, samples: &[Sample]) -> 
     let secs = ix.duration.secs();
     VideoStream {
         spatial: v.spatial,
+        stereo: v.stereo.filter(|_| v.spatial),
+        projection: v.projection.clone(),
         track: t.id,
         codec: t.codec.clone(),
         profile: v.profile.clone(),

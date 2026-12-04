@@ -12,6 +12,7 @@ pub enum Format {
     MarkerEdl,
     Xmeml,
     Fcpxml,
+    Aaf,
     Srt,
     Vtt,
     Ass,
@@ -59,7 +60,7 @@ const fn info(
     FormatInfo { format, id, en, zh, exts, class, import, export }
 }
 use Class::*;
-pub const FORMATS: [FormatInfo; 20] = [
+pub const FORMATS: [FormatInfo; 21] = [
     info(Format::Otio, "otio", "OpenTimelineIO", "OpenTimelineIO", &["otio"], Timeline, true, true),
     info(Format::Otioz, "otioz", "OpenTimelineIO bundle (zip)", "OpenTimelineIO 打包文件", &["otioz"], Timeline, true, true),
     info(Format::Otiod, "otiod", "OpenTimelineIO bundle (folder)", "OpenTimelineIO 文件夹", &["otiod"], Timeline, true, true),
@@ -67,6 +68,7 @@ pub const FORMATS: [FormatInfo; 20] = [
     info(Format::MarkerEdl, "marker_edl", "Marker EDL", "标记 EDL", &["edl"], Markers, true, true),
     info(Format::Xmeml, "xmeml", "Final Cut Pro 7 XML", "Final Cut Pro 7 XML", &["xml"], Timeline, true, true),
     info(Format::Fcpxml, "fcpxml", "FCPXML", "FCPXML", &["fcpxml", "fcpxmld"], Timeline, true, true),
+    info(Format::Aaf, "aaf", "Advanced Authoring Format", "AAF", &["aaf"], Timeline, true, true),
     info(Format::Srt, "srt", "SubRip", "SubRip 字幕", &["srt"], Subtitles, true, true),
     info(Format::Vtt, "vtt", "WebVTT", "WebVTT 字幕", &["vtt", "webvtt"], Subtitles, true, true),
     info(Format::Ass, "ass", "Advanced SubStation Alpha", "ASS 字幕", &["ass", "ssa"], Subtitles, true, true),
@@ -108,6 +110,9 @@ impl Format {
 fn sniff(bytes: &[u8]) -> Option<Format> {
     if bytes.starts_with(b"PK\x03\x04") {
         return Some(Format::Otioz);
+    }
+    if crate::aaf::is(bytes) {
+        return Some(Format::Aaf);
     }
     if bytes.get(3..6) == Some(b"STL") && bytes.len() >= 1024 {
         return Some(Format::Stl);

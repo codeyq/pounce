@@ -4,9 +4,9 @@ use pn_model::limits;
 use std::path::Path;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "project", title: "Project", zh: "项目", core: true, ro: false, destr: true, idem: false, ops: &["new", "open", "save", "save_as", "close", "autosave", "recover", "validate", "save_copy", "versions", "restore", "archive", "take_over", "recent", "recent_remove", "forget"],
-            desc: "Project lifecycle. op=new(name?, path?, rate?, size? [w,h]) starts an empty project; open(path) (notes: what was damaged and has been repaired, not saved yet; a file that cannot be repaired is refused, with version= an older state of it opens in its place); save; save_as(path); files that exist are replaced only with overwrite=true. A file that was renamed or moved while it is open is saved where it is now (moved_from says so); one that cannot be found is not made again without overwrite=true. A project that another process has open is read, not written (held_by says who): take_over takes it over. A file that changed on disk since it was read is not written over (save with overwrite=true does, what was there goes into the backups). autosave; recover lists work that is in no file (or opens one of the list with path: nothing is written before it is saved); open names what belongs to its file (unsaved_work: who, when, how many edits): nobody else writes over it or removes it; forget(path) throws one of them away (it is kept for 30 days); validate checks the structure and lists what is missing or has no effect (media, measurements of stabilised clips, masks, LUTs, fonts, effects, keyframes); close = new empty project; save_copy(path) writes a second file and keeps working on the first; versions(path?) lists restore points and backups, with path those of a file that is not open (they are found by what the film is, also when it was renamed or moved; other_projects: of others that were here); open of a backup, an autosave or a thing in Removed by its own path opens a copy without a file; a save over what this was not made from (an older version was opened, work was put back over a newer film) keeps that apart: replaced in the answer, forget(path) throws it away; restore(path) brings one back as one undoable step; archive(path folder, media=true) copies the project and every file it uses into an empty folder; recent lists the projects that were open on this Mac, newest first (name, path, opened_unix, poster: a picture file, missing: the file is not there); recent_remove(path) takes one off that list, the file stays. Unsaved changes are kept in an autosave before new/open/close replace the project (unless discard=true: they are thrown away).",
-            schema: || obj(json!({"name": st("Project name."), "path": st("Project file path (.pounce)."), "version": st("open: a file of op=versions, opened in the place of path and not saved yet."), "rate": st("Frame rate for new timelines, e.g. \"60\", \"23.976\", \"30000/1001\"."), "size": nums("[width, height] for new timelines."), "overwrite": boolean("Replace an existing file."), "discard": boolean("Do not keep unsaved work of your own; forget: whose it is wants that."), "media": boolean("archive: copy media files too (default true).")})),
+        D { name: "project", title: "Project", zh: "项目", core: true, ro: false, destr: true, idem: false, ops: &["new", "open", "save", "save_as", "close", "autosave", "recover", "validate", "save_copy", "versions", "restore", "archive", "take_over", "recent", "recent_remove", "forget", "activate", "opened", "copy", "paste", "revert", "merge", "seal"],
+            desc: "Project lifecycle. op=new(name?, path?, rate?, size? [w,h]) starts an empty project; open(path) (notes: what was damaged and has been repaired, not saved yet; a file that cannot be repaired is refused, with version= an older state of it opens in its place); save; save_as(path); files that exist are replaced only with overwrite=true. A file that was renamed or moved while it is open is saved where it is now (moved_from says so); one that cannot be found is not made again without overwrite=true. A project that another process has open is read, not written (held_by says who): take_over takes it over. A file that changed on disk since it was read is not written over (save with overwrite=true does, what was there goes into the backups). autosave; recover lists work that is in no file (or opens one of the list with path: nothing is written before it is saved); open names what belongs to its file (unsaved_work: who, when, how many edits): nobody else writes over it or removes it; forget(path) throws one of them away (it is kept for 30 days); validate checks the structure and lists what is missing or has no effect (media, measurements of stabilised clips, masks, LUTs, fonts, effects, keyframes); close = new empty project; save_copy(path) writes a second file and keeps working on the first; versions(path?) lists restore points and backups, with path those of a file that is not open (they are found by what the film is, also when it was renamed or moved; other_projects: of others that were here); open of a backup, an autosave or a thing in Removed by its own path opens a copy without a file; a save over what this was not made from (an older version was opened, work was put back over a newer film) keeps that apart: replaced in the answer, forget(path) throws it away; restore(path) brings one back as one undoable step; archive(path folder, media=true) copies the project and every file it uses into an empty folder; recent lists the projects that were open on this Mac, newest first (name, path, opened_unix, poster: a picture file, missing: the file is not there); recent_remove(path) takes one off that list, the file stays. Unsaved changes are kept in an autosave before new/open/close replace the project (unless discard=true: they are thrown away). Several projects: open(path, beside=true) keeps the one that is open in memory beside it; opened lists them; activate(id) works in another one, at once, with its undo history; close(id) closes one of several. copy(ids: media, timelines, bins) and, in another project, paste(bin?) take things of the pool over, with all that they need (clips of a timeline: edit copy, paste). open(path, readonly=true) looks at a project: edits are refused, the file is not written and stays for others to open. revert goes back to what is saved (history op=redo brings it back). merge(base, b, a?=now) brings two states together that went their own ways from base (a state: now, snapshot:<name>, step:3, or a file): what only one changed is taken, what both changed is listed as conflicts and nothing is done, until resolve={\"clip:12.video.opacity\": \"a\" or \"b\"} or prefer=a|b decides; with a file as a, what comes out is written to path. seal locks the project with a key in the keychain of this Mac (its file, states and unsaved work are encrypted from now on; seal on=false ends it), open(path, recovery) opens it on another Mac.",
+            schema: || obj(json!({"name": st("Project name."), "path": st("Project file path (.pounce)."), "version": st("open: a file of op=versions, opened in the place of path and not saved yet."), "rate": st("Frame rate for new timelines, e.g. \"60\", \"23.976\", \"30000/1001\"."), "size": nums("[width, height] for new timelines."), "overwrite": boolean("Replace an existing file."), "discard": boolean("Do not keep unsaved work of your own; forget: whose it is wants that; of an agent, revert, restore, merge, open, new, recover and close: the person has said that what they made and did not save may be given up (it is kept as a state of the film first)."), "media": boolean("archive: copy media files too (default true)."), "beside": boolean("open, new: keep the open project open too."), "readonly": boolean("open: look at it only."), "recovery": st("open: the code of a locked project."), "on": boolean("seal: false ends it."), "id": st("activate, close: project:3 of op=opened, its name or file."), "ids": strs("copy: media:7, timeline:3, bin:2."), "bin": st("paste: bin."), "base": st("merge: the state that both come from."), "a": st("merge: now (default) or a file."), "b": st("merge: the other state or file."), "resolve": free("merge: {conflict: \"a\" or \"b\"}."), "prefer": en(&["a", "b"], "merge: for all other conflicts.")})),
             run: project }.into(),
         D { name: "project_get", title: "Project state", zh: "项目状态", core: true, ro: true, destr: false, idem: true, ops: &[],
             desc: "Structured project state: name, path, revision, unsaved flag, settings, color management, timelines, media counts, bins, render queue, active timeline, playhead. fields limits the sections returned (project, color, timelines, media, bins, history, jobs, cameras).",
@@ -23,6 +23,14 @@ pub(super) fn tools() -> Vec<ToolDef> {
 /// `not`: an autosave that is being read.
 /// `seen`: the revision when the call began.
 fn keep(app: &App, a: &Args, seen: u64, not: Option<&Path>) -> Result<Held> {
+    // (what others made here is given up with their word only, and kept as a state first)
+    if let Some(k) = crate::unsaved::given_up(app, a, &format!("project(op={})", a.op()))? {
+        crate::value::warn(format!("what others made here and did not save is kept as a state of the film: {}", k["note"].as_str().unwrap_or_default()))
+    }
+    // (and what others made and was undone: its state, as a step drops it)
+    if !app.rehearsing(a) {
+        app.engine.doc.keep_undone()?
+    }
     let me = pn_model::actor();
     let others = if me.starts_with("agent:") { app.engine.doc.unsaved_of_others(&me) } else { vec![] };
     let discard = a.bool("discard") == Some(true);
@@ -137,6 +145,11 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let seen = doc.revision();
     Ok(match a.op() {
         "new" | "close" => {
+            let besides = a.op() == "new" && a.bool("beside") == Some(true);
+            ensure!(!besides || a.bool("discard") != Some(true), "beside=true keeps the open project as it is: there is nothing to discard");
+            if a.op() == "close" && let Some(o) = together_files::close(app, a)? {
+                return Ok(o.into());
+            }
             // closing leaves an empty project without a place
             let path = a.str("path").filter(|_| a.op() == "new").map(project_path).transpose()?;
             let mut p = Project { name: a.str("name").unwrap_or("Untitled").into(), ..Default::default() };
@@ -146,15 +159,19 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             p.default_chosen |= a.get("rate").is_some() || a.get("size").is_some();
             let fresh = path.as_deref().is_some_and(|f| crate::files::fresh(app, f));
             let left = path.as_deref().filter(|f| !f.exists()).and_then(|f| versions::left_here(f, None));
+            let p = if p.next_id > 1 { p.begun() } else { p };
             // written first; the open project is let go of when there is nothing left that can fail
             let draft = path.as_deref().map(|f| doc.prepare(p.clone(), f, a.bool("overwrite") == Some(true))).transpose()?;
-            let kept = keep(app, a, seen, None)?;
+            let kept = if besides { None } else { Some(keep(app, a, seen, None)?) };
             let kept = life::whole(|| {
                 let next = match draft {
                     Some(d) => d.commit()?,
                     None => pn_model::Ready::new(p),
                 };
-                switch(app, next, kept)
+                match kept {
+                    Some(kept) => switch(app, next, kept),
+                    None => together_files::beside(app, next).map(|_| Left { kept: None, discarded: None }),
+                }
             })?;
             if let Some(path) = path {
                 if fresh {
@@ -170,13 +187,32 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "open" => {
             let path = abs_path(a.need("path")?);
+            let (besides, reading) = (a.bool("beside") == Some(true), a.bool("readonly") == Some(true));
+            if let Some(code) = a.str("recovery") {
+                pn_model::sealed::recover_for(code, &path)?;
+            }
+            // one that is open here is worked in as it is
+            if let Some(id) = together_files::open_here(app, &path).filter(|i| a.str("version").is_none() && (besides || *i != doc.opened())) {
+                ensure!(a.bool("discard") != Some(true), "{} is open here ({}): nothing is discarded by opening it. project(op=activate) works in it, project(op=close, id, discard) closes it", path.display(), doc.beside_at(&path).unwrap_or_default());
+                ensure!(!reading, "{} is open here to be worked on: close it first (project op=close)", path.display());
+                together_files::activate(app, id)?;
+                here(app);
+                let p = doc.snapshot();
+                return Ok(json!({"rev": doc.revision(), "name": p.name, "path": p.path, "media": p.media.len(), "timelines": p.sequences.len(), "projects": together_files::list(app), "note": "it was open here: this is how it is, with what is not saved. project(op=revert) goes back to the file"}).into());
+            }
             let next = match a.str("version") {
                 Some(v) => pn_model::Ready::older(&path, &versions::version_of(&path, &versions::of_file(&path), v)?)?,
                 None => pn_model::Ready::read(&path).map_err(|e| crate::refused::with_way_out(e, &path))?,
             };
-            let kept = keep(app, a, seen, None)?;
+            let next = if reading { next.reading() } else { next };
             let had = versions::identity(&path).is_none_or(|i| crate::foreign_facts::had(&i.0));
-            let kept = switch(app, next, kept)?;
+            let kept = if besides {
+                together_files::beside(app, next)?;
+                Left { kept: None, discarded: None }
+            } else {
+                let kept = keep(app, a, seen, None)?;
+                switch(app, next, kept)?
+            };
             if !had {
                 crate::foreign_facts::note(&doc.snapshot())
             }
@@ -185,6 +221,13 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let p = doc.snapshot();
             let mut o = json!({"rev": doc.revision(), "name": p.name, "path": p.path, "media": p.media.len(), "timelines": p.sequences.len(), "offline_media": p.media.values().filter(|m| m.offline).map(|m| json!({"id": mid(m.id), "path": m.path})).collect::<Vec<_>>()});
             kept.tell(&mut o);
+            if reading {
+                o["read_only"] = json!(true);
+                o["note"] = json!("opened to be looked at: edits are refused and nothing is written. project(op=save_as) makes a copy that can be changed")
+            }
+            if besides {
+                o["projects"] = together_files::list(app)
+            }
             if p.path.is_empty() {
                 copied(app, &mut o, &path)
             }
@@ -193,6 +236,11 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let r = super::media::replaced(p.media.values());
             if !r.is_empty() {
                 o["replaced_media"] = json!(r);
+            }
+            // (programs of custom nodes from elsewhere: opened, played without them, and said)
+            let code = super::comp_code::not_drawn(&p);
+            if !code.is_empty() {
+                o["code"] = json!(code);
             }
             through(&path, Path::new(&p.path), elsewhere(doc, o))
         }
@@ -225,6 +273,11 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             // single timelines have copies of their own, also without a window
             super::snapshots::keep_changed(&Project::default(), &doc.snapshot());
             let mut o = json!({"saved": path, "rev": doc.revision()});
+            // (what others saved comes in with a save of a shared film: programs of custom nodes in it are from elsewhere)
+            let code = super::comp_code::came_with(&before, &doc.snapshot());
+            if !code.is_empty() {
+                o["code"] = json!(code)
+            }
             if let Some(f) = doc.kept_apart() {
                 apart_told(&mut o, &path, &f)
             }
@@ -329,6 +382,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "restore" => {
             let p = doc.snapshot();
             let path = versions::version_of(Path::new(&p.path), &versions::of_project(&p), a.need("path")?)?;
+            let kept = crate::unsaved::given_up(app, a, "project(op=restore)")?;
             // (what Pounce has kept of this project named nothing that was not let in)
             let (_, info) = pn_model::fence::again(&p, || {
                 let old = pn_model::serialize::load_as(&path, Path::new(&p.path))?;
@@ -342,7 +396,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 app.engine.playback.pause();
                 app.engine.source.pause();
             }
-            with(info, json!({"restored": path, "kept_unix": versions::modified(&path)}))
+            with(info, json!({"restored": path, "kept_unix": versions::modified(&path), "kept": kept}))
         }
         "archive" => {
             let (p, media) = (doc.snapshot(), a.bool("media").unwrap_or(true));
@@ -350,6 +404,21 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             versions::not_archived(&p, media).into_iter().for_each(crate::value::warn);
             json!({"archived": file, "files": n, "bytes": bytes})
         }
+        "activate" => together_files::activated(app, a)?,
+        "opened" => json!({"projects": together_files::list(app)}),
+        "copy" => together_files::copy(app, a)?,
+        "paste" => together_files::paste(app, a)?,
+        "merge" => together_files::merge(app, a)?,
+        "seal" => together_files::seal(app, a)?,
+        "revert" => together_files::revert(app, a, || {
+            let path = doc.path().context("the project has no file")?;
+            let next = pn_model::Ready::read(&path).map_err(|e| crate::refused::with_way_out(e, &path))?;
+            let kept = keep(app, a, seen, None)?;
+            let kept = switch(app, next, kept)?;
+            let mut o = json!({"rev": doc.revision()});
+            kept.tell(&mut o);
+            Ok(o)
+        })?,
         "recent" => crate::recent::answer(app),
         "recent_remove" => {
             let path = abs_path(a.need("path")?).to_string_lossy().into_owned();
@@ -425,6 +494,10 @@ fn elsewhere(doc: &Document, mut o: Value) -> Value {
         o["note"] = json!(format!("open in {h}: it can be read and changed here, but saved only under another name, or after project(op=take_over)"));
         o["held_by"] = json!(h);
     }
+    if doc.reading() {
+        o["read_only"] = json!(true);
+        o["note"] = json!("opened to be looked at: edits are refused and nothing is written. project(op=save_as) makes a copy that can be changed");
+    }
     if let Some(n) = doc.path().map(|f| pn_model::guard::names(&f)).filter(|n| *n > 1 && o["read_only"].is_null()) {
         o["read_only"] = json!(true);
         o["note"] = json!(format!("the file has {n} names (hard links): it is saved only under another name, or with overwrite=true, which separates this name from the others"));
@@ -481,6 +554,9 @@ fn project_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let mut o = json!({"rev": doc.revision()});
     if on("project", true) {
         o["project"] = elsewhere(doc, json!({"name": p.name, "path": p.path, "unsaved": doc.dirty(), "default_rate": p.default_rate, "default_size": [p.default_w, p.default_h], "undo": doc.undo_label(), "redo": doc.redo_label()}))
+    }
+    if on("project", true) && doc.open_projects().len() > 1 {
+        o["projects"] = together_files::list(app)
     }
     if on("color", true) {
         o["color"] = json!(p.color)
@@ -673,7 +749,7 @@ pub(super) fn retime(s: &mut Sequence, r: FrameRate) {
 }
 fn history(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
-        "undo" if a.get("actor").is_some() => return crate::undo::take_back(app, a),
+        "undo" if a.get("actor").is_some() || app.engine.doc.undo_stops() => return crate::undo::take_back(app, a),
         "revert" => return crate::undo::take_back(app, a),
         "log" => return crate::audit::log(app, a),
         "export_log" => return crate::audit::export(app, a),
@@ -712,6 +788,7 @@ fn history(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             done = doc.step_if(expect.or(Some(rev)), if a.op() == "undo" { -n } else { n })?;
             let r = doc.undo_trouble();
             let gone = if a.op() == "undo" && r.gone > 0 { format!(": {} older steps are gone ({})", r.gone, r.why) } else { String::new() };
+            ensure!(done > 0 || a.op() == "redo" || !doc.undo_stops(), "what others have saved came in with the last step: undo does not go behind it. history(op=revert, index) takes back single steps of before");
             ensure!(done > 0, "nothing to {}{gone}", a.op())
         }
         "jump" => {
@@ -785,6 +862,7 @@ fn own_steps<'a>(c: &Ctx, op: &str, items: &[pn_model::HistoryItem], steps: impl
             own += 1;
             continue;
         }
+        ensure!(e.actor != pn_model::doc::OTHERS || op != "undo", "what others have saved came in with entry {i}: undo does not go behind it. history(op=revert, index) takes back single steps of before");
         let who = match e.actor.as_str() {
             "person" => "the person",
             "cli" => "the command line",

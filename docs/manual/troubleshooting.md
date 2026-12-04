@@ -16,7 +16,11 @@
 
 **The picture is flat or the colours are wrong.** Look at the pipeline chip in the top bar: is the Input right, is the way Managed, LUT or Bypass? A movie that has only an ICC profile is taken for Rec.709; set its input.
 
-**Playback drops frames.** The count is at the bottom right. Lower the playback resolution (the chip `1/1`), create proxies, or render a part into the cache (Cache range, Render in place). Decode while playing (the cache at the lower right) decodes ProRes and RAW smaller in this project; files are never made so. Noise reduction, optical flow and large blurs cost most.
+**Playback drops frames.** The count is at the bottom right. Lower the playback resolution (the chip `1/1`), create proxies, cache a range, keep a slow clip, effect, node or track in the cache alone, or render a clip in place ([Editing in depth](editing.md#playing-what-is-slow)). Decode while playing (the cache at the lower right) decodes ProRes and RAW smaller in this project; files are never made so. Noise reduction, optical flow and large blurs cost most.
+
+**An effect, transition or generator does nothing.** Its plug-in is not on this Mac, or nobody has reviewed it here: Settings, Plug-ins ([Effects](effects.md#plug-ins)). The section of the effect says which.
+
+**A formula makes nothing.** The section Expressions of the Inspector says why; Measure sound, where it listens to what was not measured yet.
 
 **The sound comes before or after the picture.** Settings, Playback, Picture after sound.
 
@@ -26,7 +30,7 @@
 
 **A project does not open.** A damaged file is repaired, and what was repaired is said, or refused; Project versions and the hidden folder `.Name.pounce.saves` have older states. Work that was never saved is on the start panel under Unsaved work.
 
-**Two people or programs have one project open.** The second can read it and save only under another name, or take it over.
+**Two people or programs have one project open.** The second can read it and save only under another name, or take it over. For several to work in it, share it ([Working together](index.md#working-together)).
 
 **A subtitle is not translated.** The language of its track has to be set, and macOS 26 needs both languages (System Settings, Language & Region, Translation Languages).
 
@@ -38,43 +42,43 @@
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 2 December 2026: 488 done, 84 partly, 135 not. Weighted by how often an item is used, the done ones are 81.4 %.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 3 December 2026: 534 done, 87 partly, 86 not. Weighted by how often an item is used, the done ones are 84.3 %.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 
 | Area | Done | Partly | Not |
 |---|---|---|---|
-| Project | 18 | 5 | 2 |
-| Media | 25 | 10 | 7 |
-| Formats | 19 | 5 | 19 |
-| Viewer and playback | 12 | 12 | 8 |
-| Editing | 55 | 6 | 9 |
-| Fast cutting | 2 | 1 | 6 |
-| Clips | 10 | 10 | 4 |
-| Multicam and nesting | 6 | 3 | 2 |
-| Transitions | 10 | 1 | 2 |
-| Titles | 6 | 4 | 10 |
-| Subtitles and transcripts | 16 | 5 | 2 |
-| Keyframes | 5 | 3 | 2 |
-| Grading | 30 | 11 | 14 |
-| Colour management | 18 | 5 | 8 |
-| Scopes | 8 | 2 | 0 |
-| Effects | 28 | 7 | 17 |
-| Compositing | 10 | 0 | 22 |
-| Audio | 26 | 6 | 15 |
-| Audio effects | 4 | 2 | 0 |
-| Analysis and assembling | 1 | 9 | 5 |
-| Deliver | 24 | 5 | 14 |
-| Exchange with other programs | 6 | 0 | 6 |
+| Project | 19 | 4 | 2 |
+| Media | 33 | 5 | 4 |
+| Formats | 22 | 7 | 14 |
+| Viewer and playback | 17 | 13 | 2 |
+| Editing | 64 | 4 | 2 |
+| Fast cutting | 6 | 1 | 2 |
+| Clips | 19 | 1 | 4 |
+| Multicam and nesting | 9 | 1 | 1 |
+| Transitions | 13 | 0 | 0 |
+| Titles | 16 | 2 | 2 |
+| Subtitles and transcripts | 18 | 4 | 1 |
+| Keyframes | 9 | 1 | 0 |
+| Grading | 46 | 5 | 4 |
+| Colour management | 21 | 7 | 3 |
+| Scopes | 9 | 1 | 0 |
+| Effects | 38 | 5 | 9 |
+| Compositing | 21 | 3 | 8 |
+| Audio | 35 | 4 | 8 |
+| Audio effects | 5 | 1 | 0 |
+| Analysis and assembling | 5 | 5 | 5 |
+| Deliver | 29 | 6 | 8 |
+| Exchange with other programs | 8 | 2 | 2 |
 | Working together | 3 | 0 | 5 |
-| Interface | 7 | 7 | 2 |
-| Agents | 27 | 2 | 5 |
+| Interface | 8 | 6 | 2 |
+| Agents | 30 | 0 | 4 |
 | Control surfaces and video hardware | 0 | 0 | 11 |
 | Photographs | 0 | 0 | 4 |
 | 360 and immersive video | 0 | 0 | 5 |
 | Platform | 1 | 2 | 1 |
 
-Not there at all: control panels, video output cards, 360° video, object-based sound, Dolby Vision and HDR10+ mastering, DCP and IMF, render nodes, upload, VST3, AAF, OpenColorIO, particles and 3D in compositions.
+Not there at all: control panels, video output cards, object-based sound, Dolby Vision and HDR10+ mastering, DCP and IMF, render nodes, upload, VST3.
 
 ## Known limits
 
@@ -84,15 +88,22 @@ Those that a film can meet.
 
 - **D-Log M** is an approximation ([Colour](color.md)).
 - **Rendering**: the default turns the hue of very saturated colours a little; True hue does not. The film looks are models.
+- **Logs without a published formula** (Blackmagic Film before and after Gen 5, Z-Log2, vivo Log, OM-Log400) go through the maker's LUT, which is known by its file name alone. No recordings of these cameras have been examined.
 - **ACES**: there are no output transforms of ACES 1 and no ACES Metadata Files.
+- **OpenColorIO**: the hue curve of version 2 is not read, and the way into ADX10 and ADX16 is not made; titles and graphics are brought back from the display by the rendering of Pounce ([Colour](color.md)). A project whose configuration is not on this Mac is rendered otherwise; the pictures and the finished job say so.
+- **Traced grades**: two cameras of one timecode without reel names are taken for each other; look at what is marked.
+- **Targets**: a trim has no keyframes, windows or curves, and thumbnails are made without it.
 - **Auto grade** raises an exposure by at most 0.12 stop without proof in the picture and never lowers it. It takes out at most a moderate cast.
 - **Colour charts** solved for a display leave strong colours off; solved for light they do not. Very small charts are not found.
 - **LUTs** of 17 points are a little off for strong grades; 33 and 65 are not. `.cube` files have no place for windows and keys.
 - **External mattes** are of nodes of clips, not of groups and timelines.
 - **Sizing** of input, node, output and reference is numbers and presets, without handles in the viewer.
-- **Depth** is a guess ([Effects](effects.md)).
+- **Depth** is a guess where a recording has none of its own ([Effects](effects.md)).
+- **Plug-ins** are not in packages and archives. In a node of a grade a plug-in is drawn again with every picture. Kernels have no structures, templates, preprocessor, `while` or `switch`.
+- **Particles**: at most 30,000. Those whose nodes follow other parameters, and large flocks, are slow. What takes too long is worked out to a time and stands still there; a warning says when.
 - **Outlines** that follow people and things: at most four in one grade. What does not stand out from its background has none. Paint over a mask goes along with the middle and the size of the mask, not with what is under it.
 - **Covering faces, plates and screens** misses some; a check says what it did not judge ([Effects](effects.md)).
+- **Sky Replacement** misses parts of a white, overcast sky over snow, and takes glass fronts that show the sky for sky in places. At dusk in Apple Log, before grading, its edge is a little off. Check with Show Mask.
 - **Camera shake** (effect): beside small bright lights it may overshoot, in HDR up to one and a half times.
 - **Tint, invert, posterize, edge detect** may have another brightness in HDR than in SDR in some places, such as behind a LUT.
 - **Light leak, flash, film strip** paint with a white of 203 nits, whatever the timeline's white is.
@@ -109,10 +120,18 @@ Those that a film can meet.
 - **Synced angles** are stills, and Paint over the timeline places the picture alone.
 - **Keyframes** of a clip stay at their time of the clip under a ramp and under warp markers. Putting separate axes together makes a stretch straight where their ways differ.
 - **Cut by voice** was tried with drawn people; look at its cuts.
-- **Titles made of a template** are not brought to its next version; compositions are.
+- **Titles made of a template** are not brought to its next version; clips, effects and transitions of compositions are.
+- **Expressions**: levels are those before effects and buses. Parameters of sound have none.
+- **Titles from tables**: a table that is not UTF-8 is read in the encoding that is guessed.
+- **Lottie** animations are drawn after the description of the format and were not compared with another player. What is not drawn is named.
+- **Render in place** is a picture of the output: light above 109 % of the video range is cut off, and later changes of the output do not reach it.
+- **Cache alone**: not for nodes of groups and of the timeline, nodes of a clip that has effects (cache the effect or the clip), adjustment clips, and effects that look behind themselves or at other times.
 
 ### Media
 
+- AV1 and VP9 were read from generated files and the published test streams; recordings of drones, phones and screens have not been examined. 4K60 of VP9 does not play in real time where the chip does not decode it. A Mac whose chip has no AV1 was tried by leaving the chip out, not on one.
+- CinemaDNG was read from generated files. Sensors of another mosaic, three samples a place and lossy JPEG are developed by macOS picture by picture. Tables of hue and saturation and corrections of the lens in the file are not applied; the sound beside a film is imported by itself; CinemaDNG in MXF is not read.
+- Ogg files that were joined are played one part after the other; a part of another form (other channels, another rate) is not, and the Inspector says how much that is. E-AC-3 of 7.1 and Atmos are heard as macOS decodes them; no such recording has been examined.
 - Damage in Motion JPEG, MPEG-2, ProRes and VP9 may show as wrong pictures without a mark.
 - Interlaced 10-bit and 4:2:2 H.264 is decoded on the processor; how fast was not measured.
 - Alpha of DNxHD and DNxHR inside the rows, 12 bits of them, AVC-Intra, XAVC, XF-AVC and XDCAM were read from generated files; recordings of these cameras and encoders have not been examined.
@@ -135,8 +154,12 @@ Those that a film can meet.
 - H.264 at a constant, very low bit rate goes over it (2.7 instead of 2 Mb/s on noise); the job says so.
 - Several encoders at once were tried on a Mac with one only.
 - The check for flashes was not compared with a commercial analyser.
-- `vfx`, `conform`, `qc` with `flash`, and patching by a range of time have no place of their own in the window; use the command line or an agent. Plates have no CDL beside them.
-- AV1 cannot be written: macOS has no encoder for it.
+- AV1 and VP9 are written on the processor, and take many times as long as H.264 and H.265; two passes are not offered for them.
+- Opus is encoded by macOS, at any bit rate with little below about 60 Hz (at 40 Hz two fifths are left, at 20 Hz a tenth). 5.1 and 7.1 are written as WAV.
+- HLS is one rendition with its sound inside, without encryption; it is not imported. Subtitles of WebM and HLS are written beside them. HLS from a server and WebM in browsers were not tried.
+- AAF files and turnovers of sound have not been opened in another editing or audio program.
+- `vfx`, `qc` with `flash`, the report and the EDLs of a conform, and patching by a range of time have no place of their own in the window; use the command line or an agent. Plates have no CDL beside them.
+- Copy what is untouched takes only what it can prove to be the same, in whole groups of pictures. Where groups need the ones before them, as H.265 of many cameras has it, only what lies behind the first picture of the recording is copied, up to the first change.
 
 ### Interface
 

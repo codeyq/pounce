@@ -20,7 +20,7 @@ fn shot_of(f: &pn_media::FrameRef, w: u32, h: u32, fx: Vec<Effect>, t: f64, o: &
 }
 fn shot(sc: Scene, w: u32, h: u32, fx: Vec<Effect>, t: f64, o: &RenderOpts) -> Pic {
     let (p, i) = shot_of(&scene_frame(sc, w as usize, h as usize), w, h, fx, t, o);
-    assert!(i.complete && i.warnings.is_empty(), "{:?}", i.warnings);
+    assert!(i.complete && i.warnings.iter().all(|w| asks(w)), "{:?}", i.warnings);
     p
 }
 /// Settings with which an effect does something worth testing.
@@ -33,6 +33,7 @@ fn active(id: &str) -> Value {
         }
         "color_space_transform" => json!({"in_space": "rec709", "out_space": "slog3-sgamut3cine"}),
         "lut" => json!({"path": "builtin:teal_orange"}),
+        "ocio" => json!({"mode": "cdl", "slope": [1.2, 1.0, 0.8], "saturation": 0.7}),
         "luma_key" => json!({"low": 0.2}),
         "noise_reduction" => json!({"frames": 0}),
         "old_film" => json!({"burns": 50}),
@@ -47,7 +48,7 @@ fn active(id: &str) -> Value {
         "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
         // (an edge of a light sky over nothing is mixed as codes are, and weighs more the larger a pixel is: here nothing is bare)
         "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1], "left_a": [0.06, 0.33], "edge": "mirror"}),
-        _ => json!({}),
+        _ => found_active(id).unwrap_or(json!({})),
     }
 }
 /// Clip properties.
@@ -100,6 +101,7 @@ fn neutral(id: &str) -> Option<Value> {
         "old_film" => json!({"dust": 0, "scratches": 0, "flicker": 0, "jitter": 0, "burns": 0, "sepia": 0, "grain": 0, "vignette": 0}),
         // (a picture that fills the frame has no background)
         "lens_distortion" | "corner_pin" | "color_space_transform" | "lut" | "background_fill" => json!({}),
+        "ocio" => json!({"mode": "cdl"}),
         "gamut_compress" => json!({"threshold": [0.999, 0.999, 0.999], "limit": [1.001, 1.001, 1.001]}),
         "camera_shake" => json!({"amount": 0, "rotation": 0, "zoom": 0}),
         "warp" => json!({"amount": 0}),
@@ -125,6 +127,11 @@ fn neutral(id: &str) -> Option<Value> {
         "smear" | "time_displace" => json!({"frames": 1}),
         "pin_warp" | "curve_warp" => json!({}),
         "detail_recovery" | "motion_deblur" => json!({"amount": 0}),
+        "dust" => json!({"find": false}),
+        // (no pixels, no outline, no frame, nothing that is followed, nothing asked for)
+        "dead_pixels" | "patch" | "repair_frame" | "remove" | "surface" | "face" => json!({}),
+        "relight" => json!({"type1": "off"}),
+        "sky" => json!({"shrink": 60, "feather": 0, "edges": 0, "relight": 0, "mix": 0}),
         // these always change the picture
         "edge_detect" | "posterize" | "mirror" | "invert" | "kaleidoscope" | "threshold" | "jpeg_damage" | "pencil" | "watercolor" | "abstraction" | "halftone" => return None,
         _ => panic!("no neutral settings for {id}"),
@@ -187,7 +194,7 @@ fn any_size_any_setting() {
             let (p, q_) = setup.build();
             let (img, info) = render_info(&Plan::build(&p, &q_, Time::from_secs(1.0), &o(w, h, q)), &move |_: &Need| Some(f.clone()));
             let what = format!("{} {v}", s.id);
-            assert!(info.warnings.is_empty(), "{what}: {:?}", info.warnings);
+            assert!(info.warnings.iter().all(|w| asks(w)), "{what}: {:?}", info.warnings);
             sane(&what, &img);
         }
     }
@@ -309,6 +316,8 @@ fn previews_match_the_final_size() {
                 }
                 // lines of hatching and dots of a few pixels: each is drawn thinner or weaker than a pixel of a preview can be, never at another place. (A
                 // pattern that does not shrink with the preview, planted, is seen: pencil 17 and 19 dB at three quarters and a half, halftone 10, dither 12)
+                // (the lines of its mesh, the same: lines that do not get thinner with the preview, planted, are seen: 29.5 and 26.2 dB at a half and a third)
+                "surface" => 31.5,
                 "pencil" => 25.5,
                 "halftone" => 19.5,
                 "dither" => 18.5,

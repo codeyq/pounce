@@ -17,6 +17,7 @@ pub mod unheard;
 pub mod numbers;
 pub mod copies;
 pub mod clones;
+pub mod code;
 pub mod damage;
 pub mod disks;
 pub mod frames;
@@ -38,6 +39,7 @@ pub mod loudness;
 pub mod naming;
 pub mod overview;
 pub mod playback;
+pub mod plug;
 pub mod plugins;
 pub mod proxies;
 #[cfg(test)]
@@ -173,6 +175,8 @@ impl Engine {
         spaces::connect();
         // a project that is saved in its archive is the archive's
         pn_model::serialize::on_saved(carry::folder::saved);
+        // what files of before say of documents in grey that look otherwise now
+        pn_model::older::on_grey(pn_media::grey_by_profile);
         let doc = Arc::new(doc);
         let frames = Arc::new(frames::FrameServer::default());
         let sound = Arc::new(sound::Sound::default());
@@ -231,6 +235,11 @@ impl Engine {
             f.look_again(&paths);
             *met = now;
         });
+        // a plug-in that came or is another one now: what is shown is drawn again
+        plug::start();
+        code::start();
+        let shown = [&engine.playback, &engine.source].map(Arc::downgrade);
+        plug::on_changed(move || shown.iter().filter_map(Weak::upgrade).map(|p| p.invalidate()).count() > 0);
         let players = [&engine.playback, &engine.source].map(Arc::downgrade);
         pn_render::steady::when_ready(move || players.iter().filter_map(Weak::upgrade).map(|p| p.invalidate()).count() > 0);
         engine

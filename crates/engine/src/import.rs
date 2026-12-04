@@ -9,9 +9,9 @@ use std::sync::Arc;
 pub const VIDEO_EXT: &[&str] = &[
     "mov", "mp4", "m4v", "mxf", "mkv", "webm", "mts", "m2ts", "ts", "avi", "mpg", "mpeg", "3gp", "insv", "lrf", "360", "braw", "r3d", "nev",
 ];
-pub const AUDIO_EXT: &[&str] = &["wav", "aif", "aiff", "mp3", "m4a", "aac", "flac", "caf", "ogg", "opus", "bwf"];
+pub const AUDIO_EXT: &[&str] = &["wav", "aif", "aiff", "mp3", "m4a", "aac", "flac", "caf", "ogg", "oga", "opus", "ac3", "eac3", "ec3", "au", "m4b", "bwf"];
 pub const IMAGE_EXT: &[&str] =
-    &["png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "exr", "dpx", "cin", "gif", "apng", "webp", "bmp", "psd", "psb", "svg", "avif", "jp2", "jxl", "tga", "hif", "dng", "nef", "nrw", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl"];
+    &["png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "exr", "dpx", "cin", "gif", "apng", "webp", "bmp", "psd", "psb", "svg", "lottie", "avif", "jp2", "jxl", "tga", "hif", "dng", "nef", "nrw", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl"];
 /// Documents that are pictures when somebody asks for them: not everything that lies in a folder of footage.
 pub const PAGE_EXT: &[&str] = &["pdf", "ai"];
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -35,12 +35,14 @@ pub struct ImportReport {
     pub skipped: Vec<(String, &'static str)>,
     /// Files whose pictures nothing on this Mac decodes, and what their decoder says.
     pub undecoded: Vec<(String, String)>,
+    /// Recordings of a curve without a formula, and the LUT of its maker that they go through now ("" = none was found).
+    pub closed: Vec<(Id, String)>,
     /// The project before and after; none when nothing was added.
     pub change: Option<(ProjectRef, ProjectRef)>,
 }
 pub(crate) fn importable(p: &Path) -> bool {
     let e = file_ext(&p.to_string_lossy());
-    (VIDEO_EXT.contains(&e.as_str()) && e != "lrf") || AUDIO_EXT.contains(&e.as_str()) || IMAGE_EXT.contains(&e.as_str())
+    (VIDEO_EXT.contains(&e.as_str()) && e != "lrf") || AUDIO_EXT.contains(&e.as_str()) || IMAGE_EXT.contains(&e.as_str()) || e == "json" && pn_media::is_lottie(p)
 }
 /// What a folder inside of others is that holds no recordings of people. (One that is named itself is looked into.)
 fn aside(p: &Path) -> Option<&'static str> {
@@ -161,20 +163,28 @@ pub struct Watch<'a> {
     pub opened: Option<u64>,
     /// What else is done with what came, in the same step of the history.
     pub then: Option<&'a Then<'a>>,
+    /// Files that lie where another one lay that is gone: one that is another recording than the item of its path is a new one.
+    pub anew: &'a [PathBuf],
 }
 pub type Then<'a> = dyn Fn(&mut Project, &[Id]) -> Result<()> + 'a;
 impl Watch<'_> {
     pub fn none() -> Watch<'static> {
-        Watch { progress: &|_, _, _| {}, cancelled: &|| false, dry: false, opened: None, then: None }
+        Watch { progress: &|_, _, _| {}, cancelled: &|| false, dry: false, opened: None, then: None, anew: &[] }
     }
 }
 /// Items by the path they are known under (of a sequence that of its first picture), whether they are sequences, and which part of the file they are.
 type What = (String, bool, u16);
 struct Known(HashMap<What, Vec<Arc<MediaItem>>>);
 impl Known {
-    fn of(p: &Project) -> Known {
+    fn of(p: &Project, anew: &[PathBuf]) -> Known {
         let mut k = Known(HashMap::new());
-        p.media.values().for_each(|m| k.0.entry(Known::key(m)).or_default().push(m.clone()));
+        // (the same recording that was away and is there again is what it was)
+        let other = |m: &MediaItem| {
+            let at = Path::new(&m.path);
+            let was = m.imported().fingerprint;
+            anew.iter().any(|f| f == at) && was != 0 && pn_media::fingerprint(at).is_ok_and(|f| f != was)
+        };
+        p.media.values().filter(|m| !other(m)).for_each(|m| k.0.entry(Known::key(m)).or_default().push(m.clone()));
         k
     }
     fn key(m: &MediaItem) -> What {
@@ -265,7 +275,7 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
     (rep.single, rep.same) = (taken.single, taken.same);
     rep.no_rate = how.rate.is_some() && !taken.take.iter().any(|t| matches!(t.1.pictures, Pictures::Run { .. }));
     let snap = doc.snapshot_in(w.opened)?;
-    let known = Known::of(&snap);
+    let known = Known::of(&snap, w.anew);
     // each with what was asked for, and how it is read
     let mut todo: Vec<(PathBuf, Decode, Decode)> = vec![];
     // a picture of a clip that is there comes with it, unless it was named by itself; where the numbers go on, the intervals of all of them say
@@ -363,6 +373,9 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
     if items.is_empty() {
         return Ok(rep);
     }
+    // the maker's own LUT, where it is there (folders are looked through only for it)
+    let library = items.iter().any(|x| pn_color::closed(x.2.color_space()).is_some()).then(|| crate::looks::scan(&crate::looks::roots(&snap)));
+    let mut closed = vec![];
     let label = if label.is_empty() { format!("Import {} item(s)", items.len()) } else { label.replace("{n}", &items.len().to_string()) };
     let mut existing = vec![];
     let mut change = None;
@@ -374,7 +387,7 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
             items.iter_mut().for_each(|x| x.2.bin = 0)
         }
         // another import may have brought some of them while these were probed
-        let known = Known::of(p);
+        let known = Known::of(p, w.anew);
         items.retain(|(_, asked, m)| match known.find(Path::new(&m.path), asked) {
             Some(id) => {
                 existing.push(id);
@@ -383,6 +396,9 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
             None => true,
         });
         let ids = add(p, std::mem::take(&mut items).into_iter().map(|(f, _, m)| (f, m)).collect(), &levels);
+        if let Some(lib) = &library {
+            closed = ids.iter().filter_map(|id| through_lut(p, lib, *id)).collect()
+        }
         if let Some(then) = w.then {
             then(p, &ids)?
         }
@@ -391,9 +407,22 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
     };
     rep.imported = if w.dry { bring(&mut Project::clone(&*doc.snapshot_in(w.opened)?))? } else { doc.edit_in(w.opened, None, &label, "", bring)?.0 };
     rep.change = change;
+    rep.closed = closed;
     rep.homeless = homeless;
     rep.existing.extend(existing);
     Ok(rep)
+}
+/// A recording of a curve without a formula goes through the LUT of its maker, unless something was said for its camera; which one that is.
+fn through_lut(p: &mut Project, lib: &crate::looks::Library, id: Id) -> Option<(Id, String)> {
+    let m = p.media.get(&id)?;
+    pn_color::closed(m.color_space())?;
+    if p.rule_of(m).is_some_and(|r| r.pipeline.mode != PipelineMode::Inherit) {
+        return Some((id, p.resolve_pipeline(None, Some(m)).lut));
+    }
+    let Some(pl) = crate::looks::closed_pipeline(lib, m) else { return Some((id, String::new())) };
+    let lut = pl.lut.clone();
+    p.media_mut(id).ok()?.pipeline = pl;
+    Some((id, lut))
 }
 /// Adds probed files to a project; `levels`: bins by folder, inside the bin of the item.
 fn add(p: &mut Project, items: Vec<(PathBuf, MediaItem)>, levels: &HashMap<PathBuf, Vec<String>>) -> Vec<Id> {

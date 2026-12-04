@@ -46,6 +46,11 @@ pub enum Pick {
     Working,
     Output,
     AnySpace,
+    /// Names in the OpenColorIO configuration of the project.
+    OcioSpace,
+    OcioDisplay,
+    OcioView,
+    OcioLook,
     /// What a node works on: a space, or L*a*b*; the working space where none is chosen.
     NodeSpace,
     Fonts,
@@ -66,6 +71,8 @@ pub enum Pick {
     Responses,
     /// What a render is written in: the project's output or another space.
     JobOutput,
+    /// Deliverables of the project: of a timeline none or one, of a render what the timeline is seen for or one.
+    Target,
     /// Colour tags of a render by their number (ITU-T H.273).
     TagPrimaries,
     TagTransfer,
@@ -259,6 +266,10 @@ fn pick_of(schema: &str, d: &ParamDef) -> Pick {
         ("project", "working") => Pick::Working,
         ("project" | "timeline", "output") => Pick::Output,
         (_, "in_space" | "out_space") => Pick::AnySpace,
+        ("ocio", "from" | "to") => Pick::OcioSpace,
+        ("ocio", "display") => Pick::OcioDisplay,
+        ("ocio", "view") => Pick::OcioView,
+        ("ocio", "looks") => Pick::OcioLook,
         ("node", "node_space") => Pick::NodeSpace,
         ("title", "font") => Pick::Fonts,
         ("media" | "project" | "node_object", "lut" | "look") | ("project", "viewer_lut" | "feed_lut" | "scopes_lut") | ("lut", "path") => Pick::Luts,
@@ -271,6 +282,7 @@ fn pick_of(schema: &str, d: &ParamDef) -> Pick {
         ("job", "burn_track") => Pick::BurnOf,
         ("job", "matte_of") => Pick::MatteOf,
         ("job", "color_space") => Pick::JobOutput,
+        ("job" | "timeline", "target") => Pick::Target,
         ("job", "tag_primaries") => Pick::TagPrimaries,
         ("job", "tag_transfer") => Pick::TagTransfer,
         ("job", "tag_matrix") => Pick::TagMatrix,
@@ -339,6 +351,10 @@ pub fn choice_of(d: &ParamDef, id: &str) -> &'static str {
     if d.id == "type" && d.choices.contains(&"cross_dissolve") {
         return schemas::transition(id).map_or_else(|| choice_name(id), |s| pick(s.en, s.zh));
     }
+    // a plug-in has words of its own
+    if let Some(w) = pn_model::plug::choice_words(d, id) {
+        return intern(pick(&w.en, &w.zh));
+    }
     // "rate.24" wins over "24" where words mean different things
     if let Some(t) = table(crate::strings::CHOICES, &format!("{}.{id}", d.id)) {
         return t;
@@ -353,6 +369,9 @@ pub fn group_title(id: &str) -> Option<&'static str> {
     table(crate::strings::GROUPS, id)
 }
 pub fn group_name(id: &str) -> &'static str {
+    if let Some(w) = pn_model::plug::group_words(id) {
+        return intern(pick(&w.en, &w.zh));
+    }
     table(crate::strings::GROUPS, id).unwrap_or_else(|| intern(&words(id)))
 }
 /// (parameter, choice, English, 中文)
@@ -378,6 +397,13 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("retime", "nearest", "Nearest frame", "最近帧"),
     ("retime", "blend", "Frame blend", "帧混合"),
     ("retime", "optical_flow", "Optical flow", "光流"),
+    ("retime", "ml", "Machine learning", "机器学习"),
+    ("upscale", "2x", "2x", "2x"),
+    ("upscale", "3x", "3x", "3x"),
+    ("upscale", "4x", "4x", "4x"),
+    ("type1", "point", "Point", "点光源"),
+    ("type2", "point", "Point", "点光源"),
+    ("type3", "point", "Point", "点光源"),
     ("flow_range", "small", "Small", "小"),
     ("flow_range", "medium", "Medium", "中"),
     ("flow_range", "large", "Large", "大"),
@@ -388,16 +414,32 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("stab_mode", "translation", "Position", "位置"),
     ("stab_mode", "similarity", "Position, rotation, size", "位置、旋转和大小"),
     ("stab_mode", "perspective", "Perspective", "透视"),
+    ("sphere", "off", "Picture", "画面"),
+    ("sphere", "view", "Flat view", "平面视角"),
+    ("sphere", "turn", "Turned", "转向"),
+    ("sphere", "place", "Placed in 360", "放入 360"),
+    ("projection", "auto", "Auto", "自动"),
+    ("projection", "flat", "Picture", "画面"),
+    ("projection", "equirect", "360 (equirectangular)", "360（等距柱状）"),
+    ("projection", "half_equirect", "180 (equirectangular)", "180（等距柱状）"),
+    ("stab_mode", "gyro", "Recorded motion", "录制的运动数据"),
     ("range", "video", "Video", "视频"),
     ("range", "full", "Full", "全"),
     ("mode", "inherit", "Inherit", "继承"),
     ("mode", "managed", "Managed", "托管"),
     ("mode", "lut", "LUT", "LUT"),
     ("mode", "bypass", "Bypass", "旁路"),
+    ("mode", "space", "Colour space", "色彩空间"),
+    ("mode", "display", "Display and view", "显示设备与视图"),
+    ("mode", "look", "Look", "风格"),
+    ("mode", "file", "File", "文件"),
+    ("mode", "cdl", "CDL", "CDL"),
+    ("interpolation", "default", "As the file says", "按文件设置"),
     ("drt", "pounce", "Pounce", "Pounce"),
     ("drt", "filmic", "Filmic", "Filmic"),
     ("drt", "aces", "ACES tone", "ACES 影调"),
     ("drt", "aces2", "ACES 2.0", "ACES 2.0"),
+    ("drt", "ocio", "OpenColorIO", "OpenColorIO 配置"),
     ("drt", "hue", "True hue", "保色相"),
     ("sdr_to_hdr", "direct", "As it is", "原样"),
     ("sdr_to_hdr", "expand", "Expanded", "扩展"),
@@ -484,6 +526,48 @@ pub fn choices(d: &'static ParamDef) -> &'static [Choice<'static>] {
     let one = |(i, x): (usize, &&'static str)| Choice::new(x, choice_of(d, x)).curve(curve_of(d, i).map_or(&[], |v| Box::leak(v.into_boxed_slice())));
     C.with_borrow_mut(|c| *c.entry(key).or_insert_with(|| Box::leak(d.choices.iter().enumerate().map(one).collect::<Vec<_>>().into_boxed_slice())))
 }
+/// A kind that is none of the choices of its definition: a place after them.
+pub fn beyond(d: &ParamDef, v: &serde_json::Value) -> [f32; 4] {
+    match v.as_str() {
+        Some(k) if d.ty == ParamType::Choice => [(d.choices.len() as u32 + (pn_base::hash64(k.as_bytes(), 0) % 4096) as u32) as f32, 0.0, 0.0, 0.0],
+        _ => d.def,
+    }
+}
+/// The kinds that a row offers: those of its definition, the plug-ins that run, and what it is now when it is none of them (with its place). None: those of its
+/// definition are all there are.
+pub fn kinds(d: &'static ParamDef, now: &str, name: impl FnOnce() -> String) -> Option<(&'static [Choice<'static>], Option<usize>)> {
+    use pn_model::plug;
+    let known = d.choices.iter().position(|c| *c == now);
+    let kind = match d.id {
+        "generator" => plug::Kind::Generator,
+        "type" if d.choices.contains(&"cross_dissolve") => plug::Kind::Transition,
+        _ => return None,
+    };
+    if known.is_some() && !plug::any() {
+        return None;
+    }
+    let mut more: Vec<(String, String)> = plug::all().iter().filter(|p| p.runs() && p.schema.id == p.key && plug::schema(&p.key, kind).is_some()).map(|p| (p.key.clone(), pick(p.schema.en, p.schema.zh).to_string())).collect();
+    if known.is_none() && !more.iter().any(|m| m.0 == now) {
+        more.push((now.into(), name()))
+    }
+    if more.is_empty() {
+        return None;
+    }
+    type Made = (bool, usize, Vec<(String, String)>, &'static [Choice<'static>]);
+    thread_local! { static C: RefCell<Vec<Made>> = RefCell::default(); }
+    let list = C.with_borrow_mut(|v| {
+        let key = (zh(), d.choices.as_ptr() as usize);
+        if let Some(x) = v.iter().find(|x| (x.0, x.1) == key && x.2 == more) {
+            return x.3;
+        }
+        let mut l = choices(d).to_vec();
+        l.extend(more.iter().map(|(k, n)| Choice::new(intern(k), intern(n))));
+        let l: &'static [Choice<'static>] = Box::leak(l.into_boxed_slice());
+        v.push((key.0, key.1, more, l));
+        l
+    });
+    Some((list, known.or_else(|| list.iter().position(|c| c.key == now))))
+}
 /// A course over time at even steps, for rows that show it.
 pub fn sampled(f: impl Fn(f32) -> f32) -> Vec<f32> {
     (0..=32).map(|i| f(i as f32 / 32.0)).collect()
@@ -535,6 +619,7 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
     } else if p == Pick::MatteOf {
         of_job().map_or(String::new(), |q| keyed_nodes(&q).into_iter().map(|(k, n)| format!("{k} {n}\u{1}")).collect())
     } else if matches!(p, Pick::Tracks | Pick::Keys) { s.and_then(|s| s.seq()).map_or(String::new(), |q| q.audio.iter().map(|t| format!("{} {}\u{1}", t.id, t.name)).collect()) } else { String::new() };
+    let tracks = if matches!(p, Pick::OcioSpace | Pick::OcioDisplay | Pick::OcioView | Pick::OcioLook) { s.map_or(String::new(), |s| s.f.p.color.ocio.clone()) } else { tracks };
     let pics: String = if matches!(p, Pick::Pictures | Pick::Responses) { of_pool(p, s).into_iter().map(|(k, n)| format!("{k}\u{1}{n}\u{1}")).collect() } else { String::new() };
     let key = (p, zh(), format!("{cur}\u{0}{auto}\u{0}{fonts}{tracks}{pics}"));
     if let Some(x) = C.with_borrow(|c| c.get(&key).copied()) {
@@ -548,6 +633,7 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
         Pick::Input => {
             let mut v = vec![Choice::new("", intern(&auto_text))];
             v.extend(spaces(&|s| s.cat == Cat::Camera));
+            v.extend(crate::pipeline::closed_choices());
             v.extend(spaces(&|s| s.cat == Cat::Display));
             v.extend(spaces(&|s| matches!(s.cat, Cat::Working | Cat::Linear)));
             v
@@ -569,6 +655,27 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
             v.extend(spaces(&|_| true));
             v
         }
+        Pick::OcioSpace | Pick::OcioDisplay | Pick::OcioView | Pick::OcioLook => {
+            let mut v = vec![Choice::new("", tr(if p == Pick::OcioSpace { "ui.auto" } else { "ui.none" }).text)];
+            if let Some(c) = s.and_then(|s| pn_render::ocio::config(&s.f.p.color.ocio).ok()) {
+                let mut add = |n: &str, sub: &str| v.push(Choice::new(intern(n), intern(n)).sub(intern(sub)));
+                match p {
+                    Pick::OcioSpace => c.spaces.iter().filter(|x| !c.inactive.contains(&x.name)).for_each(|x| add(&x.name, &x.family)),
+                    Pick::OcioDisplay => c.shown_displays().iter().for_each(|d| add(&d.name, "")),
+                    Pick::OcioLook => c.looks.iter().for_each(|l| add(&l.name, &l.space)),
+                    _ => {
+                        let mut seen: Vec<&str> = vec![];
+                        for x in c.shown_displays().iter().flat_map(|d| c.shown_views(d)) {
+                            if !seen.contains(&x.name.as_str()) {
+                                seen.push(&x.name);
+                                add(&x.name, "")
+                            }
+                        }
+                    }
+                }
+            }
+            v
+        }
         Pick::Fonts => {
             font_choices(fonts_list())
         }
@@ -581,6 +688,11 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
             let mut v = vec![Choice::new("", intern(&auto_text))];
             v.extend(spaces(&|s| s.cat == Cat::Display));
             v.extend(spaces(&|s| matches!(s.cat, Cat::Working | Cat::Linear)));
+            v
+        }
+        Pick::Target => {
+            let mut v = vec![Choice::new("", tr("trims.own").text)];
+            v.extend(s.into_iter().flat_map(|s| &s.f.p.targets).map(|t| Choice::new(intern(&t.name), intern(&t.name)).sub(intern(pn_color::find_space(&t.output).map_or("", crate::said::space)))));
             v
         }
         Pick::TagPrimaries | Pick::TagTransfer | Pick::TagMatrix => {
@@ -707,6 +819,10 @@ pub fn fonts_ready() -> usize {
         });
     });
     FONTS.get().map_or(0, Vec::len)
+}
+/// Installed families; none until they have been read, which asking begins.
+pub fn families() -> std::sync::Arc<Vec<pn_render::titles::FontFamily>> {
+    if fonts_ready() == 0 { Default::default() } else { pn_render::titles::fonts() }
 }
 /// Until the fonts have been read the list says so.
 fn font_choices(fonts: &'static [(String, String)]) -> Vec<Choice<'static>> {

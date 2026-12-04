@@ -11,14 +11,14 @@ pub(super) fn tool() -> ToolDef {
         ops: &["set", "add", "toggle", "replace", "copy", "remove", "find", "check", "default", "preset_save", "preset_apply", "list", "add_all"],
         desc: "Transitions on cuts. A cut is an edit: \"clip:12.head\" (between the previous clip and clip:12; .tail where nothing follows). Every op takes edits:[...] or clips + edge. \
 op=set(edits, type?, dur?, align?, values?, handles?) puts this one there, instead of what was there ; add(clips | edits | track, from?, to?) puts one on every cut between these clips (none of them touch: on the cuts at their edges; a track: all its cuts) that has none yet, says what it skipped (add_all: on every cut, also where there is one) ; toggle(edits, to? cut|dissolve|smooth, type?, dur?) goes cut → dissolve (type, cross_dissolve when nothing is said) → smooth cut → cut, one that is there keeps its length and place ; replace(type, with_type?, edits | clips | track | everywhere) changes the kind of the transitions that are there and keeps length, place, easing and what the new kind also has ; copy(from: transition:12.head, edits) the same type, length, place and parameters on other cuts ; remove(edits) ; find(type?, track?, from?, to?) lists transitions with their length, place and missing media ; check(edits) how much media there is beside each cut and the longest transition without missing media, smooth:true also how much of the picture a smooth cut can follow (the rest dissolves) ; default(type?, dur?, align?, values?, sound?, reset?) the person's preference, which only the interface reads: set and add without a type are ALWAYS a cross dissolve of 1 s centred on the cut (audio_fade on sound tracks), and the reply lists under assumed what was not said ; preset_save(from, name) / preset_apply(preset own:3, edits) keep type, length, place, easing and parameters for all projects ; list(type?, text?) kinds with their parameters. \
-align: start (at the cut), center, end, or 0..1 = share before the cut. handles says what happens where media is missing: freeze (edge frame stands; that is how it is unless values say otherwise), bounce (frames beside it backwards), repeat (frames beside it again), shorten, fit (moved over the cut, then shortened), trim (clips are ripple trimmed until there is enough), skip (stays a cut). A reply says how many have too little (short), which and what is shown instead (missing_frames), and what mends it (hint). Every kind has ease (auto, linear, smooth, s_curve, ease_in, ease_out, custom with ease_from/ease_to = Bezier handles) and missing (freeze, bounce, repeat) among its values; change single values later with param_set target transition:12.head. Sound tracks use audio_fade (curve linear|equal_power|s_curve|exponential). Files that other applications read lose most of it: timeline_export says what.",
+set with type=custom takes template: a composition with two inputs or a template of one (comp op=template_save, kind=transition), or a plug-in; its published parameters are values. align: start (at the cut), center, end, or 0..1 = share before the cut. handles says what happens where media is missing: freeze (edge frame stands; that is how it is unless values say otherwise), bounce (frames beside it backwards), repeat (frames beside it again), shorten, fit (moved over the cut, then shortened), trim (clips are ripple trimmed until there is enough), skip (stays a cut). A reply says how many have too little (short), which and what is shown instead (missing_frames), and what mends it (hint). Every kind has ease (auto, linear, smooth, s_curve, ease_in, ease_out, custom with ease_from/ease_to = Bezier handles) and missing (freeze, bounce, repeat) among its values; change single values later with param_set target transition:12.head. Sound tracks use audio_fade (curve linear|equal_power|s_curve|exponential). Files that other applications read lose most of it: timeline_export says what.",
         schema: || obj(json!({
             "edits": strs("Cuts: \"clip:12.head\", \"clip:12.tail\", \"transition:12.head\"."), "clips": clips_s(), "edge": en(&["head", "tail", "both"], "Which edges of clips (default head)."),
             "type": st("Transition id, e.g. cross_dissolve, dip_to_color, morph_cut (smooth cut), wipe, push, audio_fade (op=list). Without it: cross_dissolve, always."), "with_type": st("replace: only transitions of this type."),
             "dur": dur_s("Length (without it 1 s)."), "align": json!({"description": "start | center | end, or 0..1 = share before the cut.", "type": ["string", "number"]}), "values": free("Parameters, {\"ease\": \"smooth\", \"color\": \"#ffffff\"}; duration and align may be among them."),
             "handles": en(&["freeze", "bounce", "repeat", "shorten", "fit", "trim", "skip"], "Where media is missing beside the cut (default freeze)."), "to": en(&["cut", "dissolve", "smooth"], "toggle: not the next one but this."),
             "from": st("copy, preset_save: transition:12.head. add, find: first moment."), "until": st("add, find: last moment."), "preset": st("own:3"), "name": st("Name of the preset."), "overwrite": boolean("preset_save: replace the preset of this name (library op=restore puts the old one back)."), "text": st("list: filter."),
-            "track": st("add, replace, find: all cuts of this track."), "everywhere": boolean("replace: on all tracks."), "smooth": boolean("check: look at the pictures too."), "sound": boolean("default: of sound tracks."), "reset": boolean("default: as delivered."), "timeline": tl_s()})), run }.into()
+            "track": st("add, replace, find: all cuts of this track."), "everywhere": boolean("replace: on all tracks."), "smooth": boolean("check: look at the pictures too."), "template": st("type=custom: a template of a transition (name in the library, or file), comp:5, plug:<id>@<major>."), "media": free("type=custom: what the loaders of a template show, {\"<node or name>\": \"media:7\"}."), "sound": boolean("default: of sound tracks."), "reset": boolean("default: as delivered."), "timeline": tl_s()})), run }.into()
 }
 /// An edit: the clip and the side that a transition belongs to.
 type Edit = (Id, bool);
@@ -104,6 +104,11 @@ fn short(a: &Args) -> Result<Option<Short>> {
         "skip" => Short::Skip,
         o => bail!("handles: freeze, bounce, repeat, shorten, fit, trim or skip, not '{o}'"),
     }))
+}
+/// The type of `op=set` that is a template, a composition or a plug-in.
+const CUSTOM: &str = "custom";
+fn custom(kind: &str) -> bool {
+    kind == CUSTOM || kind.starts_with("template:")
 }
 /// What a transition is made from: the call, and where it says nothing what is delivered.
 #[derive(Clone, Default)]
@@ -203,7 +208,7 @@ impl Wish {
     }
 }
 fn kinds() -> Vec<&'static str> {
-    schemas::TRANSITIONS.iter().map(|s| s.id).collect()
+    schemas::all_transitions().map(|s| s.id).collect()
 }
 /// What was put where, in words for the caller.
 #[derive(Default)]
@@ -327,7 +332,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         let one = |s: &'static ParamSchema| {
             json!({"type": s.id, "name": s.en, "name_zh": s.zh, "category": s.category, "params": s.defs.iter().map(|d| super::params::describe(s, d)).collect::<Vec<_>>()})
         };
-        let v: Vec<Value> = schemas::TRANSITIONS.iter().filter(hit).map(one).collect();
+        let v: Vec<Value> = schemas::all_transitions().filter(hit).map(one).collect();
         ensure!(!v.is_empty(), "no transition like that. Available: {}", kinds().join(", "));
         return Ok(json!({"transitions": v}).into());
     }
@@ -394,6 +399,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let from = a.need("from")?;
             let e = edit_of(app, &seq, from)?;
             let t = at(&seq, e).with_context(|| format!("there is no transition at {from}"))?;
+            ensure!(t.comp == 0, "a composition is kept with comp op=template_save, not as a preset of a transition");
             let named = a.str("name").map(str::to_string).or(schemas::transition(&t.kind).map(|s| s.en.to_string())).unwrap_or_default();
             let taken: Vec<String> = lib::shelf().own.iter().filter(|o| o.kind == "transition" && o.name == named.trim()).map(|o| o.key()).collect();
             if !taken.is_empty() {
@@ -420,6 +426,54 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let how = short(a)?;
     let mut told = Told::default();
     let (o, info) = match a.op() {
+        "set" | "add" if a.str("type").is_some_and(custom) => {
+            let list = edits(app, &seq, a, true)?;
+            let wish = Wish { kind: None, ..Wish::of(a, rate)? };
+            if let Some(e) = list.iter().find(|e| sound(&seq, **e)) {
+                bail!("{} is of sound: sound has audio_fade", name(*e))
+            }
+            let of_library = a.str("type").and_then(|t| t.strip_prefix("template:"));
+            let named = match of_library {
+                Some(n) => n.to_string(),
+                None => a.str("template").context("type=custom takes template: a template of a transition (a name of the library, or a file), comp:5, or plug:<id>@<major>")?.to_string(),
+            };
+            let given = a.get("media").and_then(Value::as_object).cloned().unwrap_or_default();
+            let made = a.str("type") == Some(CUSTOM) && named.starts_with(pn_model::plug::PLUG);
+            let comp = match named.strip_prefix("comp:") {
+                Some(_) => Some(super::comp::comp_id(app, &Args::new(json!({"comp": named}))?)?),
+                None => None,
+            };
+            if let Some(g) = comp.and_then(|c| app.project().comp(c).cloned()) {
+                ensure!(g.role == pn_model::comp::CompRole::Transition || g.nodes.iter().any(|n| n.kind == "input" && n.stream == 1), "comp:{} is no transition: it has no second input (comp op=add, kind=input; comp op=set, values={{\"stream\": 1}})", g.id);
+                ensure!(given.is_empty(), "media fills the loaders of a template, not those of a composition of the project")
+            }
+            let template = if made || comp.is_some() { None } else { Some(super::title_templates::of_use(&named, of_library.is_none(), super::title_templates::Use::Transition)?) };
+            app.mutate(a, "Transition", |p| {
+                let mut t = match (&template, comp) {
+                    _ if made => {
+                        let key = super::plug::found(&named)?;
+                        Transition { kind: key, ..Default::default() }
+                    }
+                    (Some(t), _) => Transition { kind: pn_model::transition::COMP.into(), comp: super::title_templates::comp_of(p, t, &given)?, ..Default::default() },
+                    (None, c) => Transition { kind: pn_model::transition::COMP.into(), comp: c.unwrap_or(0), ..Default::default() },
+                };
+                let s = pn_model::transition::schema(p, &t).with_context(|| format!("'{}' is no transition", t.kind))?;
+                // as long as it was made, where nothing is said
+                let own = p.comp(t.comp).map_or(Time::SECOND, |g| if g.duration.0 > 0 { g.duration } else { Time::SECOND });
+                (t.dur, t.align) = (wish.dur.unwrap_or(own), wish.align.unwrap_or(0.5));
+                for (k, x) in &wish.values {
+                    value::set(&mut t.params, s, k, x, None, None)?
+                }
+                // a composition that shows this timeline cannot be in it
+                if t.comp != 0 {
+                    ed::mutate_comp(p, t.comp, |_, _| Ok(()))?
+                }
+                for e in &list {
+                    told.put(p, sid, *e, t.clone(), how)?
+                }
+                Ok(std::mem::take(&mut told))
+            })?
+        }
         "add" | "add_all" => {
             let list = match (a.get("edits").is_some(), a.get("clips").is_some()) {
                 (true, _) => edits(app, &seq, a, true)?,

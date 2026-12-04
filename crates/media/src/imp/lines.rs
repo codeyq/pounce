@@ -1,15 +1,47 @@
-//! Pictures of H.264 that Pounce decoded one after the other (`intra`): what comes in another order than it is shown needs those beside it, and who goes backwards
+//! Pictures of H.264, AV1 and VP9 that Pounce decoded one after the other (`intra`): what comes in another order than it is shown needs those beside it, and who goes backwards
 //! over a group needs all of it. What all clips keep of them is counted in the budget of decoded pictures, and has its share of it: what was used longest ago goes
 //! first, and a clip that is being played keeps what its next picture needs.
 use super::cache::cache;
+use super::soft;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+/// What decodes them.
+pub enum Stream {
+    Avc(pn_avc::Stream),
+    Soft(soft::Stream),
+}
+impl Stream {
+    fn bytes(&self) -> usize {
+        match self {
+            Stream::Avc(s) => s.bytes(),
+            Stream::Soft(s) => s.bytes(),
+        }
+    }
+}
+pub enum Picture {
+    Avc(pn_avc::Picture),
+    Soft(soft::Picture),
+}
+impl Picture {
+    fn bytes(&self) -> usize {
+        match self {
+            Picture::Avc(p) => p.bytes(),
+            Picture::Soft(p) => p.bytes(),
+        }
+    }
+    pub fn soft(&self) -> Option<soft::Picture> {
+        match self {
+            Picture::Soft(p) => Some(p.clone()),
+            Picture::Avc(_) => None,
+        }
+    }
+}
 /// Pictures of a stream that were decoded one after the other.
 pub struct Line {
-    pub stream: pn_avc::Stream,
+    pub stream: Stream,
     /// The sample that it began with, the last one that a group begins with, and the sample that comes next.
     pub from: u32,
     pub sync: u32,
@@ -17,12 +49,12 @@ pub struct Line {
     /// One of the pictures of this group was damaged; one of the group before.
     pub bad: bool,
     pub before: bool,
-    pub kept: VecDeque<(u32, pn_avc::Picture, bool)>,
+    pub kept: VecDeque<(u32, Picture, bool)>,
 }
 impl Line {
-    pub fn new(sets: pn_avc::Sets, start: u32) -> Line {
+    pub fn new(stream: Stream, start: u32) -> Line {
         Line {
-            stream: pn_avc::Stream::new(sets),
+            stream,
             from: start,
             sync: start,
             next: start,
@@ -35,12 +67,24 @@ impl Line {
     fn bytes(&self) -> u64 {
         (self.stream.bytes() + self.kept.iter().map(|k| k.1.bytes()).sum::<usize>()) as u64
     }
+    /// The sample went in, and its picture did not come yet.
+    fn under_way(&self, sample: u32) -> bool {
+        matches!(&self.stream, Stream::Soft(s) if s.has_under_way(sample))
+    }
+    /// Pictures that it keeps however little room there is.
+    fn least(&self) -> usize {
+        match &self.stream {
+            Stream::Avc(_) => LEAST,
+            // (what is under way comes before it is asked for)
+            Stream::Soft(s) => s.ahead() as usize + 1,
+        }
+    }
 }
 /// Places of a stream that are gone on from, and pictures that each of them keeps: enough for those that come in another order, and for going backwards over a
 /// group.
 const LINES: usize = 3;
-const KEPT: usize = 16;
-/// Pictures that a line keeps however little room there is: a frame of H.264 is shown at most so many pictures after it was decoded (max_num_reorder_frames of
+pub const KEPT: usize = 16;
+/// Pictures that a line of H.264 keeps however little room there is: a frame of H.264 is shown at most so many pictures after it was decoded (max_num_reorder_frames of
 /// the levels that such recordings have, Annex E).
 const LEAST: usize = 4;
 /// A clip that nothing was asked of for so long is not being played.
@@ -121,7 +165,7 @@ impl Lines {
         let l = &mut self.list;
         let at = l
             .iter()
-            .position(|l| l.kept.iter().any(|k| k.0 == sample))
+            .position(|l| l.kept.iter().any(|k| k.0 == sample) || l.under_way(sample))
             .or_else(|| l.iter().position(|l| l.from <= start && (start..=sample).contains(&l.next)));
         Ok(match at {
             Some(k) => l.remove(k),
@@ -144,13 +188,13 @@ impl Lines {
             self.list.remove(0);
             return true;
         }
-        let Some(l) = self.list.last_mut().filter(|l| l.kept.len() > LEAST) else { return false };
+        let Some(l) = self.list.last_mut().filter(|l| l.kept.len() > l.least()) else { return false };
         l.kept.pop_front();
         true
     }
 }
 impl Line {
-    pub fn keep(&mut self, sample: u32, p: pn_avc::Picture, bad: bool) {
+    pub fn keep(&mut self, sample: u32, p: Picture, bad: bool) {
         if self.kept.len() >= KEPT {
             self.kept.pop_front();
         }

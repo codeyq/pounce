@@ -61,6 +61,8 @@ impl Encoded {
 pub trait Output: Send + Sync {
     fn encoded(&self, r: std::result::Result<Encoded, i32>);
 }
+/// The second picture of a frame of two eyes is held under the number of the frame with this in it.
+const OTHER: i64 = 1 << 62;
 /// Source buffers kept beyond their callback.
 const SPENT: usize = 3;
 /// Pause between tearing a session down and touching the encoder again.
@@ -118,7 +120,10 @@ unsafe extern "C-unwind" fn on_encoded(
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| cb.out.encoded(r)))).is_err() {
         loge!("media", "internal error while receiving an encoded frame")
     }
-    let free = cb.held.lock().landed(frame as i64);
+    let free = {
+        let mut h = cb.held.lock();
+        (h.landed(frame as i64), h.landed(frame as i64 ^ OTHER))
+    };
     drop(free);
 }
 fn is_sync(sb: &CMSampleBuffer) -> bool {
@@ -158,6 +163,8 @@ pub fn codec_type(c: VideoCodec) -> u32 {
         Prores422Hq => b"apch",
         Prores4444 => b"ap4h",
         Prores4444Xq => b"ap4x",
+        Av1 | Av1Ten => b"av01",
+        Vp9 | Vp9Ten => b"vp09",
     })
 }
 /// What decides about the size of a file.
@@ -236,6 +243,9 @@ pub fn level_problem(s: &WriterSettings) -> Option<String> {
     const LEVELS: [(u8, u64, u64, u64); 7] = [(31, 108_000, 3600, 14_000), (40, 245_760, 8192, 20_000), (41, 245_760, 8192, 50_000), (42, 522_240, 8704, 50_000), (50, 589_824, 22_080, 135_000), (51, 983_040, 36_864, 240_000), (52, 2_073_600, 36_864, 240_000)];
     if s.codec != VideoCodec::H264 {
         let what = if s.level > 0 { "level" } else { "profile" };
+        if s.codec.is_soft() {
+            return (s.level > 0 || s.profile != Profile::Auto).then(|| format!("{what} is of H.264; AV1 and VP9 have the profile of their depth"));
+        }
         return (s.level > 0 || s.profile != Profile::Auto).then(|| format!("{what} is of H.264; H.265 has the profile of its depth and the lowest level that fits"));
     }
     if s.level == 0 {
@@ -288,6 +298,28 @@ pub fn light_bytes(max_cll: f32, max_fall: f32) -> [u8; 4] {
         o[1] = 1
     }
     o
+}
+/// Places of the content light level in the metadata of a temporal unit of AV1 (AV1 Bitstream and Decoding Process Specification 1.0.0, 5.3, 5.8: metadata_type 1).
+pub fn light_places_av1(d: &[u8]) -> Vec<usize> {
+    let (mut at, mut out) = (0usize, vec![]);
+    while let Some(h) = d.get(at).copied().filter(|h| h & 0x82 == 2) {
+        at += 1 + (h >> 2 & 1) as usize;
+        let mut n = 0usize;
+        for i in 0..8 {
+            let Some(b) = d.get(at).copied() else { return out };
+            at += 1;
+            n |= ((b & 127) as usize) << (i * 7);
+            if b & 128 == 0 {
+                break;
+            }
+        }
+        if h >> 3 & 15 == 5 && n >= 5 && d.get(at) == Some(&1) {
+            out.push(at + 1);
+        }
+        let Some(next) = at.checked_add(n) else { return out };
+        at = next;
+    }
+    out
 }
 /// Places of the content light level in the SEI messages of an HEVC access unit (length-prefixed units, 4 bytes each).
 pub fn light_places(d: &[u8]) -> Vec<usize> {
@@ -408,6 +440,23 @@ impl Encoder {
         let without = if s.two_passes { super::twice::left_out(s) } else { &[] };
         // (the cap of every second is the program's own; the mode of quality refuses it, macOS 27.0.1: -17691)
         const LIMIT: &[&str] = super::twice::LEFT_OUT[1];
+        if s.eyes.is_some() {
+            // what the program asks for by itself stands in the way of two layers: no more of it is left out than has to be
+            let mut first = None;
+            for b_frames in [s.b_frames, false] {
+                let s = WriterSettings { b_frames, ..s.clone() };
+                for without in super::twice::LEFT_OUT {
+                    match Encoder::begin(&s, out.clone(), turn()?, without) {
+                        Ok(x) => {
+                            logi!("media", "{:?} of both eyes begins without {without:?}, B-frames {b_frames}", s.codec);
+                            return Ok(x);
+                        }
+                        Err(e) => first = first.or(Some(e)),
+                    }
+                }
+            }
+            return Err(first.unwrap_or_else(|| anyhow!("no encoder of both eyes")));
+        }
         match Encoder::begin(s, out.clone(), turn()?, without) {
             Err(e) if s.multi_pass && without.is_empty() && matches!(coding(s).rate, RateControl::Average { .. }) => match Encoder::begin(s, out, turn()?, LIMIT) {
                 Ok(x) => {
@@ -519,6 +568,18 @@ impl Encoder {
             }
             if !prores {
                 self.set("profile", kVTCompressionPropertyKey_ProfileLevel, profile(s).as_ref(), true)?;
+                if let Some(e) = &s.eyes {
+                    let pair = || CFArray::from_retained_objects(&[cfnum32(0), cfnum32(1)]);
+                    let (layers, views, eyes) = (pair(), pair(), pair());
+                    self.set("layers of both eyes", kVTCompressionPropertyKey_MVHEVCVideoLayerIDs, layers.as_opaque().as_ref(), true)?;
+                    self.set("views of both eyes", kVTCompressionPropertyKey_MVHEVCViewIDs, views.as_opaque().as_ref(), true)?;
+                    self.set("which view is which eye", kVTCompressionPropertyKey_MVHEVCLeftAndRightViewIDs, eyes.as_opaque().as_ref(), true)?;
+                    self.set("left eye", kVTCompressionPropertyKey_HasLeftStereoEyeView, cfbool(true), false)?;
+                    self.set("right eye", kVTCompressionPropertyKey_HasRightStereoEyeView, cfbool(true), false)?;
+                    if e.baseline > 0 {
+                        self.set("baseline", kVTCompressionPropertyKey_StereoCameraBaseline, cfnum(e.baseline as i64).as_ref(), false)?;
+                    }
+                }
                 if s.codec == VideoCodec::H264 && s.profile != Profile::Baseline {
                     self.set("CABAC", kVTCompressionPropertyKey_H264EntropyMode, kVTH264EntropyMode_CABAC.as_ref(), false)?;
                 }
@@ -638,6 +699,48 @@ impl Encoder {
             drop(free);
         }
         check(r, &format!("encoding frame {frame}"))
+    }
+    /// Submits both pictures of a frame: the layer of the left eye is the one that everybody sees.
+    pub fn encode_eyes(&self, frame: i64, left: &PixelBuffer, right: &PixelBuffer, pts: CMTime, dur: CMTime) -> Result<()> {
+        for pb in [left, right] {
+            ensure!(pb.format() == self.format && (pb.width(), pb.height()) == self.size, "expected two {}x{} '{}' buffers", self.size.0, self.size.1, fourcc_str(self.format));
+        }
+        // SAFETY: cb lives as long as self.
+        let held = unsafe { &(*self.cb).held };
+        ensure!(!held.lock().contains(left) && !held.lock().contains(right), "this buffer is still being encoded");
+        for (k, v) in &self.color {
+            for pb in [left, right] {
+                // SAFETY: tagging buffers we own with constant keys.
+                unsafe { pb.cf().set_attachment(k, v.as_ref(), CVAttachmentMode::ShouldPropagate) }
+            }
+        }
+        // SAFETY: constant categories; the tags are copied into the collections, which the array keeps.
+        let group = unsafe {
+            let tags = |layer: i64, eye: CMTag| -> Result<CFRetained<CMTagCollection>> {
+                let t = [CMTag::with_s_int64_value(CMTagCategory::VideoLayerID, layer), eye];
+                let mut p: *const CMTagCollection = std::ptr::null();
+                check(CMTagCollection::create(None, t.as_ptr(), t.len() as _, NonNull::from(&mut p)), "naming a picture of two eyes")?;
+                own(p as *mut CMTagCollection).context("no tags")
+            };
+            let of = [tags(0, kCMTagStereoLeftEye)?, tags(1, kCMTagStereoRightEye)?];
+            let tags = CFArray::from_retained_objects(&of);
+            let pics = CFArray::from_objects(&[left.cf(), right.cf()]);
+            let mut p: *mut CMTaggedBufferGroup = std::ptr::null_mut();
+            check(CMTaggedBufferGroup::create(None, tags.as_opaque(), pics.as_opaque(), NonNull::from(&mut p)), "joining two pictures")?;
+            own(p).context("no group of pictures")?
+        };
+        held.lock().flying.push((frame, left.clone()));
+        held.lock().flying.push((frame ^ OTHER, right.clone()));
+        // SAFETY: valid session and group; its buffers are retained until the callback.
+        let r = unsafe { self.s.encode_multi_image_frame(&group, pts, dur, None, frame as *mut c_void, std::ptr::null_mut()) };
+        if r != 0 {
+            let free = {
+                let mut h = held.lock();
+                (h.landed(frame), h.landed(frame ^ OTHER))
+            };
+            drop(free);
+        }
+        check(r, &format!("encoding both eyes of frame {frame}"))
     }
     /// Two passes, which nothing but `WriterSettings::two_passes` asks for: what the first one finds is kept by the system, in a file that goes with the
     /// session.

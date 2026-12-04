@@ -13,7 +13,7 @@ pub fn same_language(a: &str, b: &str) -> bool {
     let whole = |t: &str| t.contains('-');
     a == b || three(a) == three(b) && three(a) != "und" && !(whole(a) && whole(b))
 }
-fn three(language: &str) -> &str {
+pub(super) fn three(language: &str) -> &str {
     match language.split('-').next().unwrap_or("") {
         "zh" | "cmn" | "chi" => "zho",
         "yue" => "yue",

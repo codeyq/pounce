@@ -112,6 +112,12 @@ pub enum Subject {
     Objects,
     /// How near everything is, guessed from the pictures (`depth`): no cover but a map, 255 what is nearest.
     GuessedDepth,
+    /// The sky (`sky`).
+    Sky,
+    /// Points of faces: no cover but numbers (`landmarks`).
+    Faces,
+    /// Points of a surface that bends: numbers (`surface`).
+    Surface,
 }
 impl From<pn_model::OutlineOf> for Subject {
     fn from(o: pn_model::OutlineOf) -> Subject {
@@ -120,6 +126,9 @@ impl From<pn_model::OutlineOf> for Subject {
             pn_model::OutlineOf::EachPerson => Subject::EachPerson,
             pn_model::OutlineOf::Objects => Subject::Objects,
             pn_model::OutlineOf::Depth => Subject::GuessedDepth,
+            pn_model::OutlineOf::Sky => Subject::Sky,
+            pn_model::OutlineOf::Faces => Subject::Faces,
+            pn_model::OutlineOf::Surface => Subject::Surface,
         }
     }
 }
@@ -149,8 +158,16 @@ pub fn depth() -> pn_model::Outline {
     open(pn_model::OutlineOf::Depth, crate::depth::SIZE)
 }
 /// The outline of a group: everything of a kind in every clip.
+/// The points of the faces of a recording.
+pub fn faces() -> pn_model::Outline {
+    open(pn_model::OutlineOf::Faces, 128)
+}
+/// The sky of a recording.
+pub fn sky() -> pn_model::Outline {
+    open(pn_model::OutlineOf::Sky, 960)
+}
 pub fn open(of: pn_model::OutlineOf, size: u32) -> pn_model::Outline {
-    pn_model::Outline { of, at: None, frame: 0, first: 0, last: -1, size }
+    pn_model::Outline { of, first: 0, last: -1, size, ..Default::default() }
 }
 pub fn is_open(o: &pn_model::Outline) -> bool {
     o.first > o.last
@@ -175,8 +192,12 @@ pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
     let end = src.frame_count() - 1;
     ensure!(o.first <= o.last && o.first <= end, "frames {} to {} are not in the media", o.first, o.last);
     let s = SegmentOptions { subject: o.of.into(), size: o.size.clamp(128, 3840), ..Default::default() };
-    if s.subject == Subject::GuessedDepth {
-        let t = crate::depth::guess(src, media, stream, o.first, o.last.min(end), view, ctl)?;
+    if matches!(s.subject, Subject::GuessedDepth | Subject::Faces | Subject::Surface) {
+        let t = match s.subject {
+            Subject::Faces => crate::landmarks::analyze(src, media, stream, o.first, o.last.min(end), view, ctl)?,
+            Subject::Surface => crate::surface::track(src, media, stream, o, ctl)?,
+            _ => crate::depth::guess(src, media, stream, o.first, o.last.min(end), view, ctl)?,
+        };
         src.unchanged()?;
         t.keep(o)?;
         return Ok(t);
@@ -194,7 +215,7 @@ pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
 }
 /// Segments what an outline asks for and keeps its mask. `view` must be a display view.
 pub fn make(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<MaskTrack> {
-    if o.of == pn_model::OutlineOf::Depth {
+    if matches!(o.of, pn_model::OutlineOf::Depth | pn_model::OutlineOf::Faces | pn_model::OutlineOf::Surface) {
         return make_piece(src, media, stream, view, o, ctl);
     }
     let last = src.frame_count() - 1;
@@ -423,7 +444,7 @@ impl MaskTrack {
     }
     /// `media`: fingerprint the file must belong to.
     pub fn load(path: &Path, media: u64) -> Result<MaskTrack> {
-        let d = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let d = pn_base::bounded::read(path, pn_base::bounded::PICTURE).with_context(|| format!("cannot read {}", path.display()))?;
         let t = MaskTrack::from_bytes(&d).with_context(|| path.display().to_string())?;
         ensure!(t.media == media, "{} belongs to other media; analyse the clip again", path.display());
         Ok(t)
@@ -451,7 +472,7 @@ mod tests {
             t
         };
         let tracks = vec![one(1, 0, [4.0, 4.0]), one(2, 1, [12.0, 12.0])];
-        let mut o = pn_model::Outline { of: pn_model::OutlineOf::Objects, at: None, frame: 1, first: 0, last: 3, size: 128 };
+        let mut o = pn_model::Outline { of: pn_model::OutlineOf::Objects, at: None, frame: 1, first: 0, last: 3, size: 128, quad: None };
         let all = chosen(tracks.clone(), &o).unwrap();
         let there = |i: i64, x: f32, y: f32| all.get(i).unwrap().at([x / 16.0, y / 16.0]) > 0.5;
         assert!(

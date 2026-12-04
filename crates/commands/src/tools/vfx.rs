@@ -248,7 +248,7 @@ fn pull(app: &App, a: &Args) -> Result<Out> {
             }
             plates.push(p.add_sequence(q));
         }
-        let mut row = Sequence { name: all.clone(), rate: seq.rate, width: seq.width, height: seq.height, sample_rate: seq.sample_rate, output: seq.output.clone(), bin, ..Default::default() };
+        let mut row = Sequence { name: all.clone(), rate: seq.rate, width: seq.width, height: seq.height, sample_rate: seq.sample_rate, output: seq.output.clone(), sphere: seq.sphere, stereo: seq.stereo, bin, ..Default::default() };
         let (mut at, mut clips) = (Time::ZERO, vec![]);
         for (s, (_, q, _)) in plates.iter().zip(&made) {
             // whole, also where its rate is another one: up to the next frame

@@ -108,6 +108,11 @@ fn canon_ul(tail: &str, src: &str, f: &mut Found) {
     }
 }
 
+/// A curve without a formula (`pn_color::UNPUBLISHED`), where the file says that it was recorded so.
+fn closed(f: &mut Found, id: &'static str, profile: &'static str, why: &str) {
+    f.add2(id, 0.9, 0.9, profile, -1, format!("{why}: the maker publishes no formula of this curve, its own LUT is right"));
+}
+
 /// Detects the color space of the first video track (or of nothing: audio-only files give an empty result).
 pub fn detect(c: &Container, path: &Path) -> Detected {
     let Some(t) = c.nth(Kind::Video, 0) else { return Detected { range_hint: -1, ..Default::default() } };
@@ -274,13 +279,27 @@ pub fn detect(c: &Container, path: &Path) -> Detected {
         }
         let why = format!("{k}={val}");
         if lv.contains("blackmagic") && lv.contains("film") || lv == "film" && lk.contains("blackmagic") {
-            let other = ["gen 1", "gen1", "gen 2", "gen2", "gen 3", "gen3", "gen 4", "gen4", "gen 6", "gen6"].iter().any(|g| lv.contains(g));
-            if other {
-                // (pn_color::UNPUBLISHED)
-                f.add2("bmdfilm5", 0.9, 0.3, "Blackmagic Film", -1, format!("{why}: Blackmagic has published the formula of Gen 5 only, which is shown; the LUT for this camera is right"));
+            let is = |l: &[&str]| l.iter().any(|g| lv.contains(g));
+            // (pn_color::UNPUBLISHED)
+            let other = match () {
+                _ if is(&["gen 4", "gen4"]) => "bmdfilm4",
+                _ if is(&["gen 6", "gen6"]) => "bmdfilm6",
+                _ if is(&["gen 1", "gen1", "gen 2", "gen2", "gen 3", "gen3"]) => "bmdfilm3",
+                _ => "",
+            };
+            if !other.is_empty() {
+                closed(&mut f, other, "Blackmagic Film", &why);
             } else {
                 f.add2("bmdfilm5", 0.9, 0.6, "Blackmagic Film", -1, if lv.contains('5') { why } else { format!("{why}; Gen 5 assumed") });
             }
+        } else if lv.contains("blackmagic") && (lv.contains("gen 6") || lv.contains("gen6")) {
+            closed(&mut f, "bmdfilm6", "Blackmagic Gen 6", &why);
+        } else if lv.contains("z-log") || lv.contains("zlog") {
+            closed(&mut f, "zlog2", "Z-Log2", &why);
+        } else if lv.contains("vivo log") || lv.contains("vivolog") || lv.contains("vivo-log") {
+            closed(&mut f, "vivolog", "vivo Log", &why);
+        } else if lv.contains("om-log") || lv.contains("omlog") {
+            closed(&mut f, "omlog400", "OM-Log400", &why);
         } else if lv.contains("log3g10") {
             f.add("log3g10-rwg", 0.95, "Log3G10 / RWG", why);
         } else if lv.contains("davinci") && lv.contains("intermediate") {
@@ -471,6 +490,9 @@ pub fn name_hint(path: &Path) -> Option<(&'static str, &'static str, &'static st
         (&["applelog2", "apple-log2", "apple-log-2", "apple_log_2", "apple log 2"], "applelog2", "Apple Log 2"),
         (&["applelog", "apple-log", "apple_log", "apple log"], "applelog", "Apple Log"),
         (&["bmdfilm", "bmd-film", "bmd_film"], "bmdfilm5", "Blackmagic Film"),
+        (&["zlog2", "z-log2", "z_log2"], "zlog2", "Z-Log2"),
+        (&["omlog400", "om-log400", "om_log400"], "omlog400", "OM-Log400"),
+        (&["vivolog", "vivo-log", "vivo_log", "vivo log"], "vivolog", "vivo Log"),
         (&["log3g10"], "log3g10-rwg", "Log3G10"),
         (&["gplog2", "gp-log2", "gp_log2"], "gplog2", "GP-Log2"),
         (&["gplog", "gp-log", "gp_log"], "gplog", "GP-Log"),

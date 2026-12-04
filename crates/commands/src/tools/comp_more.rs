@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// Arguments of these operations.
 pub(super) fn schema() -> Value {
-    json!({
+    json!({"dur": dur_s("template_save: its length (a transition: 1 s, a picture: 5 s; an effect has that of its clip)."), "intro": dur_s("template_save: this much at the beginning is not stretched."), "outro": dur_s("template_save: this much at the end is not stretched."), 
         "pressure": nums("shape_add: how hard the points of a stroke of a paint node were pressed, 0..1."), "page": st("publish_set: where it stands in the settings."), "range": nums("publish_set: the slider, [from, to]; [0, 0] as the parameter."), "place": int("publish_set: place in the list, from 0."), "note": en(&["note", "underlay", "bookmark"], "annotate: what it is."), "mark": st("annotate: id of a note."), "text": st("annotate: what it says."), "rect": nums("annotate: x, y, width, height in the graph."), "color": st("annotate: a label colour."), "remove": boolean("annotate: takes it away."), "number": int("Version, from 1."), "on": boolean("cache: keep or not."), "code": st("check: a program of a custom node."), "script": st("add: a custom node of the library."), "at_xy": nums("pick: a place, 0..1 of the frame."), "names": strs("pick: names or ids."), "add": boolean("pick: in (default) or out."), "lines": json!({"type": "array", "items": {"type": "array"}, "description": "calibrate: lines of points."})
     })
 }
@@ -132,12 +132,15 @@ pub(super) enum More {
     Pick(Id, String),
     /// k1, k2 of a lens.
     Lens(Id, [f64; 2], f64),
+    /// A file of things in space.
+    Model(super::comp_space::Model),
     /// Layers of a file: its media item (of the project, or a new one), name, numbers instead of colours.
     Layers(Vec<(Result<Id, MediaItem>, String, bool)>),
 }
 pub(super) fn ready(app: &App, a: &Args, c: &Comp, op: &str) -> Result<Option<More>> {
     Ok(Some(match op {
         "publish_set" | "annotate" | "instance" | "independent" | "version_add" | "version_choose" | "version_remove" | "cache" => More::Plain,
+        "import_3d" => More::Model(super::comp_space::model(a)?),
         "pick" => {
             let (_, n, path) = crypto_node(app, a)?;
             let m = pn_render::comp::crypto::of(&path)?;
@@ -225,6 +228,7 @@ pub(super) fn ready(app: &App, a: &Args, c: &Comp, op: &str) -> Result<Option<Mo
 pub(super) fn write(p: &mut Project, id: Id, group: Id, a: &Args, m: &More, _at: Time, pos: Option<[f32; 2]>) -> Result<Value> {
     let op = a.op();
     Ok(match m {
+        More::Model(m) => super::comp_space::import(p, id, group, a, m, pos)?,
         More::Pick(n, list) => {
             let t = list.clone();
             ed::mutate_comp(p, id, |_, c| {

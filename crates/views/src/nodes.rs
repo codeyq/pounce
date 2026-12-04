@@ -431,7 +431,8 @@ fn can_connect(g: &Grade, from: &Card, to: &Card, key: bool) -> Result<(), Strin
 }
 fn fx_menu() -> Menu {
     let mut cats: Vec<&'static str> = vec![];
-    for s in schemas::VIDEO_FX.iter() {
+    let all: Vec<_> = schemas::all_video_fx().collect();
+    for s in &all {
         if !cats.contains(&s.category) {
             cats.push(s.category);
         }
@@ -439,8 +440,8 @@ fn fx_menu() -> Menu {
     let mut m = Menu::new();
     for c in cats {
         let mut sub = Menu::new();
-        for s in schemas::VIDEO_FX.iter().filter(|s| s.category == c) {
-            sub = sub.item(&format!("fx:{}", s.id), schema_name(s));
+        for s in all.iter().filter(|s| s.category == c) {
+            sub = sub.item(&format!("fx:{}", s.id), schema_name(s)).unavailable(crate::plugs::why_not(s.id).as_deref());
         }
         m = m.sub(crate::params::group_name(c), sub);
     }

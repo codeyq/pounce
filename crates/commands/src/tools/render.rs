@@ -482,7 +482,7 @@ fn plan(app: &App, a: &Args, p: &Project, draft: bool) -> Result<Plan> {
         let dir = Path::new(&f).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         j.params.set_text("location", &dir);
         j.params.set_text("file_name", file_stem(&f));
-        if matches!(ext.as_str(), "mov" | "mp4") {
+        if pn_model::schemas_job::CONTAINERS.contains(&ext.as_str()) {
             j.params.set_json(schemas::job(), "container", &json!(ext), None)?
         }
         ensure!(jobs::output_path(&j, p, &seq) == Path::new(&f), "'{}' cannot be written with these settings: the extension would be .{}", file_name(&f), jobs::extension(&j.params));

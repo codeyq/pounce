@@ -1015,6 +1015,7 @@ fn every_effect_stays_in_its_outline() {
             "corner_pin" => json!({"top_left": [0.1, 0.12], "top_right": [0.85, 0.02], "bottom_left": [0.04, 0.9], "bottom_right": [0.95, 0.8]}),
             "color_space_transform" => json!({"in_space": "rec709", "out_space": "slog3-sgamut3cine"}),
             "lut" => json!({"path": "builtin:teal_orange"}),
+            "ocio" => json!({"mode": "cdl", "slope": [1.2, 1.0, 0.8], "saturation": 0.7}),
             "matte_tools" => json!({"low": 0.1, "high": 0.4, "gamma": 2.0, "invert": true}),
             "chromatic_correction" => json!({"red": 12, "blue": -12}),
             "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
@@ -1022,7 +1023,9 @@ fn every_effect_stays_in_its_outline() {
             "flicker_removal" | "gamut_compress" | "background_fill" => continue,
             // what lies outside of its outlines is what it takes away (b_clip_masks.rs)
             "mask" => continue,
-            _ => json!({}),
+            // these lie in their outlines by themselves, look at other moments, or have nothing to do here (b_repair.rs, b_found.rs)
+            "patch" | "remove" | "dust" | "repair_frame" | "sky" => continue,
+            _ => found_active(s.id).unwrap_or(json!({})),
         };
         let e = effect(s.id, v);
         let full = shot(vec![e.clone()]);

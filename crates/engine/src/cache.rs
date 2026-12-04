@@ -8,6 +8,7 @@ pub mod deliver;
 mod gate;
 pub mod owners;
 pub mod pack;
+pub mod parts;
 pub mod ram;
 pub mod settings;
 pub mod store;
@@ -24,12 +25,12 @@ use pn_gpu::*;
 use pn_model::*;
 use pn_render::identity::{Identity, Key};
 use pn_render::*;
-pub use settings::{Mode, Scale, Settings};
+pub use settings::{Format, Mode, Scale, Settings};
 pub use worker::Made;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use store::Store;
 pub use survey::{Cost, Span, Status, What};
@@ -143,6 +144,8 @@ pub struct Cache {
     work: Mutex<worker::Work>,
     work_bell: Arc<Bell>,
     by_itself: AtomicBool,
+    /// Parts are kept of some timeline.
+    parts: AtomicBool,
     /// Its settings are its own.
     alone: AtomicBool,
     reads: AtomicBool,
@@ -191,6 +194,7 @@ impl Cache {
             work: Mutex::default(),
             work_bell: Arc::default(),
             by_itself: false.into(),
+            parts: (!s.parts.is_empty()).into(),
             alone: false.into(),
             reads: false.into(),
             pack_us: 0.into(),
@@ -262,6 +266,7 @@ impl Cache {
         }
         *g = s.clone();
         drop(g);
+        self.parts.store(!s.parts.is_empty(), Release);
         *self.placed_at.lock() = None;
         let store = self.store();
         store.set_limit(s.limit(), s.reserve(store.dir()));
@@ -394,12 +399,19 @@ impl Cache {
         let (w, h) = self.settings.lock().scale.size(seq, (v.w, v.h));
         RenderOpts { quality: Quality::High, exact: true, proxy: v.proxy, ..RenderOpts::new(w, h) }
     }
+    /// What a picture is called on disk as it is written now: of every way of writing it has another name.
+    pub(crate) fn on_disk(&self, k: Key) -> Key {
+        match self.settings.lock().format.shift() {
+            0 => k,
+            n => Key([k.0[0] ^ hash64(&[n as u8], 0x66), k.0[1] ^ hash64(&[n as u8], 0x67)]),
+        }
+    }
     fn plain(view: &ViewSettings) -> bool {
         !view.raw && view.only.is_none() && view.key.is_none() && view.job.is_none() && view.fmt == fmt::RGBA16F
     }
     /// `find` would find it. Nothing is read.
-    pub fn will_show(&self, plan: &Plan, view: &ViewSettings) -> bool {
-        self.place(plan, view).is_some_and(|(k, from)| from == From::Disk || self.ram.has(k))
+    pub fn will_show(self: &Arc<Self>, plan: &Plan, view: &ViewSettings) -> bool {
+        self.place(plan, view).is_some_and(|(k, from)| from == From::Disk || self.ram.has(k)) || self.parts_alone(plan, view)
     }
     /// Where the picture is that would be shown, if it is kept.
     fn place(&self, plan: &Plan, view: &ViewSettings) -> Option<(Key, From)> {
@@ -443,11 +455,12 @@ impl Cache {
         if store.known() && store.size().pictures == 0 {
             return None;
         }
-        let o = self.opts(&plan.seq);
+        // (the plan of a timeline that is seen for a target holds it as it is seen; what its clips have for that goes with the name)
+        let o = RenderOpts { target: plan.opts.target.clone(), ..self.opts(&plan.seq) };
         if o.w < view.w || o.h < view.h {
             return None;
         }
-        let k = Plan::build(&plan.project, &plan.seq, plan.t, &o).identity().ok()?.key;
+        let k = self.on_disk(Plan::build(&plan.project, &plan.seq, plan.t, &o).identity().ok()?.key);
         (store.has(k) || (!store.known() && self.ram.has(k))).then_some(k)
     }
     /// Packing a picture that took the GPU so long fits into what is left of a frame's time.
@@ -561,11 +574,12 @@ impl Cache {
                     autorelease(|| {
                         let plan = Plan::build(&a.p, &a.seq, a.seq.rate.from_frame(f), &a.o);
                         let Ok(id) = plan.identity() else { return };
-                        if !c.ram.has(id.key)
-                            && store.has(id.key)
-                            && let Some(p) = store.get(id.key, &gpu().background)
+                        let k = c.on_disk(id.key);
+                        if !c.ram.has(k)
+                            && store.has(k)
+                            && let Some(p) = store.get(k, &gpu().background)
                         {
-                            c.ram.put(id.key, p)
+                            c.ram.put(k, p)
                         }
                     })
                 }
@@ -603,8 +617,11 @@ impl Cache {
     }
     pub fn forget(&self, seq: &SequenceRef, frames: std::ops::Range<i64>) -> store::Size {
         let (p, o, store) = (self.doc.snapshot(), self.opts(seq), self.store());
-        let keys = frames.filter_map(|f| Plan::build(&p, seq, seq.rate.from_frame(f), &o).identity().ok().map(|i| i.key));
-        let s = store.forget(keys);
+        let keys = frames.clone().filter_map(|f| Plan::build(&p, seq, seq.rate.from_frame(f), &o).identity().ok().map(|i| self.on_disk(i.key)));
+        let mut s = store.forget(keys);
+        // what is kept of the parts of it
+        let of = store.forget(self.parts_in(&p, seq, frames, &|| false).unwrap_or_default().into_iter().flat_map(|x| parts::files(x.1.of, x.1.key)));
+        (s.pictures, s.bytes) = (s.pictures + of.pictures, s.bytes + of.bytes);
         self.touched.fetch_add(1, Relaxed);
         self.changed();
         self.wake();

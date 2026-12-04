@@ -22,6 +22,16 @@ Nothing in the engine is tied to 4K60: sizes are arbitrary (16 to 16384 per side
 | 50i, 59.94i | interlaced HD: field-aware decode; motion-adaptive, linear, blended or no deinterlacing, field rate on timelines of it; field order by the file or set; 3:2 and 2:3:3:2 pulldown found and taken out |
 | 12, 15, 18 | legacy and stop motion |
 
+| Movie | Pictures | Sound | Besides |
+|---|---|---|---|
+| MOV | H.264; H.265 8 bit and 10 bit 4:2:0, 10 bit 4:2:2; ProRes Proxy, LT, 422, HQ, 4444, 4444 XQ | AAC, Apple Lossless, PCM 16, 24, 32 bit float | alpha with ProRes 4444 and H.265 8 bit; subtitles, chapters, timecode |
+| MP4 | H.264, H.265, AV1 and VP9 8 and 10 bit 4:2:0 | AAC, Apple Lossless, Opus | subtitles, chapters |
+| MKV | H.264, H.265, AV1, VP9 | AAC, Apple Lossless, Opus, PCM | subtitles, chapters, metadata |
+| WebM | AV1, VP9 | Opus | subtitles beside it |
+| HLS | H.264, H.265 4:2:0, AV1 | AAC | fragmented MP4 in segments of about six seconds, media playlist and multivariant playlist; subtitles beside it |
+
+AV1 (SVT-AV1) and VP9 (libvpx) are encoded on the processor, up to 8192 × 4352, with quality or an average or constant bit rate, in one pass. Opus is written at 48 kHz, mono and stereo, by macOS, whose encoder takes away what lies below about 60 Hz. The tags of colour, mastering display and light level are in the stream and in the container.
+
 Mixed rates on one timeline are normal: every source maps by time, with nearest, frame-blend or optical-flow conversion per clip.
 
 Fades and dissolves have the value of their curve at the middle of each frame: the first and the last frame of a fade are never nothing (the last one of a linear fade to black over 24 frames has 2 % of the picture), and only a dissolve of an odd number of frames has one that is half of each clip.
@@ -34,17 +44,25 @@ Fades and dissolves have the value of their curve at the middle of each frame: t
 | HEVC | 8/10-bit 4:2:0, 10-bit 4:2:2, 4:4:4 10-bit, alpha; 12-bit 4:2:0, 4:2:2 and 4:4:4 decoded in software, the others by the hardware | long GOP, all-intra, Dolby Vision 8.4 base layer |
 | ProRes | Proxy, LT, 422, HQ, 4444, 4444 XQ (alpha) | intra |
 | ProRes RAW, RAW HQ | the mosaic of the sensor, developed by the renderer into a log space or linear light (`raw_space`), on its own primaries or others (`raw_gamut`), with `raw_exposure`, `raw_iso`, `raw_temperature`, `raw_tint`, `raw_highlights`, `raw_demosaic`; measured with mosaics of known light, not yet with recordings | intra |
-| AV1, VP9, MPEG-4 Simple Profile, MJPEG | 8/10-bit | any; MJPEG of whole pictures and of two fields in a sample, also without its tables (Motion JPEG B is not read) |
+| AV1, VP9 | 8/10-bit 4:2:0, by the chip of the Mac where it takes them; everything else (12-bit, 4:0:0, 4:2:2, 4:4:4, sizes that the chip refuses, a Mac without it) on the processor: dav1d 1.5.4 and filmcraft-vp9 0.9, every sample of the conformance streams (`pn-media`, `soft/tests.rs`); depth and chroma stay as they are | any; damage is marked from the refused picture to the next key frame |
+| MPEG-4 Simple Profile, MJPEG | 8-bit | any; MJPEG of whole pictures and of two fields in a sample, also without its tables (Motion JPEG B is not read) |
 | MPEG-2 (XDCAM, HDV, program and transport streams) | 8-bit 4:2:0 and 4:2:2, by the system | any, interlaced |
 | DV, DVCPRO, DVCPRO 50; DVCPRO HD | 8-bit 4:1:1, 4:2:0, 4:2:2, by the system; DVCPRO HD only where a decoder is installed (Apple's Pro Video Formats), else told: size, rate and fields are known | intra |
 | Uncompressed | MOV v210, 2vuy, yuvs; AVI v210, UYVY, YUY2, I420, YV12, RGB of 1, 2, 4 and 8 bits with a palette, 16 (5 5 5, or as masks say), 24 and 32: the codes as they are; RLE, Y800 and RGBA in AVI are named and refused | |
 | DNxHD, DNxHR | 8/10/12-bit 4:2:2, 10/12-bit 4:4:4 and RGB, by Pounce (an installed decoder goes first); alpha, always by Pounce: in the rows, with the transform or without loss (SMPTE ST 2019-1:2016, amendment 1:2023; read from generated files only), and as a second picture behind each one (QuickTime); DNxHR 4:2:0 is refused | intra, interlaced HD |
 | Stills and sequences | JPEG, PNG 8/16, TIFF 8/16/float, HEIC, EXR, DPX 8/10/12/16 (filled and packed, both byte orders, lines in all eight ways; film log, log, linear and video as the header says), Cineon 10, camera JPEG; runs with holes | any size up to 16384; numbered pictures are stills, one clip when asked for (`as_sequence`, a pattern, the choice of the import panel); EXR and DPX of one size are one clip by themselves |
 | Animated pictures | GIF, PNG (APNG), WebP as clips: every picture at its own time, one pass; their number of plays is in the metadata | as stills; jumping in long ones is not measured |
+| CinemaDNG sequences | a mosaic of 8 to 16 bits, uncompressed or of lossless JPEG, strips or tiles, developed by the renderer with the settings of ProRes RAW; rate, timecode, reel. Sensors of another mosaic, three samples a place and lossy JPEG are developed by the system as photographs are | a DNG that says a rate or a timecode; gaps are named |
 | Camera RAW | NEF, ARW, DNG and what else the system develops; into a log space or linear light, on its own primaries or others (`raw_gamut`), with controls | stills and time-lapses |
-| Layers, vector graphics | PSD/PSB flattened or by layer, SVG, PDF by page | drawn at the size that is wanted |
-| Audio | AAC, PCM 16/24/32/float, ALAC, MP3, FLAC, Opus, AC-3; 8 to 192 kHz; mono to 7.1 | in any container or alone |
-| Containers | MOV, MP4/M4V (incl. fragmented), MXF OP1a and OP-Atom, MKV/WebM, MTS/M2TS, AVI, WAV/BWF/RF64, AIFF, CAF | |
+| Lottie | `.json`, `.lottie` (the first animation of the file, pictures inside of it): shapes, strokes, dashes, gradients, trims, rounded corners, repeaters, masks, mattes, compositions in compositions, texts; transparent; every moment is drawn, at the size it is seen; texts and colours can be others for each clip | expressions, effects, layer styles, animated letters, texts on a path, merged paths, zig-zag, offset, twist, turns in space and cameras are not drawn, and the Inspector says so; a file has at most 64 MB |
+| Layers, vector graphics | PSD/PSB and TIFF with the layers of such a file flattened or by layer, split onto tracks; SVG, PDF by page | drawn at the size that is wanted; pages of a TIFF without such layers are not split |
+| Recorded motion | gyroscopes of Sony (`rtmd`), DJI (`djmd`), GoPro (`gpmd`), CAMM, Insta360, `.gcsv` beside the file: stabilising and rolling shutter (`stabilize mode=gyro`), compared with the picture first | files without readings, and recordings that the camera steadied itself, are refused and say why |
+| 360 pictures | equirectangular, whole or half, said by the file (`st3d`/`sv3d`, the older box) or by a person | cube maps and fisheye pairs are not read |
+| Both eyes | MV-HEVC: both eyes, baseline, field of view, disparity | written by HEVC exports of a timeline of both eyes |
+| Recorded depth | `dish`, `deph` beside the pictures (H.264, HEVC): aperture and focus point of clips, effects that go by depth | the points of focus that the telephone chose are not read |
+| Things in space (nodes of compositions) | OBJ with MTL, PLY, glTF 2 and GLB, FBX 7.0 to 7.7 (binary and text), USD (usda, usdc 0.4 to 0.12, usdz), Alembic (Ogawa) | meshes, materials with pictures beside or inside of them, the hierarchy and its first animation, skins (glTF, FBX), places over time (USD, Alembic), points, cameras, lights. Not read and said: shapes that are blended, curves, skeletons of USD, instancers, variants, parts in other files, Draco, meshopt, HDF5. Cameras are written as usda and gltf |
+| Audio | AAC, USAC (xHE-AAC), PCM 16/24/32/float, µ-law and A-law, ALAC, MP3, FLAC, Opus, Vorbis (by `pn-vorbis`), AC-3, E-AC-3 (through the system); 8 to 192 kHz; mono to 7.1 in the order of film; what the encoder put in front is taken away, to the sample | in any container or alone (Ogg, bare AC-3 and E-AC-3 too) |
+| Containers | MOV, MP4/M4V (incl. fragmented), MXF OP1a and OP-Atom, MKV/WebM, Ogg, MTS/M2TS, AVI, WAV/BWF/RF64, AIFF, CAF | |
 | Recordings in pieces | GoPro chapters, DJI pieces of 4 GB, AVCHD, P2 with its sound files | one item, exact across the joins |
 
 Known limit: MPEG-4 with the tools of the Advanced Simple Profile (B-frames, quarter-pel motion, MPEG quantisation) is refused when it is opened,
@@ -74,7 +92,7 @@ the decoder refuses; what AV1 hides before that (a few wrong bits) is not marked
 | Sony A7R V | 8K 23.976/25 HEVC 10-bit 4:2:0, 4K to 59.94 HEVC/H.264 4:2:0 and 4:2:2 10-bit, S-I all-intra to 600 Mb/s, FHD to 119.88; S-Log3, S-Log2, HLG, S-Cinetone |
 | DJI Pocket 4 | 4K to 120/240 slow motion as recorded, FHD, vertical; HEVC 10-bit; D-Log, HDR, normal |
 | DJI Mini 4 Pro | 4K 24 to 60, 4K100, FHD to 200, 2.7K vertical; HEVC 10-bit D-Log M / HLG, H.264/HEVC 8-bit |
-| iPhone and ProRes cameras | 1080p to 4K120 ProRes and HEVC, Apple Log / Log 2, HLG/Dolby Vision, VFR; spatial video is known as such (one eye is decoded), depth, disparity and Cinematic tracks are named and stay in copies (no delivery has them), ambisonic sound (PCM with its layout, Apple Positional Audio) is chosen by its stream and heard in stereo |
+| iPhone and ProRes cameras | 1080p to 4K120 ProRes and HEVC, Apple Log / Log 2, HLG/Dolby Vision, VFR; spatial video with both eyes, depth and disparity for focus and aperture; Cinematic tracks are named and stay in copies (no delivery has them), ambisonic sound (PCM with its layout, Apple Positional Audio) is chosen by its stream and heard in stereo |
 
 ## Where the files are
 

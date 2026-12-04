@@ -54,6 +54,13 @@ pub struct Output {
 }
 impl Output {
     pub fn create(path: &Path, taken: Taken) -> Result<Output> {
+        Output::create_as(path, taken, None)
+    }
+    /// The same, made at a place of the caller's on the same volume until it takes its name. Whoever takes that place away keeps it from taking its name.
+    pub fn create_at(path: &Path, taken: Taken, tmp: &Path) -> Result<Output> {
+        Output::create_as(path, taken, Some(tmp))
+    }
+    fn create_as(path: &Path, taken: Taken, at: Option<&Path>) -> Result<Output> {
         static SEQ: AtomicU32 = AtomicU32::new(0);
         let name = path.file_name().context("no file name")?.to_string_lossy().into_owned();
         if let Some(d) = path.parent() {
@@ -64,7 +71,8 @@ impl Output {
         while !name.is_char_boundary(cut) {
             cut -= 1
         }
-        let tmp = path.with_file_name(format!(".{}{MARK}{}-{}-{}", &name[..cut], origin(), std::process::id(), SEQ.fetch_add(1, Relaxed)));
+        let beside = || path.with_file_name(format!(".{}{MARK}{}-{}-{}", &name[..cut], origin(), std::process::id(), SEQ.fetch_add(1, Relaxed)));
+        let tmp = at.map_or_else(beside, Path::to_path_buf);
         // who may not read what is there may not read what is going to be there
         let was = replaced(path).filter(|_| !matches!(taken, Taken::Number | Taken::Fail));
         let mode = was.map_or(0o666, |m| m.permissions().mode() & 0o666 | 0o600);
@@ -79,6 +87,7 @@ impl Output {
         let mut o = Output::create(path, taken)?;
         // (a clone is made under a name that is free)
         std::fs::remove_file(&o.tmp)?;
+        crate::bounded::open(from).with_context(|| format!("cannot read {}", from.display()))?;
         let n = std::fs::copy(from, &o.tmp).with_context(|| format!("cannot write {}", path.display()))?;
         o.room(0)?;
         o.f = std::fs::OpenOptions::new().read(true).write(true).open(&o.tmp).with_context(|| format!("cannot write {}", path.display()))?;
@@ -97,6 +106,10 @@ impl Output {
     pub fn number(&self) -> u64 {
         use std::os::unix::fs::MetadataExt;
         self.f.metadata().map_or(0, |m| m.ino())
+    }
+    /// Of the file that is made, whatever has its name later.
+    pub fn metadata(&self) -> io::Result<std::fs::Metadata> {
+        self.f.metadata()
     }
     fn room(&self, n: usize) -> io::Result<()> {
         let Some(left) = &self.full else { return Ok(()) };
@@ -168,6 +181,66 @@ impl Output {
         told(&r);
         r.with_context(|| format!("cannot write {}", self.path.display()))
     }
+    /// Takes the place of the file that was there (`was`) and of no other one. `false`: something else is there, or what was made was taken away; nothing is changed
+    /// then, and what was made is dropped.
+    pub fn commit_over(mut self, was: Seen) -> Result<bool> {
+        life::check()?;
+        let r = self.flushed().and_then(|_| self.over(was));
+        self.done = matches!(r, Ok(true));
+        if let Ok(true) = r {
+            told(&Ok(self.path.clone()))
+        }
+        r.with_context(|| format!("cannot write {}", self.path.display()))
+    }
+    fn over(&self, was: Seen) -> Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound && std::fs::symlink_metadata(&self.tmp).is_err();
+        if Seen::of(&self.path) != Some(was) {
+            return Ok(false);
+        }
+        self.wear()?;
+        fault::step("worn");
+        let no_swap = fault::any() && fault::take(&format!("no swap {}", self.path.display()));
+        match if no_swap { Err(io::Error::from_raw_os_error(libc::ENOTSUP)) } else { sys::rename_swap(&self.tmp, &self.path) } {
+            Ok(()) => {
+                fault::step("named");
+                let mine = |p: &Path| Seen::of(p).zip(self.f.metadata().ok()).is_some_and(|(s, m)| (s.dev, s.ino) == (m.dev(), m.ino()));
+                match Seen::of(&self.tmp) {
+                    Some(out) if out != was => {
+                        // (somebody who has no turn wrote in the moment between: theirs has its name again, and the newest of them)
+                        for _ in 0..2 {
+                            sys::rename_swap(&self.tmp, &self.path)?;
+                            if mine(&self.tmp) {
+                                break;
+                            }
+                        }
+                        Ok(false)
+                    }
+                    // (None: whoever took the turn from here meanwhile took what it was made in away, and reads what has the name now)
+                    _ => {
+                        let _ = std::fs::remove_file(&self.tmp);
+                        Ok(true)
+                    }
+                }
+            }
+            Err(e) if gone(&e) => Ok(false),
+            // a volume that cannot do that (a server): looked at once more, and then at once
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL | libc::ENOSYS)) => {
+                if Seen::of(&self.path) != Some(was) {
+                    return Ok(false);
+                }
+                match std::fs::rename(&self.tmp, &self.path) {
+                    Ok(()) => {
+                        fault::step("named");
+                        Ok(true)
+                    }
+                    Err(e) if gone(&e) => Ok(false),
+                    Err(e) => Err(e.into()),
+                }
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
     fn exactly(&self) -> Result<PathBuf> {
         let at = self.named()?;
         fault::step("named");
@@ -197,16 +270,20 @@ impl Output {
     /// Takes the place of a file, with everything that it has besides its bytes. Not of one that may not be changed.
     fn replace(&self) -> Result<()> {
         if replaced(&self.path).is_some() {
-            changeable(&self.path)?;
-            let left = sys::wear(&self.path, &self.f);
-            if !left.is_empty() {
-                let said = format!("{}: {} could not be kept", self.path.display(), left.join(", "));
-                logw!("files", "{said}");
-                LEFT.with_borrow_mut(|l| if l.len() < 20 { l.push(said) })
-            }
+            self.wear()?;
             fault::step("worn");
         }
         Ok(std::fs::rename(&self.tmp, &self.path)?)
+    }
+    fn wear(&self) -> Result<()> {
+        changeable(&self.path)?;
+        let left = sys::wear(&self.path, &self.f);
+        if !left.is_empty() {
+            let said = format!("{}: {} could not be kept", self.path.display(), left.join(", "));
+            logw!("files", "{said}");
+            LEFT.with_borrow_mut(|l| if l.len() < 20 { l.push(said) })
+        }
+        Ok(())
     }
     fn somewhere(&self) -> Result<PathBuf> {
         let first = match self.exactly() {
@@ -325,7 +402,7 @@ fn origin() -> &'static str {
     static O: OnceLock<String> = OnceLock::new();
     O.get_or_init(|| {
         let h = |s: &str| s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) as u32;
-        format!("{:08x}-{:08x}", h(&sys::host_name()), h(&sys::boot_id()))
+        format!("{:08x}-{:08x}", sys::this_computer(), h(&sys::boot_id()))
     })
 }
 /// Is this what an ended process of this computer left behind?
@@ -710,6 +787,39 @@ mod tests {
         let left = names(&shut);
         assert!(left.len() == 1 && e.contains(&left[0]) && whole(&shut.join(&left[0])), "{e} {left:?}");
         assert!(std::fs::metadata(shut.join(&left[0])).unwrap().permissions().readonly(), "cleaning up would remove it");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// In the place of the very file that was looked at, or of nothing: another one stays, and what was made goes.
+    #[test]
+    fn over_what_was_read() {
+        let d = dir("over");
+        let f = d.join("film");
+        for swap in [true, false] {
+            std::fs::write(&f, "read").unwrap();
+            let was = Seen::of(&f).unwrap();
+            let arm = || if !swap { crate::fault::arm(&format!("no swap {}", f.display()), 1) };
+            let o = Output::create_at(&f, Taken::Replace, &d.join("tmp-1")).unwrap();
+            o.write_all_at(b"new", 0).unwrap();
+            arm();
+            assert!(o.commit_over(was).unwrap() && std::fs::read_to_string(&f).unwrap() == "new", "{swap}");
+            // somebody wrote meanwhile
+            let was = Seen::of(&f).unwrap();
+            std::fs::write(d.join("theirs"), "theirs").unwrap();
+            std::fs::rename(d.join("theirs"), &f).unwrap();
+            let o = Output::create_at(&f, Taken::Replace, &d.join("tmp-2")).unwrap();
+            o.write_all_at(b"mine", 0).unwrap();
+            arm();
+            assert!(!o.commit_over(was).unwrap() && std::fs::read_to_string(&f).unwrap() == "theirs", "{swap}");
+            // what was made was taken away
+            let was = Seen::of(&f).unwrap();
+            let o = Output::create_at(&f, Taken::Replace, &d.join("tmp-3")).unwrap();
+            o.write_all_at(b"late", 0).unwrap();
+            std::fs::remove_file(d.join("tmp-3")).unwrap();
+            arm();
+            assert!(!o.commit_over(was).unwrap() && std::fs::read_to_string(&f).unwrap() == "theirs", "{swap}");
+            assert_eq!(names(&d), ["film"], "{swap}");
+            crate::fault::arm(&format!("no swap {}", f.display()), 0);
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

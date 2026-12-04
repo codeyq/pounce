@@ -86,9 +86,39 @@ pub(crate) fn fresh_fx(p: &mut Project, e: &mut Effect) {
     e.masks.iter_mut().for_each(|m| Arc::make_mut(m).id = p.new_id());
 }
 /// New ids for a copied clip and everything inside it. The link is left to the caller.
-pub(crate) fn fresh_ids(p: &mut Project, c: &mut Clip) {
+pub fn fresh_ids(p: &mut Project, c: &mut Clip) {
+    let id = p.new_id();
+    fresh_inside(p, c, id)
+}
+/// A clip that comes back as it was: where somebody else has a number of something inside it by now, what is inside gets new ones.
+pub fn fresh_where_taken(p: &mut Project, c: &mut Clip) {
+    let inside = |c: &Clip, out: &mut dyn FnMut(Id)| {
+        c.fx.iter().chain(&c.afx).for_each(|e| {
+            out(e.id);
+            e.masks.iter().for_each(|m| out(m.id))
+        });
+        c.grade.iter().chain(&c.versions).flat_map(|g| &g.nodes).for_each(|n| {
+            out(n.id);
+            n.windows.iter().for_each(|w| out(w.id))
+        })
+    };
+    let mut mine = std::collections::HashSet::new();
+    inside(c, &mut |id| drop(mine.insert(id)));
+    let mut taken = false;
+    let others = p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).filter(|x| x.id != c.id);
+    others.for_each(|x| inside(x, &mut |id| taken |= mine.contains(&id)));
+    for s in p.sequences.values() {
+        let fx = s.master_fx.iter().chain(&s.fx).chain(s.buses.iter().flat_map(|b| &b.afx)).chain(s.tracks().flat_map(|t| t.afx.iter().chain(&t.fx)));
+        taken |= fx.map(|e| e.id).any(|id| mine.contains(&id))
+    }
+    if taken {
+        let id = c.id;
+        fresh_inside(p, c, id)
+    }
+}
+fn fresh_inside(p: &mut Project, c: &mut Clip, id: Id) {
     let before = crate::links::linked(c).then(|| c.clone());
-    c.id = p.new_id();
+    c.id = id;
     c.fx.iter_mut().chain(&mut c.afx).for_each(|e| fresh_fx(p, e));
     c.markers.iter_mut().for_each(|m| m.id = p.new_id());
     if let Some(g) = c.grade.take() {
@@ -113,7 +143,7 @@ pub(crate) fn fresh_links<'c>(p: &mut Project, clips: impl Iterator<Item = &'c m
 }
 
 /// What a clip shows counts from its beginning or to its end, so the parts of it have to know what they are parts of.
-pub(crate) fn lives(t: &Track, c: &Clip) -> bool {
+pub fn lives(t: &Track, c: &Clip) -> bool {
     let animated = |p: &crate::params::ParamSet| ["anim_in", "anim_out", "roll"].iter().any(|i| p.find(i).is_some());
     c.life != Beyond::default()
         || match c.kind {

@@ -26,6 +26,8 @@ pub enum Place {
     Picture,
     /// The impulse response of a convolution.
     Response,
+    /// A file of things in space.
+    Model,
     /// A folder that LUTs are looked for in.
     LutFolder,
     /// Where a render goes: nothing is read there.
@@ -136,6 +138,9 @@ fn graph(c: &mut Comp, see: &mut See) -> bool {
         hit |= text(Place::Lut, &mut n.lut, see) | runs(&mut n.runs, see);
         if n.kind == "fx.lut" {
             hit |= param(&mut n.params, "path", Place::Lut, see);
+        }
+        if n.kind == "3d.model" {
+            hit |= param(&mut n.params, "path", Place::Model, see);
         }
         if let Some(g) = &mut n.inner {
             let mut x = Comp::clone(g);

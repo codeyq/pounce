@@ -3,6 +3,7 @@
 use crate::job::{Finding, Level};
 use pn_base::*;
 use pn_model::*;
+use pn_model::{code_here, pixel_code};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -33,6 +34,9 @@ pub fn findings(p: &Project, s: &Sequence, a: Time, b: Time, pictures: bool, out
                 w.space(what, id, shown, "the project", a)
             }
         });
+        if p.color.drt == "ocio" && output {
+            w.ocio(None, None, &format!("the view '{}' of '{}'", p.color.ocio_view, p.color.ocio_display), a)
+        }
     }
     w.timeline(s, a, b);
     w.found.into_iter().map(|((level, kind, _), (what, names, at))| {
@@ -137,10 +141,29 @@ impl Walk<'_> {
             if e.kind == "lut" {
                 self.lut(e.params.text("path"), who, at)
             }
+            self.ocio(Some(&e.kind), Some(&e.params), who, at);
+            if self.plug(&e.kind, &format!("fx:{} on {who}", e.id), at) {
+                continue;
+            }
             if schemas::video_fx(&e.kind).is_none() {
                 self.say("effect", Level::Warning, "clip", "{n} effects do not apply to what they are on: {names}; fx(op=remove)".into(), format!("fx:{} {} on {who}", e.id, e.kind), at)
             }
         }
+    }
+    /// A plug-in of pictures, and whether it is one: one that is not drawn is told of.
+    fn plug(&mut self, kind: &str, who: &str, at: Time) -> bool {
+        let kind = kind.strip_prefix("fx.").or(kind.strip_prefix("gen.")).unwrap_or(kind);
+        let Some(name) = kind.strip_prefix(plug::PLUG) else { return false };
+        let why = match plug::find(kind) {
+            None => "is not on this Mac".to_string(),
+            Some(p) => match p.why() {
+                Some(w) => w.into(),
+                None => return true,
+            },
+        };
+        let help = if why.contains("not on this Mac") { "fx(op=install, path) brings it" } else { "Pounce > Plug-ins, or fx(op=review), is where the person reviews it" };
+        self.say("plug_in", Level::Error, kind, format!("the plug-in {name} {why}, {{n}} pictures are shown without it: {{names}}; {help}"), who.into(), at);
+        true
     }
     fn timeline(&mut self, s: &Sequence, a: Time, b: Time) {
         self.ducking(s, a);
@@ -201,6 +224,38 @@ impl Walk<'_> {
         };
         self.say("lut", Level::Warning, path, format!("the LUT {path} {what}, {{n}} clips or grades are shown without it: {{names}}; lut(op=import) or choose another one"), who.into(), at)
     }
+    /// The OpenColorIO configuration of the project, for its rendering, or for an effect of that kind: that it is here, and that it has what is asked of it.
+    fn ocio(&mut self, effect: Option<&str>, params: Option<&ParamSet>, who: &str, at: Time) {
+        if effect.is_some_and(|k| !matches!(k, "ocio" | "fx.ocio")) {
+            return;
+        }
+        let so = if effect.is_some() { "shown without it" } else { "rendered by Pounce" };
+        let Err(e) = pn_render::ocio::config(&self.p.color.ocio).map(|c| self.read_otherwise(&c, who, at)) else {
+            let of = match params {
+                Some(p) => pn_render::ocio::effect_fault(&self.p.color.ocio, p),
+                None => pn_render::ocio::view_fault(&self.p.color),
+            };
+            if let Some(e) = of {
+                let help = if effect.is_some() { "param_set chooses another one" } else { "color_manage(op=ocio, display=..., view=..., looks=...) chooses another one" };
+                self.say("ocio", Level::Warning, &e.clone(), format!("{e}: pictures are {so} ({{n}}): {{names}}; {help}"), who.into(), at)
+            }
+            return;
+        };
+        self.say("ocio", Level::Warning, so, format!("{e:#}: pictures are {so} ({{n}}): {{names}}; color_manage(op=ocio, config=...) names where it is"), who.into(), at)
+    }
+    /// A configuration with a search path whose files are read from it alone now, where Pounce read a file of the same name beside the configuration
+    /// before: pictures of a project of before may look otherwise. Said once for the configuration.
+    fn read_otherwise(&mut self, c: &pn_color::ocio::Config, who: &str, at: Time) {
+        let moved = c.moved_by_search_path();
+        if moved.is_empty() {
+            return;
+        }
+        let each: Vec<String> = moved.iter().take(6).map(|(n, now, was)| format!("{n} from {} (before: {})", now.display(), was.display())).collect();
+        let more = if moved.len() > 6 { format!(" and {} more", moved.len() - 6) } else { String::new() };
+        let about = format!("{} search path", self.p.color.ocio);
+        let text = format!("the OpenColorIO configuration {} reads its files from its search path alone, as OpenColorIO does, where Pounce read the file beside it first before: {}{more}; pictures made before may look otherwise ({{n}}): {{names}}", self.p.color.ocio, each.join(", "));
+        self.say("ocio", Level::Warning, &about, text, who.into(), at)
+    }
     /// Impulse responses that are not there.
     fn responses(&mut self, fx: &[Effect], who: &str, at: Time) {
         for e in fx.iter().filter(|e| e.enabled && e.kind == pn_audio::ir::KIND) {
@@ -219,7 +274,8 @@ impl Walk<'_> {
             if n.fx == "lut" {
                 self.lut(n.params.text("path"), &who, at)
             }
-            if !n.fx.is_empty() && schemas::video_fx(&n.fx).is_none() {
+            self.ocio(Some(&n.fx), Some(&n.params), &format!("{who} node {}", n.id), at);
+            if !n.fx.is_empty() && !self.plug(&n.fx, &format!("{who} node {}", n.id), at) && schemas::video_fx(&n.fx).is_none() {
                 self.say("effect", Level::Warning, "node", "{n} grade nodes have an effect that does not exist here: {names}".into(), format!("{who} node {} ({})", n.id, n.fx), at)
             }
         }
@@ -232,7 +288,20 @@ impl Walk<'_> {
             if n.kind == "fx.lut" {
                 self.lut(n.params.text("path"), &name, at)
             }
-            if n.info().is_none() {
+            let model = n.params.text("path");
+            if n.kind == "3d.model" && !model.is_empty() && !Path::new(model).is_file() {
+                self.say("model", Level::Error, model, format!("the file of things in space {model} is not there, {{n}} nodes show nothing: {{names}}; param_set(target=comp:{}/{}, values={{\"path\": …}}) names another one", g.id, n.id), name.clone(), at)
+            }
+            self.ocio(Some(&n.kind), Some(&n.params), &name, at);
+            // (a program from elsewhere that nobody reviewed here is not compiled)
+            let code = n.params.text(pixel_code::CODE);
+            if n.kind == "custom" && !code.trim().is_empty() && pixel_code::program(code).is_ok()
+                && let Err(w) = code_here::may_compile(code)
+            {
+                let help = if w == code_here::Not::Unreviewed { "; the person reviews it in the Inspector of the node, or with comp(op=review, comp, node)" } else { "" };
+                self.say("code", Level::Error, "comp", format!("{{n}} custom nodes of compositions hand their first picture on, their programs {}: {{names}}{help}", w.words().split(':').next().unwrap_or_default()), name.clone(), at)
+            }
+            if !self.plug(&n.kind, &name, at) && n.info().is_none() {
                 self.say("effect", Level::Warning, "comp", "{n} nodes of compositions are of kinds that this version does not know, they hand their picture on: {names}".into(), name.clone(), at)
             }
             let gone = match n.kind.as_str() {
@@ -284,6 +353,7 @@ impl Walk<'_> {
                 if e.kind == "lut" {
                     self.lut(e.params.text("path"), &who, at)
                 }
+                self.ocio(Some(&e.kind), Some(&e.params), &who, at)
             }
             if let Some(g) = self.p.groups.iter().find(|g| c.group != 0 && g.id == c.group) {
                 let (fx, name) = (g.fx.clone(), format!("grade group '{}'", g.name));
@@ -303,10 +373,28 @@ impl Walk<'_> {
                     }
                 }
             }
-            if let Some(m) = m.filter(|_| pn_render::mattes::by_depth(self.p, c)) {
-                if masks(m, c, &pn_render::mattes::depth()).iter().any(|f| !f.is_file()) {
-                    self.say("mask", Level::Error, "depth", "how near things are has not been guessed in {n} clips, their effects that go by it do nothing: {names}; mask(op=make, clip=...) guesses it".into(), who.clone(), at)
+            // external mattes that end before their clip, or begin later
+            for (node, matte, frames, first) in pn_model::mattes::beyond(self.p, s.rate, c) {
+                let name = self.p.media.get(&matte).map_or(String::new(), |m| m.name.clone());
+                let at = s.rate.timecode(s.rate.to_frame(first + s.start_tc), s.drop_frame);
+                self.say("matte", Level::Warning, "", "{n} nodes have no picture of their external matte in parts of their clips, their keys are empty there: {names}; media_set(values.mattes: offset) or a shorter clip".into(), format!("{who} node {node}: '{name}' has none for {frames} frames from {at}"), first);
+            }
+            for o in m.iter().flat_map(|_| pn_render::mattes::wanted(self.p, c)) {
+                let Some(m) = m else { continue };
+                if masks(m, c, &o).iter().all(|f| f.is_file()) {
+                    continue;
                 }
+                let (what, text) = match o.of {
+                    OutlineOf::Depth => ("depth", "how near things are has not been guessed in {n} clips, their effects that go by it do nothing: {names}; mask(op=make, clip=...) guesses it"),
+                    OutlineOf::Sky => ("sky", "the sky has not been found in {n} clips, their effects that go by it do nothing: {names}; mask(op=make, clip=...) finds it"),
+                    OutlineOf::Faces => ("faces", "faces have not been found in {n} clips, their effects that go by them do nothing: {names}; mask(op=make, clip=...) finds them"),
+                    OutlineOf::Surface => ("surface", "surfaces have not been followed in {n} clips, their graphics are not there: {names}; mask(op=make, clip=...) follows them"),
+                    _ => ("subjects", "people and things have not been found in {n} clips, their effects that go by them do nothing: {names}; mask(op=make, clip=...) finds them"),
+                };
+                self.say("mask", Level::Error, what, text.into(), who.clone(), at)
+            }
+            if let Some(t) = pn_render::fx::without_good(self.p, s, c) {
+                self.say("repair", Level::Warning, "", "{n} clips have frames replaced and no good one near to make them from, they are shown as they are: {names}; fx(op=repair, target=..., at=..., erase=true) leaves them as they were".into(), who.clone(), at.max(t))
             }
             if c.kind == ClipKind::Title {
                 let font = pn_render::titles::params(s, c).text("font").to_string();
@@ -326,7 +414,18 @@ impl Walk<'_> {
                 self.comp(g, &who, at)
             }
         }
-        for e in c.fx.iter().filter(|e| e.enabled && (!picture || e.kind != "comp" && schemas::video_fx(&e.kind).is_none())) {
+        if picture && self.pictures {
+            for e in c.fx.iter().filter(|e| e.enabled) {
+                self.plug(&e.kind, &format!("fx:{} on {who}", e.id), at);
+            }
+            if c.kind == ClipKind::Generator {
+                self.plug(&c.generator, &who, at);
+            }
+            for x in c.head.iter().chain(&c.tail).filter(|x| !x.off) {
+                self.plug(&x.kind, &format!("transition of {who}"), at);
+            }
+        }
+        for e in c.fx.iter().filter(|e| e.enabled && (!picture || e.kind != "comp" && !e.kind.starts_with(plug::PLUG) && schemas::video_fx(&e.kind).is_none())) {
             self.say("effect", Level::Warning, "clip", "{n} effects do not apply to what they are on: {names}; fx(op=remove)".into(), format!("fx:{} {} on {who}", e.id, e.kind), at)
         }
         for e in c.afx.iter().filter(|e| e.enabled && (picture || schemas::audio_fx(&e.kind).is_none())) {

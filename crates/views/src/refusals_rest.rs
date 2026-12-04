@@ -54,6 +54,17 @@ pub(crate) const REFUSED: &[Line] = &[
     ("its timeline is not in the project any more", "Its timeline is not in the project any more", "其时间线已不在项目中"),
     ("the rendered clip has another speed{}", "The rendered clip has another speed: set it back first", "渲染片段的速度已更改，请先恢复"),
     ("the rendered clip is longer than the original's material{}", "The rendered clip is longer than the original: shorten it first", "渲染片段比原素材长，请先缩短"),
+    ("its composition is not in the project any more", "Its composition is not in the project any more", "其合成已不在项目中"),
+    ("the clip was changed meanwhile{}", "The clip was changed meanwhile: render it again", "片段已被更改，请重新渲染"),
+    ("its media was replaced meanwhile{}", "Its media was replaced meanwhile: render it again", "其媒体已被替换，请重新渲染"),
+    ("what was rendered does not look as the clip does{}", "What was rendered does not look as the clip does: the clip stays as it is", "渲染结果与片段画面不一致，片段保持不变"),
+    // parts that are cached by themselves
+    ("{} has no picture of its own", "It has no picture of its own", "它没有自己的画面"),
+    ("{} is no effect of a clip's picture on this timeline{}", "It is not an effect of a clip's picture on this timeline", "它不是此时间线上片段画面的效果"),
+    ("{} is not in the grade of a clip{}", "It is not in the grade of a clip", "它不在片段的调色中"),
+    // previews with sound
+    ("the strip alone is {} bytes{}", "The preview does not fit into so few bytes", "预览超出字节上限"),
+    ("{} s of sound do not go into {} bytes{}", "The sound does not fit into so few bytes", "声音超出字节上限"),
     ("clip:{} ('{}') was not rendered in place", "{1} was not rendered in place", "{1} 未经原位渲染"),
     ("nothing is hard to play on this Mac{}", "Nothing is hard to play on this Mac", "本机可以流畅播放全部媒体"),
     ("no proxies of this project's media in {}", "There are no proxies of this project's media in it", "其中没有本项目媒体的代理"),

@@ -405,6 +405,27 @@ fn a_caption_stays_with_sound_that_stays() {
     go(&mut g, |p, s| trim(p, s, a, false, f(7), true, true));
     assert_eq!((g.c(b.0).start, g.c(b.1).start, g.c(z).start), (f(57), f(57), f(67)));
 }
+/// A caption of two clips belongs to the one that it lies over: where the other one is taken out, it stays whole with this one.
+#[test]
+fn a_caption_of_two_clips_stays_with_the_one_that_it_lies_over() {
+    let mut g = Rig::new(R24);
+    let s = g.s;
+    let a = g.put_v(41, 100, 106, "V1");
+    let behind = g.put_v(198, 300, 336, "V1");
+    // (it has no room to go)
+    g.put_v(2, 400, 408, "V2");
+    let b = g.put_v(53, 100, 108, "V2");
+    let z = add_subtitle(&mut g.p, s, None, f(47), f(16), "x").unwrap();
+    link(&mut g.p, s, &[a, b, z]).unwrap();
+    let v1 = g.tid("V1");
+    go(&mut g, |p, s| extract(p, s, Time::ZERO, f(51), &[v1]));
+    assert_eq!((g.c(behind).start, g.c(b).start), (f(147), f(53)));
+    assert_eq!((g.c(z).start, g.c(z).dur), (f(47), f(16)));
+    // taken out with it, it goes as ever
+    let v2 = g.tid("V2");
+    go(&mut g, |p, s| extract(p, s, f(53), f(61), &[v2]));
+    assert!(g.seq().clip(b).is_none() && g.seq().clip(z).is_none_or(|z| z.dur < f(16)));
+}
 /// Two cuts close at once. What is linked to what goes on an edited track goes as far as that does, which has no room for both; what stays is named, not what
 /// goes.
 #[test]

@@ -77,6 +77,7 @@ impl ExportSettings {
             parallel: choice(p, "parallel").into(),
             two_passes: on("two_passes"),
             color_space: p.text("color_space").into(),
+            target: p.text("target").into(),
             full_range: on("full_range"),
             excursions: on("excursions"),
             audio: parse(p, "audio")?,
@@ -154,7 +155,7 @@ impl ExportSettings {
         };
         set("kind", json!(self.kind));
         set("codec", json!(self.codec));
-        if matches!(ext, "mov" | "mp4") {
+        if pn_model::schemas_job::CONTAINERS.contains(&ext) {
             set("container", json!(ext));
         }
         set("size", json!([self.width, self.height]));
@@ -177,6 +178,7 @@ impl ExportSettings {
         set("parallel", json!(self.parallel));
         set("two_passes", json!(self.two_passes));
         set("color_space", json!(self.color_space));
+        set("target", json!(self.target));
         set("full_range", json!(self.full_range));
         set("excursions", json!(self.excursions));
         set("audio", json!(self.audio));
@@ -286,14 +288,25 @@ impl ExportSettings {
         }
         Ok(p)
     }
+    /// The colours that a timeline has, for the target of the job.
+    pub fn color<'a>(&self, p: &'a Project, seq: &Sequence) -> std::borrow::Cow<'a, ColorSettings> {
+        match p.target(&self.target) {
+            Some(t) => {
+                let mut c = p.color_own(seq);
+                c.to_mut().for_target(t);
+                c
+            }
+            None => p.color_of(seq),
+        }
+    }
     /// Display peak the pictures are made for, nits; 0 = automatic (`pn_render::display_peak`).
     pub fn peak(&self, p: &Project, seq: &Sequence) -> f32 {
-        let own = p.color_of(seq);
+        let own = self.color(p, seq);
         pn_render::display_peak(&own, pn_color::space(&self.space(p, seq)), (self.peak_nits > 0.0).then_some(self.peak_nits))
     }
     /// Colour space the pictures of a timeline are written in: the job's, else the timeline's.
     pub fn space(&self, p: &Project, seq: &Sequence) -> String {
-        if self.color_space.is_empty() { p.color_of(seq).output.clone() } else { self.color_space.clone() }
+        if self.color_space.is_empty() { self.color(p, seq).output.clone() } else { self.color_space.clone() }
     }
     /// Size of the written picture for a timeline.
     pub fn frame_size(&self, seq: &Sequence) -> (u32, u32) {
@@ -363,11 +376,12 @@ impl ExportSettings {
             if self.timecode_track && start_timecode(seq, 0, rate).is_none() {
                 out.push(format!("there is no timecode at {rate} fps; switch the timecode track off or choose another rate"));
             }
-            if !["mov", "mp4", "m4v"].contains(&ext) {
-                out.push("movies need a .mov or .mp4 file".into());
+            if ext != "m4v" && !pn_model::schemas_job::CONTAINERS.contains(&ext) {
+                out.push("movies need a .mov, .mp4, .webm, .mkv or .m3u8 file".into());
             }
+            out.extend(pn_media::container_problem(ext, &pn_media::WriterSettings { width: w, height: h, rate, audio_channels: self.sound_format().channels() as u32, alpha: None, ..self.coding() }));
             if self.rate_control == crate::export::RateMode::Constant && (self.codec.is_prores() || self.bitrate_mbps <= 0.0) {
-                out.push(if self.codec.is_prores() { "ProRes has bit rates of its own; a constant one is of H.264 and H.265" } else { "a constant bit rate needs one: bitrate_mbps" }.into());
+                out.push(if self.codec.is_prores() { "ProRes has bit rates of its own; a constant one is of H.264, H.265, AV1 and VP9" } else { "a constant bit rate needs one: bitrate_mbps" }.into());
             }
             if self.two_passes && !self.passes_twice() {
                 out.push("two passes share out an average bit rate: they are of H.264 and H.265 without alpha, with bitrate_mbps and rate_control=variable".into());
@@ -376,7 +390,7 @@ impl ExportSettings {
             if self.codec.is_prores() && ext != "mov" {
                 out.push("ProRes needs a .mov file".into());
             }
-            if ext != "mov" && matches!(self.audio, AudioCodec::Pcm16 | AudioCodec::Pcm24 | AudioCodec::Pcm32f) {
+            if !matches!(ext, "mov" | "mkv" | "webm" | "m3u8") && matches!(self.audio, AudioCodec::Pcm16 | AudioCodec::Pcm24 | AudioCodec::Pcm32f) {
                 out.push("MP4 holds AAC or Apple Lossless; use a .mov file for PCM sound".into());
             }
             let (lw, lh) = (w.max(h), w.min(h));
@@ -385,6 +399,9 @@ impl ExportSettings {
             }
             if matches!(self.codec, VideoCodec::Hevc | VideoCodec::Hevc10 | VideoCodec::Hevc42210) && (lw > 8192 || lh > 4320) {
                 out.push(format!("H.265 encodes up to 8192 × 4320, not {w} × {h}; use ProRes"));
+            }
+            if self.codec.is_soft() && (lw > 8192 || lh > 4352) {
+                out.push(format!("{} is written up to 8192 × 4352, not {w} × {h}", codec_name(self.codec)));
             }
             if matches!(self.audio, AudioCodec::Aac) && self.sample_rate > 48000 {
                 out.push("AAC encodes up to 48 kHz; choose 48 kHz or PCM".into());
@@ -440,7 +457,10 @@ impl ExportSettings {
             out.push(format!("the cover {} is not there", self.cover));
         }
         out.extend(crate::export::individual::burn_problems(self));
-        if self.kind == Kind::Movie && self.embed_subtitles && self.embed_as == crate::export::EmbedAs::Webvtt && !matches!(ext, "mp4" | "m4v") {
+        if self.kind == Kind::Movie && self.embed_subtitles && matches!(ext, "webm" | "m3u8") {
+            out.push("WebM and HLS get their subtitles beside them: choose sidecar, or a .mkv or .mp4 file".into());
+        }
+        if self.kind == Kind::Movie && self.embed_subtitles && self.embed_as == crate::export::EmbedAs::Webvtt && !matches!(ext, "mp4" | "m4v" | "mkv") {
             out.push("WebVTT tracks are of MP4 files; choose .mp4, or timed text (embed_as)".into());
         }
         if self.kind != Kind::AudioOnly {
@@ -488,7 +508,7 @@ impl ExportSettings {
         let ch = self.sound_format().channels() as f64;
         let audio = match if self.kind == Kind::AudioOnly { alone::codec(self) } else { self.audio } {
             AudioCodec::None => 0.0,
-            AudioCodec::Aac => self.audio_bitrate_kbps as f64 * 125.0,
+            AudioCodec::Aac | AudioCodec::Opus => self.audio_bitrate_kbps as f64 * 125.0,
             AudioCodec::Pcm16 => self.sample_rate as f64 * ch * 2.0,
             AudioCodec::Pcm24 => self.sample_rate as f64 * ch * 3.0,
             AudioCodec::Pcm32f => self.sample_rate as f64 * ch * 4.0,
@@ -510,6 +530,7 @@ impl ExportSettings {
                         let k = match self.codec {
                             VideoCodec::H264 => 0.22,
                             VideoCodec::Hevc42210 => 0.2,
+                            VideoCodec::Av1 | VideoCodec::Av1Ten => 0.08,
                             _ => 0.14,
                         };
                         let bpp = k * 2f64.powf((self.quality as f64 - 0.75) * 8.0) * if self.all_intra { 3.0 } else { 1.0 };
@@ -636,6 +657,10 @@ pub fn codec_name(c: VideoCodec) -> &'static str {
         Prores422Hq => "ProRes 422 HQ",
         Prores4444 => "ProRes 4444",
         Prores4444Xq => "ProRes 4444 XQ",
+        Av1 => "AV1 8 bit",
+        Av1Ten => "AV1 10 bit",
+        Vp9 => "VP9 8 bit",
+        Vp9Ten => "VP9 10 bit",
     }
 }
 pub fn animation_name(f: AnimationFormat) -> &'static str {
@@ -654,6 +679,7 @@ pub fn audio_name(c: AudioCodec) -> &'static str {
         AudioCodec::Pcm16 => "PCM 16 bit",
         AudioCodec::Pcm24 => "PCM 24 bit",
         AudioCodec::Pcm32f => "PCM 32 bit float",
+        AudioCodec::Opus => "Opus",
     }
 }
 pub fn image_name(f: pn_media::ImageFormat) -> &'static str {
@@ -785,6 +811,14 @@ pub fn job(p: &Project, id: Id) -> Option<RenderJob> {
 }
 pub fn sequence<'a>(p: &'a Project, j: &RenderJob) -> Option<&'a SequenceRef> {
     if j.sequence == 0 { p.active() } else { p.seq(j.sequence) }
+}
+/// The timeline as it is for a target of the project ("" = as it is seen).
+pub fn for_target(p: &Project, s: &SequenceRef, target: &str) -> Result<SequenceRef> {
+    if target.is_empty() || s.target == target {
+        return Ok(s.clone());
+    }
+    ensure!(p.target(target).is_some(), "there is no target '{target}' in the project: color_manage op=trim tells them; choose another one");
+    Ok(std::sync::Arc::new(Sequence { target: target.into(), ..(**s).clone() }))
 }
 /// Timeline range [a, b) in frames.
 pub fn range(j: &RenderJob, s: &Sequence) -> Result<(i64, i64)> {
@@ -933,7 +967,7 @@ pub enum Level {
 #[derive(Clone, Debug, Serialize)]
 pub struct Finding {
     /// settings, offline, forbidden, replaced, short, broken, missing, grown, gaps, gamut, loudness, true_peak, space, exists, same, shape, proxies, empty, range, place, stabilisation, mask, lut,
-    /// font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, size (of an animation, measured); verify, verified: of the file that was written.
+    /// font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, ocio, size (of an animation, measured); verify, verified: of the file that was written.
     pub kind: &'static str,
     pub level: Level,
     /// For people and agents: what, why, next step.
@@ -1131,7 +1165,7 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
         }
         // graded for one range, written for the other: the tone curve does it, nobody has looked at it
         let hdr = |id: &str| matches!(pn_color::space(id).tf, pn_color::Transfer::Pq | pn_color::Transfer::Hlg);
-        let own = p.color_of(s);
+        let own = set.color(p, s);
         if !set.color_space.is_empty() && !set.raw && hdr(&set.color_space) != hdr(&own.output) {
             let up = hdr(&set.color_space);
             let (peak, was) = (set.peak(p, s), own.peak_nits);
@@ -1147,7 +1181,7 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
         let space = set.space(p, s);
         if hdr(&space) && !set.raw {
             let (eight, name) = match set.kind {
-                Kind::Movie => (matches!(set.codec, VideoCodec::H264 | VideoCodec::Hevc), codec_name(set.codec)),
+                Kind::Movie => (matches!(set.codec, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1 | VideoCodec::Vp9), codec_name(set.codec)),
                 Kind::ImageSequence | Kind::Still => (matches!(set.image_format, pn_media::ImageFormat::Png8 | pn_media::ImageFormat::Tiff8 | pn_media::ImageFormat::Jpeg), image_name(set.image_format)),
                 _ => (false, ""),
             };

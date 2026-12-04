@@ -63,6 +63,9 @@ pub struct Prefs {
     pub timeline_pace_short: f32,
     /// So many seconds before and behind the playhead are shaded on the timeline; 0 = none.
     pub timeline_shadow: f32,
+    /// What render in place writes (`INPLACE_CODECS`), and how many frames before and after the clip.
+    pub inplace_codec: u8,
+    pub inplace_handles: u32,
     /// Playing stops where a frame was dropped.
     pub viewer_stop_on_drop: bool,
     /// What stands on clips: 0 their name, 1 that of their file, 2 nothing.
@@ -148,6 +151,8 @@ impl Default for Prefs {
             timeline_pace_long: 10.0,
             timeline_pace_short: 8.0,
             timeline_shadow: 0.0,
+            inplace_codec: 2,
+            inplace_handles: 24,
             viewer_stop_on_drop: false,
             clip_names: 0,
             clip_durations: false,
@@ -260,6 +265,14 @@ const fn def(id: &'static str, en: &'static str, zh: &'static str, group: &'stat
     Def { id, en, zh, group, kind, range: (0.0, 1.0), unit: "", choices: &[], consent: false, get: a.0, set: a.1 }
 }
 /// What stands on clips.
+/// What clips are rendered in place as: the words of the command (`render_in_place`, codec).
+pub const INPLACE_CODECS: &[Entry] = &[
+    ("prores422_lt", "ProRes 422 LT", "ProRes 422 LT"),
+    ("prores422", "ProRes 422", "ProRes 422"),
+    ("prores422_hq", "ProRes 422 HQ", "ProRes 422 HQ"),
+    ("prores4444", "ProRes 4444", "ProRes 4444"),
+    ("prores4444_xq", "ProRes 4444 XQ", "ProRes 4444 XQ"),
+];
 pub const CLIP_NAMES: &[Entry] = &[("clip", "Clip", "片段名"), ("file", "File", "文件名"), ("none", "None", "无")];
 const fn choice(id: &'static str, en: &'static str, zh: &'static str, group: &'static str, choices: &'static [Entry], a: Acc) -> Def {
     Def { choices, ..def(id, en, zh, group, ParamKind::Choice, a) }
@@ -360,6 +373,8 @@ pub const DEFS: &[Def] = &[
     number("timeline_pace_long", "Long shots, from", "长镜头起点", "timeline", (0.5, 600.0), "s", float!(timeline_pace_long)),
     number("timeline_pace_short", "Short shots, below", "短镜头上限", "timeline", (1.0, 100.0), "f", float!(timeline_pace_short)),
     number("timeline_shadow", "Shadow of the playhead", "播放头阴影", "timeline", (0.0, 30.0), "s", float!(timeline_shadow)),
+    choice("inplace_codec", "Render in place as", "原位渲染编码", "timeline", INPLACE_CODECS, num!(inplace_codec, u8)),
+    Def { kind: ParamKind::Int, ..number("inplace_handles", "Handles of render in place", "原位渲染余量", "timeline", (0.0, 600.0), "f", num!(inplace_handles, u32)) },
     def("viewer_stop_on_drop", "Stop on a dropped frame", "丢帧时停止", "playback", ParamKind::Bool, flag!(viewer_stop_on_drop)),
     choice(
         "resolution",
@@ -1062,6 +1077,7 @@ pub fn body(ui: &mut Ui, s: &mut Session) {
         }
         privacy(ui);
         crate::recipes::section(ui, s);
+        crate::plugs::section(ui, s);
         crate::keyboard::section(ui, s);
         crate::ingest_presets::section(ui, s);
         crate::workspaces::section(ui, s);

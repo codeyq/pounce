@@ -7,11 +7,26 @@ pub(super) static M: Module = Module::new("fx.generators", &[include_str!("gener
 pub(crate) fn generator(cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderInfo) -> Result<Tex> {
     let mut c = Ctx::new(cmd, env, l.local_t, l.src_space);
     let c = &mut c;
+    // one that is not here or was not reviewed shows nothing, and says so
+    let plugged = match l.clip.generator.starts_with(pn_model::plug::PLUG) {
+        true => match plug::known(&l.clip.generator, env.plan.opts.live, info) {
+            Some(p) => Some(p),
+            None => return solid(c, [0.0; 4]),
+        },
+        false => None,
+    };
     let Some(s) = schemas::generator(&l.clip.generator) else {
         info.warn("fx", format!("unknown generator '{}'", l.clip.generator));
         return solid(c, [0.0; 4]);
     };
     let p = P::new(s, &l.clip.gen_params, l.local_t);
+    if let Some(x) = plugged {
+        let when = plug::When { secs: c.secs(), frame: c.frame_index() as f32, progress: share(l), ..Default::default() };
+        return match plug::run(c, &p, &x, &[], when, info)? {
+            Some(t) => Ok(t),
+            None => solid(c, [0.0; 4]),
+        };
+    }
     match s.id {
         "solid" => {
             let k = c.code_color(p.v("color"));
@@ -65,6 +80,11 @@ pub(crate) fn generator(cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderIn
         "tone" => solid(c, [0.0; 4]),
         k => bail!("generator '{k}' is not implemented"),
     }
+}
+/// How much of the clip is over.
+fn share(l: &Layer) -> f32 {
+    let (from, long) = l.clip.life_run();
+    ((l.seq_t - from).secs() / long.secs().max(1e-6)).clamp(0.0, 1.0) as f32
 }
 fn make(c: &mut Ctx, kernel: &'static str, u: [[f32; 4]; 4]) -> Result<Tex> {
     let (w, h) = c.size();

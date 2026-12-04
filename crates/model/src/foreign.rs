@@ -49,6 +49,10 @@ impl Foreign {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.notes.is_empty()
     }
+    /// It holds what a newer version wrote.
+    pub fn carries(&self) -> bool {
+        !self.entries.is_empty()
+    }
 }
 /// One place: from the nearest object with an id (0 = the project).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -290,7 +294,7 @@ fn silence(v: &Value, path: &[Step]) -> Vec<(Vec<Step>, Value)> {
 
 /// Kept as it is: the interface's own state, the state in a snapshot (its hash is that of what was kept), workflows, what is of other applications.
 fn opaque(key: &str) -> bool {
-    matches!(key, "ui" | "state" | "recipes" | "others")
+    matches!(key, "ui" | "state" | "recipes" | "others" | "origins")
 }
 /// Copies of clips as they were (`Variant::made`, `MediaItem::original`): their ids name the clips that they became.
 const COPIES: [&str; 2] = ["made", "original"];
@@ -422,7 +426,7 @@ fn read_fields() -> Fields {
     of!(Node, Grade, Still, GradeGroup, Marker, Transition, RemapPoint, Clip, Track, Sequence, RenderJob, Outline, Stabilize, FrameRate);
     of!(crate::rich::TextRun, Transcript, Speaker, CaptionWord, Comment, Reply, Drawing, Snapshot, Handoff, Folders, Story, Variant);
     of!(crate::Bus, crate::SendTo, crate::Feed, crate::Vca);
-    of!(Decode, Develop, Take, SyncedSound);
+    of!(Decode, Develop, Take, SyncedSound, crate::mattes::Attached, crate::around::Stereo);
     of!(Comp, CompNode, Published, crate::comp::FromTemplate, crate::comp::NodeState, crate::comp::GraphNote, crate::vector::VShape, crate::vector::VState, crate::vector::VPoint);
     let _ = window_fields(Names(&mut out));
     Fields { known: out.into_iter().collect(), empty: null.into_iter().filter(|n| n.1).map(|n| n.0).collect() }

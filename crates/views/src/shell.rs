@@ -193,6 +193,7 @@ impl Shell {
         self.s.told(ui);
         document::frame(&mut self.s, ui);
         crate::health::frame(&mut self.s, ui);
+        crate::inspector::formulas::frame(&mut self.s, ui);
         crate::replaced::frame(&mut self.s, ui);
         crate::history::frame(&mut self.s, ui);
         crate::notes::frame(&mut self.s, ui);
@@ -240,6 +241,7 @@ impl Shell {
         crate::diagnostics::popups(&mut self.s, ui);
         crate::gestures::frame(&mut self.s, ui);
         crate::unsaved::popups(&mut self.s, ui);
+        crate::writing::frame(&mut self.s, ui);
         document::questions(&mut self.s, ui);
         leave::overlay(&self.s, ui);
         crate::controls::frame(&mut self.s, ui);
