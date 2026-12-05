@@ -26,6 +26,7 @@ features! {
     MarkerKeywords = "marker keywords",
     MarkerDrawings = "drawings on markers",
     Chapters = "chapters",
+    Cues = "cues of ADR",
     InOutMarks = "timeline in and out points",
     TimelineGrade = "timeline grade",
     MasterStrip = "master bus processing",
@@ -123,6 +124,7 @@ features! {
     Subclips = "subclips",
     Comments = "comments",
     TimelineNotes = "notes of the timeline",
+    Gapless = "gapless storyline",
 }
 #[derive(Debug, Default)]
 pub(crate) struct Usage(BTreeMap<Feature, (usize, String)>);
@@ -164,6 +166,7 @@ fn timeline(p: &Project, s: &Sequence, u: &mut Usage) {
     on(s.mark_in.is_some() || s.mark_out.is_some() || s.sound_in.is_some() || s.sound_out.is_some(), InOutMarks);
     on(!s.comments.is_empty(), Comments);
     on(!s.notes.is_empty(), TimelineNotes);
+    on(s.gapless, Gapless);
     on(s.grade.is_some(), TimelineGrade);
     on(!s.sizing.is_empty(), OutputSizing);
     on(!s.master.is_empty() || !s.master_fx.is_empty(), MasterStrip);
@@ -229,6 +232,7 @@ fn markers(list: &[Marker], kind: Feature, at: &str, u: &mut Usage) {
             (!m.keywords.is_empty(), Feature::MarkerKeywords),
             (!m.shapes.is_empty(), Feature::MarkerDrawings),
             (m.chapter.is_some(), Feature::Chapters),
+            (m.cue.is_some(), Feature::Cues),
         ] {
             if yes {
                 u.add(f, at);

@@ -80,6 +80,10 @@ pub(crate) struct Ctx<'a> {
     pub origin: i64,
     /// Timeline sample of the outermost sequence that is being made.
     pub at: i64,
+    /// `RenderOpts::field`.
+    pub field: Option<(u8, u8)>,
+    /// What is heard is for a listener, who may ask for sound fields binaurally.
+    pub ears: bool,
 }
 /// Frames that the faders of tracks listen ahead.
 pub(crate) fn look(rate: u32) -> usize {
@@ -470,7 +474,7 @@ impl TrackEngine {
         let stale = self.runs.iter().any(|r| match &r.id.source {
             RunSource::Media { media, .. } => p.media_item(media.id).is_none_or(|m| !Arc::ptr_eq(m, media)),
             RunSource::Nested { seq, .. } => p.seq(*seq).is_none(),
-            RunSource::Tone { .. } => false,
+            RunSource::Tone { .. } | RunSource::Ltc { .. } => false,
         });
         let same = Arc::ptr_eq(t, &self.track);
         let v0 = c0 + self.latency() as i64;
@@ -934,6 +938,10 @@ impl Engine {
         if self.same_snapshot(p, s) {
             return;
         }
+        // (buses that are sound fields are the loudspeakers on which they are heard)
+        let (own, decoded) = (s, crate::field_bus::decoded(p, s).map(Arc::new));
+        let seq_same = self.snap.as_ref().is_some_and(|(_, o)| Arc::ptr_eq(o, s));
+        let s = decoded.as_ref().unwrap_or(s);
         let switched = self.snap.as_ref().is_none_or(|(_, o)| o.id != s.id);
         if switched {
             self.live = false;
@@ -951,7 +959,6 @@ impl Engine {
         if s.main_format.pairs() > 1 && self.bed.is_empty() {
             self.bed = vec![Block::ZERO; self.pass * PAIRS];
         }
-        let seq_same = self.snap.as_ref().is_some_and(|(_, o)| Arc::ptr_eq(o, s));
         let c0 = self.pos + self.ahead();
         let mut old = std::mem::take(&mut self.tracks);
         if switched {
@@ -1035,7 +1042,7 @@ impl Engine {
             }
             _ => self.master = Some(Box::new(Master::new(s, self.rate))),
         }
-        self.snap = Some((p.clone(), s.clone()));
+        self.snap = Some((p.clone(), own.clone()));
     }
     fn set_graph(&mut self, s: &Sequence, heard: &Heard, live: bool) {
         let c = self.pos + self.master.as_ref().map_or(0, |m| m.latency()) as i64;

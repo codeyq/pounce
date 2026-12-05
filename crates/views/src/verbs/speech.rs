@@ -25,6 +25,7 @@ pub const STRINGS: &[Entry] = &[
     ("speech.linked_alone", "{n} subtitles linked, {m} lie over no clip", "已关联 {n} 条字幕，{m} 条下方没有片段"),
     ("speech.unlinked", "{n} subtitles unlinked", "已取消 {n} 条字幕的关联"),
     ("speech.to_titles", "{n} subtitles are titles now", "已将 {n} 条字幕转为标题"),
+    ("speech.cues", "{n} cues of ADR made of subtitles", "已由字幕生成 {n} 条补录提示"),
     ("speech.to_subtitles", "{n} titles are subtitles now", "已将 {n} 个标题转为字幕"),
     ("speech.one_recording", "Choose one recording that has a transcript", "请选择一个已有转写文本的素材"),
     ("transcript.corrected", "{n} of {all} words corrected", "已更正 {n} 个词，共 {all} 个"),
@@ -91,9 +92,13 @@ fn read() -> Known {
     };
     let mut missing = vec![];
     if !script {
-        let wanted = if lang() == Lang::Zh { ["zh-Hans", "en"] } else { ["en", "en"] };
+        let wanted = match lang() {
+            Lang::Zh => ["zh-Hans", "en"],
+            Lang::En => ["en", "en"],
+            l => [l.code(), "en"],
+        };
         for l in wanted.iter().filter_map(|l| Language::find(l)) {
-            let name = if lang() == Lang::Zh { l.zh.clone() } else { l.en.clone() };
+            let name = pn_ui::i18n::pick(&l.en, &l.zh).to_string();
             if apple::installed(&l) == pn_speech::State::NotInstalled && !missing.contains(&name) {
                 missing.push(name)
             }
@@ -101,7 +106,7 @@ fn read() -> Known {
     }
     let r = recogniser();
     let can = |l: &Language| if script { r.state(l) == pn_speech::State::Ready } else { apple::installed(l) == pn_speech::State::Ready };
-    let ready = r.languages().into_iter().filter(can).map(|l| (l.id, if lang() == Lang::Zh { l.zh } else { l.en })).collect();
+    let ready = r.languages().into_iter().filter(can).map(|l| (l.id, pn_ui::i18n::pick(&l.en, &l.zh).to_string())).collect();
     Known { permission, missing, ready }
 }
 /// Where the language that recordings are listened to in is kept; "" = found out.
@@ -230,6 +235,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("subtitle.link", need(true, ""));
     ui.cmds.enable("subtitle.unlink", need(linked, "speech.not_linked"));
     ui.cmds.enable("subtitle.toTitles", need(true, ""));
+    ui.cmds.enable("subtitle.cues", need(true, ""));
     ui.cmds.enable("subtitle.fromTitles", if chosen_titles(s).is_empty() { err("speech.no_titles") } else { Ok(()) });
     ui.cmds.enable("subtitle.snapSpeech", if any { need(n > 0, "speech.one_subtitle") } else { err("speech.no_transcript") });
 }
@@ -317,6 +323,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             | "subtitle.unlink"
             | "subtitle.toTitles"
             | "subtitle.fromTitles"
+            | "subtitle.cues"
     ) {
         return false;
     }
@@ -418,6 +425,16 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                     let n = o.json["count"].as_u64().unwrap_or(0);
                     s.toast(ui, Toast::new(ToastKind::Ok, trf("speech.snapped", &[("n", &n.to_string())])))
                 }
+            }
+        }
+        "subtitle.cues" => {
+            // the track of the chosen subtitles, else the first one that has any
+            let Some(q) = s.seq().cloned() else { return true };
+            let chosen = chosen_subtitles(s).first().and_then(|c| q.subs.iter().find(|t| t.clips.iter().any(|x| x.id == *c))).map(|t| t.id);
+            let Some(track) = chosen.or(q.subs.iter().find(|t| !t.clips.is_empty()).map(|t| t.id)) else { return true };
+            if let Some(o) = s.run(ui, "audio_record", json!({"op": "cues_from", "track": q.track_label(track), "label": name})) {
+                let n = o.json["cues"].as_array().map_or(0, Vec::len);
+                s.toast(ui, Toast::new(ToastKind::Ok, trf("speech.cues", &[("n", &n.to_string())])))
             }
         }
         "subtitle.link" | "subtitle.unlink" | "subtitle.toTitles" | "subtitle.fromTitles" => {

@@ -102,7 +102,10 @@ fn an_application_uses_the_folders_of_the_person() {
         to
     };
     let p = Place::new("app");
-    let outside = std::env::temp_dir().join(format!("pn-person-{}", std::process::id()));
+    // (a place outside of every build folder, wherever the temporary files of this run are)
+    let temp = std::env::temp_dir();
+    let temp = if temp.components().any(|c| c.as_os_str() == "target") { PathBuf::from("/private/tmp") } else { temp };
+    let outside = temp.join(format!("pn-person-{}", std::process::id()));
     let app = copy(p.0.join("Pounce.app/Contents/MacOS/pounce"));
     let alone = copy(outside.join("bin/pounce"));
     assert!(alone.canonicalize().unwrap().components().all(|c| c.as_os_str() != "target"));

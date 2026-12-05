@@ -56,7 +56,7 @@ pub fn row(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     ui.state::<Held>(hid).0 = if o.cancelled || o.ended { None } else if o.held { Some(f) } else { None };
     if o.changed && o.ended && !o.cancelled && (f != now || !same) {
         let l = match &v[..] {
-            [c] => format!("{name} · {}", c.name),
+            [c] => format!("{name} · {}", crate::objects::clip_name(c)),
             _ => format!("{name} · {}", trf("desk.n_clips", &[("n", &v.len().to_string())])),
         };
         let a = json!({"op": "set", "clips": v.iter().map(|c| format!("clip:{}", c.id)).collect::<Vec<_>>(), "length": format!("{f}f"), "keep": if source { "source" } else { "speed" }, "label": l});

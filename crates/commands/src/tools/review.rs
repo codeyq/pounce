@@ -205,6 +205,15 @@ fn kind_of(p: &Path) -> Result<&'static str> {
         x => bail!("a browser does not play '.{x}'; use .mp4"),
     })
 }
+/// The movie that was made for a page: gone when it is inside of it or nothing came of it. That file, whatever is called as it was to be called.
+struct Made(Option<PathBuf>);
+impl Drop for Made {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            output::unmake(&f);
+        }
+    }
+}
 fn publish(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
     let path = crate::files::target(a, crate::files::HTML)?;
     let mut movies: Vec<PathBuf> = a.strings("movie").iter().map(|m| abs_path(m)).collect();
@@ -218,13 +227,13 @@ fn publish(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
     let password = a.str("password").unwrap_or("");
     ensure!(a.get("password").is_none() || !password.is_empty(), "password: a password has at least one character");
     ensure!(embed || password.is_empty(), "embed: a movie beside the page is seen without its password; leave embed out");
-    let mut rendered = None;
+    let mut rendered = Made(None);
     if movies.is_empty() {
         ensure!(s.duration().0 > 0, "the timeline is empty");
         let to = pn_engine::job::free_path(&dir.join(format!("{}.mp4", file_stem(&path.to_string_lossy()))));
-        render(app, c, s, &to, a.u32("height").unwrap_or(720))?;
+        let to = render(app, c, s, &to, a.u32("height").unwrap_or(720))?;
         movies.push(to.clone());
-        rendered = Some(to);
+        rendered.0 = Some(to);
     }
     let total: u64 = movies.iter().filter_map(|m| std::fs::metadata(m).ok()).map(|m| m.len()).sum();
     ensure!(!embed || total <= 1 << 30, "the movies have {}; more than 1 GB does not fit into a page: embed=false puts them beside it", pn_engine::ingest::size(total));
@@ -253,16 +262,14 @@ fn publish(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
     }
     let poster = index::picture(app, s, Time::ZERO, 640).ok();
     let r = review::page(s, &Page { title: a.str("title").unwrap_or(&s.name), about: a.str("about").unwrap_or(""), zh: a.str("language") == Some("zh"), versions, poster, password })?;
-    let done = crate::files::put(app, a, &path, &r);
-    // the movie that was made for the page is in it
-    if let (true, Some(m)) = (embed, &rendered) {
-        let _ = std::fs::remove_file(m);
+    crate::files::put(app, a, &path, &r)?;
+    if !embed {
+        rendered.0 = None
     }
-    done?;
     Ok(json!({"path": path, "bytes": r.len(), "comments": s.comments.len(), "versions": movies.len(), "beside": if embed { vec![] } else { movies.clone() }, "password": !password.is_empty(), "note": "open it in a browser; the comments made there come back with review(op=collect)"}))
 }
-/// A small movie of the timeline, waited for.
-fn render(app: &App, c: &Ctx, s: &SequenceRef, to: &Path, height: u32) -> Result<()> {
+/// A small movie of the timeline, waited for; the name that it got (what came to its place meanwhile stays).
+fn render(app: &App, c: &Ctx, s: &SequenceRef, to: &Path, height: u32) -> Result<PathBuf> {
     let h = height.clamp(180, 2160).min(s.height) & !1;
     let w = (s.width as u64 * h as u64 / s.height.max(1) as u64) as u32 & !1;
     let set = ExportSettings { codec: serde_json::from_value(json!("h264"))?, width: w.max(16), height: h.max(16), audio: pn_media::AudioCodec::Aac, quality: 0.5, ..Default::default() };
@@ -272,11 +279,12 @@ fn render(app: &App, c: &Ctx, s: &SequenceRef, to: &Path, height: u32) -> Result
         (c.progress)(st.progress as f64, "render");
         if !st.live() {
             ensure!(st.state == JobState::Done, "the movie for the page could not be rendered: {}", st.error);
-            return Ok(());
+            return Ok(st.path.into());
         }
         if (c.cancelled)() {
             app.engine.exporter.cancel(job);
-            app.engine.exporter.wait(job, Duration::from_secs(60));
+            // (it may have been ready)
+            drop(Made(app.engine.exporter.wait(job, Duration::from_secs(60)).filter(|s| s.state == JobState::Done).map(|s| s.path.into())));
             bail!("cancelled; nothing was written");
         }
     }

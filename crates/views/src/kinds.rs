@@ -15,6 +15,7 @@ const WORDS: &[(&str, &[Kind])] = &[
     ("target", &[Kind::Clip]),
     ("clip", &[Kind::Clip]),
     ("clips", &[Kind::Clip]),
+    ("selected photos", &[Kind::Clip]),
     ("clips, edit points", &[Kind::Clip, Kind::Cut]),
     ("clips, media items", &[Kind::Clip, Kind::Media]),
     ("clips on audio tracks", &[Kind::Clip]),
@@ -95,7 +96,7 @@ const BESIDE: &[(Kind, &[&str])] = &[
 /// Commands that have a key or a gesture and say nothing as an entry of a menu.
 fn keyed(d: &CmdDef) -> bool {
     // families with a number, quasimodes, the way through the parameters, the verbs (they stand on top)
-    d.kind == CmdKind::Hold || d.id.ends_with(|c: char| c.is_ascii_digit()) && !d.id.starts_with("crop.") || d.id.starts_with("param.") || d.id.starts_with("object.")
+    d.kind == CmdKind::Hold || d.id.ends_with(|c: char| c.is_ascii_digit()) && !["crop.", "audio.field"].iter().any(|f| d.id.starts_with(f)) || d.id.starts_with("param.") || d.id.starts_with("object.")
 }
 fn acts_on(d: &CmdDef, k: Kind) -> bool {
     WORDS.iter().any(|w| w.0 == d.acts && w.1.contains(&k))
@@ -111,6 +112,7 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
     let mut v = of(o.kind());
     let p = &s.f.p;
     match o {
+        Obj::Clip(i) if s.photo_of(*i).is_some() => return crate::photo_menu::OF.to_vec(),
         Obj::Clip(i) => {
             let c = s.clip_ref(*i);
             let on = s.track_of(*i).map(|t| t.0.kind);
@@ -125,6 +127,8 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
                 "multicam" => multi,
                 "pan" | "crop" | "ramp" | "version" | "grade" | "still" | "fx" | "deliverable" if sound => false,
                 "sound" | "audio" => sound,
+                // (of an album alone)
+                "photo" => false,
                 "title" => !sound && c.is_some_and(|c| matches!(c.kind, ClipKind::Title | ClipKind::Comp | ClipKind::Generator)),
                 "template" => !sound && c.is_some_and(|c| matches!(c.kind, ClipKind::Title | ClipKind::Comp)),
                 _ => match *id {
@@ -138,7 +142,7 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
             let video = p.media.get(i).is_some_and(|m| m.info.has_video());
             let picture = ["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.album", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
             let sound = p.media.get(i).is_some_and(|m| m.info.has_audio());
-            v.retain(|id| (video || !picture.contains(id)) && (sound || !matches!(*id, "media.renewSound" | "media.listen")));
+            v.retain(|id| (video || !picture.contains(id)) && (sound || !matches!(*id, "media.renewSound" | "media.listen" | "media.ltc")));
         }
         Obj::Bin(i) => {
             if p.bins.iter().any(|b| b.id == *i && b.trash) {
@@ -157,7 +161,7 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
         Obj::Job(0) => v.retain(|id| *id == "job.check"),
         Obj::Bus(i) if *i != 0 => v.retain(|id| *id != "audio.normalize"),
         Obj::Fx(_, f) => {
-            let unit = s.seq().and_then(|q| crate::objects::find_fx(q, *f)).is_some_and(|e| e.kind.starts_with(pn_model::plugins::AU));
+            let unit = s.seq().and_then(|q| crate::objects::find_fx(q, *f)).is_some_and(|e| pn_model::plugins::hosted(&e.kind));
             v.retain(|id| unit && *id == "audio.unitWindow")
         }
         Obj::Send(_) | Obj::Group(_) => v.clear(),
@@ -211,8 +215,13 @@ pub fn never(why: &str) -> bool {
 }
 /// The menu of an object: title line, the verbs it has, commands, what was used last, why, address, palette.
 pub fn menu(ui: &Ui, s: &Session, o: &Obj, name: &str, addr: &str, avail: &dyn Fn(&str) -> Result<(), String>, own: Menu) -> Menu {
-    let avail = |v: &str| avail(v).map_err(|why| if never(&why) { String::new() } else { why });
-    Menu::object(o.kind().name(), name, addr, &avail, with_recent(ui, s, o, own))
+    let photo = matches!(o, Obj::Clip(i) if s.photo_of(*i).is_some());
+    let avail = |v: &str| if photo && v == "object.removeClose" { Err(String::new()) } else { avail(v).map_err(|why| if never(&why) { String::new() } else { why }) };
+    let mut m = Menu::object(s.noun(o), name, addr, &avail, with_recent(ui, s, o, own));
+    if let Some(i) = m.items.iter_mut().find(|i| photo && i.id == "object.pasteOnto") {
+        i.text = tr("shot.paste").text.into()
+    }
+    m
 }
 /// `ui_control op=menu`: what the menu of an object holds, from the registry.
 pub fn describe(ui: &Ui, s: &Session, o: &Obj) -> Value {
@@ -222,7 +231,7 @@ pub fn describe(ui: &Ui, s: &Session, o: &Obj) -> Value {
         let mut x = json!({"id": id, "name": ui.cmds.get(id).map_or("", |d| d.en), "name_zh": ui.cmds.get(id).map_or("", |d| d.zh)});
         let st = ui.cmds.state(id);
         if let Some(k) = ui.cmds.shortcut(id) {
-            x["shortcut"] = k.label().into()
+            x["shortcut"] = k.label_in(Lang::En).into()
         }
         if let Some(on) = st.on.filter(|_| here) {
             x["on"] = on.into()
@@ -234,7 +243,7 @@ pub fn describe(ui: &Ui, s: &Session, o: &Obj) -> Value {
     };
     json!({
         "object": s.addr(o),
-        "kind": o.kind().names().0,
+        "kind": if matches!(o, Obj::Clip(i) if s.photo_of(*i).is_some()) { "Photo" } else { o.kind().names().0 },
         "name": s.name(o),
         "selected": here,
         "verbs": grammar::VERBS.iter().filter(|v| !here || !ui.cmds.reason(v).is_some_and(never)).map(|v| item(v)).collect::<Vec<_>>(),
@@ -256,7 +265,9 @@ mod tests {
             "playhead history", "history", "scopes", "in to out on the target tracks", "compare", "queue", "gesture, else subject", "container of the subject",
             "source frame, else the target's", "media of the target or source", "target clips under the playhead; nothing selected: the target tracks", "all unlocked tracks", "edges",
             "held clips, else the target tracks", "transitions of the timeline", "chosen words", "source into in to out", "subject that takes a colour", "running track", "armed tracks", "output",
-            "page", "file", "location", "volumes that can go", "everything that is soloed", "second window", "value that was refused", "what the last refusal named", "LUT files that are missing", "job settings", "parameter of a composition",
+            "page", "file", "location", "volumes that can go",
+            // (of the Clip menu of the menu bar alone)
+            "target multicam clip or timeline", "timeline, or compound clips", "everything that is soloed", "second window", "value that was refused", "what the last refusal named", "LUT files that are missing", "job settings", "parameter of a composition",
         ]
         .into();
         for d in CMDS {

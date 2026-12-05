@@ -425,7 +425,7 @@ fn read_fields() -> Fields {
     of!(Project, MediaItem, MediaInfo, VideoStream, AudioStream, ColorTags, ColorPipeline, ColorSettings, CameraRule, Bin, Effect, Curves);
     of!(Node, Grade, Still, GradeGroup, Marker, Transition, RemapPoint, Clip, Track, Sequence, RenderJob, Outline, Stabilize, FrameRate);
     of!(crate::rich::TextRun, Transcript, Speaker, CaptionWord, Comment, Reply, Drawing, Snapshot, Handoff, Folders, Story, Variant);
-    of!(crate::Bus, crate::SendTo, crate::Feed, crate::Vca);
+    of!(crate::Bus, crate::SendTo, crate::Feed, crate::Vca, crate::Cue, crate::Connection);
     of!(Decode, Develop, Take, SyncedSound, crate::mattes::Attached, crate::around::Stereo);
     of!(Comp, CompNode, Published, crate::comp::FromTemplate, crate::comp::NodeState, crate::comp::GraphNote, crate::vector::VShape, crate::vector::VState, crate::vector::VPoint);
     let _ = window_fields(Names(&mut out));

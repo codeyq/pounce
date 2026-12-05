@@ -95,22 +95,30 @@ pub fn set_picture(t: &mut Transition, id: Option<Id>) {
         None => t.params.reset("media"),
     }
 }
-/// Pictures that a clip needs besides its own: of its transitions, and the mattes of its grades.
+/// Pictures that a clip needs besides its own: of its transitions, of its effects, and the mattes of its grades.
 pub fn pictures(c: &Clip) -> impl Iterator<Item = Id> + '_ {
-    c.head.iter().chain(&c.tail).filter_map(picture).chain(crate::mattes::of_clip(c))
+    c.head.iter().chain(&c.tail).filter_map(picture).chain(c.fx.iter().filter_map(crate::mattes::second)).chain(crate::mattes::of_clip(c))
 }
 /// Every one of them gets another id; None takes it away.
 pub fn map_pictures(c: &mut Clip, to: &mut dyn FnMut(Id) -> Option<Id>) {
     c.grade.iter_mut().chain(&mut c.versions).for_each(|g| crate::mattes::map(g, to));
     map_driven(c, to)
 }
-/// Those of its transitions alone.
+/// Those of its transitions and effects alone.
 pub fn map_driven(c: &mut Clip, to: &mut dyn FnMut(Id) -> Option<Id>) {
     for t in c.head.iter_mut().chain(&mut c.tail) {
         if let Some(i) = picture(t) {
             let n = to(i);
             if n != Some(i) {
                 set_picture(t, n)
+            }
+        }
+    }
+    for f in &mut c.fx {
+        if let Some(i) = crate::mattes::second(f) {
+            let n = to(i);
+            if n != Some(i) {
+                crate::mattes::set_second(f, n)
             }
         }
     }

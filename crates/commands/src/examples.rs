@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 pub const NOT_RUN: &[(&str, &str)] = &[
     ("ui_control", "the window"), ("ui_snapshot", "the window"), ("prefs", "the settings of the application"), ("audio_record", "a microphone"), ("media_proxy", "the encoder"), ("media_transcode", "the encoder"),
     ("render_in_place", "the encoder"), ("transcribe", "a recogniser"), ("media_search", "an index of footage"), ("motion_track", "footage that moves"), ("stabilize", "footage that moves"), ("lens", "footage with long lines"), ("mask", "footage that moves"),
-    ("media_text", "a movie with subtitles"), ("assistants", "programs of this Mac"), ("audio_units", "plug-ins of this Mac"), ("media_release", "a volume"), ("privacy", "footage with people"), ("variant", "footage that moves"), ("audio_monitor", "a sound device"),
+    ("media_text", "a movie with subtitles"), ("assistants", "programs of this Mac"), ("audio_units", "plug-ins of this Mac"), ("openfx", "plug-ins of this Mac"), ("media_release", "a volume"), ("privacy", "footage with people"), ("variant", "footage that moves"), ("audio_monitor", "a sound device"),
 ];
 /// (tool, arguments)
 pub const EXAMPLES: &[(&str, &str)] = &[
@@ -138,6 +138,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("audio_monitor", r#"{"op": "set", "mode": "mono"}"#),
     ("audio_record", r#"{"op": "start", "track": "A1", "at": "1s"}"#),
     ("audio_units", r#"{"op": "list", "text": "reverb"}"#),
+    ("openfx", r#"{"op": "list", "text": "blur"}"#),
     ("sound_library", r#"{"op": "search", "text": "door"}"#),
     ("transcribe", r#"{"op": "create", "ids": ["media:8"], "language": "auto"}"#),
     ("transcript", r#"{"op": "get", "ids": ["media:8"]}"#),
@@ -161,6 +162,11 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("project_manager", r#"{"op": "library_list"}"#),
     ("project_template", r#"{"op": "list"}"#),
     ("assistants", r#"{"op": "list"}"#),
+    ("device", r#"{"op": "list"}"#),
+    ("hook", r#"{"op": "list"}"#),
+    ("script", r#"{"op": "examples"}"#),
+    ("remote", r#"{"op": "state"}"#),
+    ("capture", r#"{"op": "state"}"#),
     ("diagnostics", r#"{"op": "list"}"#),
     ("help", r#"{"op": "get", "id": "command:trim"}"#),
     ("ui_control", r#"{"op": "page", "name": "color"}"#),

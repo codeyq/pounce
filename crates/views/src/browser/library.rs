@@ -41,7 +41,7 @@ impl What {
                 .map(|f| {
                     let cat = if sound { "audio" } else { f.category };
                     let c = tr(cat_key(cat)).text;
-                    Entry { obj: Obj::Preset(format!("{p}:{}", f.id).into()), cat, words: find::words_of(&[f.zh, f.en, f.id, c]) }
+                    Entry { obj: Obj::Preset(format!("{p}:{}", f.id).into()), cat, words: find::words_of(&[f.zh, f.en, pick(f.en, f.zh), f.id, c]) }
                 })
                 .collect::<Vec<_>>()
         };
@@ -53,7 +53,7 @@ impl What {
                     v.push(e);
                     // its delivered presets follow it
                     let c = tr(cat_key(cat)).text;
-                    v.extend(schemas::FX_PRESETS.iter().filter(|p| p.fx() == f.id).map(|p| Entry { obj: Obj::Preset(format!("fx:{}", p.id).into()), cat, words: find::words_of(&[p.zh, p.en, f.zh, f.en, p.id, c]) }));
+                    v.extend(schemas::FX_PRESETS.iter().filter(|p| p.fx() == f.id).map(|p| Entry { obj: Obj::Preset(format!("fx:{}", p.id).into()), cat, words: find::words_of(&[p.zh, p.en, pick(p.en, p.zh), f.zh, f.en, pick(f.en, f.zh), p.id, c]) }));
                 }
                 v.extend(plugs("fx", plug::Kind::Effect));
                 v.extend(graphics("fx").filter(|g| g.0 == MAGNIFIER).map(|g| g.1));
@@ -63,7 +63,7 @@ impl What {
             What::Transitions => of("transition", schemas::TRANSITIONS, false).into_iter().filter(|e| e.cat != "audio").chain(plugs("transition", plug::Kind::Transition)).collect(),
             What::Titles => schemas::TITLE_PRESETS
                 .iter()
-                .map(|t| Entry { obj: Obj::Preset(format!("title:{}", t.id).into()), cat: t.cat, words: find::words_of(&[t.zh, t.en, t.id, tr(cat_key(t.cat)).text]) })
+                .map(|t| Entry { obj: Obj::Preset(format!("title:{}", t.id).into()), cat: t.cat, words: find::words_of(&[t.zh, t.en, pick(t.en, t.zh), t.id, tr(cat_key(t.cat)).text]) })
                 .collect(),
             What::Generators => {
                 let mut v = of("generator", schemas::GENERATORS, false);
@@ -76,14 +76,14 @@ impl What {
         }
     }
 }
-/// Those of plug-ins.
+/// Those of plug-ins, of OpenFX ones too.
 fn plugs(kind: &'static str, of: plug::Kind) -> Vec<Entry> {
-    plug::schemas(of).into_iter().map(|f| Entry { obj: Obj::Preset(format!("{kind}:{}", f.id).into()), cat: f.category, words: find::words_of(&[f.zh, f.en, f.id, tr(cat_key(f.category)).text, tr("plugs.title").text]) }).collect()
+    plug::schemas(of).into_iter().chain(pn_model::plugins::openfx(of)).map(|f| Entry { obj: Obj::Preset(format!("{kind}:{}", f.id).into()), cat: f.category, words: find::words_of(&[f.zh, f.en, pick(f.en, f.zh), f.id, tr(cat_key(f.category)).text, tr("plugs.title").text]) }).collect()
 }
 /// Shapes and callouts, by their ids.
 fn graphics(kind: &'static str) -> impl Iterator<Item = (&'static str, Entry)> {
     pn_model::graphics::GRAPHICS.iter().map(move |g| {
-        let words = find::words_of(&[g.zh, g.en, g.id, tr(cat_key(g.cat)).text]);
+        let words = find::words_of(&[g.zh, g.en, pick(g.en, g.zh), g.id, tr(cat_key(g.cat)).text]);
         (g.id, Entry { obj: Obj::Preset(format!("{kind}:{}", g.id).into()), cat: g.cat, words })
     })
 }
@@ -98,12 +98,12 @@ pub fn generators() -> Vec<(Obj, String)> {
 /// Asked for each frame: the words that they are found by are not made for it.
 pub fn how_many() -> usize {
     // (with the adjustment clip; the magnifier is an effect)
-    schemas::GENERATORS.len() + plug::schemas(plug::Kind::Generator).len() + pn_model::graphics::GRAPHICS.len() - 1 + 1 + pn_engine::library::shelf().own.iter().filter(|o| o.kind == "generator").count()
+    schemas::GENERATORS.len() + plug::schemas(plug::Kind::Generator).len() + pn_model::plugins::openfx(plug::Kind::Generator).len() + pn_model::graphics::GRAPHICS.len() - 1 + 1 + pn_engine::library::shelf().own.iter().filter(|o| o.kind == "generator").count()
 }
 /// Another number when they may be others, or are called otherwise.
 pub fn stamp() -> u64 {
-    let lang = (pn_ui::i18n::lang() == Lang::Zh) as u64;
-    pn_base::hash64(&(std::sync::Arc::as_ptr(&pn_engine::library::shelf()) as u64).to_le_bytes(), lang + 1 + 2 * pn_engine::plug::told())
+    let lang = pn_ui::i18n::lang() as u64;
+    pn_base::hash64(&(std::sync::Arc::as_ptr(&pn_engine::library::shelf()) as u64).to_le_bytes(), lang + 1 + 2 * (pn_engine::plug::told() + pn_media::ofx::changes()))
 }
 pub(crate) fn cat_key(c: &str) -> &'static str {
     match c {
@@ -175,7 +175,7 @@ pub const STRINGS: &[pn_ui::i18n::Entry] = &[
 pub struct Library {
     search: HashMap<What, String>,
     closed: Closed,
-    entries: HashMap<(What, bool), Vec<Entry>>,
+    entries: HashMap<(What, pn_ui::i18n::Lang), Vec<Entry>>,
     menu: Option<Obj>,
     /// What is previewed because it is selected, until something changes; chosen by the keys it moves too.
     kept: Option<(Obj, u64)>,
@@ -200,7 +200,7 @@ impl Library {
         let q = self.search.entry(what).or_default();
         search_row(ui, &mut r, q, &mut self.field, area);
         let q = q.clone();
-        let zh = pn_ui::i18n::lang() == Lang::Zh;
+        let zh = pn_ui::i18n::lang();
         let entries = self.entries.entry((what, zh)).or_insert_with(|| what.entries());
         let mut list: Vec<Line> = vec![];
         let key = |k: &str| format!("{}/{k}", what.key());

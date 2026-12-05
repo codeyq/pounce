@@ -2,7 +2,7 @@
 mod common;
 use common::*;
 use pn_audio::{Mixer, RenderOpts, offline};
-use pn_base::Time;
+use pn_base::{Taken, Time};
 use pn_model::{AudioStream, MediaInfo, MediaItem, VideoStream};
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ fn stems_sum_to_the_mix_and_bounce_matches() {
     assert!(max_diff(&mix, &sum) < 1e-6);
     assert!(peak(&stems[2].1) == 0.0);
     let f = std::env::temp_dir().join(format!("pn-audio-bounce-{}.wav", std::process::id()));
-    let rep = offline::bounce_wav(&f, &p, &s, SR, (0, 96000), 32, &r.assets, &mut |_| true).unwrap();
+    let rep = offline::bounce_wav((&f, Taken::Replace), &p, &s, SR, (0, 96000), 32, &r.assets, &mut |_| true).unwrap();
     let bytes = std::fs::read(&f).unwrap();
     std::fs::remove_file(&f).unwrap();
     let d = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
@@ -78,7 +78,7 @@ fn exports_with_unreadable_media_fail_loudly() {
     let e = m.render(62000, &mut x).unwrap_err().to_string();
     assert!(e.contains(&name) && e.contains("packet 99"), "{e}");
     let f = std::env::temp_dir().join(format!("pn-audio-broken-{}.wav", std::process::id()));
-    assert!(offline::bounce_wav(&f, &p, &s, SR, (0, 96000), 24, &r.assets, &mut |_| true).is_err());
+    assert!(offline::bounce_wav((&f, Taken::Replace), &p, &s, SR, (0, 96000), 24, &r.assets, &mut |_| true).is_err());
     assert!(!f.exists(), "no half file stays behind");
     assert!(offline::render_range(&p, &s, SR, (0, 96000), &r.assets, &Rig::opts(), &mut |_| true).is_err());
     assert!(offline::render_stems(&p, &s, SR, (0, 96000), &r.assets, &mut |_| true).is_err());

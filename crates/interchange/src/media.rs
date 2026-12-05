@@ -234,6 +234,14 @@ fn reels(m: &MediaItem) -> Vec<String> {
     v.dedup();
     v
 }
+/// A reel as documents name it, short (it is no file's name).
+pub(crate) fn reel_name(reel: &str) -> String {
+    format!("\n{}", reel_key(&normal_reel(reel)))
+}
+/// The reels that media with a timecode are found by.
+pub(crate) fn reel_names(m: &MediaItem) -> Vec<String> {
+    if m.info.start_tc.is_some() { reels(m).iter().map(|r| reel_name(r)).collect() } else { vec![] }
+}
 /// Files below the search folders by lower-case name and by name without extension.
 #[derive(Default)]
 struct Roots {

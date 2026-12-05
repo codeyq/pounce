@@ -2,7 +2,7 @@
 use crate::bars::{note, title};
 use crate::session::Session;
 use crate::win::Pop;
-use crate::{files, layout};
+use crate::{asked, files, layout};
 use parking_lot::{Condvar, Mutex};
 use pn_base::{Rect, Result, anyhow, bail, rect};
 use pn_commands::activity::{Gate, Op};
@@ -10,7 +10,7 @@ use pn_commands::{App, versions::unix_now};
 use pn_ui::i18n::{Entry, pick, trf};
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -33,21 +33,58 @@ pub const STRINGS: &[Entry] = &[
     ("agent.allow_once", "Allow once", "允许一次"),
     ("agent.allow_session", "Allow for session", "允许本次会话"),
     ("agent.deny", "Deny", "拒绝"),
+    ("agent.allow_on", "Allow, also from now on", "允许，以后也可使用"),
+    ("agent.hand", "It can press and type in the window as you can, but answers no question and changes no setting that is yours to decide", "它能像你一样在窗口中点按和输入，但不能回答问题，也不能更改须由你决定的设置"),
+    ("agent.no_more", "{who} was refused: {what}", "已拒绝 {who}：{what}"),
+    ("agent.again", "May ask again", "可再次询问"),
     ("agent.undo_run", "Undo this run", "撤销此次操作"),
     ("agent.show", "Show", "显示"),
     ("agent.asks", "{who} asks to", "{who} 请求"),
     ("agent.c_interface", "operate the interface", "操作界面"),
     ("agent.c_project", "open or close projects", "打开或关闭项目"),
-    ("agent.c_files", "replace a file on disk", "覆盖磁盘上的文件"),
+    ("agent.c_files", "change files, disks or things of yours", "更改你的文件、磁盘或你做的东西"),
+    ("agent.f_replace", "Replaces {path} ({n})", "替换 {path}（{n}）"),
+    ("agent.f_pictures", "Replaces {n} pictures: {path}", "替换 {n} 张图片：{path}"),
+    ("agent.f_to", "Moves {path} to {to}", "将 {path} 移到 {to}"),
+    ("agent.f_named", "Renames {path} to {to}", "将 {path} 重命名为 {to}"),
+    ("agent.f_trash", "Puts {path} into the Trash", "将 {path} 移到废纸篓"),
+    ("agent.f_back", "Puts {path} back where it was", "将 {path} 放回原处"),
+    ("agent.f_eject", "Ejects the disk {path}", "推出磁盘 {path}"),
+    ("agent.f_cache", "Clears the cache in {folder} ({n})", "清除 {folder} 中的缓存（{n}）"),
+    ("agent.f_take", "Takes {path} from {who}, where it is open", "从正打开它的 {who} 接管 {path}"),
+    ("agent.n_change", "Changes your {kind} {name}", "更改你的{kind}“{name}”"),
+    ("agent.n_go", "Renames or removes your {kind} {name}", "重命名或移除你的{kind}“{name}”"),
+    ("agent.k_macro", "macro", "宏"),
+    ("agent.k_script", "script", "脚本"),
+    ("agent.k_workflow", "workflow", "工作流"),
+    ("agent.k_hook", "hook", "触发动作"),
+    ("agent.k_control", "control", "控件"),
+    ("agent.p_open", "Opens {path} in the place of this project", "用 {path} 取代当前项目"),
+    ("agent.p_new", "Starts a new project in the place of this one", "新建项目取代当前项目"),
+    ("agent.p_close", "Closes this project", "关闭当前项目"),
+    ("agent.of_file", "{name}, which came in a file,", "来自文件的“{name}”"),
+    ("agent.of_nobody", "{name}, made by somebody who is not known,", "制作者未知的“{name}”"),
+    ("agent.given", "It is given: {given}", "它得到的参数：{given}"),
     ("agent.c_settings", "change settings that are yours to decide", "更改须由你决定的设置"),
     ("agent.c_recipe", "run a recipe that nobody has reviewed on this Mac", "运行本机尚未审核的工作流"),
     ("agent.c_plugin", "use a plug-in that nobody has reviewed on this Mac", "使用本机尚未审核的插件"),
+    ("agent.c_place", "write into a folder that agents have not been given", "写入尚未交给智能体使用的文件夹"),
+    ("agent.c_record", "record the microphone", "用麦克风录音"),
+    ("agent.record_what", "Pounce records the microphone; your answer holds until Pounce quits", "Pounce 会用麦克风录音；你的回答在退出 Pounce 前有效"),
+    ("agent.recording", "Recording", "录音中"),
+    ("agent.records", "{who} records the microphone", "{who} 正在用麦克风录音"),
+    ("agent.may_record", "{who} may record the microphone until Pounce quits", "{who} 可以用麦克风录音，直到退出 Pounce"),
+    ("agent.not_record", "{who} may not record the microphone", "{who} 不能用麦克风录音"),
     ("agent.plugin", "Plug-in {name} ({id}): {what}", "插件 {name}（{id}）：{what}"),
-    ("agent.recipe", "Recipe {name} ({id}, {of}): {steps}", "配方 {name}（{id}，{of}）：{steps}"),
+    ("agent.c_script", "run a script that nobody has reviewed on this Mac", "运行本机尚未审核的脚本"),
+    ("agent.script", "Script {name} ({lang}; {what}): {code}", "脚本 {name}（{lang}；{what}）：{code}"),
+    ("agent.script_python", "it can do whatever you can on this Mac", "它能在本机做你能做的一切"),
+    ("agent.script_js", "it has the commands of Pounce and nothing else", "它只能使用 Pounce 的命令"),
+    ("agent.recipe", "Recipe {name} ({id}, {of}): {steps}", "工作流 {name}（{id}，{of}）：{steps}"),
     ("agent.recipe_project", "of this project", "来自此项目"),
     ("agent.recipe_library", "of the library", "来自资料库"),
+    ("agent.writes_into", "new files in {folder}, which agents have not been given", "在 {folder} 中写入新文件，该文件夹尚未交给智能体使用"),
     ("agent.unlocks", "the lock of {name} is taken off: anybody can read it then", "解除 {name} 的加锁，之后任何人都能读取"),
-    ("agent.clears", ": clear the cache in {folder}, {n}", "：清除 {folder} 中的缓存，{n}"),
     ("agent.reach", "An agent may not {what} by operating the interface; its own command asks you", "智能体不能通过操作界面来{what}，须用它自己的命令并征得你同意"),
     ("agent.denied", "Refused by the person at this Mac", "已被本机用户拒绝"),
     ("agent.later_changes", "Changed since then; use History", "之后又有更改，请使用历史"),
@@ -71,6 +108,10 @@ pub trait Service: Send + Sync {
     fn http(&self) -> Option<(String, String)>;
     /// Make the server match the settings. Err: why it does not listen.
     fn set(&self, on: bool, http: Option<u16>) -> std::result::Result<(), String>;
+    /// The same of the endpoint for agents of other machines.
+    fn set_remote(&self, _port: Option<u16>) -> std::result::Result<(), String> {
+        Ok(())
+    }
 }
 /// What needs a person's permission (undoable edits do not).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -87,10 +128,16 @@ pub enum Class {
     Recipe,
     /// A plug-in that nobody has reviewed on this Mac: the same.
     Plugin,
+    /// A script that nobody has reviewed on this Mac: the same, with its text.
+    Script,
+    /// The microphone: asked for whatever the rights say; the answer holds for this agent until Pounce quits.
+    Record,
+    /// New files in a folder that agents have not been given: an answer for the session is for this folder alone.
+    Place,
 }
 impl Class {
     fn words(self) -> &'static str {
-        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe", "agent.c_plugin"][self as usize]).text
+        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe", "agent.c_plugin", "agent.c_script", "agent.c_record", "agent.c_place"][self as usize]).text
     }
 }
 /// A call that waits for an answer.
@@ -104,8 +151,12 @@ pub struct Request {
     pub objects: Vec<String>,
     /// It is answered for this call alone: a setting, files that are named.
     pub once: bool,
-    /// Same call again is the same request.
-    key: u64,
+    /// What it is about, whole (`pn_commands::question`), and what was shown of it: the answer is for that.
+    key: String,
+    /// The same call, whatever it is about by now.
+    call: String,
+    /// What an answer for the session is for; empty: for all of its class.
+    of: Vec<String>,
     answer: Option<bool>,
     waiting: bool,
     at: Instant,
@@ -116,12 +167,26 @@ struct Inner {
     rights: u8,
     requests: Vec<Request>,
     session: HashSet<(String, Class)>,
-    /// What was agreed to a moment ago for a call that operates the interface.
-    lent: Vec<(String, Class, Instant)>,
+    /// The same for one thing: a folder (`rights::On::place`).
+    things: HashSet<(String, String)>,
+    /// The microphone is refused to every agent.
+    deaf: bool,
+    /// What the person has answered about the microphone, agent by agent. Kept nowhere else.
+    hears: BTreeMap<String, bool>,
+    /// What the person has said no to: who asked, what was shown, and when.
+    denied: Vec<(String, Class, String, Instant)>,
+    /// What was agreed to a moment ago for a call that operates the interface: that thing and no other (`Lent`).
+    lent: Vec<(String, Lent, Instant)>,
+    /// The disk that the interface would eject.
+    disk: String,
     service: Option<Arc<dyn Service>>,
     next: u64,
     problem: Option<String>,
-    set: Option<(bool, Option<u16>)>,
+    set: Option<(bool, Option<u16>, Option<u16>)>,
+    /// The service is being set: what is wanted then is looked at again when that is done.
+    setting: bool,
+    /// Which device of another machine stands behind a name: what was allowed to one is not allowed to the next.
+    ids: BTreeMap<String, String>,
     /// Objects touched by the last run, until a person edits something.
     touched: HashSet<String>,
     touched_serial: u64,
@@ -134,8 +199,17 @@ pub struct Desk {
     cv: Condvar,
     waker: Mutex<Waker>,
 }
+/// What the hand of an agent in the window was let do, in its own words: "cache.clear", "project.new", "eject /Volumes/CARD". A yes to one thing is none to the next of its
+/// kind.
+type Lent = String;
 /// How long what was agreed to holds for the gestures and commands that follow from it.
 const LENT: Duration = Duration::from_secs(10);
+/// What somebody is asked about is shown whole, or they are not asked: a text that is run, and a list of files.
+const LETTERS: usize = 4000;
+const MOST: usize = 40_000;
+/// A no is a no: who has been refused the same thing as often as this is not asked about it again, for so long. (The person can say in the panel that it may ask.)
+const NOES: usize = 2;
+const NO: Duration = Duration::from_secs(1800);
 /// How long a call waits for a person before it tells the agent to come back.
 const PATIENCE: Duration = Duration::from_secs(25);
 impl Desk {
@@ -153,6 +227,59 @@ impl Desk {
             self.cv.notify_all();
         }
     }
+    /// The setting of the microphone. Who was allowed before is asked about again.
+    pub fn set_record(&self, refuse: bool) {
+        let mut m = self.m.lock();
+        if m.deaf != refuse {
+            m.deaf = refuse;
+            m.hears.clear();
+            m.requests.retain(|r| r.waiting || r.class != Class::Record);
+            m.requests.iter_mut().filter(|r| refuse && r.class == Class::Record).for_each(|r| r.answer = Some(false));
+            drop(m);
+            self.cv.notify_all();
+        }
+    }
+    /// The person's answer about the microphone, for this agent until Pounce quits or they say otherwise.
+    pub fn hear(&self, client: &str, yes: bool) {
+        let mut m = self.m.lock();
+        m.hears.insert(client.into(), yes);
+        // (what was asked besides has its answer too; no old answer is found by a later question)
+        let its = |r: &Request| r.class == Class::Record && r.client == client;
+        m.requests.retain(|r| r.waiting || !its(r));
+        m.requests.iter_mut().filter(|r| its(r)).for_each(|r| r.answer = Some(yes));
+        drop(m);
+        self.cv.notify_all();
+    }
+    /// Nothing is allowed to this agent any more, and nothing that it asked for is.
+    pub fn forget(&self, client: &str) {
+        let mut m = self.m.lock();
+        m.session.retain(|s| s.0 != client);
+        m.things.retain(|s| s.0 != client);
+        m.lent.retain(|l| l.0 != client);
+        m.denied.retain(|d| d.0 != client);
+        m.hears.remove(client);
+        m.ids.remove(client);
+        m.requests.retain(|r| r.waiting || r.client != client);
+        m.requests.iter_mut().filter(|r| r.client == client).for_each(|r| r.answer = Some(false));
+        drop(m);
+        self.cv.notify_all();
+    }
+    /// A name is not enough to know a device of another machine by: one that comes under it and is another one has nothing of the first.
+    fn know(&self, app: &App, client: &str) {
+        if !client.starts_with(pn_commands::remote::PREFIX) {
+            return;
+        }
+        let id = pn_commands::remote::identity(app, client).unwrap_or_default();
+        let was = self.m.lock().ids.get(client).cloned();
+        if was.as_ref().is_some_and(|w| *w != id) {
+            self.forget(client)
+        }
+        self.m.lock().ids.insert(client.into(), id);
+    }
+    /// Who may record, and who was refused it.
+    pub fn heard(&self) -> Vec<(String, bool)> {
+        self.m.lock().hears.iter().map(|(c, y)| (c.clone(), *y)).collect()
+    }
     /// Requests that wait, oldest first.
     pub fn waiting(&self) -> Vec<Request> {
         let mut m = self.m.lock();
@@ -164,12 +291,48 @@ impl Desk {
         let Some(r) = m.requests.iter_mut().find(|r| r.id == id) else { return };
         r.answer = Some(yes);
         let grant = (r.client.clone(), r.class);
+        let what = (r.client.clone(), r.class, r.what.clone(), Instant::now());
+        if !yes && r.class != Class::Record {
+            m.denied.retain(|d| d.3.elapsed() < NO);
+            m.denied.push(what);
+            return self.answered(m);
+        }
+        let r = m.requests.iter_mut().find(|r| r.id == id).expect("it was there");
+        if r.class == Class::Record {
+            drop(m);
+            return self.hear(&grant.0, yes);
+        }
         // consent to a setting is for this change, consent to replace files for the files that were named
+        let of = std::mem::take(&mut r.of);
         if yes && session && !r.once {
-            m.session.insert(grant);
+            if of.is_empty() {
+                m.session.insert(grant);
+            } else {
+                m.things.extend(of.into_iter().map(|t| (grant.0.clone(), t)))
+            }
         }
         drop(m);
         self.cv.notify_all();
+    }
+    fn answered(&self, m: parking_lot::MutexGuard<Inner>) {
+        drop(m);
+        self.cv.notify_all();
+    }
+    /// Who is not asked about any more, and what they were refused.
+    pub fn refused(&self) -> Vec<(String, String)> {
+        let m = self.m.lock();
+        let mut v: Vec<(String, String)> = vec![];
+        for d in m.denied.iter().filter(|d| d.3.elapsed() < NO) {
+            let one = (d.0.clone(), d.2.clone());
+            if !v.contains(&one) && m.denied.iter().filter(|x| x.0 == d.0 && x.1 == d.1 && x.2 == d.2).count() >= NOES {
+                v.push(one)
+            }
+        }
+        v
+    }
+    /// It may ask about that again.
+    pub fn may_ask(&self, client: &str, what: &str) {
+        self.m.lock().denied.retain(|d| !(d.0 == client && d.2 == what))
     }
     /// Somebody is connected. Looked up once a second.
     pub fn lively(&self) -> bool {
@@ -187,16 +350,27 @@ impl Desk {
     pub fn marked(&self, addr: &str) -> bool {
         self.m.lock().touched.contains(addr)
     }
-    /// The agent may do what needs this permission without another question.
-    pub fn holds(&self, client: &str, class: Class) -> bool {
-        self.granted(client, class) || self.lent(client, class)
+    /// The agent may do this one thing without another question: by the settings, for the session, or because it was asked about it a moment ago.
+    pub fn holds(&self, client: &str, class: Class, what: &str) -> bool {
+        self.granted(client, class) || self.lent(client, what)
     }
-    fn lent(&self, client: &str, class: Class) -> bool {
-        !self.refuses() && self.m.lock().lent.iter().any(|l| l.0 == client && l.1 == class && l.2.elapsed() < LENT)
+    fn lent(&self, client: &str, what: &str) -> bool {
+        !self.refuses() && self.m.lock().lent.iter().any(|l| l.0 == client && l.1 == what && l.2.elapsed() < LENT)
+    }
+    /// The person has allowed this very thing to this agent for the session.
+    fn kept(&self, client: &str, what: &str) -> bool {
+        !self.refuses() && self.m.lock().things.contains(&(client.into(), what.into()))
+    }
+    /// The disk that the command of the interface would eject at this moment.
+    pub fn set_disk(&self, path: &str) {
+        let mut m = self.m.lock();
+        if m.disk != path {
+            m.disk = path.into()
+        }
     }
     /// Asked about every time, whatever the rights say.
     fn always(class: Class) -> bool {
-        matches!(class, Class::Settings | Class::Recipe | Class::Plugin)
+        matches!(class, Class::Settings | Class::Recipe | Class::Plugin | Class::Script | Class::Record)
     }
     /// The settings allow agents everything but settings.
     fn allows(&self) -> bool {
@@ -206,63 +380,71 @@ impl Desk {
     pub fn refuses(&self) -> bool {
         self.m.lock().rights == 2
     }
+    /// The microphone is refused to this agent.
+    fn mute(&self, client: &str) -> bool {
+        let m = self.m.lock();
+        m.deaf || m.hears.get(client) == Some(&false)
+    }
     /// Allowed by the settings or for the session: no question will come.
     pub fn granted(&self, client: &str, class: Class) -> bool {
         let m = self.m.lock();
+        if class == Class::Record {
+            return m.rights != 2 && !m.deaf && m.hears.get(client) == Some(&true);
+        }
         (m.rights == 1 && !Desk::always(class)) || m.rights != 2 && m.session.contains(&(client.into(), class))
     }
     /// A call that operates the interface was agreed to: what it reaches there a moment later is what was agreed to.
-    fn lend(&self, client: &str, class: Class) {
+    fn lend(&self, client: &str, what: Lent) {
         let mut m = self.m.lock();
         m.lent.retain(|l| l.2.elapsed() < LENT);
-        m.lent.push((client.into(), class, Instant::now()));
+        m.lent.push((client.into(), what, Instant::now()));
     }
-    /// Blocks until a person answered. Ok = go on.
-    fn ask(&self, op: &Op, class: Class, args: &Value, files: &[&str], cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
-        let key =
-            pn_base::hash64(args.to_string().as_bytes(), pn_base::hash64(format!("{}/{}", op.client, op.tool).as_bytes(), class as u64));
-        // what is consented to
-        let more = match class {
-            Class::Settings => format!(": {}", settings_in(op.tool, args).join(", ")),
-            Class::Files | Class::Recipe | Class::Plugin if !files.is_empty() => format!(": {}", files.join(", ")),
-            Class::Files if clears(op.tool, args) => {
-                let n = pn_base::cache::size();
-                trf("agent.clears", &[("folder", &pn_base::cache_dir().to_string_lossy()), ("n", &crate::status::bytes(n.bytes))])
-            }
-            _ => String::new(),
-        };
+    /// Blocks until a person answered. Ok = go on. `shown`: what they read, all of it; `once`: it is answered for this alone, whatever was allowed for the session.
+    fn ask(&self, op: &Op, class: Class, shown: &str, once: bool, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
+        self.ask_for(op, class, shown, once, vec![], cancelled)
+    }
+    /// The same, where an answer for the session is for `of` alone.
+    fn ask_for(&self, op: &Op, class: Class, shown: &str, once: bool, of: Vec<String>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
+        let letters = shown.chars().count();
+        pn_base::ensure!(letters <= MOST, "{}: what the person would have to read is too long to be shown with the question ({letters} letters): do it in parts. Nothing was done", op.tool);
+        let key = pn_base::plain::mark(json!([op.about.mark(), class as u8, shown]).to_string().as_bytes());
+        let call = format!("{} {} {} {}", op.client, op.tool, op.op, class as u8);
         let mut m = self.m.lock();
         match m.rights {
             1 if !Desk::always(class) => return Ok(()),
             2 => bail!("{}: this Mac does not allow agents to {}. The person can change it in Settings › Agent.", op.tool, en(class)),
+            _ if class == Class::Record && m.deaf => bail!("{}: this Mac does not allow agents to {}. The person can change it in Settings › Agent.", op.tool, en(class)),
             _ => {}
         }
-        let once = Desk::always(class) || !files.is_empty();
+        if class == Class::Record && let Some(yes) = m.hears.get(&op.client) {
+            pn_base::ensure!(*yes, "{}: the person at this Mac has refused the microphone to {} until Pounce quits; they can allow it in the panel Agent. Do not ask again", op.tool, op.client);
+            return Ok(());
+        }
         if !once && m.session.contains(&(op.client.clone(), class)) {
             return Ok(());
         }
+        let no = m.denied.iter().filter(|d| d.0 == op.client && d.1 == class && d.2 == shown && d.3.elapsed() < NO).count();
+        pn_base::ensure!(no < NOES, "{}: the person at this Mac has refused this {no} times and is not asked about it again now (they can say in the panel Agent that {} may ask). Nothing was done", op.tool, op.client);
         let id = match m.requests.iter_mut().find(|r| r.key == key) {
             Some(r) => {
                 r.waiting = true;
                 r.id
             }
             None => {
+                // (the same call, about something else by now: the old question is nobody's any more, unless somebody still waits for it)
+                m.requests.retain(|r| r.waiting || r.answer.is_some() || r.call != call);
                 m.next += 1;
                 let id = m.next;
-                let mut what = if op.op.is_empty() {
-                    pick(op.title, op.title_zh).to_string()
-                } else {
-                    format!("{} · {}", pick(op.title, op.title_zh), op.op)
-                };
-                what += &more;
                 m.requests.push(Request {
                     id,
                     client: op.client.clone(),
                     class,
-                    what,
+                    what: shown.into(),
                     objects: op.objects.clone(),
                     once,
                     key,
+                    call,
+                    of,
                     answer: None,
                     waiting: true,
                     at: Instant::now(),
@@ -303,7 +485,96 @@ impl Desk {
     }
 }
 fn en(c: Class) -> &'static str {
-    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac", "use a plug-in that nobody has reviewed on this Mac"][c as usize]
+    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac", "use a plug-in that nobody has reviewed on this Mac", "run a script that nobody has reviewed on this Mac", "record the microphone", "write into folders that agents have not been given"][c as usize]
+}
+/// Who asks, as a person reads it: what came in a file has the name of what was in it.
+pub fn who(client: &str) -> String {
+    let Some(x) = client.strip_prefix(pn_commands::doors::IMPORTED) else { return pn_base::plain::shown(client) };
+    let (key, x) = x.strip_prefix(pn_commands::doors::UNKNOWN).map_or(("agent.of_file", x), |x| ("agent.of_nobody", x));
+    trf(key, &[("name", x.rsplit_once(" (").map_or(x, |n| n.0))])
+}
+/// What will happen to which file, disk or thing of the person, in the language of the window.
+fn will(n: &pn_commands::rights::Need) -> Option<String> {
+    use pn_commands::rights::{Fate, Right, What};
+    let path = |p: &Path| pn_base::plain::shown(&p.to_string_lossy());
+    Some(match &n.1.what {
+        What::File(f) => trf("agent.f_replace", &[("path", &path(f)), ("n", &n.1.seen.map_or(String::new(), |s| crate::status::bytes(s.size().0)))]),
+        What::Pictures(p, l) => trf("agent.f_pictures", &[("path", p), ("n", &l.len().to_string())]),
+        What::Goes(f, Fate::To(to)) => trf("agent.f_to", &[("path", &path(f)), ("to", &path(to))]),
+        What::Goes(f, Fate::Named(to)) => trf("agent.f_named", &[("path", &path(f)), ("to", &pn_base::plain::shown(to))]),
+        What::Goes(f, Fate::Trash) => trf("agent.f_trash", &[("path", &path(f))]),
+        What::Goes(f, Fate::Back) => trf("agent.f_back", &[("path", &path(f))]),
+        What::Theirs(kind, name) => {
+            let k = ["macro", "script", "workflow", "hook", "control"].iter().position(|k| k == kind).unwrap_or(0);
+            let kind = tr(["agent.k_macro", "agent.k_script", "agent.k_workflow", "agent.k_hook", "agent.k_control"][k]).text;
+            trf(if n.0 == Right::Replace { "agent.n_change" } else { "agent.n_go" }, &[("kind", kind), ("name", &pn_base::plain::shown(name))])
+        }
+        What::Lock(f) => trf("agent.unlocks", &[("name", &path(f))]),
+        What::Disk(d) => trf("agent.f_eject", &[("path", &pn_base::plain::shown(d))]),
+        // (they have questions of their own)
+        What::Held(..) | What::Microphone | What::Folder(..) => return None,
+    })
+}
+/// The calls that a call consists of, as they will be read.
+fn parts(tool: &str, a: &Value) -> Vec<(String, Value)> {
+    let within = |t: &Value, a: &Value| parts(t.as_str().unwrap_or(""), a);
+    match tool {
+        "batch" => a["ops"].as_array().into_iter().flatten().flat_map(|o| within(&o["tool"], &o["args"])).collect(),
+        "command_run" if a["id"].as_str().is_some_and(|i| pn_commands::find(i).is_some()) => within(&a["id"], &a["args"]),
+        "macro" if a["op"] == "run" => pn_commands::tools::macro_steps(a).iter().flat_map(|(t, a)| parts(t, a)).collect(),
+        _ => {
+            let mut a = pn_commands::rights::as_read(tool, a).unwrap_or_else(|| a.clone());
+            // (what does not say what it does)
+            if let Some(o) = a.as_object_mut() {
+                o.retain(|k, v| !v.is_null() && !matches!(k.as_str(), "label" | "expect_rev" | "dry_run"))
+            }
+            vec![(tool.into(), a)]
+        }
+    }
+}
+/// Which project takes the place of this one.
+fn project(op: &Op, tool: &str, a: &Value) -> String {
+    let held = op.about.needs.iter().find_map(|n| match &n.1.what {
+        pn_commands::rights::What::Held(p, who) => Some(trf("agent.f_take", &[("path", &p.to_string_lossy()), ("who", who)])),
+        _ => None,
+    });
+    let id = if tool == "command_run" || tool == "ui_control" { a["id"].as_str().unwrap_or("") } else { "" };
+    match (tool, a["op"].as_str().unwrap_or(""), a["path"].as_str()) {
+        ("project", "take_over", _) if held.is_some() => held.unwrap_or_default(),
+        ("project", "open" | "recover", Some(p)) => trf("agent.p_open", &[("path", &pn_base::plain::shown(&pn_base::abs_path(p).to_string_lossy()))]),
+        ("project", "new", _) => tr("agent.p_new").text.into(),
+        ("project", "close", _) => tr("agent.p_close").text.into(),
+        _ if id == "project.new" => tr("agent.p_new").text.into(),
+        _ if id == "project.close" => tr("agent.p_close").text.into(),
+        ("project_template", "new", _) => tr("agent.p_new").text.into(),
+        ("project_package", "restore", Some(p)) => trf("agent.p_open", &[("path", &pn_base::plain::shown(&pn_base::abs_path(p).to_string_lossy()))]),
+        _ => asked::call(tool, a),
+    }
+}
+/// What the hand of an agent in the window is let do by a call, one by one. What cannot be told from the call is not lent: its own command asks for it.
+fn lends(desk: &Desk, tool: &str, a: &Value) -> Vec<Lent> {
+    let disk = |v: String| if v.is_empty() { vec![] } else { vec![format!("eject {v}")] };
+    let of = |id: &str| match id {
+        "media.eject" => disk(desk.m.lock().disk.clone()),
+        "cache.clear" | "project.new" | "project.open" | "project.close" => vec![id.to_string()],
+        _ => vec![],
+    };
+    match tool {
+        "batch" => a["ops"].as_array().into_iter().flatten().flat_map(|o| lends(desk, o["tool"].as_str().unwrap_or(""), &o["args"])).collect(),
+        "command_run" if a["id"].as_str().is_some_and(|i| pn_commands::find(i).is_some()) => lends(desk, a["id"].as_str().unwrap_or(""), &a["args"]),
+        "command_run" => of(a["id"].as_str().unwrap_or("")),
+        "ui_control" if a["op"] == "command" => of(a["id"].as_str().unwrap_or("")),
+        // (a button beside a disk: its row is called after it, with another sign for the slash)
+        "ui_control" if a["op"] == "act" => {
+            let p = a["path"].as_str().unwrap_or("");
+            match p.strip_suffix("/eject").and_then(|p| p.rsplit('/').next()).filter(|d| d.starts_with('∕')) {
+                Some(d) => disk(d.replace('∕', "/")),
+                None if p.ends_with("/cache.clear") => vec!["cache.clear".into()],
+                None => vec![],
+            }
+        }
+        _ => vec![],
+    }
 }
 /// Settings of the person that a call would change, as "id = value", also inside of other calls.
 fn settings_in(tool: &str, a: &Value) -> Vec<String> {
@@ -330,15 +601,27 @@ fn leaves(tool: &str, a: &Value) -> bool {
     (tool == "command_run" || tool == "ui_control" && a["op"] == "command") && matches!(id, "project.new" | "project.open" | "project.close")
 }
 /// What the person's interface does for an agent that operates it needs the same permission as the agent's own command.
-pub fn reach(s: &mut Session, ui: &mut Ui, class: Class) -> bool {
+/// `what`: the very thing (`Lent`).
+pub fn reach(s: &mut Session, ui: &mut Ui, class: Class, what: &str) -> bool {
     let Some(client) = s.app.activity.driver().filter(|_| s.driven) else { return true };
-    let ok = s.agent.holds(&client, class);
+    let ok = s.agent.holds(&client, class, what);
     if !ok {
         let text = trf("agent.reach", &[("what", class.words())]);
         ui.held_back(text.as_str());
         s.toast(ui, Toast::new(ToastKind::Warn, text));
     }
     ok
+}
+/// What the person has under their keys is put there by them: not by the hand of an agent in the window.
+pub fn hand(s: &Session, ui: &mut Ui) -> bool {
+    if s.driven {
+        ui.held_back("the person at this Mac says what their keys do, not an agent's gestures")
+    }
+    !s.driven
+}
+/// The record button, by its command.
+fn presses_record(tool: &str, a: &Value) -> bool {
+    (tool == "command_run" || tool == "ui_control" && a["op"] == "command") && a["id"].as_str().is_some_and(|i| i != "capture.record" && crate::keymap::LISTEN.contains(&i))
 }
 /// Ejecting through the interface is ejecting: its command, its button, a script that presses it. Clearing the cache is removing files.
 fn on_disks(tool: &str, a: &Value) -> bool {
@@ -383,6 +666,9 @@ pub fn classes_of(tool: &str, a: &Value) -> Vec<Class> {
     if leaves(tool, a) {
         v.push(Class::Project)
     }
+    if presses_record(tool, a) {
+        v.push(Class::Record)
+    }
     if !settings_in(tool, a).is_empty() && !v.contains(&Class::Settings) {
         v.push(Class::Settings)
     }
@@ -398,8 +684,9 @@ pub fn class_of(tool: &str, a: &Value) -> Option<Class> {
         ("prefs", _) => Some(if settings_in(tool, a).is_empty() { Class::Interface } else { Class::Settings }),
         ("ui_control", "state" | "menu") => None,
         ("ui_control", _) => Some(Class::Interface),
-        ("project", "new" | "open" | "close" | "recover" | "take_over") | ("project_template", "new") => Some(Class::Project),
+        ("project", "new" | "open" | "close" | "recover" | "take_over" | "revert") | ("project_template", "new") | ("recipe", "setup") => (a["dry_run"] != true).then_some(Class::Project),
         ("project_package", "restore") if a["open"] != false => Some(Class::Project),
+        _ if pn_commands::rights::listens(tool, a) => (a["dry_run"] != true).then_some(Class::Record),
         // files of the person go somewhere else; a rehearsal does nothing
         _ if pn_commands::rights::moves(tool, op) => (a["dry_run"] != true).then_some(Class::Files),
         ("macro", "run") => pn_commands::tools::macro_steps(a).iter().find_map(|(t, a)| class_of(t, pn_commands::rights::as_read(t, a).as_ref().unwrap_or(a))),
@@ -412,17 +699,48 @@ pub fn class_of(tool: &str, a: &Value) -> Option<Class> {
         _ => None,
     }
 }
+/// What the person is asked about for a right.
+fn class_for(r: pn_commands::rights::Right) -> Class {
+    match r {
+        pn_commands::rights::Right::TakeOver => Class::Project,
+        pn_commands::rights::Right::Record => Class::Record,
+        pn_commands::rights::Right::Place => Class::Place,
+        _ => Class::Files,
+    }
+}
 /// The gate in front of the agents' calls.
 struct Guard {
     desk: Arc<Desk>,
     app: Weak<App>,
 }
+impl Guard {
+    fn know(&self, client: &str) {
+        if let Some(a) = self.app.upgrade() {
+            self.desk.know(&a, client)
+        }
+    }
+}
 impl Gate for Guard {
+    fn forget(&self, client: &str) {
+        self.desk.forget(client)
+    }
+    fn asks(&self, client: &str, tool: &str, args: &Value) -> Vec<String> {
+        // (files and the microphone are asked about by what is done with them: `rights::needed`; settings of the person by their change)
+        let lent = lends(&self.desk, tool, args);
+        let clear = clears(tool, args);
+        let its = |c: &Class| matches!(c, Class::Interface | Class::Project) || *c == Class::Files && clear;
+        let held = |c: &Class| self.desk.granted(client, *c) || *c != Class::Interface && !lent.is_empty() && lent.iter().all(|l| self.desk.lent(client, l));
+        // (each by what it does: a yes to one project is none to the next)
+        let of = |(t, a): &(String, Value)| classes_of(t, a).into_iter().filter(|c| its(c) && !held(c)).map(|c| format!("{}: {t} {a}", en(c))).collect::<Vec<_>>();
+        parts(tool, args).iter().flat_map(of).collect()
+    }
     fn state(&self, client: &str, right: pn_commands::rights::Right) -> &'static str {
-        let class = if right == pn_commands::rights::Right::TakeOver { Class::Project } else { Class::Files };
+        self.know(client);
+        let class = class_for(right);
         // files are asked about by their names, every time
-        let replace = matches!(right, pn_commands::rights::Right::Replace | pn_commands::rights::Right::Unlock);
-        if self.desk.refuses() {
+        use pn_commands::rights::Right;
+        let replace = matches!(right, Right::Replace | Right::Unlock | Right::Place);
+        if self.desk.refuses() || class == Class::Record && self.desk.mute(client) {
             "refused"
         } else if if replace { self.desk.allows() } else { self.desk.granted(client, class) } {
             "allowed"
@@ -430,20 +748,49 @@ impl Gate for Guard {
             "asked"
         }
     }
-    fn through(&self, client: &str, needs: &[(pn_commands::rights::Right, String)]) -> Result<()> {
-        use pn_commands::rights::Right;
+    fn through(&self, client: &str, needs: &[pn_commands::rights::Need]) -> Result<()> {
+        use pn_commands::rights::{Right, What};
+        self.know(client);
         for (r, on) in needs {
-            let class = if *r == Right::TakeOver { Class::Project } else { Class::Files };
-            let may = if matches!(r, Right::Replace | Right::Unlock) { self.desk.allows() || self.desk.lent(client, class) } else { self.desk.holds(client, class) };
+            let class = class_for(*r);
+            let may = match (r, &on.what) {
+                (Right::Eject, What::Disk(d)) => self.desk.holds(client, class, &format!("eject {d}")),
+                (Right::Place, What::Folder(..)) => self.desk.allows() || self.desk.kept(client, &on.place()),
+                (Right::Replace | Right::Unlock, _) => self.desk.allows(),
+                _ => self.desk.granted(client, class),
+            };
             pn_base::ensure!(may, "{on}: an agent may not {} by operating the interface; its own command asks the person", en(class));
         }
         Ok(())
     }
     fn admit(&self, op: &Op, args: &Value, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
-        for c in classes_of(op.tool, args) {
-            self.desk.ask(op, c, args, &[], cancelled)?;
-            if matches!(c, Class::Files | Class::Project) && matches!(op.tool, "ui_control" | "command_run" | "batch") {
-                self.desk.lend(&op.client, c)
+        self.know(&op.client);
+        // what the person alone switches on is not even asked about
+        for x in settings_in(op.tool, args) {
+            let (k, v) = x.split_once(" = ").unwrap_or((&x, ""));
+            let on = !matches!(v.trim().to_lowercase().as_str(), "false" | "off" | "null" | "0" | "关");
+            if let Some(d) = pn_commands::doors::Door::of(k).filter(|_| on) {
+                self.app.upgrade().filter(|_| pn_commands::doors::held(d)).map_or(Ok(()), |a| a.through(d))?;
+                bail!("{} is for the person at this Mac to switch on (Settings > Connections); an agent cannot, and cannot ask for it. Nothing was changed", d.id())
+            }
+        }
+        let lent = lends(&self.desk, op.tool, args);
+        let classes = classes_of(op.tool, args);
+        let all = parts(op.tool, args);
+        for c in classes.iter().copied().filter(|c| *c != Class::Files) {
+            // (all that does it, whatever it is wrapped in)
+            let its = |f: &dyn Fn(&str, &Value) -> String| all.iter().filter(|(t, a)| classes_of(t, a).contains(&c)).map(|(t, a)| f(t, a)).collect::<Vec<_>>().join("\n");
+            let (what, once) = match c {
+                Class::Settings => (settings_in(op.tool, args).iter().map(|x| asked::setting(x)).collect::<Vec<_>>().join("\n"), true),
+                Class::Record => (tr("agent.record_what").text.into(), false),
+                Class::Project => (its(&|t, a| project(op, t, a)), false),
+                // (what a yes for the session is)
+                Class::Interface => (format!("{}\n{}", its(&asked::call), tr("agent.hand").text), false),
+                _ => (its(&asked::call), false),
+            };
+            self.desk.ask(op, c, &what, once, cancelled)?;
+            if c == Class::Project {
+                lent.iter().filter(|l| l.starts_with("project.")).for_each(|l| self.desk.lend(&op.client, l.clone()))
             }
             // the answer holds for exactly what was asked about
             if let (Class::Settings, Some(app)) = (c, self.app.upgrade()) {
@@ -452,39 +799,66 @@ impl Gate for Guard {
                 }
             }
         }
+        // files, disks, and what the person has made: every one of them, with what will happen to it, in one question; the answer is for these alone
+        let mut files: Vec<String> = op.about.needs.iter().filter_map(will).collect();
+        for l in lent.iter().filter(|l| !l.starts_with("project.")) {
+            files.push(match l.strip_prefix("eject ") {
+                Some(d) => trf("agent.f_eject", &[("path", d)]),
+                None => trf("agent.f_cache", &[("folder", &pn_base::cache_dir().to_string_lossy()), ("n", &crate::status::bytes(pn_base::cache::size().bytes))]),
+            })
+        }
+        if files.is_empty() && classes.contains(&Class::Files) && on_disks(op.tool, args) {
+            bail!("which disk this ejects, or what it removes, cannot be told from the call, and the person is not asked about what cannot be named: media_release(volume, eject=true) ejects one, command_run(id=cache.clear) clears the cache. Nothing was done")
+        }
+        if !files.is_empty() {
+            self.desk.ask(op, Class::Files, &files.join("\n"), true, cancelled)?;
+            lent.iter().filter(|l| !l.starts_with("project.")).for_each(|l| self.desk.lend(&op.client, l.clone()))
+        }
+        // folders that agents have not been given: each by its name, and where it really is
+        let folders: Vec<_> = op.about.needs.iter().filter(|n| n.0 == pn_commands::rights::Right::Place && !self.desk.kept(&op.client, &n.1.place())).collect();
+        if !folders.is_empty() {
+            let one = |n: &&pn_commands::rights::Need| trf("agent.writes_into", &[("folder", &pn_base::plain::shown(&n.1))]);
+            let shown = folders.iter().map(one).collect::<Vec<_>>().join("\n");
+            self.desk.ask_for(op, Class::Place, &shown, false, folders.iter().map(|n| n.1.place()).collect(), cancelled)?
+        }
         // a recipe that nobody has reviewed here: by its name, with what it does; the answer is the person's review of exactly this text
         if let Some(app) = self.app.upgrade() {
             for r in pn_commands::tools::unread_recipes(&app, op.tool, args) {
                 let of = tr(if r.of_project { "agent.recipe_project" } else { "agent.recipe_library" }).text;
-                let more = r.steps.len().saturating_sub(12);
-                let mut steps = r.steps.iter().take(12).cloned().collect::<Vec<_>>().join("; ");
-                if more > 0 {
-                    steps += &format!("; +{more}");
-                }
-                let what = trf("agent.recipe", &[("name", &r.name), ("id", &r.id), ("of", of), ("steps", &steps)]);
-                self.desk.ask(op, Class::Recipe, args, &[&what], cancelled)?;
+                // (in words; what its parameters are is a line of its own)
+                let line = |(t, c): (&String, &Option<(String, Value, String)>)| match c {
+                    Some((tool, a, more)) if more.is_empty() => asked::call(tool, a),
+                    Some((tool, a, more)) => format!("{} ({more})", asked::call(tool, a)),
+                    None => t.clone(),
+                };
+                let steps = r.steps.iter().zip(&r.calls).map(line).collect::<Vec<_>>().join("\n");
+                pn_base::ensure!(steps.chars().count() <= LETTERS, "the recipe '{}' is too long to be shown with the question ({} letters): the person reviews it in the panel Assemble. Nothing was done", r.id, steps.chars().count());
+                let what = trf("agent.recipe", &[("name", &r.name), ("id", &r.id), ("of", of), ("steps", &pn_base::plain::shown(&steps))]);
+                self.desk.ask(op, Class::Recipe, &what, true, cancelled)?;
                 app.activity.grant(&op.client, &r.token)
             }
+        }
+        // the same of a script, with all of its text, and what an agent gives to it
+        for u in pn_commands::tools::script::unread_scripts(op.tool, args) {
+            let app = self.app.upgrade().ok_or_else(|| anyhow!("the application is closing"))?;
+            app.through(pn_commands::doors::Door::Scripts)?;
+            let n = u.code.chars().count() + u.given.chars().count();
+            pn_base::ensure!(n <= LETTERS, "the script is too long to be shown with the question ({n} letters): keep it with script(op=save), and the person reviews it in Settings, Scripts. Nothing was done");
+            let mut what = trf("agent.script", &[("name", &u.name), ("lang", u.lang.id()), ("what", tr(if u.lang == pn_commands::scripts::Lang::Python { "agent.script_python" } else { "agent.script_js" }).text), ("code", &pn_base::plain::shown(&u.code))]);
+            if !u.given.is_empty() {
+                what += &format!("\n{}", trf("agent.given", &[("given", &pn_base::plain::shown(&u.given))]))
+            }
+            self.desk.ask(op, Class::Script, &what, true, cancelled)?;
+            app.activity.grant(&op.client, &u.token)
         }
         // the same of a plug-in of pictures
         for u in pn_commands::tools::plug::unread_plugins(op.tool, args) {
             let name = pick(&u.name[0], &u.name[1]).to_string();
             let what = trf("agent.plugin", &[("name", &name), ("id", u.key.trim_start_matches(pn_model::plug::PLUG)), ("what", &u.what.join("; "))]);
-            self.desk.ask(op, Class::Plugin, args, &[&what], cancelled)?;
+            self.desk.ask(op, Class::Plugin, &what, true, cancelled)?;
             if let Some(app) = self.app.upgrade() {
                 app.activity.grant(&op.client, &u.token)
             }
-        }
-        // what needs somebody's word everywhere (replacing what this session did not make): by its name, every time; the others have classes of their own
-        let needs = self.app.upgrade().map_or(vec![], |a| pn_commands::rights::needed(&a, op.tool, args));
-        let named = |n: &(pn_commands::rights::Right, String)| match n.0 {
-            pn_commands::rights::Right::Replace => Some(n.1.clone()),
-            pn_commands::rights::Right::Unlock => Some(trf("agent.unlocks", &[("name", &n.1)])),
-            _ => None,
-        };
-        let files: Vec<String> = needs.iter().filter_map(named).collect();
-        if !files.is_empty() {
-            self.desk.ask(op, Class::Files, args, &files.iter().map(String::as_str).collect::<Vec<_>>(), cancelled)?;
         }
         // a command on something that is being dragged waits for the drag
         if !op.read_only {
@@ -503,20 +877,62 @@ impl Gate for Guard {
 pub fn install(app: &Arc<App>, desk: &Arc<Desk>) {
     app.activity.set_gate(Some(Arc::new(Guard { desk: desk.clone(), app: Arc::downgrade(app) })));
 }
+/// The agent that has an input of this Mac open at this moment: it records, or follows time code.
+fn listens(s: &Session) -> String {
+    let v = s.app.engine.voice.agent();
+    if v.is_empty() { s.app.engine.chase.agent() } else { v }
+}
+fn let_go(s: &Session) {
+    if s.app.engine.voice.agent().is_empty() {
+        // (its threads end within a few milliseconds)
+        s.app.engine.chase.stop()
+    } else {
+        s.app.engine.voice.let_go()
+    }
+}
 /// Once per frame: the server follows the settings.
 pub fn frame(s: &mut Session) {
     s.agent.set_rights(s.prefs.agent_rights);
-    let want = (s.prefs.agent, (s.prefs.agent && s.prefs.agent_http).then_some(s.prefs.agent_port as u16));
+    s.agent.set_record(s.prefs.agent_record == 1);
+    // an agent listens for as long as it may
+    let by = listens(s);
+    if !by.is_empty() {
+        s.agent.know(&s.app, &by);
+        // (several, where one runs what another one has made: each of them)
+        // (what came in a file is no program that could be cut off)
+        let may = |w: &str| (s.prefs.agent || w.starts_with(pn_commands::doors::IMPORTED)) && s.agent.granted(w, Class::Record);
+        if !pn_commands::activity::each(&by).all(may) {
+            let_go(s)
+        }
+    }
+    let want = (s.prefs.agent, (s.prefs.agent && s.prefs.agent_http).then_some(s.prefs.agent_port as u16), (s.prefs.agent && s.prefs.mcp_remote && !pn_commands::doors::held(pn_commands::doors::Door::Remote)).then_some(s.prefs.mcp_remote_port as u16));
     let mut m = s.agent.m.lock();
     if m.service.is_some() && m.set != Some(want) {
         m.set = Some(want);
-        let v = m.service.clone();
+        if std::mem::replace(&mut m.setting, true) {
+            return;
+        }
         drop(m);
-        // binding a port takes a moment
+        // binding a port takes a moment, and one sets it at a time: what was wanted last is what it ends with
         let desk = s.agent.clone();
         pn_base::sys::spawn("pounce.agent", pn_base::sys::Qos::UserInitiated, move || {
-            let r = v.map(|v| v.set(want.0, want.1)).unwrap_or(Ok(()));
-            desk.m.lock().problem = r.err();
+            loop {
+                let (want, v) = {
+                    let mut m = desk.m.lock();
+                    let Some(want) = m.set else {
+                        m.setting = false;
+                        break;
+                    };
+                    (want, m.service.clone())
+                };
+                let r = v.map(|v| v.set(want.0, want.1).and(v.set_remote(want.2))).unwrap_or(Ok(()));
+                let mut m = desk.m.lock();
+                m.problem = r.err();
+                if m.set == Some(want) {
+                    m.setting = false;
+                    break;
+                }
+            }
             desk.waker.lock().clone().wake();
         });
         return;
@@ -544,15 +960,19 @@ pub struct Chip {
 }
 pub fn chip(s: &Session, t: &Theme) -> Chip {
     let name = tr("agent.name").text.to_string();
+    let by = listens(s);
+    if !by.is_empty() {
+        return Chip { text: tr("agent.recording").text.into(), ink: t.err, tip: trf("agent.records", &[("who", &by)]) };
+    }
+    // (a macro from a file asks also where no program may come in)
+    if let Some(w) = s.agent.waiting().first() {
+        return Chip { text: tr("agent.approval").text.into(), ink: t.warn, tip: w.what.clone() };
+    }
     if !s.prefs.agent || (s.real && s.agent.m.lock().service.is_none()) {
         return Chip { text: String::new(), ink: t.text_4, tip: tr("agent.off").text.into() };
     }
     if let Some(p) = s.agent.m.lock().problem.clone() {
         return Chip { text: name, ink: t.err, tip: p };
-    }
-    let w = s.agent.waiting();
-    if !w.is_empty() {
-        return Chip { text: tr("agent.approval").text.into(), ink: t.warn, tip: w[0].what.clone() };
     }
     let n = s.app.activity.running();
     if n > 0 {
@@ -679,6 +1099,8 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
     ui.status_dot(vec2(r.x + 4.0, r.cy()), if clients.is_empty() { t.text_4 } else { t.ok });
     ui.draw.text_elided(rect(r.x + 14.0, r.y, r.w - 14.0, r.h), &who, T11, t.text_2, Align::Left, Elide::End);
     ui.node(Id::NONE, "clients", r, Role::Text, &who, |_| {});
+    microphone(s, ui);
+    refused(s, ui);
     ui.space(6.0);
     // ---------------------------------------------------------------- requests
     for q in s.agent.waiting() {
@@ -705,18 +1127,79 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
     }
     *ui.state::<View>(id) = v;
 }
-fn request(s: &mut Session, ui: &mut Ui, q: &Request) {
+/// Which agent records, and what was answered about it: what stops it, and gives the other answer.
+fn microphone(s: &mut Session, ui: &mut Ui) {
+    let (t, now) = (ui.theme, listens(s));
+    for (who, may) in s.agent.heard() {
+        let on = who == now;
+        let text = trf(if on { "agent.records" } else if may { "agent.may_record" } else { "agent.not_record" }, &[("who", &self::who(&who))]);
+        ui.push_scope(("microphone", who.as_str()));
+        ui.row(22.0, |ui| {
+            ui.alloc(14.0, 22.0);
+            ui.right(|ui| {
+                let word = tr(if on { "voice.stop" } else if may { "agent.deny" } else { "agent.allow_session" });
+                if Button::new(word).ghost().show(ui).clicked {
+                    match (on, may) {
+                        (true, _) => let_go(s),
+                        (_, true) => s.agent.hear(&who, false),
+                        _ if s.driven => ui.held_back("the person at this Mac says which agent records, not an agent's gestures"),
+                        _ => s.agent.hear(&who, true),
+                    }
+                }
+                let r = ui.alloc_fill(22.0);
+                ui.draw.text_elided(r, &text, T11, if on { t.err } else { t.text_2 }, Align::Left, Elide::Middle);
+                ui.node(Id::NONE, "microphone", r, Role::Text, &text, |_| {});
+            });
+        });
+        ui.pop_scope();
+    }
+}
+/// Who is not asked about something any more: the person can change that.
+fn refused(s: &mut Session, ui: &mut Ui) {
     let t = ui.theme;
-    let h = if q.objects.is_empty() { 84.0 } else { 102.0 };
+    for (i, (who, what)) in s.agent.refused().into_iter().enumerate() {
+        let text = trf("agent.no_more", &[("who", &self::who(&who)), ("what", what.lines().next().unwrap_or(""))]);
+        ui.push_scope(("refused", i));
+        ui.row(22.0, |ui| {
+            ui.alloc(14.0, 22.0);
+            ui.right(|ui| {
+                if Button::new(tr("agent.again")).ghost().show(ui).clicked {
+                    if s.driven { ui.held_back("the person at this Mac says what an agent may ask again, not an agent's gestures") } else { s.agent.may_ask(&who, &what) }
+                }
+                let r = ui.alloc_fill(22.0);
+                ui.draw.text_elided(r, &text, T11, t.text_3, Align::Left, Elide::End);
+                ui.node(Id::NONE, "refused", r, Role::Text, &text, |_| {});
+            });
+        });
+        ui.pop_scope();
+    }
+}
+fn request(s: &mut Session, ui: &mut Ui, q: &Request) {
+    s.win.asked = true;
+    let t = ui.theme;
+    // what is asked about is seen whole: in more than a line, and by scrolling when it is long
+    let font = T11.weight(600);
+    let wide = ui.avail().w - 20.0;
+    let text = ui.draw.text.wrap(&q.what, font, wide - 12.0).height;
+    let high = if ui.draw.text.width(&q.what, font) <= wide && !q.what.contains('\n') { 16.0 } else { (text + 4.0).clamp(16.0, 260.0) };
+    let h = if q.objects.is_empty() { 68.0 } else { 86.0 } + high;
     let r = ui.alloc_fill(h);
     ui.draw.rrect(r, R4, t.bg_sel_dim);
     ui.draw.rect(rect(r.x, r.y + 4.0, 2.0, r.h - 8.0), t.warn);
     let mut b = r.inset2(10.0, 8.0);
-    let who = trf("agent.asks", &[("who", &q.client)]);
+    let who = trf("agent.asks", &[("who", &self::who(&q.client))]);
     let l = b.cut_t(16.0);
     ui.draw.text_elided(l, &format!("{who} {}", q.class.words()), T11, t.text_2, Align::Left, Elide::End);
-    let l = b.cut_t(16.0);
-    ui.draw.text_elided(l, &q.what, T11.weight(600), t.text_1, Align::Left, Elide::End);
+    let l = b.cut_t(high);
+    if high <= 16.0 {
+        ui.draw.text_elided(l, &q.what, font, t.text_1, Align::Left, Elide::End);
+    } else {
+        ScrollArea::vertical(&format!("what.{}", q.id)).show(ui, l, |ui| {
+            let x = ui.alloc_fill(text);
+            ui.draw.text_wrapped(x, &q.what, font, t.text_1, Align::Left, 0);
+            ui.node(Id::NONE, ("asked", q.id), x, Role::Text, &q.what, |_| {});
+        });
+    }
     if !q.objects.is_empty() {
         let l = b.cut_t(18.0);
         let mut x = l.x;
@@ -739,7 +1222,9 @@ fn request(s: &mut Session, ui: &mut Ui, q: &Request) {
     ui.row_in(b.bottom_strip(22.0), |ui| {
         // an agent that may press buttons does not answer its own questions
         let own = |ui: &mut Ui| ui.held_back("the person at this Mac answers requests of agents, not an agent's gestures");
-        if Button::new(tr("agent.allow_once")).show(ui).clicked {
+        // (a plug-in that is used stays in the picture: a yes to it is for as long as it is what it is)
+        let once = tr(if q.class == Class::Plugin { "agent.allow_on" } else { "agent.allow_once" });
+        if q.class != Class::Record && Button::new(once).show(ui).clicked {
             if s.driven { own(ui) } else { s.agent.answer(q.id, true, false) }
         }
         // consent to a setting is for this change
@@ -777,7 +1262,7 @@ fn run_row(s: &mut Session, ui: &mut Ui, run: &Run, (hist, rev): (&[pn_model::Hi
     let at = files::clock(run.ops.last().map_or(0, |o| o.at));
     let aw = ui.draw.text.width(&at, N10).ceil();
     ui.draw.text_in(l1, &at, N10, t.text_3, Align::Right);
-    ui.draw.text_elided(rect(l1.x, l1.y, l1.w - aw - 8.0, l1.h), &run.client, T11.weight(600), t.text_1, Align::Left, Elide::Middle);
+    ui.draw.text_elided(rect(l1.x, l1.y, l1.w - aw - 8.0, l1.h), &who(&run.client), T11.weight(600), t.text_1, Align::Left, Elide::Middle);
     let text = match run.error() {
         Some(e) => trf("agent.refused", &[("command", pick(e.title, e.title_zh)), ("reason", e.error.as_deref().unwrap_or(""))]),
         None => run.summary(),
@@ -943,13 +1428,20 @@ mod tests {
         let of = |v: &Value, k: &str| v[k].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
         let all: Vec<String> = pn_commands::rights::ALL.iter().map(|r| r.id().to_string()).collect();
         assert_eq!(of(&may(), "asked"), [all.clone(), vec!["settings".into()]].concat());
+        // "allow" is not the microphone
         desk.set_rights(1);
-        assert!(of(&may(), "allowed") == all && of(&may(), "asked") == ["settings"]);
+        assert!(of(&may(), "allowed") == all[..all.len() - 1] && of(&may(), "asked") == ["record", "settings"]);
         desk.set_rights(2);
         assert_eq!(of(&may(), "refused").len(), all.len() + 1);
         desk.set_rights(0);
         desk.m.lock().session.insert(("t".into(), Class::Project));
         assert_eq!(of(&may(), "allowed"), ["take_over"]);
+        desk.hear("t", true);
+        assert_eq!(of(&may(), "allowed"), ["take_over", "record"]);
+        desk.hear("t", false);
+        assert_eq!(of(&may(), "refused"), ["record"]);
+        assert_eq!(c("audio_record", json!({"op": "start"})), Some(Class::Record));
+        assert_eq!(c("audio_record", json!({"op": "arm"})), None);
         // another spelling that the command takes is the same thing, however it is wrapped
         let all = |t: &str, a: Value| classes_of(t, &a);
         let wrap = |id: &str, a: Value| json!({"id": id, "args": a});
@@ -1008,6 +1500,7 @@ mod tests {
     /// Files that the session did not make: the question names them, and one answer is for these alone.
     #[test]
     fn files_are_asked_about_by_name() {
+        crate::strings::register();
         let dir = std::env::temp_dir().join(format!("pn-agent-names-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let app = App::new(Engine::new());
@@ -1029,7 +1522,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             };
             assert!(q.once && q.class == Class::Files, "{q:?}");
-            assert!(files.iter().any(|f| q.what.ends_with(&*f.to_string_lossy())), "{q:?}");
+            assert!(files.iter().any(|f| q.what == format!("Replaces {} (1 KB)", f.display())), "{q:?}");
             desk.answer(q.id, true, session);
             assert!(h.join().unwrap().unwrap()["allowed"][0].as_str().unwrap().contains("the person"));
         }
@@ -1077,7 +1570,7 @@ mod tests {
         };
         let h = ask(&app);
         let q = wait();
-        assert!(q.class == Class::Settings && q.what.contains("agent_port = 1"), "{q:?}");
+        assert!(q.class == Class::Settings && q.what == "Sets “Port” to: 1", "{q:?}");
         desk.answer(q.id, false, false);
         assert!(h.join().unwrap().unwrap_err().to_string().contains("refused"));
         // once is once: "for the session" does not hold for it
@@ -1138,23 +1631,27 @@ mod tests {
             let h = ask(tool, a);
             let q = wait();
             assert!(q.class == Class::Recipe && q.once, "{q:?}");
-            for part in ["Put marks", "marks", "marker add (a mark)", "title add", "of this project"] {
+            for part in ["Put marks", "marks", "Markers: add, at 0", "(a mark)", "Titles: add", "of this project"] {
                 assert!(q.what.contains(part), "{part}: {}", q.what);
             }
             desk.answer(q.id, false, true);
             assert!(h.join().unwrap().unwrap_err().to_string().contains("refused"));
             assert_eq!(marks(), 0);
+            // (after two noes to the same thing it is not asked about again by itself)
+            desk.may_ask(&q.client, &q.what);
         }
         // a rehearsal asks nobody
         as_("agent:t", "recipe", json!({"op": "run", "id": "marks", "dry_run": true})).unwrap();
         assert!(desk.waiting().is_empty());
-        // yes: it runs, and it is reviewed here from now on
+        // yes: it runs, this once; the next time they are asked again
         desk.set_rights(0);
         let h = ask("recipe", run.clone());
         desk.answer(wait().id, true, false);
         h.join().unwrap().unwrap();
         assert_eq!(marks(), 1);
-        ask("recipe", run.clone()).join().unwrap().unwrap();
+        let h = ask("recipe", run.clone());
+        desk.answer(wait().id, true, false);
+        h.join().unwrap().unwrap();
         assert!(marks() == 2 && desk.waiting().is_empty());
         // changed: asked again; what was changed after the answer does not run on it
         as_("agent:t", "recipe", json!({"op": "save", "recipe": make(1), "overwrite": true})).unwrap();

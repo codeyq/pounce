@@ -16,6 +16,7 @@ use std::sync::Arc;
 mod masks;
 pub mod pen;
 mod nodes;
+mod ofx;
 
 fn turn(v: Vec2, deg: f32) -> Vec2 {
     let (s, c) = deg.to_radians().sin_cos();
@@ -243,6 +244,8 @@ pub struct Controls {
     shown: Option<What>,
     /// What a handle was pressed of: it has the handles until it is let go, whatever is chosen meanwhile.
     hold: Option<What>,
+    /// The overlay of an OpenFX plug-in.
+    ofx: ofx::Drawn,
 }
 /// Parameters behind a handle, shown where it is: the same numbers, units and keys as in the Inspector (G-52, G-67).
 struct Numbers {
@@ -296,12 +299,13 @@ impl Controls {
             What::Clip(_) | What::Crop(_) | What::Title(_) if s.toggles.compare => false,
             What::Clip(c) if super::pan::editing(s, ui) == Some(c) => self.pan.show(ui, s, q, &g, c),
             What::Clip(c) => self.outlines(ui, s, q, &g, c) | self.clip(ui, s, q, &g, c) | self.motion(ui, s, q, &g, c),
+            What::Crop(c) if q.album => crate::photo_crop::handles(ui, s, q, &g, p, c),
             What::Crop(c) => self.crop(ui, s, q, &g, c),
             What::Title(c) => self.outlines(ui, s, q, &g, c) | self.title(ui, s, q, &g, c) | self.motion(ui, s, q, &g, c),
             What::Node(k, n) => self.windows(ui, s, q, &g, (k, n), 0),
             What::Window(k, n, w) => self.windows(ui, s, q, &g, (k, n), w),
             // (the handles of all of them lie over those of their points)
-            What::Fx(f) => self.fx_outlines(ui, s, q, &g, f) | self.fx(ui, s, q, &g, f),
+            What::Fx(f) => self.ofx(ui, s, q, &g, f) | self.fx_outlines(ui, s, q, &g, f) | self.fx(ui, s, q, &g, f),
             What::Comp(c, n) => self.comp(ui, s, q, &g, c, n),
         };
         if pressed && busy && self.hold.is_none() {
@@ -428,7 +432,7 @@ impl Controls {
                 p.geom()
             };
             let addr = format!("clip:{}", c.id);
-            let look = self.look(s, &c.name, &addr, false);
+            let look = self.look(s, crate::objects::clip_name(&c), &addr, false);
             let o = g.boxed(ui, &format!("outline.{}", c.id), &geom, &BoxOpts::transform(look, vec2(0.0, 0.0)));
             busy |= o.busy;
             if o.clicked {
@@ -491,7 +495,7 @@ impl Controls {
         let Some(c) = q.clip(id).cloned().filter(|c| shown(s, c)) else { return false };
         let p = Placed::of(&s.f.p, q, &c, s.f.t);
         let addr = format!("clip:{id}");
-        let name = c.name.clone();
+        let name = crate::objects::clip_name(&c).to_string();
         let why = locked(s, id).then(|| tr("viewer.locked").text);
         let look = OscLook { locked: why, off: !c.enabled, ..self.look(s, &name, &addr, true) };
         let targets = self.snap_targets(s, q, g, id);
@@ -510,7 +514,7 @@ impl Controls {
                     Some(k) => {
                         let make = json!({"tool": "edit", "args": {"op": "duplicate", "clips": [addr], "dt": "0", "dtrack": k, "linked": false}});
                         let then = json!({"tool": "param_set", "args": {"targets": ["$0.clips.0"], "values": {"position": pair(v.anchor - mid, 2)}, "at": "playhead"}});
-                        let label = format!("{} · {}", ui.cmds.label("object.duplicate"), c.name);
+                        let label = format!("{} · {}", ui.cmds.label("object.duplicate"), crate::objects::clip_name(&c));
                         if let Some(Obj::Clip(n)) = self.copy(ui, s, e.phase, &label, make, then).and_then(|a| owner_of(&a)) {
                             s.click(Obj::Clip(n), None);
                         }
@@ -539,7 +543,7 @@ impl Controls {
                     // the picture stays where it is
                     let a = st.to_layer(v.anchor);
                     let x = json!({"anchor": pair(a, 2), "position": pair(v.anchor - mid, 2)});
-                    let label = format!("{} · {}", schemas::clip_video().def("anchor").map_or("", param_name), c.name);
+                    let label = format!("{} · {}", schemas::clip_video().def("anchor").map_or("", param_name), crate::objects::clip_name(&c));
                     s.set(ui, e.phase, &label, "param_set", json!({"targets": [addr], "values": x, "at": "playhead"}));
                 }
                 _ => {}
@@ -600,9 +604,9 @@ impl Controls {
         let r = p.crop(crop);
         let addr = format!("clip:{id}.crop");
         let why = locked(s, id).then(|| tr("viewer.locked").text);
-        let look = OscLook { locked: why, ..self.look(s, &c.name, &addr, true) };
+        let look = OscLook { locked: why, ..self.look(s, crate::objects::clip_name(&c), &addr, true) };
         // the picture itself as a thin outline
-        let whole = OscLook { addr: "", ..self.look(s, &c.name, "", false) };
+        let whole = OscLook { addr: "", ..self.look(s, crate::objects::clip_name(&c), "", false) };
         g.boxed(ui, "picture", &moved.geom(), &BoxOpts::transform(whole, vec2(0.0, 0.0)));
         // what is soft is as wide as it is told, half of it on either side of the edge; of a picture that is turned it is measured along its rows and columns
         let wide = {
@@ -620,7 +624,7 @@ impl Controls {
         let g = g.clone().targets(self.snap_targets(s, q, g, id));
         let o = g.boxed(ui, "crop", &shape(&p, r), &BoxOpts { rotate: false, anchor: false, line: true, land: true, soft: Soft::Even, ..BoxOpts::transform(look, vec2(0.0, 0.0)) });
         if let Some(e) = o.edit.as_ref().filter(|e| matches!(e.part, OscPart::Softness(_))) {
-            let label = format!("{} · {}", sc.def("crop_soft").map_or("", param_name), c.name);
+            let label = format!("{} · {}", sc.def("crop_soft").map_or("", param_name), crate::objects::clip_name(&c));
             let n = round((e.value.soft[0] / wide).clamp(0.0, 1000.0), 1);
             s.set(ui, e.phase, &label, "param_set", json!({"targets": [format!("clip:{id}")], "values": {"crop_soft": n}, "at": "playhead"}));
             if c.video.animated("crop_soft") && e.phase != EditPhase::Cancel {
@@ -635,7 +639,7 @@ impl Controls {
             let r = p.crop(crop);
             let geom = shape(&p, r);
             let v = &e.value;
-            let label = format!("{} · {}", sc.def("crop").map_or("", param_name), c.name);
+            let label = format!("{} · {}", sc.def("crop").map_or("", param_name), crate::objects::clip_name(&c));
             let values = if e.part == OscPart::Body {
                 // the picture moves inside the crop, which stays where it is
                 let d = v.center - geom.center;
@@ -681,7 +685,7 @@ impl Controls {
         let b = measured(q, &c, s.f.t);
         let addr = format!("title:{id}");
         let why = locked(s, id).then(|| tr("viewer.locked").text);
-        let look = OscLook { locked: why, off: !c.enabled, ..self.look(s, &c.name, &addr, true) };
+        let look = OscLook { locked: why, off: !c.enabled, ..self.look(s, crate::objects::clip_name(&c), &addr, true) };
         let targets = self.snap_targets(s, q, g, id);
         let g = g.clone().targets(targets);
         let (tsc, lt) = (schemas::title(), c.local_time(s.f.t));
@@ -700,7 +704,7 @@ impl Controls {
             let (v, g0) = (&e.value, title_geom(&st, &sb));
             let (sc, lt) = (schemas::title(), c.local_time(s.f.t));
             let param = |id: &str| sc.find(id).map_or([0.0; 4], |i| c.gen_params.get(sc, i, lt));
-            let name = |id: &str| format!("{} · {}", sc.def(id).map_or("", param_name), c.name);
+            let name = |id: &str| format!("{} · {}", sc.def(id).map_or("", param_name), crate::objects::clip_name(&c));
             match e.part {
                 OscPart::Radius => {
                     let k = round_box.map_or(1.0, |x| x.1);
@@ -737,7 +741,7 @@ impl Controls {
                     let a = st.to_layer(g0.anchor);
                     let own = v.rotation - pn_model::curves::turn_along(&c.video, lt);
                     let x = json!({"rotation": round(own, 2), "anchor": pair(a, 2), "position": pair(g0.anchor - p.frame * 0.5, 2)});
-                    let label = format!("{} · {}", schemas::clip_video().def("rotation").map_or("", param_name), c.name);
+                    let label = format!("{} · {}", schemas::clip_video().def("rotation").map_or("", param_name), crate::objects::clip_name(&c));
                     s.set(ui, e.phase, &label, "param_set", json!({"targets": [format!("clip:{id}")], "values": x, "at": "playhead"}));
                 }
                 _ => {}
@@ -784,26 +788,33 @@ impl Controls {
         let off = s.node(owner, node).is_some_and(|n| !n.enabled);
         let mut busy = false;
         for w in list.iter().filter(|w| w.id != open) {
-            busy |= self.window(ui, s, g, w, t, false, off);
+            let on = Plane::of(s, q, owner, w, t, g.map.size);
+            busy |= self.window(ui, s, g, w, t, on, (false, off));
         }
         if let Some(w) = list.iter().find(|w| w.id == open) {
             self.track(ui, s, g, w, t);
             // a drag and a running track must not write the same window
             let own = s.viewer.track.window != w.id;
-            busy |= self.window(ui, s, g, w, t, own, off);
+            let on = Plane::of(s, q, owner, w, t, g.map.size);
+            busy |= self.window(ui, s, g, w, t, on, (own, off));
         }
         busy
     }
     #[allow(clippy::too_many_arguments)]
-    fn window(&mut self, ui: &mut Ui, s: &mut Session, g: &Gizmos, w: &Window, t: Time, subject: bool, off: bool) -> bool {
+    fn window(&mut self, ui: &mut Ui, s: &mut Session, g: &Gizmos, w: &Window, t: Time, on: Plane, (subject, off): (bool, bool)) -> bool {
         let sc = schemas::window();
         let f = |id: &str| sc.find(id).map_or([0.0; 4], |i| w.params.get(sc, i, t));
-        let size = g.map.size;
-        // tilted by tracking: the handles lie on the plane that the window lies on (and nothing of the frame is parallel to it)
-        let tilted = pn_render::grade::tilt(w, t, size.x / size.y.max(1.0)).and_then(|m| on_pixels(m, size));
-        let g = &match tilted {
-            Some(x) => g.clone().warped(x),
-            None => g.clone(),
+        // tilted by tracking, or on a photo that lies otherwise: the handles lie on the plane that the window lies on (and nothing of the frame is parallel to it)
+        let size = on.size;
+        let mut g = g.clone();
+        if let Some(x) = on.photo {
+            g = g.warped(x);
+            // (moved as a whole it is moved on the photo)
+            g.map.view = g.map.warp
+        }
+        let g = &match on.tilt {
+            Some(x) => g.warped(x),
+            None => g,
         };
         let (c, h, soft) = (f("center"), f("size"), f("softness"));
         let (tp, ts, tr_) = (f("track_pos"), f("track_scale")[0].max(1e-4), f("track_rotation")[0]);
@@ -1162,7 +1173,7 @@ impl Controls {
         let frames = (q.rate.to_frame_round(c.dur)).max(1);
         let step = (frames / 600).max(1);
         let pts: Vec<Vec2> = (0..=frames).step_by(step as usize).map(|n| g.map.to_screen(of(c.video.get(sc, pi, c.local_time((c.start + fd * n).min(c.end() - fd)))))).collect();
-        let off = OscLook { off: !c.enabled, ..self.look(s, &c.name, "", true) };
+        let off = OscLook { off: !c.enabled, ..self.look(s, crate::objects::clip_name(&c), "", true) };
         ui.draw.push_clip(g.area);
         g.line(ui, &pts, false, &off, false);
         if frames <= 300 {
@@ -1182,7 +1193,7 @@ impl Controls {
         });
         let mut busy = false;
         let name = sc.def("position").map_or("", param_name);
-        let label = format!("{name} · {}", c.name);
+        let label = format!("{name} · {}", crate::objects::clip_name(&c));
         let edit = |k: &Keyframe, what: Value| {
             let mut e = json!({"target": format!("clip:{id}"), "param": "position", "at": when(k).secs()});
             for (a, b) in what.as_object().into_iter().flatten() {
@@ -1328,16 +1339,45 @@ fn window_params(p: OscPart) -> &'static [&'static str] {
         _ => &["center"],
     }
 }
-/// A homography of the frame (0..1) as one of its pixels.
-fn on_pixels(m: [f64; 9], size: Vec2) -> Option<Warp> {
-    let (w, h) = (size.x as f64, size.y as f64);
-    Warp::new([m[0], m[1] * w / h, m[2] * w, m[3] * h / w, m[4], m[5] * h, m[6] / w, m[7] / h, m[8]])
+/// What a window lies on.
+struct Plane {
+    /// What its numbers are shares of, in pixels.
+    size: Vec2,
+    /// From there to the frame, where that is a photo which does not fill it.
+    photo: Option<Warp>,
+    /// What tracking adds.
+    tilt: Option<Warp>,
+}
+impl Plane {
+    fn of(s: &Session, q: &Sequence, owner: Id, w: &Window, t: Time, frame: Vec2) -> Plane {
+        use pn_commands::tools::photo_parts::{inverse, to_photo};
+        let photo = || {
+            let c = q.clip(owner).cloned().or_else(|| s.target_clip())?;
+            Some(inverse(&to_photo(q, &c, s.f.p.media.get(&c.media)?)))
+        };
+        let photo = if w.on_picture > 0.0 { photo() } else { None };
+        let size = photo.map_or(frame, |_| vec2(frame.y * w.on_picture, frame.y));
+        // (a photo that fills the frame is the frame: there its lines are found)
+        let whole = |m: &pn_color::Mat3| (0..9).all(|i| (m.0[i] / m.0[8] - pn_color::Mat3::ID.0[i]).abs() < 1e-6) && (size.x - frame.x).abs() < 0.5;
+        Plane {
+            size,
+            photo: photo.filter(|m| !whole(m)).and_then(|m| on_pixels(m.0, size, frame)),
+            tilt: pn_render::grade::tilt(w, t, size.x / size.y.max(1.0)).and_then(|m| on_pixels(m, size, size)),
+        }
+    }
+}
+/// A homography of places (0..1) as one of pixels: of what it comes from, and of what it goes to.
+fn on_pixels(m: [f64; 9], from: Vec2, to: Vec2) -> Option<Warp> {
+    let (w, h, x, y) = (from.x as f64, from.y as f64, to.x as f64, to.y as f64);
+    Warp::new([m[0] * x / w, m[1] * x / h, m[2] * x, m[3] * y / w, m[4] * y / h, m[5] * y, m[6] / w, m[7] / h, m[8]])
 }
 /// Bounds of a window in frame pixels.
-pub fn window_rect(w: &Window, t: Time, size: Vec2) -> Option<Rect> {
-    let flat = flat_rect(w, t, size)?;
-    let Some(m) = pn_render::grade::tilt(w, t, size.x / size.y.max(1.0)).and_then(|m| on_pixels(m, size)) else { return Some(flat) };
-    let map = PictureMap { warp: Some(m), ..PictureMap::new(rect(0.0, 0.0, size.x, size.y), size) };
+pub fn window_rect(s: &Session, q: &Sequence, owner: Id, w: &Window, t: Time) -> Option<Rect> {
+    let frame = vec2(q.width as f32, q.height as f32);
+    let on = Plane::of(s, q, owner, w, t, frame);
+    let flat = flat_rect(w, t, on.size)?;
+    let Some(m) = on.tilt.map(|t| on.photo.map_or(t, |p| t.then(&p))).or(on.photo) else { return Some(flat) };
+    let map = PictureMap { warp: Some(m), ..PictureMap::new(rect(0.0, 0.0, frame.x, frame.y), frame) };
     let p = [vec2(flat.x, flat.y), vec2(flat.r(), flat.y), vec2(flat.r(), flat.b()), vec2(flat.x, flat.b())].map(|p| map.to_screen(p));
     let of = |f: fn(f32, f32) -> f32, v: [f32; 4]| v.into_iter().reduce(f).unwrap_or(0.0);
     let (x, y) = (p.map(|p| p.x), p.map(|p| p.y));

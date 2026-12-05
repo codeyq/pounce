@@ -7,11 +7,13 @@ mod cache;
 mod cadence;
 mod cdng;
 mod cf;
+mod cineform;
 mod cineon;
 mod convert;
 mod dav1d;
 mod decoders;
 mod dnx_alpha;
+mod dnxuc;
 mod dpx;
 mod exec;
 mod exr;
@@ -22,9 +24,13 @@ mod icc;
 pub mod ident;
 mod image;
 mod intra;
+mod j2c;
+mod j2c_enc;
+mod j2c_gpu;
 mod lines;
 mod lottie;
 mod jpegs;
+mod light;
 pub(crate) mod layers;
 mod movie;
 mod nal;
@@ -36,6 +42,7 @@ mod soft;
 mod source;
 mod stamp;
 mod stills;
+mod tga;
 mod thumb;
 mod track;
 mod vector;
@@ -43,6 +50,7 @@ mod vt;
 mod wait;
 mod ways;
 mod write;
+pub mod eye;
 
 use crate::*;
 use parking_lot::Mutex;
@@ -135,14 +143,16 @@ pub fn open_video(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Vi
     }
     let m = open_movie(path, stream, o)?;
     if intra::handles(m.track()) {
-        return Ok(open_intra(path, stream)?);
+        // (CineForm and JPEG 2000 are decoded at half size where that is asked for: the last level of their wavelets is left out)
+        return Ok(open_intra(path, stream, intra::halves(m.track()) && o.downscale >= 2)?);
     }
     Ok(m)
 }
 /// The source of a movie that Pounce decodes itself (`intra::handles`).
-fn open_intra(path: &Path, stream: u32) -> Result<Arc<stills::Stills>> {
-    let key = VideoKey { file: FileId::of(path)?, stream, opts: OpenOptions::default() };
-    shared(|r| &mut r.intra, key, |id| Ok(stills::Stills::of(id, Box::new(intra::Intra::new(track::VTrack::open(path, stream)?)))))
+fn open_intra(path: &Path, stream: u32, half: bool) -> Result<Arc<stills::Stills>> {
+    let opts = OpenOptions { downscale: if half { 2 } else { 0 }, ..OpenOptions::default() };
+    let key = VideoKey { file: FileId::of(path)?, stream, opts };
+    shared(|r| &mut r.intra, key, |id| Ok(stills::Stills::of(id, Box::new(intra::Intra::new(track::VTrack::open(path, stream)?, half)))))
 }
 fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn VideoSource>> {
     ensure!(stream == 0, "{} has no video stream {stream}", path.display());
@@ -161,9 +171,18 @@ fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Video
     Ok(shared(|r| &mut r.stills, key, |id| stills::Stills::open(id, path, how, f, &opts))?)
 }
 pub use audio::{conforming, forget as forget_audio};
+pub use image::focal;
+pub use light::{Dng, Light, MERGED, at_a_glance, dng, light};
 pub use lottie::is_lottie;
 pub use vector::is_vector;
 pub use crypto::{CryptoLayer, Cryptomatte, cryptomatte};
+pub use exr_read::deep;
+pub fn encode_deep(d: &pn_image::exr::Deep, packed: bool) -> Vec<u8> {
+    pn_image::exr::write_deep(d, packed, &exr::zlib_always)
+}
+pub fn exr_zlib(v: &[u8]) -> Vec<u8> {
+    exr::zlib_always(v)
+}
 /// The first picture of the image sequence that a path stands for, when it is none by itself.
 pub fn first_of_run(path: &Path, how: Pictures) -> Option<std::path::PathBuf> {
     if !stills::is_image(path) {
@@ -182,6 +201,10 @@ pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
 pub use movie::Work;
 pub use wait::{Ticket, need};
 pub use write::animation::{Animation, animation_size};
+pub use write::dcp::{notes as dcp_notes, problem as dcp_problem};
+pub use j2c::write as encode_j2c;
+pub use write::mxf::{atom as atom_sound, frame_bytes as vc3_frame_bytes};
+pub use write::imf::{findings as package_findings, problem as imf_problem};
 pub use write::package::{Whole as WholeHls, problem as container_problem};
 pub use write::sound as write_sound;
 pub use write::encoder::level_problem;
@@ -247,8 +270,18 @@ pub fn load_image(p: &Path) -> Result<Image> {
 pub fn save_image(p: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()> {
     image::save(p, img, f, quality)
 }
-pub fn encode_said(img: &Image, f: ImageFormat, quality: f32, said: &Said) -> Result<Vec<u8>> {
+pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>) -> Result<Vec<u8>> {
     image::encode_said(img, f, quality, said)
+}
+pub use image::Rows;
+pub fn forget_engines() {
+    raw::forget_all()
+}
+pub fn preview(path: &Path, max: u32) -> Result<Image> {
+    image::preview(path, max)
+}
+pub fn xmp(path: &Path) -> Result<Vec<u8>> {
+    image::xmp(path)
 }
 pub fn says(path: &Path) -> Result<std::collections::BTreeMap<String, String>> {
     image::says(path)
@@ -283,7 +316,8 @@ pub fn cache_budget(bytes: u64) {
     cache::cache().set_budget(bytes)
 }
 pub fn cache_clear() {
-    cache::cache().clear()
+    cache::cache().clear();
+    raw::forget_all()
 }
 pub fn cache_stats() -> crate::cache::Stats {
     cache::cache().stats()

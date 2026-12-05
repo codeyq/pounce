@@ -25,6 +25,8 @@ mod diff_comp;
 pub mod difference;
 pub mod empties;
 mod cost;
+pub mod control;
+pub mod doors;
 pub mod errors;
 pub mod events;
 pub mod examples;
@@ -35,11 +37,15 @@ mod follows;
 pub mod help;
 mod help_zh;
 pub mod heard;
+pub mod hooks;
 pub mod look_space;
+pub mod makers;
+mod meant;
 pub mod key_pick;
 pub mod nearest;
 pub mod part;
 pub mod printer;
+pub mod question;
 pub mod recent;
 pub mod partial;
 mod peaks;
@@ -47,10 +53,12 @@ mod responses;
 mod reasons;
 pub mod refused;
 mod rehearse;
+pub mod remote;
 pub mod scan;
 pub mod pattern;
 pub mod rights;
 pub mod scopes;
+pub mod scripts;
 mod sound_file;
 mod ripple;
 mod size;
@@ -78,6 +86,8 @@ pub use check::MEMBERS;
 pub use pn_engine::query::Query as Search;
 pub use pn_interchange::report::lists;
 pub use tools::{clip_answers, event_is};
+/// The note of a take of a multicam angle that is what its camera recorded itself (`multicam op=originals`).
+pub const ORIGINAL: &str = "camera original";
 use parking_lot::{Mutex, RwLock};
 use pn_base::*;
 use pn_engine::Engine;
@@ -99,6 +109,8 @@ pub(crate) const LOOK: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const LOOK_CLOSELY: std::time::Duration = std::time::Duration::from_secs(5);
 pub struct App {
     pub engine: Arc<Engine>,
+    /// Its number in this process, from 1: what agents make belongs to it.
+    pub(crate) session: u64,
     pub ui: RwLock<Option<Arc<dyn UiHost>>>,
     /// Settings of the application on this Mac.
     pub prefs: RwLock<Option<Arc<dyn tools::prefs::PrefsHost>>>,
@@ -119,6 +131,8 @@ pub struct App {
     pub commit: std::sync::OnceLock<&'static str>,
     /// What agents of this session may do without being asked about (`rights`).
     pub(crate) rights: Mutex<std::collections::HashSet<rights::Right>>,
+    /// Agents of what Cargo starts write into the folder that it builds in (`pn_base::person::given`). A test of what they write where switches it off.
+    pub with_cargo: std::sync::atomic::AtomicBool,
     /// The person is asked through the program that calls (`--allow ask`).
     pub(crate) asks: std::sync::atomic::AtomicBool,
     /// The command line of this session may review recipes (`--allow review`); an agent never.
@@ -129,6 +143,24 @@ pub struct App {
     pub(crate) plugs_told: RwLock<Vec<Box<dyn Fn() + Send + Sync>>>,
     /// The command line of this session may write into the settings of other programs (`--allow assistants`); an agent never.
     pub(crate) may_connect: std::sync::atomic::AtomicBool,
+    /// The command line of this session may switch connections on (`--allow connections`); an agent never.
+    pub(crate) may_open: std::sync::atomic::AtomicBool,
+    /// What is open to devices, ports and scripts.
+    pub doors: doors::Doors,
+    /// Control surfaces.
+    pub control: control::Surfaces,
+    /// The server for agents of other machines.
+    pub(crate) remote: RwLock<Option<Arc<dyn remote::RemoteHost>>>,
+    /// Which paired device was behind a name when it was last looked at.
+    pub(crate) known: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Who has made which job of the queue what it is, in this session (`tools::render`).
+    pub(crate) jobs_by: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Scripts that run.
+    pub scripts: scripts::Scripts,
+    /// What hooks did and have to show.
+    pub hooks: hooks::Hooks,
+    /// This application, for what goes on behind a call.
+    pub(crate) me: std::sync::OnceLock<std::sync::Weak<App>>,
     /// What programs may do at all (`scopes`): by the settings of this Mac, and of this session.
     pub(crate) limits: RwLock<scopes::Limits>,
     pub(crate) session_limits: RwLock<scopes::Limits>,
@@ -142,6 +174,8 @@ pub struct App {
     /// Which tracks have light that was measured, and which may show a timeline: asked by every edit.
     pub(crate) lit: Mutex<pn_model::by_track::ByTrack<bool>>,
     pub(crate) nests: Mutex<pn_model::by_track::ByTrack<bool>>,
+    /// OpenFX plug-ins that have yet to hear of a person's edits.
+    pub(crate) hears: Arc<Mutex<tools::openfx::Waiting>>,
 }
 thread_local! {
     static BATCH: RefCell<Option<Project>> = const { RefCell::new(None) };
@@ -247,7 +281,15 @@ impl App {
         diagnostics::declare();
         tools::templates::at_start(&engine.doc);
         sharing::guard(&engine.doc);
-        Arc::new(App {
+        let hears = Arc::default();
+        tools::openfx::listen(&engine, &hears);
+        pn_model::guard::plug_ins_lie_in(|| {
+            let units = [std::path::PathBuf::from("/"), pn_base::home_dir()].map(|d| d.join("Library/Audio/Plug-Ins"));
+            pn_media::ofx::folders().into_iter().chain(pn_audio::vst3::folders()).chain(units).collect()
+        });
+        static SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let app = Arc::new(App {
+            session: SESSIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             together: together::Together::of(&engine.doc),
             events: events::Events::of(&engine),
             engine,
@@ -261,11 +303,21 @@ impl App {
             last_notes: Mutex::default(),
             commit: Default::default(),
             rights: Mutex::default(),
+            with_cargo: std::sync::atomic::AtomicBool::new(true),
             asks: Default::default(),
             may_review: Default::default(),
             recipes_told: RwLock::default(),
             plugs_told: RwLock::default(),
             may_connect: Default::default(),
+            may_open: Default::default(),
+            doors: Default::default(),
+            control: Default::default(),
+            hooks: Default::default(),
+            scripts: Default::default(),
+            known: Default::default(),
+            jobs_by: Default::default(),
+            remote: RwLock::new(None),
+            me: Default::default(),
             limits: RwLock::default(),
             session_limits: RwLock::default(),
             made: Mutex::default(),
@@ -273,11 +325,28 @@ impl App {
             following: Mutex::default(),
             lit: Mutex::default(),
             nests: Mutex::default(),
-        })
+            hears,
+        });
+        let _ = app.me.set(Arc::downgrade(&app));
+        app.hook_up();
+        // versions that come into the renders of a shot folder are placed by themselves (comp-io)
+        let w = Arc::downgrade(&app);
+        app.engine.watched.on_came(Arc::new(move |f: &std::path::Path| {
+            if let Some(app) = w.upgrade() {
+                tools::vfx::came(&app, f)
+            }
+        }));
+        // (those of the project that is open, and of every one that is opened)
+        pn_engine::watched::follow_shots(&app.engine);
+        app
     }
     /// Snapshot as seen by the current call (inside a batch: the draft so far; never another project than the one it began with).
     pub fn project(&self) -> ProjectRef {
         BATCH.with(|b| b.borrow().as_ref().map(|p| Arc::new(p.clone()))).unwrap_or_else(|| bound::project(&self.engine.doc))
+    }
+    /// The project, when one of its jobs takes the place of what lies there by itself. (Hardly ever: of a draft nothing is copied for all the others.)
+    fn replacing(&self) -> Option<ProjectRef> {
+        BATCH.with(|b| b.borrow().as_ref().map(|p| tools::render_replaces(p).then(|| Arc::new(p.clone())))).unwrap_or_else(|| Some(bound::project(&self.engine.doc)).filter(|p| tools::render_replaces(p)))
     }
     /// The project as it was when the current call began (inside a batch: the draft so far).
     pub(crate) fn begun(&self) -> ProjectRef {
@@ -319,6 +388,10 @@ impl App {
             let mut draft = before.clone();
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, &mut draft, f));
             let (r, rip) = r?;
+            if !dry && pn_model::actor() != "person" {
+                tools::openfx::answered(self, &before, &mut draft)?
+            }
+            pn_model::edit::spread_photos(&before, &mut draft);
             pn_model::edit::spread_nodes(&before, &mut draft, true)?;
             tools::mixer::linked(&before, &mut draft);
             tools::color::settle(&mut draft);
@@ -348,6 +421,7 @@ impl App {
             let mut draft = doc.draft_of(&before);
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, &mut draft, f));
             let (r, rip) = r?;
+            pn_model::edit::spread_photos(&before, &mut draft);
             pn_model::edit::spread_nodes(&before, &mut draft, true)?;
             tools::mixer::linked(&before, &mut draft);
             tools::color::settle(&mut draft);
@@ -372,10 +446,19 @@ impl App {
         let key = if pn_model::actor() == "person" { key } else { "" };
         let mut info = json!({});
         let mut follow = None;
+        // what plug-ins set in answer to an edit is part of it: of an agent's at once, outside of the lock of the history, of a person's right behind it
+        let person = pn_model::actor() == "person";
+        let asks = !person && tools::openfx::asks(&doc.snapshot());
+        let mut was = None;
         let change = |p: &mut Project| -> Result<R> {
             let before = p.clone();
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, p, f));
             let (r, rip) = r?;
+            if asks {
+                tools::openfx::answered(self, &before, p)?
+            }
+            was = (person && pn_model::plugins::any_openfx()).then(|| before.clone());
+            pn_model::edit::spread_photos(&before, p);
             pn_model::edit::spread_nodes(&before, p, true)?;
             tools::mixer::linked(&before, p);
             tools::color::settle(p);
@@ -394,7 +477,7 @@ impl App {
             Ok(r)
         };
         // light that is stored with clips (fx op=measure) is measured of what the edit makes of them, outside of the lock of the history: one step, one revision
-        let edited = match tools::found::stored(self) {
+        let edited = tools::openfx::editing(|| match asks || tools::found::stored(self) {
             false => doc.edit_in(bound::opened(), expect, &label, key, change),
             true => {
                 bound::still_here(doc)?;
@@ -417,10 +500,13 @@ impl App {
                     }),
                 }
             }
-        };
+        });
         let (r, rev) = edited.map_err(bound::told)?;
         if let Some(f) = follow {
             f.told(self)
+        }
+        if let Some(b) = was {
+            tools::openfx::followed(self, &b, &doc.snapshot())
         }
         info["rev"] = json!(rev);
         Ok((r, info))
@@ -482,19 +568,22 @@ impl App {
         }
         // what a person did is seen at once, the light of what it changed follows into the same step
         let follows = person && self.engine.doc.gesture_base().is_none() && tools::found::changed(&draft);
-        let at_once = if follows { tools::found::shown_at_once(self, a.label(label), &base, draft.clone())? } else { None };
+        let at_once = if follows { tools::openfx::editing(|| tools::found::shown_at_once(self, a.label(label), &base, draft.clone()))? } else { None };
         let rev = match at_once {
             Some(rev) => rev,
             None => {
-                let ended = self.engine.doc.edit_in(bound::opened(), expect, a.label(label), "", |p| {
+                let ended = tools::openfx::editing(|| self.engine.doc.edit_in(bound::opened(), expect, a.label(label), "", |p| {
                     ensure!(tools::found::same(p, &base), "the project was changed by someone else while the batch ran; nothing was applied");
                     *p = draft.clone();
                     Ok(())
-                });
+                }));
                 ended.map_err(bound::told)?.1
             }
         };
         follow.told(self);
+        if person {
+            tools::openfx::followed(self, &base, &draft)
+        }
         info["rev"] = json!(rev);
         Ok((r, info))
     }
@@ -522,12 +611,18 @@ impl App {
         let base = self.engine.doc.gesture_base().context("no gesture is open")?;
         let kept = tools::macros::recording().then(|| args.clone());
         let (o, p) = self.on_draft(&base, || self.call(ctx, tool, args))?;
-        pn_model::acting_as(ctx.actor, || {
-            self.engine.doc.gesture(|x| {
-                *x = p;
-                Ok(())
+        let was = self.engine.doc.snapshot();
+        tools::openfx::editing(|| {
+            pn_model::acting_as(ctx.actor, || {
+                self.engine.doc.gesture(|x| {
+                    *x = p;
+                    Ok(())
+                })
             })
         })?;
+        if ctx.actor == "person" {
+            tools::openfx::followed(self, &was, &self.engine.doc.snapshot())
+        }
         if let Some(a) = kept {
             tools::macros::dragged(self, tool, a, &o.json);
         }
@@ -564,6 +659,7 @@ impl App {
         if outer {
             drop(tools::color::forget())
         }
+        let _apart = (outer && ctx.actor != "person").then(|| self.activity.apart());
         // what lies on the disk now is what this call is about (the window looks by itself, and never waits for a disk)
         if outer && ctx.actor != "person" {
             self.engine.doc.refresh_soon(Looked::Glance, LOOK)
@@ -668,7 +764,14 @@ impl App {
             Err(e) if asks => return Err(uses::stray(t, &args).err().unwrap_or(e)),
             Err(e) => return Err(e),
         };
-        scopes::admit(self, t, &a, ctx.actor)?;
+        // (before anybody is asked about it)
+        doors::in_this_version(t.name, a.raw())?;
+        // whoever calls, and everybody who has set up what calls
+        if DEPTH.get() == 0 && ctx.actor.strip_prefix("agent:").is_some_and(|c| c.starts_with(remote::PREFIX)) {
+            remote::know(self, &ctx.actor[6..]);
+        }
+        let behind: Vec<String> = self.activity.behind(ctx.actor).into_iter().map(|w| format!("agent:{w}")).collect();
+        std::iter::once(ctx.actor).chain(behind.iter().map(String::as_str)).try_for_each(|who| scopes::admit(self, t, &a, who))?;
         there::admit(self, t, &a, ctx.actor)?;
         let dry = DRY.get() || a.bool("dry_run") == Some(true);
         // (the window may send more than an operation needs)
@@ -709,12 +812,9 @@ impl App {
                 TOOL.set(self.2)
             }
         }
-        if ctx.actor == "person" && !t.read_only {
-            self.activity.through(self, t.name, a.raw())?
-        }
         // what runs inside of an agent's call needs the same word as it would alone
         let inner = DEPTH.get() > 0 && !dry && !t.read_only && ctx.actor.starts_with("agent:");
-        let needs = if inner { self.activity.within(self, t.name, a.raw())? } else { Default::default() };
+        let needs = if inner { self.activity.within(self, ctx.actor, t.name, a.raw())? } else { Default::default() };
         let outer = DEPTH.replace(DEPTH.get() + 1) == 0;
         let _d = Scope(DRY.replace(dry), OVER_LOCKS.replace(matches!((t.name, a.op()), ("project", "restore") | ("project_settings", _) | ("track", _) | ("interchange", _) | ("lut", "relink"))), TOOL.replace(t.name));
         // long work of agents is a line of the list of background work; whoever starts it, it goes at the pace of such work
@@ -732,7 +832,7 @@ impl App {
             None => (ctx.cancelled)(),
         };
         let own = Ctx { progress: &progress, cancelled: &cancelled, actor: ctx.actor };
-        let run = || {
+        let run = || self.activity.for_all(self, ctx, t, &a, || {
             // another one may have been opened while somebody was asked
             if about {
                 bound::still_here(&self.engine.doc)?
@@ -748,12 +848,20 @@ impl App {
                     tools::plug::agreed(self, client, t.name, a.raw())
                 }
             }
-            let r = pn_model::fence::within(scopes::fence(self, ctx.actor), || pn_model::acting_as(ctx.actor, || (t.run)(self, &own, &a)));
+            let fence = scopes::fences(self, std::iter::once(ctx.actor).chain(behind.iter().map(String::as_str)));
+            let was = jobs_of(t).then(|| self.replacing());
+            // and its files go where whoever asks for it may put some (`ground`)
+            // (what is undone with a step writes none)
+            let hand = if t.read_only || App::on_a_draft() { ground::now() } else { files::hand(self, ctx.actor, !behind.is_empty()) };
+            let r = pn_model::fence::within(fence, || pn_model::acting_as(ctx.actor, || ground::by(hand, || ground::of_agent(if ctx.actor.starts_with("agent:") || !behind.is_empty() { self.session } else { 0 }, || (t.run)(self, &own, &a)))));
+            if let (Some(was), Ok(_), Some(now)) = (&was, &r, was.is_some().then(|| self.replacing()).flatten()) {
+                tools::render_written(self, ctx, was.as_deref(), &now)
+            }
             if let Some(k) = &task {
                 k.finish(r.as_ref().map(drop).map_err(|e| format!("{e:#}")))
             }
             r
-        };
+        });
         if outer && ctx.actor != "person" {
             pn_render::luts::LutStore::global().look_again()
         }
@@ -766,9 +874,10 @@ impl App {
             #[cfg(test)]
             args::READ.take();
         }
-        // who types on the command line is asked nothing: what a call replaces or takes is said when it is done
-        let taken = if outer && ctx.actor == "cli" && !t.read_only && !dry { rights::needed(self, t.name, a.raw()) } else { vec![] };
-        let mut out = if outer && ctx.actor.starts_with("agent:") { self.activity.run(self, ctx, t, &a, run) } else { run() }.map_err(|e| say_unlock(e, t, a.op()))?;
+        // who types on the command line is asked nothing: what a call replaces or takes is said when it is done (not of what was made by the same session)
+        let own = |n: &rights::Need| n.0 == rights::Right::Replace && matches!(&n.1.what, rights::What::File(f) if files::made_here(self, f));
+        let taken = if outer && ctx.actor == "cli" && !t.read_only && !dry { rights::needed(self, t.name, a.raw()).into_iter().filter(|n| n.0 != rights::Right::Place && !n.1.is_name() && !own(n)).collect() } else { vec![] };
+        let mut out = if outer && ctx.actor.starts_with("agent:") { self.activity.run(self, ctx, t, &a, run) } else { rights::granting(&needs.0, run) }.map_err(|e| say_unlock(e, t, a.op()))?;
         self.activity.done(self, ctx.actor, (t.name, a.raw()), needs, &mut out.json);
         // (what is typed on the command line is asked about by nobody: what it replaced or took is said)
         rights::tell(self, ctx.actor, (t.name, a.raw()), &taken, rights::TYPED, &mut out.json);
@@ -799,7 +908,7 @@ impl App {
         }
         if outer {
             short_numbers(&mut out.json);
-            tools::macros::ran(self, t, &a, &out.json);
+            tools::macros::ran(self, ctx.actor, t, &a, &out.json);
             // frame_get means its pictures
             if let Some(n) = a.i64("max_tokens").filter(|_| t.read_only && t.name != "frame_get") {
                 budget::apply(&mut out.json, n)
@@ -812,6 +921,8 @@ impl App {
         let Some(t) = find(tool).filter(|_| ctx.actor.starts_with("agent:")) else { return Ok(()) };
         let args = if args.is_null() { json!({}) } else { args.clone() };
         match validate(t, args, ctx.actor).and_then(Args::new) {
+            // (what this version does not have is said by the call)
+            Ok(a) if doors::in_this_version(t.name, a.raw()).is_err() => Ok(()),
             Ok(a) => self.activity.admit(self, ctx, t, &a),
             Err(_) => Ok(()),
         }
@@ -824,6 +935,11 @@ impl App {
             n.drain(..l - 200);
         }
     }
+}
+/// A command that could make or change a job of the queue by what whoever calls it says. (Those that consist of others are told by these; what comes with a file is nobody's
+/// word here.)
+fn jobs_of(t: &ToolDef) -> bool {
+    !t.read_only && !matches!(t.name, "batch" | "macro" | "command_run" | "recipe" | "script" | "project" | "project_manager" | "project_package" | "project_template" | "interchange" | "collab" | "shared_bin" | "snapshot" | "timeline_backup" | "diff")
 }
 /// What an edit may leave behind: a sound project, and locked tracks as they were.
 /// Numbers of single precision are written with the digits they have: 0.6, not 0.6000000238418579.
@@ -889,6 +1005,7 @@ fn check(before: &Project, after: &Project) -> Result<()> {
     }
     let e = pn_model::validate::validate_edit(before, after);
     ensure!(e.is_empty(), "the edit would corrupt the project ({}); nothing was changed", e.join("; "));
+    tools::openfx::pictured(before, after)?;
     pn_model::fence::check(before, after)
 }
 fn locked_untouched(before: &Project, after: &Project) -> Result<()> {
@@ -966,13 +1083,14 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         | ("color_manage", "register" | "unregister" | "keep")
         | ("render_preset", "save" | "update" | "remove" | "restore" | "export" | "import")
         | ("audio_record", "start" | "stop" | "cancel" | "allow")
-        | ("audio_process", "bounce")
+        | ("audio_process", "bounce" | "field_mix")
         | ("sound_library", "index" | "tag" | "forget" | "audition" | "stop")
         | ("lut", "import" | "export" | "convert" | "remove" | "restore")
         | ("grade", "save" | "saved_remove" | "cdl_export")
         | ("subtitle", "export_srt" | "export")
         | ("transcript", "allow" | "export")
         | ("audio_units", "window")
+        | ("openfx", "folders" | "allow" | "block" | "look")
         | ("frame_save", _)
         | ("bin_file", "export")
         | ("diagnostics", "save")
@@ -987,6 +1105,7 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         // what would be copied is counted
         ("media_ingest", _) => (true, false),
         ("light_report", _) if a.get("path").is_some() => (false, false),
+        ("color_manage", "hdr10plus" | "hdrvivid") if a.get("to").is_some() => (false, false),
         ("conform", "report") if a.get("path").is_some() => (false, false),
         ("ui_control", _) => (false, true),
         // a command of the interface
@@ -1038,9 +1157,11 @@ pub fn rename(t: &ToolDef, v: &mut Value) {
     if t.name == "qc" && !m.contains_key("op") && m.get("profile").is_some_and(|p| p == "spelling") {
         m.insert("op".into(), "spelling".into());
     }
-    let odd: Vec<String> = m.keys().filter(|k| !props.contains_key(*k)).cloned().collect();
+    let op = m.get("op").and_then(Value::as_str).unwrap_or("").to_string();
+    let odd: Vec<String> = m.keys().filter(|k| !props.contains_key(*k) || args::other_name_of(t.name, &op, k).is_some()).cloned().collect();
     for k in odd {
-        let own = args::OTHER_NAMES.iter().filter(|x| x.0 == k).map(|x| x.1).find(|b| props.contains_key(*b) && !m.contains_key(*b));
+        let own = args::other_name_of(t.name, &op, &k).into_iter().chain(args::OTHER_NAMES.iter().filter(|x| x.0 == k).map(|x| x.1));
+        let own = own.into_iter().find(|b| props.contains_key(*b) && !m.contains_key(*b));
         let Some(own) = own else { continue };
         let one = |x: &Value| x.as_array().is_none_or(|a| a.len() == 1);
         // a list is not one of something

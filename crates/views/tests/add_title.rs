@@ -140,7 +140,9 @@ fn is_made(r: &mut Rig, how: &str, before: &ProjectRef, steps: usize) {
     assert_eq!(r.sh.s.sel.iter().cloned().collect::<Vec<_>>(), [Obj::Clip(c.id)], "{how}");
     assert!(r.h.ui.editing_text(), "{how}: nothing is typed into");
     r.run("type 海边的清晨");
-    assert_eq!(r.titles()[0].1.gen_params.text("text"), "海边的清晨", "{how}: the text is replaced");
+    // (where an agent has put the keyboard the person does not type)
+    let text = if how == "agent" { "标题" } else { "海边的清晨" };
+    assert_eq!(r.titles()[0].1.gen_params.text("text"), text, "{how}: the text is replaced");
     r.run("key escape");
     while r.steps() > steps {
         r.undo();

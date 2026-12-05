@@ -27,23 +27,28 @@ mod notes;
 mod otio;
 pub mod report;
 pub mod review;
+pub mod screenplay;
 mod resolved;
 pub mod subtitle;
 mod table;
 mod text;
 mod transitions;
 mod url;
+mod vivid;
 mod walk;
 mod xmeml;
 mod xml;
+pub mod xmp;
 
 pub use aaf::{AafOptions, Inside, Piece, export_aaf, inside, take_out};
 pub use bundle::SourceFile;
+pub use edl::edl_counts;
 pub use fcpxml::FcpxmlVersion;
 pub use format::{Class, FORMATS, Format, FormatInfo};
 pub use media::Unresolved;
 pub use notes::{Outcome, Warning};
 pub use text::{Encoding, How, ReadAs};
+pub use vivid::{vivid_from_xml, vivid_to_xml};
 
 use build::Import;
 use notes::Notes;

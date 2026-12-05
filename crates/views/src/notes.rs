@@ -168,7 +168,7 @@ pub fn restore(s: &mut Session, ui: &mut Ui, p: &Point, others: bool) {
     let en = pn_ui::i18n::lang() == pn_ui::i18n::Lang::En;
     let why = words::refusal(&e).map(|w| w.line()).or_else(|| crate::said::error(&e));
     let why = why.unwrap_or_else(|| if en { e } else { tr("notes.unreadable").text.into() });
-    let mut text = trf("notes.point_refused", &[("t", &pn_base::sys::local_time(p.at as i64)), ("reason", &why)]);
+    let mut text = trf("notes.point_refused", &[("t", &pn_ui::i18n::local_time(p.at as i64)), ("reason", &why)]);
     if others {
         text += tr("notes.another").text;
     }
@@ -371,7 +371,7 @@ fn older(ui: &mut Ui, v: &[Point]) -> Option<PathBuf> {
         let label = tr("notes.open_older");
         let bw = ui.draw.text.width(label.text, T11.weight(500)).ceil() + 16.0;
         let b = rect(r.r() - bw - 2.0, r.cy() - 9.0, bw, 18.0);
-        let when = pn_base::sys::local_time(p.at as i64);
+        let when = pn_ui::i18n::local_time(p.at as i64);
         let size = crate::status::bytes(p.bytes);
         let w = ui.draw.text.width(&size, N10).ceil();
         ui.draw.text_in(rect(b.x - w - 8.0, r.y, w, r.h), &size, N10, t.promote_if(t.text_3, lit), Align::Right);

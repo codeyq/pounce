@@ -48,6 +48,7 @@ fn app() -> Arc<App> {
     };
     p.active_sequence = 100;
     p.sequences.insert(100, Arc::new(q));
+    pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
     App::new(Engine::with(Document::new(p)))
 }
 fn run(app: &App, tool: &str, a: Value) -> Result<Value> {
@@ -132,6 +133,7 @@ fn cases() -> Vec<Of> {
         of("color_manage", "values", json!({"op": "set", "dry_run": true}), json!({}), vec![
             ("working", Word("acescg")), ("output", Word("rec709")), ("peak_nits", Num(48.0, 10000.0)), ("paper_white", Num(48.0, 1000.0)), ("drt", Word("pounce")), ("default", Word("managed")),
             ("science", Word("aces")), ("aces_output", Word("rec709")), ("gamut_limit", Word("p3")), ("white", Word("d60")), ("sdr_to_hdr", Word("expand")), ("hdr_to_sdr", Word("bt2408")), ("gamut_compress", Switch),
+            ("broadcast_safe", Word("nominal")), ("broadcast_show", Switch),
         ]),
         of("grade_node", "values", json!({"op": "set", "clip": "clip:10", "node": "30", "dry_run": true}), json!({}), vec![
             ("label", Text("x")), ("enabled", Switch), ("lut", Other(json!(""), vec![json!("no such look"), json!(5), json!(true), json!(["a"])])), ("lut_mix", Num(0.0, 1.0)), ("pos", Other(json!([1, 2]), vec![json!(true), json!(1), json!([1]), json!([1, 2, 3]), json!(["a", 1]), json!({})])),
@@ -236,6 +238,9 @@ const EXEMPT: &[(&str, &str)] = &[
     // the keys of conflicts, which are there or not: b_collab.rs and b_sharing.rs
     ("project", "resolve"),
     ("collab", "resolve"),
+    // of the tool that the control runs, which checks them when it does (a_control_is_no_way_round); of an intent (intents_do_what_they_say); what a script finds
+    ("device", "args"),
+    ("script", "args"),
     // any word is the name of a person
     ("media_analyze", "names"),
     // parameters of nodes, and words of its own (b_photo: values_are_checked)

@@ -1,4 +1,4 @@
-//! Windows of Audio Units: what somebody turns in one is a gesture of this window (one undo step, automation where it is written), what the project says is
+//! Windows of plug-ins (Audio Units, VST3): what somebody turns in one is a gesture of this window (one undo step, automation where it is written), what the project says is
 //! told to it, and what the plug-in remembers beside its parameters is kept when it closes.
 use super::*;
 use pn_audio::au::control::{self, Said, Say};
@@ -11,7 +11,7 @@ use std::time::Instant;
 pub const STRINGS: &[Entry] = &[
     ("units.settings", "Plug-in settings", "插件设置"),
     ("units.gone", "{name}: the plug-in ended, and its window with it", "{name}:插件已退出,窗口随之关闭"),
-    ("units.choose", "Select an Audio Unit", "请选择一个音频单元"),
+    ("units.choose", "Select a plug-in of another maker (Audio Unit or VST3)", "请选择一个其他厂商的插件（音频单元或 VST3）"),
 ];
 /// Seconds after which a value that came without a gesture is one.
 const ALONE: f32 = 0.5;
@@ -158,11 +158,11 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     }
     s.audio.units = st;
 }
-/// The Audio Unit that is selected.
+/// The plug-in of another maker that is selected.
 pub fn chosen(s: &Session) -> Option<Id> {
     let q = s.seq()?;
     let of = |o: &Obj| match o {
-        Obj::Fx(_, f) => crate::objects::find_fx(q, *f).filter(|e| e.kind.starts_with(pn_model::plugins::AU)).map(|e| e.id),
+        Obj::Fx(_, f) => crate::objects::find_fx(q, *f).filter(|e| pn_model::plugins::hosted(&e.kind)).map(|e| e.id),
         _ => None,
     };
     s.subjects().iter().find_map(of)

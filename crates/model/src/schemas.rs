@@ -34,7 +34,7 @@ indices! {
     cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT, IN_POSITION, IN_ZOOM, IN_ROTATION, IN_PITCH, IN_YAW, IN_FLIP_H, IN_FLIP_V,
         SPHERE, LOOK_YAW, LOOK_PITCH, LOOK_ROLL, LOOK_FOV, CONVERGENCE, SWAP_EYES, APERTURE, FOCUS_POINT,
         UPSCALE, UPSCALE_BY, UPSCALE_SHARP, UPSCALE_NOISE }
-    ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE, STRETCH }
+    ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE, STRETCH, FIELD_YAW, FIELD_PITCH, FIELD_ROLL, FIELD_ON, FIELD_AZIMUTH, FIELD_ELEVATION, FIELD_SPREAD }
     ta { VOLUME, PAN, WIDTH, PHASE, EQ_ON,
         EQ1_TYPE, EQ1_FREQ, EQ1_GAIN, EQ1_Q, EQ2_TYPE, EQ2_FREQ, EQ2_GAIN, EQ2_Q, EQ3_TYPE, EQ3_FREQ, EQ3_GAIN, EQ3_Q, EQ4_TYPE, EQ4_FREQ, EQ4_GAIN, EQ4_Q, EQ5_TYPE, EQ5_FREQ, EQ5_GAIN, EQ5_Q, EQ6_TYPE, EQ6_FREQ, EQ6_GAIN, EQ6_Q,
         GATE_ON, GATE_THRESHOLD, GATE_RANGE, GATE_ATTACK, GATE_HOLD, GATE_RELEASE,
@@ -48,7 +48,7 @@ indices! {
         MATTE, MATTE_CHANNEL, MATTE_OFFSET, LUT_INTENSITY, CURVE_SHAPE, WARP_MIX, WARP_SMOOTH, WARP_AXIS,
         NODE_SPACE, CHANNEL_1, CHANNEL_2, CHANNEL_3, ALPHA_OUT,
         SLICE_RED, SLICE_SKIN, SLICE_YELLOW, SLICE_GREEN, SLICE_CYAN, SLICE_BLUE, SLICE_MAGENTA,
-        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT, NR_ML }
+        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT, NR_ML, WHITES, BLACKS, SLICE_PURPLE, SLICE_PURPLE_SOFT }
     sz { POSITION, ZOOM, ROTATION, PITCH, YAW, FLIP_H, FLIP_V, BLANKING }
     wp { CENTER, SIZE, ROTATION, SOFTNESS, OPACITY, TRACK_POS, TRACK_SCALE, TRACK_ROTATION, TRACK_SHEAR, TRACK_PERSP, SHAPE, MATTE_CLEAN, MATTE_GROW, MATTE_INOUT, MATTE_CLIP }
     lp { BLEND, OPACITY, JOIN }
@@ -156,6 +156,15 @@ static CLIP_AUDIO: [ParamDef; ca::COUNT] = [
     ch("fade_out_curve", "Fade Out Curve", "淡出曲线", AFADE, 1, "fades"),
     // how its sound is stretched, where its speed or its warp markers ask for it
     ch("stretch", "Stretch", "拉伸方式", STRETCH, 0, "pitch"),
+    // how a recording of a sound field is turned before it is decoded (yaw to the left, pitch up, roll to the right side down; aud-ambisonics)
+    ang("field_yaw", "Turn", "水平转向", 0., "field"),
+    f("field_pitch", "Tilt", "俯仰", 0., [-90., 90.], [-90., 90.], "°", "field"),
+    f("field_roll", "Roll", "滚转", 0., [-180., 180.], [-180., 180.], "°", "field"),
+    // a sound that is no field is put into one: whether it is, where it is heard (to the left, up) and how much of it is
+    on("field_on", "In the Sound Field", "放入声场", false, "field"),
+    ang("field_azimuth", "Direction", "方向", 0., "field"),
+    f("field_elevation", "Height", "高度", 0., [-90., 90.], [-90., 90.], "°", "field"),
+    f("field_spread", "Spread Angle", "扩散角", 0., [0., 180.], [0., 180.], "°", "field"),
 ];
 /// By what it is; as a voice (its waveform is spliced, nothing of it is smeared), as anything (its spectrum is stretched).
 pub const STRETCH: &[&str] = &["auto", "voice", "general"];
@@ -341,6 +350,12 @@ static NODE: [ParamDef; np::COUNT] = [
     f("slice_magenta_soft", "Magenta softness", "品红柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
     // both kinds by one strength, where the node sets neither itself (Pounce's own; the id is that of before)
     f("nr_ml", "Spatial + temporal NR", "空域+时域降噪", 0., [0., 100.], [0., 100.], "%", "nr"),
+    // the ends of the tones: what is as light as white, and what is nearly black
+    f("whites", "Whites", "白色", 0., HUN, HUN, "", "primary"),
+    f("blacks", "Blacks", "黑色", 0., HUN, HUN, "", "primary"),
+    // an eighth vector between blue and magenta: it lies over those two and changes none of their reach
+    v4("slice_purple", "Purple slice", "紫切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
+    f("slice_purple_soft", "Purple softness", "紫柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
 ];
 /// What tracking writes into a window.
 pub const TRACKED: [&str; 5] = ["track_pos", "track_scale", "track_rotation", "track_shear", "track_persp"];
@@ -402,16 +417,35 @@ pub mod fx_flags {
     /// size that is the frame's, or measure all of it.
     pub const ANYWHERE: u32 = 64;
 }
+/// What an effect begins with that is added now, where one that says nothing is as it was in earlier versions: (effect, parameter, value).
+const FROM_NOW_ON: &[(&str, &str, f32)] = &[("chromatic_correction", "method", 1.0)];
+/// For an effect that is added or reset; what it says already stays.
+pub fn begin(kind: &str, p: &mut crate::ParamSet) {
+    for (_, id, v) in FROM_NOW_ON.iter().filter(|x| x.0 == kind && p.is_default(x.1)).collect::<Vec<_>>() {
+        if let Some(s) = video_fx(kind) {
+            let _ = p.set_f(s, id, *v);
+        }
+    }
+}
 fn find(l: &'static [ParamSchema], id: &str) -> Option<&'static ParamSchema> { l.iter().find(|s| s.id == id) }
 // (those of plug-ins behind the ones that are built in: who uses none asks nothing more)
-pub fn video_fx(id: &str) -> Option<&'static ParamSchema> { find(VIDEO_FX, id).or_else(|| crate::plug::schema(id, crate::plug::Kind::Effect)) }
-pub fn transition(id: &str) -> Option<&'static ParamSchema> { find(TRANSITIONS, id).or_else(|| crate::plug::schema(id, crate::plug::Kind::Transition)) }
-pub fn generator(id: &str) -> Option<&'static ParamSchema> { find(GENERATORS, id).or_else(|| crate::plug::schema(id, crate::plug::Kind::Generator)) }
+pub fn video_fx(id: &str) -> Option<&'static ParamSchema> {
+    if id.starts_with(crate::plugins::OFX) {
+        return crate::plugins::find(id);
+    }
+    find(VIDEO_FX, id).or_else(|| crate::plug::schema(id, crate::plug::Kind::Effect))
+}
+pub fn transition(id: &str) -> Option<&'static ParamSchema> { find(TRANSITIONS, id).or_else(|| of_others(id, crate::plug::Kind::Transition)) }
+pub fn generator(id: &str) -> Option<&'static ParamSchema> { find(GENERATORS, id).or_else(|| of_others(id, crate::plug::Kind::Generator)) }
+fn of_others(id: &str, kind: crate::plug::Kind) -> Option<&'static ParamSchema> { if id.starts_with(crate::plugins::OFX) { crate::plugins::find_as(id, kind) } else { crate::plug::schema(id, kind) } }
 /// Those that are built in, and those of plug-ins.
-pub fn all_video_fx() -> impl Iterator<Item = &'static ParamSchema> { VIDEO_FX.iter().chain(crate::plug::schemas(crate::plug::Kind::Effect)) }
-pub fn all_transitions() -> impl Iterator<Item = &'static ParamSchema> { TRANSITIONS.iter().chain(crate::plug::schemas(crate::plug::Kind::Transition)) }
-pub fn all_generators() -> impl Iterator<Item = &'static ParamSchema> { GENERATORS.iter().chain(crate::plug::schemas(crate::plug::Kind::Generator)) }
-pub fn audio_fx(id: &str) -> Option<&'static ParamSchema> { if id.starts_with(crate::plugins::AU) { crate::plugins::find(id) } else { find(AUDIO_FX, id) } }
+pub fn all_video_fx() -> impl Iterator<Item = &'static ParamSchema> {
+    with_others(VIDEO_FX, crate::plug::Kind::Effect)
+}
+fn with_others(own: &'static [ParamSchema], kind: crate::plug::Kind) -> impl Iterator<Item = &'static ParamSchema> { own.iter().chain(crate::plug::schemas(kind)).chain(crate::plugins::openfx(kind)) }
+pub fn all_transitions() -> impl Iterator<Item = &'static ParamSchema> { with_others(TRANSITIONS, crate::plug::Kind::Transition) }
+pub fn all_generators() -> impl Iterator<Item = &'static ParamSchema> { with_others(GENERATORS, crate::plug::Kind::Generator) }
+pub fn audio_fx(id: &str) -> Option<&'static ParamSchema> { if crate::plugins::hosted(id) { crate::plugins::find(id) } else { find(AUDIO_FX, id) } }
 
 /// Sound of a generator: frequency and level (dBFS) of the tone that goes with it. Bars of SMPTE have theirs at -20, those of EBU and ITU at -18.
 pub fn tone_of(generator: &str, params: &crate::ParamSet) -> Option<(f64, f64)> {
@@ -424,6 +458,14 @@ pub fn tone_of(generator: &str, params: &crate::ParamSet) -> Option<(f64, f64)> 
         }
         _ => None,
     }
+}
+/// Generators that are heard and not seen.
+pub fn sound_alone(generator: &str) -> bool {
+    matches!(generator, "tone" | "ltc")
+}
+/// Sound of a generator of time code (LTC): its level, dBFS.
+pub fn ltc_of(generator: &str, params: &crate::ParamSet) -> Option<f64> {
+    (generator == "ltc").then(|| params.value(self::generator("ltc").expect("a generator"), "level", pn_base::Time::ZERO)[0] as f64)
 }
 /// A look of titles. `json`: its parameters; `tall` and `square`: what is different in frames of these shapes.
 pub struct TitlePreset { pub id: &'static str, pub en: &'static str, pub zh: &'static str, pub cat: &'static str, pub json: &'static str, pub tall: &'static str, pub square: &'static str }

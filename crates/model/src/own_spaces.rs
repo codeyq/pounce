@@ -101,7 +101,7 @@ fn of_media(m: &MediaItem, f: &mut dyn FnMut(&str)) {
     f(&m.info.color_space);
     of_pipeline(&m.pipeline, f);
     m.grades.iter().for_each(|g| of_grade(g, f));
-    m.original.iter().for_each(|c| of_clip(c, f))
+    m.original.iter().chain(&m.photo).for_each(|c| of_clip(c, f))
 }
 fn of_comp(c: &Comp, f: &mut dyn FnMut(&str)) {
     c.visit(&mut |n| of_params(&n.params, f))
@@ -195,7 +195,7 @@ pub fn rename(p: &mut Project, m: &Map) {
         text(&mut x.info.color_space, m);
         in_pipeline(&mut x.pipeline, m);
         x.grades.iter_mut().for_each(|g| in_grade(g, m));
-        x.original.iter_mut().for_each(|c| in_clip(c, m))
+        x.original.iter_mut().chain(&mut x.photo).for_each(|c| in_clip(c, m))
     }
     for s in p.sequences.values_mut().filter(|s| has(&|f| of_seq(s, f), m)) {
         let s = Arc::make_mut(s);

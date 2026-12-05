@@ -77,7 +77,7 @@ fn word(w: &str, j: &RenderJob, p: &Project, s: &Sequence, set: &ExportSettings,
         "kind" => serde_json::to_value(set.kind).ok()?.as_str()?.into(),
         "space" => set.space(p, s),
         "bits" => bits(set).to_string(),
-        "channels" => set.audio_channels.to_string(),
+        "channels" => set.heard(s).audio_channels.to_string(),
         "date" => date.replace('-', ""),
         "time" => time.replace(':', "").chars().take(4).collect(),
         "year" => part(date, '-', 0),
@@ -119,7 +119,7 @@ fn bits(set: &ExportSettings) -> u32 {
         _ => match set.image_format {
             ImageFormat::Png8 | ImageFormat::Jpeg | ImageFormat::Tiff8 => 8,
             ImageFormat::Heic | ImageFormat::Dpx10 | ImageFormat::Cineon => 10,
-            ImageFormat::Dpx12 => 12,
+            ImageFormat::Dpx12 | ImageFormat::J2c | ImageFormat::Htj2k => 12,
             _ => 16,
         },
     }
@@ -130,6 +130,10 @@ fn clean(s: &str, slash: bool) -> String {
 }
 /// File name of a job without its extension, its words replaced. "/" in the pattern makes folders below the place of the job.
 pub fn stem(j: &RenderJob, p: &Project, s: &Sequence) -> String {
+    // (the folder of a film package is called like its film's number: "Package Format" of its specification)
+    if crate::job::extension(&j.params) == "itmsp" && !j.params.text("store_title").trim().is_empty() {
+        return clean(j.params.text("store_title").trim(), false);
+    }
     let pattern = j.params.text("file_name");
     let pattern = if pattern.is_empty() { "{timeline}" } else { pattern };
     let mut name = clean(pattern, true);

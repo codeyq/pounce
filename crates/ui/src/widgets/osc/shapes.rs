@@ -139,7 +139,7 @@ impl Gizmos {
             } else if let Some(p) = live {
                 let now = out.edit.as_ref().map_or(*g, |e| e.value);
                 let s = match p {
-                    OscPart::Rotate => format!("{:.1}°", now.rotation),
+                    OscPart::Rotate => crate::num!("{:.1}°", now.rotation),
                     OscPart::Softness(_) => format!("{:.0}", now.soft),
                     _ => format!("{:.0}, {:.0}", now.center.x, now.center.y),
                 };
@@ -280,7 +280,7 @@ impl Gizmos {
                 let s = match p {
                     OscPart::Corner(0..4) | OscPart::Edge(0..4) => format!("{}  {:.0} × {:.0}", tr("ui.pattern").text, now.inner.x * 2.0, now.inner.y * 2.0),
                     OscPart::Corner(_) | OscPart::Edge(_) => format!("{}  {:.0} × {:.0}", tr("ui.search_area").text, now.outer.x * 2.0, now.outer.y * 2.0),
-                    _ => format!("{}  {:.1}, {:.1}", tr("ui.position").text, now.center.x, now.center.y).replace('-', "−"),
+                    _ => crate::num!("{}  {:.1}, {:.1}", tr("ui.position").text, now.center.x, now.center.y).replace('-', "−"),
                 };
                 ui.drag_plate(&s, false);
             }
@@ -292,7 +292,7 @@ impl Gizmos {
         }
         out
     }
-    /// Wipe line over the whole picture with its slit grip and the disc for the angle.
+    /// Wipe line over the whole picture with its slit grip and the disc for the angle; the grip alone where it is no subject.
     pub fn wipe(&self, ui: &mut Ui, key: &str, g: &WipeGeom, look: &OscLook) -> OscOut<WipeGeom> {
         let id = ui.make_id(key);
         ui.push_scope_id(id, key);
@@ -336,16 +336,20 @@ impl Gizmos {
             let p = c - dir * (self.map.rect.h * 0.2) + across * (k * wide.max(9.0));
             let key = ["softA", "softB"][i as usize];
             let pid = ui.id_of(key);
-            let r = self.handle(ui, pid, key, tr("ui.softness").text, HandleKind::Diamond, p, 0.0, live == Some(OscPart::Softness(i)));
-            parts.push((OscPart::Softness(i), r));
+            if look.subject {
+                let r = self.handle(ui, pid, key, tr("ui.softness").text, HandleKind::Diamond, p, 0.0, live == Some(OscPart::Softness(i)));
+                parts.push((OscPart::Softness(i), r));
+            }
         }
         let pid = ui.id_of("grip");
         let grip = self.handle(ui, pid, "grip", look.name, HandleKind::Slit, c, g.angle, live == Some(OscPart::Anchor));
         parts.push((OscPart::Anchor, grip));
         let pid = ui.id_of("rotate");
         let end = c + dir * (self.map.rect.h * 0.3);
-        let disc = self.handle(ui, pid, "rotate", tr("ui.rotation").text, HandleKind::Disc, end, 0.0, live == Some(OscPart::Rotate));
-        parts.push((OscPart::Rotate, disc));
+        if look.subject {
+            let disc = self.handle(ui, pid, "rotate", tr("ui.rotation").text, HandleKind::Disc, end, 0.0, live == Some(OscPart::Rotate));
+            parts.push((OscPart::Rotate, disc));
+        }
         out.busy = parts.iter().any(|(_, r)| r.hovered || r.held);
         let sz = self.map.size;
         out.edit = drive(
@@ -382,8 +386,8 @@ impl Gizmos {
         if let Some(p) = dragged_part::<WipeGeom>(ui, id) {
             let now = out.edit.as_ref().map_or(*g, |e| e.value);
             let s = match p {
-                OscPart::Softness(_) => format!("{}  {:.1} %", tr("ui.softness").text, now.soft * 100.0),
-                _ => format!("{}  {:.1} %  {:.0}°", look.name, now.pos.x * 100.0, now.angle).replace('-', "−"),
+                OscPart::Softness(_) => crate::num!("{}  {:.1} %", tr("ui.softness").text, now.soft * 100.0),
+                _ => format!("{}  {}", look.name, crate::num!("{:.1} %  {:.0}°", now.pos.x * 100.0, now.angle)).replace('-', "−"),
             };
             ui.drag_plate(&s, false);
         }

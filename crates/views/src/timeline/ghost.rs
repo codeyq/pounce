@@ -89,8 +89,10 @@ pub fn moving(ui: &mut Ui, cx: &Cx, d: &Drag, film: &mut Film, w: &mut Waves, b:
     }
     // the insert point
     if d.insert && !bad {
-        if let Some((_, _, start)) = list.iter().min_by_key(|x| x.2) {
-            insert_mark(ui, g, *start);
+        // (between two clips of a storyline: where it lies now)
+        let now = moved.iter().filter(|m| d.between && m.explicit).filter_map(|m| cx.seq.clip(m.c.id)).map(|c| c.start).min();
+        if let Some(start) = now.or_else(|| list.iter().map(|x| x.2).min()) {
+            insert_mark(ui, g, start);
         }
     }
 }
@@ -131,7 +133,7 @@ pub fn ghost(ui: &mut Ui, cx: &Cx, c: &ClipRef, kind: TrackKind, r: Rect, lane: 
     let line = if parts.strip.h > 0.0 { parts.strip } else { r };
     let x = r.x.max(part.x) + 6.0;
     let base = ui.draw.baseline(line.cy(), f);
-    super::text::name(ui, x, base, &c.name, f, t.text_1, r.r().min(part.r()) - x - 4.0);
+    super::text::name(ui, x, base, crate::objects::clip_name(c), f, t.text_1, r.r().min(part.r()) - x - 4.0);
     ui.draw.stroke(r, R2, 1.0, if bad { t.err } else { t.sel_edge });
     ui.draw.pop_clip();
     let _ = strips;

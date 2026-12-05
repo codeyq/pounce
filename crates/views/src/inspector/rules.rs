@@ -72,9 +72,12 @@ pub const STRINGS: &[Entry] = &[
     ("rules.f.meta", "Metadata", "元数据"),
     ("rules.f.person", "Person", "人物"),
     ("rules.f.sound", "What is heard", "声音内容"),
+    ("rules.f.edited", "Edited photo", "已调整的照片"),
+    ("rules.f.set", "Photos in its set", "同组照片数"),
+    ("rules.f.album", "Album", "相册"),
 ];
 /// What the fields of `FIELDS` are called here, the one for any text first.
-const NAMES: [&str; 33] = [
+const NAMES: [&str; 36] = [
     "rules.f",
     "rules.f.name",
     "rules.f.cam",
@@ -108,6 +111,9 @@ const NAMES: [&str; 33] = [
     "rules.f.meta",
     "rules.f.person",
     "rules.f.sound",
+    "rules.f.edited",
+    "rules.f.set",
+    "rules.f.album",
 ];
 /// What a rule of this field begins with.
 fn first(field: &str) -> (&'static str, &'static str) {
@@ -115,7 +121,8 @@ fn first(field: &str) -> (&'static str, &'static str) {
         "rating" => (">=", "3"),
         "used" => ("", "0"),
         "kind" => ("", "video"),
-        "offline" | "proxy" | "log" | "good" | "sub" => ("", "yes"),
+        "offline" | "proxy" | "log" | "good" | "sub" | "edited" => ("", "yes"),
+        "set" => (">=", "2"),
         "date" => (">=", ""),
         _ => ("", ""),
     }
@@ -123,8 +130,8 @@ fn first(field: &str) -> (&'static str, &'static str) {
 /// Ways to compare it, and what they are called.
 fn ops(field: &str) -> &'static [(&'static str, &'static str)] {
     match field {
-        "fps" | "iso" | "rating" | "used" | "dur" | "sure" | "date" | "res" | "scene" | "shot" | "take" => &[("", "rules.op.is"), (">=", "rules.op.atleast"), (">", "rules.op.more"), ("<=", "rules.op.atmost"), ("<", "rules.op.less")],
-        "name" | "cam" | "bin" | "key" | "note" | "reel" | "lens" | "person" | "space" | "codec" => &[("", "rules.op.has"), ("=", "rules.op.is")],
+        "fps" | "iso" | "rating" | "set" | "used" | "dur" | "sure" | "date" | "res" | "scene" | "shot" | "take" => &[("", "rules.op.is"), (">=", "rules.op.atleast"), (">", "rules.op.more"), ("<=", "rules.op.atmost"), ("<", "rules.op.less")],
+        "name" | "cam" | "bin" | "key" | "note" | "reel" | "lens" | "person" | "album" | "space" | "codec" => &[("", "rules.op.has"), ("=", "rules.op.is")],
         _ => &[("", "rules.op.is")],
     }
 }
@@ -133,7 +140,7 @@ fn values(field: &str) -> Vec<(String, String)> {
     let of = |v: &[(&str, &'static str)]| v.iter().map(|(k, t)| (k.to_string(), tr(t).text.to_string())).collect();
     match field {
         "kind" => of(&[("video", "rules.kind.video"), ("audio", "rules.kind.audio"), ("still", "rules.kind.still")]),
-        "offline" | "proxy" | "log" | "good" | "sub" => of(&[("yes", "rules.yes"), ("no", "rules.no")]),
+        "offline" | "proxy" | "log" | "good" | "sub" | "edited" => of(&[("yes", "rules.yes"), ("no", "rules.no")]),
         "label" | "flag" => LABELS.iter().map(|l| (l.id.to_string(), pick(l.en, l.zh).to_string())).collect(),
         "sound" => of(&[("speech", "rules.s.speech"), ("music", "rules.s.music"), ("crowd", "rules.s.crowd"), ("effects", "rules.s.effects"), ("silence", "rules.s.silence"), ("yes", "rules.s.yes"), ("no", "rules.s.no")]),
         _ => vec![],

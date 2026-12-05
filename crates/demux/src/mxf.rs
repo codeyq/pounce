@@ -246,7 +246,44 @@ fn read_partition(r: &Reader, p: &mut Partition, m: &mut Meta) {
         }
     }
 }
-fn partitions(r: &Reader, base: u64) -> Vec<Partition> {
+/// KLVs of a file that is being written (media-growing), one after the other: the next look goes on where this one ended. None of a file that does not grow.
+#[derive(Clone)]
+struct Chain { first: u64, tail: u64, ks: Vec<Klv> }
+static CHAINS: std::sync::Mutex<Vec<((u64, u64), Chain)>> = std::sync::Mutex::new(Vec::new());
+impl Chain {
+    /// What stands before the end of what was read: another recording is read from its beginning.
+    fn tail(r: &Reader, ks: &[Klv]) -> u64 {
+        let end = ks.last().map_or(0, Klv::end);
+        hash64(&r.read_some(end.saturating_sub(1 << 16), 1 << 16), end)
+    }
+    fn of(r: &Reader, first: u64) -> Option<Vec<Klv>> {
+        let id = r.alone()?;
+        let grew = grew(r, r.len);
+        let kept = { let mut g = CHAINS.lock().unwrap_or_else(|e| e.into_inner()); g.iter().position(|c| c.0 == id).map(|i| g.swap_remove(i).1) };
+        let kept = kept.filter(|c| c.first == first && c.ks.last().is_none_or(|k| k.end() <= r.len) && c.tail == Chain::tail(r, &c.ks));
+        if kept.is_none() && !grew {
+            return None;
+        }
+        let mut ks = kept.map_or(vec![], |c| c.ks);
+        let mut at = ks.last().map_or(first, |k| k.end().max(k.start + 17));
+        let mut w = Peek::new(r, 1024);
+        let mut more = vec![];
+        while ks.len() + more.len() < MAX_UNITS {
+            let Some(k) = klv(w.get(at, 32), at) else { break };
+            at = k.end().max(at + 17);
+            // (the last one may not be there to its end)
+            if k.end() <= r.len && more.is_empty() { ks.push(k) } else { more.push(k) }
+        }
+        let c = Chain { first, tail: Chain::tail(r, &ks), ks: ks.clone() };
+        let mut g = CHAINS.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|c| c.0 != id);
+        g.truncate(3);
+        g.insert(0, (id, c));
+        ks.extend(more);
+        Some(ks)
+    }
+}
+fn partitions(r: &Reader, base: u64, chain: &mut Option<Vec<Klv>>) -> Vec<Partition> {
     let mut at: Vec<u64> = vec![];
     // random index pack
     let tail = r.read_some(r.len.saturating_sub(4), 4);
@@ -276,10 +313,15 @@ fn partitions(r: &Reader, base: u64) -> Vec<Partition> {
     let mut o: Vec<Partition> = at.iter().filter_map(|a| partition(r, *a)).collect();
     if o.len() <= 1 {
         // open file without footer: scan for body partitions
+        *chain = Chain::of(r, head.first);
         let mut at = head.first;
         let mut w = Peek::new(r, 1024);
-        for _ in 0..1_000_000 {
-            let Some(k) = klv(w.get(at, 32), at) else { break };
+        for i in 0..MAX_UNITS {
+            let k = match &chain {
+                Some(c) => c.get(i).copied(),
+                None => klv(w.get(at, 32), at),
+            };
+            let Some(k) = k else { break };
             at = k.end().max(at + 17);
             if k.is_partition() && (2..=4).contains(&k.key[13]) {
                 if let Some(p) = partition(r, k.start) {
@@ -474,16 +516,22 @@ fn push(v: &mut Vec<(u64, u32)>, i: usize, at: u64, len: u64, file_len: u64) {
     }
 }
 /// No index table: read every KLV header of the essence container.
-fn scan(r: &Reader, parts: &[&Partition]) -> HashMap<u32, Vec<(u64, u32)>> {
+fn scan(r: &Reader, parts: &[&Partition], chain: Option<&[Klv]>) -> HashMap<u32, Vec<(u64, u32)>> {
     let mut out: HashMap<u32, Vec<(u64, u32)>> = HashMap::new();
     let mut total = 0;
     for p in parts {
         let Some(e) = p.essence else { continue };
         let mut at = e.start;
         let mut w = Peek::new(r, 256);
+        // (where that is in what was read of a file that grows)
+        let mut known = chain.map(|c| c[c.partition_point(|k| k.start < at)..].iter());
         while at < p.end && total < MAX_UNITS {
             total += 1;
-            let Some(k) = klv(w.get(at, 32), at) else { break };
+            let k = match &mut known {
+                Some(c) => c.next().copied(),
+                None => klv(w.get(at, 32), at),
+            };
+            let Some(k) = k else { break };
             if k.is_partition() && !k.is_system() {
                 break;
             }
@@ -523,7 +571,10 @@ fn video_codec(coding: &Ul, container: &Ul) -> String {
         [0x0d, 1, 3, 1, 2, 0x10, ..] => "h264",
         [0x0d, 1, 3, 1, 2, 0x11, ..] => "dnxhd",
         [0x0d, 1, 3, 1, 2, 0x1c, ..] => "prores_422",
-        [0x0d, 1, 3, 1, 2, 0x1e, ..] => "hevc",
+        // DNxUncompressed (SMPTE RDD 50:2019 Table 4)
+        [0x0d, 1, 3, 1, 2, 0x1e, ..] => "dnxuc",
+        // (register, Labels: MXFGCHEVCNALUnitStream, 021fh)
+        [0x0d, 1, 3, 1, 2, 0x1f, ..] => "hevc",
         [0x0e, 0x15, 0, 4, 2, 0x10, ..] => "hevc",
         [0x0e, 6, ..] => "xocn",
         [0x0e, 0x17, ..] => "arriraw",
@@ -558,7 +609,7 @@ fn sniff(h: &[u8]) -> &'static str {
 }
 fn h273(v: &mut VideoDesc, d: &Set) {
     let code = |t: u16, base: &str| -> u8 { let s = d.tail(t); if s.starts_with(base) { u8::from_str_radix(&s[base.len()..base.len() + 2], 16).unwrap_or(0) } else { 0 } };
-    v.tags.transfer = match code(0x3210, "0401010101") { 1 => 5, 2 => 1, 3 => 7, 6 | 0x12 => 8, 8 => 11, 9 => 14, 0x0a => 16, 0x0b => 18, 0x0d => 13, _ => v.tags.transfer };
+    v.tags.transfer = match code(0x3210, "0401010101") { 1 => 5, 2 => 1, 3 => 7, 6 | 0x12 => 8, 7 => 17, 8 => 11, 9 => 14, 0x0a => 16, 0x0b => 18, 0x0d => 13, _ => v.tags.transfer };
     v.tags.primaries = match code(0x3219, "0401010103") { 1 => 6, 2 => 5, 3 => 1, 4 => 9, 5 => 10, 6 => 12, 0x0a => 11, _ => v.tags.primaries };
     v.tags.matrix = match code(0x321a, "0401010102") { 1 => 6, 2 => 1, 3 => 7, 4 => 8, 5 => 0, 6 => 9, 7 => 14, _ => v.tags.matrix };
 }
@@ -567,7 +618,8 @@ fn h273(v: &mut VideoDesc, d: &Set) {
 pub fn open(r: Reader) -> Result<Container> {
     let head = r.read_some(0, 70_000);
     let base = head.windows(14).position(|w| w[..7] == [6, 14, 0x2b, 0x34, 2, 5, 1] && w[8..13] == [0x0d, 1, 2, 1, 1] && w[13] == 2).context("no MXF header partition")? as u64;
-    let mut parts = partitions(&r, base);
+    let mut chain = None;
+    let mut parts = partitions(&r, base, &mut chain);
     ensure!(!parts.is_empty(), "damaged MXF header partition");
     let mut m = Meta::default();
     // the footer repeats the header metadata in its final form: read it last
@@ -690,7 +742,7 @@ pub fn open(r: Reader) -> Result<Container> {
                 t = frame_wrapped(&r, &u, &stream, body_parts.last().map_or(r.len, |p| p.end));
             }
             if t.values().all(|v: &Vec<(u64, u32)>| v.iter().all(|x| x.1 == 0)) && !clip {
-                t = scan(&r, &body_parts);
+                t = scan(&r, &body_parts, chain.as_deref());
             }
             (t, u, clip)
         });
@@ -773,6 +825,20 @@ fn video_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
     let s = sniff(&head);
     if !s.is_empty() && (t.codec.is_empty() || !t.codec.starts_with(&s[..s.len().min(4)])) {
         t.codec = s.into();
+    }
+    if t.codec == "dnxuc" {
+        // the packing of the first picture (RDD 50 5.3.1: the 'sinf' box holds width, height, then the packing)
+        if let Some(k) = head.windows(4).position(|w| w == b"sinf").and_then(|p| head.get(p + 12..p + 16)) {
+            let (bits, chroma) = match k {
+                b"y208" => (8, 422),
+                b"y408" | b"rg08" => (8, 444),
+                b"y210" => (10, 422),
+                b"y410" | b"rg10" => (10, 444),
+                _ => (v.bit_depth, v.chroma),
+            };
+            (v.bit_depth, v.chroma) = (bits, chroma);
+            t.atoms.push(("plain".into(), k.to_vec()));
+        }
     }
     if t.codec == "prores_422" && head.get(4..8) == Some(b"icpf") && head.get(20).is_some_and(|b| b >> 6 == 3) {
         t.codec = "prores_4444".into();

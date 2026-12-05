@@ -15,6 +15,17 @@ unsafe extern "C" {
 pub(crate) fn leave() -> ! {
     _exit(0)
 }
+/// Standard input as a file of its own, which no process that a plug-in starts inherits: the other side hears at once when the helper ends.
+pub(crate) fn take_stdin() -> Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{AsFd, AsRawFd};
+    // (the copy closes when another program is started)
+    let own = std::io::stdin().as_fd().try_clone_to_owned()?;
+    let none = std::fs::File::open("/dev/null")?;
+    // SAFETY: two open descriptors; the first is duplicated onto the second, which stays open.
+    let r = unsafe { libc::dup2(none.as_raw_fd(), 0) };
+    ensure!(r == 0, "standard input cannot be taken");
+    Ok(own)
+}
 /// Standard output as a file of its own; what is printed goes nowhere from now on.
 pub(crate) fn take_stdout() -> Result<std::os::fd::OwnedFd> {
     use std::os::fd::{AsFd, AsRawFd};
@@ -324,7 +335,7 @@ impl Unit {
     }
     pub fn open(id: &str, rate: f64, max: usize) -> Result<Unit> {
         let unit = instance(id)?;
-        let mut u = Unit { unit, feed: Box::new(Feed { ch: [null(); 2], n: 0 }), max, time: 0.0, out: [vec![0.0; max], vec![0.0; max]] };
+        let mut u = Unit { unit, feed: Box::new(Feed { ch: [null(); 2], n: 0 }), max, time: 0.0, out: [vec![0.0; max + crate::au::wire::MARGIN], vec![0.0; max + crate::au::wire::MARGIN]] };
         let fmt = AudioStreamBasicDescription {
             mSampleRate: rate,
             mFormatID: kAudioFormatLinearPCM,

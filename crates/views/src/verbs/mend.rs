@@ -34,7 +34,7 @@ pub const STRINGS: &[Entry] = &[
 ];
 /// Parameters that are numbers for the renderer: nobody types them.
 pub fn numbers(kind: &str, id: &str) -> bool {
-    matches!((kind, id), ("dust", "stamps") | ("dead_pixels", "map") | ("surface", "track"))
+    matches!((kind, id), ("dust", "stamps") | ("dead_pixels", "map") | ("surface", "track") | ("retouch", "spots"))
 }
 /// What they say.
 pub fn told(e: &pn_model::Effect) -> Option<String> {
@@ -42,6 +42,7 @@ pub fn told(e: &pn_model::Effect) -> Option<String> {
     Some(match e.kind.as_str() {
         "dust" => trf("mend.stamps", &[("n", &many("stamps"))]),
         "dead_pixels" => trf("mend.pixels", &[("n", &many("map"))]),
+        "retouch" => trf("repair.n", &[("n", &serde_json::from_str::<Vec<serde_json::Value>>(e.params.text("spots")).map_or(0, |v| v.len()).to_string())]),
         "surface" => match serde_json::from_str::<pn_model::Outline>(e.params.text("track")) {
             Ok(o) if o.last >= o.first => trf("mend.followed", &[("n", &(o.last - o.first + 1).to_string())]),
             _ => tr("mend.not_followed").text.to_string(),

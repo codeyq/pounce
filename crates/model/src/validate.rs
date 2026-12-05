@@ -42,6 +42,7 @@ fn grade_errors(g: &Grade, next: Id, out: &mut Vec<String>, at: &dyn Fn() -> Str
     } else if topo_order(g).is_none() {
         out.push(format!("{}: the node graph has a cycle", at()));
     }
+    out.extend(crate::edit::compound::errors(g).into_iter().map(|e| format!("{}: {e}", at())));
 }
 /// Highest angle of a multicam clip: they are counted among the tracks of its kind.
 fn last_angle(p: &Project, k: TrackKind, c: &Clip) -> u32 {
@@ -626,6 +627,7 @@ fn repair_grade(g: &mut Arc<Grade>, ids: &mut Ids) {
         fix(&mut n.key_in);
     }
     fix(&mut g.output);
+    crate::edit::compound::mend(g);
     if topo_order(g).is_none() {
         // keep every connection that does not close a cycle
         let wires: Vec<(Vec<Id>, Id)> =

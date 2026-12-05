@@ -352,7 +352,9 @@ impl Side {
         let k = ui.draw.scale;
         // ---------------------------------------------------------------- how large
         let (pw, ph) = ((rect.w * k).round() as u32, (rect.h * k).round() as u32);
-        let (fw, fh) = (size.x as u32, size.y as u32);
+        // (no picture has more than 16384 pixels on a side)
+        let most = (16384.0 / size.x.max(size.y)).min(1.0);
+        let (fw, fh) = ((size.x * most) as u32, (size.y * most) as u32);
         let mut full = if pw <= fw && ph <= fh { (pw.max(16), ph.max(16)) } else { (fw.max(16), fh.max(16)) };
         if self.also.1 > 0 {
             self.also.1 -= 1;
@@ -400,7 +402,7 @@ impl Side {
         if ask == want {
             self.place = full;
         }
-        let a = Asked { w: ask.0, h: ask.1, quality: if coarse > 1 { Quality::Draft } else { Quality::Normal }, bypass: s.toggles.bypass, proxy: s.toggles.proxy, key, whole: super::pan::editing(s, ui), without: s.without.filter(|_| !st.playing), upto, job };
+        let a = Asked { w: ask.0, h: ask.1, quality: if coarse > 1 { Quality::Draft } else { Quality::Normal }, bypass: s.toggles.bypass, proxy: s.toggles.proxy, key, whole: super::pan::editing(s, ui).or_else(|| crate::photo_crop::editing(s)), without: s.without.filter(|_| !st.playing), upto, job };
         if self.asked.as_ref() != Some(&a) {
             pb.set_view(ViewSettings { w: a.w, h: a.h, quality: a.quality, bypass: a.bypass, proxy: a.proxy, key: a.key, only: a.key.map(|k| k.0).filter(|c| *c != 0), whole: a.whole, without: a.without, upto: a.upto, job: a.job.clone(), fewer: divisor as u8, ..pb.view() });
             self.asked = Some(a);

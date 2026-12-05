@@ -178,7 +178,7 @@ impl Trim {
                     }
                 }
             }
-            let name = s.seq().and_then(|q| q.clip(pic.clip)).map(|c| c.name.clone()).unwrap_or_default();
+            let name = s.seq().and_then(|q| q.clip(pic.clip)).map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
             let cr = cap.inset2(8.0, 0.0);
             let tw = ui.draw.text.width(&pic.caption, N11).ceil();
             ui.draw.text_in(rect(cr.r() - tw, cr.y, tw, cr.h), &pic.caption, N11, th.text_1, Align::Right);
@@ -345,7 +345,7 @@ impl Trim {
                 ui.use_quasimode();
             }
             let of = if p == Part::Out { e.left } else { e.right.or(e.left) };
-            let name = of.and_then(|i| q.clip(i)).map(|c| c.name.clone()).unwrap_or_default();
+            let name = of.and_then(|i| q.clip(i)).map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
             let verb = tr(if p == Part::Both { "tl.roll" } else if ripple { "tl.ripple" } else { "tl.trim" });
             self.pull = Some(Pull {
                 part: p,

@@ -1336,7 +1336,12 @@ impl ParamSet {
             return Ok(done);
         }
         if d.ty == ParamType::Str {
-            self.set_text(id, v.as_str().with_context(|| format!("{id}: expected a string"))?);
+            let t = v.as_str().with_context(|| format!("{id}: expected a string"))?;
+            let t = match t.is_empty() || d.choices.is_empty() {
+                true => t,
+                false => crate::plugins::choice(d, t).with_context(|| format!("{id}: '{t}' is not one of {}", d.choices.join("|")))?,
+            };
+            self.set_text(id, t);
             return Ok(Applied::default());
         }
         if let Some(axes) = v.get("axes").and_then(Value::as_array) {
@@ -1600,6 +1605,7 @@ pub fn form(d: &ParamDef) -> String {
     match d.ty {
         ParamType::Bool => "true or false".into(),
         ParamType::Choice => format!("one of {}", d.choices.join("|")),
+        ParamType::Str if !d.choices.is_empty() => format!("one of {}", d.choices.join("|")),
         ParamType::Str => "a text".into(),
         ParamType::Color => "\"#rrggbb\" or [r, g, b, a]".into(),
         t if t.comps() > 1 => format!("{} numbers from {} to {}{unit}", t.comps(), num(d.min), num(d.max)),
@@ -1680,6 +1686,10 @@ fn parse_number(d: &ParamDef, s: &str) -> Result<f32> {
     let t = s.trim().replace('−', "-");
     if let Ok(x) = t.parse() {
         return Ok(x);
+    }
+    // (a shape of pixels is said as a ratio, "4:3", and is set so)
+    if d.id == "pixel_aspect" && !t.starts_with(|c: char| c == '+' || c == '-') && (t.contains([':', '/']) || t.starts_with(char::is_alphabetic)) {
+        return crate::pixels::parse(&t).map(|(a, b)| (a as f64 / b as f64) as f32);
     }
     let end = t.find(|c: char| !(c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))).unwrap_or(t.len());
     let x: f32 = match t[..end].parse() {

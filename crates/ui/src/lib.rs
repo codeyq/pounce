@@ -18,6 +18,7 @@ pub mod prelude {
     pub use crate::core::layout::{Flex, Fr, Px};
     pub use crate::core::*;
     pub use crate::i18n::{Lang, pick, tr, trf};
+    pub use crate::num;
     pub use crate::render::{Align, BoxStyle, Fill, ImageOpts, Radii, Sampling, Shader, Shadow, UiFrame};
     pub use crate::text::{Elide, Font};
     pub use crate::theme::*;

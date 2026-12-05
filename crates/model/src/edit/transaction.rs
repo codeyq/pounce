@@ -64,6 +64,10 @@ pub(crate) fn in_place<R>(p: &mut Project, seq: Id, f: impl FnOnce(&mut Ed) -> R
     transact(p, seq, false, f)
 }
 fn transact<R>(p: &mut Project, seq: Id, places: bool, f: impl FnOnce(&mut Ed) -> Result<R>) -> Result<R> {
+    super::gapless::alone(p, seq, |p| step(p, seq, places, None, f))
+}
+/// `was`: how the timeline was before the steps that this one ends (of a gapless timeline, `gapless::whole`).
+pub(crate) fn step<R>(p: &mut Project, seq: Id, places: bool, was: Option<&Sequence>, f: impl FnOnce(&mut Ed) -> Result<R>) -> Result<R> {
     let before = p.seq(seq).with_context(|| format!("no timeline with id {seq}"))?.clone();
     let mut s = (*before).clone();
     let next_id = p.next_id;
@@ -91,7 +95,7 @@ fn transact<R>(p: &mut Project, seq: Id, places: bool, f: impl FnOnce(&mut Ed) -
             e.name_apart();
             let Ed { p, mut s, report, .. } = e;
             ripple::report(report);
-            super::follow::apply(&before, &mut s);
+            super::follow::apply_since(was.unwrap_or(&before), &before, &mut s);
             p.sequences.insert(seq, Arc::new(s));
             Ok(r)
         }
@@ -237,6 +241,7 @@ impl Ed<'_> {
     pub fn target(&self, id: Id) -> Result<(Tr, usize)> {
         let (tr, i) = self.find(id)?;
         self.unlocked(tr)?;
+        super::gapless::chosen(id);
         Ok((tr, i))
     }
     /// Named clips (which must exist on unlocked tracks) plus, when linked, their partners; in track order.
@@ -247,6 +252,7 @@ impl Ed<'_> {
         for tr in self.all() {
             for (i, c) in self.t(tr).clips.iter().enumerate().filter(|(_, c)| want.contains(&c.id)) {
                 self.unlocked(tr)?;
+                super::gapless::chosen(c.id);
                 out.push(Sel { tr, i, id: c.id, explicit: true });
                 if linked && c.link != 0 {
                     links.insert(c.link);
@@ -266,7 +272,10 @@ impl Ed<'_> {
                         .iter()
                         .enumerate()
                         .filter(|(_, c)| c.link != 0 && links.contains(&c.link) && !want.contains(&c.id))
-                        .map(|(i, c)| Sel { tr, i, id: c.id, explicit: false }),
+                        .map(|(i, c)| {
+                            super::gapless::chosen(c.id);
+                            Sel { tr, i, id: c.id, explicit: false }
+                        }),
                 );
             }
             out.sort_by_key(|s| (s.tr.0 as u8, s.tr.1, s.i));

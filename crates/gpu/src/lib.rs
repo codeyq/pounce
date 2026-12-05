@@ -15,6 +15,7 @@ mod line;
 mod once;
 mod pixbuf;
 mod pool;
+mod share;
 mod surface;
 mod tidy;
 
@@ -22,6 +23,7 @@ pub use cmd::*;
 pub use display::{DisplayCodes, profile_of};
 pub use pixbuf::*;
 pub use pool::*;
+pub use share::Shared;
 pub use surface::*;
 pub use tidy::IDLE;
 
@@ -190,6 +192,10 @@ impl Gpu {
         self.main.pool.trim(idle);
         self.background.pool.trim(idle);
         self.main.pool_bytes() + self.background.pool_bytes() > 0 || self.tex_cache.stale()
+    }
+    /// Pictures of decoders that nobody needs any more are given back now. (Otherwise within a second.)
+    pub fn flush_surfaces(&self) {
+        self.tex_cache.flush()
     }
     pub(crate) fn sampler(&self, s: Samp) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.samplers[s as usize]
@@ -429,6 +435,10 @@ impl Queue {
     /// Memory held by idle pooled resources.
     pub fn pool_bytes(&self) -> u64 {
         self.pool.bytes()
+    }
+    /// Gives idle resources back, the longest unused first, until no more than so many bytes of them are left.
+    pub fn shrink_pool(&self, to: u64) {
+        self.pool.shrink(to)
     }
     /// Most memory idle resources may hold; the longest unused ones go first.
     pub fn set_pool_cap(&self, bytes: u64) {

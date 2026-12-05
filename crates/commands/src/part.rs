@@ -10,7 +10,9 @@ use std::sync::Arc;
 // ------------------------------------------------------------------ graphs that end early
 /// The graph up to the input of `node`. A neutral node stands at the end when that is the source, so that the source is in node space.
 pub fn graph_input(g: &Grade, node: Id) -> Grade {
-    let mut g = g.clone();
+    // (of a compound node or a layer what comes out of its graph; inside them 0 is what goes in)
+    let node = pn_model::edit::compound::comes_out(g, node);
+    let mut g = pn_model::edit::compound::flat(g).into_owned();
     let input = g.node(node).and_then(|n| n.inputs.first().copied()).unwrap_or(0);
     if input != 0 {
         g.output = input;
@@ -23,7 +25,8 @@ pub fn graph_input(g: &Grade, node: Id) -> Grade {
 }
 /// The graph up to the curves of `node`: its primaries without what comes after them.
 pub fn graph_curve(g: &Grade, node: Id) -> Grade {
-    let mut g = g.clone();
+    let node = pn_model::edit::compound::comes_out(g, node);
+    let mut g = pn_model::edit::compound::flat(g).into_owned();
     g.output = node;
     if let Some(n) = g.node_mut(node) {
         n.enabled = true;
@@ -41,11 +44,12 @@ pub fn graph_curve(g: &Grade, node: Id) -> Grade {
 }
 /// The graph up to the output of `node`.
 pub fn graph_output(g: &Grade, node: Id) -> Grade {
-    Grade { output: node, ..g.clone() }
+    pn_model::edit::compound::ending(g, node)
 }
 /// The key of `node` as a picture: black where it has no effect, white where it has all of it.
 pub fn graph_key(g: &Grade, node: Id) -> Grade {
-    let mut g = g.clone();
+    let node = pn_model::edit::compound::comes_out(g, node);
+    let mut g = pn_model::edit::compound::flat(g).into_owned();
     let id = g.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
     let s = schemas::node();
     let mut black = Node { id, ..Default::default() };

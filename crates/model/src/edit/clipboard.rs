@@ -167,11 +167,8 @@ fn alike(a: &Option<Arc<Grade>>, b: &Option<Arc<Grade>>) -> bool {
     let plain = |g: &Arc<Grade>| {
         let mut g = Grade::clone(g);
         let map: HashMap<Id, Id> = g.nodes.iter().enumerate().map(|(i, n)| (n.id, i as Id + 1)).collect();
-        let to = |id: Id| map.get(&id).copied().unwrap_or(0);
-        g.output = to(g.output);
+        g.map_ids(|id: Id| map.get(&id).copied().unwrap_or(0));
         for n in &mut g.nodes {
-            (n.id, n.key_in) = (to(n.id), to(n.key_in));
-            n.inputs.iter_mut().for_each(|i| *i = to(*i));
             n.windows.iter_mut().for_each(|w| w.id = 0);
         }
         g
@@ -254,7 +251,7 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
                 let versions = g.versions.iter().map(|v| GroupVersion { name: v.name.clone(), pre: v.pre.as_ref().map(|x| Arc::new(fresh_grade(p, x))), post: v.post.as_ref().map(|x| Arc::new(fresh_grade(p, x))) }).collect();
                 let mut fx = g.fx.clone();
                 fx.iter_mut().for_each(|e| fresh_fx(p, e));
-                p.groups.push(GradeGroup { id, name: g.name, pre, post, versions, version: g.version, fx });
+                p.groups.push(GradeGroup { id, name: g.name, pre, post, versions, version: g.version, fx, white: g.white });
                 id
             }
         };
@@ -316,6 +313,7 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
         s.master_fx.iter_mut().for_each(|e| e.id = p.new_id());
         s.picture_fx_mut().for_each(|e| fresh_fx(p, e));
         crate::mixing::fresh(p, &mut s);
+        let before: Vec<ClipRef> = s.tracks().flat_map(|t| &t.clips).cloned().collect();
         let mut now = HashMap::new();
         for t in s.tracks_mut().map(Arc::make_mut) {
             let was = std::mem::replace(&mut t.id, p.new_id());
@@ -329,6 +327,7 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
         crate::duck::follow(&mut s, &now);
         let clips = s.video.iter_mut().chain(&mut s.audio).chain(&mut s.subs).flat_map(|t| &mut Arc::make_mut(t).clips).map(Arc::make_mut);
         fresh_links(p, clips);
+        crate::links::follow_timeline(&before, &mut s);
         p.sequences.insert(s.id, Arc::new(s));
     }
     for i in &mut load.clips {
@@ -497,6 +496,7 @@ fn paste(p: &mut Project, seq: Id, mut load: Payload, t: Time, mode: PlaceMode, 
                 e.open_time(at, span, &own)?;
             }
             PlaceMode::Overwrite => {
+                e.beside_connected(&mut clips, Time::ZERO)?;
                 clips.iter().for_each(|(tr, c)| e.carve(*tr, c.start, c.end()));
                 e.relink();
             }

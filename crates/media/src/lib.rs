@@ -328,6 +328,8 @@ pub trait VideoSource: Send + Sync {
         let _ = prio;
         self.hint(stream, next, dir, ahead, step)
     }
+    /// A picture that was had for one use (a photo that is written) does not stay in memory.
+    fn forget(&self, _i: i64) {}
     /// What was found unreadable or undecodable so far, in order.
     fn damage(&self) -> Vec<Damage> {
         vec![]
@@ -423,6 +425,16 @@ pub enum ImageFormat {
     Dpx16,
     /// 10 bits of film log, and nothing else.
     Cineon,
+    /// A JPEG 2000 codestream of 12 bits, reversible: what has 12 bits comes back exactly.
+    J2c,
+    /// The same in HTJ2K (ISO/IEC 15444-15), which is written and read many times faster.
+    Htj2k,
+}
+impl ImageFormat {
+    /// A codestream of JPEG 2000, in either coding.
+    pub fn is_j2k(self) -> bool {
+        matches!(self, ImageFormat::J2c | ImageFormat::Htj2k)
+    }
 }
 // ------------------------------------------------------------------ writing
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -445,6 +457,16 @@ pub enum VideoCodec {
     Vp9,
     #[serde(rename = "vp9_10")]
     Vp9Ten,
+    /// VC-3 (SMPTE ST 2019-1) in MXF, by the names of its classes: 8 bits 4:2:2 of three sizes, 10 bits 4:2:2, 10 bits Y'CbCr 4:4:4.
+    DnxhrLb,
+    DnxhrSq,
+    DnxhrHq,
+    DnxhrHqx,
+    #[serde(rename = "dnxhr_444")]
+    Dnxhr444,
+    /// JPEG 2000 (Part 1) and HTJ2K, 4:2:2 of 10 bits, in MXF.
+    Jpeg2000,
+    Htj2k,
 }
 impl VideoCodec {
     /// Preferred encoder input pixel format.
@@ -455,7 +477,24 @@ impl VideoCodec {
             Hevc10 | Av1Ten | Vp9Ten => b"x420",
             Hevc42210 | Prores422Proxy | Prores422Lt | Prores422 | Prores422Hq => b"x422",
             Prores4444 | Prores4444Xq => b"x444",
+            DnxhrLb | DnxhrSq | DnxhrHq => b"422v",
+            DnxhrHqx => b"x422",
+            Dnxhr444 => b"x444",
+            Jpeg2000 | Htj2k => b"x422",
         })
+    }
+    /// VC-3, written by the processor into MXF.
+    pub fn is_vc3(self) -> bool {
+        use VideoCodec::*;
+        matches!(self, DnxhrLb | DnxhrSq | DnxhrHq | DnxhrHqx | Dnxhr444)
+    }
+    /// JPEG 2000 of Pounce's own encoder, in MXF.
+    pub fn is_j2k(self) -> bool {
+        matches!(self, VideoCodec::Jpeg2000 | VideoCodec::Htj2k)
+    }
+    /// Written into MXF and nothing else.
+    pub fn is_mxf(self) -> bool {
+        self.is_vc3() || self.is_j2k()
     }
     pub fn is_prores(self) -> bool {
         use VideoCodec::*;
@@ -670,7 +709,7 @@ pub struct WriterSettings {
     pub replace: bool,
     /// Transparency is kept (ProRes 4444, HEVC 8 bit): Some(colours are premultiplied).
     pub alpha: Option<bool>,
-    /// Audio streams, all of `audio_channels`; empty = one.
+    /// Audio streams, of `audio_channels` where they say nothing else; empty = one.
     pub streams: Vec<StreamLabel>,
     /// Beginning and title.
     pub chapters: Vec<(Time, String)>,
@@ -684,9 +723,27 @@ pub struct WriterSettings {
     pub cover: Vec<u8>,
     /// Several encoders at once; None: one.
     pub split: Option<Split>,
+    /// Dynamic HDR metadata of frames (`pn_model::dynamic_hdr`): in a SEI in front of every picture of HEVC that has some.
+    #[serde(default)]
+    pub dynamic: Vec<pn_model::dynamic_hdr::Run>,
+    /// MXF: OP-Atom, a file for the pictures and one for every stream of sound, in place of OP1a.
+    #[serde(default)]
+    pub op_atom: bool,
+    /// A package for cinemas (a folder `.dcp`) in place of a movie file.
+    #[serde(default)]
+    pub dcp: Option<DcpPackage>,
+    /// An interoperable master (a folder `.imf`) in place of a movie file.
+    #[serde(default)]
+    pub imf: Option<ImfPackage>,
     /// With `replace`: only this file as it was then (None = nothing was there); None = whatever is there.
     #[serde(skip)]
     pub only: Option<Option<Seen>>,
+    /// With `only`: the other files of the folder as they were then, of a movie that is several files (OP-Atom).
+    #[serde(skip)]
+    pub beside: std::sync::Arc<std::collections::HashMap<std::path::PathBuf, Seen>>,
+    /// JPEG 2000 and HTJ2K in MXF: bits of a sample, 8, 10, 12 or 16; 0: 10.
+    #[serde(default)]
+    pub j2k_bits: u8,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -694,6 +751,10 @@ pub struct StreamLabel {
     pub name: String,
     /// ISO 639-2 ("eng", "zho"); "" = not stated.
     pub language: String,
+    /// Of a stream with channels of its own, which the file says one by one (`chan`); 0: those of the movie.
+    pub channels: u32,
+    /// What these are (`pn_demux::layout_of`); 0: as so many channels usually lie.
+    pub layout: u32,
 }
 impl Default for WriterSettings {
     fn default() -> Self {
@@ -741,7 +802,13 @@ impl Default for WriterSettings {
             eyes: None,
             cover: vec![],
             split: None,
+            dynamic: vec![],
+            op_atom: false,
+            dcp: None,
+            imf: None,
             only: None,
+            beside: Default::default(),
+            j2k_bits: 0,
         }
     }
 }
@@ -814,11 +881,16 @@ pub trait MovieWriter: Send {
     }
     /// Flushes and finalizes; returns file size and the name the movie got.
     fn finish_named(self: Box<Self>) -> Result<(u64, std::path::PathBuf)>;
+    /// The same, and what is to be said of what was written: what was added, left out or is called otherwise.
+    fn finish_told(self: Box<Self>) -> Result<(u64, std::path::PathBuf, Vec<String>)> {
+        self.finish_named().map(|m| (m.0, m.1, vec![]))
+    }
     fn cancel(self: Box<Self>);
 }
 
 // ------------------------------------------------------------------ entry points (bodies in imp.rs)
 mod imp;
+pub mod ofx;
 /// Sound that is being conformed in the background, and how far it is (0..1).
 pub fn conforming() -> Vec<(std::path::PathBuf, f32)> {
     imp::conforming()
@@ -870,6 +942,23 @@ pub fn mark(path: &Path) -> Option<u64> {
 }
 pub fn mark_of(m: &std::fs::Metadata) -> u64 {
     imp::ident::mark(m)
+}
+/// Whether what lies under `path` now (`now`) is the recording of which `was` is known and to which more was written since (media-growing), also where its
+/// writer put other sizes and times into its header: what was there is there, it is of the same kind, and it is not shorter.
+pub fn went_on(path: &Path, was: &MediaInfo, now: &MediaInfo) -> bool {
+    imp::ident::went_on(path, was, now)
+}
+/// What a file holds by now that is written to within its size (room that was taken before it was needed). None: it cannot be read.
+pub fn filled(path: &Path, d: &Decode, read: &dyn Fn(&Path) -> Result<MediaInfo>) -> Option<MediaInfo> {
+    imp::ident::filled(path, d, read)
+}
+/// How long the pictures of a file are, read once for every time that the folder says something else. None: it has none that can be read.
+pub fn lasts(path: &Path) -> Option<Time> {
+    filled(path, &Decode::default(), &|p| probe(p))?.video.first().map(|v| v.duration)
+}
+/// Remembers something of what a file that is being written holds, for `went_on`.
+pub fn mark_growing(path: &Path, i: &mut MediaInfo) {
+    imp::ident::mark_growing(path, i)
 }
 /// The facts are those of the file that lies there now. What was made of a file is kept under their stamp only if this holds afterwards.
 pub fn still(path: &Path, info: &MediaInfo) -> bool {
@@ -924,6 +1013,22 @@ pub fn others(path: &Path) -> Vec<std::path::PathBuf> {
 /// Numbered pictures: the runs among files, and the first picture of the run that one belongs to.
 pub use imp::{run_of, runs};
 pub use imp::{CryptoLayer, Cryptomatte, cryptomatte};
+/// Samples at their depths in every pixel (comp-deep).
+pub use pn_image::exr::Deep as DeepPicture;
+/// The first deep part of an OpenEXR file of deep scan lines.
+pub fn deep(path: &Path) -> Result<DeepPicture> {
+    imp::deep(path)
+}
+/// A file of one deep part of scan lines (`packed`: ZIPS).
+pub fn encode_deep(d: &DeepPicture, packed: bool) -> Vec<u8> {
+    imp::encode_deep(d, packed)
+}
+/// How a deep picture is written: packed, in tiles, with the primaries of its light, at a place of a larger display window.
+pub use pn_image::exr::DeepOut;
+/// A file of one deep part as `how` says.
+pub fn encode_deep_as(d: &DeepPicture, how: &DeepOut) -> Vec<u8> {
+    pn_image::exr::write_deep_as(d, how, &imp::exr_zlib)
+}
 /// Layers of a Photoshop document that have pixels, from the lowest up; empty for other files. The k-th is part k + 1 (`Decode::part`).
 pub fn layers(path: &Path) -> Result<Vec<LayerInfo>> {
     imp::layers(path)
@@ -1018,6 +1123,10 @@ pub fn recorded_by(path: &Path) -> Option<String> {
     }
     let of = |f: &Path| {
         let i = probe(f).ok()?;
+        // a photo that was exported says what it was taken with, and that it was made here
+        if i.is_still() && i.meta.get("encoder").is_some_and(|e| e == "Pounce") {
+            return None;
+        }
         let what: Vec<&str> = ["camera.make", "camera.model"].iter().filter_map(|k| i.meta.get(*k)).map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
         (!what.is_empty()).then(|| what.join(" "))
     };
@@ -1026,6 +1135,10 @@ pub fn recorded_by(path: &Path) -> Option<String> {
         return of(path);
     }
     if !BESIDE.contains(&ext.as_str()) {
+        return None;
+    }
+    // a sidecar that was written here says no more than the project does
+    if ext == "xmp" && pn_base::bounded::head(path, 4 << 10).is_ok_and(|b| String::from_utf8_lossy(&b).contains("x:xmptk=\"Pounce\"")) {
         return None;
     }
     // what Sony cameras write beside a clip says so itself, wherever it was copied to
@@ -1137,15 +1250,42 @@ pub struct Said {
     pub keywords: Vec<String>,
     pub rating: Option<i8>,
 }
-/// A picture file in memory that says something of itself (JPEG, HEIC, TIFF, PNG).
-pub fn encode_said(img: &Image, f: ImageFormat, quality: f32, said: &Said) -> Result<Vec<u8>> {
+/// A picture file in memory that says something of itself (JPEG, HEIC, TIFF, PNG). It is the last that is done with the picture: that goes while its file is made.
+pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>) -> Result<Vec<u8>> {
     imp::encode_said(img, f, quality, said)
+}
+pub use imp::Rows;
+/// Engines of camera RAW that were kept for the same photo to be developed once more go.
+pub fn forget_engines() {
+    imp::forget_engines()
+}
+/// Reduction of camera RAW (`Develop::reduce`) that is none: the picture that its camera made of it and stored, in sRGB, instead of one that is developed.
+pub const AS_SHOWN: u8 = u8::MAX;
+/// What a photograph shows, as fast as the file allows: of camera RAW the preview that the camera stored. No side is longer than `max`.
+pub fn preview(path: &Path, max: u32) -> Result<Image> {
+    imp::preview(path, max)
+}
+/// What a photograph saw in linear light, and a photograph that is made of such light.
+pub use imp::{Dng, Light, MERGED, at_a_glance, dng, light};
+/// The focal length of a photograph in lengths of its longer side, as its file says it.
+pub use imp::focal;
+/// What stands in a picture file of what people say of it (rating, label, keywords, title, ...), as a packet of XMP: what is there as EXIF or IPTC is in it too.
+pub fn xmp(path: &Path) -> Result<Vec<u8>> {
+    imp::xmp(path)
 }
 /// What a picture file says of itself: "camera.model", "date", "rating", "keywords", "gps", ...
 pub fn says(path: &Path) -> Result<std::collections::BTreeMap<String, String>> {
     imp::says(path)
 }
 /// Encode to memory (MCP frames): Jpeg/Png8 only.
+/// A picture as a codestream of JPEG 2000, without loss: 8, 10, 12 or 16 bits a sample (0: 12).
+pub fn encode_j2c(img: &Image, alpha: bool, bits: u8) -> Result<Vec<u8>> {
+    imp::encode_j2c(img, alpha, bits, false)
+}
+/// The same in HTJ2K.
+pub fn encode_htj2k(img: &Image, alpha: bool, bits: u8) -> Result<Vec<u8>> {
+    imp::encode_j2c(img, alpha, bits, true)
+}
 pub fn encode_image(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
     imp::encode_image(img, f, quality)
 }
@@ -1215,6 +1355,100 @@ pub fn container_problem(ext: &str, s: &WriterSettings) -> Option<String> {
 }
 pub fn create_writer(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     imp::create_writer(path, s)
+}
+/// Subtitles of packages, with their look.
+pub use pn_dcp::subtitle as captions;
+pub use pn_dcp::dcp::MARKERS;
+pub use pn_dcp::font;
+/// Documents of packages for stores, and the master that they are made of.
+pub use pn_dcp::store;
+pub use pn_dcp::imf::{Contents as Master, contents as master};
+pub use pn_dcp::track::text_of as timed_text;
+/// What a D-Cinema Package holds beside its pictures and sound (`pn_dcp`): pictures of X'Y'Z' in JPEG 2000 of the cinema profile of their
+/// size, 5.1 sound of 24 bits at 48 kHz (a mix of two channels in L and R), subtitles with their font.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct DcpPackage {
+    pub interop: bool,
+    /// ContentKind (ST 429-7): feature, trailer, short, test …
+    pub kind: String,
+    /// ContentTitleText.
+    pub title: String,
+    /// Of the sound and the subtitles (RFC 5646).
+    pub language: String,
+    /// Frames of the composition, and of a reel (0: one reel).
+    pub frames: i64,
+    pub reel_frames: i64,
+    /// The font file of the subtitles, or the font itself.
+    pub font: Option<std::path::PathBuf>,
+    #[serde(skip)]
+    pub font_data: Option<std::sync::Arc<Vec<u8>>>,
+    /// The subtitles with their look, in frames of the composition; none: those of the settings, plain.
+    #[serde(skip)]
+    pub cues: Vec<captions::Cue>,
+    /// Markers of the composition (ST 429-7), in frames from its beginning.
+    pub markers: Vec<(String, i64)>,
+    /// A supplemental package: the folder of the package whose pictures it refers to.
+    pub base: Option<std::path::PathBuf>,
+}
+impl DcpPackage {
+    /// Frames of every reel.
+    pub fn reels(&self) -> Vec<i64> {
+        // (a reel lasts a second at least, ST 429-7 9.2: what is left over of less than that, at 60 frames a second, the most there are, belongs to the last one)
+        const SECOND: i64 = 60;
+        let per = if self.reel_frames > 0 { self.reel_frames } else { self.frames.max(1) };
+        let mut v = vec![];
+        let mut left = self.frames.max(1);
+        while left > 0 {
+            let all = left.min(per);
+            let n = if left - all < SECOND { left } else { all };
+            v.push(n);
+            left -= n;
+        }
+        v
+    }
+}
+/// What an interoperable master holds beside its pictures and sound (`pn_dcp::imf`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ImfPackage {
+    /// ContentKind (ST 2067-3): feature, episode, trailer …
+    pub kind: String,
+    pub title: String,
+    /// Of the sound and the subtitles (RFC 5646).
+    pub language: String,
+    /// Frames of the composition.
+    pub frames: i64,
+    /// The subtitles with their look, in frames of the composition; none: those of the settings, plain.
+    #[serde(skip)]
+    pub cues: Vec<captions::Cue>,
+    /// A supplemental package: the folder of the package whose pictures it plays.
+    pub base: Option<std::path::PathBuf>,
+}
+/// What is wrong with a package that is there, a DCP or an IMF master: its documents against its files (sizes, digests, ids, durations), and of a
+/// master its descriptors and the rules of its application. `others`: the packages that it supplements. None: the folder is no package.
+pub fn package_findings(dir: &Path, others: &[std::path::PathBuf]) -> Option<(&'static str, Vec<String>)> {
+    imp::package_findings(dir, others)
+}
+/// What an interoperable master of these settings cannot be, in words; `colours`: the movie's tags are in the settings.
+pub fn imf_problem(s: &WriterSettings, colours: bool) -> Option<String> {
+    imp::imf_problem(s, colours)
+}
+/// What a package of these settings cannot be, in words.
+pub fn dcp_problem(s: &WriterSettings) -> Option<String> {
+    imp::dcp_problem(s)
+}
+/// Bytes of a frame of VC-3, which all have as many. None: another codec.
+pub fn vc3_frame_bytes(c: VideoCodec, w: u32, h: u32) -> Option<usize> {
+    imp::vc3_frame_bytes(c, w, h)
+}
+/// The files of sound that lie beside the pictures of OP-Atom in `path`: that of stream `n`, from 1.
+pub fn atom_sound(path: &Path, n: usize) -> std::path::PathBuf {
+    imp::atom_sound(path, n)
+}
+/// What a file or a package of these settings does otherwise, adds or leaves out (RDD 52 beside the standards), in words.
+pub fn dcp_notes(s: &WriterSettings) -> Vec<String> {
+    imp::dcp_notes(s)
 }
 pub fn write_wav(path: &Path, rate: u32, channels: u32, bits: u32, samples: &[f32]) -> Result<()> {
     imp::write_wav(path, rate, channels, bits, samples)
@@ -1348,5 +1582,38 @@ pub mod inject {
     }
     pub(crate) fn open(p: &Path) -> Option<i32> {
         ask(p, None)
+    }
+}
+
+/// Recording the screen, windows and cameras (hw-screen-capture): what is there, whether macOS lets it be recorded, and its pictures as they come.
+pub mod capture {
+    pub use crate::imp::eye::{Stream, ask_for_camera, ask_for_screen, camera, camera_permission, cameras, displays, may_see_screen, screen, windows};
+    /// One picture, and the host time (ns) at which it was there.
+    #[derive(Clone)]
+    pub struct Picture {
+        pub host: u64,
+        /// 4:2:0 of 8 bits, video range.
+        pub pixels: crate::PixelBuffer,
+    }
+    pub type OnPicture = std::sync::Arc<dyn Fn(Picture) + Send + Sync>;
+    /// Stereo, interleaved, 48 kHz; the host time of the first sample.
+    pub type OnSound = std::sync::Arc<dyn Fn(&[f32], u64) + Send + Sync>;
+    /// A display, window or camera that is there.
+    #[derive(Clone, Debug, PartialEq, serde::Serialize)]
+    pub struct Seen {
+        /// "display:1", "window:123", "camera:0x14"
+        pub id: String,
+        pub name: String,
+        pub width: u32,
+        pub height: u32,
+        pub main: bool,
+    }
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Permission {
+        Granted,
+        Denied,
+        Undetermined,
+        NotTheApp,
     }
 }

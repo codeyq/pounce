@@ -1,5 +1,6 @@
 //! Cutting by words: taking out, moving, placing, building a rough cut.
 use super::*;
+mod script;
 
 pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
@@ -8,6 +9,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "place" => place(app, a),
         "fillers" => fillers(app, a),
         "pauses" => pauses(app, a),
+        "align_script" => script::align(app, c, a),
         _ => assemble(app, c, a),
     }
 }

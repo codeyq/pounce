@@ -277,7 +277,7 @@ fn where_is(s: &Session, o: &Obj) -> String {
             None => Kind::Clip.name().into(),
         },
         Obj::Transition(i, e) => match q.find(*i) {
-            Some((tr, _, c)) => format!("{}  {}  {}", q.track_label(tr.id), c.name, tc(if *e == Edge::Head { c.start } else { c.end() })),
+            Some((tr, _, c)) => format!("{}  {}  {}", q.track_label(tr.id), crate::objects::clip_name(c), tc(if *e == Edge::Head { c.start } else { c.end() })),
             None => Kind::Transition.name().into(),
         },
         Obj::Marker(i) => crate::marks::find(q, *i).map(|m| tc(m.t)).unwrap_or_default(),

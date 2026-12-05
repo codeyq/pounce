@@ -58,8 +58,23 @@ pub fn step(what: &'static str) {
 }
 /// How many steps are left until the process ends (0 = it lives), and the steps that a test listens to.
 static DEATH: Mutex<(u64, Option<Vec<&'static str>>)> = Mutex::new((0, None));
+type Meanwhile = (&'static str, Box<dyn FnMut() -> bool + Send>);
+static MEANWHILE: Mutex<Vec<Meanwhile>> = Mutex::new(vec![]);
+/// Somebody else does something at the next `what`: `f` runs there, until it says that this was the one.
+pub fn meanwhile(what: &'static str, f: impl FnMut() -> bool + Send + 'static) {
+    MEANWHILE.lock().unwrap_or_else(|e| e.into_inner()).push((what, Box::new(f)));
+    noticed()
+}
 #[cold]
 fn stepped(what: &'static str) {
+    let others = || MEANWHILE.lock().unwrap_or_else(|e| e.into_inner());
+    // (what they do has steps of its own)
+    let mut now: Vec<Meanwhile> = others().extract_if(.., |m| m.0 == what).collect();
+    if !now.is_empty() {
+        now.retain_mut(|m| !m.1());
+        others().append(&mut now);
+        noticed()
+    }
     let mut g = DEATH.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(v) = &mut g.1 {
         v.push(what)
@@ -85,7 +100,8 @@ pub fn listen(on: bool) -> Vec<&'static str> {
 fn noticed() {
     let g = DEATH.lock().unwrap_or_else(|e| e.into_inner());
     let armed = ARMED.lock().unwrap_or_else(|e| e.into_inner()).values().any(|n| *n > 0);
-    ANY.store(armed || g.0 > 0 || g.1.is_some(), Ordering::Release);
+    let others = !MEANWHILE.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+    ANY.store(armed || others || g.0 > 0 || g.1.is_some(), Ordering::Release);
 }
 #[cfg(test)]
 mod tests {

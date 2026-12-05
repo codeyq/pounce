@@ -75,7 +75,7 @@ mod tests {
     fn it_is_said_once_and_for_all_together() {
         crate::strings::register();
         let item = |name: &str, change| {
-            let r = Replaced { change, now: MediaInfo::default(), imported: MediaInfo::default(), why: String::new() };
+            let r = Replaced { change, now: MediaInfo::default(), imported: MediaInfo::default(), why: String::new(), grown: None };
             Arc::new(MediaItem { name: name.into(), replaced: Some(Arc::new(r)), ..Default::default() })
         };
         let (a, b) = (item("a.mov", Change::Other), item("b.mov", Change::Broken));

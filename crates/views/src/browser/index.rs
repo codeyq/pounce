@@ -358,7 +358,7 @@ impl Index {
             if self.what == SUBTITLES {
                 pn_ui::text::latin::ahead(clips().flat_map(|c| [c.gen_params.text("text"), c.note.as_str()]))
             } else if self.what != MARKERS {
-                pn_ui::text::latin::ahead(clips().flat_map(|c| [c.name.as_str(), c.note.as_str()]))
+                pn_ui::text::latin::ahead(clips().flat_map(|c| [crate::objects::clip_name(c), c.note.as_str()]))
             }
         }
         let mut v: Vec<(Obj, Row)> = vec![];
@@ -424,7 +424,7 @@ impl Index {
             }
             // the search of the media pool: cam:zf, rating:>=4, words of names, notes and titles
             let query = pn_commands::Search::parse(&self.search);
-            let hit = |c: &Clip| query.is_empty() || hit(&[&c.name, &c.note]) || pn_commands::clip_answers(p, c, &query);
+            let hit = |c: &Clip| query.is_empty() || hit(&[&c.name, crate::objects::clip_name(c), &c.note]) || pn_commands::clip_answers(p, c, &query);
             let tracks: &[TrackRef] = if self.what == 0 { &q.video } else { &q.audio };
             if only == "gap" {
                 for (n, t) in tracks.iter().enumerate() {
@@ -435,7 +435,7 @@ impl Index {
             }
             for (n, t) in tracks.iter().enumerate() {
                 for c in t.clips.iter().filter(|c| keep.contains(&c.id) && hit(c)) {
-                    v.push((Obj::Clip(c.id), Row { name: c.name.clone(), track: n, start: c.start, dur: c.dur, note: c.note.clone(), words: String::new() }));
+                    v.push((Obj::Clip(c.id), Row { name: crate::objects::clip_name(c).to_string(), track: n, start: c.start, dur: c.dur, note: c.note.clone(), words: String::new() }));
                 }
             }
         }
@@ -561,7 +561,7 @@ fn cell(ui: &mut Ui, s: &Session, q: &SequenceRef, o: &Obj, i: usize, col: &str,
         "track" => {
             if let Obj::Marker(id) = o {
                 // of a clip, or of the timeline
-                let name = crate::marks::owner(q, *id).and_then(|c| q.clip(c)).map(|c| c.name.clone());
+                let name = crate::marks::owner(q, *id).and_then(|c| q.clip(c)).map(|c| crate::objects::clip_name(c).to_string());
                 ui.draw.text_elided(r, name.as_deref().unwrap_or(&q.name), T11, two, Align::Left, Elide::Middle);
             }
             if let Obj::Gap(k, _) = o {
@@ -580,7 +580,7 @@ fn cell(ui: &mut Ui, s: &Session, q: &SequenceRef, o: &Obj, i: usize, col: &str,
             if let Obj::Clip(id) = o
                 && let Some(c) = q.clip(*id)
             {
-                num(ui, &format!("{:.1}", cps(c.gen_params.text("text"), c.dur)))
+                num(ui, &num!("{:.1}", cps(c.gen_params.text("text"), c.dur)))
             }
         }
         "remarks" => {

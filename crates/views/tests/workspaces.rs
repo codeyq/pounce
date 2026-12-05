@@ -181,19 +181,19 @@ fn a_panel_has_a_window_of_its_own() {
 #[test]
 fn pages_are_hidden_and_shown() {
     let mut r = Rig::new();
-    let all = ["media", "edit", "color", "audio", "deliver"];
+    let all = ["media", "edit", "color", "audio", "deliver", "photo"];
     assert_eq!(r.pages(), all);
     assert!(r.h.ui.cmds.reason("page.showAll").is_some());
     r.sh.s.page = Page::Audio;
     r.settle();
     r.run("command page.hide");
-    assert_eq!(r.pages(), ["media", "edit", "color", "deliver"]);
+    assert_eq!(r.pages(), ["media", "edit", "color", "deliver", "photo"]);
     assert_ne!(r.sh.s.page, Page::Audio);
     // its key opens it, and it is there while it is open
     r.run("command page.audio");
-    assert_eq!((r.sh.s.page, r.pages().len()), (Page::Audio, 5));
+    assert_eq!((r.sh.s.page, r.pages().len()), (Page::Audio, 6));
     r.run("command page.edit");
-    assert_eq!(r.pages(), ["media", "edit", "color", "deliver"]);
+    assert_eq!(r.pages(), ["media", "edit", "color", "deliver", "photo"]);
     // the menu of the bar
     let at = r.h.tree().find("bottom/page.edit").unwrap().rect.center();
     let menu = |r: &mut Rig, label: &str| {
@@ -209,8 +209,8 @@ fn pages_are_hidden_and_shown() {
     assert!(!menu(&mut r, "Audio"), "it says that it is hidden");
     assert_eq!(r.pages(), all);
     assert!(menu(&mut r, "Media"));
-    assert_eq!(r.pages(), ["edit", "color", "audio", "deliver"]);
-    for p in ["color", "audio", "deliver"] {
+    assert_eq!(r.pages(), ["edit", "color", "audio", "deliver", "photo"]);
+    for p in ["color", "audio", "deliver", "photo"] {
         r.agent(json!({"op": "set_view", "values": {format!("page.{p}"): false}})).unwrap();
     }
     assert_eq!(r.pages(), ["edit"]);
@@ -241,7 +241,7 @@ fn a_workspace_is_loaded_as_it_was_kept() {
     assert_eq!(r.agent(json!({"op": "state"})).unwrap()["workspaces"]["used"], "Mine");
     // everything as delivered, all windows gone
     r.agent(json!({"op": "set_view", "values": {"workspace": "usual"}})).unwrap();
-    assert!(r.windows().is_empty() && r.pages().len() == 5 && r.panels() != panels, "{:?} {:?}", r.windows(), r.panels());
+    assert!(r.windows().is_empty() && r.pages().len() == 6 && r.panels() != panels, "{:?} {:?}", r.windows(), r.panels());
     let other = r.picture();
     assert!(other != mine);
     // a new start

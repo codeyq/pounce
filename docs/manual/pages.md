@@ -2,7 +2,7 @@
 
 [中文](zh-CN/pages.md) · [Contents](index.md)
 
-The window has five pages, one for each kind of work: Media (`⌘1`), Edit (`⌘2`), Color (`⌘3`), Audio (`⌘4`) and Deliver (`⌘5`). They show the same project, the same selection and the same playhead. `⌘0` goes back to the last page.
+The window has six pages, one for each kind of work: Media (`⌘1`), Edit (`⌘2`), Color (`⌘3`), Audio (`⌘4`), Deliver (`⌘5`) and Photo (`⌘6`). They show the same project, the same selection and the same playhead. `⌘0` goes back to the last page.
 
 The footage in the pictures of this manual is generated; no camera recorded it. The names of cameras in it are those that a file of such a camera would have.
 
@@ -10,9 +10,9 @@ The footage in the pictures of this manual is generated; no camera recorded it. 
 
 The **top bar** says what is open: the menu with the mark, the project, the timeline, a dot while changes are newer than the file, the colour pipeline of what is selected (press it to change it), the rate, the playback resolution, the agent chip, the second display, the list of panels and the command palette.
 
-The **bottom bar** has the pages, twelve toggles, a line of hints and the state of the machine. The hint line says what the pointer is over and what a press or a drag will do, and when a key does nothing it says why. At the right are background work, the cache, the GPU, dropped frames and free space; each opens its list.
+The **bottom bar** has the pages, twelve toggles, a line of hints and the state of the machine. The hint line says what the pointer is over and what a press or a drag will do, and when a key does nothing it says why. At the right are background work, the cache, the GPU, dropped frames and free space; each opens its list. While something is open to devices or other programs ([Connections](connections.md)), or timecode is followed or sent, a light says so.
 
-The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Ripple keeps sync, Skimming (`⇧S`), Loop (`⌘L`), Use proxies (`⌥⌘P`), Beside (`⌥9`), Compare (`C`), Bypass everything (`P`), Show key (`H`), Write automation, and the count of what is soloed (`S`). Nothing else stays on without being seen.
+The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Ripple keeps sync, Skimming (`⇧S`), Loop (`⌘L`), Use proxies (`⌥⌘P`), Beside (`⌥9`), Compare (`C`), Bypass everything (`P`), Show key (`H`), Write automation, and the count of what is soloed (`S`). Nothing else stays on without being seen. On the Photo page they give way to the ways of looking at photos.
 
 **Panels** are the Browser, the Viewer, the Inspector, the Timeline, Nodes, Scopes, Keyframes, the Mixer, Loudness, Meters, the Queue, History and Assemble. `⌥⌘1` to `⌥⌘9` show and hide nine of them on the page where you are; the others are in the list of panels in the top bar. A panel keeps its scroll and its zoom on every page. Drag the gaps between panels to change sizes; `⌥⌘0` restores the page; `` ` `` makes the panel under the pointer as large as the window.
 
@@ -104,6 +104,17 @@ In a track header: the track's number (bright on a target track, where placed ma
 - **Timeline**: in and out may be set here.
 
 [Deliver](deliver.md) has the rest.
+
+## Photo
+
+Photos are developed here, without a timeline and without sound. The page opens an album; every other page opens the film that was there before, as you left it. Film that plays stops.
+
+- **Albums**, at the left: those of the project, smart albums and the cards of cameras. The tab Looks is beside it.
+- **Viewer**: the photo alone; `⌥⇧C` shows all photos of the album.
+- **Inspector**: the histogram, what a change is for (the set or this photo), masks, and the tabs Light, Colour, Detail, Frame, Repair and Info.
+- **Photos**, below: all photos of the album. Those of a set stand on one ground.
+
+[Photos](photos.md) has the rest.
 
 ## Layouts
 

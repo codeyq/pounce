@@ -397,7 +397,7 @@ impl Timeline {
         let kind = if k.kind == TrackKind::Audio { "audio_fade" } else { kind };
         l.act = Act::Transition { clip, edge, kind: kind.into() };
         let o = Obj::Preset(format!("transition:{kind}").into());
-        let label = format!("{} · {} · {}", crate::verbs::object::put(&o), s.name(&o), seq.clip(clip).map(|c| c.name.as_str()).unwrap_or_default());
+        let label = format!("{} · {} · {}", crate::verbs::object::put(&o), s.name(&o), seq.clip(clip).map(|c| crate::objects::clip_name(c)).unwrap_or_default());
         l.call = crate::browser::apply::transition(s, kind, Some((clip, edge))).map(|(tool, mut a)| {
             a["label"] = json!(label);
             (tool, a)
@@ -671,7 +671,7 @@ impl Drops {
                     ui.draw.pop_clip();
                 }
                 let on = match clips.as_slice() {
-                    [c] => l.base.clip(*c).map(|c| c.name.clone()).unwrap_or_default(),
+                    [c] => l.base.clip(*c).map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default(),
                     v => trf("tl.n_clips", &[("n", &v.len().to_string())]),
                 };
                 text = trf("shots.apply_here", &[("name", &on)]);

@@ -161,7 +161,8 @@ fn entry(d: &[u8], id: u32) -> Option<Trk> {
             "V_MPEG2" => (*b"mp2v", None),
             "V_MPEG1" => (*b"mp1v", None),
             "V_MPEG4/ISO/ASP" | "V_MPEG4/ISO/SP" | "V_MPEG4/ISO/AP" => (*b"mp4v", None),
-            "V_FFV1" => (*b"FFV1", None),
+            // (the configuration record of version 3, kept as ISO BMFF keeps it: RFC 9043 4.3.3)
+            "V_FFV1" => (*b"FFV1", Some("glbl")),
             "V_THEORA" => (*b"theo", None),
             "V_MS/VFW/FOURCC" => (private.get(16..20).and_then(|s| s.first_chunk()).copied().unwrap_or(*b"mkv "), None),
             // a QuickTime sample entry

@@ -432,6 +432,18 @@ fn told(a: &Assistant) -> Value {
 pub fn consent(op: &str, id: &str) -> String {
     format!("assistants {op} {id}")
 }
+impl Assistant {
+    /// An agent of this name is this program, as far as names say: they speak as "claude-code", "cursor-vscode", "Visual Studio Code".
+    pub fn speaks(&self, client: &str) -> bool {
+        let plain = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase();
+        let also = match self.id {
+            "claude_desktop" => "claudeai",
+            "vscode" => "visualstudiocode",
+            _ => self.id,
+        };
+        [self.id, also].iter().any(|n| plain(client).starts_with(&plain(n)))
+    }
+}
 pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let one = || Assistant::find(a.need("id")?);
     Ok(match a.op() {
@@ -451,7 +463,7 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let x = one()?;
             // the settings of other programs are the person's, and an agent does not let itself in
             let agreed = a.bool("agreed") == Some(true);
-            let agent = c.actor.starts_with("agent:") || pn_model::actor().starts_with("agent:") || app.activity.driver().is_some();
+            let agent = c.actor.starts_with("agent:") || pn_model::actor().starts_with("agent:") || c.actor == "person" && !crate::doors::person(app, c) || app.activity.driver().is_some();
             ensure!(!agent, "the settings of other programs are changed by the person at this Mac only: in Pounce, the agent mark in the top bar > Connect. Nothing was written");
             if DRY.get() {
                 let with = op == "connect";
@@ -463,7 +475,7 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             // who types says it at the terminal, or began the session with that word; a list of operations, a batch and another command say it for nobody
             if c.actor != "person" {
                 let here = DEPTH.get() <= 1;
-                let said = app.may_connect.load(std::sync::atomic::Ordering::Relaxed) || app.activity.granted("cli", &consent(op, x.id));
+                let said = crate::doors::typed(app, c, &app.may_connect, &consent(op, x.id));
                 ensure!(
                     here && said,
                     "agreed=true is the word of a person: at a terminal pounce call asks for it, otherwise it is pounce call --allow assistants assistants '...', by itself and not in a batch, a macro or a list of \
@@ -471,7 +483,12 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 );
             }
             ensure!(op == "disconnect" || x.installed(), "{} is not on this Mac: there is nothing to connect. Nothing was written", x.name);
-            let done = x.write(op == "connect")?;
+            // (the person has seen where it goes)
+            let done = ground::by(ground::Hand::Person, || x.write(op == "connect"))?;
+            // who is removed has no reach any more
+            if op == "disconnect" && done.is_some() {
+                app.agents().iter().filter(|n| x.speaks(n)).for_each(|n| app.forget_agent(n))
+            }
             let mut o = told(x);
             o["written"] = json!(done.is_some());
             if let Some((_, Some(copy))) = done {

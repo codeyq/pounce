@@ -108,7 +108,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let path = pn_engine::job::free_path(&dir.join(format!("Wipe {home}.png")));
     crate::files::allowed(app, &path, false)?;
     life::check()?;
-    std::fs::create_dir_all(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
+    pn_base::ground::folder(&dir)?;
     let img = Image { w, h, px: passed.iter().map(|v| [*v, *v, *v, 1.0]).collect(), color_space: "rec709".into() };
     // never over anything: what has the name by then keeps it, and the picture gets the next one
     let path = write_output(&path, &pn_media::encode_image(&img, ImageFormat::Png16, 1.0)?, Taken::Number)?;
@@ -141,7 +141,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Ok(x) => x,
         Err(e) => {
             // nothing uses it
-            let _ = std::fs::remove_file(&path);
+            output::unmake(&path);
             return Err(e);
         }
     };

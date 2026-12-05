@@ -15,7 +15,7 @@ pub const STRINGS: &[Entry] = &[
     ("prefs.offset_device", "the output device", "输出设备"),
     ("prefs.about", "About Pounce", "关于 Pounce"),
     ("prefs.privacy", "Privacy", "隐私"),
-    ("prefs.no_network", "Pounce itself opens no connection to the network.", "Pounce 自己不连接任何网络。"),
+    ("prefs.no_network", "Pounce itself opens no connection to the network, but for what you switch on under Connections.", "除你在“连接”中开启的内容外，Pounce 自己不连接任何网络。"),
     ("prefs.units", "An Audio Unit is a program of another maker. Where an effect uses one, it runs in a process of its own and may open connections itself.", "音频单元是其他厂商的程序。有效果用到它时，它在独立的进程里运行，并可能自行联网。"),
     ("prefs.pages", "These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):", "只有按下相应的按钮（相机厂商官方 LUT 的获取途径）时，才会在浏览器里打开下列网站："),
     ("prefs.version", "Version {v}", "版本 {v}"),
@@ -74,6 +74,8 @@ pub struct Prefs {
     pub clip_durations: bool,
     /// Playback resolution: 0 automatic, 1 full, 2 half, 3 quarter.
     pub resolution: u8,
+    /// Camera RAW and the picture that its camera wrote beside it are two photos.
+    pub photo_apart: bool,
     /// On-screen controls stay during playback.
     pub osc_playing: bool,
     /// Levels of the picture on another display: 0 automatic (the whole range: what the link takes is the system's matter), 1 full, 2 video.
@@ -122,11 +124,25 @@ pub struct Prefs {
     pub agent_port: u32,
     /// 0 ask, 1 allow, 2 refuse: agents that operate the interface, open other projects or replace files.
     pub agent_rights: u8,
+    /// Recording the microphone: 0 ask each agent once, 1 refuse.
+    pub agent_record: u8,
     /// Changed shortcuts: command id → keys.
     pub keys: BTreeMap<String, Vec<String>>,
     /// "cursor: read, edit; *: read" and folders, one in a line; empty: no limit (`pn_commands::scopes`).
     pub agent_scopes: String,
     pub agent_folders: String,
+    /// What is open to devices, ports and scripts (`pn_commands::doors`): the person's alone.
+    pub control_surfaces: bool,
+    pub osc: bool,
+    pub osc_port: u32,
+    /// Hosts of the network that may send: "192.168.1.20, 192.168.1.21:9000"; empty: this Mac alone.
+    pub osc_hosts: String,
+    pub scripts: bool,
+    pub links: bool,
+    pub hooks: bool,
+    pub capture: bool,
+    pub mcp_remote: bool,
+    pub mcp_remote_port: u32,
     /// The first run is over.
     pub started: bool,
 }
@@ -157,6 +173,7 @@ impl Default for Prefs {
             clip_names: 0,
             clip_durations: false,
             resolution: 0,
+            photo_apart: false,
             osc_playing: false,
             monitor_levels: 0,
             monitor_levels_of: BTreeMap::new(),
@@ -184,9 +201,20 @@ impl Default for Prefs {
             agent_http: false,
             agent_port: 7821,
             agent_rights: 0,
+            agent_record: 0,
             keys: BTreeMap::new(),
             agent_scopes: String::new(),
             agent_folders: String::new(),
+            control_surfaces: false,
+            osc: false,
+            osc_port: 9000,
+            osc_hosts: String::new(),
+            scripts: false,
+            links: false,
+            hooks: false,
+            capture: false,
+            mcp_remote: false,
+            mcp_remote_port: 7822,
             started: false,
         }
     }
@@ -300,7 +328,16 @@ pub const DEFS: &[Def] = &[
         "Language",
         "语言",
         "appearance",
-        &[("system", "System", "跟随系统"), ("zh", "简体中文", "简体中文"), ("en", "English", "English")],
+        &[
+            ("system", "System", "跟随系统"),
+            ("zh", "简体中文", "简体中文"),
+            ("en", "English", "English"),
+            ("ja", "日本語", "日本語"),
+            ("ko", "한국어", "한국어"),
+            ("es", "Español", "Español"),
+            ("fr", "Français", "Français"),
+            ("de", "Deutsch", "Deutsch"),
+        ],
         num!(language, u8),
     ),
     choice(
@@ -365,6 +402,7 @@ pub const DEFS: &[Def] = &[
     def("clip_durations", "Durations on clips", "片段上的时长", "appearance", ParamKind::Bool, flag!(clip_durations)),
     def("clip_labels", "Colour clips by label", "按标签着色", "appearance", ParamKind::Bool, flag!(clip_labels)),
     def("clip_roles", "Colour clips by role", "按角色着色", "appearance", ParamKind::Bool, flag!(clip_roles)),
+    def("photo_apart", "RAW and JPEG are two photos", "RAW 与 JPEG 各为一张照片", "appearance", ParamKind::Bool, flag!(photo_apart)),
     def("timeline_fixed_playhead", "Playhead stays in the middle", "播放头固定在中间", "timeline", ParamKind::Bool, flag!(timeline_fixed_playhead)),
     def("timeline_selection", "Selection follows the playhead", "选择跟随播放头", "timeline", ParamKind::Bool, flag!(timeline_selection)),
     choice("timeline_zoom", "Zoom about", "缩放中心", "timeline", &[("pointer", "Pointer", "指针"), ("playhead", "Playhead", "播放头")], num!(timeline_zoom, u8)),
@@ -459,10 +497,21 @@ pub const DEFS: &[Def] = &[
         &[("ask", "Ask", "每次询问"), ("allow", "Allow", "允许"), ("refuse", "Refuse", "拒绝")],
         num!(agent_rights, u8),
     )),
+    theirs(choice("agent_record", "Recording the microphone", "用麦克风录音", "agent", &[("ask", "Ask", "询问"), ("refuse", "Refuse", "拒绝")], num!(agent_record, u8))),
     theirs(def("agent_scopes", "What programs may do", "程序可以做什么", "agent", ParamKind::Text, text!(agent_scopes))),
     theirs(def("agent_folders", "Folders that programs may use", "程序可以使用的文件夹", "agent", ParamKind::Text, text!(agent_folders))),
     theirs(def("agent_http", "HTTP on this Mac", "本机 HTTP", "agent", ParamKind::Bool, flag!(agent_http))),
     theirs(Def { kind: ParamKind::Int, ..number("agent_port", "Port", "端口", "agent", (1024.0, 65535.0), "", num!(agent_port, u32)) }),
+    theirs(def("control_surfaces", "Control surfaces", "控制设备", "connections", ParamKind::Bool, flag!(control_surfaces))),
+    theirs(def("osc", "OSC", "OSC", "connections", ParamKind::Bool, flag!(osc))),
+    theirs(Def { kind: ParamKind::Int, ..number("osc_port", "Port of OSC", "OSC 端口", "connections", (1024.0, 65535.0), "", num!(osc_port, u32)) }),
+    theirs(def("osc_hosts", "Devices of the network that may send OSC", "可发送 OSC 的网络设备", "connections", ParamKind::Text, text!(osc_hosts))),
+    theirs(def("scripts", "Scripts", "脚本", "connections", ParamKind::Bool, flag!(scripts))),
+    theirs(def("links", "Links and AppleScript", "链接与 AppleScript", "connections", ParamKind::Bool, flag!(links))),
+    theirs(def("hooks", "Hooks", "触发动作", "connections", ParamKind::Bool, flag!(hooks))),
+    theirs(def("capture", "Screen and camera recording", "录屏与摄像头录制", "connections", ParamKind::Bool, flag!(capture))),
+    theirs(def("mcp_remote", "Remote agents", "远程智能体", "connections", ParamKind::Bool, flag!(mcp_remote))),
+    theirs(Def { kind: ParamKind::Int, ..number("mcp_remote_port", "Port for remote agents", "远程智能体端口", "connections", (1024.0, 65535.0), "", num!(mcp_remote_port, u32)) }),
 ];
 const GROUPS: &[Entry] = &[
     ("appearance", "Appearance", "外观"),
@@ -470,6 +519,7 @@ const GROUPS: &[Entry] = &[
     ("playback", "Playback", "播放"),
     ("storage", "Cache and saving", "缓存与存储"),
     ("agent", "Agent", "智能体"),
+    ("connections", "Connections", "连接"),
 ];
 /// Frames per callback that can be chosen; 0 is automatic.
 pub const BUFFERS: [u32; 7] = [0, 64, 128, 256, 512, 1024, 2048];
@@ -580,7 +630,7 @@ impl Prefs {
             Ok(x) => x,
             Err(e) => {
                 logw!("settings", "cannot read {}: {e}", p.display());
-                let _ = std::fs::rename(&p, p.with_extension("damaged.json"));
+                let _ = sys::rename_new(&p, &pn_engine::job::free_path(&p.with_extension("damaged.json")));
                 Prefs::default()
             }
         }
@@ -680,6 +730,9 @@ impl Prefs {
             let (a, b) = if d.id == "agent_scopes" { (s.as_str(), "") } else { ("", s.as_str()) };
             pn_commands::scopes::Limits::parse(a, b).map_err(|e| format!("{}: {e:#}", d.id))?;
         }
+        if let (Val::S(s), "osc_hosts") = (&x, d.id) {
+            pn_commands::control::osc::Place::parse(0, s).map_err(|e| format!("osc_hosts: {e:#}"))?;
+        }
         if d.id == "audio_outputs" {
             Self::fits(self.output(), &x)?
         }
@@ -688,7 +741,7 @@ impl Prefs {
     }
     /// Language chosen; None = the system's.
     pub fn lang(&self) -> Option<Lang> {
-        [None, Some(Lang::Zh), Some(Lang::En)][(self.language as usize).min(2)]
+        LANGUAGES.get(self.language as usize).copied().flatten()
     }
     pub fn surround(&self, t: &Theme) -> Color {
         [t.bg_black, t.bg_surround, t.surround_10, t.surround_18, t.checker_0][(self.surround as usize).min(4)]
@@ -697,7 +750,7 @@ impl Prefs {
     /// when none is chosen.
     pub fn apply(&self, ui: &mut Ui, page: Page, real: bool) -> bool {
         let before = (ui.opts, pn_ui::i18n::lang());
-        if let Some(l) = self.lang().or_else(|| real.then(system_lang)) {
+        if let Some(l) = self.lang().or_else(|| real.then(system_language)) {
             pn_ui::i18n::set_lang(l);
         }
         ui.opts.theme.neutral = self.neutral_accent == 2 || (self.neutral_accent == 1 && page == Page::Color);
@@ -738,6 +791,11 @@ impl Prefs {
         if app.set_limits(&self.agent_scopes, &self.agent_folders).is_err() {
             let _ = app.set_limits("none", "");
         }
+        app.doors.set(&self.doors());
+    }
+    /// What the person has switched on.
+    pub fn doors(&self) -> Vec<pn_commands::doors::Door> {
+        pn_commands::doors::ALL.into_iter().filter(|d| find(d.id()).is_some_and(|x| (x.get)(self) == Val::N(1.0))).collect()
     }
     pub fn apply_sound(&self, app: &pn_commands::App) {
         app.engine.sound.set_offsets(self.audio_offsets.clone());
@@ -756,6 +814,10 @@ impl Prefs {
     }
 }
 impl Def {
+    /// This version has what it is for (`pn_commands::doors`).
+    pub fn there(&self) -> bool {
+        !pn_commands::doors::held_setting(self.id)
+    }
     /// As a command reads and writes it.
     pub fn value(&self, p: &Prefs) -> Value {
         match (self.get)(p) {
@@ -884,17 +946,26 @@ pub fn install(app: &std::sync::Arc<pn_commands::App>) {
     Prefs::load().apply_limits(app);
     *app.prefs.write() = Some(std::sync::Arc::new(Keeper(std::sync::Arc::downgrade(app))));
 }
-/// Language of the system, read once.
-fn system_lang() -> Lang {
+/// The values of the setting `language`, as the file keeps them (append only).
+pub const LANGUAGES: [Option<Lang>; 8] = [None, Some(Lang::Zh), Some(Lang::En), Some(Lang::Ja), Some(Lang::Ko), Some(Lang::Es), Some(Lang::Fr), Some(Lang::De)];
+/// The value of the setting that chooses a language.
+pub fn language_value(l: Lang) -> u8 {
+    LANGUAGES.iter().position(|x| *x == Some(l)).unwrap_or(0) as u8
+}
+/// Language of the system, read once: the first of the languages that the person put in order in System Settings (for all applications, or for Pounce)
+/// that Pounce speaks.
+pub fn system_language() -> Lang {
     static L: std::sync::OnceLock<Lang> = std::sync::OnceLock::new();
     *L.get_or_init(|| {
         if let Some(l) = std::env::var("POUNCE_LANG").ok().and_then(|l| Lang::parse(&l)) {
             return l;
         }
-        let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output();
-        let first = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| s.split('"').nth(1).map(str::to_string));
-        first.and_then(|l| Lang::parse(&l)).unwrap_or(Lang::En)
+        first_spoken(&pn_ui::shell::languages().join(","))
     })
+}
+/// The first language of a list (as `defaults read -g AppleLanguages` prints it, or with commas) that the interface has; English when none.
+pub fn first_spoken(list: &str) -> Lang {
+    list.split(|c: char| matches!(c, '(' | ')' | ',' | '"') || c.is_whitespace()).filter(|t| !t.is_empty()).find_map(Lang::parse).unwrap_or(Lang::En)
 }
 
 /// Names live as long as the program; there are a handful.
@@ -979,6 +1050,8 @@ fn there_at(now: bool) -> std::sync::Arc<There> {
 }
 /// The settings as the parameter component sees them.
 struct Rows {
+    /// Those that are shown.
+    at: Vec<usize>,
     vals: Vec<Val>,
     text: Vec<String>,
     addrs: Vec<String>,
@@ -1013,14 +1086,16 @@ impl Rows {
             .collect();
         let name = devices().iter().find(|d| !d.0.is_empty() && d.0 == p.output()).map_or(tr("prefs.offset_device").text, |d| d.1);
         let help = keep(&pn_ui::i18n::trf("prefs.offset_help", &[("d", name)]));
-        Rows { help, vals, text, addrs: DEFS.iter().map(|d| format!("app.{}", d.id)).collect(), choices, acts: vec![] }
+        let at = (0..DEFS.len()).filter(|i| DEFS[*i].there()).collect();
+        Rows { at, help, vals, text, addrs: DEFS.iter().map(|d| format!("app.{}", d.id)).collect(), choices, acts: vec![] }
     }
 }
 impl ParamSource for Rows {
     fn count(&self) -> usize {
-        DEFS.len()
+        self.at.len()
     }
     fn desc(&self, i: usize) -> ParamDesc<'_> {
+        let i = self.at[i];
         let d = &DEFS[i];
         let def = match (d.get)(&Prefs::default()) {
             Val::N(v) => v,
@@ -1035,6 +1110,7 @@ impl ParamSource for Rows {
         p
     }
     fn value(&self, i: usize) -> ParamVal<'_> {
+        let i = self.at[i];
         let v = if let Val::N(v) = self.vals[i] { [v, 0.0, 0.0, 0.0] } else { [0.0; 4] };
         if DEFS[i].id == "memory_gb" && v[0] <= 0.0 {
             // chosen by itself: the amount that is in use
@@ -1044,7 +1120,7 @@ impl ParamSource for Rows {
         ParamVal { v, text: &self.text[i], addr: &self.addrs[i], ..Default::default() }
     }
     fn act(&mut self, i: usize, act: ParamAct) {
-        self.acts.push((i, act));
+        self.acts.push((self.at[i], act));
     }
     fn group_name(&self, g: &str) -> String {
         GROUPS.iter().find(|e| e.0 == g).map_or(g, |e| pick(e.1, e.2)).into()
@@ -1081,6 +1157,8 @@ pub fn body(ui: &mut Ui, s: &mut Session) {
         crate::keyboard::section(ui, s);
         crate::ingest_presets::section(ui, s);
         crate::workspaces::section(ui, s);
+        crate::surfaces::section(ui, s);
+        crate::outside::sections(ui, s);
         crate::macros::section(ui, s);
         crate::manual::section(ui, s);
     });
@@ -1311,7 +1389,7 @@ mod tests {
         let v = list(&old);
         assert_eq!(v.len(), DEFS.len());
         let theirs: Vec<&str> = v.iter().filter(|x| x["consent"] == true).filter_map(|x| x["id"].as_str()).collect();
-        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_scopes", "agent_folders", "agent_http", "agent_port"]);
+        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "links", "hooks", "capture", "mcp_remote", "mcp_remote_port"]);
         // what is read can be written back
         for x in &v {
             let m = serde_json::Map::from_iter([(x["id"].as_str().unwrap().to_string(), x["value"].clone())]);

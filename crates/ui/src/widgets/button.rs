@@ -93,8 +93,24 @@ impl<'a> Button<'a> {
         self.busy = verb;
         self
     }
+    fn measure(&self) -> (f32, f32, f32) {
+        match self.size {
+            CtlSize::S => (dim::CTL_S, 8.0, 44.0),
+            CtlSize::M => (dim::CTL, 10.0, 56.0),
+            CtlSize::L => (dim::CTL_L, 14.0, 72.0),
+        }
+    }
+    /// As wide as its name in the language that is shown: for a place that is not as wide as it happens to be in English.
+    pub fn wide(&self, ui: &mut Ui) -> f32 {
+        let name = self.cmd.map(|c| (ui.cmds.label(c).to_string(), ui.cmds.get(c).map_or("", |d| d.icon)));
+        let (text, icon) = name.as_ref().map_or((self.cap.text, self.icon), |n| (&*n.0, if self.icon.is_empty() { n.1 } else { self.icon }));
+        let (_, pad, min) = self.measure();
+        let w = ui.draw.text.width(text, T11.weight(if self.kind == ButtonKind::Primary { 600 } else { 500 })).ceil();
+        (w + if icon.is_empty() { 0.0 } else { 20.0 } + 2.0 * pad).max(min)
+    }
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = ui.theme;
+        let (h, pad, min) = self.measure();
         let mut a = self.a;
         let (mut on, mut icon) = (self.on, self.icon);
         let (name, reason, desc);
@@ -124,11 +140,6 @@ impl<'a> Button<'a> {
                 a.tip = called;
             }
         }
-        let (h, pad, min) = match self.size {
-            CtlSize::S => (dim::CTL_S, 8.0, 44.0),
-            CtlSize::M => (dim::CTL, 10.0, 56.0),
-            CtlSize::L => (dim::CTL_L, 14.0, 72.0),
-        };
         let weight = if self.kind == ButtonKind::Primary { 600 } else { 500 };
         let f = T11.weight(weight);
         let tw = ui.draw.text.width(text, f).ceil();
@@ -169,7 +180,10 @@ impl<'a> Button<'a> {
                 ui.draw.text_in(c, v, f, ink, Align::Left);
             }
             None => {
-                let w = (tw + iw).min(r.w - 2.0 * (pad - 4.0));
+                // (a name that has no room beside its icon stands alone: the words say more)
+                let room = r.w - 2.0 * (pad - 4.0);
+                let (iw, icon) = if tw + iw > room && tw > 0.0 && tw <= room { (0.0, "") } else { (iw, icon) };
+                let w = (tw + iw).min(room);
                 let mut c = r.centered(w, r.h);
                 if !icon.is_empty() {
                     let i = c.cut_l(14.0);

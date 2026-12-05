@@ -1,6 +1,7 @@
 //! Commands of the registry turned into calls of `pn-commands` (G-16, G-69). Each area is one file: a command that is not handled in any of them
 //! says so instead of doing nothing (G-73).
 pub mod answer;
+pub mod arrange;
 pub mod audio;
 pub mod bus;
 pub mod cut;
@@ -35,7 +36,7 @@ use crate::session::Session;
 use pn_ui::prelude::{CmdPhase, Ui, tr};
 
 pub type Handler = fn(&mut Session, &mut Ui, &str, CmdPhase) -> bool;
-const AREAS: [Handler; 22] = [crate::settle::run, crate::trims::run, cutting::run, outline::run, trimming::run, title::run, range::run, everyday::run, time::run, multicam::run, trans::run, cut::run, keyframe::run, object::run, grade::run, vision::run, speech::run, story::run, audio::run, media::run, document::run, view::run];
+const AREAS: [Handler; 23] = [crate::settle::run, crate::trims::run, arrange::run, cutting::run, outline::run, trimming::run, title::run, range::run, everyday::run, time::run, multicam::run, trans::run, cut::run, keyframe::run, object::run, grade::run, vision::run, speech::run, story::run, audio::run, media::run, document::run, view::run];
 
 /// States that buttons, menus and the palette show: availability with a reason, on/off, labels with a direction. Once per frame, before the panels.
 pub fn update(s: &mut Session, ui: &mut Ui) {
@@ -56,6 +57,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     document::update(s, ui);
     view::update(s, ui);
     vision::update(s, ui);
+    arrange::update(s, ui);
     mend::update(s, ui);
     outline::update(s, ui);
     speech::update(s, ui);

@@ -5,6 +5,7 @@
 use super::*;
 use crate::claims::{self, Claim, Turn, Who};
 use crate::merge3::{Conflict, Side};
+use crate::named;
 use crate::origins::Origin;
 use crate::ways;
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ const BUSY: Duration = Duration::from_secs(2);
 /// replaces: a save that dies in the middle leaves one of the two). Beside it the film as that save wrote it
 /// (`saved-<hash>.pounce`), for whoever has not seen it. Anything else in the place of the film was written by something that does not share it (an older copy
 /// that was put back, a version before, another program): it is a state of its own, and what it changed of that save is asked.
+/// `named`: which of these saves kept the snapshots of everybody. Versions up to 0.4 write those of their own only: that one is missing in what they saved says nothing.
 const SAVED: &str = "saved";
 fn copy_of(dir: &Path, hash: u64) -> PathBuf {
     dir.join(format!("saved-{hash:016x}.pounce"))
@@ -199,9 +201,16 @@ impl Shared {
         let h = |k: &str| v[k].as_str().and_then(|x| u64::from_str_radix(x, 16).ok());
         Some((h("hash")?, h("was")))
     }
-    fn say_saved(&self, hash: u64, was: Option<u64>) -> std::io::Result<()> {
+    /// `own`: a save of this version.
+    fn say_saved(&self, hash: u64, was: Option<u64>, own: bool) -> std::io::Result<()> {
         let hex = |x: u64| format!("{x:016x}");
-        claims::put(&self.dir.join(SAVED), json!({"pounce": "saved", "hash": hex(hash), "was": was.map(hex)}).to_string().as_bytes())
+        let named: Vec<String> = [Some(hash), was].into_iter().flatten().filter(|h| own && *h == hash || self.keeps_named(*h)).map(hex).collect();
+        claims::put(&self.dir.join(SAVED), json!({"pounce": "saved", "hash": hex(hash), "was": was.map(hex), "named": named}).to_string().as_bytes())
+    }
+    /// Who saved this brought in the snapshots of the others first: what is missing in it was removed.
+    fn keeps_named(&self, hash: u64) -> bool {
+        let v: Option<serde_json::Value> = claims::text_of(&self.dir.join(SAVED)).and_then(|t| serde_json::from_str(&t).ok());
+        v.is_some_and(|v| v["named"].as_array().is_some_and(|l| l.iter().any(|x| x.as_str() == Some(&format!("{hash:016x}")))))
     }
     /// Before a save of those who share it takes the place of the film: the film as it is written, for whoever has not seen it, and that it is going to be that
     /// (beside what their last save wrote, which it is while this one is not over). Returns both.
@@ -211,7 +220,7 @@ impl Shared {
         let put = || -> std::io::Result<()> {
             claims::put(&copy_of(&self.dir, hash), bytes)?;
             fault::step("saved");
-            self.say_saved(hash, was)
+            self.say_saved(hash, was, true)
         };
         put().with_context(|| format!("cannot save {}: {} cannot be written", self.film.display(), self.dir.display()))?;
         fault::step("saved");
@@ -220,7 +229,7 @@ impl Shared {
     /// The save (`hash`) did not take the place of the film: what was saved last is what it was, and what it wrote beside goes.
     pub(super) fn not_saved(&self, hash: u64, was: Option<u64>, turn: bool) {
         if let Some(w) = was.filter(|_| turn) {
-            let _ = self.say_saved(w, None);
+            let _ = self.say_saved(w, None, false);
         }
         if self.last_save().is_none_or(|l| l.0 != hash && l.1 != Some(hash)) {
             let _ = std::fs::remove_file(copy_of(&self.dir, hash));
@@ -237,12 +246,12 @@ impl Shared {
             && (w.is_some() || h != hash)
             && (hash == h || Some(hash) == w || self.of_ours(hash))
         {
-            let _ = self.say_saved(hash, None);
+            let _ = self.say_saved(hash, None, false);
         }
     }
     /// The film is what a save of those who share it wrote (`hash`; its copy is there): it says so, and what earlier ones wrote goes.
     pub(super) fn saved(&self, hash: u64) {
-        if self.say_saved(hash, None).is_ok() {
+        if self.say_saved(hash, None, true).is_ok() {
             self.known.lock().0 = Some(hash);
             fault::step("saved");
             for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
@@ -717,7 +726,9 @@ impl Document {
                 let film = self.path().unwrap_or_default();
                 return Err(NoCommonState(format!("what is in {} now does not come from what it was: an older copy, or another project, was put in its place. Nothing was written. project(op=save, overwrite=true) puts what is open there (what is there is kept), project(op=save_as) writes another file, project(op=open) reads it again", film.display())).into());
             }
-            let mut j = ways::join_as(&base, &cur, &theirs, &who, strange.is_some())?;
+            // (who does not bring in the snapshots of others has removed none: the film has lost them, and what is open here has not)
+            let there = (strange.is_some() || !s.keeps_named(disk.seen().hash)).then(|| Project { snapshots: named::lent(&theirs.snapshots, &base.snapshots), ..theirs.clone() });
+            let mut j = ways::join_as(&base, &cur, there.as_ref().unwrap_or(&theirs), &who, strange.is_some())?;
             if let Some(e) = refused.into_inner() {
                 bail!(e)
             }

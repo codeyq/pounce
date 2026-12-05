@@ -390,6 +390,6 @@ fn history(ui: &mut Ui, s: &mut Session, r: Rect, nine: bool, target: f32, limit
         ui.tooltip(&o, &tc, None, Some(&sub));
     }
     ui.node(id, "history", g, Role::Canvas, tr("loud.history").text, |n| {
-        n.value(format!("{:.1} s", len));
+        n.value(num!("{:.1} s", len));
     });
 }

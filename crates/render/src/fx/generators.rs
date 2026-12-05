@@ -15,6 +15,12 @@ pub(crate) fn generator(cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderIn
         },
         false => None,
     };
+    if l.clip.generator.starts_with(pn_model::plugins::OFX) {
+        return match ofx::generated(c, l, info) {
+            Some(t) => Ok(t),
+            None => solid(c, [0.0; 4]),
+        };
+    }
     let Some(s) = schemas::generator(&l.clip.generator) else {
         info.warn("fx", format!("unknown generator '{}'", l.clip.generator));
         return solid(c, [0.0; 4]);
@@ -77,7 +83,7 @@ pub(crate) fn generator(cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderIn
         }
         "palette" => palette(c, &p),
         // it is heard, not seen
-        "tone" => solid(c, [0.0; 4]),
+        "tone" | "ltc" => solid(c, [0.0; 4]),
         k => bail!("generator '{k}' is not implemented"),
     }
 }

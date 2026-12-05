@@ -89,9 +89,9 @@ impl Writer {
         ensure!(std::fs::symlink_metadata(path).is_err(), "{} is there already; choose another name, nothing is written over", path.display());
         Ok(Writer { out: Output::create(path, Taken::Fail)?, done: vec![], at: 0, buf: vec![0; 1 << 20] })
     }
-    /// In place of the file that is there, when it is complete.
+    /// In place of the file that is there now, when it is complete (what comes to its place meanwhile stays, and this one gets a number).
     pub fn over(path: &Path) -> Result<Writer> {
-        Ok(Writer { out: Output::create(path, Taken::Replace)?, done: vec![], at: 0, buf: vec![0; 1 << 20] })
+        Ok(Writer { out: Output::create(path, Taken::Only(Seen::of(path)))?, done: vec![], at: 0, buf: vec![0; 1 << 20] })
     }
     /// Adds a file of a known size; `step` is told about the bytes that were written and may stop it. Returns its xxHash64.
     pub fn add(&mut self, name: &str, size: u64, src: &mut dyn Read, step: &mut dyn FnMut(u64) -> Result<()>) -> Result<String> {

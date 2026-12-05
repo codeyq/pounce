@@ -49,6 +49,8 @@ pub(crate) const MISSING: &[&str] = &["freeze", "bounce", "repeat"];
 const TILT: &[&str] = &["linear", "ellipse"];
 const FOCUS: &[&str] = &["off", "linear", "ellipse", "depth"];
 const DEPTH_VIEW: &[&str] = &["map", "matte"];
+/// `classic` is how it was before `precise` came: an effect that does not say it (a film of then) looks as it did. New ones are `precise` (`schemas::begin`).
+const FRINGES: &[&str] = &["classic", "precise"];
 const FOCUS_BY: &[&str] = &["point", "distance"];
 const RAYS_FROM: &[&str] = &["point", "direction"];
 const RAYS_OF: &[&str] = &["highlights", "coverage", "outlines"];
@@ -158,6 +160,8 @@ static TIMER: [ParamDef; 8] = [
     on("plate", "Plate", "底板", false, "timer"),
 ];
 static BT2111: [ParamDef; 1] = [ch("signal", "Signal", "信号", &["hlg", "pq", "pq_full"], 0, "generator")];
+/// LTC of SMPTE ST 12-1 that says the timecode of the timeline where it plays; -18 dBFS as a tone.
+static LTC: [ParamDef; 1] = [f("level", "Level", "电平", -18., [-60., 0.], [-40., 0.], "dBFS", "generator")];
 static TONE: [ParamDef; 2] = [f("hz", "Frequency", "频率", 1000., [10., 20000.], [20., 10000.], "Hz", "generator"), f("level", "Level", "电平", -18., [-120., 0.], [-40., 0.], "dBFS", "generator")];
 static PALETTE: [ParamDef; 11] = [
     int("count", "Colors", "颜色数", 5., [1., 8.], "palette"),
@@ -190,6 +194,7 @@ pub static GENERATORS: &[ParamSchema] = table! {
     "bt2111_bars", "BT.2111 HDR Bars", "BT.2111 HDR 彩条", "test", GENERATIVE | PIXELWISE, BT2111;
     "palette", "Color Palette", "配色", "color", GENERATIVE | PIXELWISE | ALPHA, PALETTE;
     "tone", "Test Tone", "测试音", "test", GENERATIVE | ALPHA, TONE;
+    "ltc", "LTC Timecode", "LTC 时间码", "utility", GENERATIVE | ALPHA, LTC;
 };
 
 // ------------------------------------------------------------------ video effects: blur & sharpen
@@ -374,6 +379,22 @@ static LENS_FLARE: [ParamDef; 11] = [
     col("color", "Tint Color", "着色", WHITE, "flare"), pct("ghosts", "Ghosts", "鬼影", 60., "elements"), pct("streak", "Streak", "光条", 60., "elements"), pct("glare", "Glare", "眩光", 60., "elements"),
     on("occlusion", "Hidden by What Is Dark", "被暗部遮挡", false, "occlusion"), unit("threshold", "Light From", "光源亮度", 0.6, "occlusion"), MIX,
 ];
+/// Diffraction of an aperture of blades (fx-optics): its size is the radius of the first dark ring of green light about a point, as a round opening as wide
+/// as between the blades makes it.
+static DIFFRACTION: [ParamDef; 9] = [
+    int("blades", "Blades", "叶片数", 6., [3., 16.], "aperture"), pct("roundness", "Roundness", "圆度", 0., "aperture"), ang("rotation", "Rotation", "旋转", 0., "aperture"),
+    f("size", "Size", "大小", 2., [0.5, 40.], [1., 12.], "px@1080", "diffraction"), f("reach", "Reach", "范围", 300., [20., 2000.], [50., 800.], "px@1080", "diffraction"),
+    f("amount", "Amount", "强度", 100., [0., 1000.], [0., 300.], "%", "diffraction"), f("threshold", "Light From", "光源亮度", 0.8, [0., 64.], [0., 8.], "", "diffraction"),
+    pct("dispersion", "Colour Spread", "色散", 100., "diffraction"), MIX,
+];
+/// Reflections between the surfaces of a lens, of what is bright in the picture (fx-optics).
+static REFLECTIONS: [ParamDef; 9] = [
+    ch("lens", "Lens", "镜头", REFLECTING, 0, "reflections"), f("amount", "Amount", "强度", 100., [0., 1000.], [0., 300.], "%", "reflections"),
+    f("threshold", "Light From", "光源亮度", 0.8, [0., 64.], [0., 8.], "", "reflections"), f("spread", "Spacing", "间距", 100., [0., 400.], [25., 200.], "%", "reflections"),
+    f("size", "Size", "大小", 100., [5., 1000.], [25., 300.], "%", "reflections"), pct("dispersion", "Colour Spread", "色散", 50., "reflections"),
+    col("color", "Tint Color", "着色", WHITE, "reflections"), pt("center", "Optical Center", "光学中心", [0.5, 0.5], "reflections"), MIX,
+];
+pub const REFLECTING: &[&str] = &["spherical", "anamorphic", "vintage"];
 static INNER_SHADOW: [ParamDef; 7] = [
     col("color", "Color", "颜色", BLACK, "shadow"), pct("opacity", "Opacity", "不透明度", 60., "shadow"), ang("angle", "Angle", "角度", 135., "shadow"), px("distance", "Distance", "距离", 12., 2000., 200., "shadow"), px("blur", "Blur", "模糊", 16., 500., 100., "shadow"), pct("spread", "Spread", "扩展", 0., "shadow"), MIX,
 ];
@@ -385,9 +406,10 @@ static MATTE_TOOLS: [ParamDef; 11] = [
     f("grow", "Shrink / Grow", "收缩/扩展", 0., [-100., 100.], [-30., 30.], "px@1080", "matte"), unit("low", "Choke Black", "黑位收紧", 0., "matte"), unit("high", "Choke White", "白位收紧", 1., "matte"), px("blur", "Blur", "模糊", 0., 400., 60., "matte"), f("gamma", "Matte Gamma", "遮罩伽马", 1., [0.05, 16.], [0.2, 3.], "", "matte"),
     on("invert", "Invert", "反转", false, "matte"), col("screen", "Screen", "幕布颜色", [0.1, 0.75, 0.25, 1.], "spill"), pct("despill", "Despill", "去溢色", 0., "spill"), ch("despill_by", "Limit by", "溢色限制", &["max", "average"], 0, "spill"), ch("view", "View", "查看", VIEW, 0, "output"), MIX,
 ];
-static CHROMATIC_CORRECTION: [ParamDef; 7] = [
+static CHROMATIC_CORRECTION: [ParamDef; 8] = [
     f("red", "Red", "红", 0., [-100., 100.], [-10., 10.], "px@1080", "fringe"), f("blue", "Blue", "蓝", 0., [-100., 100.], [-10., 10.], "px@1080", "fringe"), CENTER,
-    pct("purple", "Remove Purple Fringes", "去紫边", 0., "defringe"), pct("green", "Remove Green Fringes", "去绿边", 0., "defringe"), px("radius", "Fringe Width", "色边宽度", 6., 60., 30., "defringe"), MIX,
+    pct("purple", "Remove Purple Fringes", "去紫边", 0., "defringe"), pct("green", "Remove Green Fringes", "去绿边", 0., "defringe"), px("radius", "Fringe Width", "色边宽度", 6., 60., 30., "defringe"),
+    ch("method", "Method", "方法", FRINGES, 0, "fringe"), MIX,
 ];
 
 // ------------------------------------------------------------------ appended: depth, artistic looks, time, warps by hand, recovered detail
@@ -458,6 +480,7 @@ static PATCH: [ParamDef; 8] = [
     pt("from", "Taken From", "取自", [0.5, 0.5], "patch"), on("follow", "Follow the Outline", "跟随轮廓", true, "patch"), pct("match", "Match Surroundings", "匹配周围", 100., "patch"), px("feather", "Feather", "羽化", 8., 200., 60., "patch"),
     f("scale", "Scale", "缩放", 1., [0.1, 8.], [0.25, 4.], "", "patch"), ang("rotation", "Rotation", "旋转", 0., "patch"), bi("exposure", "Brightness", "亮度", 0., "patch"), MIX,
 ];
+static RETOUCH: [ParamDef; 2] = [txt("spots", "Spots", "修饰点", "retouch"), MIX];
 static REPAIR_FRAME: [ParamDef; 3] = [on("active", "Replace", "替换", false, "frame"), ch("by", "By", "方式", REPAIR_BY, 0, "frame"), MIX];
 static REMOVE: [ParamDef; 8] = [
     ch("what", "Remove", "移除", REMOVED, 0, "remove"), ch("fill", "Fill From", "填充自", FILLED, 0, "remove"), int("frames", "Frames Away", "最远帧数", 24., [1., 120.], "remove"), int("looks", "Frames Looked At", "查看帧数", 5., [1., 8.], "remove"),
@@ -603,4 +626,7 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "sky", "Sky Replacement", "天空替换", "light", ANIMATES, SKY;
     "face", "Face Retouch", "人脸精修", "restore", 0, FACE;
     "relight", "Relight", "重新打光", "light", ALPHA, RELIGHT;
+    "optics_diffraction", "Aperture Diffraction", "光圈衍射", "light", 0, DIFFRACTION;
+    "optics_reflections", "Lens Reflections", "镜头反射", "light", 0, REFLECTIONS;
+    "retouch", "Retouch", "修饰", "restore", 0, RETOUCH;
 };

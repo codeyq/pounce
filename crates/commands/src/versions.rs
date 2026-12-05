@@ -300,13 +300,15 @@ pub fn bring_back(p: &mut Project, old: Project) {
 }
 /// What an archive has made so far; dropped before it is complete, all of it goes.
 struct Made {
-    files: Vec<PathBuf>,
+    /// Which files they are: what has the name of one by then may be another's.
+    files: Vec<(PathBuf, Seen)>,
     /// In the order they were made.
     dirs: Vec<PathBuf>,
 }
 impl Made {
     fn dir(&mut self, d: &Path) -> Result<()> {
         let missing: Vec<&Path> = d.ancestors().take_while(|d| !d.exists()).collect();
+        pn_base::ground::file(d)?;
         for d in missing.into_iter().rev() {
             std::fs::create_dir(d).with_context(|| format!("cannot create {}", d.display()))?;
             self.dirs.push(d.into());
@@ -317,8 +319,8 @@ impl Made {
 }
 impl Drop for Made {
     fn drop(&mut self) {
-        for f in self.files.drain(..) {
-            let _ = std::fs::remove_file(f);
+        for (f, is) in self.files.drain(..) {
+            let _ = is.remove_exactly(&f);
         }
         // only what is empty then
         for d in self.dirs.drain(..).rev() {
@@ -382,8 +384,13 @@ pub fn not_archived(p: &Project, media: bool) -> Vec<String> {
     out
 }
 /// One file, as long as it is wanted.
-fn copy(f: &Path, to: &Path, dir: &Path, ctx: &Ctx) -> Result<()> {
+fn copy(f: &Path, to: &Path, dir: &Path, ctx: &Ctx, made: &mut Made) -> Result<()> {
+    let was = std::fs::symlink_metadata(to).is_ok();
     let r = sys::copy_file(f, to, &|| !(ctx.cancelled)());
+    // (also a part of one; never what lay there)
+    if !was && r.as_ref().err().is_none_or(|e| e.kind() != std::io::ErrorKind::AlreadyExists) {
+        made.files.extend(Seen::of(to).map(|s| (to.into(), s)))
+    }
     ensure!(r.is_ok() || !(ctx.cancelled)(), "cancelled; nothing is left in {}", dir.display());
     r.with_context(|| format!("cannot copy {}", f.display()))
 }
@@ -424,8 +431,7 @@ fn archive_into(p: &Project, dir: &Path, media: bool, ctx: &Ctx, made: &mut Made
         let name = file_name(&f.to_string_lossy()).to_string();
         // under a name of its own first: what comes into the folder meanwhile is not written over
         let part = store.join(format!(".{}.part", pn_model::new_uuid()));
-        made.files.push(part.clone());
-        copy(f, &part, dir, ctx)?;
+        copy(f, &part, dir, ctx, made)?;
         let mut to = store.join(&name);
         let mut k = 2;
         loop {
@@ -436,8 +442,9 @@ fn archive_into(p: &Project, dir: &Path, media: bool, ctx: &Ctx, made: &mut Made
             }
             k += 1;
         }
-        made.files.pop();
-        made.files.push(to.clone());
+        if let Some(l) = made.files.last_mut() {
+            l.0 = to.clone()
+        }
         done += n;
         placed.push((f.clone(), to));
     }
@@ -458,8 +465,7 @@ fn archive_into(p: &Project, dir: &Path, media: bool, ctx: &Ctx, made: &mut Made
             ensure!(!(ctx.cancelled)(), "cancelled; nothing is left in {}", dir.display());
             (ctx.progress)(done as f64 / total.max(1) as f64, file_name(&f.to_string_lossy()));
             let Some(n) = f.file_name() else { continue };
-            made.files.push(to.join(n));
-            copy(f, &to.join(n), dir, ctx)?;
+            copy(f, &to.join(n), dir, ctx, made)?;
             done += size(f);
             count += 1;
         }

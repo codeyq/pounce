@@ -1,6 +1,7 @@
 //! States that were given a name, in the project file; and copies of single timelines that are kept as they change.
 use super::*;
-use crate::steps::{apply, diff as delta};
+pub(super) use pn_model::named::hash;
+use pn_model::named::{chain, diff as delta, readable};
 use pn_model::{Snapshot, new_uuid};
 
 pub(super) fn tools() -> Vec<ToolDef> {
@@ -25,21 +26,6 @@ pub(super) fn content(p: &Project) -> Result<Value> {
         }
     }
     Ok(v)
-}
-/// What a state is recognised by, whatever the order of its fields: a difference that is applied puts a new one at the end.
-pub(super) fn hash(v: &Value) -> String {
-    fn walk(v: &Value, h: u64) -> u64 {
-        match v {
-            Value::Object(o) => {
-                let mut keys: Vec<&String> = o.keys().collect();
-                keys.sort_unstable();
-                keys.into_iter().fold(hash64(b"{", h), |h, k| walk(&o[k], hash64(k.as_bytes(), h)))
-            }
-            Value::Array(a) => a.iter().fold(hash64(format!("[{}", a.len()).as_bytes(), h), |h, x| walk(x, h)),
-            x => hash64(x.to_string().as_bytes(), h),
-        }
-    }
-    format!("{:016x}", walk(v, 0))
 }
 /// What a step of the history is recognised by: everything undo brings back. Not the file it is kept in, and what only this session knows.
 /// `by_file`: in this history there are states that nobody named, which are called like their file.
@@ -66,82 +52,22 @@ pub(super) fn named_by_file(doc: &Document) -> bool {
     doc.any_unnamed()
 }
 fn values(p: &Project) -> Result<Vec<Value>> {
-    let mut out: Vec<Value> = vec![];
-    for s in &p.snapshots {
-        let mut d = Value::clone(&s.state);
-        let v = match out.last() {
-            None => d,
-            Some(l) => {
-                let mut v = l.clone();
-                apply(&mut v, &mut d).with_context(|| format!("snapshot '{}' is damaged", s.name))?;
-                v
-            }
-        };
-        ensure!(hash(&v) == s.hash, "snapshot '{}' is damaged: it is not the state that was kept", s.name);
-        out.push(v);
+    let v = readable(&p.snapshots);
+    if let Some(s) = p.snapshots.get(v.len()) {
+        bail!("snapshot '{}' is damaged: it is not the state that was kept", s.name)
     }
-    Ok(out)
+    Ok(v)
 }
 /// Snapshots that cannot be read: (index, why). Those behind one that cannot be read cannot either.
 pub(super) fn problems(p: &Project) -> Vec<(usize, String)> {
-    let mut last: Option<Value> = None;
-    for (i, s) in p.snapshots.iter().enumerate() {
-        let mut d = Value::clone(&s.state);
-        let v = match &last {
-            None => Ok(d),
-            Some(l) => {
-                let mut v = l.clone();
-                apply(&mut v, &mut d).map(|_| v)
-            }
-        };
-        match v {
-            Ok(v) if hash(&v) == s.hash => last = Some(v),
-            _ => return vec![(i, format!("the snapshot '{}' is damaged: it is not the state that was kept", s.name))],
-        }
-    }
-    vec![]
-}
-fn store(p: &mut Project, list: Vec<(Snapshot, Value)>) {
-    let mut last: Option<Value> = None;
-    p.snapshots = list
-        .into_iter()
-        .map(|(mut s, v)| {
-            s.state = Arc::new(match &last {
-                None => v.clone(),
-                Some(l) => delta(l, &v),
-            });
-            last = Some(v);
-            s
-        })
-        .collect();
+    let i = readable(&p.snapshots).len();
+    p.snapshots.get(i).map(|s| (i, format!("the snapshot '{}' is damaged: it is not the state that was kept", s.name))).into_iter().collect()
 }
 /// The project with one more snapshot of itself.
 pub(super) fn marked(p: &Project, name: &str) -> Result<Project> {
     let mut q = Project::clone(p);
     add(&mut q, name, "")?;
     Ok(q)
-}
-/// Snapshots of `from` (`come`) beside those of `p`, without some (`go`).
-pub(super) fn joined(p: &mut Project, from: &Project, come: &std::collections::BTreeSet<String>, go: &std::collections::BTreeSet<String>) -> Result<()> {
-    if come.is_empty() && !p.snapshots.iter().any(|s| go.contains(&s.uid)) {
-        return Ok(());
-    }
-    let of = |p: &Project| -> Result<Vec<(Snapshot, Value)>> { Ok(p.snapshots.iter().cloned().zip(values(p)?).collect()) };
-    let mut all: Vec<(Snapshot, Value)> = of(p)?.into_iter().filter(|(s, _)| !go.contains(&s.uid)).collect();
-    all.extend(of(from)?.into_iter().filter(|(s, _)| come.contains(&s.uid)));
-    all.sort_by_key(|(s, _)| s.at);
-    // (two of one name are told apart)
-    let mut seen = std::collections::BTreeSet::new();
-    for (s, _) in &mut all {
-        let name = s.name.clone();
-        let mut n = 2;
-        while !seen.insert(s.name.clone()) {
-            s.name = format!("{name} {n}");
-            n += 1
-        }
-    }
-    store(p, all);
-    Ok(())
 }
 /// Snapshots of `from` that `p` does not have.
 pub(super) fn take_over(p: &mut Project, from: &Project) {
@@ -245,7 +171,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 v.remove(i);
                 let mut s = std::mem::take(&mut p.snapshots);
                 s.remove(i);
-                store(p, s.into_iter().zip(v).collect());
+                p.snapshots = chain(s.into_iter().zip(v).collect());
                 Ok(())
             })?;
             with(info, json!({"removed": name}))

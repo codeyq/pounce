@@ -155,30 +155,33 @@ fn the_language_is_switched_while_it_runs() {
             .collect()
     };
     // opened in it
-    let fresh: Vec<_> = [Lang::En, Lang::Zh].into_iter().map(|l| all(&mut Rig::new(Some(l)))).collect();
+    let fresh: Vec<_> = Lang::ALL.into_iter().map(|l| all(&mut Rig::new(Some(l)))).collect();
     // (the language of the thread is nobody's: the setting decides)
     let mut r = Rig::new(None);
     let mut bad = vec![];
-    for (n, (id, lang)) in [("en", Lang::En), ("zh", Lang::Zh), ("en", Lang::En)].into_iter().enumerate() {
+    let order = [("en", Lang::En), ("zh", Lang::Zh), ("ja", Lang::Ja), ("ko", Lang::Ko), ("es", Lang::Es), ("fr", Lang::Fr), ("de", Lang::De), ("en", Lang::En)];
+    for (n, (id, lang)) in order.into_iter().enumerate() {
         r.person("prefs", json!({"op": "set", "values": {"language": id}})).unwrap();
         r.settle();
         assert_eq!(pn_ui::i18n::lang(), lang);
         // the next frames, on the page that was open
         let now = r.words();
-        let there = &fresh[(lang == Lang::Zh) as usize][if n == 0 { 0 } else { 2 }];
+        let there = &fresh[lang as usize][if n == 0 { 0 } else { 2 }];
         let differ = |a: &BTreeMap<String, (String, String)>, b: &BTreeMap<String, (String, String)>| -> Vec<String> {
             a.iter().filter(|(p, w)| b.get(*p).is_some_and(|x| x != *w)).map(|(p, w)| format!("{p}: {w:?}, not {:?}", b[p])).collect()
         };
         assert!(now.len() > 80, "{}", now.len());
         bad.extend(differ(&now, there).into_iter().map(|x| format!("{id}, at once: {x}")));
         for (k, page) in all(&mut r).iter().enumerate() {
-            bad.extend(differ(page, &fresh[(lang == Lang::Zh) as usize][k]).into_iter().map(|x| format!("{id} {}: {x}", pages[k].id())));
+            bad.extend(differ(page, &fresh[lang as usize][k]).into_iter().map(|x| format!("{id} {}: {x}", pages[k].id())));
         }
     }
     // it is another language: the two windows have hardly a word in common
-    let same = fresh[0][0].iter().filter(|(p, w)| !w.0.is_empty() && fresh[1][0].get(*p) == Some(w)).count();
     let words = fresh[0][0].values().filter(|w| !w.0.is_empty()).count();
-    assert!(words > 80 && same * 3 < words, "{same} of {words} are the same in both");
+    for l in Lang::ALL.into_iter().skip(1) {
+        let same = fresh[0][0].iter().filter(|(p, w)| !w.0.is_empty() && fresh[l as usize][0].get(*p) == Some(w)).count();
+        assert!(words > 80 && same * 3 < words, "{same} of {words} are the same in English and {}", l.code());
+    }
     assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.join("\n"));
 }
 // ------------------------------------------------------------------ ui-keymap-editor

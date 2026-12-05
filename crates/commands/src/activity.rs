@@ -26,6 +26,8 @@ pub struct Op {
     /// Serial of the history state before and after; equal when nothing changed.
     pub before: u64,
     pub after: u64,
+    /// What somebody is asked about, whole: the answer is for that and nothing else.
+    pub about: Arc<question::Question>,
     started: Instant,
 }
 impl Op {
@@ -44,6 +46,7 @@ impl Op {
             read_only: t.read_only,
             before: serial,
             after: serial,
+            about: Default::default(),
             started: Instant::now(),
         }
     }
@@ -58,12 +61,18 @@ impl Op {
 pub trait Gate: Send + Sync {
     /// Blocks while a person decides; Err says why the call did not run and what to do.
     fn admit(&self, op: &Op, args: &Value, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()>;
+    /// What the person is asked about for this call, a word for each: what was asked about for the whole of a call is not asked about again for its parts.
+    fn asks(&self, _client: &str, _tool: &str, _args: &Value) -> Vec<String> {
+        vec![]
+    }
     /// What an agent gets that does something which needs this right now: "allowed", "asked" or "refused".
     fn state(&self, _client: &str, _right: rights::Right) -> &'static str {
         "asked"
     }
+    /// Nothing is allowed to this agent any more: another one may come under its name.
+    fn forget(&self, _client: &str) {}
     /// Something that needs rights was reached by operating the interface (a click, a word typed into the palette): does this agent have them?
-    fn through(&self, _client: &str, needs: &[(rights::Right, String)]) -> Result<()> {
+    fn through(&self, _client: &str, needs: &[Need]) -> Result<()> {
         bail!("an agent cannot {} by operating the interface", rights::words(needs))
     }
 }
@@ -75,31 +84,56 @@ pub struct Activity {
     rev: AtomicU64,
     gate: RwLock<Option<Arc<dyn Gate>>>,
     listener: RwLock<Option<Listener>>,
-    /// Calls that were admitted and have not run yet.
-    tickets: Mutex<HashSet<u64>>,
+    /// Questions that were answered ahead of their call (`Question::mark`).
+    tickets: Mutex<HashSet<String>>,
     /// What the person consented to and has not been done yet: (agent, change, when).
     consents: Mutex<Vec<(String, String, Instant)>>,
     /// Who operates the interface at this moment when it is not the person: "agent:name".
     driver: Mutex<String>,
+    /// The thread of the window: nobody can answer a question while that waits.
+    window: Mutex<Option<std::thread::ThreadId>>,
 }
 thread_local! {
+    /// Who started what runs on this thread, when the interface has put it there (`for_driver`).
+    static DRIVER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// The call of an agent that runs on this thread.
-    static MAY: std::cell::RefCell<May> = const { std::cell::RefCell::new(May { needs: vec![], by: String::new(), told: vec![], said: vec![] }) };
+    static MAY: std::cell::RefCell<May> = const { std::cell::RefCell::new(May { needs: vec![], asked: vec![], by: String::new(), told: vec![], said: vec![] }) };
+    /// What those who stand behind a call have for it.
+    static HAVE: std::cell::RefCell<Vec<Word>> = const { std::cell::RefCell::new(vec![]) };
+    /// What stood under a name when somebody was asked about it (`as_read`).
+    static READ: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(vec![]) };
+    /// A script that the person has written runs by their own hand (`own_script`).
+    static MINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-type Need = (rights::Right, String);
+/// By what it came, when it was set up earlier; and who stands behind it: whose hand it is that operates the interface, and everybody who has set up a part of it.
+fn split(who: &str) -> (Option<&str>, Vec<&str>) {
+    let mut l: Vec<&str> = who.split('\n').filter(|w| !w.is_empty()).collect();
+    let way = l.first().and_then(|w| w.strip_prefix("by:"));
+    if way.is_some() {
+        l.remove(0);
+    }
+    (way, l)
+}
+/// Between the names of several agents that have made a thing together.
+pub(crate) const AND: &str = " + ";
+/// The agents of which `doors::maker` speaks.
+pub fn each(names: &str) -> impl Iterator<Item = &str> {
+    names.split(AND).map(str::trim).filter(|n| !n.is_empty())
+}
+use rights::Need;
+/// What an agent has for a call: the right to what it needs, and the person's yes to what they are asked about.
+struct Word(String, Vec<Need>, Vec<String>);
 /// What was foreseen when it was admitted and by whose word; what calls inside of it did of that, and what they said about it.
 #[derive(Default)]
 struct May {
     needs: Vec<Need>,
+    asked: Vec<String>,
     by: String,
     told: Vec<Need>,
     said: Vec<String>,
 }
 /// A consent that was not used by then is none any more.
 const CONSENT: Duration = Duration::from_secs(60);
-fn ticket(ctx: &Ctx, t: &ToolDef, args: &Value) -> u64 {
-    hash64(format!("{}/{}/{args}", ctx.actor, t.name).as_bytes(), 0)
-}
 const KEEP: usize = 2000;
 impl Activity {
     /// Oldest first.
@@ -123,6 +157,13 @@ impl Activity {
         c.retain(|x| x.2.elapsed() < CONSENT);
         c.push((client.into(), change.into(), Instant::now()));
     }
+    /// Nothing is allowed to this agent any more.
+    pub(crate) fn forget(&self, client: &str) {
+        self.consents.lock().retain(|c| c.0 != client);
+        if let Some(g) = self.gate.read().clone() {
+            g.forget(client)
+        }
+    }
     /// Uses up a consent; false = the person was not asked about this change.
     pub(crate) fn granted(&self, client: &str, change: &str) -> bool {
         let mut c = self.consents.lock();
@@ -137,18 +178,67 @@ impl Activity {
     }
     /// The interface is operated by somebody else than the person ("" = it is not).
     pub fn set_driver(&self, who: &str) {
+        *self.window.lock() = Some(std::thread::current().id());
         let mut d = self.driver.lock();
         if *d != who {
             *d = who.into()
         }
     }
-    /// Who operates the interface at this moment: "agent:name", "cli"; empty = the person.
+    /// Who operates the interface at this moment: "agent:name", "cli"; empty = the person. What was set up earlier and runs now (`set_up`) has "by:…" before.
     pub fn operated_by(&self) -> String {
-        self.driver.lock().clone()
+        DRIVER.with_borrow(Clone::clone).unwrap_or_else(|| self.driver.lock().clone())
     }
-    /// The agent that operates the interface at this moment.
+    /// Runs what somebody has set up earlier: a command on a control, the steps of a macro or of a workflow, what a script or a link asks for. It does what whoever
+    /// set it up (`maker`, "agent:name"; empty = the person) and whoever runs it may do, each of them, whatever is wrapped in what (`for_all`); and nothing that is
+    /// the person's own word, whoever that is (`doors::person`, `doors::typed`).
+    pub fn set_up<R>(&self, way: &str, maker: &str, f: impl FnOnce() -> R) -> R {
+        let now = self.operated_by();
+        let (outer, mut who) = split(&now);
+        let names: Vec<String> = maker.strip_prefix("agent:").into_iter().flat_map(each).map(|n| format!("agent:{}", n.replace('\n', " "))).collect();
+        who.extend(names.iter().map(String::as_str));
+        let mut l = vec![format!("by:{}", outer.unwrap_or(way))];
+        who.into_iter().for_each(|w| if !l.iter().any(|x| x == w) { l.push(w.into()) });
+        self.for_driver(l.join("\n"), f)
+    }
+    /// By what this came, when it was set up earlier: "control", "macro", "recipe", "script", "link".
+    pub fn way(&self) -> Option<String> {
+        split(&self.operated_by()).0.map(str::to_string)
+    }
+    /// Work that the interface does off its thread is that of whoever started it, also when somebody else operates the interface by then.
+    pub fn for_driver<R>(&self, who: String, f: impl FnOnce() -> R) -> R {
+        struct Back(Option<String>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                DRIVER.set(self.0.take())
+            }
+        }
+        let _back = Back(DRIVER.replace(Some(who)));
+        f()
+    }
+    /// The agents who stand behind what runs now, beside whoever calls it: who operates the interface, who has set it up.
+    pub fn behind(&self, actor: &str) -> Vec<String> {
+        split(&self.operated_by()).1.into_iter().filter(|w| *w != actor).filter_map(|w| w.strip_prefix("agent:")).map(str::to_string).collect()
+    }
+    /// A call that is nobody's work in the window is not that of whoever operates it at that moment: no more and no less than they may do.
+    pub(crate) fn apart(&self) -> impl Drop + use<> {
+        struct Back(bool);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                if self.0 {
+                    DRIVER.set(None)
+                }
+            }
+        }
+        let other = DRIVER.with_borrow(Option::is_none) && self.window.lock().is_some_and(|w| w != std::thread::current().id());
+        if other {
+            DRIVER.set(Some(String::new()))
+        }
+        Back(other)
+    }
+    /// The same in one name: who it is said to be by.
     pub fn driver(&self) -> Option<String> {
-        self.driver.lock().strip_prefix("agent:").map(str::to_string)
+        let l = self.behind("");
+        (!l.is_empty()).then(|| l.join(AND))
     }
     pub fn set_gate(&self, g: Option<Arc<dyn Gate>>) {
         *self.gate.write() = g
@@ -188,10 +278,19 @@ impl Activity {
     pub(crate) fn admit(&self, app: &App, ctx: &Ctx, t: &'static ToolDef, a: &Args) -> Result<()> {
         let Some(g) = self.gate.read().clone() else { return Ok(()) };
         let serial = app.engine.doc.position().1;
-        let o = Op::new(0, ctx.actor, t, a, serial);
+        // (for what it is now, not for what is put there while somebody is asked)
+        let mut o = Op::new(0, ctx.actor, t, a, serial);
+        if !t.read_only {
+            o.about = Arc::new(question::Question::of(app, &o.client, t.name, a.raw()))
+        }
         match g.admit(&o, a.raw(), ctx.cancelled) {
             Ok(()) => {
-                self.tickets.lock().insert(ticket(ctx, t, a.raw()));
+                let mut k = self.tickets.lock();
+                // (calls that never came)
+                if k.len() > KEEP {
+                    k.clear()
+                }
+                k.insert(o.about.mark().into());
                 Ok(())
             }
             Err(e) => {
@@ -201,32 +300,135 @@ impl Activity {
             }
         }
     }
+    /// Asks whether a call may run, and looks again at all that was asked about before it does: what is another thing by then was not agreed to. (Whoever calls again is
+    /// asked about it as it is.)
+    fn ask(&self, app: &App, g: &dyn Gate, mut o: Op, t: &'static ToolDef, args: &Value, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
+        let client = o.client.clone();
+        if o.about.mark().is_empty() && !t.read_only {
+            o.about = Arc::new(question::Question::of(app, &client, t.name, args))
+        }
+        let q = o.about.clone();
+        g.admit(&o, args, cancelled)?;
+        // (what is said by the arguments alone is what it was; what comes to need a word since has none)
+        if q.needs.is_empty() && q.texts.is_empty() {
+            return Ok(());
+        }
+        if let Some(what) = q.changed(&question::Question::of(app, &client, t.name, args)) {
+            bail!("{}: it is not what the person was asked about any more ({what}). Nothing was done; call again, and they are asked about it as it is", t.name)
+        }
+        Ok(())
+    }
     /// What the gate would say; None = there is no window that could ask.
     pub(crate) fn state(&self, client: &str, right: rights::Right) -> Option<&'static str> {
         Some(self.gate.read().clone()?.state(client, right))
     }
-    /// What the interface does for an agent that operates it is what the agent does: a right that it does not have is not reached that way.
-    pub(crate) fn through(&self, app: &App, tool: &str, args: &Value) -> Result<()> {
-        let Some(client) = self.driver() else { return Ok(()) };
-        let needs = rights::needed(app, tool, args);
-        match self.gate.read().clone().filter(|_| !needs.is_empty()) {
-            Some(g) => g.through(&client, &needs),
-            None => Ok(()),
+    /// The one place where what was set up earlier, or is done by another hand than the person's, is held to what its makers may do. Every call comes through here,
+    /// whoever makes it, however it is wrapped and whatever it is called: everybody who stands behind it (`behind`) needs for it what they would need if they
+    /// called it themselves. The scopes and folders of each are asked for by `call_inner`, beside those of whoever calls.
+    pub(crate) fn for_all(&self, app: &App, ctx: &Ctx, t: &'static ToolDef, a: &Args, f: impl FnOnce() -> Result<Out>) -> Result<Out> {
+        let who = self.behind(ctx.actor);
+        if who.is_empty() || t.read_only || DRY.get() || a.bool("dry_run") == Some(true) {
+            return f();
         }
+        let needs = rights::needed(app, t.name, a.raw());
+        let gate = self.gate.read().clone();
+        let _read = self.as_read(rights::texts(app, t.name, a.raw()));
+        let (mut new, mut by) = (vec![], "the person at this Mac allowed it".to_string());
+        let last = who.join(AND);
+        for client in who {
+            let mut n = needs.clone();
+            let mut k = gate.as_ref().map_or(vec![], |g| g.asks(&client, t.name, a.raw()));
+            HAVE.with_borrow(|h| {
+                let h = || h.iter().filter(|w| w.0 == client);
+                n.retain(|x| !h().any(|w| w.1.contains(x)));
+                k.retain(|x| !h().any(|w| w.2.contains(x)));
+            });
+            match &gate {
+                None => by = rights::unasked(app, &needs)?,
+                _ if n.is_empty() && k.is_empty() => continue,
+                // the hand of an agent in the window, or nobody could answer while this waits: what it has, and no question
+                Some(g) if self.way().is_none() || *self.window.lock() == Some(std::thread::current().id()) => g.through(&client, &n)?,
+                Some(g) => self.ask(app, &**g, Op::new(0, &format!("agent:{client}"), t, a, app.engine.doc.position().1), t, a.raw(), ctx.cancelled)?,
+            }
+            new.push(Word(client, n, k))
+        }
+        struct Back(usize);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                HAVE.with_borrow_mut(|h| h.truncate(self.0))
+            }
+        }
+        let _back = Back(HAVE.with_borrow_mut(|h| {
+            let n = h.len();
+            h.extend(new);
+            n
+        }));
+        let mut out = rights::granting(&needs, f)?;
+        // what was done with it is said where it was done, not by what it was wrapped in (of an agent's own call, by that)
+        if self.way().is_some() && !ctx.actor.starts_with("agent:") && !matches!(t.name, "batch" | "macro" | "command_run" | "script" | "recipe") {
+            rights::tell(app, &format!("agent:{last}"), (t.name, a.raw()), &needs, &by, &mut out.json);
+        }
+        Ok(out)
+    }
+    /// From here on a name that this call says (a macro) is what stands under it now: whoever is asked about it meanwhile has said yes to that text and no other.
+    fn as_read(&self, texts: Vec<(String, String)>) -> impl Drop + use<> {
+        struct Back(usize);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                READ.with_borrow_mut(|h| h.truncate(self.0))
+            }
+        }
+        READ.with_borrow_mut(|r| {
+            let n = r.len();
+            r.extend(texts);
+            Back(n)
+        })
+    }
+    /// What lies under this name ("macro 'Tidy'") is what was read.
+    pub(crate) fn was_read(name: &str, hash: &str) -> Result<()> {
+        let other = READ.with_borrow(|r| r.iter().any(|x| x.0 == name && x.1 != hash));
+        ensure!(!other, "{name} is another one than the one that was read: it was changed meanwhile. Nothing was done");
+        Ok(())
+    }
+    /// A script of the person, which they run by their own hand: what it makes is theirs.
+    pub(crate) fn mine<R>(f: impl FnOnce() -> R) -> R {
+        struct Back(bool);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                MINE.set(self.0)
+            }
+        }
+        let _back = Back(MINE.replace(true));
+        f()
+    }
+    pub(crate) fn own_script(&self) -> bool {
+        MINE.get() && self.way().as_deref() == Some("script")
     }
     /// A call inside of an agent's call (a step of a macro, what a command asks of another): what it does with a right was foreseen when the outer call
     /// was admitted, or the session has the right; whatever came to light only now is refused. A wrapper hides nothing.
     ///
     /// What it needs, and by whose word.
-    pub(crate) fn within(&self, app: &App, tool: &str, args: &Value) -> Result<(Vec<Need>, String)> {
+    pub(crate) fn within(&self, app: &App, actor: &str, tool: &str, args: &Value) -> Result<(Vec<Need>, String)> {
         let op = args["op"].as_str().unwrap_or("");
-        if args["overwrite"] != true && !matches!(rights::touch(tool, op), Some(rights::Touch::Moves | rights::Touch::Takes)) && tool != "media_release" && (tool, op) != ("project", "seal") {
+        let client = actor.strip_prefix("agent:").unwrap_or(actor);
+        // (what a part does of the interface, with other projects, with settings was asked about for the whole, or is now, where each part is a call of its own)
+        let gate = self.gate.read().clone();
+        let asked: Vec<String> = gate.as_ref().map_or(vec![], |g| g.asks(client, tool, args)).into_iter().filter(|k| MAY.with_borrow(|m| !m.asked.contains(k))).collect();
+        if let (false, Some(g)) = (asked.is_empty(), &gate) {
+            let alone = self.way().as_deref() == Some("script") && *self.window.lock() != Some(std::thread::current().id());
+            ensure!(alone, "cannot {}: the person at this Mac was not asked about that; call {tool} by itself, then they are", asked.join(", "));
+            let t = find(tool).context("no such tool")?;
+            self.ask(app, &**g, Op::new(0, actor, t, &Args::new(args.clone())?, app.engine.doc.position().1), t, args, &|| false)?;
+        }
+        if args["overwrite"] != true && !matches!(rights::touch(tool, op), Some(rights::Touch::Moves | rights::Touch::Takes)) && !rights::listens(tool, args) && tool != "media_release" && (tool, op) != ("project", "seal") && !rights::named(tool) {
             return Ok(Default::default());
         }
         let needs = rights::needed(app, tool, args);
+        // (what the person has answered about the microphone holds for the agent, whatever its call is wrapped in)
+        let hears = || self.state(client, rights::Right::Record) == Some("allowed");
         let (new, by): (Vec<Need>, String) = MAY.with(|m| {
             let m = m.borrow();
-            (needs.iter().filter(|n| !m.needs.contains(n)).cloned().collect(), m.by.clone())
+            (needs.iter().filter(|n| !m.needs.contains(n) && !(n.0 == rights::Right::Record && hears())).cloned().collect(), m.by.clone())
         });
         if new.is_empty() {
             return Ok((needs, by));
@@ -249,16 +451,25 @@ impl Activity {
     }
     /// Runs `f` as an operation of an agent: logged, and only when the gate admits it.
     pub(crate) fn run(&self, app: &App, ctx: &Ctx, t: &'static ToolDef, a: &Args, f: impl FnOnce() -> Result<Out>) -> Result<Out> {
-        let o = self.begin(ctx.actor, t, a, app.engine.doc.position().1);
+        let mut o = self.begin(ctx.actor, t, a, app.engine.doc.position().1);
         let (t0, rev) = (Instant::now(), app.engine.doc.revision());
-        let needs = if t.read_only { vec![] } else { rights::needed(app, t.name, a.raw()) };
+        let client = ctx.actor.strip_prefix("agent:").unwrap_or(ctx.actor);
+        // (what the names in it mean now is what is asked about, and what runs)
+        if !t.read_only {
+            o.about = Arc::new(question::Question::of(app, client, t.name, a.raw()))
+        }
+        let needs = o.about.needs.clone();
         // a rehearsal needs nobody's word and says what the call itself will need
         let dry = !t.read_only && (DRY.get() || a.raw().to_string().contains("\"dry_run\""));
         let later: Vec<_> = if dry { rights::would_need(app, t.name, a.raw()).into_iter().filter(|n| !needs.contains(n)).collect() } else { vec![] };
-        let asked = self.gate.read().clone();
-        let by = match asked.filter(|_| !self.tickets.lock().remove(&ticket(ctx, t, a.raw()))) {
-            Some(g) => g.admit(&o, a.raw(), ctx.cancelled).map(|_| "the person at this Mac allowed it".to_string()),
-            None if self.gated() => Ok("the person at this Mac allowed it".into()),
+        let _read = self.as_read(o.about.texts.clone());
+        let gate = self.gate.read().clone();
+        let asked = gate.as_ref().map_or(vec![], |g| g.asks(client, t.name, a.raw()));
+        // (asked ahead, and all of it is still what they were asked about)
+        let ahead = || self.tickets.lock().remove(o.about.mark());
+        let by = match &gate {
+            Some(_) if ahead() => Ok("the person at this Mac allowed it".into()),
+            Some(g) => self.ask(app, &**g, o.clone(), t, a.raw(), ctx.cancelled).map(|_| "the person at this Mac allowed it".to_string()),
             None => rights::unasked(app, &needs),
         };
         let r = by.and_then(|by| {
@@ -268,7 +479,7 @@ impl Activity {
                     MAY.set(std::mem::take(&mut self.0))
                 }
             }
-            let _back = Back(MAY.replace(May { needs: needs.clone(), by: by.clone(), ..Default::default() }));
+            let _back = Back(MAY.replace(May { needs: needs.clone(), asked, by: by.clone(), ..Default::default() }));
             let mut out = rights::granting(&needs, f)?;
             let inner = MAY.take();
             let own: Vec<Need> = needs.iter().filter(|n| !inner.told.contains(n)).cloned().collect();
@@ -277,7 +488,7 @@ impl Activity {
             }
             rights::say(&mut out.json, &inner.said);
             if let Some(o) = out.json.as_object_mut().filter(|_| !later.is_empty()) {
-                o.insert("needs_right".into(), later.iter().map(|(r, on)| json!({"right": r.id(), "for": on})).collect());
+                o.insert("needs_right".into(), later.iter().map(|(r, on)| json!({"right": r.id(), "for": &**on})).collect());
             }
             Ok(out)
         });

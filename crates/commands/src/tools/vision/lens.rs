@@ -159,6 +159,7 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
                 };
                 let e = &mut c.fx[i];
                 e.params = ParamSet::default();
+                schemas::begin(&e.kind, &mut e.params);
                 for (k, v) in fringe {
                     e.params.set_f(s, k, v as f32)?
                 }

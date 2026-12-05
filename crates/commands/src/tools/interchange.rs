@@ -4,8 +4,8 @@ use std::path::PathBuf;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "interchange", title: "Exchange with other applications", zh: "与其他软件交换", core: false, ro: false, destr: true, idem: false, ops: &["formats", "import", "export"],
-            desc: "Timelines, subtitles, markers and media lists from and for other applications. op=formats lists them (EDL, FCPXML, Final Cut 7 XML, OpenTimelineIO, AAF, SRT, VTT, ASS, TTML, iTT, EBU STL, marker and shot lists, ALE) ; import(path, kind?, name?, search?:[folders], rate?, offset?, extract?) reads a file into the project and reports what could not be taken over ; export(path, format?, timeline?, track?, overwrite?, version?) writes the timeline; format defaults to the file extension. format=daw (path .aaf, embed?, handles?, reference?, notes?, depth?, from?, to?) turns the sound over to an audio workstation: tracks by their names, every clip with handles, its sound inside of the AAF or beside it as Broadcast Wave, what is played at another speed or made of several clips as it is played, a movie with timecode or the mix to work against, and notes of the session as text ; paths=names writes file names only: the paths of this Mac, with the user's name in them, stay at home (default for lists and EDL; timelines for other applications name media by path so that they are found, paths=names leaves that out).",
-            schema: || obj(super::with(super::daw::args(), json!({"path": st("File."), "format": st("Format id for export (see op=formats)."), "kind": st("Format id for import when the content is ambiguous."), "name": st("Name of the new timeline."), "search": strs("Folders searched for media."), "rate": st("Frame rate of documents that do not state one."), "offset": dur_s("Added to subtitle and marker times."), "extract": st("Import of AAF: the folder that sound which it holds itself is written to, as WAVE files."), "track": st("Only this video or subtitle track."), "from": time_s(), "to": time_s(), "timed_for": st("Subtitles: frame rate they were (or will be) timed for, when it is not the timeline's."), "encoding": en(ENCODINGS, "Text encoding (import: detected)."), "plain_text": boolean("Subtitles without style tags."), "language": st("Subtitle language, e.g. zh-Hans."), "overwrite": boolean("Replace an existing file."), "paths": en(&["full", "names"], "Media by their paths on this Mac, or by name only."), "version": en(&["1.10", "1.11", "1.12", "1.13", "1.14"], "FCPXML: for applications that read it (default 1.10, Final Cut Pro 10.6 and later)."), "timeline": tl_s()}))), run: interchange }.into(),
+            desc: "Timelines, subtitles, markers and media lists from and for other applications. op=formats lists them (EDL, FCPXML, Final Cut 7 XML, OpenTimelineIO, AAF, SRT, VTT, ASS, TTML, iTT, EBU STL, marker and shot lists, ALE) ; import(path, kind?, name?, search?:[folders], rate?, offset?, extract?) reads a file into the project and reports what could not be taken over ; import(kind=switcher, path: the folder that a live switcher recorded, or the list of its cuts in it, name?) makes a multicam timeline of its inputs (the movies of each input, in the order of their numbers: CAM 1, ISO 2 ...; then sound sources, then the program), on one clock by timecode or their beginnings, and a timeline whose multicam clip switches where the program's list (EDL, OpenTimelineIO, FCPXML) cut, as one step; originals?:[folders or files] links what the cameras recorded on their own cards to their angles (as multicam op=originals) ; export(path, format?, timeline?, track?, overwrite?, version?) writes the timeline; format defaults to the file extension. format=vfx (path of a folder, from?, to?, handles? duration) a shot folder for a compositor elsewhere: every named shot between from and to as a plate of OpenEXR frames from 1001 in ACES2065-1 (named in every file and in config.ocio beside them, OpenColorIO's ACES configuration), <shot>.json, and renders/, which is watched: a version written there (SH010_comp_v002.1001.exr) is placed as a take of its shot by itself ; format=daw (path .aaf, embed?, handles?, reference?, notes?, depth?, from?, to?) turns the sound over to an audio workstation: tracks by their names, every clip with handles, its sound inside of the AAF or beside it as Broadcast Wave, what is played at another speed or made of several clips as it is played, a movie with timecode or the mix to work against, and notes of the session as text ; paths=names writes file names only: the paths of this Mac, with the user's name in them, stay at home (default for lists and EDL; timelines for other applications name media by path so that they are found, paths=names leaves that out).",
+            schema: || obj(super::with(super::daw::args(), json!({"path": st("File."), "format": st("Format id for export (see op=formats)."), "kind": st("Format id for import when the content is ambiguous; switcher: the recording of a live switcher."), "name": st("Name of the new timeline."), "search": strs("Folders searched for media."), "rate": st("Frame rate of documents that do not state one (a switcher's list: that of its recordings)."), "offset": dur_s("Added to subtitle and marker times, and to the cuts of a switcher's list."), "extract": st("Import of AAF: the folder that sound which it holds itself is written to, as WAVE files."), "track": st("Only this video or subtitle track."), "from": time_s(), "to": time_s(), "timed_for": st("Subtitles: frame rate they were (or will be) timed for, when it is not the timeline's."), "encoding": en(ENCODINGS, "Text encoding (import: detected)."), "plain_text": boolean("Subtitles without style tags."), "language": st("Subtitle language, e.g. zh-Hans."), "overwrite": boolean("Replace an existing file."), "paths": en(&["full", "names"], "Media by their paths on this Mac, or by name only."), "version": en(&["1.10", "1.11", "1.12", "1.13", "1.14"], "FCPXML: for applications that read it (default 1.10, Final Cut Pro 10.6 and later)."), "originals": strs("Import of kind=switcher: folders or files of what the cameras recorded on their own cards, linked to their angles."), "timeline": tl_s()}))), run: interchange }.into(),
     ]
 }
 fn warnings(w: &[ix::Warning]) -> Vec<String> {
@@ -99,6 +99,10 @@ pub(crate) fn names(app: &App, args: &Value) -> Vec<std::path::PathBuf> {
         if a.str("format") == Some("daw") {
             return Some(super::daw::names(&a, &path));
         }
+        if a.str("format") == Some("vfx") {
+            // (a folder: what is written first in it; its plates are asked about when they are written)
+            return Some(vec![path.join("config.ocio")]);
+        }
         let (f, want) = format_of(&a, &path)?;
         let (files, ..) = made(app, &a, &seq, f, &want, &path).ok()?;
         Some(named(&path, path.parent()?, files.iter().map(|x| &*x.0).collect()))
@@ -149,7 +153,7 @@ fn take_out(app: &App, bytes: &[u8], held: &[ix::Inside]) -> Result<(Vec<PathBuf
         }
         crate::files::allowed(app, &h.path, false)?;
         if let Some(d) = h.path.parent() {
-            std::fs::create_dir_all(d)?
+            pn_base::ground::folder(d)?
         }
         let made = (|| {
             let o = pn_base::output::Output::create(&h.path, pn_base::output::Taken::Fail)?;
@@ -182,6 +186,7 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 .collect();
             Ok(json!({"formats": l}).into())
         }
+        "import" if a.str("kind") == Some("switcher") => super::switcher::import(app, c, a),
         "import" => {
             let path = abs_path(a.need("path")?);
             let src = ix::SourceFile::open(&path)?;
@@ -261,6 +266,12 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 ensure!(odd.is_empty() || pn_model::actor() == "person", "a turnover does not take {} (it takes {}); nothing was done", odd.join(", "), super::daw::TAKES.join(", "));
                 return super::daw::export(app, c, a, &seq, &path);
             }
+            if want == "vfx" {
+                const TAKES: [&str; 3] = ["from", "to", "handles"];
+                let odd: Vec<&str> = ALL.into_iter().filter(|k| a.get(k).is_some_and(|v| !v.is_null()) && !TAKES.contains(k)).collect();
+                ensure!(odd.is_empty() || pn_model::actor() == "person", "a shot folder does not take {} (it takes {}); nothing was done", odd.join(", "), TAKES.join(", "));
+                return super::vfx::shot_folder(app, c, a, &seq, &path);
+            }
             let (f, want) = format_of(a, &path).with_context(|| format!("'{want}' cannot be written; formats: {}", ix::FORMATS.iter().filter(|f| f.export).map(|f| f.id).collect::<Vec<_>>().join(", ")))?;
             let ext = file_ext(&path.to_string_lossy());
             ensure!(f.exts.contains(&ext.as_str()), "cannot write {}: {} needs a name that ends in {}", path.display(), f.en, f.exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" or "));
@@ -284,10 +295,10 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if a.bool("dry_run") != Some(true) {
                 // they are one document
                 life::whole(|| {
-                    std::fs::create_dir_all(dir)?;
+                    pn_base::ground::folder(dir)?;
                     for (p, b) in &named {
                         if let Some(d) = p.parent() {
-                            std::fs::create_dir_all(d)?;
+                            pn_base::ground::folder(d)?;
                         }
                         crate::files::put(app, a, p, b)?;
                     }

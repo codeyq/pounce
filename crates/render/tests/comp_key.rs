@@ -104,6 +104,7 @@ fn another_picture_has_other_words() {
                     comp_kinds::PortType::Particles => add(p, g, "particle.emitter", json!({"rate": 200})),
                     comp_kinds::PortType::Scene => add(p, g, "3d.shape", json!({})),
                     comp_kinds::PortType::Material => add(p, g, "mat.pbr", json!({})),
+                    comp_kinds::PortType::Deep => add(p, g, "deep.read", json!({"path": deep_file()})),
                     _ if i == 0 => l,
                     _ => shape,
                 };
@@ -148,6 +149,10 @@ fn another_picture_has_other_words() {
             }
             if k.out == comp_kinds::PortType::Particles {
                 last = add(p, g, "particle.render", json!({}));
+                connect_comp_nodes(p, g, id, last, 0).unwrap()
+            }
+            if k.out == comp_kinds::PortType::Deep {
+                last = add(p, g, "deep.to_image", json!({}));
                 connect_comp_nodes(p, g, id, last, 0).unwrap()
             }
             if k.out == comp_kinds::PortType::Material {

@@ -214,6 +214,7 @@ fn start(app: &App, _c: &Ctx, a: &Args, p: &ProjectRef) -> Result<Out> {
         ensure!(look.is_empty(), "the project has a look for everything ({look}): it would be applied twice. Set it on the clips, or on an adjustment clip");
         let (proj, s, range, head) = alone(p, &seq, id, want)?;
         let proj = Arc::new(proj);
+        pn_engine::needs::plug_ins(&proj, &s, s.rate.from_frame(range.0), s.rate.from_frame(range.1))?;
         ensure!(
             alpha || fills_the_frame(app, &proj, &s, range)?,
             "clip:{id} ('{}') does not fill the frame: what is below it would be lost. Choose codec=prores4444, which keeps what is transparent, or put it into a compound clip with its background",

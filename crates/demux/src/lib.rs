@@ -140,6 +140,12 @@ impl Reader {
         }
         Ok(Reader { parts: Arc::new(parts), len })
     }
+    /// The number of the only file that it reads. None of several.
+    pub(crate) fn alone(&self) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let [(_, f)] = &self.parts[..] else { return None };
+        f.metadata().ok().map(|m| (m.dev(), m.ino()))
+    }
     /// One read of at most what is left of the file that holds `off`.
     fn some(&self, off: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         let i = self.parts.partition_point(|p| p.0 <= off).saturating_sub(1);
@@ -165,6 +171,20 @@ impl Reader {
     pub fn read_vec(&self, off: u64, n: usize) -> Result<Vec<u8>> { ensure!(off.checked_add(n as u64).is_some_and(|e| e <= self.len), "read past end of file"); let mut v = vec![0; n]; self.read_at(off, &mut v)?; Ok(v) }
     /// Up to n bytes (shorter at EOF).
     pub fn read_some(&self, off: u64, n: usize) -> Vec<u8> { let n = n.min(self.len.saturating_sub(off) as usize); let mut v = vec![0; n]; let mut g = 0; while g < n { match self.some(off + g as u64, &mut v[g..]) { Ok(0) | Err(_) => break, Ok(k) => g += k } } v.truncate(g); v }
+}
+
+/// Does this file hold more (`len`: so many bytes) than it did when it was opened before? (media-growing: what is read of it is kept for the next time.)
+pub(crate) fn grew(r: &Reader, len: u64) -> bool {
+    static LEN: std::sync::Mutex<BTreeMap<(u64, u64), (u64, bool)>> = std::sync::Mutex::new(BTreeMap::new());
+    let Some(id) = r.alone() else { return false };
+    let mut g = LEN.lock().unwrap_or_else(|e| e.into_inner());
+    if g.len() > 10_000 {
+        g.clear();
+    }
+    let was = g.get(&id).copied();
+    let grows = was.is_some_and(|(n, grew)| n < len || grew && n == len);
+    g.insert(id, (len, grows));
+    grows
 }
 
 /// Header hopping: small reads with a little read-ahead, so that runs of tiny boxes do not cost one system call each.
@@ -215,6 +235,7 @@ mod bytes;
 mod captions;
 mod codec;
 mod detect;
+pub mod dynamic;
 mod index;
 mod isobmff;
 mod matroska;
@@ -226,7 +247,7 @@ pub mod ogg;
 mod order;
 pub mod around;
 pub use audio::ac3_places;
-pub use codec::{aac_config, av1_config, av1_sequence, dv_header};
+pub use codec::{ANIMATION, CineformHead, aac_config, apply_cineform, apply_ffv1, av1_config, av1_sequence, cineform_header, dv_header};
 /// How large a JPEG picture says it is.
 pub fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
     codec::jpeg_header(d).map(|x| (x.2, x.3))
@@ -275,4 +296,4 @@ pub use detect::{Detected, detect};
 /// Presentation index of a video track. CONTRACT.
 pub use index::frame_index;
 /// Full probe used on import (metadata, streams, timecode, detected color space). CONTRACT.
-pub use probe::{fingerprint, layout_name, probe};
+pub use probe::{fingerprint, layout_name, layout_of, probe};

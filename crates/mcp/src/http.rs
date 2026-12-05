@@ -6,13 +6,14 @@ use crate::peer::{Accepted, Peer, is_modern};
 use crate::proto::Transport;
 use crate::server::Server;
 use crate::util::{b64_strict, ct_eq, hex, new_token, random};
+use crate::remote::{Gate, Verdict};
 use crate::wire::{self, HEADER_MISMATCH, Id, Item, Outbox, RpcError, Take};
 use parking_lot::Mutex;
 use pn_base::{Context, Result, logi, logw};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -86,6 +87,8 @@ pub fn load_token(path: &std::path::Path) -> Result<String> {
 pub(crate) struct Head {
     pub method: String,
     pub path: String,
+    /// Behind the question mark.
+    pub query: String,
     pub http10: bool,
     headers: Vec<(String, String)>,
 }
@@ -174,7 +177,8 @@ pub(crate) fn parse_head(buf: &[u8]) -> Result<Option<(Head, usize)>, u16> {
         _ => return Err(400),
     };
     let path = target.strip_prefix("http://").map_or(target, |t| t.find('/').map_or("/", |i| &t[i..]));
-    let mut h = Head { method: method.into(), path: path.split(['?', '#']).next().unwrap_or("").into(), http10, headers: vec![] };
+    let query = path.split('#').next().and_then(|p| p.split_once('?')).map_or("", |x| x.1);
+    let mut h = Head { method: method.into(), path: path.split(['?', '#']).next().unwrap_or("").into(), query: query.into(), http10, headers: vec![] };
     for l in lines {
         let (name, value) = l.split_once(':').ok_or(400u16)?;
         if !token(name) || value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) || h.headers.len() >= 100 {
@@ -274,23 +278,72 @@ impl Chunked {
     }
 }
 
+// ------------------------------------------------------------------ what carries it
+/// A connection, whatever it is made of.
+pub(crate) trait Net: Read + Write + Send {
+    fn read_timeout(&mut self, t: Duration) -> std::io::Result<()>;
+    /// Whether the client closed its end. Pipelined requests stay where they are.
+    fn hung_up(&mut self) -> bool;
+    fn end_writing(&mut self);
+    fn close(&mut self);
+}
+impl Net for TcpStream {
+    fn read_timeout(&mut self, t: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(t))
+    }
+    fn hung_up(&mut self) -> bool {
+        let _ = self.set_read_timeout(Some(Duration::from_millis(1)));
+        match self.peek(&mut [0]) {
+            Ok(n) => n == 0,
+            Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted),
+        }
+    }
+    fn end_writing(&mut self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+    fn close(&mut self) {
+        let _ = self.shutdown(Shutdown::Both);
+    }
+}
+impl Net for pn_base::sys::tls::Stream {
+    fn read_timeout(&mut self, t: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(t));
+        Ok(())
+    }
+    fn hung_up(&mut self) -> bool {
+        self.ended()
+    }
+    fn end_writing(&mut self) {
+        let _ = self.flush();
+    }
+    fn close(&mut self) {
+        let _ = self.flush();
+        self.shutdown()
+    }
+}
+
 // ------------------------------------------------------------------ server
 /// Running HTTP endpoint. Stops when dropped.
 pub struct HttpServer {
     shared: Arc<Shared>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
-struct Shared {
+pub(crate) struct Shared {
     srv: Server,
     cfg: HttpConfig,
     addr: SocketAddr,
     stop: AtomicBool,
     sessions: Mutex<HashMap<String, Session>>,
     conns: Mutex<HashMap<u64, Open>>,
+    /// Of a server that others on the network reach: who may, and how often.
+    pub(crate) gate: Option<Arc<Gate>>,
+    next: AtomicU64,
 }
 /// One connection, and the peer whose subscription it carries.
 struct Open {
-    s: TcpStream,
+    close: Box<dyn Fn() + Send>,
+    from: Option<IpAddr>,
+    who: Option<String>,
     peer: Weak<Peer>,
 }
 #[derive(Clone)]
@@ -311,6 +364,8 @@ impl HttpServer {
             stop: AtomicBool::new(false),
             sessions: Mutex::default(),
             conns: Mutex::default(),
+            gate: None,
+            next: AtomicU64::new(1),
         });
         logi!("mcp", "HTTP endpoint http://{}{}", shared.addr, shared.cfg.path);
         let sh = shared.clone();
@@ -342,7 +397,7 @@ impl HttpServer {
         while Instant::now() < end && subscribed.iter().any(|(n, _)| self.shared.conns.lock().contains_key(n)) {
             std::thread::sleep(Duration::from_millis(2));
         }
-        self.shared.conns.lock().values().for_each(|c| _ = c.s.shutdown(Shutdown::Both));
+        self.shared.conns.lock().values().for_each(|c| (c.close)());
     }
 }
 impl Drop for HttpServer {
@@ -351,7 +406,6 @@ impl Drop for HttpServer {
     }
 }
 fn accept(l: &TcpListener, sh: &Arc<Shared>) {
-    let mut n = 0;
     loop {
         let conn = l.accept();
         if sh.stop.load(Ordering::SeqCst) {
@@ -361,28 +415,58 @@ fn accept(l: &TcpListener, sh: &Arc<Shared>) {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         };
-        n += 1;
         let _ = (s.set_nodelay(true), s.set_write_timeout(Some(sh.cfg.write_timeout)));
         let full = sh.conns.lock().len() >= sh.cfg.max_connections;
         let Some(copy) = s.try_clone().ok().filter(|_| !full) else {
             let _ = (&s).write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
             continue;
         };
-        sh.conns.lock().insert(n, Open { s: copy, peer: Weak::new() });
-        sh.sweep();
-        let sh2 = sh.clone();
+        sh.take(Box::new(s), Box::new(move || _ = copy.shutdown(Shutdown::Both)), None)
+    }
+}
+impl Shared {
+    pub(crate) fn remote(srv: &Server, cfg: HttpConfig, addr: SocketAddr, gate: Arc<Gate>) -> Arc<Shared> {
+        Arc::new(Shared { srv: srv.clone(), cfg, addr, stop: AtomicBool::new(false), sessions: Mutex::default(), conns: Mutex::default(), gate: Some(gate), next: AtomicU64::new(1) })
+    }
+    /// A connection that was accepted: served on a thread of its own until it ends.
+    pub(crate) fn take(self: &Arc<Self>, s: Box<dyn Net>, close: Box<dyn Fn() + Send>, from: Option<IpAddr>) {
+        let n = self.next.fetch_add(1, Ordering::AcqRel);
+        self.conns.lock().insert(n, Open { close, from, who: None, peer: Weak::new() });
+        self.sweep();
+        let sh = self.clone();
         let ok = spawn("mcp-http-conn", move || {
-            let mut c = Conn { sh: &sh2, s, buf: vec![], n };
+            let mut c = Conn { sh: &sh, s, buf: vec![], n, from, who: None };
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.serve()));
-            let _ = c.s.shutdown(Shutdown::Both);
-            sh2.conns.lock().remove(&n);
+            c.s.close();
+            sh.conns.lock().remove(&n);
             if r.is_err() {
                 logw!("mcp", "HTTP connection thread panicked");
             }
         });
         if !ok {
-            sh.conns.lock().remove(&n);
+            self.conns.lock().remove(&n);
         }
+    }
+    /// How many are open, and how many of them come from there.
+    pub(crate) fn open(&self, from: IpAddr) -> (usize, usize) {
+        let c = self.conns.lock();
+        (c.len(), c.values().filter(|o| o.from == Some(from)).count())
+    }
+    /// Everything ends: calls, streams, connections.
+    pub(crate) fn end(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let sessions: Vec<_> = self.sessions.lock().drain().map(|x| x.1).collect();
+        sessions.iter().for_each(|s| s.peer.close());
+        let peers: Vec<_> = self.conns.lock().values().filter_map(|c| c.peer.upgrade()).collect();
+        peers.iter().for_each(|p| p.end_subs("server shutdown"));
+        self.conns.lock().values().for_each(|c| (c.close)())
+    }
+    /// Ends what somebody has open.
+    pub(crate) fn end_of(&self, who: &str) {
+        let of: Vec<_> = self.sessions.lock().extract_if(|_, s| s.peer.who() == Some(who)).map(|x| x.1).collect();
+        of.iter().for_each(|s| s.peer.close());
+        let c = self.conns.lock();
+        c.values().filter(|o| o.who.as_deref() == Some(who)).for_each(|o| (o.close)())
     }
 }
 impl Shared {
@@ -445,9 +529,12 @@ impl Sink for HttpSink {
 
 struct Conn<'a> {
     sh: &'a Arc<Shared>,
-    s: TcpStream,
+    s: Box<dyn Net>,
     buf: Vec<u8>,
     n: u64,
+    from: Option<IpAddr>,
+    /// Whose token the request has (of a server that others reach).
+    who: Option<String>,
 }
 /// Why a connection ends without an answer.
 struct Gone;
@@ -471,7 +558,7 @@ impl Conn<'_> {
             if left.is_zero() {
                 return Err(Gone);
             }
-            self.s.set_read_timeout(Some(left))?;
+            self.s.read_timeout(left)?;
             let n = self.buf.len();
             self.buf.resize(n + n.clamp(8 << 10, 1 << 20), 0);
             let r = self.s.read(&mut self.buf[n..]);
@@ -512,6 +599,9 @@ impl Conn<'_> {
                 return if started && Instant::now() >= end { self.refuse(408, "", None) } else { Err(Gone) };
             }
         };
+        if let Some(gate) = self.sh.gate.clone() {
+            return self.at_the_gate(&gate, head);
+        }
         let cfg = &self.sh.cfg;
         let allowed = if cfg.sessions { "Allow: POST, GET, DELETE\r\n" } else { "Allow: POST\r\n" };
         let hosts = head.all("host");
@@ -536,6 +626,60 @@ impl Conn<'_> {
             "GET" if cfg.sessions => self.stream(head),
             "DELETE" if cfg.sessions => self.delete(head),
             _ => self.refuse(405, allowed, None),
+        }
+    }
+    /// A request from the network: how often, to whom, by whom; then it is a request like every other.
+    fn at_the_gate(&mut self, gate: &Arc<Gate>, head: Head) -> Result<bool, Gone> {
+        self.who = None;
+        let from = self.from.unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        if let Some(wait) = gate.too_often(from) {
+            return self.refuse(429, &format!("Retry-After: {wait}\r\n"), None);
+        }
+        let hosts = head.all("host");
+        if !matches!(hosts[..], [h] if gate.is_host(h)) || head.get("origin").is_some_and(|o| !gate.is_origin(o)) {
+            return self.refuse(403, "", Some(RpcError::invalid("Forbidden: Host or Origin is not this server")));
+        }
+        if head.path != self.sh.cfg.path {
+            // discovery and authorization, which nobody has a token for
+            let body = match head.method.as_str() {
+                "POST" => match self.small_body(&head, 16 << 10)? {
+                    Ok(b) => b,
+                    Err(status) => return self.refuse(status, "", None),
+                },
+                "GET" => vec![],
+                _ => return self.refuse(405, "Allow: GET, POST\r\n", None),
+            };
+            let a = gate.answer(&head.method, &head.path, &head.query, head.get("content-type").unwrap_or(""), &body, from);
+            let extra: String = a.headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+            return self.respond_with(a.status, &extra, a.mime, a.body.as_bytes(), false);
+        }
+        let given = head.get("authorization").and_then(|a| a.split_once(' ')).filter(|(s, _)| s.eq_ignore_ascii_case("bearer")).map_or("", |x| x.1.trim());
+        match gate.admit(given, from) {
+            Verdict::Yes(who) => {
+                if let Some(c) = self.sh.conns.lock().get_mut(&self.n) {
+                    c.who = Some(who.clone())
+                }
+                self.who = Some(who)
+            }
+            Verdict::No(error) => {
+                let e = if error.is_empty() { String::new() } else { format!(", error=\"{error}\"") };
+                return self.refuse(401, &format!("WWW-Authenticate: Bearer resource_metadata=\"{}\", scope=\"{}\"{e}\r\n", gate.metadata_url(), crate::remote::SCOPES.join(" ")), None);
+            }
+            Verdict::Later(wait) => return self.refuse(429, &format!("Retry-After: {wait}\r\n"), None),
+        }
+        match head.method.as_str() {
+            "POST" => self.post(head),
+            "GET" if self.sh.cfg.sessions => self.stream(head),
+            "DELETE" if self.sh.cfg.sessions => self.delete(head),
+            _ => self.refuse(405, "Allow: POST, GET, DELETE\r\n", None),
+        }
+    }
+    fn small_body(&mut self, head: &Head, most: usize) -> Result<Result<Vec<u8>, u16>, Gone> {
+        match body_len(head) {
+            Ok(BodyLen::Fixed(n)) if n <= most => self.body(head),
+            Ok(BodyLen::Fixed(_)) => Ok(Err(413)),
+            Ok(BodyLen::Chunked) => Ok(Err(411)),
+            Err(s) => Ok(Err(s)),
         }
     }
     fn body(&mut self, head: &Head) -> Result<Result<Vec<u8>, u16>, Gone> {
@@ -586,6 +730,9 @@ impl Conn<'_> {
         let mut opened = None;
         let peer = if modern || v["method"] == "initialize" || !self.sh.cfg.sessions {
             let p = Peer::new(core, Transport::Http, Arc::default());
+            if let Some(w) = &self.who {
+                p.is(w)
+            }
             if !modern && self.sh.cfg.sessions && v["method"] == "initialize" && id.is_some() {
                 p.attach();
                 opened = Some(hex(&random::<16>()));
@@ -642,7 +789,8 @@ impl Conn<'_> {
             return Err((400, RpcError::invalid("Bad Request: Mcp-Session-Id header is required")));
         };
         let mut m = self.sh.sessions.lock();
-        let s = m.get_mut(id).ok_or((404, RpcError::invalid("Session not found")))?;
+        // (a session is of whoever began it)
+        let s = m.get_mut(id).filter(|s| s.peer.who() == self.who.as_deref()).ok_or((404, RpcError::invalid("Session not found")))?;
         s.used = Instant::now();
         Ok(s.clone())
     }
@@ -668,10 +816,10 @@ impl Conn<'_> {
                     }
                     let s = match &mut sse {
                         Some(s) => s,
-                        None => sse.insert(Sse::begin(&self.s, extra, head.http10, keep)?),
+                        None => sse.insert(Sse::begin(&mut *self.s, extra, head.http10, keep)?),
                     };
                     for i in &items {
-                        s.event(&self.s, i)?;
+                        s.event(&mut *self.s, i)?;
                     }
                     out.wrote(size);
                     last = Instant::now();
@@ -680,9 +828,9 @@ impl Conn<'_> {
                     // Cancelled, or the end of a stream.
                     let s = match &mut sse {
                         Some(s) => s,
-                        None => sse.insert(Sse::begin(&self.s, extra, head.http10, keep)?),
+                        None => sse.insert(Sse::begin(&mut *self.s, extra, head.http10, keep)?),
                     };
-                    s.end(&self.s)?;
+                    s.end(&mut *self.s)?;
                     return Ok(keep && s.chunked);
                 }
                 Take::Timeout => {
@@ -693,7 +841,7 @@ impl Conn<'_> {
                         return Err(Gone);
                     }
                     if let Some(s) = sse.as_mut().filter(|_| last.elapsed() >= self.sh.cfg.keepalive) {
-                        s.raw(&self.s, b":\n\n")?;
+                        s.raw(&mut *self.s, b":\n\n")?;
                         last = Instant::now();
                     }
                 }
@@ -701,12 +849,8 @@ impl Conn<'_> {
         }
     }
     /// Whether the client closed its end. Pipelined requests stay in the socket.
-    fn hung_up(&self) -> bool {
-        let _ = self.s.set_read_timeout(Some(Duration::from_millis(1)));
-        match self.s.peek(&mut [0]) {
-            Ok(n) => n == 0,
-            Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted),
-        }
+    fn hung_up(&mut self) -> bool {
+        self.s.hung_up()
     }
     // -------------------------------------------------------------- GET, DELETE (legacy sessions)
     fn stream(&mut self, head: Head) -> Result<bool, Gone> {
@@ -720,25 +864,26 @@ impl Conn<'_> {
         // The newest stream receives the messages; an older one ends.
         s.stream.store(self.n, Ordering::SeqCst);
         s.peer.streaming.store(true, Ordering::SeqCst);
-        let mut sse = Sse::begin(&self.s, "", head.http10, false)?;
+        let mut sse = Sse::begin(&mut *self.s, "", head.http10, false)?;
         let mut last = Instant::now();
-        let mine = || s.stream.load(Ordering::SeqCst) == self.n;
+        let n = self.n;
+        let mine = || s.stream.load(Ordering::SeqCst) == n;
         let r = loop {
             if !mine() || s.peer.is_closed() || self.sh.stop.load(Ordering::SeqCst) {
-                break sse.end(&self.s);
+                break sse.end(&mut *self.s);
             }
             let r = match s.peer.out.take(Some(Duration::from_millis(1000))) {
                 Take::Items(items) => {
                     last = Instant::now();
-                    let r = items.iter().try_for_each(|i| sse.event(&self.s, i));
+                    let r = items.iter().try_for_each(|i| sse.event(&mut *self.s, i));
                     s.peer.out.wrote(items.iter().map(|i| i.bytes.len()).sum());
                     r
                 }
-                Take::Closed => break sse.end(&self.s),
+                Take::Closed => break sse.end(&mut *self.s),
                 Take::Timeout if self.hung_up() => break Err(Gone),
                 Take::Timeout if last.elapsed() >= self.sh.cfg.keepalive => {
                     last = Instant::now();
-                    sse.raw(&self.s, b":\n\n")
+                    sse.raw(&mut *self.s, b":\n\n")
                 }
                 Take::Timeout => Ok(()),
             };
@@ -755,7 +900,12 @@ impl Conn<'_> {
         r.map(|_| false)
     }
     fn delete(&mut self, head: Head) -> Result<bool, Gone> {
-        match head.get("mcp-session-id").map(|id| self.sh.sessions.lock().remove(id)) {
+        let who = self.who.clone();
+        let mine = |id: &str| {
+            let mut m = self.sh.sessions.lock();
+            if m.get(id).is_some_and(|s| s.peer.who() == who.as_deref()) { m.remove(id) } else { None }
+        };
+        match head.get("mcp-session-id").map(mine) {
             Some(Some(s)) => {
                 s.peer.close();
                 self.respond(204, "", b"", true)
@@ -785,7 +935,7 @@ impl Conn<'_> {
     fn refuse(&mut self, status: u16, extra: &str, e: Option<RpcError>) -> Result<bool, Gone> {
         let body = e.map(|e| wire::error(None, &e)).unwrap_or_default();
         self.respond_with(status, extra, if body.is_empty() { "" } else { "application/json" }, &body, false)?;
-        let _ = self.s.shutdown(Shutdown::Write);
+        self.s.end_writing();
         let end = Instant::now() + Duration::from_secs(1);
         let mut total = 0;
         while total < 32 << 20 && self.fill(end).is_ok() {
@@ -800,7 +950,7 @@ struct Sse {
     chunked: bool,
 }
 impl Sse {
-    fn begin(mut s: &TcpStream, extra: &str, http10: bool, keep: bool) -> Result<Sse, Gone> {
+    fn begin(s: &mut dyn Net, extra: &str, http10: bool, keep: bool) -> Result<Sse, Gone> {
         let mode = if http10 {
             "Connection: close\r\n"
         } else if keep {
@@ -814,14 +964,14 @@ impl Sse {
         s.write_all(h.as_bytes())?;
         Ok(Sse { chunked: !http10 })
     }
-    fn raw(&mut self, mut s: &TcpStream, data: &[u8]) -> Result<(), Gone> {
+    fn raw(&mut self, s: &mut dyn Net, data: &[u8]) -> Result<(), Gone> {
         let b = if self.chunked { [format!("{:x}\r\n", data.len()).as_bytes(), data, b"\r\n"].concat() } else { data.to_vec() };
         Ok(s.write_all(&b)?)
     }
-    fn event(&mut self, s: &TcpStream, i: &Item) -> Result<(), Gone> {
+    fn event(&mut self, s: &mut dyn Net, i: &Item) -> Result<(), Gone> {
         self.raw(s, &[b"event: message\ndata: ", &i.bytes[..], b"\n\n"].concat())
     }
-    fn end(&mut self, mut s: &TcpStream) -> Result<(), Gone> {
+    fn end(&mut self, s: &mut dyn Net) -> Result<(), Gone> {
         if self.chunked {
             s.write_all(b"0\r\n\r\n")?;
         }
@@ -829,8 +979,10 @@ impl Sse {
     }
 }
 fn reason(status: u16) -> &'static str {
-    const R: [(u16, &str); 17] = [
+    const R: [(u16, &str); 20] = [
         (200, "OK"),
+        (201, "Created"),
+        (302, "Found"),
         (202, "Accepted"),
         (204, "No Content"),
         (400, "Bad Request"),
@@ -842,6 +994,7 @@ fn reason(status: u16) -> &'static str {
         (408, "Request Timeout"),
         (413, "Content Too Large"),
         (415, "Unsupported Media Type"),
+        (429, "Too Many Requests"),
         (431, "Request Header Fields Too Large"),
         (500, "Internal Server Error"),
         (501, "Not Implemented"),

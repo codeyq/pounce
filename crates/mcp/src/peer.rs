@@ -36,6 +36,8 @@ pub(crate) struct Peer {
     closed: AtomicBool,
     /// Errors without id that may still be sent, and since when.
     errors: Mutex<(f64, Instant)>,
+    /// Who it is for certain: the name under which its token was given.
+    who: std::sync::OnceLock<String>,
 }
 #[derive(Default)]
 pub(crate) struct PeerSt {
@@ -85,11 +87,25 @@ impl Peer {
             run_cv: Condvar::new(),
             closed: AtomicBool::new(false),
             errors: Mutex::new((10.0, Instant::now())),
+            who: std::sync::OnceLock::new(),
         });
         if line {
             p.attach();
         }
         p
+    }
+    /// It is this one, whatever it calls itself.
+    pub fn is(&self, who: &str) {
+        let _ = self.who.set(who.into());
+    }
+    pub fn who(&self) -> Option<&str> {
+        self.who.get().map(String::as_str)
+    }
+    fn named(&self, mut c: Client) -> Client {
+        if let Some(w) = self.who.get() {
+            c.name = w.clone()
+        }
+        c
     }
     /// From now on this peer receives change notifications.
     pub fn attach(self: &Arc<Self>) {
@@ -383,7 +399,7 @@ impl Peer {
             return Err(RpcError::params("Invalid params: unknown log level"));
         }
         let info = meta.get(CLIENT_INFO).unwrap_or(&Value::Null);
-        Ok(Client::new(info, caps.clone(), rev, self.transport, self.st.lock().cwd.clone()).into())
+        Ok(self.named(Client::new(info, caps.clone(), rev, self.transport, self.st.lock().cwd.clone())).into())
     }
     fn legacy_client(&self, method: &str, head: Option<&Head>) -> Result<Arc<Client>, RpcError> {
         let header = head.and_then(|h| h.get("mcp-protocol-version")).map(str::trim).filter(|_| method != "initialize");
@@ -398,7 +414,7 @@ impl Peer {
         let client = match &self.st.lock().legacy {
             Some(l) => l.client.clone(),
             None if self.transport == Transport::Http || ["initialize", "ping"].contains(&method) => {
-                Client::new(&Value::Null, json!({}), rev.min(Rev::LATEST_LEGACY), self.transport, None).into()
+                self.named(Client::new(&Value::Null, json!({}), rev.min(Rev::LATEST_LEGACY), self.transport, None)).into()
             }
             None => return Err(RpcError::invalid("Server not initialized")),
         };
@@ -474,6 +490,9 @@ impl Peer {
                 }
                 let id = text("taskId").ok_or_else(|| RpcError::params("Invalid params: taskId must be a string"))?;
                 let unknown = || RpcError::params("Unknown or expired taskId");
+                if !core.jobs.may(&call.client.name, id) {
+                    return Err(unknown());
+                }
                 match method {
                     "tasks/get" => {
                         let task = core.jobs.task(id, true, |tool, out| {
@@ -504,7 +523,7 @@ impl Peer {
         let rev = Rev::parse(asked).filter(|r| !r.modern()).unwrap_or(Rev::LATEST_LEGACY);
         let (info, caps) = (p.get("clientInfo").cloned().unwrap_or_default(), p.get("capabilities").cloned().unwrap_or_else(|| json!({})));
         let mut st = self.st.lock();
-        let client = Client::new(&info, caps, rev, self.transport, st.cwd.clone());
+        let client = self.named(Client::new(&info, caps, rev, self.transport, st.cwd.clone()));
         st.legacy = Some(Legacy { client: client.into(), info, initialized: false, subs: HashSet::new(), level: 1 });
         drop(st);
         // Without a channel of its own (sessionless HTTP) there are no change notifications.

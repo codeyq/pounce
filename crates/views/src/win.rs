@@ -12,6 +12,7 @@ use std::path::PathBuf;
 /// Popovers of the bars.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pop {
+    Open,
     App,
     Timelines,
     Unsaved,
@@ -26,6 +27,7 @@ pub enum Pop {
     Dropped,
     Disk,
     Notices,
+    Timecode,
 }
 /// A blocking question (G-58).
 pub struct Ask {
@@ -101,6 +103,8 @@ pub struct Win {
     /// The timeline that is shown above the one that is edited.
     pub stack: Option<pn_base::Id>,
     pub ask: VecDeque<Ask>,
+    /// Questions of agents were shown in this pass.
+    pub asked: bool,
     pub panels: Vec<Panel>,
     /// What was last said about the place of the cache.
     pub cache_note: Option<pn_base::cache::Note>,
@@ -143,6 +147,9 @@ pub struct Win {
     pub manual: crate::manual::Manual,
     /// Macros that were recorded.
     pub macros: crate::macros::Macros,
+    pub surfaces: crate::surfaces::Surfaces,
+    pub timecode: crate::timecode::Timecode,
+    pub outside: crate::outside::Outside,
     /// Presets of an ingest.
     pub ingest: crate::ingest_presets::Ingest,
     /// The list of recipes in the application's Inspector.

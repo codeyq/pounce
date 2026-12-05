@@ -11,6 +11,8 @@ pub(crate) struct Pic {
     said: Value,
     /// Why this is no picture, and the word for it.
     why: Option<(String, String)>,
+    /// An effect is missing from it.
+    undrawn: Option<String>,
 }
 impl From<Picture> for Pic {
     fn from(p: Picture) -> Pic {
@@ -18,9 +20,10 @@ impl From<Picture> for Pic {
         view::told(&mut said, &p);
         let word = p.missing().next().map_or("incomplete", |f| f.fault.word()).to_string();
         let why = p.whole().err().map(|e| (e.to_string(), word));
+        let undrawn = pn_engine::drawn(&p.info).err().map(|e| e.to_string());
         let mut warnings = view::standing(&p);
         warnings.extend(p.info.warnings);
-        Pic { image: p.image, warnings, said, why }
+        Pic { image: p.image, warnings, said, why, undrawn }
     }
 }
 /// A picture in another size: every pixel is the mean of what it covers.
@@ -54,6 +57,13 @@ impl Pic {
             Some((w, _)) => bail!("{w}"),
         }
     }
+    /// Refuses a picture that lacks an effect, where it would be kept (`Picture::to_keep`).
+    pub fn drawn(&self) -> Result<()> {
+        match &self.undrawn {
+            None => Ok(()),
+            Some(w) => bail!("{w}"),
+        }
+    }
     /// The word for why there is no picture.
     pub fn word(&self) -> Option<String> {
         self.why.as_ref().map(|w| w.1.clone())
@@ -79,7 +89,7 @@ impl Pic {
         let i = pn_media::load_image(f).with_context(|| format!("the picture of the still is not there ({})", f.display()))?;
         let (w, h) = view::within(cell, i.w as f64 / i.h.max(1) as f64);
         let image = if (i.w, i.h) == (w, h) { i } else { means(&i, w, h) };
-        Ok(Pic { image, warnings: vec![], said: json!({}), why: None })
+        Ok(Pic { image, warnings: vec![], said: json!({}), why: None, undrawn: None })
     }
     /// A frame of a media item at a time of its own, through its default transform.
     pub fn of_media(app: &App, m: &MediaItem, t: Time, o: &RenderOpts) -> Result<Pic> {

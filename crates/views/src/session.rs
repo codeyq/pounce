@@ -18,11 +18,12 @@ pub enum Page {
     Color,
     Audio,
     Deliver,
+    Photo,
 }
-pub const PAGES: [Page; 5] = [Page::Media, Page::Edit, Page::Color, Page::Audio, Page::Deliver];
+pub const PAGES: [Page; 6] = [Page::Media, Page::Edit, Page::Color, Page::Audio, Page::Deliver, Page::Photo];
 impl Page {
     pub fn id(self) -> &'static str {
-        ["media", "edit", "color", "audio", "deliver"][self as usize]
+        ["media", "edit", "color", "audio", "deliver", "photo"][self as usize]
     }
     pub fn parse(s: &str) -> Option<Page> {
         PAGES.into_iter().find(|p| p.id() == s)
@@ -112,6 +113,18 @@ impl Overlays {
     pub fn guides_on(&self, axis: Axis) -> bool {
         if axis == Axis::Source { self.source_guides } else { self.guides }
     }
+}
+/// A timeline that was gone away from, as it was left. (Its zoom and scroll are kept by the panel that shows it.)
+#[derive(Clone)]
+pub struct Aside {
+    pub seq: Id,
+    sel: Selection<Obj>,
+    sub: Selection<Obj>,
+    held: bool,
+    follows: Option<Vec<Obj>>,
+    t: Time,
+    /// The grid, the survey or one picture.
+    tiles: crate::viewer::state::Tiles,
 }
 /// Timeline viewport, shared by every panel that shows the timeline.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -355,6 +368,8 @@ pub struct Session {
     pub f: Frame,
     pub page: Page,
     pub last_page: Page,
+    /// The timeline that was open before photos, or before film, was gone to.
+    pub aside: Option<Aside>,
     /// Target level: clips, media, tracks, markers, jobs … one kind at a time.
     pub sel: Selection<Obj>,
     /// What was selected before that, where that was something; what is selected now, and by which change of it.
@@ -514,6 +529,7 @@ impl Session {
             f,
             page: Page::Media,
             last_page: Page::Edit,
+            aside: None,
             sel: Selection::with_kind(Obj::kind_key),
             sel_before: vec![],
             sel_now: (0, vec![]),
@@ -1179,6 +1195,18 @@ impl Session {
         let Obj::Node(k, n) = o else { return false };
         self.grade_with(*k, *n).is_some() || *n == 0 && (self.clip_ref(*k).is_some_and(|c| c.grade.is_none()) || self.seq().is_some_and(|s| s.id == *k && s.grade.is_none()))
     }
+    /// Of a photo that is in a set: the node after its photos that all of them share.
+    pub fn set_node(&self, c: &Clip) -> Option<(Id, Id)> {
+        if c.group == 0 || !self.seq().is_some_and(|q| q.album) {
+            return None;
+        }
+        let g = self.f.p.groups.iter().find(|g| g.id == c.group)?;
+        let post = g.post.as_ref()?;
+        let last = self.nodes.get(&g.id).copied().filter(|n| post.node(*n).is_some());
+        // (the whole photo, not a part of it)
+        let whole = || post.nodes.iter().find(|n| !pn_commands::tools::photo_parts::is_mask(n)).or(post.nodes.last()).map(|n| n.id);
+        last.or_else(whole).map(|n| (g.id, n))
+    }
     /// The node that the color tools act on: (clip, node id; 0 when the clip has no grade yet).
     pub fn target_node(&self) -> Option<(Id, Id)> {
         if !self.pin.is_empty() {
@@ -1204,8 +1232,16 @@ impl Session {
             }
         }
         let c = self.target_clip()?;
+        // photos of a set are developed together, unless a node of the photo itself is chosen
+        let own = self.sub.lead.as_ref().or_else(|| self.sub.iter().last()).and_then(|o| self.node_of(o)).is_some_and(|x| x.0 == c.id);
+        if !own && let Some((g, n)) = self.set_node(&c) {
+            return Some((g, n));
+        }
         let Some(g) = c.grade.as_ref() else { return Some((c.id, 0)) };
         let last = self.nodes.get(&c.id).copied().filter(|n| g.node(*n).is_some());
+        // (what a photo began with is a node of its own, made last: a person's values are beside it)
+        let mine = || g.nodes.iter().find(|n| n.kind == NodeType::Corrector && n.label.is_empty() && n.windows.is_empty()).map(|n| n.id);
+        let last = if self.seq().is_some_and(|q| q.album) { last.or_else(mine) } else { last };
         Some((c.id, last.or(g.nodes.last().map(|n| n.id)).unwrap_or(0)))
     }
     /// Drop objects that no longer exist (after undo, agent edits).
@@ -1663,7 +1699,8 @@ impl Session {
     /// What carried a gesture has gone in the middle of it (its window, its clip, its panel): it ends as it stands. Otherwise it would go on for
     /// ever, and the next drag would change nothing.
     fn end_lost_gesture(&mut self, ui: &Ui) {
-        if self.gesture.is_none() || ui.input.any_down() || ui.editing_text() || !ui.input.keys_down.is_empty() {
+        // (what a device carries ends by itself, when the hand on it rests)
+        if self.gesture.is_none() || self.win.surfaces.carries() || ui.input.any_down() || ui.editing_text() || !ui.input.keys_down.is_empty() {
             self.quiet = 0;
             return;
         }
@@ -2028,6 +2065,33 @@ impl Session {
         pn_commands::versions::home(&self.f.p).join("view.json")
     }
     /// Where one was in a project, for the next time it is opened.
+    /// The open timeline, as it is.
+    pub fn put_aside(&self) -> Option<Aside> {
+        let seq = self.seq()?.id;
+        Some(Aside { seq, sel: self.sel.clone(), sub: self.sub.clone(), held: self.held, follows: self.by_playhead.clone(), t: self.f.t, tiles: self.viewer.tiles })
+    }
+    /// Another timeline is looked at, as it was left when it was before: no step, nothing to save. What plays stops.
+    pub fn take_up(&mut self, seq: Id, was: Option<Aside>) -> Result<()> {
+        self.app.engine.doc.look(seq)?;
+        let was = was.filter(|a| a.seq == seq);
+        let t = was.as_ref().map_or(Time::ZERO, |a| a.t);
+        self.app.engine.playback.set_sequence(seq);
+        self.app.engine.playback.seek(t, false);
+        // (an album begins with all of its photos)
+        let first = if self.app.project().seq(seq).is_some_and(|q| q.album) { crate::viewer::state::Tiles::Lightbox } else { Default::default() };
+        self.viewer.tiles = was.as_ref().map_or(first, |a| a.tiles);
+        match was {
+            Some(a) => (self.sel, self.sub, self.held, self.by_playhead) = (a.sel, a.sub, a.held, a.follows),
+            None => {
+                self.sel.clear();
+                self.sub.clear();
+                (self.held, self.by_playhead) = (false, None);
+            }
+        }
+        self.last_t = t;
+        self.begin_frame();
+        Ok(())
+    }
     pub fn keep_view(&self) {
         if !self.real || !self.open {
             return;

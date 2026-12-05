@@ -23,7 +23,7 @@ pub const KEYS_GO: &[&str] = &["content", "edges", "stretch"];
 /// `FlowRange`, `FlowQuality` by index.
 const FLOW_RANGE: &[&str] = &["small", "medium", "large"];
 const FLOW_QUALITY: &[&str] = &["faster", "better", "best"];
-const GENERATORS: &[&str] = &["solid", "gradient", "smpte_bars", "ramp", "color_checker", "checkerboard", "noise", "grid", "zone_plate", "countdown", "timecode", "ebu_bars", "timer", "bt2111_bars", "palette", "tone"];
+const GENERATORS: &[&str] = &["solid", "gradient", "smpte_bars", "ramp", "color_checker", "checkerboard", "noise", "grid", "zone_plate", "countdown", "timecode", "ebu_bars", "timer", "bt2111_bars", "palette", "tone", "ltc"];
 const TRANSITIONS: &[&str] = &[
     "cross_dissolve", "additive_dissolve", "film_dissolve", "dip_to_color", "wipe", "iris", "clock_wipe", "barn_door", "push", "slide", "cover", "zoom_blur", "whip_pan",
     "blur_dissolve", "glitch", "luma_fade", "spin", "light_leak", "film_burn", "morph_cut", "audio_fade",
@@ -35,6 +35,8 @@ const MODE: &[&str] = &["inherit", "managed", "lut", "bypass"];
 const DRT: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "none", "ocio"];
 /// The first of each is stored as "" (`pn_model::colour_ids`).
 const GAMUT_LIMIT: &[&str] = &["none", "p3", "rec709"];
+/// Broadcast safe: off, or a range of `pn_color::legal::RANGES`.
+const LEGAL: &[&str] = &["none", "nominal", "preferred"];
 const WHITE: &[&str] = &["own", "d60", "dci"];
 const SDR_TO_HDR: &[&str] = &["direct", "expand"];
 const HDR_TO_SDR: &[&str] = &["render", "bt2408"];
@@ -89,7 +91,7 @@ static CLIP: [ParamDef; 39] = [
 ];
 /// What people write about a take (`MediaItem::field`), in the order of a camera report.
 pub const TAKE: [&str; 5] = ["scene", "shot", "take", "camera", "reel"];
-static MEDIA: [ParamDef; 48] = [
+static MEDIA: [ParamDef; 50] = [
     txt("name", "Name", "名称", "general"),
     ch("label", "Label colour", "标签颜色", LABELS, 0, "general"),
     int("rating", "Rating", "评分", 0., RATING, "general"),
@@ -114,6 +116,7 @@ static MEDIA: [ParamDef; 48] = [
     txt("channel_order", "Channel order", "声道顺序", "audio"),
     txt("proxy", "Proxy", "代理", "files"),
     txt("path", "File", "文件", "files"),
+    on("growing", "Still being written", "仍在写入", false, "files"),
     decode::ALPHA,
     decode::ASPECT,
     decode::TURN,
@@ -126,6 +129,7 @@ static MEDIA: [ParamDef; 48] = [
     decode::PART,
     decode::LONG_SIDE,
     decode::PROJECTION,
+    decode::FIELD,
     decode::SPACE,
     decode::GAMUT,
     decode::EXPOSURE,
@@ -149,16 +153,24 @@ fn to_store(of: &[&str], i: f32) -> String {
     of.get(i as usize).filter(|_| i as usize > 0).map_or(String::new(), |s| s.to_string())
 }
 /// The choices of the colour settings that are stored so; `color_manage` takes the same words.
+/// "Still being written" (media-growing): what the file holds now is remembered, so that another one under its name is known.
+pub(super) fn set_growing(m: &mut MediaItem, on: bool) {
+    if on && !m.growing && m.replaced.is_none() {
+        pn_media::mark_growing(std::path::Path::new(&m.path), &mut m.info);
+    }
+    m.growing = on;
+}
 pub(super) fn color_choice(key: &str) -> Option<&'static [&'static str]> {
     Some(match key {
         "sdr_to_hdr" => SDR_TO_HDR,
         "hdr_to_sdr" => HDR_TO_SDR,
         "gamut_limit" => GAMUT_LIMIT,
         "white" => WHITE,
+        "broadcast_safe" => LEGAL,
         _ => return None,
     })
 }
-static PROJECT: [ParamDef; 41] = [
+static PROJECT: [ParamDef; 43] = [
     txt("name", "Name", "名称", "general"),
     txt("note", "Notes", "备注", "general"),
     txt("rate", "Frame rate of new timelines", "新时间线帧率", "defaults"),
@@ -177,6 +189,8 @@ static PROJECT: [ParamDef; 41] = [
     ch("gamut_limit", "Gamut limit", "色域限制", GAMUT_LIMIT, 0, "color"),
     ch("white", "White of the picture", "画面白点", WHITE, 0, "color"),
     on("gamut_compress", "Compress camera colours", "压缩摄影机色域", false, "color"),
+    ch("broadcast_safe", "Broadcast safe", "广播安全", LEGAL, 0, "color"),
+    on("broadcast_show", "Show what is made safe", "标出被限制的部分", false, "color"),
     txt("viewer_lut", "Viewer LUT", "查看器 LUT", "color"),
     txt("feed_lut", "Clean feed LUT", "纯净画面 LUT", "color"),
     txt("scopes_lut", "Scopes LUT", "示波器 LUT", "color"),
@@ -201,7 +215,7 @@ static PROJECT: [ParamDef; 41] = [
     decode::SIZE,
     decode::DEMOSAIC,
 ];
-static TIMELINE: [ParamDef; 21] = [
+static TIMELINE: [ParamDef; 22] = [
     txt("name", "Name", "名称", "general"),
     v2("size", "Size", "尺寸", [3840., 2160.], SIDE, [16., 8192.], "px", "format"),
     ParamDef { group: "format", ..ASPECT },
@@ -222,10 +236,13 @@ static TIMELINE: [ParamDef; 21] = [
     on("decompose", "Placed as its clips", "放入时拆成片段", false, "general"),
     on("position_lock", "Position lock", "位置锁定", false, "general"),
     on("ripple_markers", "Markers go with ripples", "标记随波纹移动", true, "general"),
+    ch("mode", "Editing mode", "剪辑模式", MODES, 0, "general"),
     txt("note", "Notes", "备注", "notes"),
 ];
+/// How a timeline is edited: tracks side by side, or a primary storyline without gaps with connected clips (`pn_model::edit::gapless`).
+pub const MODES: &[&str] = &["tracks", "gapless"];
 /// What a timeline can have of its own (`timeline op=settings`), in the order in which it is told.
-pub const OF_TIMELINE: [&str; 14] = ["rate", "size", "pixel_aspect", "scaling", "sphere", "stereo", "output", "peak_nits", "sample_rate", "loudness_lufs", "true_peak", "start_timecode", "drop_frame", "note"];
+pub const OF_TIMELINE: [&str; 15] = ["rate", "size", "pixel_aspect", "scaling", "sphere", "stereo", "output", "peak_nits", "sample_rate", "loudness_lufs", "true_peak", "start_timecode", "drop_frame", "mode", "note"];
 /// What the meters of a timeline can aim at.
 const AIM: [f32; 2] = [-60., 0.];
 const TRUE: [f32; 2] = [-24., 0.];
@@ -471,6 +488,7 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
                 "channel_order" => json!(channel_text(&m.channel_order)),
                 "proxy" => json!(m.proxy_path),
                 "path" => json!(m.path),
+                "growing" => json!(m.growing),
                 id if TAKE.contains(&id) => json!(m.field(id)),
                 _ => return decode::get(m, id).or_else(|| pipeline(&m.pipeline, id)),
             }
@@ -497,6 +515,8 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
             "gamut_limit" => stored(GAMUT_LIMIT, &p.color.gamut_limit),
             "white" => stored(WHITE, &p.color.white),
             "gamut_compress" => json!(p.color.gamut_compress),
+            "broadcast_safe" => stored(LEGAL, &p.color.broadcast_safe),
+            "broadcast_show" => json!(p.color.broadcast_show),
             "lut_dirs" => json!(p.lut_dirs.join("\n")),
             id if decode::is_raw(id) => return decode::developed(&p.raw, id),
             _ => return pipeline(&p.color.defaults, id),
@@ -524,6 +544,7 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
                 "album" => json!(s.album),
                 "position_lock" => json!(s.position_lock),
                 "ripple_markers" => json!(!s.markers_stay),
+                "mode" => json!(MODES[usize::from(s.gapless)]),
                 "note" => json!(s.notes),
                 _ => return None,
             }
@@ -734,8 +755,14 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
     };
     let v = if let Target::Media(_) = t { decode::degrees(d.id, &v) } else { v };
     // a plug-in is no choice of the table, and chosen as those are
-    if let (Some(k), "type" | "generator", ParamType::Choice) = (v.as_str().filter(|k| k.starts_with(pn_model::plug::PLUG)), d.id, d.ty) {
-        let key = super::plug::found(k)?;
+    let of_others = |k: &&str| k.starts_with(pn_model::plug::PLUG) || k.starts_with(pn_model::plugins::OFX);
+    if let (Some(k), "type" | "generator", ParamType::Choice) = (v.as_str().filter(of_others), d.id, d.ty) {
+        let key = if k.starts_with(pn_model::plug::PLUG) {
+            super::plug::found(k)?
+        } else {
+            super::openfx::prepare(k, if d.id == "type" { pn_model::plug::Kind::Transition } else { pn_model::plug::Kind::Generator })?;
+            k.to_string()
+        };
         match t {
             Target::Clip(id) => {
                 ensure!(schemas::generator(&key).is_some(), "plug-in {key} is no generator");
@@ -904,12 +931,13 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 "channel_order" => m.channel_order = order(text()?, widest(m), &m.name)?,
                 "proxy" => m.proxy_path = if text()?.is_empty() { String::new() } else { abs_path(text()?).to_string_lossy().into_owned() },
                 "path" => bail!("a file is replaced with media_relink"),
+                "growing" => set_growing(m, x[0] > 0.5),
                 id if TAKE.contains(&id) => set_field(m, id, text()?),
                 id if decode::is(id) => {
-                    let (of, before) = (m.id, m.clone());
+                    let before = m.clone();
                     decode::set(m, id, x, if d.ty == ParamType::Str { text()? } else { "" })?;
                     if m.decode.turn != before.decode.turn {
-                        super::photo::crops_go(p, of, &before)?;
+                        super::photo::turned::went(p, &[std::sync::Arc::new(before)])?;
                     }
                 }
                 _ => set_pipeline(&mut m.pipeline, d.id, &v, x[0])?,
@@ -944,6 +972,8 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
             "gamut_limit" => p.color.gamut_limit = to_store(GAMUT_LIMIT, x[0]),
             "white" => p.color.white = to_store(WHITE, x[0]),
             "gamut_compress" => p.color.gamut_compress = x[0] > 0.5,
+            "broadcast_safe" => p.color.broadcast_safe = to_store(LEGAL, x[0]),
+            "broadcast_show" => p.color.broadcast_show = x[0] > 0.5,
             id if decode::is_raw(id) => decode::set_of_project(p, id, x[0])?,
             "lut_dirs" => p.lut_dirs = text()?.lines().map(str::trim).filter(|s| !s.is_empty()).map(|s| abs_path(s).to_string_lossy().into_owned()).collect(),
             "mode" if x[0] < 0.5 => bail!("the project has nothing to inherit from; use managed, lut or bypass"),
@@ -990,6 +1020,16 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 "loudness_lufs" => s.loudness = (x[0] as f64 != aim.0).then_some(x[0]),
                 "true_peak" => s.true_peak = (x[0] as f64 != aim.1).then_some(x[0]),
                 _ => {}
+            }
+        }
+        Target::Timeline(id) if d.id == "mode" => {
+            let on = x[0] as usize == 1;
+            pn_model::edit::gapless::set_gapless(p, *id, on)?;
+            if let Some(s) = p.seq(*id).filter(|_| on) {
+                let held: Vec<String> = s.video.iter().skip(1).chain(&s.audio).filter(|t| t.locked && !t.clips.is_empty()).map(|t| s.track_label(t.id)).collect();
+                if !held.is_empty() {
+                    crate::value::warn(format!("locked tracks are left as they are: {}; what lies there is connected when they are unlocked", held.join(", ")))
+                }
             }
         }
         Target::Timeline(id) => {

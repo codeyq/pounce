@@ -25,7 +25,7 @@ pub fn told(p: &Project, o: &Value) -> Option<Toast> {
     let followed = (n > 0).then(|| if n == 1 { tr("size.followed_one").text.to_string() } else { trf("size.followed", &[("n", &n.to_string())]) });
     let Some(x) = left.first() else { return Some(Toast::new(ToastKind::Info, followed?)) };
     let id = x["clip"].as_str().and_then(|c| c.strip_prefix("clip:")).and_then(|c| c.parse().ok());
-    let name = id.and_then(|id| p.sequences.values().find_map(|s| s.clip(id))).map_or(String::new(), |c| c.name.to_string());
+    let name = id.and_then(|id| p.sequences.values().find_map(|s| s.clip(id))).map_or(String::new(), |c| crate::objects::clip_name(c).to_string());
     let why = STRINGS.iter().find(|e| e.0.strip_prefix("size.") == x["why"][0].as_str()).map_or("", |e| tr(e.0).text);
     let key = if left.len() > 1 { "size.left_more" } else { "size.left" };
     let text = trf(key, &[("name", &name), ("why", why), ("n", &(left.len() - 1).to_string())]);

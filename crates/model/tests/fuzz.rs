@@ -587,6 +587,13 @@ impl World {
             assert_eq!((&d.changed, &d.added, &d.removed), (&want, &only(p, q), &only(q, p)), "{}", at());
         }
     }
+    /// Captions over nothing in the gaps of the lowest pictures, which closing those gaps may lay on another track of captions (G-97 b): nobody is out of step then.
+    fn aside(&self, a: &Sequence, own: &[Id], name: &str) -> std::collections::BTreeSet<Id> {
+        let Some(v) = a.video.first().filter(|v| name == "close_all_gaps" && own.contains(&v.id)) else { return Default::default() };
+        let gaps: Vec<(Time, Time)> = std::iter::once(Time::ZERO).chain(v.clips.iter().map(|c| c.end())).zip(v.clips.iter().map(|c| c.start)).filter(|g| g.0 < g.1).collect();
+        let free = |c: &Clip| a.video.iter().chain(&a.audio).flat_map(|t| &t.clips).all(|x| x.end() <= c.start || x.start >= c.end());
+        a.subs.iter().flat_map(|t| &t.clips).filter(|c| c.link == 0 && gaps.iter().any(|g| g.0 <= c.start && c.end() <= g.1) && free(c)).map(|c| c.id).collect()
+    }
     /// G-97: tracks that are not the edit's own keep every clip whole, and what moves there moves together. Returns the own tracks.
     fn check_ripple(&self, before: &Project, after: &Project, o: &Own, name: &str, report: &RippleReport, at: &dyn Fn() -> String) -> Vec<Id> {
         let (a, b) = (&before.sequences[&self.s], &after.sequences[&self.s]);
@@ -607,6 +614,11 @@ impl World {
             let more: Vec<Id> = a.tracks().filter(|t| !own.contains(&t.id) && with(t)).map(|t| t.id).collect();
             own.extend(more);
         }
+        let aside = self.aside(a, &own, name);
+        for c in a.subs.iter().flat_map(|t| &t.clips).filter(|c| aside.contains(&c.id)) {
+            let n = b.subs.iter().flat_map(|t| &t.clips).find(|n| n.id == c.id).unwrap_or_else(|| panic!("{}: {} vanished", at(), c.id));
+            assert!((n.dur, n.link, &n.gen_params) == (c.dur, c.link, &c.gen_params), "{}: {} was changed on its way", at(), c.id);
+        }
         // (h) captions that are linked to clips belong to the edit of their clips, also on its own tracks
         let linked = !o.alone && a.subs.iter().flat_map(|t| &t.clips).any(|c| c.link != 0);
         if linked { self.check_captions(a, b, o, &own, name, report, at) }
@@ -614,9 +626,10 @@ impl World {
             let now = b.track(t.id).unwrap();
             let label = a.track_label(t.id);
             if linked && t.kind == TrackKind::Subtitle { continue }
-            assert_eq!(now.clips.len(), t.clips.len(), "{}: {label} is not the edit's own: {own:?}\nbefore {}\nafter  {}", at(), show(before, self.s), show(after, self.s));
+            let there = |t: &Track| t.clips.iter().filter(|c| !aside.contains(&c.id)).count();
+            assert_eq!(there(now), there(t), "{}: {label} is not the edit's own: {own:?}\nbefore {}\nafter  {}", at(), show(before, self.s), show(after, self.s));
             let mut moved = vec![];
-            for c in &t.clips {
+            for c in t.clips.iter().filter(|c| !aside.contains(&c.id)) {
                 let n = now.clips.iter().find(|n| n.id == c.id).unwrap_or_else(|| panic!("{}: {} vanished from {label}", at(), c.id));
                 // fades and transitions are fitted to their neighbours
                 let same = |x: &Clip| Clip { start: Time::ZERO, link: 0, head: None, tail: None, fade_in: Time::ZERO, fade_out: Time::ZERO, ..x.clone() };
@@ -651,7 +664,9 @@ impl World {
                 }
             }
             let said = report.moved.iter().find(|m| m.track == t.id).map_or(0, |m| m.clips);
-            assert!(several || moved.is_empty() == (said == 0) || name == "move", "{}: {label} moved {moved:?}, reported {report:?}", at());
+            // (what was laid aside is said as well)
+            let aside = t.kind == TrackKind::Subtitle && !aside.is_empty();
+            assert!(several || aside || moved.is_empty() == (said == 0) || name == "move", "{}: {label} moved {moved:?}, reported {report:?}", at());
         }
         own
     }
@@ -689,7 +704,7 @@ impl World {
                 // it goes on in its group, in the group of the parts behind a cut, or alone
                 let of = n.link == c.link || n.link == 0 || c.link != 0 && a.tracks().flat_map(|t| &t.clips).all(|x| x.link != n.link);
                 assert!(of, "{}: {} on {label} is linked to something else", at(), c.id);
-                assert!(on == t.id || carried, "{}: {} left {label}", at(), c.id);
+                assert!(on == t.id || carried || self.aside(a, own, name).contains(&c.id), "{}: {} left {label}", at(), c.id);
                 if retimed && c.link != 0 { continue }
                 // (an insert cuts those that are linked to what it falls into: the other part is there too)
                 // (and loses an end of it where another one is in its way, which is told of it)
@@ -738,7 +753,8 @@ impl World {
             if !matches!(name, "move" | "remove" | "trim_to" | "close_all_gaps" | "close_gaps" | "lengths" | "place") {
                 assert!(moved.windows(2).all(|w| w[0] == w[1]), "{}: {label} moved by {moved:?}", at());
             }
-            let more = b.track(t.id).unwrap().clips.iter().find(|n| t.clips.iter().all(|c| c.id != n.id));
+            let aside = self.aside(a, own, name);
+            let more = b.track(t.id).unwrap().clips.iter().find(|n| t.clips.iter().all(|c| c.id != n.id) && !aside.contains(&n.id));
             assert!(more.is_none() || opens, "{}: {label} has more", at());
         }
     }

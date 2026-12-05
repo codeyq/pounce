@@ -355,7 +355,7 @@ pub(super) fn quality(app: &App, a: &Args) -> Result<Out> {
     }
     let s = app.engine.playback.stats();
     let v = app.engine.playback.view();
-    let small = p.media.values().filter(|m| m.info.video.first().is_some_and(|v| v.codec.starts_with("prores") && !v.raw) || m.is_raw_movie()).count();
+    let small = p.media.values().filter(|m| m.decodes_smaller()).count();
     Ok(json!({"decode": decode_now(app), "media_that_can": small, "proxy": v.proxy, "picture": [v.w, v.h], "shown": s.shown, "dropped": s.dropped, "fps": s.fps, "gpu_ms": s.gpu_ms, "kept": app.engine.cache.stats()}).into())
 }
 fn tasks(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {

@@ -43,7 +43,7 @@ fn rich() -> (Project, Id) {
         TextRun { font: "Songti SC".into(), weight: Some(900.0), italic: Some(true), size: Some(1.5), color: Some([1.0, 0.5, 0.0, 1.0]), stroke_color: Some([0.0, 0.0, 0.0, 1.0]), highlight: Some([1.0, 1.0, 0.0, 0.5]), tracking: Some(40.0), baseline: Some(0.2), features: "palt".into(), underline: Some(true), strike: Some(false), emphasis: Some(true), combine: Some(true), image: "/pictures/logo.png".into(), ..TextRun::over(0, 2) },
         TextRun { ruby: "xìngmíng".into(), ..TextRun::over(0, 2) },
     ];
-    add_marker(&mut g.p, s, Marker { t: f(10), dur: f(5), name: "标记".into(), chapter: Some(Chapter { title: "One".into(), thumb: f(2) }), ..Default::default() }).unwrap();
+    add_marker(&mut g.p, s, Marker { t: f(10), dur: f(5), name: "标记".into(), chapter: Some(Chapter { title: "One".into(), thumb: f(2) }), cue: Some(Cue { character: "ANNA".into(), of: 0 }), ..Default::default() }).unwrap();
     add_subtitle(&mut g.p, s, None, f(10), f(50), "字幕").unwrap();
     make_compound(&mut g.p, s, &[b.0, b.1], "nested").unwrap();
     let mc = make_multicam(&mut g.p, &[g.m, g.m], &[Time::ZERO, Time(7)], "cam", R24).unwrap();
@@ -109,7 +109,7 @@ fn rich() -> (Project, Id) {
     m.fields.insert("scene".into(), "12".into());
     p.notes = "n".into();
     p.vars.insert("client".into(), "ACME".into());
-    p.folders = Folders { media: "Media".into(), proxies: "P".into(), stills: "S".into(), renders: "R".into(), cache: "C".into() };
+    p.folders = Folders { media: "Media".into(), proxies: "P".into(), stills: "S".into(), renders: "R".into(), cache: "C".into(), shots: vec!["Shots".into()] };
     p.snapshots.push(Snapshot { uid: "s1".into(), name: "first".into(), note: "x".into(), author: "A".into(), at: 9, hash: "0".into(), state: Arc::new(serde_json::json!({"a": null})) });
     p.handoffs.push(Handoff { uid: "h1".into(), name: "out".into(), at: 8 });
     let q = p.seq_mut(s).unwrap();
@@ -142,6 +142,7 @@ fn settings(p: &mut Project, s: Id) {
     p.burn = [("burn_top".to_string(), "{clip}".to_string())].into();
     (p.color.gamut_limit, p.color.white, p.color.sdr_to_hdr, p.color.hdr_to_sdr, p.color.gamut_compress) = ("p3".into(), "d60".into(), "expand".into(), "bt2408".into(), true);
     (p.color.viewer_lut, p.color.feed_lut, p.color.scopes_lut) = ("/l/a.cube".into(), "/l/b.cube".into(), "/l/c.cube".into());
+    (p.color.broadcast_safe, p.color.broadcast_show) = ("preferred".into(), true);
     let (parent, id) = (p.bins[0].id, p.new_id());
     p.bins.push(Bin { id, parent, name: "smart".into(), query: "x".into(), trash: true, off: true, order: 4, ..Default::default() });
     let m = p.media_mut(*p.media.keys().next().unwrap()).unwrap();
@@ -158,9 +159,10 @@ fn settings(p: &mut Project, s: Id) {
     m.info.video[0].tags = ColorTags { log_transfer: "x".into(), max_cll: 1000.0, max_fall: 400.0, master_max: 1000.0, master_min: 0.005, ..Default::default() };
     let develop = Develop { space: RawSpace::Slog3, gamut: pn_model::decode::RawGamut::Ap1, exposure: 50, iso: 800, kelvin: 5600, tint: -5, clip_highlights: true, noise: Some(20), sharpness: Some(30), lens: Some(false), reduce: 2, demosaic: pn_model::decode::Demosaic::Fine };
     let m = p.media_mut(*p.media.keys().next().unwrap()).unwrap();
-    m.decode = Decode { pictures: Pictures::Auto, numbered: Numbered::Run, rate: Some(R24), alpha: AlphaMode::Straight, par: 13_333, long_side: 4000, part: 2, turn: 90, start_tc: Some(90_000), conform: Some(R24), raw: develop, deinterlace: pn_model::decode::Deinterlace::Blend, field_order: pn_model::decode::FieldOrder::Top, pulldown: 3, over: Default::default(), around: pn_model::around::Around::HalfEquirect, eye: 0 };
+    m.decode = Decode { pictures: Pictures::Auto, numbered: Numbered::Run, rate: Some(R24), alpha: AlphaMode::Straight, par: 13_333, long_side: 4000, part: 2, turn: 90, start_tc: Some(90_000), conform: Some(R24), raw: develop, deinterlace: pn_model::decode::Deinterlace::Blend, field_order: pn_model::decode::FieldOrder::Top, pulldown: 3, over: Default::default(), around: pn_model::around::Around::HalfEquirect, eye: 0, field: pn_model::SoundField::Fuma };
     m.mattes = vec![pn_model::mattes::Attached { media: m.id, channel: "red".into(), offset: Some(-3) }];
     m.grew = Some(pn_model::Grew { was: Time(1), wait: Time(2) });
+    m.growing = true;
     p.stills[0].sizing.set(schemas::reference_sizing(), "zoom", [1.2, 1.2, 0.0, 0.0], None).unwrap();
     (p.stills[0].album, p.stills[0].source_clip, p.stills[0].frame) = ("a".into(), p.sequences[&s].video[0].clips[0].id, (640, 480));
     // a timeline of its own, so that tests find the other one as it was made
@@ -173,6 +175,8 @@ fn settings(p: &mut Project, s: Id) {
     c.markers.push(Marker { id: mark, t: f(3), name: "in the clip".into(), ..Default::default() });
     let q = p.seq_mut(t).unwrap();
     (q.bin, q.drop_frame, q.auto) = (bin, true, true);
+    // gapless: V1 of this one begins at 0 and has no gaps
+    q.gapless = true;
     (q.album, q.sphere, q.stereo) = (true, true, true);
     let a1 = Arc::make_mut(&mut q.audio[0]);
     a1.audio.set_f(schemas::track_audio(), "volume", -6.0).unwrap();
@@ -180,7 +184,7 @@ fn settings(p: &mut Project, s: Id) {
     let mut grade = default_grade(p);
     let (n, w, e, a, x) = (p.new_id(), p.new_id(), p.new_id(), p.new_id(), p.new_id());
     let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512, quad: Some([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]) };
-    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })], ..Default::default() };
+    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })], on_picture: 2.5, ..Default::default() };
     let line = || vec![[0.0, 0.1], [1.0, 0.9]];
     let curves = Curves { y: line(), r: line(), g: line(), b: line(), hue_hue: line(), hue_sat: line(), hue_lum: line(), lum_sat: line(), sat_sat: line(), sat_lum: line() };
     grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: true, colors: vec![[0.1, 0.2, 0.3]] }], shared: "n".into(), shared_at: Time(7), locked: true, warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }], ..Default::default() });
@@ -262,10 +266,14 @@ fn settings(p: &mut Project, s: Id) {
     let m = *p.media.keys().next().unwrap();
     let sound = SyncedSound { media: m, at: f(3), speed: 1.0001, replace: false, method: "waveform".into(), confidence: 0.9, ..Default::default() };
     let m = p.media_mut(m).unwrap();
-    (m.original, m.original_in, m.synced) = (Some(before), Some(f(3)), vec![sound]);
+    (m.original, m.original_in, m.photo, m.synced) = (Some(before.clone()), Some(f(3)), Some(before), vec![sound]);
     compositions(p, t, s);
     let q = p.seq_mut(s).unwrap();
     (q.position_lock, q.markers_stay) = (true, true);
+    let anchor = q.video[0].clips[0].id;
+    // a clip off V1, connected to the first of V1
+    let off = q.video.iter_mut().skip(1).chain(q.audio.iter_mut()).find(|t| !t.clips.is_empty()).expect("a clip off V1");
+    Arc::make_mut(&mut Arc::make_mut(off).clips[0]).connected = Connection { to: anchor, at: f(2) };
     q.guides = vec![drawn::Guide { upright: true, at: 0.25, color: LabelColor::Green, locked: true }];
     if let Some(m) = q.markers.first_mut() {
         m.shapes = vec![records::Drawing { kind: records::DrawingKind::Arrow, points: vec![[0.1, 0.2], [0.3, 0.4]], color: "#0080ff".into(), width: 9.0 }];
@@ -355,6 +363,9 @@ fn compositions(p: &mut Project, s: Id, t: Id) {
     c.video.set_link(schemas::clip_video(), "opacity", &text).unwrap();
     mutate_comp(p, comp, |_, c| c.find_mut(merge).unwrap().params.set_link(comp_kinds::kind("merge").unwrap().schema, "opacity", &format!("@comp/{loader}.start + @clip.rotation"))).unwrap();
     assert!(p.comp(comp).unwrap().find(group).unwrap().inner.is_some());
+    // a layer over the first graph of a grade, and a node in it
+    let graded = p.seq(t).unwrap().video[0].clips[0].id;
+    pn_model::edit::compound::add_layer(p, t, graded, pn_model::edit::GraphOf::In(0), None).unwrap();
     // (nothing is placed after this)
     Arc::make_mut(&mut p.seq_mut(s).unwrap().video[1]).source = 2;
     p.seq_mut(s).unwrap().decompose = true;
@@ -471,6 +482,8 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("clip", "off_with", "no rule: every value of its type is one that a file may hold"),
     ("track", "position_lock", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "markers_stay", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "gapless", "no rule: a timeline with gaps on V1 is made gapless at its next edit, and switching it in is refused while V1 has any"),
+    ("clip", "connected", "no rule: a connection to a clip that is not there, or not on V1, is made anew where the clip lies at the next edit"),
     ("timeline", "position_lock", "no rule: every value of its type is one that a file may hold"),
     ("track", "auto_select", "no rule: every value of its type is one that a file may hold"),
     ("track", "source", "no rule: every value of its type is one that a file may hold"),

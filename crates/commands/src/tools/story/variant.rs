@@ -551,12 +551,8 @@ fn follow(p: &mut Project, sid: Id) -> Result<Told> {
 fn renumber(g: &Grade, ids: &[Id], windows: &mut dyn FnMut(usize, usize) -> Id) -> Grade {
     let mut g = g.clone();
     let map: BTreeMap<Id, Id> = g.nodes.iter().zip(ids).map(|(n, id)| (n.id, *id)).collect();
-    let to = |id: Id| map.get(&id).copied().unwrap_or(0);
-    g.output = to(g.output);
+    g.map_ids(|id: Id| map.get(&id).copied().unwrap_or(0));
     for (i, n) in g.nodes.iter_mut().enumerate() {
-        n.id = to(n.id);
-        n.key_in = to(n.key_in);
-        n.inputs.iter_mut().for_each(|x| *x = to(*x));
         n.windows.iter_mut().enumerate().for_each(|(k, w)| w.id = windows(i, k));
     }
     g
@@ -768,6 +764,7 @@ fn extension(a: &Args) -> String {
             "tiff8" | "tiff16" => "tif".into(),
             "dpx10" | "dpx12" | "dpx16" => "dpx".into(),
             "cineon" => "cin".into(),
+            "j2c" | "htj2k" => "j2c".into(),
             f => f.trim_end_matches(|c: char| c.is_ascii_digit()).into(),
         },
         Some("audio_only") => word("audio_file").unwrap_or("wav").into(),
@@ -776,6 +773,7 @@ fn extension(a: &Args) -> String {
             f => f.into(),
         },
         _ => match word("codec") {
+            Some(c) if c.starts_with("dnxhr") || matches!(c, "jpeg2000" | "htj2k") => "mxf".into(),
             Some(c) => if c.starts_with("prores") { "mov".into() } else { "mp4".into() },
             None => preset.unwrap_or("mp4".into()),
         },

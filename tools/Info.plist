@@ -7,16 +7,24 @@
   <key>CFBundleExecutable</key><string>pounce</string>
   <key>CFBundleIconFile</key><string>Pounce</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.0</string>
-  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
+  <key>CFBundleVersion</key><string>5</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><false/>
-  <key>NSSpeechRecognitionUsageDescription</key><string>在本机把录音转写为文字,用于字幕和文本剪辑 / Transcribes recordings on this Mac, for captions and text-based editing</string>
-  <key>NSMicrophoneUsageDescription</key><string>录制旁白和声音到时间线 / Records voice-over and sound onto the timeline</string>
-  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-  <key>CFBundleLocalizations</key><array><string>zh_CN</string><string>en</string></array>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Transcribes recordings on this Mac, for captions and text-based editing</string>
+  <key>NSAppleScriptEnabled</key><true/>
+  <key>OSAScriptingDefinition</key><string>Pounce.sdef</string>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.pounce.link</string><key>CFBundleTypeRole</key><string>Editor</string><key>CFBundleURLSchemes</key><array><string>pounce</string></array></dict></array>
+  <key>NSCameraUsageDescription</key><string>Records a camera into the bin</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Records the screen into the bin</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Connects the OSC devices and remote agents that were allowed</string>
+  <key>NSBonjourServices</key><array><string>_osc._udp</string></array>
+  <key>NSMicrophoneUsageDescription</key><string>Records voice-over and sound onto the timeline</string>
+  <key>NSMotionUsageDescription</key><string>Turns a sound field with your head while you listen on headphones</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ja</string><string>ko</string><string>es</string><string>fr</string><string>de</string></array>
   <key>UTExportedTypeDeclarations</key><array><dict>
     <key>UTTypeIdentifier</key><string>app.pounce.project</string>
     <key>UTTypeDescription</key><string>Pounce Project</string>

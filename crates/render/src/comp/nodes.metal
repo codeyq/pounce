@@ -9,6 +9,9 @@ inline float4 kn_smp(texture2d<float> t, constant float4* r, float2 p, int edge)
 }
 #define KN1 texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 g [[thread_position_in_grid]]
 #define KN2 texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 g [[thread_position_in_grid]]
+// ---- what is read into the light of the graph, and out of it, by a pass of its own (u2 on and l: as `px_decode`, `px_encode`)
+kernel void kn_decode(KN1) { o.write(finite4(px_decode(rd(a, g, u + 1), u + 2, l[0])), g); }
+kernel void kn_encode(KN1) { o.write(finite4(px_encode(rd(a, g, u + 1), u + 2, l[0])), g); }
 // ---- defocus: sums along rows (of several rows together where the disc is large), then a chord of the disc from each
 kernel void kn_rows(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 g [[thread_position_in_grid]]) {
     int w = int(o.get_width()); float4 s = float4(0); for (int x = 0; x < w; x++) { s += kn_at(a, u + 1, int2(u[0].xy) + int2(x, int(g.y)), l[0]); o.write(s, uint2(x, g.y)); }
@@ -29,6 +32,16 @@ kernel void kn_disc(texture2d<float, access::write> o [[texture(0)]], texture2d<
     // u0: as ever, u1: where the sums lie, u2: radius, aspect; u3: where the amounts lie; l: amounts, rows together in `many`
     float r = u[2].x; if (l[0]) { int2 k = int2(g) + int2(u[0].xy) - int2(u[3].xy); bool in = all(k >= 0) && k.x < int(m.get_width()) && k.y < int(m.get_height()); r *= in ? saturate(m.read(uint2(k)).x) : 0.0f; }
     float2 c = float2(g) + 0.5f + u[0].xy - u[1].xy; bool large = l[1] > 1 && r > 16; o.write(finite4(large ? disc_mean(many, c, r, u[2].y, l[1]) : disc_mean(t, c, r, u[2].y, 1)), g);
+}
+// ---- ambient occlusion: of points of a disc about a pixel (a spiral that fills it evenly), what share stands nearer by up to four times what hides wholly
+kernel void kn_ao(KN2) { // u5: radius px, depth that hides wholly, strength, output (1: the matte); u6: luma; l: channel of the depth
+    const float2 p = float2(g) + 0.5f + u[0].xy; const float z = chan(kn_at(b, u + 3, int2(floor(p)), 1), u[6].xyz, l[0]); float occ = 0; const int N = 64;
+    for (int k = 0; k < N; k++) {
+        const float r = u[5].x * sqrt((float(k) + 0.5f) / float(N)), th = float(k) * 2.39996323f; const float2 q = p + r * float2(cos(th), sin(th));
+        const float dz = z - chan(kn_at(b, u + 3, int2(floor(q)), 1), u[6].xyz, l[0]); occ += dz > 0 && dz < 4 * u[5].y ? min(dz / u[5].y, 1.0f) : 0.0f;
+    }
+    occ /= float(N); const float4 c = kn_at(a, u + 1, int2(floor(p)), 0);
+    o.write(finite4(u[5].w > 0.5f ? float4(float3(1 - occ), 1) : float4(c.rgb * (1 - u[5].z * occ), c.a)), g);
 }
 // ---- along vectors
 inline float2 vector_of(float4 v, float4 k, float limit) { float2 d = v.xy * k.xy; float n = length(d); return n > limit ? d * (limit / n) : d; }

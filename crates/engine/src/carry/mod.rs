@@ -5,6 +5,8 @@ pub mod folder;
 pub mod fonts;
 pub mod needs;
 pub mod package;
+pub mod tied;
+pub mod transcode;
 pub mod trim;
 pub mod zip;
 

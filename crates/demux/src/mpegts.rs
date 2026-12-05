@@ -475,7 +475,8 @@ fn program(b: &[u8], layout: (usize, usize)) -> Vec<Pid> {
 }
 
 // ------------------------------------------------------------------ scan
-fn scan(r: &Reader, pids: &[Pid], (size, first): (usize, usize), range: (u64, u64), modes: &[bool], sps: &[Option<codec::Sps>]) -> Vec<Stream> {
+/// The streams of a part, and whether it was read to its end: every stream went on behind it, or is not there (and not: the file ended).
+fn scan(r: &Reader, pids: &[Pid], (size, first): (usize, usize), range: (u64, u64), modes: &[bool], sps: &[Option<codec::Sps>]) -> (Vec<Stream>, bool) {
     let mut st: Vec<Stream> = modes.iter().enumerate().map(|(i, m)| Stream { scan: *m, sps: sps.get(i).cloned().flatten(), ..Default::default() }).collect();
     let mut map = [255u8; 8192];
     pids.iter().enumerate().for_each(|(i, p)| map[p.pid as usize & 0x1fff] = i as u8);
@@ -553,12 +554,75 @@ fn scan(r: &Reader, pids: &[Pid], (size, first): (usize, usize), range: (u64, u6
         }
         i += batch;
     }
+    let whole = st.iter().all(|s| !s.on);
     for (s, p) in st.iter_mut().zip(pids) {
         if s.on && !matches!(p.es, Es::Adts | Es::Ac3 | Es::Mpa) {
             s.close(p, s.es);
         }
     }
-    st
+    (st, whole)
+}
+/// What parts of a file hold of a stream, one after the other.
+#[derive(Clone, Default)]
+struct Held {
+    aus: Vec<Au>,
+    first_head: Vec<u8>,
+    samples_per: u32,
+}
+impl Held {
+    fn add(&mut self, p: &Pid, s: &Stream) {
+        // what the part before has read of this one counts: it was in step
+        let seen = self.aus.last().map(|l| l.off).filter(|_| matches!(p.es, Es::Adts | Es::Ac3 | Es::Mpa));
+        let new = s.out.iter().filter(|a| seen.is_none_or(|o| a.off >= o));
+        if seen.is_some() && new.clone().next().map(|a| a.off) == seen {
+            self.aus.pop();
+        }
+        self.aus.extend(new.cloned());
+        if self.first_head.is_empty() {
+            self.first_head = s.first_head.clone();
+        }
+        self.samples_per = self.samples_per.max(s.samples_per);
+    }
+}
+
+// ------------------------------------------------------------------ files that grow
+/// What was read of a file that is being written (media-growing), as far as it is sure: the next look reads on from there. An hour at 50 Mbit/s has 22 GB, and
+/// it is looked at every second.
+#[derive(Clone)]
+struct Begun {
+    layout: (usize, usize),
+    /// How long the file was, and what stands at its beginning and before `packets`: another recording under its name is read from its beginning.
+    len: u64,
+    ends: u64,
+    packets: u64,
+    pids: Vec<Pid>,
+    modes: Vec<bool>,
+    sps: Vec<Option<codec::Sps>>,
+    held: Vec<Held>,
+}
+/// What is kept of files that grew, by their numbers.
+static FILES: std::sync::Mutex<Vec<((u64, u64), Arc<Begun>)>> = std::sync::Mutex::new(Vec::new());
+/// Files of which something is kept, and packets at the end that are read again: those of streams that have nothing there yet.
+const GROWING: usize = 4;
+const AGAIN: u64 = 40_000;
+impl Begun {
+    fn ends(r: &Reader, (size, first): (usize, usize), packets: u64) -> u64 {
+        let end = first as u64 + packets * size as u64;
+        hash64(&r.read_some(end.saturating_sub(1 << 16), 1 << 16), hash64(&r.read_some(0, 1 << 16), packets))
+    }
+    /// What is kept of the file, if it is still the same recording; whether it grew since it was opened before.
+    fn of(r: &Reader, layout: (usize, usize), packets: u64) -> (Option<Arc<Begun>>, bool) {
+        let Some(id) = r.alone() else { return (None, false) };
+        let kept = FILES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|b| b.0 == id).map(|b| b.1.clone());
+        (kept.filter(|b| b.layout == layout && b.len <= r.len && b.packets <= packets && b.ends == Begun::ends(r, layout, b.packets)), grew(r, layout.1 as u64 + packets * layout.0 as u64))
+    }
+    fn keep(self, r: &Reader) {
+        let Some(id) = r.alone() else { return };
+        let mut f = FILES.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|b| b.0 != id);
+        f.truncate(GROWING - 1);
+        f.insert(0, (id, Arc::new(self)));
+    }
 }
 /// Where a track's data lives inside transport packets.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -630,16 +694,39 @@ fn unwrap(prev: i64, t: i64) -> i64 {
 }
 pub fn open(r: Reader, layout: (usize, usize)) -> Result<Container> {
     let (size, first) = layout;
+    let packets = written(&r, layout, r.len.saturating_sub(first as u64).div_ceil(size as u64));
+    let (kept, grew) = Begun::of(&r, layout, packets);
+    let b = match kept {
+        Some(b) => Begun::clone(&b),
+        None => begin(&r, layout, packets)?,
+    };
+    let b = b.go_on(&r, packets, grew);
+    built(r, b)
+}
+/// Packets that are written: a recorder may take its room before it needs it, and then there are zeros behind them (a packet begins with 0x47).
+fn written(r: &Reader, (size, first): (usize, usize), packets: u64) -> u64 {
+    let none = |k: u64| r.read_some(first as u64 + k * size as u64, 188).iter().all(|b| *b == 0);
+    if packets < 2 || !none(packets - 2) {
+        return packets;
+    }
+    let (mut some, mut free) = (0, packets - 2);
+    while free - some > 1 {
+        let k = some + (free - some) / 2;
+        if none(k) { free = k } else { some = k }
+    }
+    free
+}
+/// Which streams there are, and how their pictures lie in packets.
+fn begin(r: &Reader, layout: (usize, usize), packets: u64) -> Result<Begun> {
     let head = r.read_some(0, (16 << 20).min(r.len as usize));
     let pids = program(&head, layout);
     ensure!(pids.iter().any(|p| p.kind != Kind::Other), "no program in transport stream");
     let pids: Vec<Pid> = pids.into_iter().filter(|p| p.kind != Kind::Other).collect();
-    let packets = r.len.saturating_sub(first as u64).div_ceil(size as u64);
     // a short trial tells whether PES packets hold exactly one picture
     let mut modes: Vec<bool> = pids.iter().map(|p| p.es == Es::Mpeg2).collect();
     let trial_end = packets.min(60_000);
     let all: Vec<bool> = pids.iter().map(|p| matches!(p.es, Es::Avc | Es::Hevc | Es::Mpeg2)).collect();
-    let (mut one, mut many) = (scan(&r, &pids, layout, (0, trial_end), &all.iter().map(|_| false).collect::<Vec<_>>(), &[]), scan(&r, &pids, layout, (0, trial_end), &all, &[]));
+    let (mut one, mut many) = (scan(r, &pids, layout, (0, trial_end), &all.iter().map(|_| false).collect::<Vec<_>>(), &[]).0, scan(r, &pids, layout, (0, trial_end), &all, &[]).0);
     for i in (0..pids.len()).filter(|i| all[*i]) {
         join_fields(&pids[i], &mut one[i].out);
         join_fields(&pids[i], &mut many[i].out);
@@ -647,41 +734,53 @@ pub fn open(r: Reader, layout: (usize, usize)) -> Result<Container> {
     }
     // a part that begins between two key frames has to know that its pictures are fields
     let sps: Vec<Option<codec::Sps>> = one.into_iter().zip(many).map(|(a, b)| a.sps.or(b.sps)).collect();
-    let threads = 4.min(packets / 80_000 + 1);
-    let run = |t: u64| scan(&r, &pids, layout, (packets * t / threads, packets * (t + 1) / threads), &modes, &sps);
-    let parts: Vec<Vec<Stream>> = if threads <= 1 { vec![run(0)] } else { std::thread::scope(|sc| {
-        let h: Vec<_> = (0..threads).map(|t| { let run = &run; sc.spawn(move || run(t)) }).collect();
-        h.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-    }) };
+    let held = vec![Held::default(); pids.len()];
+    Ok(Begun { layout, len: 0, ends: 0, packets: 0, pids, modes, sps, held })
+}
+impl Begun {
+    /// The packets from where it ended on. What is sure of them is kept where the file grows.
+    fn go_on(mut self, r: &Reader, packets: u64, grew: bool) -> Begun {
+        let from = self.packets.min(packets);
+        // (the last part of a growing file is read again the next time)
+        let sure = if grew { packets.saturating_sub(AGAIN).max(from) } else { from };
+        let threads = 4.min((packets - from) / 80_000 + 1);
+        let end = if sure > from { sure } else { packets };
+        let mut ranges: Vec<(u64, u64)> = (0..threads).map(|t| (from + (end - from) * t / threads, from + (end - from) * (t + 1) / threads)).collect();
+        let first = if sure > from { ranges.len() } else { 0 };
+        if first > 0 {
+            ranges.push((sure, packets));
+        }
+        let run = |range: (u64, u64)| scan(r, &self.pids, self.layout, range, &self.modes, &self.sps);
+        let parts: Vec<(Vec<Stream>, bool)> = if ranges.len() <= 1 { ranges.iter().map(|r| run(*r)).collect() } else { std::thread::scope(|sc| {
+            let h: Vec<_> = ranges.iter().map(|r| { let run = &run; sc.spawn(move || run(*r)) }).collect();
+            h.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        }) };
+        for (k, (part, _)) in parts.iter().enumerate() {
+            for ((h, p), s) in self.held.iter_mut().zip(&self.pids).zip(part) {
+                h.add(p, s);
+            }
+            // (a stream that has nothing behind it yet may go on before it: then all of it is read again the next time)
+            if k + 1 == first && parts[..first].iter().all(|p| p.1) {
+                (self.len, self.packets, self.ends) = (r.len, sure, Begun::ends(r, self.layout, sure));
+                self.clone().keep(r);
+            }
+        }
+        self
+    }
+}
+fn built(r: Reader, b: Begun) -> Result<Container> {
+    let Begun { layout: (size, first), pids, mut held, .. } = b;
     let mut c = Container { format: if size == 192 { "mts".into() } else { "ts".into() }, reader: r.clone(), tracks: vec![], meta: BTreeMap::new(), duration: Time::ZERO, blobs: vec![] };
     let mut tracks: Vec<(Track, i64)> = vec![];
     // timestamps of all streams are unwrapped around the first one seen
-    let base = parts.iter().flatten().flat_map(|s| s.out.first()).find_map(|a| a.dts.or(a.pts)).unwrap_or(0);
+    let base = held.iter().flat_map(|s| s.aus.first()).find_map(|a| a.dts.or(a.pts)).unwrap_or(0);
     // the pictures first: where their clock jumps, that of the sound does
     let mut order: Vec<usize> = (0..pids.len()).collect();
     order.sort_by_key(|i| pids[*i].kind != Kind::Video);
     let mut splices: Vec<(u64, i64)> = vec![];
     for i in order {
         let p = &pids[i];
-        let mut aus: Vec<Au> = vec![];
-        let (mut head, mut per, mut scan_head) = (vec![], 0u32, vec![]);
-        for part in &parts {
-            let Some(s) = part.get(i) else { continue };
-            // what the part before has read of this one counts: it was in step
-            let seen = aus.last().map(|l| l.off).filter(|_| matches!(p.es, Es::Adts | Es::Ac3 | Es::Mpa));
-            let new = s.out.iter().filter(|a| seen.is_none_or(|o| a.off >= o));
-            if seen.is_some() && new.clone().next().map(|a| a.off) == seen {
-                aus.pop();
-            }
-            aus.extend(new.cloned());
-            if head.is_empty() {
-                head = s.first_head.clone();
-            }
-            if scan_head.is_empty() {
-                scan_head = s.head.clone();
-            }
-            per = per.max(s.samples_per);
-        }
+        let Held { aus, first_head: head, samples_per: per, .. } = std::mem::take(&mut held[i]);
         if aus.is_empty() {
             continue;
         }

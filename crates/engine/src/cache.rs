@@ -299,24 +299,36 @@ impl Cache {
         home_of(&self.doc.snapshot(), &self.settings.lock())
     }
     pub fn store(&self) -> Arc<Store> {
-        let s = self.store.load_full();
-        // the folder follows the cache directory of the application, and the project
-        let mut at = self.placed_at.lock();
-        if at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        loop {
+            let p = self.doc.snapshot();
+            // the folder follows the cache directory of the application, and the project
+            let mut at = self.placed_at.lock();
+            if let Some(t) = &mut *at {
+                if t.elapsed() < Duration::from_secs(1) {
+                    return self.store.load_full();
+                }
+                // (one looks for all: it is most likely where it was)
+                *t = Instant::now()
+            }
+            drop(at);
+            self.looked.fetch_add(1, Relaxed);
+            let dir = home_of(&p, &self.settings.lock());
+            // where it is another place, whoever asks gets that one and not the one of before, also while somebody else looks
+            let mut at = self.placed_at.lock();
+            let now = self.doc.snapshot();
+            if (&now.uuid, &now.path, &now.folders.cache) != (&p.uuid, &p.path, &p.folders.cache) {
+                continue;
+            }
+            let mut s = self.store.load_full();
+            if *s.dir() != *dir {
+                let g = self.settings.lock();
+                s = Arc::new(Store::new(dir.clone(), g.limit(), g.reserve(&dir)));
+                drop(g);
+                self.store.store(s.clone())
+            }
+            *at = Some(Instant::now());
             return s;
         }
-        *at = Some(Instant::now());
-        drop(at);
-        self.looked.fetch_add(1, Relaxed);
-        let dir = self.dir();
-        if *s.dir() == *dir {
-            return s;
-        }
-        let g = self.settings.lock();
-        let s = Arc::new(Store::new(dir.clone(), g.limit(), g.reserve(&dir)));
-        drop(g);
-        self.store.store(s.clone());
-        s
     }
     /// How often it was asked of the disk where pictures are kept.
     #[doc(hidden)]
@@ -397,7 +409,7 @@ impl Cache {
     pub fn opts(&self, seq: &Sequence) -> RenderOpts {
         let v = self.viewing.lock().clone();
         let (w, h) = self.settings.lock().scale.size(seq, (v.w, v.h));
-        RenderOpts { quality: Quality::High, exact: true, proxy: v.proxy, ..RenderOpts::new(w, h) }
+        RenderOpts { quality: Quality::High, exact: true, marks: true, proxy: v.proxy, ..RenderOpts::new(w, h) }
     }
     /// What a picture is called on disk as it is written now: of every way of writing it has another name.
     pub(crate) fn on_disk(&self, k: Key) -> Key {

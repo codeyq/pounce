@@ -970,7 +970,8 @@ impl Ui {
             .local("keyframe.next")
             .unavailable(no_anim.or((!v.next).then_some(none)))
             .local("param.expression")
-            .unavailable(no_anim.filter(|_| d.kind != ParamKind::Text));
+            .unavailable(no_anim.filter(|_| d.kind != ParamKind::Text))
+            .cmd("surface.learn");
         let menu = Menu::object(tr("ui.kind_param").text, d.name, addr, &avail, extra);
         self.context_menu_at(pid, || menu)
     }

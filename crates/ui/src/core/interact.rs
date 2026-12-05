@@ -375,7 +375,7 @@ impl Ui {
     /// Give keyboard focus to a widget (`Id::NONE` clears it). `visible` draws the focus ring.
     pub fn set_focus(&mut self, id: Id, visible: bool) {
         if self.m.focus != id && !id.is_none() {
-            self.m.doer.keys = self.m.doer.by;
+            self.m.doer.keys = self.m.doer.whose(self.frame_no());
         }
         if self.m.focus != id || self.m.focus_visible != visible {
             self.m.focus = id;

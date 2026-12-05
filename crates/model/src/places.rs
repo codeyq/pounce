@@ -32,12 +32,32 @@ pub enum Place {
     LutFolder,
     /// Where a render goes: nothing is read there.
     Render,
+    /// A configuration of OpenColorIO.
+    Config,
+    /// Deep pictures of a composition: one file, or a run of numbered ones (# in its name).
+    Deep,
+    /// A table, or a list of metadata: read when somebody asks for what it says.
+    Data,
 }
 impl Place {
     /// Read when the project is opened or rendered.
     pub fn read(self) -> bool {
         !matches!(self, Place::LutFolder | Place::Render)
     }
+}
+/// Something lies there.
+pub fn there(k: Place, s: &str) -> bool {
+    Path::new(s).exists() || k == Place::Deep && !frames(s).is_empty()
+}
+/// The pictures that a name with # in it stands for (`comp_io::frame_path`), in their order.
+pub fn frames(s: &str) -> Vec<PathBuf> {
+    let Some((dir, name)) = s.rsplit_once('/').filter(|x| x.1.contains('#')) else { return vec![] };
+    let at = name.find('#').unwrap_or(0);
+    let (head, tail) = (&name[..at], name[at..].trim_start_matches('#'));
+    let frame = |n: &str| n.len() > head.len() + tail.len() && n.starts_with(head) && n.ends_with(tail) && n[head.len()..n.len() - tail.len()].bytes().all(|b| b.is_ascii_digit());
+    let mut v: Vec<PathBuf> = std::fs::read_dir(if dir.is_empty() { "/" } else { dir }).into_iter().flatten().flatten().filter(|e| e.file_name().to_str().is_some_and(frame)).map(|e| e.path()).collect();
+    v.sort();
+    v
 }
 /// A file name, not something built in and not nothing.
 pub fn is_file_name(s: &str) -> bool {
@@ -57,6 +77,25 @@ fn text(k: Place, s: &mut String, see: &mut See) -> bool {
         None => false,
     }
 }
+/// A value that is a file where it has a path in front of its name, and something else where it has none: the words of a watermark, a name that a configuration of
+/// OpenColorIO looks for, one that is built in.
+fn path_or_word(k: Place, s: &str, see: &mut See) -> Option<String> {
+    let path = |s: &str| s.starts_with(['/', '~']) || s.starts_with("./");
+    if !path(s) {
+        return None;
+    }
+    ask(k, s, see).map(|n| if path(&n) { n } else { format!("./{n}") })
+}
+fn param_path(s: &mut ParamSet, id: &str, k: Place, see: &mut See) -> bool {
+    let n = path_or_word(k, s.text(id), see);
+    n.iter().for_each(|n| s.set_text(id, n));
+    n.is_some()
+}
+fn burn(b: &mut crate::burns::Burn, see: &mut See) -> bool {
+    let Some(n) = b.get("watermark").and_then(|w| path_or_word(Place::Picture, w, see)) else { return false };
+    b.insert("watermark".into(), n);
+    true
+}
 fn pipeline(l: &mut ColorPipeline, see: &mut See) -> bool {
     let a = text(Place::Lut, &mut l.lut, see);
     text(Place::Lut, &mut l.look, see) || a
@@ -69,10 +108,19 @@ fn param(s: &mut ParamSet, id: &str, k: Place, see: &mut See) -> bool {
     }
     hit
 }
+/// Effects of pictures that read a file.
+const READS: [&str; 2] = ["lut", "ocio"];
+fn file_of(kind: &str, set: &mut ParamSet, see: &mut See) -> bool {
+    match kind {
+        "lut" => param(set, "path", Place::Lut, see),
+        "ocio" => param_path(set, "file", Place::Lut, see),
+        _ => false,
+    }
+}
 fn effects(v: &mut [Effect], see: &mut See) -> bool {
     let mut hit = false;
-    for e in v.iter_mut().filter(|e| e.kind == "lut") {
-        hit |= param(&mut e.params, "path", Place::Lut, see);
+    for e in v {
+        hit |= file_of(&e.kind, &mut e.params, see);
     }
     hit
 }
@@ -86,7 +134,7 @@ fn heard(v: &mut [Effect], see: &mut See) -> bool {
 }
 /// A grade that names a file; nearly none does.
 fn names(g: &Grade) -> bool {
-    !g.pipeline.lut.is_empty() || !g.pipeline.look.is_empty() || g.nodes.iter().any(|x| !x.lut.is_empty() || x.fx == "lut")
+    !g.pipeline.lut.is_empty() || !g.pipeline.look.is_empty() || g.nodes.iter().any(|x| !x.lut.is_empty() || READS.contains(&&*x.fx))
 }
 fn grade(g: &mut Arc<Grade>, see: &mut See) -> bool {
     if !names(g) {
@@ -96,9 +144,7 @@ fn grade(g: &mut Arc<Grade>, see: &mut See) -> bool {
     let mut hit = pipeline(&mut n.pipeline, see);
     for x in &mut n.nodes {
         hit |= text(Place::Lut, &mut x.lut, see);
-        if x.fx == "lut" {
-            hit |= param(&mut x.params, "path", Place::Lut, see);
-        }
+        hit |= file_of(&x.fx, &mut x.params, see);
     }
     if hit {
         *g = Arc::new(n);
@@ -121,11 +167,17 @@ fn runs(v: &mut [crate::rich::TextRun], see: &mut See) -> bool {
     hit
 }
 fn clip(c: &mut ClipRef, see: &mut See) -> bool {
-    if !c.grade.iter().chain(&c.versions).any(|g| names(g)) && c.runs.iter().all(|r| r.image.is_empty()) && !c.fx.iter().any(|e| e.kind == "lut") && !c.afx.iter().any(|e| e.kind == "convolution") {
+    let graded = c.grade.iter().chain(&c.versions).any(|g| names(g));
+    let others = c.runs.iter().any(|r| !r.image.is_empty()) || c.burn.contains_key("watermark") || c.data.as_ref().is_some_and(|d| !d.path.is_empty());
+    if !graded && !others && !c.fx.iter().any(|e| READS.contains(&&*e.kind)) && !c.afx.iter().any(|e| e.kind == "convolution") {
         return false;
     }
     let mut n = Clip::clone(c);
-    let hit = grades(n.grade.iter_mut().chain(&mut n.versions), see) | effects(&mut n.fx, see) | heard(&mut n.afx, see) | runs(&mut n.runs, see);
+    let mut hit = grades(n.grade.iter_mut().chain(&mut n.versions), see) | effects(&mut n.fx, see) | heard(&mut n.afx, see) | runs(&mut n.runs, see) | burn(&mut n.burn, see);
+    if let Some(path) = n.data.as_ref().and_then(|d| ask(Place::Data, &d.path, see)) {
+        n.data.iter_mut().for_each(|d| Arc::make_mut(d).path.clone_from(&path));
+        hit = true
+    }
     if hit {
         *c = Arc::new(n);
     }
@@ -136,8 +188,11 @@ fn graph(c: &mut Comp, see: &mut See) -> bool {
     let mut hit = false;
     for n in &mut c.nodes {
         hit |= text(Place::Lut, &mut n.lut, see) | runs(&mut n.runs, see);
-        if n.kind == "fx.lut" {
-            hit |= param(&mut n.params, "path", Place::Lut, see);
+        if let Some(fx) = n.kind.strip_prefix("fx.") {
+            hit |= file_of(fx, &mut n.params, see);
+        }
+        if n.kind == "deep.read" {
+            hit |= param(&mut n.params, "path", Place::Deep, see);
         }
         if n.kind == "3d.model" {
             hit |= param(&mut n.params, "path", Place::Model, see);
@@ -185,6 +240,11 @@ fn each(p: &mut Project, see: &mut See) {
         if let Some(mut o) = m.original.clone() {
             if clip(&mut o, see) {
                 Arc::make_mut(m).original = Some(o);
+            }
+        }
+        if let Some(mut o) = m.photo.clone() {
+            if clip(&mut o, see) {
+                Arc::make_mut(m).photo = Some(o);
             }
         }
         if !m.grades.is_empty() {
@@ -256,13 +316,12 @@ fn each(p: &mut Project, see: &mut See) {
     for j in p.queue.iter_mut().chain([&mut p.draft]) {
         param(&mut j.params, "location", Place::Render, see);
         param(&mut j.params, "cover", Place::Picture, see);
-        // a watermark is a text or a picture: a file has a path in front of its name
-        let mark = j.params.text("watermark").to_string();
-        if mark.starts_with(['/', '~']) || mark.starts_with("./") {
-            if let Some(n) = ask(Place::Picture, &mark, see) {
-                j.params.set_text("watermark", &if n.starts_with(['/', '~']) || n.starts_with("./") { n } else { format!("./{n}") });
-            }
-        }
+        param_path(&mut j.params, "watermark", Place::Picture, see);
+        param(&mut j.params, "dynamic_hdr_file", Place::Data, see);
+    }
+    burn(&mut p.burn, see);
+    if let Some(n) = path_or_word(Place::Config, &p.color.ocio, see) {
+        p.color.ocio = n
     }
 }
 /// Every place with how often it is named, in order.
@@ -326,7 +385,7 @@ pub(crate) fn relative(base: &Path, p: &Path) -> Option<String> {
 pub(crate) fn note(v: &mut Value, p: &Project, base: &Path) {
     let mut m = serde_json::Map::new();
     for (k, s) in list(p).into_keys() {
-        if matches!(k, Place::Lut | Place::Picture | Place::Proxy | Place::Response) && Path::new(&s).starts_with(base) {
+        if k.read() && !matches!(k, Place::Media | Place::Model) && Path::new(&s).starts_with(base) {
             if let Some(r) = relative(base, Path::new(&s)) {
                 m.insert(s, r.into());
             }
@@ -369,11 +428,11 @@ pub(crate) fn settle(p: &mut Project, file: &str, base: Option<&Path>) {
             // "~" is nobody's folder in a file that travels
             return here(s).map(|x| x.to_string_lossy().into_owned());
         }
-        if !k.read() || Path::new(s).exists() {
+        if !k.read() || there(k, s) {
             return None;
         }
         let cand = noted.get(s).and_then(Value::as_str).and_then(here).into_iter().chain(rules.map(s));
-        cand.into_iter().find(|c| c.exists()).map(|c| c.to_string_lossy().into_owned())
+        cand.into_iter().map(|c| c.to_string_lossy().into_owned()).find(|c| there(k, c))
     });
     p.renew(&fresh);
 }
@@ -391,20 +450,32 @@ pub struct Rule {
     pub from: String,
     pub to: String,
 }
+/// What two ways of writing one name have in common.
+fn alike(s: &str) -> String {
+    sys::nfc(s).to_lowercase()
+}
 impl Rules {
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
-    /// Where a path could be now: the most exact rule first.
+    /// Where a path could be now: the most exact rule first. A name is the same in both forms of Unicode (as it is typed, and as HFS+ and shares give it back) and
+    /// in capital letters, as it is for the system.
     pub fn map(&self, path: &str) -> Vec<PathBuf> {
-        let mut v: Vec<(usize, PathBuf)> = vec![];
+        let mut v: Vec<((usize, bool), PathBuf)> = vec![];
         for r in &self.map {
-            if let Ok(rest) = Path::new(path).strip_prefix(&r.from) {
-                v.push((r.from.len(), Path::new(&r.to).join(rest)));
+            let (from, all): (Vec<_>, Vec<_>) = (Path::new(&r.from).components().collect(), Path::new(path).components().collect());
+            let name = |c: &std::path::Component| alike(&c.as_os_str().to_string_lossy());
+            if from.len() <= all.len() && from.iter().zip(&all).all(|(a, b)| a == b || name(a) == name(b)) {
+                let rest: PathBuf = all[from.len()..].iter().collect();
+                v.push(((from.len(), all.starts_with(&from)), if rest.as_os_str().is_empty() { PathBuf::from(&r.to) } else { Path::new(&r.to).join(rest) }));
             }
         }
         v.sort_by_key(|x| std::cmp::Reverse(x.0));
         v.into_iter().map(|x| x.1).collect()
+    }
+    /// The rules without that of a folder, however its name is written.
+    pub fn forget(&mut self, from: &str) {
+        self.map.retain(|r| alike(&r.from) != alike(from))
     }
     pub fn check(&self) -> Result<()> {
         for r in &self.map {

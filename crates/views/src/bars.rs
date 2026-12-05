@@ -4,7 +4,7 @@ use crate::objects::{Kind, Obj};
 use crate::session::{PAGES, Session};
 use crate::status::{Status, bytes, percent, span};
 use crate::tasks::TaskState;
-use crate::verbs::view::CLUSTER;
+use crate::verbs::view::{CLUSTER, PHOTO_CLUSTER};
 use crate::win::Pop;
 use crate::{agent, files, menus, pipeline};
 use pn_base::{Rect, rect, vec2};
@@ -158,7 +158,7 @@ pub fn frame_text(q: &pn_model::Sequence) -> String {
 pub fn rate_text(q: &pn_model::Sequence) -> String {
     let f = q.rate.fps();
     let t = if (f - f.round()).abs() < 1e-3 { format!("{}", f.round()) } else { format!("{f:.3}").trim_end_matches('0').to_string() };
-    if q.drop_frame { format!("{t} DF") } else { t }
+    num!("{t}{}", if q.drop_frame { " DF" } else { "" })
 }
 fn is_hdr(s: &Session) -> bool {
     matches!(pn_color::space(&s.f.p.color_shown().output).tf, Transfer::Pq | Transfer::Hlg)
@@ -232,12 +232,13 @@ impl Bars {
             };
         let cy = r.cy();
         // ---------------------------------------------------------------- what there is to show
-        let project = s.f.p.name.clone();
+        let project = s.name(&Obj::Project);
         let seq = s.seq().cloned();
         let timeline = seq.as_ref().map_or(tr("bar.no_timeline").text.to_string(), |q| q.name.clone());
         let pipe = pipeline_text(s);
         let hdr = is_hdr(s);
-        let rate = seq.as_ref().map(|q| rate_text(q));
+        // (photos stand still)
+        let rate = seq.as_ref().filter(|q| !q.album).map(|q| rate_text(q));
         let res = resolution_text(s);
         let ag = agent::chip(s, t);
         let several = s.app.engine.doc.several();
@@ -667,9 +668,11 @@ impl Bars {
         let compact = r.w < 1440.0;
         ui.push_scope_id(Id::new("bottom"), "bottom");
         self.pages(s, ui, r, compact);
-        let mut cx = r.x + if compact { 372.0 } else { 512.0 };
-        for id in CLUSTER {
-            let b = rect(cx, r.cy() - 11.0, 22.0, 22.0);
+        let first = r.x + PAGES.len() as f32 * if compact { 72.0 } else { 100.0 } + 12.0;
+        let photo = s.page == crate::session::Page::Photo;
+        let all: Vec<(&str, usize)> = if photo { PHOTO_CLUSTER.to_vec() } else { CLUSTER.iter().enumerate().map(|(i, id)| (*id, i)).collect() };
+        for (id, i) in all {
+            let b = rect(first + i as f32 * 24.0, r.cy() - 11.0, 22.0, 22.0);
             let n = if id == "object.solo" { solo_count(s) } else { 0 };
             if n > 0 {
                 // the count stands in place of the glyph (4.3)
@@ -690,11 +693,10 @@ impl Bars {
             } else {
                 IconButton::cmd(id).at(b).show(ui);
             }
-            cx += 24.0;
         }
         let left = self.cluster(s, ui, r);
-        // behind the toggles, however many there are
-        let hx = cx + 12.0;
+        // behind the toggles, where they end on every page
+        let hx = first + CLUSTER.len() as f32 * 24.0 + 12.0;
         self.hint(s, ui, rect(hx, r.y, 0.0, r.h), left - 16.0);
         let o = Response::new(ui.id_of("notices"), rect(hx, r.y + 4.0, 1.0, r.h - 8.0));
         self.pop(s, ui, Pop::Notices, &o, 400.0, 0.0, |_, s, ui| notices_pop(s, ui));
@@ -708,8 +710,8 @@ impl Bars {
         for p in crate::layout::pages_shown(ui, s.page) {
             let b = rect(x, r.y + hair, pw, r.h - hair);
             x += pw;
-            let cid = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver"][p as usize];
-            let name = [tr("page.media"), tr("page.edit"), tr("page.color"), tr("page.audio"), tr("page.deliver")][p as usize];
+            let cid = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo"][p as usize];
+            let name = [tr("page.media"), tr("page.edit"), tr("page.color"), tr("page.audio"), tr("page.deliver"), tr("page.photo")][p as usize];
             let id = ui.make_id(cid);
             let o = ui.interact(b, id, Sense::PART);
             ui.accept_first_click(b);
@@ -726,7 +728,7 @@ impl Bars {
             if !compact {
                 ui.draw.icon(
                     rect(tx, b.cy() - 8.0, 16.0, 16.0),
-                    ["page_media", "page_edit", "page_color", "page_audio", "page_deliver"][p as usize],
+                    ["page_media", "page_edit", "page_color", "page_audio", "page_deliver", "gallery"][p as usize],
                     16.0,
                     c,
                 );
@@ -756,7 +758,7 @@ impl Bars {
             if !ui.popup_open(there) {
                 continue;
             }
-            let all = [tr("page.media"), tr("page.edit"), tr("page.color"), tr("page.audio"), tr("page.deliver")];
+            let all = [tr("page.media"), tr("page.edit"), tr("page.color"), tr("page.audio"), tr("page.deliver"), tr("page.photo")];
             let last = PAGES.iter().filter(|q| !crate::layout::page_hidden(ui, **q)).count() == 1;
             let shown: Vec<bool> = PAGES.iter().map(|q| !crate::layout::page_hidden(ui, *q)).collect();
             let pick = ui.context_menu_at(there, || {
@@ -780,7 +782,9 @@ impl Bars {
         if let (Some(p), Some(k)) = (path.first_mut(), s.path().first().map(|o| o.kind())) {
             let n = s.sel.iter().filter(|o| o.kind() == k).count();
             if n > 1 {
-                *p = crate::inspector::header::title_of(k, n);
+                *p = if k == Kind::Clip { s.clips_said(n) } else { crate::inspector::header::title_of(k, n) };
+            } else if let Some(of) = crate::photo_desk::whose(s) {
+                *p = of
             }
         }
         path.retain(|n| !n.is_empty());
@@ -838,7 +842,51 @@ impl Bars {
             |b, s, ui| b.cache_pop(s, ui),
         );
         self.jobs(s, ui, &mut x, r);
+        self.open(s, ui, &mut x, r);
+        // time code that is chased or sent, and its popover while it is open
+        let id = ui.id_of("timecode").child("pop");
+        if crate::timecode::running(s) || s.win.pop == Some(Pop::Timecode) || ui.popup_open(id) {
+            let (word, how) = crate::timecode::light(s);
+            // (code that stops coming stops the transport too: nothing else would draw what became of it)
+            ui.repaint_after(0.1);
+            let c = [t.accent, t.warn, t.err][how.min(2) as usize];
+            self.item(s, ui, &mut x, r, Pop::Timecode, "timecode", "clock", tr("tc.title").text, &word, c, wide, |_, s, ui| crate::timecode::popover(s, ui));
+        }
         x + 16.0
+    }
+    /// What is open to devices, ports and scripts; nothing is shown while nothing is.
+    fn open(&mut self, s: &mut Session, ui: &mut Ui, x: &mut f32, r: Rect) {
+        let t = ui.theme;
+        let open = crate::surfaces::open_words(s);
+        let id = ui.make_id("open");
+        if open.is_empty() && s.win.pop != Some(Pop::Open) && !ui.popup_open(id.child("pop")) {
+            return;
+        }
+        let rec = open.iter().any(|o| o.0 == pn_commands::doors::Door::Capture && !o.1.is_empty());
+        let n = open.len().to_string();
+        let nw = ui.draw.text.width("8", N11).ceil();
+        let w = 14.0 + 6.0 + nw;
+        *x -= w;
+        let b = rect(*x, r.y, w, r.h);
+        *x -= 16.0;
+        let hit = b.inset2(-6.0, 4.0);
+        let o = ui.interact(hit, id, Sense::PART);
+        let shown = ui.popup_open(id.child("pop"));
+        if o.hovered || shown {
+            ui.draw.rrect(hit, R3, if shown { t.bg_on } else { t.bg_hover });
+        }
+        let c = if rec { t.err } else { t.accent };
+        ui.draw.icon(rect(b.x, b.cy() - 7.0, 14.0, 14.0), if rec { "record" } else { "link" }, 14.0, c);
+        ui.draw.text_in(rect(b.x + 20.0, b.y, nw, b.h), &n, N11, t.promote_if(t.text_2, o.hovered || shown), Align::Left);
+        let name = tr(if rec { "open.rec" } else { "open.title" }).text;
+        let all = open.iter().map(|(d, w)| if w.is_empty() { crate::surfaces::name(*d).to_string() } else { format!("{} · {w}", crate::surfaces::name(*d)) }).collect::<Vec<_>>().join(", ");
+        ui.node(id, "open", hit, Role::Button, name, |nd| {
+            nd.value(all.clone());
+        });
+        ui.tooltip(&o, name, None, Some(&all));
+        let mut o = o;
+        o.rect = hit;
+        self.pop(s, ui, Pop::Open, &o, 320.0, 1.0, |_, s, ui| crate::surfaces::popover(s, ui));
     }
     #[allow(clippy::too_many_arguments)]
     fn item(
@@ -975,8 +1023,8 @@ impl Bars {
         pair(ui, tr("bar.gpu_now").text, &percent(self.status.gpu));
         pair(ui, tr("bar.five").text, &percent(self.status.gpu_max));
         let st = s.app.engine.playback.stats();
-        pair(ui, tr("bar.picture_ms").text, &format!("{:.1} ms", st.gpu_ms));
-        pair(ui, tr("bar.interface_ms").text, &format!("{:.1} ms + {:.1} ms", ui.stats.cpu_ms, ui.stats.gpu_ms));
+        pair(ui, tr("bar.picture_ms").text, &num!("{:.1} ms", st.gpu_ms));
+        pair(ui, tr("bar.interface_ms").text, &num!("{:.1} ms + {:.1} ms", ui.stats.cpu_ms, ui.stats.gpu_ms));
         pair(ui, tr("bar.memory").text, &format!("{} / {}", bytes(pn_gpu::gpu().allocated()), bytes(pn_gpu::gpu().recommended_memory())));
     }
     fn dropped_pop(&mut self, s: &mut Session, ui: &mut Ui) {
@@ -984,7 +1032,7 @@ impl Bars {
         title(ui, tr("bar.dropped").text);
         pair(ui, tr("bar.dropped").text, &st.dropped.to_string());
         pair(ui, tr("bar.shown").text, &st.shown.to_string());
-        pair(ui, tr("bar.fps").text, &format!("{:.1}", st.fps));
+        pair(ui, tr("bar.fps").text, &num!("{:.1}", st.fps));
         note(ui, tr(if st.dropped > 0 { "bar.drop_advice" } else { "bar.drop_none" }).text);
         ui.row(22.0, |ui| {
             Button::cmd("toggle.proxy").show(ui);
@@ -1104,13 +1152,13 @@ fn hdr_pop(s: &mut Session, ui: &mut Ui) {
     note(ui, tr(if edr { "bar.hdr_on" } else { "bar.hdr_off" }).text);
     pair(ui, tr("pipe.output").text, &short_space(&s.f.p.color_shown().output));
     pair(ui, tr("pipe.peak").text, &format!("{:.0} nits", s.f.p.color_shown().peak_nits));
-    pair(ui, "EDR", &format!("×{:.1}", ui.plat.headroom()));
+    pair(ui, "EDR", &num!("×{:.1}", ui.plat.headroom()));
     // the display that the window is on, as it is now: its preset may have been changed
     let Some(d) = ui.plat.displays().into_iter().find(|d| d.main) else { return };
-    let peak = trf("bar.hdr_peak_is", &[("m", &format!("{:.1}", d.headroom)), ("n", &format!("{:.0}", d.headroom as f64 * pn_color::HDR_WHITE_NITS))]);
+    let peak = trf("bar.hdr_peak_is", &[("m", &num!("{:.1}", d.headroom)), ("n", &format!("{:.0}", d.headroom as f64 * pn_color::HDR_WHITE_NITS))]);
     pair(ui, tr("bar.hdr_peak").text, &peak);
     let on = d.reference > 1.0;
-    let said = if on { trf("bar.reference_on", &[("m", &format!("{:.1}", d.reference))]) } else { tr("bar.reference_off").text.to_string() };
+    let said = if on { trf("bar.reference_on", &[("m", &num!("{:.1}", d.reference))]) } else { tr("bar.reference_off").text.to_string() };
     pair(ui, tr("bar.reference").text, &said);
     if !on && d.headroom > 1.02 {
         note(ui, tr("bar.reference_why").text);
@@ -1217,7 +1265,7 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
             let sub = if !j.error.is_empty() {
                 j.error.clone()
             } else if j.state == JobState::Running {
-                format!("{:.1} fps · {}", j.fps, trf("bar.left", &[("t", &span(j.eta))]))
+                num!("{:.1} fps · {}", j.fps, trf("bar.left", &[("t", &span(j.eta))]))
             } else {
                 j.path.clone()
             };

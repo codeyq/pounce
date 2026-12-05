@@ -50,6 +50,9 @@ pub const STRINGS: &[Entry] = &[
     ("queue.deep", "Look at pictures and listen", "检查画面与声音"),
     ("queue.verify", "Verify the file", "校验成片"),
     ("queue.exists", "{f} exists already", "{f} 已存在"),
+    ("queue.exist", "Each of these exists already: {f}", "以下文件已存在：{f}"),
+    ("queue.exist_n", "{n} files exist already", "{n} 个文件已存在"),
+    ("queue.exist_body", "Replacing them deletes these files on disk:", "替换会删除磁盘上的这些文件："),
     ("queue.exists_body", "Replacing it deletes the file on disk.", "替换会删除磁盘上的文件。"),
     ("queue.keep", "Keep both", "保留两者"),
     ("queue.replace", "Replace", "替换"),
@@ -73,6 +76,8 @@ pub const STRINGS: &[Entry] = &[
     ("queue.only_gif", "Only for GIF", "仅用于 GIF"),
     ("queue.only_individual", "Only for individual clips", "仅用于逐片段"),
     ("queue.only_hdr", "Only for HDR10", "仅用于 HDR10"),
+    ("queue.only_hevc", "Only for movies of H.265", "仅用于 H.265 影片"),
+    ("queue.no_dynamic_file", "Only when the metadata comes from a file", "仅当元数据来自文件时"),
     ("queue.no_mark", "There is no watermark", "没有水印"),
     ("queue.no_patch", "Nothing is patched", "没有开启局部替换"),
     ("queue.is_patch", "Patching takes its pictures from the timeline", "局部替换的画面来自时间线"),
@@ -87,6 +92,18 @@ pub const STRINGS: &[Entry] = &[
     ("queue.only_aac", "Only for AAC and Opus", "仅用于 AAC 和 Opus"),
     ("queue.loud_off", "Turn Loudness on to use it", "打开“响度”后才会使用"),
     ("queue.mov_only", "ProRes needs MOV", "ProRes 需要 MOV"),
+    ("queue.mxf_only", "VC-3 and JPEG 2000 are written into MXF", "VC-3 与 JPEG 2000 写入 MXF"),
+    ("queue.only_dcp", "Of a DCP (Package: DCP)", "仅用于 DCP（封装：DCP）"),
+    ("queue.only_package", "Of a package (Package: DCP or IMF)", "仅用于封装包（封装：DCP 或 IMF）"),
+    ("queue.imf_decides", "An IMF master decides it: track files of its own, 4:4:4 of 12 bits or ProRes", "由 IMF 母版决定：自有轨道文件，12 位 4:4:4 或 ProRes"),
+    ("queue.dcp_decides", "A DCP decides it: X'Y'Z' JPEG 2000 of its picture, full range", "由 DCP 决定：按其画面的 X'Y'Z' JPEG 2000，全范围"),
+    ("queue.only_mxf", "Of MXF files", "仅用于 MXF 文件"),
+    ("queue.only_j2k", "Of JPEG 2000 and HTJ2K", "仅用于 JPEG 2000 与 HTJ2K"),
+    ("queue.only_store", "Of a package for a store (Package: Film package or Media manifest)", "仅用于商店包（封装：影片包或媒体清单包）"),
+    ("queue.master_decides", "It is as the master has it: nothing is rendered", "与母版一致：不渲染任何画面"),
+    ("queue.in_package", "The subtitles are in the package as text", "字幕以文本形式写在封装包里"),
+    ("queue.only_near", "For a rate 0.1 % beside the timeline's (23.976 and 24)", "仅用于与时间线相差 0.1% 的帧率（如 23.976 与 24）"),
+    ("queue.not_vc3", "VC-3 has the bit rate of its class", "VC-3 的码率由其等级决定"),
     ("queue.group.user", "Yours", "我的预设"),
     ("queue.group.web", "Web", "网络"),
     ("queue.group.social", "Social", "社交"),
@@ -131,7 +148,9 @@ const CARD_H: f32 = 76.0;
 /// A start that waits for an answer.
 struct Ask {
     ids: Vec<Id>,
-    file: String,
+    /// Every file that goes when it is said so, and the mark of what they are: these are replaced and no other one.
+    files: Vec<PathBuf>,
+    mark: String,
 }
 /// What the interface knows about jobs, refreshed once per frame.
 #[derive(Default)]
@@ -281,25 +300,22 @@ fn set(s: &mut Session, ui: &mut Ui, id: Id, k: &str, v: serde_json::Value) {
 }
 /// Render jobs; asks first when files exist.
 pub fn start(s: &mut Session, ui: &mut Ui, ids: Vec<Id>) {
-    let p = s.f.p.clone();
-    let file = ids.iter().find_map(|i| {
-        let j = p.queue.iter().find(|j| j.id == *i)?;
-        let f = jobs::existing(j, &p, jobs::sequence(&p, j)?)?;
-        Some(pn_base::file_name(&f.to_string_lossy()).to_string())
-    });
-    match file {
-        Some(file) => {
-            s.jobs.ask = Some(Ask { ids, file });
-            ui.repaint();
-        }
-        None => go(s, ui, &ids, json!({})),
+    let (files, mark) = pn_commands::tools::jobs_replace(&s.app, &ids);
+    if files.is_empty() {
+        return go(s, ui, ids, json!({"hash": mark}));
     }
+    s.jobs.ask = Some(Ask { ids, files: files.into_iter().map(|f| f.0).collect(), mark });
+    ui.repaint();
 }
-fn go(s: &mut Session, ui: &mut Ui, ids: &[Id], extra: serde_json::Value) {
+fn go(s: &mut Session, ui: &mut Ui, ids: Vec<Id>, extra: serde_json::Value) {
     let v: Vec<String> = ids.iter().map(|i| format!("job:{i}")).collect();
     let mut a = json!({"op": "start", "jobs": v});
     if let (Some(a), Some(e)) = (a.as_object_mut(), extra.as_object()) {
         a.extend(e.clone());
+    }
+    // (a file came or was changed since: asked again, about what is there now)
+    if let Some(h) = extra["hash"].as_str() && pn_commands::tools::jobs_replace(&s.app, &ids).1 != h {
+        return start(s, ui, ids);
     }
     if let Some(o) = s.run(ui, "render", a) {
         if let Some(r) = o.json["refused"].as_array().and_then(|v| v.first()) {
@@ -307,17 +323,27 @@ fn go(s: &mut Session, ui: &mut Ui, ids: &[Id], extra: serde_json::Value) {
         }
     }
 }
+/// What a question about these files says: each of them by its name, and where it lies. (Pictures with numbers are one.)
+fn named(files: &[PathBuf]) -> (String, String) {
+    let name = |f: &PathBuf| pn_base::file_name(&f.to_string_lossy()).to_string();
+    if let [f] = files {
+        return (trf("queue.exists", &[("f", &name(f))]), tr("queue.exists_body").text.into());
+    }
+    let said: Vec<String> = pn_commands::rights::listed(files).into_iter().map(|(f, n)| if n > 1 { format!("{f} ({n})") } else { f }).collect();
+    let names: Vec<String> = said.iter().map(|f| pn_base::file_name(f).to_string()).collect();
+    let title = if names.len() <= 6 { trf("queue.exist", &[("f", &names.join(pick(", ", "、")))]) } else { trf("queue.exist_n", &[("n", &files.len().to_string())]) };
+    (title, format!("{}\n{}", tr("queue.exist_body").text, said.join("\n")))
+}
 fn question(s: &mut Session, ui: &mut Ui) {
     let Some(a) = &s.jobs.ask else { return };
-    let title = trf("queue.exists", &[("f", &a.file)]);
-    let ans = Question::new("overwrite", &title, tr("queue.exists_body").text, Caption::keyed("keep", tr("queue.keep").text), Caption::keyed("replace", tr("queue.replace").text)).show(ui);
-    let how = match ans {
-        Answer::None => return,
-        Answer::Safe => json!({"keep_both": true}),
-        Answer::Proceed => json!({"overwrite": true}),
-    };
+    let (title, body) = named(&a.files);
+    let ans = Question::new("overwrite", &title, &body, Caption::keyed("keep", tr("queue.keep").text), Caption::keyed("replace", tr("queue.replace").text)).show(ui);
+    if ans == Answer::None {
+        return;
+    }
     if let Some(a) = s.jobs.ask.take() {
-        go(s, ui, &a.ids, how);
+        let how = if ans == Answer::Proceed { json!({"overwrite": true, "hash": a.mark}) } else { json!({"keep_both": true}) };
+        go(s, ui, a.ids, how);
     }
 }
 /// Jobs that Render all starts: not held, not done, not under way, and of a timeline that is neither off nor in the Trash (GT-1).
@@ -415,7 +441,7 @@ fn timing(st: &JobStatus) -> String {
     if let Some(k) = stage {
         return format!("{} {:.0} %", tr(k), st.progress * 100.0);
     }
-    let mut t = trf("queue.progress", &[("p", &format!("{:.0}", st.progress * 100.0)), ("f", &format!("{:.1}", st.fps))]);
+    let mut t = trf("queue.progress", &[("p", &format!("{:.0}", st.progress * 100.0)), ("f", &pn_ui::num!("{:.1}", st.fps))]);
     if st.eta > 0.5 && st.progress > 0.01 {
         t += &format!("  ·  {}", trf("queue.left", &[("t", &clock(st.eta))]));
     }
@@ -488,6 +514,8 @@ struct Source<'a> {
     pattern: String,
     /// Output space of the project.
     output: String,
+    /// The rate is 0.1 % beside that of the timeline.
+    near: bool,
     /// Another kind of sound file, or sound alone (true) instead of a movie, and the codec that the file holds.
     both: Option<(pn_media::SoundFormat, pn_media::AudioCodec, bool)>,
 }
@@ -507,23 +535,44 @@ impl<'a> Source<'a> {
             "timecode_track" if images && matches!(self.set.image_format, pn_media::ImageFormat::Exr | pn_media::ImageFormat::Dpx10 | pn_media::ImageFormat::Dpx12 | pn_media::ImageFormat::Dpx16) => return None,
             "codec" | "rate_control" | "profile" | "level" | "pixel_aspect" | "best_quality" | "parallel" | "two_passes" | "container" | "bitrate_mbps" | "all_intra" | "gop_secs" | "b_frames" | "faststart" | "timecode_track" | "quality" | "embed_subtitles" | "embed_as" if k != Output::Movie => "queue.only_movie",
             "patch" | "patch_at" | "passthrough" if k != Output::Movie => "queue.only_movie",
+            "rate_change" if !self.near || k != Output::Movie => "queue.only_near",
             "patch_at" if !self.set.patch => "queue.no_patch",
             "passthrough" if self.set.patch => "queue.is_patch",
             "embed_as" if !self.set.embed_subtitles => "queue.no_embed",
+            // (an interoperable master has track files of its own; the codec is the job's)
+            "container" | "mxf_pattern" | "faststart" | "alpha" | "embed_as" | "full_range" | "excursions" | "pixel_aspect" | "parallel" | "passthrough" if k == Output::Movie && self.set.dcp.imf() => "queue.imf_decides",
             "container" if self.set.codec.is_prores() => "queue.mov_only",
+            "container" if self.set.codec.is_mxf() => "queue.mxf_only",
+            "mxf_pattern" if k != Output::Movie || !self.set.codec.is_mxf() => "queue.only_mxf",
+            // (of a master and a DCP it is 12)
+            "j2k_bits" if k == Output::Movie && self.set.dcp.imf() => "queue.imf_decides",
+            "j2k_bits" if k == Output::Movie && self.set.dcp.on() => "queue.dcp_decides",
+            "j2k_bits" if !(k == Output::Movie && self.set.codec.is_j2k() || images && self.set.image_format.is_j2k()) => "queue.only_j2k",
+            "package" if k != Output::Movie => "queue.only_movie",
+            "master_package" | "store_provider" | "store_title" | "store_textless" if k != Output::Movie || !self.set.dcp.store() => "queue.only_store",
+            // (made of a master: what the timeline would be rendered with is not asked)
+            x if k == Output::Movie && self.set.dcp.store() && !["kind", "package", "master_package", "store_provider", "store_title", "store_textless", "file_name", "location", "collision"].contains(&x) => "queue.master_decides",
+            "content_kind" | "base_package" if k != Output::Movie || !self.set.dcp.on() && !self.set.dcp.imf() => "queue.only_package",
+            "dcp_standard" | "dcp_format" | "reel_minutes" | "subtitle_font" if k != Output::Movie || !self.set.dcp.on() => "queue.only_dcp",
+            // (a DCP is X'Y'Z' in JPEG 2000 of the cinema profile, of its container, of full range: ST 429-2)
+            "container" | "codec" | "bitrate_mbps" | "quality" | "all_intra" | "gop_secs" | "b_frames" | "rate_control" | "best_quality" | "two_passes" | "profile" | "level" | "parallel" | "faststart" | "mxf_pattern" | "size" | "fit" | "color_space" | "full_range" | "excursions" | "alpha" | "pixel_aspect" | "tag_primaries" | "tag_transfer" | "tag_matrix" | "embed_as" if k == Output::Movie && self.set.dcp.on() => "queue.dcp_decides",
             "bitrate_mbps" | "quality" | "all_intra" | "gop_secs" | "b_frames" | "rate_control" | "best_quality" | "two_passes" | "profile" | "level" if self.set.codec.is_prores() => "queue.not_prores",
+            "bitrate_mbps" | "quality" | "all_intra" | "gop_secs" | "b_frames" | "rate_control" | "best_quality" | "two_passes" | "profile" | "level" | "parallel" if self.set.codec.is_vc3() => "queue.not_vc3",
             "two_passes" if !(pn_engine::export::ExportSettings { two_passes: true, ..self.set.clone() }).passes_twice() => "queue.two_passes",
             "quality" if self.set.bitrate_mbps > 0.0 => "queue.by_rate",
             "image_format" if !images => "queue.only_images",
             "exr_compression" | "exr_float" if !images || self.set.image_format != pn_media::ImageFormat::Exr => "queue.only_images",
             "size" | "fit" | "rate" | "color_space" | "full_range" | "excursions" | "peak_nits" | "tag_primaries" | "tag_transfer" | "tag_matrix" | "bypass_grades" | "burn_subtitles" | "burn_timecode" | "sidecar" | "alpha" | "watermark" | "matte_of" if k == Output::AudioOnly => "queue.no_picture",
             x if (x.starts_with("burn_") || x.starts_with("watermark")) && k == Output::AudioOnly => "queue.no_picture",
+            "burn_subtitles" if self.set.carries_subtitles() => "queue.in_package",
             "burn_track" if !self.set.burn_subtitles => "queue.no_burn",
             "watermark_position" | "watermark_size" | "watermark_opacity" if self.set.watermark.trim().is_empty() => "queue.no_mark",
             "animation" | "loops" if k != Output::Animation => "queue.only_animation",
             "colors" | "dither" if k != Output::Animation || self.set.animation != pn_engine::export::AnimationFormat::Gif => "queue.only_gif",
             "handles" | "source_size" if self.set.mode != pn_engine::export::Mode::Individual => "queue.only_individual",
             "max_cll" | "max_fall" | "master_max" | "master_min" | "master_display" if k != Output::Movie || !self.hdr10() => "queue.only_hdr",
+            "dynamic_hdr" | "dynamic_hdr_file" if k != Output::Movie || !matches!(self.set.codec, pn_media::VideoCodec::Hevc | pn_media::VideoCodec::Hevc10 | pn_media::VideoCodec::Hevc42210) => "queue.only_hevc",
+            "dynamic_hdr_file" if self.set.dynamic_hdr != pn_engine::dynamic_hdr::Carry::File => "queue.no_dynamic_file",
             "audio_file" | "audio_of" if k != Output::AudioOnly => "queue.only_sound",
             "cover" if k != Output::Movie && k != Output::AudioOnly => "queue.only_movie",
             "chapters" if k != Output::Movie && !(k == Output::AudioOnly && self.set.audio_file == pn_media::SoundFormat::M4a) => "queue.only_chapters",
@@ -537,7 +586,7 @@ impl<'a> Source<'a> {
 }
 impl ParamSource for Source<'_> {
     fn count(&self) -> usize {
-        self.p.count()
+        self.order.len()
     }
     fn desc(&self, i: usize) -> ParamDesc<'_> {
         let i = self.at(i);
@@ -605,6 +654,22 @@ fn source<'a>(s: &Session, id: Id, p: &'a mut Params, ids: Vec<&'static str>) ->
     let rank = |i: usize| ["audio_of", "audio_file", "burn_subtitles", "burn_track", "embed_subtitles", "embed_as", "sidecar"].iter().position(|x| *x == ids[i]).map_or(9, |k| k);
     let mut order: Vec<usize> = (0..ids.len()).collect();
     order.sort_by_key(|i| (first(group(*i)), rank(*i)));
+    // (what becomes of the frames stands under the rate)
+    let row = |o: &[usize], id: &str| o.iter().position(|i| ids[*i] == id);
+    if let (Some(a), Some(b)) = (row(&order, "rate_change"), row(&order, "rate")) {
+        let x = order.remove(a);
+        order.insert(b + (b < a) as usize, x);
+    }
+    // (rows of a package are there when it is one)
+    let of_package = |id: &str| match id {
+        "dcp_standard" | "dcp_format" | "reel_minutes" | "subtitle_font" => Some(set.dcp.on()),
+        "content_kind" | "base_package" => Some(set.dcp.on() || set.dcp.imf()),
+        "master_package" | "store_provider" | "store_title" | "store_textless" => Some(set.dcp.store()),
+        _ => None,
+    };
+    order.retain(|i| of_package(ids[*i]).is_none_or(|yes| yes && set.kind == Output::Movie));
+    order.retain(|i| ids[*i] != "hooks" || !pn_commands::doors::held(pn_commands::doors::Door::Hooks));
+    let near = jobs::sequence(&s.f.p, &j).zip(set.rate).is_some_and(|(q, r)| jobs::faster(q.rate, r).is_some());
     Some(Source {
         p,
         whole: locked(s, id),
@@ -614,6 +679,7 @@ fn source<'a>(s: &Session, id: Id, p: &'a mut Params, ids: Vec<&'static str>) ->
         place,
         output: s.f.p.color_shown().output.clone(),
         pattern: "{timeline}".into(),
+        near,
         both: None,
     })
 }
@@ -721,7 +787,7 @@ fn log_section(ui: &mut Ui, s: &mut Session, id: Id) {
             _ => ("info", t.text_3),
         };
         let word = log_word(l.what);
-        let when = pn_base::sys::local_time(l.at);
+        let when = pn_ui::i18n::local_time(l.at);
         let id = ui.make_id(("log", i));
         let o = ui.interact(r, id, Sense::HOVER);
         if o.hovered {
@@ -815,7 +881,7 @@ pub fn estimate(s: &Session, j: &RenderJob) -> String {
 }
 /// A size that is expected, not one of a file that is there (C-47).
 fn about(bytes: u64) -> String {
-    format!("≈ {}", jobs::bytes(bytes))
+    format!("≈ {}", size(bytes))
 }
 fn checks(ui: &mut Ui, s: &mut Session, id: Id) {
     let t = ui.theme;
@@ -893,11 +959,11 @@ fn plain(e: &str) -> String {
 /// What the file of a job holds of a constant rate, in words; and that of a rate that was not kept.
 fn held(x: &JobStatus) -> Option<String> {
     let h = x.rate?;
-    Some(trf("queue.rate_held", &[("v", &format!("{}", h.asked)), ("a", &format!("{:.1}", h.least)), ("b", &format!("{:.1}", h.most))]))
+    Some(trf("queue.rate_held", &[("v", &pn_ui::num!("{}", h.asked)), ("a", &pn_ui::num!("{:.1}", h.least)), ("b", &pn_ui::num!("{:.1}", h.most))]))
 }
 fn over(x: &JobStatus) -> Option<String> {
     let h = x.rate.filter(|h| !h.kept())?;
-    Some(trf("queue.over", &[("v", &format!("{}", h.asked)), ("b", &format!("{:.1}", h.most))]))
+    Some(trf("queue.over", &[("v", &pn_ui::num!("{}", h.asked)), ("b", &pn_ui::num!("{:.1}", h.most))]))
 }
 /// What is not as asked although the job is done.
 fn doubts(x: &JobStatus) -> String {
@@ -929,6 +995,10 @@ fn anyway(s: &mut Session, ui: &mut Ui, id: Id) {
         s.f.p = s.app.engine.doc.snapshot();
         start(s, ui, vec![id]);
     }
+}
+/// "2.1 GB", as the language writes it.
+fn size(n: u64) -> String {
+    pn_ui::i18n::digits(jobs::bytes(n))
 }
 /// Findings in the language of the interface.
 pub fn finding_text(f: &Finding) -> String {
@@ -968,6 +1038,17 @@ pub fn finding_text(f: &Finding) -> String {
         "cut" => "check.cut",
         "longer" => "check.longer",
         "depth" => "check.depth",
+        "rate" if f.names.len() == 2 => {
+            // (more frames: the movie is faster)
+            let up = f.names[1].parse::<f64>().unwrap_or(0.0) > f.names[0].parse::<f64>().unwrap_or(0.0);
+            let key = match (f.level == Grade::Info, up) {
+                (true, true) => "check.frames_up",
+                (true, false) => "check.frames_down",
+                (false, true) => "check.rate_up",
+                (false, false) => "check.rate_down",
+            };
+            return trf(key, &[("a", &f.names[0]), ("b", &f.names[1])]);
+        }
         "two_passes" if f.level == Grade::Error => "check.two_passes",
         "constant_rate" if !names.is_empty() => "check.constant_rate",
         "behind" => "check.behind",
@@ -987,13 +1068,13 @@ pub fn finding_text(f: &Finding) -> String {
             };
         }
         "verified" => "check.verified",
-        "size" => return trf("check.size", &[("a", &jobs::bytes(f.value.unwrap_or(0.0) as u64)), ("n", &n)]),
+        "size" => return trf("check.size", &[("a", &size(f.value.unwrap_or(0.0) as u64)), ("n", &n)]),
         "space" => {
-            return trf("check.space", &[("a", &jobs::bytes(f.value.unwrap_or(0.0) as u64)), ("b", &jobs::bytes(f.limit.unwrap_or(0.0) as u64))]);
+            return trf("check.space", &[("a", &size(f.value.unwrap_or(0.0) as u64)), ("b", &size(f.limit.unwrap_or(0.0) as u64))]);
         }
         _ => return f.message.clone(),
     };
-    trf(key, &[("n", &n), ("names", &names), ("v", &v), ("l", &l), ("s", &format!("{:.1}", f.value.unwrap_or(0.0)))])
+    trf(key, &[("n", &n), ("names", &names), ("v", &v), ("l", &l), ("s", &pn_ui::num!("{:.1}", f.value.unwrap_or(0.0)))])
 }
 pub const CHECKS: &[Entry] = &[
     ("check.offline", "{n} media items are offline: {names}. Relink them.", "{n} 个媒体离线：{names}。请重新链接。"),
@@ -1007,6 +1088,10 @@ pub const CHECKS: &[Entry] = &[
     ("check.missing", "{n} pictures of a sequence are missing or cannot be read: {names}", "序列中有 {n} 帧画面缺失或无法读取：{names}"),
     ("check.grown", "{n} new pictures lie beside a sequence: {names}", "序列旁边有 {n} 帧新画面：{names}"),
     ("check.gaps", "{n} gaps without a picture, {s} s in all", "{n} 处没有画面的空隙，共 {s} 秒"),
+    ("check.frames_up", "The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % faster", "时间线为 {a}，以 {b} 交付：逐帧对应，画面与声音加快 0.1%"),
+    ("check.frames_down", "The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % slower", "时间线为 {a}，以 {b} 交付：逐帧对应，画面与声音放慢 0.1%"),
+    ("check.rate_up", "The timeline has {a} and this job {b} frames a second: one of a thousand frames comes twice. “At another rate: every frame once” plays each once, 0.1 % faster", "时间线为 {a}，此任务为 {b}：每千帧会重复一帧。将“改变帧率时”设为“逐帧对应”，则每帧只出现一次，整体加快 0.1%"),
+    ("check.rate_down", "The timeline has {a} and this job {b} frames a second: one of a thousand frames is left out. “At another rate: every frame once” plays each once, 0.1 % slower", "时间线为 {a}，此任务为 {b}：每千帧会丢掉一帧。将“改变帧率时”设为“逐帧对应”，则每帧都保留，整体放慢 0.1%"),
     ("check.too_fast", "{n} clips are silent by their speed: {names}", "{n} 个片段因速度过快或过慢而没有声音：{names}"),
     ("check.fast", "{n} clips are quieter by their speed: {names}", "{n} 个片段因速度过快或过慢而声音变小：{names}"),
     ("check.black", "{names} is black for a while: the timeline inside has no picture there", "{names} 有一段黑场：内部时间线在那里没有画面"),
@@ -1223,7 +1308,7 @@ impl Queue {
             let total = waiting.iter().filter_map(|j| bytes_of(s, j)).sum::<u64>();
             let free = waiting.first().and_then(|j| free_space(s, ui.time(), j));
             let text = match free {
-                Some(f) => format!("{} / {}", about(total), jobs::bytes(f)),
+                Some(f) => format!("{} / {}", about(total), size(f)),
                 None => about(total),
             };
             ui.draw.text_elided(rect(b.x + w + 10.0, b.y, b.w - w - 10.0, 28.0), &text, N11, t.text_3, Align::Right, Elide::End);
@@ -1749,8 +1834,8 @@ fn look(t: &Theme, j: &RenderJob, st: Option<&JobStatus>) -> (&'static str, Stri
     match st {
         Some(x) if x.state == JobState::Running && x.paused => ("pause", tr("queue.paused").to_string(), t.text_2),
         Some(x) if x.state == JobState::Running => ("", match x.stage { Stage::Loudness => tr("queue.measuring"), Stage::Checking => tr("queue.checking"), _ => tr("queue.rendering") }.to_string(), t.text_1),
-        Some(x) if x.done_with_damage() => ("warning", format!("{}  {}  ·  {}", tr("queue.done_damaged"), clock(x.elapsed), jobs::bytes(x.size)), t.warn),
-        Some(x) if x.state == JobState::Done => ("check", format!("{}  {}  ·  {}", tr("queue.done"), clock(x.elapsed), jobs::bytes(x.size)), t.ok),
+        Some(x) if x.done_with_damage() => ("warning", format!("{}  {}  ·  {}", tr("queue.done_damaged"), clock(x.elapsed), size(x.size)), t.warn),
+        Some(x) if x.state == JobState::Done => ("check", format!("{}  {}  ·  {}", tr("queue.done"), clock(x.elapsed), size(x.size)), t.ok),
         Some(x) if x.state == JobState::Failed => ("error", tr("queue.failed").to_string(), t.err),
         Some(x) if x.state == JobState::Cancelled => ("", tr("queue.cancelled").to_string(), t.text_3),
         Some(_) => ("clock", tr("queue.waiting").to_string(), t.text_2),
@@ -1763,6 +1848,7 @@ mod tests {
     use super::*;
     #[test]
     fn words() {
+        crate::strings::register();
         assert_eq!((clock(84.2).as_str(), clock(3725.0).as_str()), ("01:24", "1:02:05"));
         let mut j = RenderJob::default();
         jobs::apply_preset(&mut j, "hdr10_4k").unwrap();

@@ -2,7 +2,7 @@
 
 # Pounce
 
-Pounce is a professional video editor, colour grading desk and audio mixer for macOS. It is written in Rust and Metal without an interface framework. Every function is a command, and a person (the window), a script (the command line) and an AI (MCP) call the same one.
+Pounce is a professional video editor, colour grading desk, audio mixer and photo editor for macOS. It is written in Rust and Metal without an interface framework. Every function is a command, and a person (the window), a script (the command line) and an AI (MCP) call the same one. The interface is in English, Chinese, Japanese, Korean, Spanish, French and German.
 
 ## Install
 
@@ -18,18 +18,20 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 
 ![Edit page: media pool, viewer, inspector and timeline](docs/images/edit-en.jpg)
 
-**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them, in twelve milestones. 534 of them are finished (84.3 % when weighted by use) and 87 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
+**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them. 566 of them are finished (89.2 % when weighted by use) and 90 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
 | Area | Contents |
 |---|---|
-| Media | Copies from cards with checksums (xxHash, MHL) and presets, detection of the camera and its log, smart bins by rules, shared bins, fields of your own, detection of scenes, search by words, pictures and people, synchronisation by sound and timecode, multicam |
-| Edit | Insert, overwrite, ripple, roll, slip and slide, J and L cuts, a trim editor, trims by number, speed curves, comparing timelines, roles, annotations, transitions, titles with Chinese and Japanese setting and templates, subtitles, transcripts, keyframes with curves for every axis, compound clips, stabilisation, reframing |
-| Effects and compositions | About eighty effects, masks drawn by hand, synthetic focus and haze by estimated depth, stylised looks, covering faces, plates and screens; compositions as graphs of some 180 nodes with keys, paint, shapes, warps, passes, Cryptomatte and nodes programmed by you |
-| Colour | Managed colour for camera logs, ACES 2.0, or a LUT of your choice, or neither; a graph of nodes, shared nodes; primaries, log wheels, HDR zones, curves, colour slices and warps, qualifiers, windows, outlines of people and things, tracking, matching, colour charts, stills, memories, sizing, CDL, scopes |
-| Audio | Mixer with buses, groups and links, folders and layers of tracks, mono, stereo, 5.1 and 7.1 mains, a control room, automation, equaliser, dynamics, reverb, restoration, matching of recordings, warp markers, ducking, loudness measurement and normalising, Audio Units, cutting of silence |
-| Deliver | A queue; H.264, HEVC, AV1, VP9, ProRes, MP4, MOV, WebM, MKV and HLS, image sequences (PNG, TIFF, EXR, DPX, Cineon), animated pictures and sound files (WAV, AIFF, M4A, FLAC, MP3); SDR, PQ and HLG; copying of what is untouched, patches of finished files; EDL, FCPXML, OTIO, XML, conforming, plates for visual effects; a check of the file after it is written, and for flashes |
+| Media | Copies from cards with checksums (xxHash, MHL) and presets, detection of the camera and its log, smart bins by rules, shared bins, fields of your own, detection of scenes, search by words, pictures and people, synchronisation by sound and timecode, multicam, also of switcher recordings; files that are still being written; recording of the screen and cameras |
+| Edit | Insert, overwrite, ripple, roll, slip and slide, J and L cuts, a trim editor, trims by number, speed curves, comparing timelines, a gapless storyline, roles, annotations, transitions, titles with Chinese and Japanese setting and templates, subtitles, transcripts, timelines made after a script, keyframes with curves for every axis, compound clips, stabilisation, reframing |
+| Effects and compositions | About ninety effects, masks drawn by hand, synthetic focus and haze by estimated depth, stylised looks, covering faces, plates and screens; compositions as graphs of some 230 nodes with keys, paint, shapes, warps, passes, deep pictures, optical flow, Cryptomatte and nodes programmed by you; OpenFX plug-ins |
+| Colour | Managed colour for camera logs, ACES 2.0, or a LUT of your choice, or neither; a graph of nodes, shared and compound nodes, layers; primaries, log wheels, HDR zones, curves, colour slices and warps, qualifiers, windows, outlines of people and things, tracking, matching, colour charts, stills, memories, sizing, CDL, scopes, colours that are safe for broadcast |
+| Audio | Mixer with buses, groups and links, folders and layers of tracks, mono, stereo, 5.1 and 7.1 mains, a control room, automation, equaliser, dynamics, reverb, restoration, matching of recordings, warp markers, ducking, loudness measurement and normalising, sound fields, ADR, timecode in and out, Audio Units and VST3 plug-ins, cutting of silence |
+| Photos | Albums and smart albums, stars and labels, developing camera RAW and other photos, bursts that are developed as one, masks, repairs, HDR and panoramas out of several photos, noise reduction, export with presets |
+| Deliver | A queue; H.264, HEVC, AV1, VP9, ProRes, VC-3, JPEG 2000; MP4, MOV, MXF, WebM, MKV and HLS; DCP and IMF packages; image sequences (PNG, TIFF, EXR, DPX, Cineon), animated pictures and sound files (WAV, AIFF, M4A, FLAC, MP3); SDR, PQ and HLG; copying of what is untouched, patches of finished files; EDL, FCPXML, OTIO, XML, conforming, plates for visual effects; a check of the file after it is written, and for flashes |
+| Connections | Control surfaces (MIDI, wheels, controllers, OSC), links and AppleScript. All of it is off until you switch it on |
 
 | Colour | Audio |
 |---|---|
@@ -76,7 +78,7 @@ The crates depend on each other in one direction:
 flowchart LR
   base --> model & color & gpu
   model --> demux & interchange
-  demux & avc & dnx & mp3 & image --> media
+  demux & image & formats[avc, dnx, j2k, mxf, dcp and others] --> media
   model & color & gpu --> media
   media --> audio & vision
   vision --> render
@@ -89,7 +91,7 @@ flowchart LR
   commands & mcp & views --> pounce
 ```
 
-`unsafe` is used only at the edges of the system (Metal, VideoToolbox, CoreAudio, AppKit, text layout). The code that reads files from elsewhere forbids it.
+`unsafe` is used only at the edges of the system (Metal, VideoToolbox, CoreAudio, AppKit, text layout, plug-ins) and to call the libraries for AV1 and VP9. Pounce's own code that reads files from elsewhere forbids it.
 
 ## Cameras and formats
 
@@ -99,11 +101,11 @@ The contract for formats is [docs/FORMATS.md](docs/FORMATS.md): 16 to 16,384 pix
 
 ## Manual
 
-[docs/manual](docs/manual/index.md) (English) and [docs/manual/zh-CN](docs/manual/zh-CN/index.md) (简体中文): requirements and installation, a film in ten minutes, the five pages, media, editing, effects, compositions, colour, sound, delivery, agents, command line, [every key](docs/manual/keys.md), formats and cameras, troubleshooting and known limits. Parts of it that could not be tried (movie encodes, recording, plug-in windows) rest on the program's specification.
+[docs/manual](docs/manual/index.md) (English) and [docs/manual/zh-CN](docs/manual/zh-CN/index.md) (简体中文): requirements and installation, a film in ten minutes, the six pages, media, editing, effects, compositions, colour, sound, photos, delivery, connections, agents, command line, [every key](docs/manual/keys.md), formats and cameras, troubleshooting and known limits. Parts of it that could not be tried (movie encodes, recording, devices, plug-in windows) rest on the program's specification.
 
 ## For AI agents
 
-Pounce has a native [MCP](https://modelcontextprotocol.io) server with 25 listed tools, and 127 in all.
+Pounce has a native [MCP](https://modelcontextprotocol.io) server with 25 listed tools, and 135 in all.
 
 ```sh
 claude mcp add pounce -- /Applications/Pounce.app/Contents/MacOS/pounce mcp

@@ -32,6 +32,7 @@ impl Plan {
             quality: _, // how it is made, if it is made
             exact: _,
             live: _,
+            marks: _, // over the finished picture
             bypass_grades: _, // the grades
             raw,
             proxy,
@@ -108,6 +109,7 @@ fn neutral_media(m: &MediaItem) -> bool {
         decode,
         original: _,
         original_in: _,
+        photo: _, // of a photo that is in no album
         measured: _, // of its sound
         synced: _,
         offline,
@@ -116,6 +118,7 @@ fn neutral_media(m: &MediaItem) -> bool {
         default_grade: _,
         mattes: _, // of grades
         grew: _, // what it became is in `info`
+        growing: _, // what it holds now is in `info`
         replaced,
     } = m;
     color_space_override.is_empty() && range_override.is_none() && *exposure == 0.0 && *decode == Decode::default() && !offline && replaced.is_none() && !info.is_still()
@@ -129,6 +132,7 @@ fn neutral_clip(c: &Clip) -> bool {
         sequence: _,
         stream: _,
         angle: _,
+        connected: _,
         comp: _,
         runs: _,
         name: _,

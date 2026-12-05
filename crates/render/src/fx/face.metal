@@ -27,7 +27,8 @@ kernel void fc_warp(texture2d<float, access::write> o [[texture(0)]], texture2d<
     if (u.b.y != 0) { const float2 d = p - li; const float w = max(distance(fp(q, F_LI), fp(q, F_LI + 6)), f.s * 0.6f); const float2 e = float2(dot(d, f.x) / (w * 0.95f), dot(d, f.y) / (w * 0.62f)); q0 -= (f.y * dot(d, f.y) * 0.4f + f.x * dot(d, f.x) * 0.12f) * (u.b.y * bump(length(e))); }
     if (u.a.w != 0) { const float2 d = p - no; const float2 e = float2(dot(d, f.x) / (f.s * 0.85f), dot(d, f.y) / (f.s * 0.8f)); q0 += f.x * dot(d, f.x) * (u.a.w * 0.35f * bump(length(e))); }
     if (u.a.y != 0 || u.a.z != 0) { const float2 m = (fp(q, F_CO) + fp(q, F_CO + 14)) * 0.5f; for (int i = 0; i < 15; i++) { const float2 c = fp(q, F_CO + i); const float down = saturate(1 - abs(float(i) - 7) / 5.0f), side = saturate(abs(float(i) - 7) / 4.0f) * saturate((8.5f - abs(float(i) - 7)) / 2.0f); const float2 ax = f.x * dot(m - c, f.x), d = p - c; const float w = bump(length(d) / (f.s * 0.8f)); q0 -= ax * (u.a.y * 0.085f * side * w) - f.y * f.s * (u.a.z * 0.07f * down * w) + ax * (u.a.z * 0.05f * down * w); } }
-    const float2 sz = tsize(t); o.write(all(abs(q0 - p) < 1e-4f) ? t.read(at) : catmull(t, q0, 1.0f / sz), at);
+    // (a picture that is sharpened between its pixels goes beyond what it was made of, also in how much of a pixel it covers)
+    const float2 sz = tsize(t); float4 c = all(abs(q0 - p) < 1e-4f) ? t.read(at) : catmull(t, q0, 1.0f / sz); c.a = saturate(c.a); o.write(c, at);
 }
 // ---- regions: face skin (without eyes, brows, lips), eyes, lips, mouth
 struct Reg { float skin, eye, lips, mouth; };

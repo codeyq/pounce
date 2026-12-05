@@ -182,8 +182,8 @@ impl Rig {
                 // the switch of a section is its power control, except in effects, whose groups are not sections
                 let switch = !matches!(o, Obj::Fx(..)) && pn_views::params::is_group_switch(p.def(i));
                 let got = rows.get(p.addr(i)).copied().unwrap_or(0);
-                // (numbers for the renderer are told in a line: how many stamps, how many pixels, how far it is followed)
-                let told = matches!(o, Obj::Fx(..)) && p.def(i).ty == pn_model::ParamType::Str && ["stamps", "map", "track"].contains(&p.def(i).id);
+                // (numbers for the renderer are told in a line: how many stamps, how many pixels, how far it is followed, how many places of a photo)
+                let told = matches!(o, Obj::Fx(..)) && p.def(i).ty == pn_model::ParamType::Str && ["stamps", "map", "track", "spots"].contains(&p.def(i).id);
                 assert_eq!(got, if switch || told { 0 } else { 1 }, "{}: {} rows", p.addr(i), got);
                 n += 1;
             }
@@ -1801,6 +1801,7 @@ fn switch_of(id: &str) -> Option<String> {
         // the lines under the first one belong to the accent line
         "second" => Some("line".into()),
         p if p.starts_with("eq") && p.len() > 2 => Some("eq_on".into()),
+        "field" if matches!(id, "field_azimuth" | "field_elevation" | "field_spread") => Some("field_on".into()),
         "qual" | "gate" | "comp" | "lim" | "duck" => Some(format!("{part}_on")),
         _ => None,
     }
@@ -1993,8 +1994,8 @@ fn chosen_values_equal_commands() {
                 let none = ["duck_source", "gate_key", "comp_key", "drop_frame", "path"].contains(&last);
                 // (nor a deliverable, nor a configuration of colours)
                 let ocio = matches!(&o, Obj::Fx(_, id) if schemas::VIDEO_FX.get((*id - 100) as usize).is_some_and(|s| s.id == "ocio"));
-                // (and a timeline that is not twice as wide as high is no 360 picture)
-                let none = none || (last == "sphere" && matches!(o, Obj::Timeline(_))) || (last == "target" && matches!(o, Obj::Timeline(_))) || ocio && ["from", "to", "display", "view", "looks"].contains(&last);
+                // (and a timeline that is not twice as wide as high is no 360 picture, nor gapless while its V1 has gaps)
+                let none = none || (["sphere", "mode"].contains(&last) && matches!(o, Obj::Timeline(_))) || (last == "target" && matches!(o, Obj::Timeline(_))) || ocio && ["from", "to", "display", "view", "looks"].contains(&last);
                 let off = r.h.tree().nodes.iter().any(|n| (n.path == path || n.path.starts_with(&format!("{path}/"))) && !n.reason.is_empty());
                 if none || off {
                     continue;

@@ -209,6 +209,8 @@ fn node(w: &mut Vec<String>, a: &Node, b: &Node) {
     field(w, &format!("{who} effect"), &a.fx, &b.fx);
     field(w, &format!("{who} inputs"), &a.inputs, &b.inputs);
     field(w, &format!("{who} key"), &a.key_in, &b.key_in);
+    field(w, &format!("{who} inside"), &a.inside, &b.inside);
+    field(w, &format!("{who} output"), &a.output, &b.output);
     if a.strokes != b.strokes {
         w.push(format!("{who} key strokes {}→{}", a.strokes.len(), b.strokes.len()))
     }
@@ -253,7 +255,7 @@ fn node(w: &mut Vec<String>, a: &Node, b: &Node) {
 /// What the nodes of a graph do, with their values: "exposure -0.5, lut Film.cube 50 %".
 pub fn set_in(g: &Grade) -> Vec<String> {
     let mut w = vec![];
-    for n in g.nodes.iter().filter(|n| n.enabled && !g.off) {
+    for n in pn_model::edit::compound::on(g).filter(|_| !g.off) {
         let s = node_schema(n);
         if n.kind == NodeType::Fx {
             w.push(format!("effect {}", n.fx))
@@ -313,6 +315,7 @@ pub fn grade(w: &mut Vec<String>, a: Option<&Grade>, b: Option<&Grade>) {
     }
     if a.is_some() {
         field(w, "grade output", &old.output, &b.output);
+        field(w, "grade layers", &old.layers, &b.layers);
         // positions in the graph and the like
         if w.len() == before {
             w.push("node layout".into())
@@ -347,6 +350,10 @@ fn markers(w: &mut Vec<String>, r: FrameRate, a: &[Marker], b: &[Marker]) {
             frames(w, &who("thumbnail"), r, x.thumb(), m.thumb());
         }
         flag(w, x.chapter.is_none(), m.chapter.is_none(), &who("is no chapter"), &who("is a chapter"));
+        if let (Some(a), Some(b)) = (&x.cue, &m.cue) {
+            field(w, &who("character"), &a.character, &b.character);
+        }
+        flag(w, x.cue.is_none(), m.cue.is_none(), &who("is no cue"), &who("is a cue"));
         flag(w, x.off, m.off, &who("disabled"), &who("enabled"))
     }
     if w.is_empty() {
@@ -422,6 +429,9 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
         })
     }
     field(w, "angle", &a.angle, &b.angle);
+    if a.connected != b.connected {
+        w.push(if b.connected.to == 0 { "not connected".to_string() } else { format!("connected to clip:{}", b.connected.to) })
+    }
     field(w, "grade on its angle", &a.angle_grade, &b.angle_grade);
     flag(w, a.grade_off, b.grade_off, "own grade set aside", "own grade seen");
     flag(w, a.conform_lock, b.conform_lock, "conform locked", "conform unlocked");
@@ -579,6 +589,7 @@ pub fn timeline(a: &Sequence, b: &Sequence) -> Vec<String> {
     flag(w, a.drop_frame, b.drop_frame, "drop_frame on", "drop_frame off");
     field(w, "bin", &a.bin, &b.bin);
     flag(w, a.multicam, b.multicam, "multicam", "not multicam");
+    flag(w, a.gapless, b.gapless, "gapless", "tracks");
     field(w, "angle_sound", &a.angle_sound, &b.angle_sound);
     field(w, "sound_angle", &a.sound_angle, &b.sound_angle);
     flag(w, a.off, b.off, "disabled", "enabled");
@@ -844,6 +855,9 @@ pub fn media(a: &MediaItem, b: &MediaItem) -> Vec<String> {
     if (&a.original, a.original_in) != (&b.original, b.original_in) {
         w.push(if b.original.is_some() { "what it was rendered from".into() } else { "nothing it was rendered from".into() })
     }
+    if a.photo != b.photo {
+        w.push(if b.photo.is_some() { "in no album: how it was developed is kept".into() } else { "in an album again".into() })
+    }
     if a.measured != b.measured {
         w.push(if b.measured.is_empty() { "what was measured of its sound is gone".into() } else { "its sound measured".to_string() })
     }
@@ -964,6 +978,7 @@ pub fn project(a: &Project, b: &Project) -> Vec<String> {
     ] {
         field(w, n, x, y);
     }
+    field(w, "shot folders", &a.folders.shots, &b.folders.shots);
     if a.snapshots != b.snapshots {
         let before = w.len();
         for x in a.snapshots.iter().filter(|x| !b.snapshots.iter().any(|y| y.uid == x.uid)) {
@@ -1106,7 +1121,7 @@ mod tests {
         let t = |f| R.from_frame(f);
         let tr = Transition { kind: "wipe".into(), dur: t(4), align: 0.2, off: true, ..Default::default() };
         Clip {
-            id: 7, link: 3, kind: ClipKind::Generator, media: 4, sequence: 5, comp: 12, runs: vec![TextRun { to: 3, ..Default::default() }], stream: 1, input: pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Ignore, raw: Some(Develop { exposure: 100, ..Default::default() }), over: [("text:Title".to_string(), "Hello".to_string())].into() }, burn: [("burn_top".to_string(), "x".to_string())].into(), angle: 2, angle_grade: AngleGrade::Replace, grade_off: true, conform_lock: true, takes: vec![Take::default(), Take { name: "t".into(), ..Default::default() }], take: 1, name: "n".into(), enabled: false, off_with: 12, label: LabelColor::Blue, flags: vec![LabelColor::Pink],
+            id: 7, link: 3, kind: ClipKind::Generator, media: 4, sequence: 5, comp: 12, runs: vec![TextRun { to: 3, ..Default::default() }], stream: 1, input: pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), alpha: AlphaMode::Ignore, raw: Some(Develop { exposure: 100, ..Default::default() }), over: [("text:Title".to_string(), "Hello".to_string())].into() }, burn: [("burn_top".to_string(), "x".to_string())].into(), connected: Connection { to: 9, at: t(1) }, angle: 2, angle_grade: AngleGrade::Replace, grade_off: true, conform_lock: true, takes: vec![Take::default(), Take { name: "t".into(), ..Default::default() }], take: 1, name: "n".into(), enabled: false, off_with: 12, label: LabelColor::Blue, flags: vec![LabelColor::Pink],
             note: "x".into(), role: "music".into(), data: Some(Arc::new(pn_model::data_of::DataOf { path: "/a.csv".into(), row: "1".into(), ..Default::default() })), keys_go: KeysGo::Stretch, keys_from: Default::default(), start: t(10), dur: t(20), src_in: t(3), speed: 2.0, reverse: true, freeze: true, preserve_pitch: false,
             retime: RetimeMode::Blend, flow: Flow { range: FlowRange::Large, quality: FlowQuality::Best }, remap: vec![RemapPoint { t: t(0), src: t(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: t(9), src: t(4), interp: Interp::Linear, ..Default::default() }],
             key_origin: t(2), video: set(schemas::clip_video(), &[("opacity", 50.0)]), fx: vec![Effect::new(9, "glow")],
@@ -1146,11 +1161,11 @@ mod tests {
             comments: vec![Comment { uid: "c".into(), text: "x".into(), ..Default::default() }],
             master: set(schemas::track_audio(), &[("volume", -3.0)]), master_fx: vec![Effect::new(2, "eq")], fx: vec![Effect::new(3, "vignette")], master_muted: true,
             buses: vec![Arc::new(Bus { id: 7, ..Default::default() })], vcas: vec![Vca { id: 8, ..Default::default() }], linked: vec![Linked { id: 9, ..Default::default() }], folders: vec![Folder { id: 10, ..Default::default() }], script: "s".into(), sound_in: Some(Time::SECOND), sound_out: Some(Time::SECOND * 2),
-            position_lock: true, markers_stay: true, guides: vec![pn_model::drawn::Guide::default()],
+            position_lock: true, markers_stay: true, gapless: true, guides: vec![pn_model::drawn::Guide::default()],
             notes: "cut two".into(), scaling: 2, output: "pq".into(), peak_nits: Some(600.0), target: "HDR".into(), trims: vec![std::sync::Arc::new(pn_model::trims::Trim { target: "HDR".into(), ..Default::default() })], loudness: Some(-16.0), true_peak: Some(-2.0), ..Default::default()
         };
         let n = every_field(&q, &["id", "name", "video", "audio", "subs", "markers"], timeline);
-        assert!(n >= 22, "{n}");
+        assert!(n >= 23, "{n}");
     }
     #[test]
     fn grades() {
@@ -1173,7 +1188,7 @@ mod tests {
         let full = Node {
             id, kind: NodeType::Corrector, label: "l".into(), color: LabelColor::Teal, enabled: false, held: true, pos: [5.0, 6.0], inputs: vec![0, 3], key_in: 4,
             params: set(schemas::node(), &[("exposure", 0.5)]), curves: Curves { y: vec![[0.0, 0.1], [1.0, 1.0]], ..Default::default() },
-            windows: vec![Window { id: 9, ..Default::default() }], lut: "/a".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: false, colors: vec![[0.5; 3]] }], shared: "s".into(), shared_at: Time::SECOND, locked: true,
+            windows: vec![Window { id: 9, ..Default::default() }], lut: "/a".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: false, colors: vec![[0.5; 3]] }], shared: "s".into(), shared_at: Time::SECOND, locked: true, inside: 7, output: 8,
             shapes: vec![Curves { y: vec![[0.0, 0.2], [1.0, 1.0]], ..Default::default() }], warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }],
         };
         assert!(every_field(&full, &["id", "pos", "shared_at"], |a, b| { let mut w = vec![]; node(&mut w, a, b); w }) >= 8);
@@ -1184,7 +1199,7 @@ mod tests {
             id: 1, name: "n".into(), path: "/p".into(), bin: 2, label: LabelColor::Blue, flags: vec![LabelColor::Pink], rating: 3, notes: "x".into(), keywords: vec!["k".into()],
             mark_in: Some(Time::SECOND), mark_out: Some(Time::SECOND * 2), color_space_override: "slog3".into(), range_override: Some(true), exposure: 1.0,
             pipeline: ColorPipeline { look: "a".into(), ..Default::default() }, channel_mode: 2, channel_order: vec![2, 1], synced: vec![SyncedSound::default()], proxy_path: "/q".into(), order: 3.0, transcripts: vec![Arc::new(Transcript::default())], measured: vec![Arc::new(pn_model::heard::Heard::default())],
-            fields: [("scene".to_string(), "1".to_string())].into(), good: true, limit: Some([Time::ZERO, Time::SECOND]), original: Some(Arc::new(Clip::default())), original_in: Some(Time::SECOND), grades: vec![Arc::new(Grade::default())], default_grade: "Day".into(), ..Default::default()
+            fields: [("scene".to_string(), "1".to_string())].into(), good: true, limit: Some([Time::ZERO, Time::SECOND]), original: Some(Arc::new(Clip::default())), photo: Some(Arc::new(Clip::default())), original_in: Some(Time::SECOND), grades: vec![Arc::new(Grade::default())], default_grade: "Day".into(), ..Default::default()
         };
         assert!(every_field(&m, &["id"], media) >= 20);
         let p = Project {

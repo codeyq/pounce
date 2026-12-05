@@ -74,7 +74,7 @@ fn moved(x: f64, y: f64) -> Mat3 {
     Mat3([1., 0., x, 0., 1., y, 0., 0., 1.])
 }
 /// Turned in space (z, then x, then y; degrees), seen by a camera two heights away.
-pub(crate) fn turned(rotation: f64, pitch: f64, yaw: f64, h: f64) -> Mat3 {
+pub fn turned(rotation: f64, pitch: f64, yaw: f64, h: f64) -> Mat3 {
     let (z, x, y) = (rotation.to_radians(), pitch.to_radians(), yaw.to_radians());
     let (cz, sz, cx, sx, cy, sy) = (z.cos(), z.sin(), x.cos(), x.sin(), y.cos(), y.sin());
     let r = [[cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz], [cx * sz, cx * cz], [-sy * cz + cy * sx * sz, sy * sz + cy * sx * cz]];
@@ -144,6 +144,21 @@ fn placed(v: impl Fn(&'static str) -> [f32; 4]) -> Clip {
     // (whatever the timeline does with pictures of other shapes)
     let _ = clip.video.set_f(cv, "fit", 2.0);
     clip
+}
+impl Plan {
+    /// The same for what a layer shows, where windows of its grade lie on it.
+    pub(crate) fn under(&self, l: &Layer) -> Option<[f64; 9]> {
+        l.grade.as_ref().filter(|g| crate::grade::on_picture(g))?;
+        let v = l.media.as_ref()?.info.video.first().filter(|v| v.width > 0 && v.height > 0)?;
+        let m = onto_picture(&l.clip, l.local_t, &self.seq, v.width as f64, v.height as f64);
+        m.0.iter().all(|x| x.is_finite()).then_some(m.0)
+    }
+}
+/// From places of the frame (0..1) to places of the picture of a clip that lies there (0..1 of all of it, whatever is cropped). `sw`, `sh`: the size of that picture.
+pub fn onto_picture(c: &Clip, lt: Time, seq: &Sequence, sw: f64, sh: f64) -> Mat3 {
+    let (w, h) = (seq.width.max(1), seq.height.max(1));
+    let g = crate::plan::geometry(c, lt, sw, sh, seq, w, h);
+    to_picture(c, lt, seq, sw, sh).map_or(g.inv, |m| m.mul(&g.inv)).mul(&Mat3::diag(w as f64, h as f64, 1.0))
 }
 /// From a place in the frame of a clip (0..1, before its transform) to the place of its picture that is seen there, by its input sizing.
 /// `sw`, `sh`: the size of its picture.

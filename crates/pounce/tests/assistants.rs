@@ -32,7 +32,7 @@ fn a_written_configuration_answers() {
     let (ok, o) = given(&home, &["call", "assistants", &agreed.to_string()]);
     assert!(!ok && o.contains("the word of a person"), "{o}");
     let (ok, o) = given(&home, &["call", "--allow", "everything", "assistants", &agreed.to_string()]);
-    assert!(!ok && o.contains("review and assistants"), "{o}");
+    assert!(!ok && o.contains("review, assistants and connections"), "{o}");
     let mut c = Command::new(env!("CARGO_BIN_EXE_pounce")).args(["run"]).env("POUNCE_HOME", &home).env("POUNCE_AUDIO", "null").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     writeln!(c.stdin.take().unwrap(), "{}", json!({"tool": "assistants", "args": agreed})).unwrap();
     let o = c.wait_with_output().unwrap();

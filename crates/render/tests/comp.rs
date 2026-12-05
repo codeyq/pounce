@@ -650,6 +650,7 @@ fn every_kind_of_node_draws_something_finite() {
                     comp_kinds::PortType::Particles => add(p, g, "particle.emitter", json!({"rate": 200})),
                     comp_kinds::PortType::Scene => add(p, g, "3d.shape", json!({})),
                     comp_kinds::PortType::Material => add(p, g, "mat.pbr", json!({})),
+                    comp_kinds::PortType::Deep => add(p, g, "deep.read", json!({"path": deep_file()})),
                     _ => l,
                 };
                 connect_comp_nodes(p, g, from, n, i).unwrap()
@@ -657,6 +658,10 @@ fn every_kind_of_node_draws_something_finite() {
             if k.out == comp_kinds::PortType::Particles {
                 let r = add(p, g, "particle.render", json!({}));
                 wire(p, g, n, r, "particles");
+                out(p, g, r)
+            } else if k.out == comp_kinds::PortType::Deep {
+                let r = add(p, g, "deep.to_image", json!({}));
+                wire(p, g, n, r, "deep");
                 out(p, g, r)
             } else if matches!(k.out, comp_kinds::PortType::Scene | comp_kinds::PortType::Material) {
                 let mut n = n;

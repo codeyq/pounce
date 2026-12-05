@@ -355,7 +355,7 @@ fn moved(a: &Clip, b: &Clip) -> bool {
             $(*$f == b.$f &&)* grades && versions.len() == b.versions.len() && versions.iter().zip(&b.versions).all(|(x, y)| one(x, y))
         }};
     }
-    same!(id dur src_in link role kind media sequence comp runs stream conform_lock input burn others angle angle_grade grade_off takes take name enabled off_with label flags note speed reverse
+    same!(id dur src_in link role kind media sequence comp runs stream conform_lock input burn others angle connected angle_grade grade_off takes take name enabled off_with label flags note speed reverse
         freeze preserve_pitch retime flow remap key_origin video fx shared group trims gen_params generator stabilization audio afx channel_mode channel_order fade_in
         fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers data words)
 }

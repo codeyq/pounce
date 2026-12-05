@@ -214,7 +214,9 @@ pub(super) fn export(app: &App, x: &Ctx, a: &Args, seq: &SequenceRef, path: &Pat
     }
     let to_files = Places::of(path, &reference);
     let overwrite = a.bool("overwrite").unwrap_or(false);
-    let taken = if overwrite { pn_base::output::Taken::Replace } else { pn_base::output::Taken::Fail };
+    // (what is agreed to be replaced is what is there now, not what comes while it is made)
+    let agreed = |f: &Path| if overwrite { pn_base::output::Taken::OnlyOrFail(pn_base::Seen::of(f)) } else { pn_base::output::Taken::Fail };
+    let (taken, taken_mix) = (agreed(path), to_files.reference.as_deref().map_or(pn_base::output::Taken::Fail, agreed));
     for f in names(a, path) {
         crate::files::allowed(app, &f, overwrite)?
     }
@@ -224,9 +226,9 @@ pub(super) fn export(app: &App, x: &Ctx, a: &Args, seq: &SequenceRef, path: &Pat
     }
     // (a folder that is not there yet is made, as by every other export)
     let folder = path.parent().context("path needs a folder")?.to_path_buf();
-    std::fs::create_dir_all(&folder)?;
+    pn_base::ground::folder(&folder)?;
     if !embed {
-        std::fs::create_dir_all(&to_files.media)?;
+        pn_base::ground::folder(&to_files.media)?;
     }
     let assets: &dyn pn_audio::Assets = &*app.engine.sound.assets;
     let job = Job { p: p.clone(), full: full.clone(), from, to, f0, t0, handles, depth, rate, assets, mine: app.engine.sound.assets.clone(), near: folder.clone() };
@@ -266,7 +268,8 @@ pub(super) fn export(app: &App, x: &Ctx, a: &Args, seq: &SequenceRef, path: &Pat
         // (the timeline itself from where the part begins: what is worked against is what it plays)
         let samples = |t: Time| t.to_scale(rate as i64);
         let (lo, hi) = (samples(f0), samples(f0) + samples(seq.duration()));
-        pn_audio::offline::bounce_wav(&f, &p, &full, rate, (lo, hi), 24, assets, &mut |_| !(x.cancelled)())?;
+        pn_engine::plugins::needed(&p, &full)?;
+        pn_audio::offline::bounce_wav((&f, taken_mix), &p, &full, rate, (lo, hi), 24, assets, &mut |_| !(x.cancelled)())?;
         crate::files::remember(app, &f)
     }
     let notes_text = a.str("notes").unwrap_or("").trim().to_string();
@@ -375,9 +378,16 @@ fn part_of(s: &Sequence, from: Option<Time>, to: Option<Time>) -> Result<Sequenc
 /// A folder of its own beside the AAF, gone when it is no more needed.
 fn aside_in(near: &Path) -> Result<Aside> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let d = near.join(format!(".pounce-turnover-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    std::fs::create_dir_all(&d)?;
-    Ok(Aside(d))
+    loop {
+        // (a folder that is there is somebody's, also one of another Mac on the same server)
+        let d = near.join(format!(".pounce-turnover-{}-{}", pn_base::output::maker(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        pn_base::ground::file(&d)?;
+        match std::fs::create_dir(&d) {
+            Ok(()) => return Ok(Aside(d)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(AnyError::new(e).context(format!("cannot make the folder {}", d.display()))),
+        }
+    }
 }
 /// The pieces of one round: the sound of every clip, and of what is given as it is heard.
 fn make(j: &Job, x: &Ctx, forced: &HashMap<Id, Vec<(Time, Time, String)>>) -> Result<Made> {
@@ -411,7 +421,8 @@ fn make(j: &Job, x: &Ctx, forced: &HashMap<Id, Vec<(Time, Time, String)>>) -> Re
             let f = dir.join(&name);
             let down = made_down(bits, &mut |down| {
                 let (ap, aq) = heard_alone(p, full, t, down);
-                pn_audio::offline::bounce_wav(&f, &ap, &aq, rate, (lo, hi), bits, j.assets, &mut |_| !(x.cancelled)()).with_context(|| format!("the sound of {} cannot be made", full.track_label(t.id)))
+                pn_engine::plugins::needed(&ap, &aq)?;
+                pn_audio::offline::bounce_wav((&f, taken), &ap, &aq, rate, (lo, hi), bits, j.assets, &mut |_| !(x.cancelled)()).with_context(|| format!("the sound of {} cannot be made", full.track_label(t.id)))
             })?;
             let len = std::fs::metadata(&f)?.len();
             let bytes = (hi - lo) as u64 * 2 * bits as u64 / 8;
@@ -505,7 +516,8 @@ fn make(j: &Job, x: &Ctx, forced: &HashMap<Id, Vec<(Time, Time, String)>>) -> Re
         let into = a - lo;
         let down = made_down(bits, &mut |down| {
             let (ap, aq) = alone(p, &seq, t, c, (lead, tail), down);
-            pn_audio::offline::bounce_wav(&f, &ap, &aq, rate, (lo, hi), bits, j.assets, &mut |_| !(x.cancelled)()).with_context(|| format!("the sound of {} cannot be made", c.name))
+            pn_engine::plugins::needed(&ap, &aq)?;
+            pn_audio::offline::bounce_wav((&f, taken), &ap, &aq, rate, (lo, hi), bits, j.assets, &mut |_| !(x.cancelled)()).with_context(|| format!("the sound of {} cannot be made", c.name))
         })?;
         rendered += 1;
         let len = std::fs::metadata(&f)?.len();

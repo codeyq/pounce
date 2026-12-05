@@ -291,18 +291,9 @@ pub(crate) fn key(c: &Conflict) -> String {
 fn rows(l: &[Conflict]) -> Vec<Value> {
     l.iter().map(|c| json!({"key": key(c), "object": c.object, "field": c.field, "text": c.text})).collect()
 }
-/// Snapshots of both: those that one of them does not have come, and stay where the other one removed none.
-fn snapshots_of(j: &mut Project, base: &Project, theirs: &Project) -> Result<()> {
-    let had = |p: &Project, uid: &str| p.snapshots.iter().any(|s| s.uid == uid);
-    let come: BTreeSet<String> = theirs.snapshots.iter().filter(|s| !had(j, &s.uid) && !had(base, &s.uid)).map(|s| s.uid.clone()).collect();
-    let go: BTreeSet<String> = base.snapshots.iter().filter(|s| !had(theirs, &s.uid)).map(|s| s.uid.clone()).collect();
-    snapshots::joined(j, theirs, &come, &go)
-}
 /// What becomes of them: what is common, and the two.
 pub(crate) fn joined(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn(&Conflict) -> Option<Side>) -> Result<ways::Joined> {
-    let mut j = ways::join(base, ours, theirs, decide)?;
-    snapshots_of(&mut j.p, base, theirs)?;
-    Ok(j)
+    ways::join(base, ours, theirs, decide)
 }
 pub(super) fn merge(app: &App, a: &Args) -> Result<Value> {
     let state = |k: &str| -> Result<Project> { super::differ::project(app, a.need(k)?) };

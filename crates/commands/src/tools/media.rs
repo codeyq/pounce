@@ -16,7 +16,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Query media pool items: filter by ids, text, camera, space, bin, kind (video/audio/still), unused=true. text is the search language of the pool: words match names, metadata, notes, keywords; field:value terms cam, space, codec, fps, res, iso, lens, label, rating, used, kind, dur, date, reel, note, key, bin, offline, proxy, sure, person, meta (meta:iso=800) with >= <= > < (e.g. \"cam:zf fps:60 rating:>=3 -used:0\"); a | b either, (…) groups, -(…) not. fields: basic (default), streams, meta, color, usage, layers (of ids: OpenEXR, Photoshop), peaks (of ids: lowest and highest sample of each of bins (100) equal parts of the first stream of sound, between from and to (seconds); 400 values in all at most; with rms the RMS as a third; not_yet while the sound is made ready), rms. Durations in seconds. as=tape lays what was found end to end as one clip (order: name, timecode, camera, duration, date, bin): at names the clip and its time at a second of the tape, from/to gives the sources of a stretch, ready for place(sources).",
             schema: || obj(json!({"ids": strs("media:7 ..."), "text": st("Search."), "camera": st("Camera make/model contains."), "space": st("Color space id."), "bin": st("Bin id or name; bin:0 the main one; a smart bin gives what it shows; bins that Pounce fills: bin:all, bin:unused, bin:offline, bin:rejected, bin:unsure, bin:camera-1a2b."), "kind": en(&["video", "audio", "still"], "Media kind."), "unused": boolean("Only items not used in any timeline."), "offline": boolean("Only missing files."), "fields": strs("basic, streams, meta, color, usage, layers, peaks, rms"), "limit": int("Max items (default 100)."), "offset": int("Skip items."), "bins": int("Parts of the sound."), "max_tokens": int("Answer no longer than this; left_out says what is missing."), "as": en(&["list", "tape"], "How it is shown."), "order": en(super::story::reel::ORDERS, "as=tape: order."), "at": num("as=tape: second of the tape."), "from": num("Seconds."), "to": num("Seconds.")})), run: get }.into(),
         D { name: "media_set", title: "Edit media items", zh: "修改媒体", core: false, ro: false, destr: true, idem: true, ops: &["set", "mark", "transform", "trash", "restore", "trash_empty", "remove", "duplicate", "order", "bin_create", "bin_set", "bin_rename", "bin_remove", "bin_move", "bin_auto"],
-            desc: "op=set(ids, values:{name,label,rating(-1 rejects),notes,keywords, meta:{scene,shot,take,camera,reel,comments,keywords,field:<name of one's own>}, custom:{<field of media_table op=define>: value}, audio_map ([2,1]: the channel of the file at every place, 0 = none; \"\" = as it is), color_space,range(auto|video|full),exposure,proxy_path, alpha(auto|ignore|straight|premultiplied), par (pixel aspect, 0 = file's; 1.33 desqueezes anamorphic), rotation (degrees clockwise, on top of the file's: 0, 90, 180, 270), start_timecode (hh:mm:ss:ff, \"\" = file's), sequence_rate, part (PSD layer, PDF page), long_side (vector graphics, px), raw:{space,exposure,temperature,tint,highlights,noise,sharpness,lens,size}}); mark(ids, in, out, sound_in?, sound_out?: marks of the sound where they are others) source marks (empty string clears); transform(ids, mode=managed|lut|bypass|inherit, lut?, lut_input?, lut_mix?, look?, look_mix?) how these items reach the screen, stronger than the camera rule (color_manage rule_set); trash(ids: media, timelines, bins with all they hold) puts them into the Trash bin, timelines keep the clips, restore(ids, bin?) takes them out again, trash_empty removes for good what is in the Trash and not used elsewhere; remove(ids, force) removes from the project (force also deletes timeline clips); order(ids, by: places | before: id | after: id) manual order of media inside a bin, or of bins among their neighbours; duplicate(ids: media, timelines, bins with all they hold, bin?) adds second items of the same files with their own metadata, marks and colour; bin_create(name, parent, query?) (a bin with a query is a smart bin showing every match of the search language), bin_set(bin, name?, parent?, label?, query?, enabled?) (a disabled bin is left out of searches and smart bins), bin_rename(bin,name), bin_remove(bin) keeps its contents one level up; bin_move(ids, bin) moves media, timelines and bins; bin_auto(kinds: camera, date, space, rate, keyword, person (who speaks, by name), content, quality, people, unused, offline; default all) makes smart bins by what there is, again only for what is new.",
+            desc: "op=set(ids, values:{name,label,rating(-1 rejects),notes,keywords, meta:{scene,shot,take,camera,reel,comments,keywords,field:<name of one's own>}, custom:{<field of media_table op=define>: value}, audio_map ([2,1]: the channel of the file at every place, 0 = none; \"\" = as it is), color_space,range(auto|video|full),exposure,proxy_path, growing (a file still being written: its length and pictures follow it), alpha(auto|ignore|straight|premultiplied), par (pixel aspect, 0 = file's; 1.33 desqueezes anamorphic), rotation (degrees clockwise, on top of the file's: 0, 90, 180, 270), start_timecode (hh:mm:ss:ff, \"\" = file's), sequence_rate, part (PSD layer, PDF page), long_side (vector graphics, px), sound_field (auto|ambix|fuma|n3d: what sound of 4, 9 or 16 channels is, where its file does not say it), raw:{space,exposure,temperature,tint,highlights,noise,sharpness,lens,size}}); mark(ids, in, out, sound_in?, sound_out?: marks of the sound where they are others) source marks (empty string clears); transform(ids, mode=managed|lut|bypass|inherit, lut?, lut_input?, lut_mix?, look?, look_mix?) how these items reach the screen, stronger than the camera rule (color_manage rule_set); trash(ids: media, timelines, bins with all they hold) puts them into the Trash bin, timelines keep the clips, restore(ids, bin?) takes them out again, trash_empty removes for good what is in the Trash and not used elsewhere; remove(ids, force) removes from the project (force also deletes timeline clips); order(ids, by: places | before: id | after: id) manual order of media inside a bin, or of bins among their neighbours; duplicate(ids: media, timelines, bins with all they hold, bin?) adds second items of the same files with their own metadata, marks and colour; bin_create(name, parent, query?) (a bin with a query is a smart bin showing every match of the search language), bin_set(bin, name?, parent?, label?, query?, enabled?) (a disabled bin is left out of searches and smart bins), bin_rename(bin,name), bin_remove(bin) keeps its contents one level up; bin_move(ids, bin) moves media, timelines and bins; bin_auto(kinds: camera, date, space, rate, keyword, person (who speaks, by name), content, quality, people, unused, offline; default all) makes smart bins by what there is, again only for what is new.",
             schema: || obj(json!({"ids": strs("media ids (timelines and bins too for bin_move)"), "values": free("Properties to change."), "in": st("Source in (seconds or frames)."), "out": st("Source out."), "sound_in": st("Source in of its sound, where it is another."), "sound_out": st("Source out of its sound."), "force": boolean("Remove even when used."), "bin": st("Bin id."), "by": int("Places, negative = towards the start."), "before": st("media id"), "after": st("media id"), "enabled": boolean("Bin takes part in searches and smart bins."), "name": st("Bin name."), "parent": st("Parent bin id."), "query": st("Search of a smart bin."), "kinds": strs("bin_auto: camera, date, space, rate, keyword, person, content, quality, people, unused, offline."), "label": st("Undo label; with bin_set the label color goes into color."), "color": st("Label color of a bin."), "mode": en(&["managed", "lut", "bypass", "inherit"], "Transform mode."), "lut": st("LUT path or builtin:<id>."), "lut_input": st("Space the LUT expects: auto, native or an id."), "lut_output": st("Space the LUT emits."), "lut_mix": num("0..1"), "look": st("Creative look."), "look_mix": num("0..1")})), run: set }.into(),
         D { name: "media_relink", title: "Relink media", zh: "重新链接媒体", core: false, ro: false, destr: false, idem: true, ops: &["list", "suggest", "auto", "set"],
             desc: "Find missing media. op=list shows offline items, and those whose file is another recording now than the one imported (replaced; set with the same path takes it as it is); suggest(folders?, ids?) looks for files without changing anything (by default around the other media, the project and on other volumes) and scores them; evidence of a match: content (the file that was imported, whatever it is called), size (name and size, for items from before contents were remembered), timecode (another file recorded at the same time: first timecode other than 0, rate, length, reel), name, other_content (same name, another recording); auto(folders?) relinks what is certain (content, size; with match=timecode what was recorded at the same time, whatever it is called; with loose any name); set(id, path) points one item to a file. What is linked is probed: another recording brings its own length, rate, size, colour and sound, and the answer says what is different. not_searched: folders that could not be read.",
@@ -342,7 +342,8 @@ fn finds_nothing(p: &Project, q: &str) {
     let all = p.media.values().filter(|m| !trash.contains(&m.bin));
     let n = all.clone().count();
     let names: HashMap<Id, &str> = p.bins.iter().map(|b| (b.id, b.name.as_str())).collect();
-    let hit = |m: &MediaItem| query.matches(m, &Around { used: used.get(&m.id).copied().unwrap_or(0) as usize, bin: names.get(&m.bin).copied().unwrap_or(""), offline: m.offline || !m.lies_there(), ..Default::default() });
+    let photos = super::PhotoFacts::of(p, [&query]);
+    let hit = |m: &MediaItem| query.matches(m, &Around { used: used.get(&m.id).copied().unwrap_or(0) as usize, bin: names.get(&m.bin).copied().unwrap_or(""), offline: m.offline || !m.lies_there(), ..photos.around(m.id) });
     if n > 0 && !all.clone().any(|m| hit(m)) {
         crate::value::warn(format!("the search \"{q}\" finds none of the {n} media items now; what comes later and fits lies in the bin"))
     }
@@ -392,6 +393,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let has = |k: &str| fields.iter().any(|f| f == k);
     let offline = |m: &MediaItem| m.offline || !m.lies_there();
     let need_offline = a.str("text").is_some_and(|t| t.contains("offline")) || a.bool("offline") == Some(true) || smart.is_some();
+    let photos = super::PhotoFacts::of(&p, smart.iter().chain([&query]));
     let items: Vec<&std::sync::Arc<MediaItem>> = p
         .media
         .values()
@@ -405,7 +407,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 used: used.get(&m.id).copied().unwrap_or(0) as usize,
                 bin: bin_names.get(&m.bin).map_or("", String::as_str),
                 offline: need_offline && offline(m),
-                ..Default::default()
+                ..photos.around(m.id)
             };
             bin.map_or(named || !trash.contains(&m.bin), |b| m.bin == b)
                 && query.matches(m, &around)
@@ -470,7 +472,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             if has("meta") {
                 o["meta"] = json!(m.info.meta);
-                if let (Some(tc), Some(r)) = (m.info.start_tc, m.info.tc_rate) {
+                if let (Some(tc), Some(r)) = (m.info.start_tc, m.tc_rate()) {
                     o["start_timecode"] = json!(r.timecode(tc, m.info.drop_frame))
                 }
             }
@@ -575,6 +577,7 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 let own = custom(p, Some(theirs))?;
                 let mattes = v.remove("mattes").map(|x| attached(p, &ids, &x)).transpose()?;
+                let mut turned = vec![];
                 for id in &ids {
                     if let Some(x) = &mattes {
                         p.media_mut(*id)?.mattes = x.clone();
@@ -605,12 +608,13 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         set_one(m, k, x)?
                     }
                     if m.decode.turn != before.decode.turn {
-                        super::photo::crops_go(p, *id, &before)?;
+                        turned.push(std::sync::Arc::new(before))
                     }
                     if v.contains_key("color_space") {
                         closed::settle(p, &[(*id, was)], None);
                     }
                 }
+                super::photo::turned::went(p, &turned)?;
             }
             "mark" => {
                 need()?;
@@ -1150,6 +1154,8 @@ pub(super) fn set_one(m: &mut MediaItem, k: &str, x: &Value) -> Result<()> {
             m.name = s()?.trim().into()
         }
         "notes" => m.notes = s()?.into(),
+        // media-growing: what is added to the file is taken up as it comes
+        "growing" => super::objects::set_growing(m, x.as_bool().context("growing is true or false")?),
         "proxy_path" => m.proxy_path = if s()?.is_empty() { String::new() } else { abs_path(s()?).to_string_lossy().into_owned() },
         "label" => m.label = serde_json::from_value(x.clone()).with_context(|| format!("unknown label {x}"))?,
         "rating" => {
@@ -1208,7 +1214,7 @@ pub(super) fn set_one(m: &mut MediaItem, k: &str, x: &Value) -> Result<()> {
         }
         k if super::objects::TAKE.contains(&k) => super::objects::set_field(m, k, if x.is_null() { "" } else { s()? }),
         k if k.starts_with("field:") && k.len() > 6 => super::objects::set_field(m, k[6..].trim(), if x.is_null() { "" } else { s()? }),
-        _ => bail!("unknown media property '{k}'. Valid: name, notes, label, rating, keywords, {}, field:<name>, color_space, range, exposure, audio_map, proxy_path, {}", super::objects::TAKE.join(", "), decode::ids().join(", ")),
+        _ => bail!("unknown media property '{k}'. Valid: name, notes, label, rating, keywords, {}, field:<name>, color_space, range, exposure, audio_map, proxy_path, growing, {}", super::objects::TAKE.join(", "), decode::ids().join(", ")),
     }
     Ok(())
 }
@@ -1306,6 +1312,10 @@ fn relink(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 m.info = info.clone();
                 m.replaced = None;
                 m.offline = false;
+                // (it may be written still: it is known again when it is longer)
+                if m.growing {
+                    pn_media::mark_growing(std::path::Path::new(&m.path), &mut m.info);
+                }
                 // a sequence that is called after its pictures
                 if let Some(n) = pn_engine::numbers::own_name(m).filter(|_| by_itself) {
                     m.name = n;
@@ -1409,9 +1419,19 @@ fn browse(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
     let limit = a.i64("limit").unwrap_or(200) as usize;
     match a.op() {
-        "volumes" => Ok(json!({"volumes": app.engine.files.disks().volumes()}).into()),
+        "volumes" => {
+            let mut o = json!({"volumes": app.engine.files.disks().volumes()});
+            // (whoever is held to folders sees the disks that those are on)
+            if let (Some(f), Some(l)) = (pn_model::fence::now(), o["volumes"].as_array_mut()) {
+                l.retain(|v| v["path"].as_str().is_some_and(|p| f.is_on(p)))
+            }
+            Ok(o.into())
+        }
         "list" => {
             let dir = abs_path(a.need("path")?).to_string_lossy().into_owned();
+            if let Some(f) = pn_model::fence::now().filter(|f| !f.may_name(&dir)) {
+                return Err(f.refused(a.need("path")?));
+            }
             let l = files::list(&dir, a.bool("deep").unwrap_or(false));
             ensure!(l.error.is_empty(), "cannot read {dir}: {}", l.error);
             let t = sys::folded(a.str("text").unwrap_or(""));

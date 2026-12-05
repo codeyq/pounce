@@ -14,8 +14,22 @@ const M: [f64; 9] =
 pub fn write(path: &Path, w: u32, h: u32, date: &str, light: impl Fn(u32, u32) -> [f64; 3]) {
     write_with(path, w, h, date, light, vec![])
 }
+/// As a camera took it: one part of a second at f/2.8, and the neutral of a white balance (as `NEUTRAL`).
+pub fn write_taken(path: &Path, (w, h): (u32, u32), date: &str, shutter: u32, neutral: [f64; 3], light: impl Fn(u32, u32) -> [f64; 3]) {
+    let ratio = |a: u32, b: u32| [a, b].into_iter().flat_map(u32::to_le_bytes).collect::<Vec<u8>>();
+    let white = neutral.iter().flat_map(|v| ratio((v * 1e6).round() as u32, 1_000_000)).collect();
+    write_all(path, w, h, date, &M, light, vec![(50728, 5, 3, white)], vec![(33434, 5, 1, ratio(1, shutter)), (33437, 5, 1, ratio(28, 10))])
+}
 /// With more tags: (tag, type, count, bytes).
 pub fn write_with(path: &Path, w: u32, h: u32, date: &str, light: impl Fn(u32, u32) -> [f64; 3], more: Vec<(u16, u16, u32, Vec<u8>)>) {
+    write_by(path, w, h, date, &M, light, more)
+}
+/// By a sensor with other colours: `m` is what it sees of XYZ, and `light` is in its colours.
+pub fn write_by(path: &Path, w: u32, h: u32, date: &str, m: &[f64; 9], light: impl Fn(u32, u32) -> [f64; 3], more: Vec<(u16, u16, u32, Vec<u8>)>) {
+    write_all(path, w, h, date, m, light, more, vec![])
+}
+#[allow(clippy::too_many_arguments)]
+fn write_all(path: &Path, w: u32, h: u32, date: &str, m: &[f64; 9], light: impl Fn(u32, u32) -> [f64; 3], more: Vec<(u16, u16, u32, Vec<u8>)>, taken: Vec<(u16, u16, u32, Vec<u8>)>) {
     let mut px = Vec::with_capacity((w * h * 2) as usize);
     for y in 0..h {
         for x in 0..w {
@@ -29,7 +43,7 @@ pub fn write_with(path: &Path, w: u32, h: u32, date: &str, light: impl Fn(u32, u
     let ratio = |v: f64| [(v * 1e6).round() as i32, 1_000_000].into_iter().flat_map(i32::to_le_bytes).collect::<Vec<u8>>();
     let text = |s: &str| [s.as_bytes(), &[0]].concat();
     // camera RGB of XYZ: white at D65 gives NEUTRAL
-    let matrix: Vec<u8> = (0..9).flat_map(|i| ratio(M[i] * NEUTRAL[i / 3])).collect();
+    let matrix: Vec<u8> = (0..9).flat_map(|i| ratio(m[i] * NEUTRAL[i / 3])).collect();
     let neutral: Vec<u8> = NEUTRAL.iter().flat_map(|v| ratio(*v)).collect();
     // (tag, type, count, bytes); the strip is found at the end
     let mut dir: Vec<(u16, u16, u32, Vec<u8>)> = vec![
@@ -61,10 +75,12 @@ pub fn write_with(path: &Path, w: u32, h: u32, date: &str, light: impl Fn(u32, u
         (50730, 10, 1, ratio(0.0)),
         (50778, 3, 1, le16(&[21])),
     ];
+    dir.retain(|e| more.iter().all(|m| m.0 != e.0));
     dir.extend(more);
     dir.sort_by_key(|e| e.0);
     let exif: Vec<(u16, u16, u32, Vec<u8>)> = vec![(36867, 2, 0, text(date)), (34855, 3, 1, le16(&[100]))];
     let mut exif = exif;
+    exif.extend(taken);
     exif.sort_by_key(|e| e.0);
     let size = |d: &[(u16, u16, u32, Vec<u8>)]| 2 + d.len() * 12 + 4;
     let exif_at = 8 + size(&dir);

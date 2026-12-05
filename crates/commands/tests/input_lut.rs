@@ -97,6 +97,19 @@ fn it_says_what_it_assumes() {
     let o = k.set(json!({"ids": [k.media], "lut": plain, "lut_input": "native"})).unwrap();
     assert_eq!((&o["luts"][0]["assumes"], &o["luts"][0]["converted"]), (&json!("nlog"), &json!(false)), "{o}");
 }
+/// The names under which these arguments were always read too, though other operations of the tool have arguments of that name; with both, one is refused.
+#[test]
+fn other_names_are_read() {
+    let k = kit("names");
+    let lut = k.lut("plain.cube");
+    let o = k.set(json!({"media": k.media, "path": lut})).unwrap();
+    assert_eq!(o["luts"][0]["media"], json!(k.media), "{o}");
+    k.run("color_manage", json!({"op": "input", "media": k.media, "space": "nlog"})).unwrap();
+    k.run("color_manage", json!({"op": "rule_set", "match": "nlog", "path": lut})).unwrap();
+    assert!(k.app.project().camera_rules[0].pipeline.lut.ends_with("plain.cube"));
+    let e = format!("{:#}", k.set(json!({"ids": [k.media], "lut": lut, "path": lut})).unwrap_err());
+    assert!(e.contains("does not take path"), "{e}");
+}
 #[test]
 fn it_does_what_the_others_do() {
     let k = kit("same");

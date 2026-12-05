@@ -79,6 +79,33 @@ fn marker_lists_as_found() {
     }
     assert_eq!(p, before);
 }
+/// aud-adr: a list of cues of ADR is a list of markers whose rows say who speaks: number, line, range and character come in, and go out again.
+#[test]
+fn cue_lists_come_and_go() {
+    let text = "Cue,Character,In,Out,Dialogue,Notes\n101,ANNA,01:00:01:00,01:00:03:00,Where were you?,\n102,BEN,01:00:05:00,01:00:06:12,Out.,loud\n";
+    let (mut p, id) = timeline(FrameRate::new(25, 1), 90_000);
+    let r = read(&mut p, text.as_bytes(), "csv");
+    assert_eq!(r.markers, 2);
+    let s = p.seq(id).unwrap().clone();
+    let cues: Vec<(i64, i64, &str, &str, &str)> = s.markers.iter().map(|m| (s.rate.to_frame_round(m.t), s.rate.to_frame_round(m.dur), m.name.as_str(), m.note.as_str(), m.cue.as_ref().map_or("-", |c| c.character.as_str()))).collect();
+    assert_eq!(cues, [(25, 50, "101", "Where were you?", "ANNA"), (125, 37, "102", "Out.", "BEN")]);
+    // beside markers that are none; a cue of nobody yet
+    let mut q = (*s).clone();
+    q.markers.push(Marker { id: 900, t: Time::SECOND * 9, name: "plain".into(), ..Default::default() });
+    q.markers.push(Marker { id: 901, t: Time::SECOND * 10, name: "103".into(), note: "Hm.".into(), cue: Some(Cue::default()), ..Default::default() });
+    let mut p2 = Project { default_rate: q.rate, ..Default::default() };
+    let id2 = p2.add_sequence(q.clone());
+    let (files, w) = export(&p2, id2, Format::MarkerCsv, &ExportOptions::default()).unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    let csv = String::from_utf8(files[0].1.clone()).unwrap();
+    assert!(csv.lines().next().unwrap().ends_with(",Character"), "{csv}");
+    let (mut back, b) = timeline(FrameRate::new(25, 1), 90_000);
+    read(&mut back, csv.as_bytes(), "csv");
+    let was: Vec<(Time, &str, Option<&Cue>)> = q.markers.iter().map(|m| (m.t, m.name.as_str(), m.cue.as_ref())).collect();
+    let bs = back.seq(b).unwrap();
+    let is: Vec<(Time, &str, Option<&Cue>)> = bs.markers.iter().map(|m| (m.t, m.name.as_str(), m.cue.as_ref())).collect();
+    assert_eq!(is, was);
+}
 fn rows(p: &Project, s: &Sequence) -> Vec<String> {
     let f = |t: Time| s.rate.to_frame_round(t);
     let mut links = std::collections::BTreeMap::new();

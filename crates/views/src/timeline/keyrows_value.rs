@@ -269,7 +269,7 @@ impl LinePull {
             self.drag.show(ui);
         }
         let shown = (self.v0[if self.comp == ALL { 0 } else { self.comp }] + dv).clamp(self.drag.limits.0, self.drag.limits.1);
-        let plate = format!("{}  {shown:.3}", timecode(&self.base, t)).replace('-', "\u{2212}");
+        let plate = num!("{}  {shown:.3}", timecode(&self.base, t)).replace('-', "\u{2212}");
         match &self.err {
             Some(e) => ui.drag_plate(e, true),
             None => ui.drag_plate(&plate, false),

@@ -89,6 +89,15 @@ fn calls(r: &Rig, op: &str, s: &Side) -> Vec<Value> {
         "preset_apply" => vec![json!({"clip": g, "node": a, "name": "Vignette"}), json!({"node": at(b), "name": "Left half"}), json!({"targets": [at(a), at(b)], "name": "Zones for HDR"})],
         // of the library
         "presets" | "preset_remove" => vec![],
+        "compound" => vec![json!({"clip": g, "nodes": [b]}), json!({"node": at(b)}), json!({"clip": g, "nodes": [at(a), at(b)], "label": "x"})],
+        // (one is made first of a node of its own behind b, which stays)
+        "decompose" => {
+            let x = r.ok("grade_node", json!({"op": "add", "clip": g, "after": b}))["node"].as_u64().unwrap();
+            let c = r.ok("grade_node", json!({"op": "compound", "clip": g, "nodes": [x]}))["node"].as_u64().unwrap();
+            vec![json!({"clip": g, "node": c}), json!({"node": at(c)})]
+        }
+        // (graph names a node of the graph that gets the layer)
+        "layer" => vec![json!({"clip": g, "graph": a}), json!({"clip": g, "graph": at(a), "index": 2})],
         x => panic!("{x} is new: how does it name a node of a group?"),
     };
     v.into_iter().map(|mut v| { v["op"] = json!(op); v }).collect()

@@ -186,7 +186,7 @@ impl Drag {
             }
         };
         if df == 0 { self.rest(s) } else { self.send(s, "speed", args) }
-        self.plate = format!("{:.1} %", percent * 100.0);
+        self.plate = num!("{:.1} %", percent * 100.0);
         if ripple && self.err.is_none() && df != 0 {
             // what moves, and what stays (G-97 f)
             let of: Vec<Id> = pn_model::edit::expand_linked(&self.base, &[clip]);

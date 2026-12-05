@@ -300,7 +300,7 @@ impl CallCtx {
         self.check()?;
         let name = self.tool();
         let tasks = self.call.client.has_tasks();
-        let id = self.core.jobs.launch(name, title, if tasks { self.call.client.capabilities.clone() } else { Value::Null }, f);
+        let id = self.core.jobs.launch(&self.call.client.name, name, title, if tasks { self.call.client.capabilities.clone() } else { Value::Null }, f);
         let jobs = self.core.jobs.clone();
         let own = id.clone();
         self.call.life.owns(move || _ = jobs.abandon(&own));

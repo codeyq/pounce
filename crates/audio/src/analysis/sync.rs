@@ -86,6 +86,9 @@ pub struct SyncResult {
     pub examined: usize,
     /// Scatter of the agreeing places around the result, in ms.
     pub residual_ms: f32,
+    /// No other offset fits as well. (Where the sound repeats itself, a loop, a drum machine, a click, nothing in it says which of the places is meant.)
+    #[serde(skip)]
+    pub alone: bool,
 }
 impl SyncResult {
     /// Position on a of sample n of b.
@@ -147,9 +150,25 @@ fn features(s: &dyn MonoSource, rate: u32) -> Vec<[f32; BANDS]> {
     }
     f
 }
-/// Best lag in feature frames (a frame = b frame + lag) and its significance. Memory does not grow with the length of the recordings: blocks
+/// A lag in feature frames, how alike the recordings are there (per frame of both), and how many frames they have in common.
+type Lag = (i64, f64, i64);
+/// The other lags, more than a quarter of a second from `lag`, at which they are nearly as alike as there; places with much less in common do not count.
+fn rivals(all: &[Lag], lag: i64) -> Vec<i64> {
+    let near = FPS as i64 / 4;
+    let Some(here) = all.iter().filter(|l| (l.0 - lag).abs() <= near).max_by(|x, y| x.1.total_cmp(&y.1)) else { return vec![] };
+    let mut out: Vec<&Lag> = vec![];
+    for l in all.iter().filter(|l| (l.0 - here.0).abs() > near && l.2 * 2 >= here.2 && l.1 >= here.1 * 0.8) {
+        match out.last_mut() {
+            Some(o) if l.0 - o.0 <= near => if l.1 > o.1 { *o = l },
+            _ => out.push(l),
+        }
+    }
+    out.sort_by(|x, y| y.1.total_cmp(&x.1));
+    out.iter().take(24).map(|l| l.0 - here.0).collect()
+}
+/// Best lag in feature frames (a frame = b frame + lag) and its significance, with all of them. Memory does not grow with the length of the recordings: blocks
 /// of b are correlated with their surroundings in a, as far as the largest offset.
-fn coarse(a: &[[f32; BANDS]], b: &[[f32; BANDS]], o: &SyncOpts) -> Option<(i64, f64)> {
+fn coarse(a: &[[f32; BANDS]], b: &[[f32; BANDS]], o: &SyncOpts) -> Option<(i64, f64, Vec<Lag>)> {
     let (na, nb) = (a.len() as i64, b.len() as i64);
     let max = ((o.max_offset * FPS as f64) as i64).min(na.max(nb));
     let m = (2 * max + 1 + nb.min((2 * max).max(1 << 16))).max(16) as usize;
@@ -208,7 +227,11 @@ fn coarse(a: &[[f32; BANDS]], b: &[[f32; BANDS]], o: &SyncOpts) -> Option<(i64, 
     let n = lags.len() as f64;
     let mean = lags.iter().map(|l| l.1).sum::<f64>() / n;
     let sd = (lags.iter().map(|l| (l.1 - mean).powi(2)).sum::<f64>() / n).sqrt().max(1e-12);
-    Some((best.0, (best.1 - mean) / sd))
+    let each = lags.iter().map(|l| {
+        let overlap = (na - l.0.max(0)).min(nb + l.0.min(0));
+        (l.0, l.1 / (overlap as f64).sqrt(), overlap)
+    });
+    Some((best.0, (best.1 - mean) / sd, each.collect()))
 }
 /// Where to start the fine work: the lag of the most alike stretch of b, (its middle in feature frames, lag). Over hours the clocks drift
 /// apart by more than one lag bin, so that the overall lag is only an average.
@@ -249,6 +272,8 @@ fn anchor(a: &[[f32; BANDS]], b: &[[f32; BANDS]], lag: i64) -> (i64, i64) {
 }
 
 struct Fine {
+    /// How much of the sound of the last measurement is in its peak, 0..1.
+    height: f64,
     n: usize,
     seg: usize,
     fft: RealFft<f32>,
@@ -263,6 +288,7 @@ impl Fine {
         let seg = ((rate as f64 * 1.3) as usize).next_power_of_two();
         let n = 2 * seg;
         Fine {
+            height: 0.0,
             n,
             seg,
             fft: RealFft::new(n),
@@ -323,6 +349,7 @@ impl Fine {
         self.fft.forward(&self.x, &mut self.br, &mut self.bi);
         // generalized cross correlation, mostly whitened, 120 Hz .. 9 kHz
         let bin = rate as f64 / n as f64;
+        let mut whole = 0.0f64;
         for k in 0..=n / 2 {
             let hz = k as f64 * bin;
             let (re, im) = (self.ar[k] * self.br[k] + self.ai[k] * self.bi[k], self.ai[k] * self.br[k] - self.ar[k] * self.bi[k]);
@@ -332,6 +359,7 @@ impl Fine {
                 let edge = (((hz - 100.0) / 60.0).min((10000.0 - hz) / 2000.0)).clamp(0.0, 1.0);
                 edge / ((re * re + im * im) as f64).sqrt().max(1e-12).powf(0.8)
             };
+            whole += ((re * re + im * im) as f64).sqrt() * w;
             self.ar[k] = (re as f64 * w) as f32;
             self.ai[k] = (im as f64 * w) as f32;
         }
@@ -342,6 +370,8 @@ impl Fine {
         let guard = (rate / 500) as i64;
         let second = (-r..=r).filter(|l| (l - best).abs() > guard).map(at).fold(f64::MIN, f64::max);
         let rms = ((-r..=r).map(|l| at(l).powi(2)).sum::<f64>() / (2 * r + 1) as f64).sqrt().max(1e-30);
+        // (the inverse transform sums both halves of the spectrum)
+        self.height = at(best) * n as f64 / (2.0 * whole).max(1e-30);
         if at(best) <= 0.0 || best.abs() >= r - 1 {
             return None;
         }
@@ -389,7 +419,8 @@ pub fn align_known(a: &dyn MonoSource, b: &dyn MonoSource, fa: &Features, fb: &F
         return None;
     }
     let (fa, fb) = (&fa.0, &fb.0);
-    let (lag, z) = coarse(fa, fb, o)?;
+    let (lag, z, all) = coarse(fa, fb, o)?;
+    let others = rivals(&all, lag);
     let (place, lag) = anchor(fa, fb, lag);
     let hop = (rate as usize / FPS).max(1) as i64;
     let mut fine = Fine::new(rate);
@@ -446,6 +477,30 @@ pub fn align_known(a: &dyn MonoSource, b: &dyn MonoSource, fa: &Features, fb: &F
     let zc = ((z - 5.0) / 6.0).clamp(0.0, 1.0);
     let agree = matched as f64 / examined.max(1) as f64;
     let confidence = if matched >= 3 { (0.35 * zc + 0.65 * (agree * 1.6).min(1.0)) as f32 } else { (0.25 * zc) as f32 };
+    // another place where it is nearly as alike: here it fits better second by second, by more than such differences scatter, or nothing says which one is meant. (Of the places where
+    // the music of a machine fits, one fits better in some seconds and worse in others, by what little else is heard; with somebody who sings there is one.)
+    let alone = others.iter().all(|d| {
+        let reach = (rate / 12) as usize;
+        let mut each = vec![];
+        for k in 0..16 {
+            let at = lo + (hi - seg - lo).max(0) * k / 15;
+            let here = line.0 + line.1 * (at + seg / 2) as f64;
+            let there = here + (d * hop) as f64;
+            if (at as f64 + there) < 0.0 || at as f64 + there + seg as f64 > a.frames() as f64 {
+                continue;
+            }
+            let mut height = |lag: f64| {
+                fine.height = 0.0;
+                fine.measure(a, b, rate, at, lag, line.1, reach);
+                fine.height
+            };
+            each.push(height(here) - height(there))
+        }
+        let n = each.len() as f64;
+        let mean = each.iter().sum::<f64>() / n.max(1.0);
+        let scatter = (each.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
+        n >= 4.0 && mean * n.sqrt() > 4.0 * scatter
+    });
     Some(SyncResult {
         offset: line.0,
         drift_ppm: line.1 * 1e6,
@@ -454,6 +509,7 @@ pub fn align_known(a: &dyn MonoSource, b: &dyn MonoSource, fa: &Features, fb: &F
         matched,
         examined,
         residual_ms: (residual / rate as f64 * 1e3) as f32,
+        alone,
     })
 }
 /// Robust line through (position, lag): (lag at position 0, slope).
@@ -593,6 +649,21 @@ mod tests {
         assert!(s.confidence > 0.5, "{s:?}");
     }
     /// An hour with clocks 90 ppm apart (0.3 s at the end), one recorder started much later.
+    /// The same two seconds again and again: no place is the right one, whatever noise each microphone has. With somebody over it who sings much more softly there is one.
+    #[test]
+    fn sound_that_repeats_itself() {
+        let (one, song) = (scene(2.0, 8), scene(60.0, 9));
+        for (sings, alone) in [(0.0f32, false), (0.2, true)] {
+            let mut r = Rng(4);
+            let mut mic = |from: usize, n: usize| (from..from + n).map(|i| one[i % one.len()] + sings * song[i] + 0.004 * r.gauss()).collect::<Vec<f32>>();
+            let (a, b) = (mic(0, 48000 * 60), mic(48000 * 21, 48000 * 24));
+            let s = align(&a, &b, 48000, &SyncOpts::default()).unwrap();
+            assert_eq!(s.alone, alone, "{sings}: {s:?}");
+            assert!(!alone || (s.offset - 48000.0 * 21.0).abs() < 1.0, "{s:?}");
+        }
+        let (a, b) = (scene(60.0, 5), recorded(&scene(60.0, 5), 48000.0 * 13.0, 0.0, 48000 * 24));
+        assert!(align(&a, &b, 48000, &SyncOpts::default()).unwrap().alone);
+    }
     #[test]
     fn hours_of_drift_are_followed() {
         let rate = 8000u32;

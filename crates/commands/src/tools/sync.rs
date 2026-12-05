@@ -3,7 +3,7 @@
 use super::*;
 use pn_audio::Assets;
 use pn_audio::analysis::group::align_group;
-use pn_audio::analysis::sync::{AssetSource, MonoSource, SyncOpts};
+use pn_audio::analysis::sync::{AssetSource, Features, MonoSource, SyncOpts, SyncResult, align as lay_beside, align_known, features_of};
 use pn_model::edit as ed;
 
 pub(super) const METHODS: &[&str] = &["auto", "timecode", "waveform", "in", "out", "marker", "start", "offset"];
@@ -109,12 +109,12 @@ pub(super) fn clock_times(codes: &[&Code]) -> (Vec<Time>, bool) {
         .iter()
         .map(|c| c.rest + if same || c.drop { c.rate.from_frame(c.frames) } else { Time::from_secs(c.frames as f64 / c.rate.nominal().max(1) as f64) })
         .collect();
-    // over midnight
-    let day = Time::SECOND * 86400;
+    // over midnight, where each begins again by its own frames
     if let (Some(lo), Some(hi)) = (v.iter().min().copied(), v.iter().max().copied())
         && hi - lo > Time::SECOND * 43200
     {
-        v.iter_mut().filter(|t| **t < hi - Time::SECOND * 43200).for_each(|t| *t += day);
+        let day = |c: &Code| if same || c.drop { ed::day_of_timecode(c.rate, c.drop) } else { Time::SECOND * 86400 };
+        v.iter_mut().zip(codes).filter(|(t, _)| **t < hi - Time::SECOND * 43200).for_each(|(t, c)| *t += day(c));
     }
     (v, same)
 }
@@ -144,6 +144,80 @@ pub(super) fn sound_of(app: &App, m: &MediaItem) -> Result<AssetSource> {
     ensure!(m.info.has_audio(), "'{}' has no sound", m.name);
     let x = app.engine.sound.assets.get(m, 0, 48000).with_context(|| format!("the sound of '{}' cannot be read", m.name))?;
     AssetSource::new(x).with_context(|| format!("the sound of '{}' cannot be read", m.name))
+}
+/// A stretch of what a recording heard, as the aligner reads it: it waits for no more of the file than that.
+pub(super) struct Stretch {
+    of: std::sync::Arc<dyn pn_media::AudioAsset>,
+    from: i64,
+    n: i64,
+}
+const HZ: i64 = 48000;
+impl Stretch {
+    fn new(app: &App, m: &MediaItem, from: Time, to: Time) -> Option<Stretch> {
+        let of = app.engine.sound.assets.get(m, 0, HZ as u32).filter(|_| !m.offline && m.info.has_audio())?;
+        let (a, b) = (from.max(Time::ZERO).to_scale(HZ), to.to_scale(HZ).min(of.frames()));
+        (b - a >= HZ && of.wait_ready(0).is_ok() && of.wait_ready(b).is_ok()).then_some(Stretch { of, from: a, n: b - a })
+    }
+}
+impl MonoSource for Stretch {
+    fn frames(&self) -> i64 {
+        self.n
+    }
+    fn read(&self, start: i64, out: &mut [f32]) {
+        let c = self.of.channels().max(1) as usize;
+        let mut buf = vec![0.0f32; out.len() * c];
+        self.of.read(self.from + start, &mut buf);
+        for (i, (o, f)) in out.iter_mut().zip(buf.chunks_exact(c)).enumerate() {
+            let inside = (0..self.n).contains(&(start + i as i64));
+            *o = if inside { f.iter().sum::<f32>() / c as f32 } else { 0.0 }
+        }
+    }
+}
+/// Where one recording begins in the time of another, by what both heard.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct Heard {
+    pub at: Time,
+    pub confidence: f32,
+    /// There is no other place where it sounds nearly as alike. (Music of a machine repeats itself: then the sound does not say where it lies.)
+    pub alone: bool,
+}
+/// As much of a recording as is listened to for its place.
+const LISTEN: Time = Time(Time::SECOND.0 * 90);
+fn told(r: Option<SyncResult>, a: &Stretch, b: &Stretch) -> Option<Heard> {
+    let r = r.filter(|r| r.confidence >= 0.5)?;
+    // (at the middle of what was listened to: clocks drift apart)
+    let mid = b.n as f64 / 2.0;
+    Some(Heard { at: Time::from_secs((a.from as f64 + r.map(mid) - mid - b.from as f64) / HZ as f64), confidence: r.confidence, alone: r.alone })
+}
+/// `b` in the time of `a`, not further than `reach` from where it is thought to begin. `about`: the moment of `b` around which is listened; None: the middle of what both have.
+pub(super) fn heard(app: &App, a: &MediaItem, b: &MediaItem, guess: Time, reach: Time, about: Option<Time>) -> Option<Heard> {
+    let (la, lb) = (length(a), length(b));
+    let (x, y) = (Time::ZERO.max(Time::ZERO - guess - reach), lb.min(la - guess + reach));
+    let mid = about.unwrap_or_else(|| (Time::ZERO.max(Time::ZERO - guess) + lb.min(la - guess)) / 2).clamp(x, y.max(x));
+    let (from, to) = (x.max(mid - LISTEN / 2), y.min(mid + LISTEN / 2));
+    let b_ = Stretch::new(app, b, from, to)?;
+    let a_ = Stretch::new(app, a, from + guess - reach, to + guess + reach)?;
+    let secs = b_.n as f64 / HZ as f64;
+    let o = SyncOpts { max_offset: 2.0 * reach.secs() + secs, min_overlap: (secs * 0.4).clamp(1.5, 20.0) };
+    let h = told(lay_beside(&a_, &b_, HZ as u32, &o), &a_, &b_)?;
+    ((h.at - guess).abs() <= reach + Time::SECOND / 10).then_some(h)
+}
+/// All that a recording heard, for looking in it for others.
+pub(super) struct Whole(Stretch, Features);
+impl Whole {
+    pub fn of(app: &App, m: &MediaItem) -> Option<Whole> {
+        let s = Stretch::new(app, m, Time::ZERO, length(m))?;
+        let f = features_of(&s, HZ as u32);
+        Some(Whole(s, f))
+    }
+    /// Where `b` begins in it, wherever that is.
+    pub fn find(&self, app: &App, b: &MediaItem) -> Option<Heard> {
+        let mid = length(b) / 2;
+        let b_ = Stretch::new(app, b, mid - LISTEN / 2, mid + LISTEN / 2)?;
+        let (f, secs) = (features_of(&b_, HZ as u32), b_.n as f64 / HZ as f64);
+        let o = SyncOpts { max_offset: self.0.n as f64 / HZ as f64 + secs, min_overlap: (secs * 0.6).clamp(3.0, 20.0) };
+        told(align_known(&self.0, &b_, &self.1, &f, HZ as u32, &o), &self.0, &b_)
+    }
 }
 pub(super) fn place_all(app: &App, c: &Ctx, p: &Project, ids: &[Id], how: &How) -> Result<Sync> {
     ensure!(!ids.is_empty(), "'ids' is required (media:7, ...)");

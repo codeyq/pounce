@@ -457,7 +457,7 @@ fn graph(ui: &mut Ui, s: &mut Session, r: Rect) {
             }
         }
         let num = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-        let text = trf("desk.track_found", &[("n", &format!("{:.0}", num("frames"))), ("c", &format!("{:.0}", num("confidence") * 100.0)), ("e", &format!("{:.2}", num("error_px")))]);
+        let text = trf("desk.track_found", &[("n", &format!("{:.0}", num("frames"))), ("c", &format!("{:.0}", num("confidence") * 100.0)), ("e", &num!("{:.2}", num("error_px")))]);
         ui.draw.text_in(rect(r.x + 6.0, r.y + 3.0, r.w - 12.0, 14.0), &text, T10, th.text_3, Align::Left);
     }
     if c.contains(s.f.t) {

@@ -77,13 +77,21 @@ fn produce(c: &Ctx, todo: &[(Shot, Outline)]) -> Result<()> {
         }
         let (src, media, stream, view) = (&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view());
         // a piece is what a name without a place and of a fixed length says; everything else has to be found
-        let of_group = o.at.is_none() && o.last - o.first + 1 == mask::PIECE && o.first % mask::PIECE == 0;
+        let of_group = s.f.media.info.is_still() || o.at.is_none() && o.last - o.first + 1 == mask::PIECE && o.first % mask::PIECE == 0;
         part.run(
             |ctl| if of_group { mask::make_piece(src, media, stream, view, o, ctl) } else { mask::make(src, media, stream, view, o, ctl) },
         )
         .with_context(|| format!("clip:{}", s.clip.id))?;
     }
     Ok(())
+}
+/// Finds what an outline asks for in each of these photos where that was not done before; how much of them it covers.
+pub(in crate::tools) fn in_photos(app: &App, c: &Ctx, seq: &SequenceRef, clips: &[Id], o: &Outline) -> Result<Vec<f32>> {
+    let shots: Vec<Shot> = clips.iter().map(|id| Shot::seen(app, seq, *id)).collect::<Result<_>>()?;
+    let todo: Vec<(Shot, Outline)> = shots.iter().flat_map(|s| missing(s, o).into_iter().map(|o| (s.clone(), o))).collect();
+    produce(c, &todo)?;
+    let covers = |s: &Shot| MaskTrack::load(&at_home(&s.f, &mask::piece(o, s.shows[0].2)), s.f.media.pictured()).ok().and_then(|t| t.get(s.shows[0].2)).map_or(0.0, |m| m.area());
+    Ok(shots.iter().map(covers).collect())
 }
 /// The group that a target names, and the node (0: the first one of the grade before the clips' own, made when there is none).
 fn group_of(app: &App, seq: &Sequence, a: &Args) -> Result<Option<(Id, Id)>> {
@@ -103,11 +111,11 @@ fn group_of(app: &App, seq: &Sequence, a: &Args) -> Result<Option<(Id, Id)>> {
 fn members(app: &App, seq: &SequenceRef, group: Id) -> Result<Vec<Shot>> {
     let ids: Vec<Id> =
         seq.video.iter().flat_map(|t| &t.clips).filter(|c| c.group == group && c.kind == ClipKind::Media).map(|c| c.id).collect();
-    ids.into_iter().map(|id| Shot::open(app, seq, id)).collect()
+    ids.into_iter().map(|id| Shot::seen(app, seq, id)).collect()
 }
 fn list(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
-    let s = Shot::open(app, &seq, a.clip("clip", app, &seq)?)?;
+    let s = Shot::seen(app, &seq, a.clip("clip", app, &seq)?)?;
     let pre = format!("{:016x}-{}-", s.f.media.pictured(), s.f.stream);
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder())
         .into_iter()
@@ -169,7 +177,7 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     // a clip, or every clip of the group that a node belongs to
     let shots = match group_of(app, &seq, a)? {
         Some((g, _)) => members(app, &seq, g)?,
-        None => vec![Shot::open(app, &seq, a.clip("clip", app, &seq)?)?],
+        None => vec![Shot::seen(app, &seq, a.clip("clip", app, &seq)?)?],
     };
     let (mut todo, mut made) = (vec![], vec![]);
     for s in &shots {
@@ -271,7 +279,7 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     if let Some((g, n)) = group_of(app, &seq, a)? {
         return of_group(app, c, a, &seq, g, n);
     }
-    let s = Shot::open(app, &seq, a.clip("clip", app, &seq)?)?;
+    let s = Shot::seen(app, &seq, a.clip("clip", app, &seq)?)?;
     let node = a.str("target").map(|t| node_of(app, &seq, t, s.clip.id)).transpose()?;
     if matches!(a.str("subject"), Some("depth" | "sky")) {
         return of_whole(app, c, a, &s, node);
@@ -455,22 +463,42 @@ fn inner<'a>(m: &Mask, others: impl Iterator<Item = &'a Mask> + Clone) -> Option
     let d = |p: &[f32; 2]| (p[0] - mid[0]).powi(2) + (p[1] - mid[1]).powi(2);
     own.into_iter().min_by(|a, b| d(a).total_cmp(&d(b)))
 }
-/// The outline window of a clip that strokes are painted over.
-fn outline_window(app: &App, a: &Args) -> Result<(SequenceRef, Id, Id, Window)> {
+/// The outline window that strokes are painted over, and of which clip they are.
+struct Painted {
+    seq: SequenceRef,
+    owner: Id,
+    node: Id,
+    w: Window,
+    clip: Id,
+}
+fn outline_window(app: &App, a: &Args) -> Result<Painted> {
     let seq = app.seq(a)?;
     let t = a.need("target")?;
     let id = t.strip_prefix("window:").and_then(parse_id).with_context(|| format!("target: '{t}' is not a window; use window:<id> (grade op=get lists them)"))?;
     let (owner, node) = find_window(&app.project(), &seq, id)?;
-    let c = seq.clip(owner).with_context(|| format!("window:{id} belongs to several clips: strokes are painted over the pictures of one, in the grade of a clip"))?;
-    let w = c.grade.iter().flat_map(|g| &g.nodes).flat_map(|n| &n.windows).find(|w| w.id == id).cloned().context("no such window")?;
+    // (of a set of photos: of the one that is named or shown)
+    let shown = || {
+        let t = app.playhead(&seq);
+        seq.video.iter().flat_map(|t| &t.clips).find(|c| c.group == owner && c.contains(t)).map(|c| c.id)
+    };
+    let clip = match seq.clip(owner) {
+        Some(c) => c.id,
+        None if seq.album => match a.get("clip") {
+            Some(_) => Some(a.clip("clip", app, &seq)?).filter(|c| seq.clip(*c).is_some_and(|c| c.group == owner)),
+            None => shown(),
+        }
+        .with_context(|| format!("window:{id} is of a set of photos: clip says in which of them a stroke is"))?,
+        None => bail!("window:{id} belongs to several clips: strokes are painted over the pictures of one, in the grade of a clip"),
+    };
+    let w = ed::graph_of(&app.project(), seq.id, owner, node.into()).and_then(|g| g.node(node)?.windows.iter().find(|w| w.id == id).cloned()).context("no such window")?;
     ensure!(w.kind == WindowType::Matte, "window:{id} is no outline: its shape is changed with grade_node(op=window_set)");
-    Ok((seq, owner, node, w))
+    Ok(Painted { seq, owner, node, w, clip })
 }
 fn paint(app: &App, a: &Args) -> Result<Out> {
     let p = points(a, "points")?;
     ensure!(!p.is_empty(), "points: the stroke, [x, y] each");
-    let (seq, owner, node, w) = outline_window(app, a)?;
-    let s = Shot::open(app, &seq, owner)?;
+    let Painted { seq, owner, node, w, clip } = outline_window(app, a)?;
+    let s = Shot::seen(app, &seq, clip)?;
     let at = s.index(app, a, "at")?;
     ensure!(p.len() <= MaskStroke::POINTS, "points: at most {} of one stroke", MaskStroke::POINTS);
     ensure!(w.paint.len() < MaskStroke::MOST, "window:{} has {} strokes already: paint_clear takes them away", w.id, w.paint.len());
@@ -498,6 +526,7 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
         frame: here,
         first,
         last,
+        media: if clip == owner { 0 } else { s.clip.media },
         points: p.iter().map(|p| geom::apply(&m, *p).map(|v| v as f32)).collect(),
     });
     let (_, info) = app.mutate(a, "Paint over mask", |p| {
@@ -511,16 +540,18 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
     Ok(with(info, json!({"window": format!("window:{}", w.id), "at": s.time(at), "strokes": w.paint.len() + 1, "frames": s.f.span(first, last)})).into())
 }
 fn paint_clear(app: &App, a: &Args) -> Result<Out> {
-    let (seq, owner, node, w) = outline_window(app, a)?;
+    let Painted { seq, owner, node, w, clip } = outline_window(app, a)?;
     let frame = match a.get("at") {
         Some(_) => {
-            let s = Shot::open(app, &seq, owner)?;
+            let s = Shot::seen(app, &seq, clip)?;
             let at = s.index(app, a, "at")?;
             Some(s.shows[at].2)
         }
         None => None,
     };
-    let stays = |x: &Arc<MaskStroke>| frame.is_some_and(|f| x.frame != f);
+    // (in a set those of the other photos stay)
+    let of = seq.clip(clip).filter(|_| clip != owner).map(|c| c.media);
+    let stays = |x: &Arc<MaskStroke>| frame.is_some_and(|f| x.frame != f) || of.is_some_and(|m| x.media != 0 && x.media != m);
     let gone = w.paint.iter().filter(|x| !stays(x)).count();
     ensure!(gone > 0, "window:{} has no strokes{}", w.id, if frame.is_some() { " that were painted in that frame" } else { "" });
     let (_, info) = app.mutate(a, "Clear mask strokes", |p| {

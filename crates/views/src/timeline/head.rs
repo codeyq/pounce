@@ -209,6 +209,8 @@ impl Heads {
                 (format!("↳{} {own}", q.track_label(tk.feed.layer_of)), on)
             }
             Some(q) if tk.folder != 0 => (q.folder(tk.folder).map_or(own.clone(), |f| if own.is_empty() { format!("{} ›", f.name) } else { format!("{} › {own}", f.name) }), false),
+            // the first video track of a gapless timeline is its primary storyline, and says so
+            Some(q) if super::storyline::is(q, tk.id) => (if own.is_empty() { tr("tl.storyline").text.to_string() } else { format!("{} · {own}", tr("tl.storyline").text) }, false),
             _ => (own.clone(), false),
         };
         let name_ink = if heard { ui.theme.accent } else { pro(ui.theme.text_2) };

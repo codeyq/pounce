@@ -39,7 +39,11 @@ pub(crate) fn written(app: &App, c: &Ctx, before: &Project, after: &Project, arg
     }
     let mut given = vec![];
     strings(args, &mut given);
-    let person = super::plug::person(app, c);
+    let person = super::plug::person(app, c, "");
+    // (what a macro, a profile of controls or a workflow has brought in a file came from elsewhere, whoever pressed the button)
+    if crate::doors::from_file(app, c.actor) {
+        code::came(given.iter().copied().filter(|g| pixel_code::program(g).is_ok()))
+    }
     let mut seen = std::collections::HashSet::new();
     for (t, at) in programs(after) {
         if seen.insert(t.clone()) && given.iter().any(|g| *g == t) && !code::written(&t, c.actor, person) {
@@ -98,7 +102,7 @@ pub(super) fn review(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         bail!("there is nothing sound to review in comp:{id}/{node}: {e}")
     }
     ensure!(
-        super::plug::person(app, c),
+        super::plug::person(app, c, ""),
         "only the person at this Mac reviews programs that came from elsewhere: in the Inspector of comp:{id}/{node}. Nothing was done"
     );
     if a.bool("dry_run") == Some(true) {

@@ -1,6 +1,7 @@
 //! Leaving a project and ending the application (ui-spec 7.10, G-58, G-62): what has a file is written first, what has none asks once, what cannot
 //! be written stays open. The window closes when the encoder has let go.
 use crate::files::Then;
+use crate::objects::Obj;
 use crate::session::Session;
 use crate::win::Ask;
 use pn_base::*;
@@ -106,7 +107,13 @@ impl Leaving {
 /// Go somewhere else; at once when nothing has to be asked or written.
 pub fn go(s: &mut Session, ui: &mut Ui, to: To) {
     // quitting is the person's, always; the rest is not reached by an agent that may not open or close projects
-    if s.win.leave.queue.contains(&to) || to != To::Quit && !crate::agent::reach(s, ui, crate::agent::Class::Project) {
+    let what = match &to {
+        To::New => "project.new",
+        To::Close => "project.close",
+        To::Open(_) => "project.open",
+        _ => "another project",
+    };
+    if s.win.leave.queue.contains(&to) || to != To::Quit && !crate::agent::reach(s, ui, crate::agent::Class::Project, what) {
         return;
     }
     s.win.leave.queue.push_back(to);
@@ -236,7 +243,7 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
         };
         s.win.ask.push_back(Ask {
             key: "leave",
-            title: trf("leave.title", &[("name", &p.name)]),
+            title: trf("leave.title", &[("name", &Obj::Project.name(&p, None))]),
             body,
             safe: tr(if older || refused.is_some() { "leave.save_as" } else { "leave.save" }).text.into(),
             proceed: tr("leave.dont").text.into(),
@@ -245,7 +252,7 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
                 step(s, ui);
             }),
             otherwise: Some(Box::new(|s, ui| {
-                let name = format!("{}.pounce", s.f.p.name);
+                let name = format!("{}.pounce", s.name(&Obj::Project));
                 let t = ui.plat.save_panel(SavePanel { name, extensions: vec!["pounce".into()], ..Default::default() });
                 s.win.leave.state = State::Place(t);
             })),
@@ -384,14 +391,14 @@ pub fn banner(s: &mut Session, ui: &mut Ui, r: &mut Rect) {
     let actions = &actions[..if way == Way::Other { 1 } else { 2 }];
     match ui.scope("project", |ui| Banner { kind, text: &text, actions, dismiss: false }.show(ui, b)) {
         Some(0) if away => {
-            let t = ui.plat.save_panel(SavePanel { name: format!("{}.pounce", s.f.p.name), extensions: vec!["pounce".into()], ..Default::default() });
+            let t = ui.plat.save_panel(SavePanel { name: format!("{}.pounce", s.name(&Obj::Project)), extensions: vec!["pounce".into()], ..Default::default() });
             s.win.panels.push(crate::win::Panel::SaveProject(t, s.app.here()));
         }
         Some(0) => ui.run("project.saveCopy"),
         Some(1) => match way {
             Way::Retry => s.files.save(None),
             Way::Over | Way::Gone | Way::Other => s.files.save_over(),
-            Way::TakeOver if !crate::agent::reach(s, ui, crate::agent::Class::Project) => {}
+            Way::TakeOver if !crate::agent::reach(s, ui, crate::agent::Class::Project, "take over") => {}
             Way::TakeOver => s.files.take_over(),
         },
         _ => {}

@@ -111,6 +111,8 @@ pub struct Drag {
     pub df: i64,
     pub dtrack: i32,
     pub insert: bool,
+    /// It goes between two clips of a storyline without gaps, where it lies now.
+    pub between: bool,
     pub copy: bool,
     /// Drop into the well: a new track will be made.
     pub new_track: bool,
@@ -235,6 +237,7 @@ impl Drag {
             df: 0,
             dtrack: 0,
             insert: false,
+            between: false,
             copy: false,
             new_track: false,
             asked: 0,
@@ -330,7 +333,7 @@ impl Drag {
     }
     /// Name of the undo step.
     fn label(&self) -> String {
-        let name = |id: Id| self.base.clip(id).map(|c| c.name.clone()).unwrap_or_default();
+        let name = |id: Id| self.base.clip(id).map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
         // of several cuts their number
         let several = |own: (Id, Edge)| {
             let mut v = self.with.clone();
@@ -867,12 +870,15 @@ impl Drag {
         let to = lane.filter(|_| !locked_axis);
         self.insert = to.is_some_and(|l| l.insert_band(p.y)) && !self.new_track;
         if df == 0 && self.dtrack == 0 && !self.copy {
-            self.insert = false;
+            (self.insert, self.between) = (false, false);
             self.rest(s);
         } else {
             let ids: Vec<String> = moved.iter().filter(|x| x.explicit).map(|x| clip_addr(x.c.id)).collect();
             let mode = if self.insert { "insert" } else { "overwrite" };
             let op = if self.copy { "duplicate" } else { "move" };
+            // (on a storyline without gaps clips go between others and cover nothing)
+            self.between = self.base.gapless && !self.insert && kind == TrackKind::Video && lowest + self.dtrack == 0;
+            self.insert |= self.between;
             self.send(s, "edit", json!({"op": op, "clips": ids, "dt": frames(df), "dtrack": self.dtrack, "mode": mode, "linked": s.toggles.linked && !self.unlinked}));
         }
         let start = rate.from_frame(rate.to_frame_round(me.c.start) + df);
@@ -915,6 +921,10 @@ impl Drag {
     /// Parts of clips that stay where they are and would be covered: (track, from, to).
     pub fn covered(&self, moved: &[Moved]) -> Vec<(Id, Time, Time)> {
         let mut out = vec![];
+        // (what is connected in a gapless timeline lies beside others, not over them)
+        if self.base.gapless {
+            return out;
+        }
         for (m, index, start) in self.ghosts() {
             let Some(t) = usize::try_from(index).ok().and_then(|i| self.base.list(m.kind).get(i)) else { continue };
             let (a, b) = (start, start + m.c.dur);

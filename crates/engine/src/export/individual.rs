@@ -192,6 +192,7 @@ impl Exporter {
                 let text = format!("{} could not be used; saved as {}", to.display(), at.display());
                 rep.warn(&[text]);
             }
+            rep.update(|st| st.files.push(at.to_string_lossy().into_owned()));
             last = at;
         }
         rep.base(0, total);

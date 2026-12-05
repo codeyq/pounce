@@ -22,7 +22,8 @@ pub const STRINGS: &[Entry] = &[
     ("day.album", "Album {n}", "相册 {n}"),
     ("day.not_album", "The timeline is no album of photos", "时间线不是照片相册"),
     ("day.photos_to", "Save photos here", "把照片存到这里"),
-    ("day.photos", "{n} photos exported", "已导出 {n} 张照片"),
+    ("day.grouped", "{n} photos in {g} groups: those of a group are developed together", "{n} 张照片分成 {g} 组，同组照片一起调整"),
+    ("day.none_grouped", "No photos belong together", "没有找到相近的照片"),
     ("day.not_source", "Open a source first", "先打开一个源素材"),
     ("day.no_move", "The clip does not move", "片段没有平移缩放"),
     ("day.no_items", "No media yet", "还没有素材"),
@@ -194,7 +195,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let footage = s.seq().is_some_and(|q| q.video.iter().any(|t| t.clips.iter().any(|c| c.kind == ClipKind::Media)));
     ui.cmds.enable("timeline.handles", if footage { Ok(()) } else { Err(tr("day.no_media").text) });
     let markers = s.seq().is_some_and(|q| q.markers.iter().any(|m| !m.off));
-    ui.cmds.enable("photo.export", if s.seq().is_some_and(|q| q.album) { Ok(()) } else { Err(tr("day.not_album").text) });
+    for id in ["photo.export", "photo.group", "photo.auto"] {
+        ui.cmds.enable(id, if s.seq().is_some_and(|q| q.album) { Ok(()) } else { Err(tr("day.not_album").text) });
+    }
+    crate::photo_merge::enable(s, ui);
     ui.cmds.enable("still.markers", if markers { Ok(()) } else { Err(tr("day.no_markers").text) });
     let source = s.source.media != 0 && s.source.media != FILE_ID && s.source.media != REEL_ID && s.source.media != LINE_ID;
     ui.cmds.enable("place.replaceSync", if source { Ok(()) } else { Err(tr("day.not_source").text) });
@@ -207,7 +211,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         match t.poll() {
             Some(v) => {
                 if let Some(dir) = v.first() {
-                    if album { photos(s, ui, dir, seq) } else { stills(s, ui, dir, seq) }
+                    if album { crate::photo_out::to(s, ui, dir, seq, false) } else { stills(s, ui, dir, seq) }
                 }
             }
             None => {
@@ -217,17 +221,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         }
     }
 }
-/// The photos of an album that are selected, else all of them.
-fn photos(s: &mut Session, ui: &mut Ui, dir: &std::path::Path, seq: Id) {
-    let mut args = json!({"op": "export", "folder": dir.to_string_lossy()});
-    let ids: Vec<String> = s.ids(Kind::Clip).iter().filter(|c| s.f.p.seq(seq).is_some_and(|q| q.clip(**c).is_some())).map(|c| format!("clip:{c}")).collect();
-    match ids.is_empty() {
-        true => args["album"] = json!(format!("timeline:{seq}")),
-        false => args["ids"] = json!(ids),
-    }
-    if let Some(o) = s.run(ui, "photo", args) {
-        ui.toast(Toast::new(ToastKind::Ok, trf("day.photos", &[("n", &o.json["photos"].as_array().map_or(0, Vec::len).to_string())])));
-    }
+/// Camera RAW of an album becomes what its camera showed.
+pub(crate) fn begin(s: &mut Session, ui: &mut Ui, album: &Value) {
+    let name = ui.cmds.label("photo.auto").to_string();
+    super::grade::background(s, ui, &name, "wheel", "photo", json!({"op": "auto", "album": album, "label": name}), |_| None);
 }
 fn stills(s: &mut Session, ui: &mut Ui, dir: &std::path::Path, seq: Id) {
     let args = json!({"op": "markers", "folder": dir.to_string_lossy(), "name": "{timeline}_{index:3}_{marker|or:marker}", "timeline": format!("timeline:{seq}")});
@@ -287,8 +284,8 @@ fn find(s: &mut Session, ui: &mut Ui, uses: bool) {
     ui.relayout();
 }
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
-    let mine = ["pan.", "crop.", "pip.", "collage.", "ramp.", "flag.", "sound."].iter().any(|p| id.starts_with(p))
-        || matches!(id, "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "clip.splitLayers" | "media.album" | "photo.export" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
+    let mine = ["pan.", "crop.", "pip.", "collage.", "ramp.", "flag.", "sound.", "photo.merge"].iter().any(|p| id.starts_with(p))
+        || matches!(id, "photo.denoise" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.group" | "photo.auto" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
     if !mine || !super::acts(phase) {
         return false;
     }
@@ -328,6 +325,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let l = format!("{} · {name}", ui.cmds.label(id));
             if let Some(o) = s.run(ui, "photo", json!({"op": "album", "name": name, "ids": ids, "label": l})) {
                 s.run(ui, "timeline", json!({"op": "activate", "timeline": o.json["album"]}));
+                // (without it camera RAW is as dark as footage that is graded from nothing)
+                if s.ids(Kind::Media).iter().any(|i| s.f.p.media.get(i).is_some_and(|m| m.is_raw_photo())) {
+                    begin(s, ui, &o.json["album"])
+                }
             }
         }
         "play.scrub" => {
@@ -376,9 +377,26 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 ui.set_hint(tr("cut.no_replace").text);
             }
         }
+        "photo.auto" => {
+            let Some(q) = s.seq().filter(|q| q.album).map(|q| q.id) else { return true };
+            begin(s, ui, &json!(format!("timeline:{q}")))
+        }
+        "photo.group" => {
+            let Some(q) = s.seq().filter(|q| q.album).map(|q| q.id) else { return true };
+            let name = ui.cmds.label(id).to_string();
+            super::grade::background(s, ui, &name, "group", "photo", json!({"op": "group", "album": format!("timeline:{q}"), "label": name}), |o| {
+                let g = o["groups"].as_array()?;
+                let n: usize = g.iter().filter_map(|g| g["photos"].as_array()).map(Vec::len).sum();
+                Some(if g.is_empty() { tr("day.none_grouped").text.to_string() } else { trf("day.grouped", &[("n", &n.to_string()), ("g", &g.len().to_string())]) })
+            });
+        }
+        _ if id.starts_with("photo.merge") || id == "photo.denoise" => crate::photo_merge::run(s, ui, id),
         "still.markers" | "photo.export" => {
             let Some(q) = s.seq().map(|q| q.id) else { return true };
             let album = id == "photo.export";
+            if album {
+                crate::photo_out::begin(ui)
+            }
             let name = tr(if album { "day.photos_to" } else { "day.stills_to" }).to_string();
             let t = ui.plat.open_panel(OpenPanel { title: name.clone(), prompt: name, extensions: vec![], directories: true, files: false, multiple: false, dir: None, choice: None });
             ui.state::<Folder>(pn_ui::prelude::Id::new("everyday.folder")).0 = Some((t, q, album));
@@ -486,7 +504,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let how = ["slip", "head", "tail"].into_iter().find(|h| id["sound.".len()..].starts_with(h)).unwrap_or("move");
             if let Some(o) = call(s, ui, "nudge", json!({"op": "sound", "clips": addrs(&v), "by": by, "how": how, "merge": true}), &v) {
                 if let Some(ms) = o["sync_changed"].as_array().and_then(|l| l.last()).and_then(|x| x["sound_late_ms"].as_f64()) {
-                    let t = format!("{:.1}", ms.abs());
+                    let t = pn_ui::num!("{:.1}", ms.abs());
                     ui.set_hint(&trf(if ms < 0.0 { "day.sync_early" } else { "day.sync" }, &[("ms", &t)]));
                 } else if let Some(x) = o["stopped_by"].as_str() {
                     ui.set_hint(x);

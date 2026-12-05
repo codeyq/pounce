@@ -365,6 +365,12 @@ impl Face {
             css_weight(if p.is_null() { 0.0 } else { (*p).as_f64().unwrap_or(0.0) })
         }
     }
+    /// Tables of its file (ISO/IEC 14496-22), those that there are of what is asked for.
+    pub fn tables(&self, tags: &[&[u8; 4]]) -> Vec<([u8; 4], Vec<u8>)> {
+        // SAFETY: copies a table of an immutable font.
+        let one = |t: &[u8; 4]| unsafe { self.0.table(u32::from_be_bytes(*t), CTFontTableOptions::NoOptions) }.map(|d| d.to_vec());
+        tags.iter().filter_map(|t| Some((**t, one(t)?))).collect()
+    }
     /// PostScript name.
     pub fn name(&self) -> String {
         // SAFETY: simple getter.

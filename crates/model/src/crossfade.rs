@@ -122,13 +122,19 @@ pub fn goes_on(p: &Project, l: &Clip, r: &Clip, rate: u32) -> bool {
         _ => (c.kind, 0, 0, 0, 0),
     };
     let tone = |c: &Clip| (c.kind == ClipKind::Generator).then(|| schemas::tone_of(&c.generator, &c.gen_params)).flatten().map(|(a, b)| (a.to_bits(), b.to_bits()));
-    let d = &s.defs[ca::PITCH];
     // (as the mixer keeps it: its keys, or its value within its range)
-    let pitch = |c: &Clip| match c.audio.find(d.id).filter(|_| !c.audio.is_off(d.id)) {
-        Some(x) if x.keys.as_ref().is_some_and(|k| !k.is_empty()) => (x.keys.as_ref().map(|k| k.to_vec()), Some(x.around), 0f32, c.audio.i(s, ca::STRETCH, Time::ZERO)),
-        Some(x) => (None, None, x.v[0].clamp(d.min, d.max), c.audio.i(s, ca::STRETCH, Time::ZERO)),
-        None => (None, None, d.def[0], c.audio.i(s, ca::STRETCH, Time::ZERO)),
+    let keyed = |c: &Clip, k: usize| {
+        let d = &s.defs[k];
+        match c.audio.find(d.id).filter(|_| !c.audio.is_off(d.id)) {
+            Some(x) if x.keys.as_ref().is_some_and(|k| !k.is_empty()) => (x.keys.as_ref().map(|k| k.to_vec()), Some(x.around), 0f32),
+            Some(x) => (None, None, x.v[0].clamp(d.min, d.max)),
+            None => (None, None, d.def[0]),
+        }
     };
+    let pitch = |c: &Clip| keyed(c, ca::PITCH);
+    let stretch = |c: &Clip| c.audio.i(s, ca::STRETCH, Time::ZERO);
+    let turned = |c: &Clip| [ca::FIELD_YAW, ca::FIELD_PITCH, ca::FIELD_ROLL].map(|k| keyed(c, k));
+    let placed = |c: &Clip| c.audio.b(s, ca::FIELD_ON, Time::ZERO);
     let pitched = |c: &Clip| pitch(c).0.is_some() || pitch(c).2.abs() > 1e-3;
     let (a, b) = (reads(l, rate), reads(r, rate));
     let same_map = match (&a, &b) {
@@ -143,6 +149,9 @@ pub fn goes_on(p: &Project, l: &Clip, r: &Clip, rate: u32) -> bool {
         && order(l) == order(r)
         && l.preserve_pitch == r.preserve_pitch
         && pitch(l) == pitch(r)
+        && stretch(l) == stretch(r)
+        && turned(l) == turned(r)
+        && placed(l) == placed(r)
         && same_map
         && (unity || l.start - l.key_origin == r.start - r.key_origin)
 }

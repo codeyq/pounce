@@ -305,6 +305,7 @@ fn timeline(p: &mut Project, rng: &mut Rng, can: Can, rate: FrameRate, medias: &
                 keywords: if can.records && rng.chance(30) { vec!["take".into(), "laugh".into()] } else { vec![] },
                 // (where a format holds it, its name is the title)
                 chapter: if can.chapters && rng.chance(40) { Some(Chapter { title: if can.records { text(rng).trim().replace('\n', " ") } else { String::new() }, thumb: rate.from_frame(rng.range(0, 20)) }) } else { None },
+                cue: None,
                 others: None,
             });
         }
@@ -391,6 +392,7 @@ fn clip(p: &mut Project, rng: &mut Rng, can: Can, rate: FrameRate, medias: &[Id]
             off: false,
             keywords: if can.records && rng.chance(30) { vec!["take".into()] } else { vec![] },
             chapter: None,
+            cue: None,
             others: None,
         });
     }

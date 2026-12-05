@@ -37,9 +37,11 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         let l = codec::level_text(t);
         let dv = t.atom("dvvC").or(t.atom("dvcC")).filter(|d| d.len() >= 5).map(|d| format!("{}.{}", d[2] >> 1, d[4] >> 4));
         let kelvin = t.video.as_ref().map_or(0, |v| v.raw_kelvin);
+        let dynamic = dynamic::first(&c, t).iter().map(|k| k.id()).collect::<Vec<_>>().join(", ");
         meta::put(&mut c.meta, "video.level", l);
         meta::put(&mut c.meta, "raw.kelvin", if (1000..=40_000).contains(&kelvin) { kelvin.to_string() } else { String::new() });
         meta::put(&mut c.meta, "video.dolby_vision", dv.unwrap_or_default());
+        meta::put(&mut c.meta, "video.dynamic_hdr", dynamic);
     }
     meta::put(&mut c.meta, "picture_profile", d.profile);
     let ch = texts::chapters(&c);
@@ -139,5 +141,30 @@ pub fn layout_name(tag: u32, ch: u32) -> String {
         (121..=124, 6) => "5.1".into(),
         (126..=129 | 143, 8) => "7.1".into(),
         (_, n) => format!("{n} channels"),
+    }
+}
+/// The layout that such a name is of, its channels in the order of film (`layout_name` says the name again).
+pub fn layout_of(name: &str, ch: u32) -> u32 {
+    let kind = match name {
+        n if n.starts_with("ambisonic") => if n.ends_with(" n3d") { 191 } else if n.ends_with(" b-format") { 107 } else { 190 },
+        "mono" => 100,
+        "stereo" => 101,
+        "quad" => 108,
+        "5.0" => 117,
+        "5.1" => 121,
+        "7.1" => 128,
+        // (one beside another, and nothing is said of them)
+        _ => 147,
+    };
+    kind << 16 | ch & 0xffff
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn layouts_come_back_by_their_names() {
+        for (n, ch) in [("mono", 1), ("stereo", 2), ("3.0", 3), ("quad", 4), ("4 channels", 4), ("5.0", 5), ("5 channels", 5), ("5.1", 6), ("6 channels", 6), ("7.1", 8), ("8 channels", 8), ("16 channels", 16), ("ambisonic 1", 4), ("ambisonic 2 n3d", 9), ("ambisonic 3", 16), ("ambisonic 1 b-format", 4)] {
+            assert_eq!(layout_name(layout_of(n, ch), ch), n);
+        }
     }
 }

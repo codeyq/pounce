@@ -192,7 +192,7 @@ fn a_movie_is_played_at_the_rate_that_is_said() {
     }
 }
 /// A movie of an iPhone with stereo and ambisonic sound: the stereo one is placed and heard, the ambisonic one is chosen by its number and heard as the
-/// scene it is; a copy that Pounce makes of the file has every track.
+/// scene it is (decoded for the loudspeakers of its track); a copy that Pounce makes of the file has every track.
 #[test]
 fn ambisonic_sound_is_chosen() {
     let k = empty("sa-ambisonic");
@@ -239,9 +239,13 @@ fn ambisonic_sound_is_chosen() {
     assert_eq!(o["audio"].as_array().unwrap().len(), 1, "{o}");
     let y = hear(&k);
     assert!(near(y(0, 200.0), 0.0) && near(y(1, 200.0), 0.0), "the stereo one is not heard");
-    assert!(near(y(0, 1000.0), 0.2) && near(y(1, 1000.0), 0.0), "left: {} {}", y(0, 1000.0), y(1, 1000.0));
-    assert!(near(y(0, 300.0), 0.0) && near(y(1, 300.0), 0.2), "right: {} {}", y(0, 300.0), y(1, 300.0));
-    assert!(near(y(0, 500.0), 0.1) && near(y(1, 500.0), 0.1), "front: {} {}", y(0, 500.0), y(1, 500.0));
+    // decoded for the two loudspeakers of stereo (aud-ambisonics): what is to the left is louder on the left, to the right on the right, ahead on
+    // both alike
+    let (l, r, l3, r3, lf, rf) = (y(0, 1000.0), y(1, 1000.0), y(0, 300.0), y(1, 300.0), y(0, 500.0), y(1, 500.0));
+    println!("left {l:.4} {r:.4}, right {l3:.4} {r3:.4}, front {lf:.4} {rf:.4}");
+    assert!(l > 2.0 * r && l > 0.05, "left: {l} {r}");
+    assert!(r3 > 2.0 * l3 && r3 > 0.05, "right: {l3} {r3}");
+    assert!((lf - rf).abs() < 0.02 * lf && lf > 0.05, "front: {lf} {rf}");
     k.ok("history", json!({"op": "undo"}));
     let o = k.ok("place", json!({"source": {"media": m, "sound_streams": [1, 0, 1]}, "mode": "append"}));
     assert_eq!(o["audio"].as_array().unwrap().len(), 2, "both, when both are asked for: {o}");

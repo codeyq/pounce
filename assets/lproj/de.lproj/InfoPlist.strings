@@ -1,0 +1,8 @@
+"NSSpeechRecognitionUsageDescription" = "Transkribiert Aufnahmen auf diesem Mac, für Untertitel und textbasierten Schnitt";
+"NSCameraUsageDescription" = "Nimmt eine Kamera in die Ablage auf";
+"NSScreenCaptureUsageDescription" = "Nimmt den Bildschirm in die Ablage auf";
+"NSLocalNetworkUsageDescription" = "Verbindet die erlaubten OSC-Geräte und entfernten Agenten";
+"NSMicrophoneUsageDescription" = "Nimmt Sprecherton und Ton in die Timeline auf";
+"NSMotionUsageDescription" = "Dreht ein Klangfeld mit Ihrem Kopf, während Sie über Kopfhörer hören";
+"Pounce Project" = "Pounce-Projekt";
+"Media" = "Medium";

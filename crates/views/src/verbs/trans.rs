@@ -84,7 +84,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     }
     let Some(q) = s.seq().cloned() else { return true };
     let what = |v: &[(Id, Edge)]| match v {
-        [(c, _)] => q.clip(*c).map_or(String::new(), |c| c.name.clone()),
+        [(c, _)] => q.clip(*c).map_or(String::new(), |c| crate::objects::clip_name(c).to_string()),
         _ => trf("cut.n_cuts", &[("n", &v.len().to_string())]),
     };
     match id {

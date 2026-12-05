@@ -31,6 +31,7 @@ pub const STRINGS: &[Entry] = &[
     ("item.depth", "Depth", "位深"),
     ("item.bitrate", "Bit rate", "码率"),
     ("item.range", "Levels", "电平范围"),
+    ("item.dynamic", "Dynamic HDR metadata", "动态 HDR 元数据"),
     ("item.duration", "Duration", "时长"),
     ("item.timecode", "Timecode", "时间码"),
     ("item.reel", "Reel", "卷号"),
@@ -275,8 +276,8 @@ fn evidence(g: &mut Grid, ui: &mut Ui, m: &MediaItem) {
 }
 fn bytes(n: u64) -> String {
     match n {
-        n if n >= 1_000_000_000 => format!("{:.2} GB", n as f64 / 1e9),
-        n if n >= 1_000_000 => format!("{:.1} MB", n as f64 / 1e6),
+        n if n >= 1_000_000_000 => num!("{:.2} GB", n as f64 / 1e9),
+        n if n >= 1_000_000 => num!("{:.1} MB", n as f64 / 1e6),
         n => format!("{:.0} KB", n as f64 / 1e3),
     }
 }
@@ -460,7 +461,12 @@ fn quality(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &MediaItem) {
     ui.pop_scope();
 }
 /// Of no use to people.
-const HIDDEN: &[&str] = &["ftyp", "video_level", "major_brand", "compatible_brands", "sound.kind", "sound.heard", "sound.unheard", "sound.priming"];
+const HIDDEN: &[&str] = &["ftyp", "video_level", "major_brand", "compatible_brands", "sound.kind", "sound.heard", "sound.unheard", "sound.priming", "video.dynamic_hdr"];
+/// The formats of dynamic HDR metadata by the names of their standards.
+fn dynamic(ids: &str) -> String {
+    let name = |id: &str| pn_model::dynamic_hdr::Kind::ALL.iter().find(|k| k.id() == id).map_or(id.to_string(), |k| k.name().to_string());
+    ids.split(", ").filter(|x| !x.is_empty()).map(name).collect::<Vec<_>>().join(", ")
+}
 /// "decoder 529, encoder 576 and 1000" (or "encoder unknown") in words of the window.
 fn priming(v: &str) -> String {
     let n: Vec<i64> = v.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
@@ -513,6 +519,8 @@ pub fn facts(g: &mut Grid, ui: &mut Ui, m: &MediaItem, in_clip: bool) {
             ("depth", "item.depth", depth),
             ("range", "item.range", tr(if v.tags.full_range { "item.full" } else { "item.video" }).text.to_string()),
             ("bitrate", "item.bitrate", if v.bitrate > 0.0 { format!("{:.0} Mb/s", v.bitrate / 1e6) } else { String::new() }),
+            // what its first picture carries (color_manage op=hdr10plus | hdrvivid reads every one)
+            ("dynamic", "item.dynamic", dynamic(i.meta.get("video.dynamic_hdr").map_or("", String::as_str))),
         ];
         section(g, ui, &key("picture"), tr("item.picture").text, in_clip, &rows);
     }
@@ -524,7 +532,7 @@ pub fn facts(g: &mut Grid, ui: &mut Ui, m: &MediaItem, in_clip: bool) {
             .map(|(n, a)| {
                 let name = if i.audio.len() > 1 { trf("item.track_n", &[("n", &(n + 1).to_string())]) } else { tr("item.codec").text.to_string() };
                 let bits = if a.bit_depth > 0 { format!("{} {} bit", codec_name(&a.codec), a.bit_depth) } else { codec_name(&a.codec) };
-                let hz = pn_model::params::num(a.sample_rate as f32 / 1000.0).to_string();
+                let hz = num!("{}", pn_model::params::num(a.sample_rate as f32 / 1000.0));
                 (format!("a{n}"), name, trf("item.sound_n", &[("ch", &a.channels.to_string()), ("hz", &hz), ("bits", &bits)]))
             })
             .chain(i.meta.get("sound.priming").map(|v| ("priming".to_string(), tr("item.priming").text.to_string(), priming(v))))
@@ -560,7 +568,7 @@ pub fn facts(g: &mut Grid, ui: &mut Ui, m: &MediaItem, in_clip: bool) {
 }
 fn rate_name(r: FrameRate) -> String {
     let f = r.fps();
-    if (f - f.round()).abs() < 1e-6 { format!("{f:.0}") } else { format!("{f:.3}").trim_end_matches('0').to_string() }
+    if (f - f.round()).abs() < 1e-6 { format!("{f:.0}") } else { num!("{}", format!("{f:.3}").trim_end_matches('0')) }
 }
 fn section(g: &mut Grid, ui: &mut Ui, key: &str, title: &str, closed: bool, rows: &[(&str, &'static str, String)]) {
     let v: Vec<(String, String, String)> = rows.iter().map(|r| (r.0.to_string(), tr(r.1).text.to_string(), r.2.clone())).collect();
@@ -622,7 +630,7 @@ fn shape(w: u32, h: u32) -> String {
             return name.into();
         }
     }
-    format!("{r:.2}:1")
+    num!("{r:.2}:1")
 }
 /// Size as a choice from the families, with width and height swapped at once.
 fn size_presets(g: &mut Grid, ui: &mut Ui, s: &mut Session, target: &str, size: (u32, u32), name: &str) {
@@ -708,7 +716,7 @@ fn timeline(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     let mut own = Params::own(s, objs, |_| true);
     let active = s.seq().is_some_and(|q| q.id == id);
     let mut master = if active && objs.len() == 1 { Params::table(s, objs, Table::Main, |_| true) } else { None };
-    let mut color = Params::own(s, &[Obj::Project], |d| matches!(d.id, "drt" | "drt_contrast" | "paper_white" | "sdr_to_hdr" | "hdr_to_sdr" | "gamut_limit" | "white" | "gamut_compress"));
+    let mut color = Params::own(s, &[Obj::Project], |d| matches!(d.id, "drt" | "drt_contrast" | "paper_white" | "sdr_to_hdr" | "hdr_to_sdr" | "gamut_limit" | "white" | "gamut_compress" | "broadcast_safe" | "broadcast_show"));
     let mut sizing = if active && objs.len() == 1 { Params::table(s, objs, Table::Sizing, |_| true) } else { None };
     for p in [&mut own, &mut master, &mut color, &mut sizing].into_iter().flatten() {
         p.with_ui(ui);
@@ -965,7 +973,9 @@ fn saving(g: &mut Grid, ui: &mut Ui, s: &mut Session) {
             ui.run("toggle.proxy");
         }
         let r = ui.alloc_fill(30.0);
-        if Button::new(tr("item.settings")).icon("settings").at(r.inset2(dim::PAD, 4.0).left_strip(156.0)).show(ui).clicked {
+        let settings = Button::new(tr("item.settings")).icon("settings");
+        let (b, w) = (r.inset2(dim::PAD, 4.0), settings.wide(ui).max(156.0));
+        if settings.at(b.left_strip(w.min(b.w))).show(ui).clicked {
             ui.run("app.settings");
         }
     }
@@ -1109,8 +1119,36 @@ fn job(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             if kind == 0 && coded != 0 {
                 v.extend(["profile", "level"]);
             }
+            // (VC-3 from 14 on: MXF alone)
+            if kind != 0 || coded < 14 {
+                v.push("mxf_pattern");
+            }
+            // (JPEG 2000 and HTJ2K, 19 and 20 of the codecs, 11 and 12 of the pictures)
+            if !(kind == 0 && coded >= 19 || matches!(kind, 1 | 3) && p.v("image_format")[0] as usize >= 11) {
+                v.push("j2k_bits");
+            }
+            // (a DCP's own rows where the package is one; the rows that it decides where it is)
+            let package = if kind == 0 { p.v("package")[0] as usize } else { 0 };
+            if package != 1 {
+                v.extend(["dcp_standard", "dcp_format", "reel_minutes", "subtitle_font"]);
+            }
+            if !matches!(package, 1 | 2) {
+                v.extend(["content_kind", "base_package"]);
+            }
+            if package < 3 {
+                v.extend(["master_package", "store_provider", "store_title", "store_textless"]);
+            }
+            if kind != 0 {
+                v.push("package");
+            }
             if kind == 0 && coded >= 4 {
                 v.extend(["bitrate_mbps", "quality", "all_intra", "gop_secs", "b_frames", "rate_control", "best_quality", "two_passes"]);
+            }
+            // dynamic HDR metadata is carried by movies of H.265 (`pn_model::schemas_job::CODECS`), its file when it comes from one
+            if kind != 0 || !(1..=3).contains(&coded) {
+                v.extend(["dynamic_hdr", "dynamic_hdr_file"]);
+            } else if p.v("dynamic_hdr")[0] as usize != 2 {
+                v.push("dynamic_hdr_file");
             }
         }
         v

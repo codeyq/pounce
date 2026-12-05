@@ -10,6 +10,7 @@ pub mod curve;
 pub mod dither;
 pub mod drt;
 pub mod film;
+pub mod legal;
 pub mod looks;
 pub mod lut;
 pub mod lut_fit;

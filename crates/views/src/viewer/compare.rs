@@ -76,6 +76,20 @@ impl Compare {
             draft: false,
         };
         match s.viewer.reference {
+            // a photo before anybody changed it is the one that came in, not the bare file
+            Reference::Ungraded if s.f.p.seq(seq).is_some_and(|q| q.album) => {
+                let c = s.clip_under_playhead().ok_or("reason.no_clip")?;
+                let hit = self.version.as_ref().filter(|x| Arc::ptr_eq(&x.0, &s.f.p) && (x.1, x.2) == (c.id, u32::MAX)).map(|x| x.3.clone());
+                let p = match hit {
+                    Some(p) => p,
+                    None => {
+                        let p = Arc::new(pn_commands::tools::photo_copy::before(&s.f.p, seq, c.id).map_err(|_| "reason.no_clip")?);
+                        self.version = Some((s.f.p.clone(), c.id, u32::MAX, p.clone()));
+                        p
+                    }
+                };
+                Ok(frame(p, false))
+            }
             Reference::Ungraded => Ok(frame(s.f.p.clone(), true)),
             Reference::Still(id) => {
                 let still = s.f.p.stills.iter().find(|x| x.id == id).ok_or("viewer.no_still")?;
@@ -148,11 +162,15 @@ pub fn key_node(s: &Session) -> Option<(Id, Id)> {
     };
     Some((clip, n))
 }
+/// How a photo was lies at the left of the line, as it is at the right: as one reads.
+fn before_first(s: &Session) -> bool {
+    s.viewer.wipe.line() && s.viewer.reference == Reference::Ungraded && s.seq().is_some_and(|q| q.album)
+}
 /// Style of the comparison for the display shader.
 pub fn mode(s: &Session, size: Vec2) -> Mode {
     let v = &s.viewer;
     match v.wipe {
-        Wipe::Vertical | Wipe::Horizontal | Wipe::Diagonal => Mode::Wipe { at: [v.line.x, v.line.y], angle: v.line.angle, soft: v.line.soft },
+        Wipe::Vertical | Wipe::Horizontal | Wipe::Diagonal => Mode::Wipe { at: [v.line.x, v.line.y], angle: v.line.angle + if before_first(s) { BEFORE } else { 0.0 }, soft: v.line.soft },
         Wipe::Mix => Mode::Mix { amount: v.mix },
         Wipe::Difference => Mode::Difference { gain: 1.0 },
         Wipe::SideBySide => Mode::SideBySide,
@@ -162,6 +180,10 @@ pub fn mode(s: &Session, size: Vec2) -> Mode {
 }
 /// Words on the plates of the two sides.
 pub fn names(s: &Session) -> (String, String) {
+    if s.viewer.reference == Reference::Ungraded && s.seq().is_some_and(|q| q.album) {
+        let (a, b) = (tr("viewer.after").text.to_string(), tr("viewer.before").text.to_string());
+        return if before_first(s) { (b, a) } else { (a, b) };
+    }
     let a = format!("A {}", tr("viewer.current").text);
     let b = match s.viewer.reference {
         Reference::Ungraded => tr("viewer.ungraded").text.to_string(),

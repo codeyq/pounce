@@ -94,7 +94,7 @@ impl Asked {
                 let name = tr("space.solve").text;
                 let args = json!({"op": "camera", "target": format!("comp:{comp}/{}", n.id), "label": format!("{name} · {}", n.title())});
                 crate::verbs::grade::background(s, ui, name, "track", "motion_track", args, |o| {
-                    let num = |k: &str| o[k].as_f64().map_or(String::new(), |v| format!("{v:.2}"));
+                    let num = |k: &str| o[k].as_f64().map_or(String::new(), |v| num!("{v:.2}"));
                     Some(trf("space.solved", &[("error", &num("error_px")), ("fov", &num("fov"))]))
                 })
             }

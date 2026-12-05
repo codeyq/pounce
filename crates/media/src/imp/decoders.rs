@@ -24,6 +24,7 @@ const CODECS: &[(&str, &[u8; 4], &[u8; 4], bool)] = &[
     ("XDCAM HD422", b"mp2v", b"422v", true),
     ("DVCPRO HD", b"dvhp", b"422v", true),
     ("CineForm", b"CFHD", b"x422", true),
+    ("JPEG 2000 / HTJ2K", b"mjp2", b"l64r", true),
     ("Blackmagic RAW", b"brhq", b"bp16", true),
     ("Nikon N-RAW", b"nraw", b"bp16", true),
 ];
@@ -36,6 +37,11 @@ fn one(c: &(&'static str, &'static [u8; 4], &'static [u8; 4], bool)) -> DecoderI
     let (name, code, pixels, opens) = *c;
     let code = pn_gpu::fourcc(code);
     let mut o = DecoderInfo { codec: name, fourcc: pn_gpu::fourcc_str(code), by: "none", extension: String::new(), note: String::new() };
+    if name == "CineForm" || name.starts_with("JPEG 2000") {
+        // (Pounce decodes it itself, whatever else is installed: `intra::halves`)
+        o.by = "Pounce";
+        return o;
+    }
     let fd = match format::describe(code, 1920, 1080, &[], false) {
         Ok(fd) => fd,
         Err(e) => {

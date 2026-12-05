@@ -136,6 +136,7 @@ fragment float4 vw_fs(VwV in [[stage_in]], constant VwU& u [[buffer(0)]], device
         float3 d = abs(vw_encode(max(vw_display(u.a, u, vw_seen(u, monitor, vw_fetch(u.a, ta, px).rgb)), 0.0f)) - vw_encode(max(vw_display(u.b, u, vw_seen(u, monitor, vw_fetch(u.b, tb, px).rgb)), 0.0f))) * u.cmp.x;
         lin = tf_decode_srgb(d);
     } else if (mode == VW_CMP_MIX) lin = tf_decode_srgb(mix(vw_encode(max(lin, 0.0f)), vw_encode(max(vw_display(u.b, u, vw_seen(u, monitor, vw_fetch(u.b, tb, px).rgb)), 0.0f)), u.cmp.z));
+    else if (mode == VW_CMP_MATTE && u.cmp.z < 0) lin = mix(lin, float3(0.75f, 0.02f, 0.03f) * (0.35f + 0.65f * saturate(dot(lin, float3(0.2126f, 0.7152f, 0.0722f)) * 1.6f)), saturate(vw_fetch(u.b, tb, px).r) * -u.cmp.z); // red, brighter where the picture is
     else if (mode == VW_CMP_MATTE) lin = mix(tf_decode_srgb(vw_encode(max(vw_display(s, u, float3(u.sel.z ? dot(q, s.luma.xyz) : y)), 0.0f)) * u.cmp.z), lin, saturate(vw_fetch(u.b, tb, px).r));
     int zones = int(u.misc.z);
     if (zones > 0) {

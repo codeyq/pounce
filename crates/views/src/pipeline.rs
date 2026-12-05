@@ -125,7 +125,7 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
     let p = s.f.p.clone();
     let clip = s.target_clip().filter(|c| c.media != 0);
     let media: Option<Arc<MediaItem>> = clip.as_ref().and_then(|c| p.media.get(&c.media).cloned());
-    let head = clip.as_ref().map_or(tr("pipe.title").text.to_string(), |c| c.name.clone());
+    let head = clip.as_ref().map_or(tr("pipe.title").text.to_string(), |c| crate::objects::clip_name(c).to_string());
     title(ui, &head);
     let (Some(c), Some(m)) = (clip, media) else {
         note(ui, tr("pipe.no_clip").text);

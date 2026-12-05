@@ -7,16 +7,47 @@ use pn_media::{ImageFormat, Said};
 use pn_model::edit as ed;
 use pn_model::schemas::{self, cv};
 use pn_render::{Plan, Quality, RenderOpts};
+use super::vision::pairs;
 use std::path::PathBuf;
+
+pub mod effects;
+pub mod like;
+pub mod parts;
+pub mod repair;
+mod sets;
+// library
+pub mod copy;
+pub mod cull;
+mod info;
+mod names;
+pub mod out;
+pub mod pairs;
+mod take_in;
+pub mod looks;
+mod point;
+pub mod settings;
+pub(super) mod turned;
+mod tone;
+mod upright;
+pub mod values;
+pub mod white;
+// merge
+mod clean;
+pub mod merge;
 
 const FORMATS: &[&str] = &["jpeg", "png", "png8", "tiff", "tiff8", "heic", "exr"];
 /// Shapes of a crop. The ones that stand upright are those of a photograph that does.
 const SHAPES: &[(&str, f64)] = &[("1:1", 1.0), ("5:4", 1.25), ("4:3", 4.0 / 3.0), ("7:5", 1.4), ("3:2", 1.5), ("16:10", 1.6), ("16:9", 16.0 / 9.0), ("2:1", 2.0), ("2.39:1", 2.39)];
 
 pub(super) fn tools() -> Vec<ToolDef> {
-    vec![D { name: "photo", title: "Photos", zh: "照片", core: false, ro: false, destr: false, idem: false, ops: &["album", "list", "get", "edit", "tag", "export"],
-        desc: "Photographs. op=album(name | album, ids, take_out?, size?) makes an album of photos (media:7), adds to one, or takes photos out of it; an album is a timeline in which every photo is a clip: grade, grade_node, still, frame_sheet(op=lightbox, timeline) work on it as on film, at the size of the file ; list(album?, text?, limit?) photos of an album, or of the pool, by the search of the pool (rating:>=3 label:orange cam:zf keyword) ; get(ids) ; edit(ids, values) of photos of an album (clip:12, or media:7 where an album has it): crop [x, y, width, height] in shares of the photo, aspect (1:1, 4:3, 3:2, 16:9, ..., original: the largest crop of that shape in the middle of what is there), straighten (degrees clockwise, -45 to 45, the crop stays inside), flip_h, flip_v, turn (0, 90, 180, 270 clockwise, of the file), raw_* (development of camera RAW), and every parameter of a node (exposure, temp, tint, contrast, saturation, shadows, highlights, ...) of the first corrector ; tag(ids, rating?, color? (label), flags?, add?, remove?, notes?) ; export(ids | album, folder, format jpeg|png|tiff|heic|exr, within {long|short|width|height|percent|megapixels}, quality?, space?, name?: {name} {n} {date} {rating} {camera}, metadata all|camera|none, location?, artist?, copyright?, overwrite?) writes each at the size of its file or smaller, with its rating and keywords.",
-        schema: || obj(json!({"name": st("album: of a new one; export: names of the files, e.g. {name}_{n}."), "album": st("timeline:<id> or the name of an album."), "ids": strs("media:7 or clip:12."), "take_out": boolean("album: the photos are taken out of it."), "remove": strs("tag: keywords that go."), "size": nums("album: width and height of its frame."), "within": free("export: no larger than {long: 2048}, {short}, {width, height}, {percent} or {megapixels}."), "values": free("edit: crop, aspect, straighten, flip_h, flip_v, turn, raw_*, parameters of a node."), "text": st("Search."), "limit": int("At most so many (default 200)."), "rating": int("-1 (rejected) to 5."), "color": st("tag: label colour."), "flags": strs("Colours."), "add": strs("tag: keywords that come."), "notes": st("tag: what is written below it."), "folder": st("export: where they go."), "format": en(FORMATS, "export (default jpeg)."), "quality": num("export: 0..1 (default 0.92)."), "space": st("export: colour space (srgb, display-p3, adobe-rgb, ...; default that of the project)."), "metadata": en(&["all", "camera", "none"], "export (default all)."), "location": boolean("export: where it was taken goes along (default false)."), "artist": st("export: who made them."), "copyright": st("export."), "overwrite": boolean("export: replace files that are there.")})), run }.into()]
+    vec![D { name: "photo", title: "Photos", zh: "照片", core: false, ro: false, destr: false, idem: false, ops: &["album", "list", "get", "group", "auto", "tone", "point", "edit", "mask", "repair", "tag", "export",
+            "paste", "reset", "duplicate", "sidecar_read", "sidecar_write", "export_presets", "export_save", "export_remove", "incoming", "merge", "denoise"],
+        desc: concat!("Photographs. op=album(name | album, ids, take_out?, size?) makes an album of photos (media:7), adds to one, or takes photos out of it; a photo has one edit, the same in all albums, and keeps it when it is taken out of them; camera RAW and the picture that its camera wrote beside it are one photo, unless apart is true; an album is a timeline in which every photo is a clip: grade, grade_node, still, frame_sheet(op=lightbox, timeline) work on it as on film, at the size of the file ; list(album?, text?, limit?) photos of an album, or of the pool, by the search of the pool (rating:>=3 label:orange cam:zf keyword) ; get(ids) ; group(album | ids, alike?, even?) finds photos that belong together (one after the other, of one camera, of the same thing in the same light: bursts) and makes a grade group of each set, dry_run says which ; auto(album | ids) makes camera RAW look like the picture that the camera made of it (exposure, tones and hues, as curves of a node of its own) and takes out red and blue edges that the lens left, a group by one of its photos ; tone(album | ids, alone?) finds exposure, highlights, shadows, whites, blacks and color_boost for each photo, for a group once, by one of its photos ; point(ids, xy, hue?, saturation?, luminance?, range?, alone?) changes one colour and what is like it: a node with the key of that colour ; edit(ids, values, alone?) of photos of an album (clip:12, or media:7 where an album has it): crop [x, y, width, height] in shares of the photo, aspect (1:1, 4:3, 3:2, 16:9, ..., original: the largest crop of that shape in the middle of what is there), straighten (degrees clockwise, -45 to 45, the crop stays inside), flip_h, flip_v, turn (0, 90, 180, 270 clockwise, of the file), raw_* (development of camera RAW), upright (auto, level, vertical, horizontal, full, off, or lines [[x1, y1, x2, y2], ...] that stand or lie in the world), vertical, horizontal (perspective in degrees), distortion (-100 to 100; the crop stays inside), white_balance (as_shot, auto, [x, y] of a place that has no colour; of camera RAW also daylight, cloudy, shade, tungsten, fluorescent, flash), dehaze, clarity, texture, vignette, aberration_red, aberration_blue (-100 to 100), grain, black_and_white, sharpening, sharpening_radius (pixels), sharpening_masking (0 to 100: edges only), purple_fringe, green_fringe (0 to 100), red_hue, red_saturation, red_luminance and the same of orange, yellow, green, aqua, blue, purple, magenta (-100 to 100), grading_balance (-100 to 100: which tones log_shadow and log_high colour), look (a look of lut(op=list), a LUT file, or an empty text), look_amount (0 to 100), and every parameter of a node (exposure, temp, tint, contrast, saturation, shadows, highlights, ...) of the first corrector; of photos in a group raw_*, effects and parameters of a node change the whole group, unless alone is true (crops and turns are of one photo) ; tag(ids, rating?, color? (label), flags?, add?, remove?, notes?) ; export(ids | album, folder, format jpeg|png|tiff|heic|exr, within {long|short|width|height|percent|megapixels}, quality?, space?, name?: {name} {n} {date} {rating} {camera}, metadata all|camera|none, location?, artist?, copyright?, overwrite?, again?: replaces what was made of these photos and nothing else) writes each at the size of its file or smaller, with its rating and keywords.",
+            " list: order album|taken|name|rating|camera|lens|iso|size, reverse, folded (of each set only the photo with most stars; behind says how many stand behind it); the search also asks edited:yes set:yes album:paris ; paste(ids, from?: clip:12, else the photo that edit op=copy copied, what?: light, color, detail, effects, lens, masks (these are the default), frame (crop, straightened, mirrored, perspective), repair, all; alone?) puts its settings onto photos and their groups ; reset(ids, what?, alone?) takes them back ; duplicate(ids) second copies, right behind them, in no group: photos of their own, of the same file, which are developed by themselves ; tag also takes title, artist and copyright, which exports say of the photo ; sidecar_write(ids | album, folder?) writes rating, label, keywords and these into an XMP file beside each photo, as other programs read it, sidecar_read(ids | album) takes over what such a file says (photos that come into an album bring it along) ; export also takes sharpen off|screen|paper with sharpness (0..100), watermark (a text or the path of a picture) with watermark_position, _size and _opacity as in renders, and presets (full, web, small, print, or one's own): what the call says goes before what a preset says, several presets have a folder each ; export_presets lists them, export_save(preset, values: arguments of export, overwrite?) keeps one, export_remove(preset) ; incoming(folder: a card or any folder) says which of its photos are not here yet, by their content: media_ingest copies and imports them.",
+            " ; mask(ids, part, points?, mask?, join?, values?) changes a part of photos by itself: part=sky|subject|background|people|person (at points)|near|face_skin|eyes|brows|lips|teeth is found in the picture, in every photo of a set; linear (points: where it is whole, where it ends), radial (its middle, a corner of the box around it), brush (points of a stroke; radius, soft, erase), color (points where it is seen), light (tones: darkest and brightest) ; mask=node:<id>/<id> of an answer or of get adds a part to that mask, join=add|subtract|intersect ; values are parameters of a node, amount 0 to 100 ; points are shares of the photo without its crop, [0, 0] its top left ; repair(ids, how, points?, radius?) takes away or repairs: how=remove (what a place or a stroke is over, made from around it), heal and clone (taken from source=[x, y], without it from where it fits), red_eye, people (who is in the background, found), dust (found, or at points: on the sensor, so in every photo of the set; name photos of one camera and day to do it in all) ; repair(ids, spot, source?|points?|radius?|off?|again?|remove_it?) changes one, get tells them.",
+            " ; merge(album | ids, kind?: hdr (exposures of one view become one photo that has all the light; camera RAW), noise (a burst of one view becomes one with less noise), panorama, hdr_panorama (each view with the same exposures), focus (one view that is sharp elsewhere each time becomes sharp everywhere), projection? perspective|cylindrical|spherical, edges? crop|fill (stretched)|leave, folder?, overwrite?) makes one photo of several: they are laid on each other, what moved is taken from one of them, and the result is a DNG of linear light beside them, at the head of their set, developed like camera RAW; without kind, what belongs together is found, and dry_run says it ; denoise(ids | album, amount? 0..100 (default 85), folder?, overwrite?) takes the noise out of camera RAW by a network that learned what noise is: a DNG as merge makes one."),
+        schema: || obj(with(json!({"name": st("album: of a new one; export: names of the files, e.g. {name}_{n}."), "album": st("timeline:<id> or the name of an album."), "ids": strs("media:7 or clip:12."), "take_out": boolean("album: the photos are taken out of it."), "remove": strs("tag: keywords that go."), "size": nums("album: width and height of its frame."), "apart": boolean("album: camera RAW and the picture that its camera wrote beside it are two photos (default: one, the RAW)."), "within": free("export: no larger than {long: 2048}, {short}, {width, height}, {percent} or {megapixels}."), "alike": num("group: 0..1, how alike they have to be (default 0.5)."), "even": boolean("group: exposure and white balance that the camera changed within a set are evened (default true)."), "alone": boolean("edit, tone, point, paste, reset: only these photos, not their groups."), "xy": nums("point: the place of the colour, 0..1 of what is seen of the photo."), "hue": num("point: -100..100."), "saturation": num("point: -100..100."), "luminance": num("point: -100..100."), "range": num("point: how much is like it, 0..100 (default 50)."), "values": free("export_save: arguments of export. edit: crop, aspect, straighten, flip_h, flip_v, turn, raw_*, parameters of a node."), "text": st("Search."), "limit": int("At most so many (default 200)."), "rating": int("-1 (rejected) to 5."), "color": st("tag: label colour."), "flags": strs("Colours."), "add": strs("tag: keywords that come."), "notes": st("tag: what is written below it."), "folder": st("export, sidecar_write: where they go; incoming: what is looked through."), "format": en(FORMATS, "export (default jpeg)."), "quality": num("export: 0..1 (default 0.92)."), "space": st("export: colour space (srgb, display-p3, adobe-rgb, ...; default that of the project)."), "metadata": en(&["all", "camera", "none"], "export (default all)."), "location": boolean("export: where it was taken goes along (default false)."), "artist": st("export, tag: who made them."), "copyright": st("export, tag."), "overwrite": boolean("export: replace files that are there.")}), with(json!({"order": en(cull::ORDERS, "list: the order."), "reverse": boolean("list: the other way round."), "folded": boolean("list: of each set one photo."), "from": st("paste: the photo whose settings are taken."), "what": strs("paste, reset: groups of settings."), "title": st("tag."),
+            "presets": strs("export: presets."), "preset": st("export_save, export_remove: its name."), "sharpen": en(out::SHARPEN, "export: for what it is seen on."), "sharpness": num("export: 0..100 (default 50)."), "watermark": st("export: a text, or the path of a picture."), "watermark_position": en(pn_engine::burnin::PLACES, "export (default bottom_right)."), "watermark_size": num("export: % of the width."), "watermark_opacity": num("export: %.")}), json!({"part": en(parts::WHAT, "mask: what it is of."), "mask": st("mask: node:<photo or group>/<node>, the mask that is changed."), "join": en(&["add", "subtract", "intersect"], "mask: how a part meets those before it (default add)."), "points": pairs("mask, repair: [[x, y], ...] in shares of the photo."), "how": en(repair::HOW, "repair: what is done (default remove)."), "source": nums("repair: the place that it is taken from."), "spot": int("repair: one that is there."), "off": boolean("repair: the spot is off."), "again": boolean("repair: another result; export: what was made of these photos is replaced, and nothing else."), "remove_it": boolean("repair: the spot goes."), "sensitivity": num("repair how=dust: 0..1 (default 0.5)."), "tones": nums("mask part=light: darkest and brightest, 0..1."), "radius": num("mask part=brush: heights of the photo (default 0.03)."), "soft": num("mask: how soft its edge is, 0..1."), "erase": boolean("mask part=brush: takes away."), "invert": boolean("mask: everything but it."), "amount": num("mask: how much of it there is, 0..100."), "kind": en(merge::KINDS, "merge: what they become."), "projection": en(merge::PROJECTIONS, "merge, panoramas (default by how wide it is)."), "edges": en(merge::EDGES, "merge, panoramas: the uneven border (default crop).")})))), run }.into()]
 }
 /// How the names of files of a format end.
 pub(crate) fn ending(format: &str) -> &str {
@@ -32,8 +63,25 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "album" => album(app, a),
         "list" => list(app, a),
         "get" => get(app, a),
-        "edit" => edit(app, a),
+        "group" => sets::group(app, c, a),
+        "auto" => sets::auto(app, c, a),
+        "tone" => tone::run(app, c, a),
+        "point" => point::run(app, a),
+        "edit" => edit(app, c, a),
+        "mask" => parts::mask(app, c, a),
+        "repair" => repair::repair(app, c, a),
         "tag" => tag(app, a),
+        "paste" => copy::paste(app, c, a),
+        "reset" => copy::reset(app, c, a),
+        "duplicate" => copy::double(app, a),
+        "sidecar_read" => info::sidecar_read(app, a),
+        "sidecar_write" => info::sidecar_write(app, a),
+        "export_presets" => out::list(),
+        "incoming" => take_in::incoming(app, c, a),
+        "export_save" => out::save(a),
+        "export_remove" => out::remove(a),
+        "merge" => merge::merge(app, c, a),
+        "denoise" => clean::denoise(app, c, a),
         _ => export(app, c, a),
     }
 }
@@ -91,15 +139,13 @@ fn photos(p: &Project, a: &Args) -> Result<Vec<Photo>> {
         let (kind, n) = v.split_once(':').unwrap_or(("media", v.as_str()));
         let n: Id = n.parse().ok().with_context(|| format!("ids: '{v}' is no photo (media:7, clip:12)"))?;
         let hit: Vec<Photo> = all().flat_map(|s| s.video.iter().flat_map(|t| &t.clips).map(move |c| (s.clone(), c.clone()))).filter(|(_, c)| if kind == "clip" { c.id == n } else { c.media == n }).collect();
-        match hit.len() {
-            1 => {
-                ensure!(p.media.get(&hit[0].1.media).is_some_and(|m| m.info.is_still()), "{v} '{}' is no photo", hit[0].1.name);
-                out.extend(hit)
-            }
-            0 if kind == "clip" => bail!("clip:{n} is in no album"),
-            0 => bail!("media:{n} is in no album: photo(op=album, name, ids) makes one"),
-            _ => bail!("media:{n} is in {} albums: name one with album, or the clip ({})", hit.len(), hit.iter().map(|h| cid(h.1.id)).collect::<Vec<_>>().join(", ")),
-        }
+        // (a photo is the same in every album: one of its clips stands for it)
+        let Some(hit) = hit.into_iter().next() else {
+            ensure!(kind != "clip", "clip:{n} is in no album");
+            bail!("media:{n} is in no album: photo(op=album, name, ids) makes one")
+        };
+        ensure!(p.media.get(&hit.1.media).is_some_and(|m| m.info.is_still()), "{v} '{}' is no photo", hit.1.name);
+        out.push(hit)
     }
     Ok(out)
 }
@@ -122,13 +168,33 @@ fn album(app: &App, a: &Args) -> Result<Out> {
         })?;
         return Ok(with(info, json!({"album": format!("timeline:{}", s.id), "removed": gone.len()})).into());
     }
-    let ids: Vec<Id> = a.ids("ids", "media")?;
+    let mut ids: Vec<Id> = a.ids("ids", "media")?;
     ensure!(there.is_some() || !ids.is_empty() || a.get("ids").is_none(), "ids is an empty list");
+    // the picture that a camera wrote beside its RAW is the same photo
+    let mut beside = vec![];
+    if a.bool("apart") != Some(true) {
+        let of = pairs::beside(&p0);
+        for i in &mut ids {
+            if let Some(raw) = of.get(i) {
+                beside.push(json!({"media": mid(*i), "is": mid(*raw)}));
+                *i = *raw
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|i| seen.insert(*i))
+    }
     let items: Vec<_> = ids.iter().map(|i| still(&p0, *i)).collect::<Result<_>>()?;
     let has = |s: &SequenceRef, m: Id| s.video.iter().flat_map(|t| &t.clips).any(|c| c.media == m);
     let mut seen = std::collections::HashSet::new();
     let new: Vec<_> = items.iter().filter(|m| seen.insert(m.id) && there.as_ref().is_none_or(|s| !has(s, m.id))).cloned().collect();
-    let size = frame(a, &items)?;
+    // photos look the same in all albums: what lies over a photo (a vignette, perspective) goes by the frame, so an album has the one that they have elsewhere
+    let named: std::collections::HashSet<Id> = items.iter().map(|m| m.id).collect();
+    let in_common = |s: &SequenceRef| s.video.iter().flat_map(|t| &t.clips).filter(|c| named.is_empty() || named.contains(&c.media)).count();
+    let others = albums(&p0).filter(|_| a.get("size").is_none()).map(|s| (in_common(s), s)).filter(|x| x.0 > 0).max_by_key(|x| (x.0, std::cmp::Reverse(x.1.id))).map(|x| x.1);
+    let size = match others {
+        Some(s) => Some((s.width, s.height)),
+        None => frame(a, &items)?,
+    };
     let (id, info) = app.mutate(a, if there.is_some() { "Add to album" } else { "New album" }, |p| {
         let id = match &there {
             Some(s) => {
@@ -147,19 +213,25 @@ fn album(app: &App, a: &Args) -> Result<Out> {
                 id
             }
         };
+        let rejected = info::came(p, &new.iter().map(|m| m.id).collect::<Vec<_>>())?;
         for m in &new {
             let at = p.seq(id).map_or(Time::ZERO, |s| s.duration());
             let spec = ed::SourceSpec { media: m.id, src_in: Some(Time::ZERO), src_out: Some(LONG), want_audio: false, ..Default::default() };
             let track = p.seq(id).and_then(|s| s.video.first()).map(|t| t.id);
             ed::place(p, id, &spec, ed::PlaceMode::Append, at, track, None, None)?;
         }
+        info::reject(p, &rejected, true)?;
         Ok(id)
     })?;
     let p = app.project();
     // (rehearsed, there is none yet)
     let Some(s) = p.seq(id).cloned() else { return Ok(with(info, json!({"album": format!("timeline:{id}"), "photos": new.len()})).into()) };
     let clips: Vec<Value> = s.video.iter().flat_map(|t| &t.clips).filter(|c| new.iter().any(|m| m.id == c.media)).map(|c| json!({"clip": cid(c.id), "media": mid(c.media)})).collect();
-    Ok(with(info, json!({"album": format!("timeline:{id}"), "name": s.name, "size": [s.width, s.height], "photos": of_album(&p, &s).len(), "added": clips, "were_there": items.len() - new.len()})).into())
+    let mut o = json!({"album": format!("timeline:{id}"), "name": s.name, "size": [s.width, s.height], "photos": of_album(&p, &s).len(), "added": clips, "were_there": items.len() - new.len()});
+    if !beside.is_empty() {
+        o["beside_their_raw"] = json!(beside)
+    }
+    Ok(with(info, o).into())
 }
 /// The frame of an album: the shape that all of its photos have, or a square for upright and lying ones; 2160 lines.
 fn frame(a: &Args, items: &[std::sync::Arc<MediaItem>]) -> Result<Option<(u32, u32)>> {
@@ -182,7 +254,7 @@ fn frame(a: &Args, items: &[std::sync::Arc<MediaItem>]) -> Result<Option<(u32, u
 fn about(p: &Project, m: &MediaItem) -> Value {
     let v = m.info.video.first();
     let mut o = json!({"media": mid(m.id), "name": m.name, "rating": m.rating, "label": m.label, "keywords": m.keywords, "size": v.map(|v| json!([v.width, v.height]))});
-    for (k, f) in [("date", "date"), ("camera", "camera.model"), ("lens", "lens")] {
+    for (k, f) in [("date", "date"), ("camera", "camera.model"), ("lens", "lens"), ("iso", "iso"), ("shutter", "shutter"), ("aperture", "aperture"), ("focal_length", "focal_length")] {
         if let Some(x) = m.info.meta.get(f) {
             o[k] = json!(x)
         }
@@ -195,20 +267,27 @@ fn about(p: &Project, m: &MediaItem) -> Value {
 }
 fn list(app: &App, a: &Args) -> Result<Out> {
     let p = app.project();
-    let q = Query::parse(a.str("text").unwrap_or(""));
-    let used = pn_model::use_counts(&p);
-    let bins: std::collections::HashMap<Id, &str> = p.bins.iter().map(|b| (b.id, b.name.as_str())).collect();
-    let around = |m: &MediaItem| Around { used: used.get(&m.id).copied().unwrap_or(0) as usize, bin: bins.get(&m.bin).copied().unwrap_or(""), offline: m.offline, ..Default::default() };
     let most = a.i64("limit").unwrap_or(200) as usize;
     let of = named(&p, a)?;
-    let ids: Vec<Id> = match &of {
-        Some(s) => of_album(&p, s).iter().map(|c| c.media).collect(),
-        None => p.media.values().filter(|m| m.info.is_still()).map(|m| m.id).collect(),
+    let ask = cull::Ask { text: a.str("text").unwrap_or("").into(), order: a.str("order").unwrap_or("").into(), reverse: a.bool("reverse") == Some(true) };
+    let (hit, n) = cull::photos(&p, of.as_deref(), &ask)?;
+    let hit = cull::fold(hit, &|_| a.bool("folded") == Some(true));
+    let row = |f: &cull::Found| {
+        let mut o = about(&p, &f.media);
+        if let Some(c) = &f.clip {
+            o["clip"] = json!(cid(c.id));
+            if !c.enabled {
+                o["rejected"] = json!(true)
+            }
+        }
+        if f.behind > 0 {
+            o["behind"] = json!(f.behind)
+        }
+        o
     };
-    let hit: Vec<&std::sync::Arc<MediaItem>> = ids.iter().filter_map(|i| p.media.get(i)).filter(|m| q.is_empty() || q.matches(m, &around(m))).collect();
-    let rows: Vec<Value> = hit.iter().take(most).map(|m| about(&p, m)).collect();
+    let rows: Vec<Value> = hit.iter().take(most).map(row).collect();
     let all: Vec<Value> = albums(&p).map(|s| json!({"album": format!("timeline:{}", s.id), "name": s.name, "photos": of_album(&p, s).len()})).collect();
-    Ok(json!({"photos": rows, "found": hit.len(), "of": ids.len(), "albums": all}).into())
+    Ok(json!({"photos": rows, "found": hit.len(), "of": n, "albums": all}).into())
 }
 fn get(app: &App, a: &Args) -> Result<Out> {
     let p = app.project();
@@ -225,6 +304,17 @@ fn get(app: &App, a: &Args) -> Result<Out> {
             o["flip_v"] = json!(l.flip.1);
             o["exported_at"] = json!(l.pixels());
             o["graded"] = json!(crate::strip::graded(c));
+            let parts = parts::of_photo(&p, c);
+            if !parts.is_empty() {
+                o["masks"] = json!(parts)
+            }
+            let spots = repair::told(c);
+            if !spots.is_empty() {
+                o["repaired"] = json!(spots)
+            }
+            if c.group != 0 {
+                o["group"] = json!({"group": format!("group:{}", c.group), "photos": s.video.iter().flat_map(|t| &t.clips).filter(|x| x.group == c.group).count()})
+            }
             Ok(o)
         })
         .collect::<Result<_>>()?;
@@ -243,6 +333,9 @@ struct Lies {
     /// Degrees clockwise.
     turn: f64,
     flip: (bool, bool),
+    /// Turned in space: pitch and yaw in degrees. And what is done about its lens (`distort` of a clip).
+    tilt: [f64; 2],
+    bent: f64,
 }
 impl Lies {
     fn of(s: &Sequence, c: &Clip, m: &MediaItem) -> Lies {
@@ -260,7 +353,7 @@ impl Lies {
         let (l, r) = if mirrored && flip.0 { (r, l) } else { (l, r) };
         let (u, d) = if mirrored && flip.1 { (d, u) } else { (u, d) };
         let crop = [l / w, u / h, 1.0 - (l + r) / w, 1.0 - (u + d) / h];
-        Lies { size, scale: (w / size.0, h / size.1), frame, crop, turn: c.video.f(sc, cv::ROTATION, t) as f64, flip }
+        Lies { size, scale: (w / size.0, h / size.1), frame, crop, turn: c.video.f(sc, cv::ROTATION, t) as f64, flip, tilt: [cv::PITCH, cv::YAW].map(|k| c.video.f(sc, k, t) as f64), bent: c.video.f(sc, cv::DISTORT, t) as f64 }
     }
     /// The frame of the album in pixels of the file: as many as lie evenly about the middle of the photo, so that each pixel of the file is one of it.
     fn whole(&self) -> (u32, u32) {
@@ -307,6 +400,20 @@ impl Lies {
     fn holds(&self, r: [f64; 4], turn: f64) -> bool {
         let (c, s) = (turn.to_radians().cos(), turn.to_radians().sin());
         let half = (self.size.0 * 0.5, self.size.1 * 0.5);
+        if self.tilt != [0.0; 2] || self.bent != 0.0 {
+            // as the renderer places it: turned in space, and within that the lens
+            let back = pn_render::sizing::turned(turn, self.tilt[0], self.tilt[1], self.frame.1).inverse();
+            let (k, far) = (pn_vision::lens::coefficient(self.bent), half.0.hypot(half.1));
+            return [(r[0], r[1]), (r[0] + r[2], r[1]), (r[0], r[1] + r[3]), (r[0] + r[2], r[1] + r[3])].iter().all(|(x, y)| {
+                let q = back.apply([(x - 0.5) * self.size.0 * self.scale.0, (y - 0.5) * self.size.1 * self.scale.1, 1.0]);
+                if q[2] <= 1e-6 {
+                    return false;
+                }
+                let (a, b) = (q[0] / q[2] / self.scale.0, q[1] / q[2] / self.scale.1);
+                let d = 1.0 - k * (a.hypot(b) / far).powi(2);
+                d > 1e-6 && (a / d).abs() <= half.0 + 1e-3 && (b / d).abs() <= half.1 + 1e-3
+            });
+        }
         [(r[0], r[1]), (r[0] + r[2], r[1]), (r[0], r[1] + r[3]), (r[0] + r[2], r[1] + r[3])].iter().all(|(x, y)| {
             let (u, v) = ((x - 0.5) * self.size.0, (y - 0.5) * self.size.1);
             // back to where it was before it was turned
@@ -334,6 +441,87 @@ impl Lies {
         of(w)
     }
 }
+impl Lies {
+    /// The largest rectangle of a shape wherever it lies: a photo that is turned in space has more room at one side.
+    fn roomiest(&self, shape: f64, turn: f64) -> [f64; 4] {
+        let mut best = self.largest(shape, turn, (0.5, 0.5));
+        if self.tilt == [0.0; 2] {
+            return best;
+        }
+        let mut step = 0.08;
+        while step > 0.002 {
+            let at = (best[0] + best[2] * 0.5, best[1] + best[3] * 0.5);
+            let next = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].iter().map(|d| self.largest(shape, turn, (at.0 + d.0 * step, at.1 + d.1 * step))).max_by(|a, b| a[2].total_cmp(&b[2]));
+            match next.filter(|n| n[2] > best[2]) {
+                Some(n) => best = n,
+                None => step *= 0.5,
+            }
+        }
+        best
+    }
+}
+impl Lies {
+    /// What is left of a photo that lay as `before` and is turned by an angle now: no corner is without it. It has the shape that it had, and is no larger than it was.
+    fn left_of(&self, before: &Lies, angle: f64) -> [f64; 4] {
+        let r = self.crop;
+        let k = r[2] * self.size.0 / (r[3] * self.size.1);
+        let whole = (r[2] - 1.0).abs() < 1e-6 && (r[3] - 1.0).abs() < 1e-6;
+        let full = whole || (before.roomiest(self.size.0 / self.size.1, before.turn)[2] - r[2]).abs() < 2.0 / self.size.0;
+        match full {
+            true => self.roomiest(self.size.0 / self.size.1, angle),
+            false if self.holds(r, angle) => r,
+            false => self.largest(k, angle, (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5)),
+        }
+    }
+}
+/// What a crop has room for on a photo (shares of the photo that is not turned: x, y, width, height).
+pub struct Room(Lies);
+/// The room of a photo, as it lies now.
+pub fn room(s: &Sequence, c: &Clip, m: &MediaItem) -> Room {
+    Room(Lies::of(s, c, m))
+}
+impl Room {
+    pub fn crop(&self) -> [f64; 4] {
+        self.0.crop
+    }
+    /// Degrees clockwise that it is turned by.
+    pub fn turn(&self) -> f64 {
+        self.0.turn
+    }
+    /// Pixels of the photo.
+    pub fn size(&self) -> [f64; 2] {
+        [self.0.size.0, self.0.size.1]
+    }
+    fn holds(&self, r: [f64; 4], turn: f64) -> bool {
+        r[0] >= -1e-9 && r[1] >= -1e-9 && r[0] + r[2] <= 1.0 + 1e-9 && r[1] + r[3] <= 1.0 + 1e-9 && self.0.holds(r, turn)
+    }
+    /// From one crop towards another one as far as the photo goes. What is only moved slides along the border.
+    pub fn towards(&self, from: [f64; 4], to: [f64; 4]) -> [f64; 4] {
+        let moved = (from[2] - to[2]).abs() < 1e-9 && (from[3] - to[3]).abs() < 1e-9;
+        let parts: &[[usize; 4]] = if moved { &[[1, 0, 1, 0], [0, 1, 0, 1]] } else { &[[1, 1, 1, 1]] };
+        parts.iter().fold(from, |now, part| {
+            let at = |k: f64| -> [f64; 4] { std::array::from_fn(|i| if part[i] == 1 { now[i] + (to[i] - from[i]) * k } else { now[i] }) };
+            if self.holds(at(1.0), self.0.turn) {
+                return at(1.0);
+            }
+            let (mut lo, mut hi) = (0.0, 1.0);
+            for _ in 0..40 {
+                let m = (lo + hi) * 0.5;
+                if self.holds(at(m), self.0.turn) { lo = m } else { hi = m }
+            }
+            at(lo)
+        })
+    }
+    /// What is left of a crop when the photo is turned by so many degrees: of the same shape, about the same place.
+    pub fn turned(&self, r: [f64; 4], turn: f64) -> [f64; 4] {
+        let whole = r[2] > 1.0 - 1e-6 && r[3] > 1.0 - 1e-6;
+        if self.holds(r, turn) {
+            return r;
+        }
+        let k = r[2] * self.0.size.0 / (r[3] * self.0.size.1);
+        self.0.largest(k, turn, if whole { (0.5, 0.5) } else { (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5) })
+    }
+}
 /// A shape by its name: for a photo that stands upright it stands upright, unless it is said which way ("9:16").
 fn shape(v: &str, l: &Lies) -> Result<f64> {
     let own = l.size.0 / l.size.1;
@@ -346,17 +534,42 @@ fn shape(v: &str, l: &Lies) -> Result<f64> {
     let k = a / b;
     Ok(if own < 1.0 && k > 1.0 && SHAPES.iter().any(|s| s.0 == v) { 1.0 / k } else { k })
 }
-fn edit(app: &App, a: &Args) -> Result<Out> {
+/// What is shown of the codes that the nodes of a photo work in. None: there is no such picture.
+pub fn shown(p: &ProjectRef, s: &SequenceRef, c: &Clip) -> Option<like::Display> {
+    let plan = Plan::build(p, s, s.rate.snap_down(moment(s, c)), &RenderOpts { only: Some(c.id), ..RenderOpts::new(64, 64) });
+    let l = plan.items.iter().find_map(|i| match i {
+        pn_render::Item::Layer(l) if l.clip.id == c.id => Some(l),
+        _ => None,
+    })?;
+    let st = plan.stages(l);
+    let drt = match st.out {
+        pn_render::OutStage::Drt => plan.rendering_of(l, st.node.gamut),
+        _ => pn_render::Rendering { drt: pn_color::Drt::None, ..plan.rendering() }.params(st.node.gamut, plan.out),
+    };
+    Some(like::Display { space: st.node, drt })
+}
+/// Where in the frame of its album a photo is seen, without what is cropped: left, top, width, height in shares of the frame.
+pub fn part(s: &Sequence, c: &Clip, m: &MediaItem) -> [f32; 4] {
+    let l = Lies::of(s, c, m);
+    let ((w, h), [x0, y0, x1, y1]) = (l.whole(), l.window());
+    [x0 as f32 / w as f32, y0 as f32 / h as f32, (x1 - x0) as f32 / w as f32, (y1 - y0) as f32 / h as f32]
+}
+/// The frame of its album in pixels of the photo: each of them is one of it.
+pub fn whole(s: &Sequence, c: &Clip, m: &MediaItem) -> (u32, u32) {
+    Lies::of(s, c, m).whole()
+}
+fn edit(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let p0 = app.project();
     let list = photos(&p0, a)?;
     ensure!(!list.is_empty(), "there is no photo in it");
     let v = a.get("values").and_then(Value::as_object).context("values is required: {exposure: 0.5, crop: [0, 0, 1, 1]}")?;
     ensure!(!v.is_empty(), "values is empty");
     let nodes = schemas::node();
-    let geometry = ["crop", "aspect", "straighten", "flip_h", "flip_v", "turn"];
+    let geometry = settings::OF_ONE;
+    let own: Vec<String> = values::all().collect();
     for k in v.keys() {
-        let known = geometry.contains(&k.as_str()) || decode::is_raw(k) || nodes.def(k).is_some();
-        ensure!(known, "values: a photo has no '{k}'. Did you mean {}?", nearest(k, geometry.iter().copied().chain(nodes.defs.iter().map(|d| d.id))).join(", "));
+        // (how its file is read is of the Media page, and can be set here too)
+        ensure!(settings::of_value(k).is_some() || decode::is_raw(k), "values: a photo has no '{k}'. Did you mean {}?", nearest(k, geometry.iter().copied().chain(["white_balance", "look", "look_amount"]).chain(effects::ALL.iter().map(|e| e.0)).chain(own.iter().map(String::as_str)).chain(nodes.defs.iter().map(|d| d.id))).join(", "));
     }
     let number = |k: &str| -> Result<Option<f64>> {
         match v.get(k) {
@@ -373,18 +586,27 @@ fn edit(app: &App, a: &Args) -> Result<Out> {
         ensure!([0.0, 90.0, 180.0, 270.0].contains(&t), "turn {t}: 0, 90, 180 or 270 degrees clockwise")
     }
     let mut elsewhere: Vec<(Id, Id)> = vec![];
+    let tilt = [number("vertical")?, number("horizontal")?];
+    ensure!(tilt.iter().flatten().all(|t| (-45.0..=45.0).contains(t)), "vertical and horizontal are degrees from -45 to 45");
+    let bent = number("distortion")?;
+    ensure!(bent.is_none_or(|b| (-100.0..=100.0).contains(&b)), "distortion is from -100 (lines bend inwards) to 100");
+    let straight = v.get("upright").map(|u| upright::of(app, &p0, &list, u)).transpose()?;
+    let looks: Vec<(&String, &Value)> = v.iter().filter(|(k, _)| !geometry.contains(&k.as_str()) && !decode::is_raw(k) && !effects::is(k) && !looks::is(k) && k.as_str() != "white_balance").collect();
+    let beside: Vec<(&String, &Value)> = v.iter().filter(|(k, _)| effects::is(k)).collect();
+    // photos that are developed together
+    let mates = if a.bool("alone") == Some(true) || v.keys().all(|k| geometry.contains(&k.as_str())) { vec![] } else { sets::mates(&p0, &list) };
+    let together = |c: &Clip| c.group != 0 && a.bool("alone") != Some(true);
+    let whites = white::find(app, &p0, &list, a.bool("alone") == Some(true), v.get("white_balance"))?;
     let (_, info) = app.mutate(a, "Develop", |p| {
         elsewhere.clear();
+        // (a temperature that is named beside it has the last word)
+        whites.iter().try_for_each(|w| white::put(p, w))?;
+        looks::put(p, &list, a.bool("alone") == Some(true), v)?;
         // the file itself lies on its side: wherever it is seen. What is left of it is the same part of it, in every album that has it
         if let Some(t) = side {
-            let mut seen = std::collections::HashSet::new();
-            for m in list.iter().map(|x| x.1.media).filter(|m| seen.insert(*m)) {
-                let was = p.media.get(&m).cloned().with_context(|| format!("media:{m}"))?;
-                p.media_mut(m)?.set_turn(t as u16);
-                elsewhere.extend(crops_go(p, m, &was)?.into_iter().filter(|x| !list.iter().any(|l| (l.0.id, l.1.id) == *x)))
-            }
+            elsewhere.extend(on_its_side(p, &list, t as u16)?.into_iter().filter(|x| !list.iter().any(|l| (l.0.id, l.1.id) == *x)))
         }
-        for (s, c0) in &list {
+        for (i, (s, c0)) in list.iter().enumerate() {
             for (k, x) in v.iter().filter(|(k, _)| decode::is_raw(k)) {
                 let m = p.media_mut(c0.media)?;
                 crate::applies::check_media(m, k)?;
@@ -394,8 +616,13 @@ fn edit(app: &App, a: &Args) -> Result<Out> {
             let sc = schemas::clip_video();
             let of = p.seq(s.id).cloned().context("album")?;
             let c = p.clip_mut(s.id, c0.id)?;
-            let was = Lies::of(&of, c, &m);
-            let angle = turn.unwrap_or(was.turn);
+            let mut was = Lies::of(&of, c, &m);
+            let before = Lies::of(&of, c, &m);
+            let set = straight.as_ref().map(|s| s[i]);
+            let angle = turn.or(set.map(|s| s[0])).unwrap_or(was.turn);
+            (0..2).for_each(|k| was.tilt[k] = tilt[k].or(set.map(|s| s[k + 1])).unwrap_or(was.tilt[k]));
+            was.bent = bent.map_or(was.bent, |b| b / 100.0);
+            let moved = was.tilt != before.tilt || was.bent != before.bent || angle != before.turn;
             let whole = |r: [f64; 4]| (r[2] - 1.0).abs() < 1e-6 && (r[3] - 1.0).abs() < 1e-6;
             let mut crop = None;
             if let Some(x) = v.get("crop") {
@@ -410,41 +637,62 @@ fn edit(app: &App, a: &Args) -> Result<Out> {
                 let k = shape(x.as_str().context("aspect: a shape like 3:2, or original")?, &was)?;
                 let about = if whole(was.crop) { (0.5, 0.5) } else { (was.crop[0] + was.crop[2] * 0.5, was.crop[1] + was.crop[3] * 0.5) };
                 let about = if was.holds([about.0, about.1, 0.0, 0.0], angle) { about } else { (0.5, 0.5) };
-                crop = Some(was.largest(k, angle, about))
-            } else if crop.is_none() && (turn.is_some() || side.is_some()) {
-                // what is left has no corners without a photo: of the shape it had, no larger than it was
-                let r = was.crop;
-                let k = r[2] * was.size.0 / (r[3] * was.size.1);
-                let full = whole(r) || (was.turn != 0.0 && (was.largest(was.size.0 / was.size.1, was.turn, (0.5, 0.5))[2] - r[2]).abs() < 2.0 / was.size.0);
-                let k = if full { was.size.0 / was.size.1 } else { k };
-                let about = if full { (0.5, 0.5) } else { (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5) };
-                let most = was.largest(k, angle, about);
-                crop = Some(if !full && was.holds(r, angle) { r } else { most })
+                crop = Some(if whole(was.crop) { was.roomiest(k, angle) } else { was.largest(k, angle, about) })
+            } else if crop.is_none() && (turn.is_some() || side.is_some() || moved) {
+                crop = Some(was.left_of(&before, angle))
             }
             if let Some(r) = crop {
                 was.set_crop(c, r)?
             }
-            if let Some(t) = turn {
-                c.video.set_f(sc, "rotation", t as f32)?
+            if moved || turn.is_some() {
+                c.video.set_f(sc, "rotation", angle as f32)?;
+                c.video.set_f(sc, "pitch", was.tilt[0] as f32)?;
+                c.video.set_f(sc, "yaw", was.tilt[1] as f32)?;
+                c.video.set_f(sc, "distort", was.bent as f32)?
             }
             for k in ["flip_h", "flip_v"] {
                 if let Some(x) = v.get(k) {
                     c.video.set_json(sc, k, x, None)?
                 }
             }
-            let own: Vec<(&String, &Value)> = v.iter().filter(|(k, _)| !geometry.contains(&k.as_str()) && !decode::is_raw(k)).collect();
-            if !own.is_empty() {
+            if !looks.is_empty() && !together(c0) {
                 ed::mutate_grade(p, s.id, c0.id, |g| {
                     let n = g.nodes.iter_mut().find(|n| n.kind == NodeType::Corrector).context("the grade has no corrector")?;
-                    for (k, x) in &own {
-                        n.params.set_json(nodes, k, x, None)?
+                    for (k, x) in &looks {
+                        values::set(n, k, x)?
                     }
                     Ok(())
                 })?;
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        for (s, c0) in list.iter().filter(|x| together(&x.1) && !looks.is_empty() && seen.insert(x.1.group)) {
+            sets::set_shared(p, s.id, c0.group, &looks)?
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (s, c0) in list.iter().filter(|_| !beside.is_empty()) {
+            let ids: Vec<Id> = beside.iter().map(|_| p.new_id()).collect();
+            if !together(c0) {
+                effects::set(&mut p.clip_mut(s.id, c0.id)?.fx, &ids, &beside)?
+            } else if seen.insert(c0.group) {
+                let g = p.groups.iter_mut().find(|g| g.id == c0.group).with_context(|| format!("no group:{}", c0.group))?;
+                effects::set(&mut g.fx, &ids, &beside)?
+            }
+        }
+        // (a JPEG beside its RAW has nothing to develop)
+        for m in mates.iter().map(|x| x.1.media) {
+            for (k, x) in v.iter().filter(|(k, _)| decode::is_raw(k)) {
+                let m = p.media_mut(m)?;
+                if m.is_raw_photo() {
+                    decode::set_json(m, k, x)?
+                }
+            }
+        }
         Ok(())
     })?;
+    if side.is_some() && !app.rehearsing(a) {
+        parts::find(app, c, &list.iter().map(|x| (x.0.id, x.1.id)).chain(elsewhere.iter().copied()).collect::<Vec<_>>())
+    }
     let p = app.project();
     let row = |s: Id, c: Id| {
         let s = p.seq(s)?;
@@ -453,30 +701,29 @@ fn edit(app: &App, a: &Args) -> Result<Out> {
         Some(json!({"clip": cid(c.id), "media": mid(c.media), "crop": l.crop.map(|x| round(x, 5)), "straighten": round(l.turn, 3), "exported_at": l.pixels()}))
     };
     let mut o = json!({"photos": list.iter().filter_map(|(s, c)| row(s.id, c.id)).collect::<Vec<_>>()});
+    if !mates.is_empty() {
+        o["changed_with_their_group"] = json!(mates.iter().map(|x| cid(x.1.id)).collect::<Vec<_>>())
+    }
+    if !whites.is_empty() {
+        o["white_balance"] = json!(whites.iter().map(white::said).collect::<Vec<_>>())
+    }
     let others: Vec<Value> = elsewhere.iter().filter_map(|(s, c)| row(*s, *c)).collect();
     if !others.is_empty() {
         o["turned_in_other_albums"] = json!(others)
     }
     Ok(with(info, o).into())
 }
-/// The file of a photo was turned on its side: its crops in albums go with the part of it that they were on. Returns where it lies in albums (album, clip).
-pub(super) fn crops_go(p: &mut Project, media: Id, was: &MediaItem) -> Result<Vec<(Id, Id)>> {
-    let now = p.media.get(&media).cloned().with_context(|| format!("media:{media}"))?;
-    let quarters = (now.decode.turn / 90 + 4 - was.decode.turn / 90 % 4) % 4;
-    if quarters == 0 || !was.info.is_still() {
-        return Ok(vec![]);
-    }
-    let mine: Vec<(SequenceRef, ClipRef)> = albums(p).flat_map(|s| s.video.iter().flat_map(|t| &t.clips).filter(|c| c.kind == ClipKind::Media && c.media == media).map(|c| (s.clone(), c.clone()))).collect();
-    let mut out = vec![];
-    for (s, c) in mine {
-        out.push((s.id, c.id));
-        let l = Lies::of(&s, &c, was);
-        if l.crop != [0.0, 0.0, 1.0, 1.0] {
-            let r = l.turned(quarters);
-            Lies::of(&s, &c, &now).set_crop(p.clip_mut(s.id, c.id)?, r)?
+/// The files of photos lie on their side (degrees clockwise), wherever they are seen. Returns where that is: album and clip.
+fn on_its_side(p: &mut Project, list: &[Photo], degrees: u16) -> Result<Vec<(Id, Id)>> {
+    let mut was: Vec<std::sync::Arc<MediaItem>> = vec![];
+    for (_, c) in list {
+        let m = p.media.get(&c.media).cloned().with_context(|| format!("media:{}", c.media))?;
+        if m.decode.turn != degrees && !was.iter().any(|w| w.id == m.id) {
+            p.media_mut(m.id)?.set_turn(degrees);
+            was.push(m)
         }
     }
-    Ok(out)
+    turned::went(p, &was)
 }
 /// Media that are meant, photos of albums or of the pool.
 fn media(p: &Project, a: &Args) -> Result<Vec<Id>> {
@@ -511,13 +758,15 @@ fn tag(app: &App, a: &Args) -> Result<Out> {
         }
     }
     let (add, remove) = (a.strings("add"), a.strings("remove"));
-    ensure!(!v.is_empty() || !add.is_empty() || !remove.is_empty(), "nothing to write: rating, color, flags, notes, add or remove (keywords)");
+    let says: Vec<(&str, &str)> = info::FIELDS.iter().filter_map(|k| Some((*k, a.str(k)?))).collect();
+    ensure!(!v.is_empty() || !add.is_empty() || !remove.is_empty() || !says.is_empty(), "nothing to write: rating, color, flags, notes, title, artist, copyright, add or remove (keywords)");
     let (_, info) = app.mutate(a, "Tag photos", |p| {
         for id in &ids {
             let m = p.media_mut(*id)?;
             for (k, x) in &v {
                 super::media::set_one(m, k, x)?
             }
+            says.iter().for_each(|(k, x)| super::objects::set_field(m, k, x));
             m.keywords.retain(|k| !remove.contains(k));
             for k in add.iter().map(|k| k.trim()).filter(|k| !k.is_empty()) {
                 if !m.keywords.iter().any(|x| x == k) {
@@ -556,47 +805,58 @@ fn sized(a: &Args, w: u32, h: u32) -> Result<(u32, u32)> {
     let k = k.min(1.0);
     Ok((((fw * k).round() as u32).max(1), ((fh * k).round() as u32).max(1)))
 }
-/// Smaller by the mean of what each pixel covers, in light.
-fn smaller(i: &pn_media::Image, w: u32, h: u32) -> pn_media::Image {
-    if (w, h) == (i.w, i.h) {
-        return i.clone();
+/// A photo that is made smaller by the mean of what each pixel covers, in light, while its rows come.
+struct Smaller {
+    w: usize,
+    h: usize,
+    /// How much of each pixel of a row (of each row) lies in one that is made.
+    xs: Vec<Vec<(usize, f32)>>,
+    ys: Vec<Vec<(usize, f32)>>,
+    from: usize,
+    /// Rows as they came, narrow already.
+    narrow: Vec<[f32; 4]>,
+    space: String,
+}
+impl Smaller {
+    fn new(of: [u32; 2], to: [u32; 2], space: &str) -> Smaller {
+        let cover = |n: u32, of: u32| -> Vec<Vec<(usize, f32)>> {
+            let k = of as f64 / n as f64;
+            (0..n)
+                .map(|x| {
+                    let (a, b) = (x as f64 * k, (x + 1) as f64 * k);
+                    (a.floor() as usize..(b.ceil() as usize).min(of as usize)).map(|j| (j, (((j + 1) as f64).min(b) - (j as f64).max(a)) as f32 / k as f32)).filter(|c| c.1 > 0.0).collect()
+                })
+                .collect()
+        };
+        let [w, h] = to;
+        Smaller { w: w as usize, h: h as usize, xs: cover(w, of[0]), ys: cover(h, of[1]), from: of[0] as usize, narrow: vec![[0.0; 4]; w as usize * of[1] as usize], space: space.into() }
     }
-    use rayon::prelude::*;
-    let tf = pn_color::space(&i.color_space).tf;
-    let light: Vec<[f32; 4]> = i.px.par_iter().map(|p| [tf.decode(p[0] as f64) as f32, tf.decode(p[1] as f64) as f32, tf.decode(p[2] as f64) as f32, p[3]]).collect();
-    // how much of each pixel of a row lies in one that is made
-    let cover = |n: u32, of: u32| -> Vec<Vec<(usize, f32)>> {
-        let k = of as f64 / n as f64;
-        (0..n)
-            .map(|x| {
-                let (a, b) = (x as f64 * k, (x + 1) as f64 * k);
-                (a.floor() as usize..(b.ceil() as usize).min(of as usize)).map(|j| (j, (((j + 1) as f64).min(b) - (j as f64).max(a)) as f32 / k as f32)).filter(|c| c.1 > 0.0).collect()
-            })
-            .collect()
-    };
-    let (xs, ys) = (cover(w, i.w), cover(h, i.h));
-    let iw = i.w as usize;
-    let px: Vec<[f32; 4]> = ys
-        .par_iter()
-        .flat_map_iter(|rows| {
-            let mut row = vec![[0f32; 4]; iw];
+    fn put(&mut self, from: usize, px: &[[f32; 4]]) {
+        use rayon::prelude::*;
+        let (tf, xs) = (pn_color::space(&self.space).tf, &self.xs);
+        self.narrow[from * self.w..].par_chunks_mut(self.w).zip(px.par_chunks(self.from)).for_each(|(out, row)| {
+            let light: Vec<[f32; 4]> = row.iter().map(|p| [tf.decode(p[0] as f64) as f32, tf.decode(p[1] as f64) as f32, tf.decode(p[2] as f64) as f32, p[3]]).collect();
+            for (o, c) in out.iter_mut().zip(xs) {
+                for (j, k) in c {
+                    (0..4).for_each(|c| o[c] += light[*j][c] * k)
+                }
+            }
+        })
+    }
+    fn done(self) -> pn_media::Image {
+        use rayon::prelude::*;
+        let tf = pn_color::space(&self.space).tf;
+        let mut px = vec![[0f32; 4]; self.w * self.h];
+        px.par_chunks_mut(self.w).zip(&self.ys).for_each(|(out, rows)| {
             for (j, k) in rows {
-                for (o, p) in row.iter_mut().zip(&light[j * iw..(j + 1) * iw]) {
+                for (o, p) in out.iter_mut().zip(&self.narrow[j * self.w..]) {
                     (0..4).for_each(|c| o[c] += p[c] * k)
                 }
             }
-            xs.iter()
-                .map(move |c| {
-                    let mut o = [0f32; 4];
-                    for (j, k) in c {
-                        (0..4).for_each(|c| o[c] += row[*j][c] * k)
-                    }
-                    [tf.encode(o[0] as f64) as f32, tf.encode(o[1] as f64) as f32, tf.encode(o[2] as f64) as f32, o[3]]
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    pn_media::Image { w, h, px, color_space: i.color_space.clone() }
+            out.iter_mut().for_each(|o| (0..3).for_each(|c| o[c] = tf.encode(o[c] as f64) as f32))
+        });
+        pn_media::Image { w: self.w as u32, h: self.h as u32, px, color_space: self.space }
+    }
 }
 /// A picture of an album that its photo is cut out of can be made.
 fn fits(l: &Lies, name: &str) -> Result<()> {
@@ -604,14 +864,15 @@ fn fits(l: &Lies, name: &str) -> Result<()> {
     ensure!(w <= 16384 && h <= 16384, "'{name}' needs a frame of {w}x{h} pixels in this album, more than the 16384 a picture can have on a side: give the album a frame of its shape (photo op=album, album, size)");
     Ok(())
 }
-/// A photo as it is seen in its album, at the size of its file: with what lies over it and with the effects of its track and of the album.
-pub(super) fn developed(app: &App, s: &SequenceRef, c: &Clip, m: &MediaItem, space: Option<&str>) -> Result<(pn_media::Image, Vec<String>)> {
+/// How a photo is drawn as it is seen in its album, at the size of its file: with what lies over it and with the effects of its track and of the album. And the part of
+/// that picture that is the photo: left, top, width, height.
+fn drawing(p: &Project, s: &SequenceRef, c: &Clip, m: &MediaItem, space: Option<&str>) -> Result<(Plan, [u32; 4])> {
     let l = Lies::of(s, c, m);
     fits(&l, &m.name)?;
     let (w, h) = l.whole();
     let t = moment(s, c);
     // the album with a frame in which each pixel of the file is one: nothing is sampled again unless something asks for it
-    let mut p = Project::clone(&app.project());
+    let mut p = p.clone();
     let natural = s.scaling_of(c, c.local_time(t)) == 3;
     ed::resize(&mut p, s.id, w, h)?;
     let k = p.clip_mut(s.id, c.id)?;
@@ -629,19 +890,45 @@ pub(super) fn developed(app: &App, s: &SequenceRef, c: &Clip, m: &MediaItem, spa
     }
     let o = RenderOpts { quality: Quality::High, exact: true, output: space.map(str::to_string), ..RenderOpts::new(w, h) };
     let p = std::sync::Arc::new(p);
-    let s = p.seq(s.id).context("album")?;
-    let pic = app.engine.picture_in(&Plan::build(&p, s, t, &o), pn_gpu::fmt::RGBA32F)?;
-    ensure!(pic.lacks.is_empty(), "'{}' cannot be read: {}", m.name, pic.lacks[0].text);
-    let i = pic.image;
-    let px = (y0..y1).flat_map(|y| i.px[y * i.w as usize + x0..y * i.w as usize + x1].iter().copied()).collect();
-    Ok((pn_media::Image { w: (x1 - x0) as u32, h: (y1 - y0) as u32, px, color_space: i.color_space.clone() }, pic.info.warnings.iter().map(|w| w.to_string()).collect()))
+    let [x0, y0, x1, y1] = l.window();
+    Ok((Plan::build(&p, p.seq(s.id).context("album")?, t, &o), [x0, y0, x1 - x0, y1 - y0]))
+}
+/// The memory that a photo needs on its way into a file, as it was measured (tests/photo_memory.rs): each step of a grade that looks around itself works in pictures of its own.
+pub fn bytes(p: &Project, s: &Sequence, c: &Clip, m: &MediaItem) -> u64 {
+    let (w, h) = Lies::of(s, c, m).whole();
+    let set = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+    let graphs = c.grade.iter().chain(set.iter().flat_map(|g| g.pre.iter().chain(&g.post))).chain(&s.grade);
+    let around = |id: &str| id == "mid_detail" || schemas::node().def(id).is_some_and(|d| matches!(d.group, "detail" | "nr"));
+    let steps = graphs.flat_map(|g| &g.nodes).filter(|n| n.kind == NodeType::Fx || n.params.iter().any(|x| around(&x.id))).count() as u64;
+    let sharp = c.fx.iter().chain(set.iter().flat_map(|g| &g.fx)).chain(&s.fx).any(|e| e.kind == "unsharp_mask");
+    let deep = 72 + 36 * steps + 12 * sharp as u64;
+    w as u64 * h as u64 * deep
+}
+/// What is found out about each photo of many, in their order: several at a time, and nothing is changed by then.
+fn all_of<T: Send>(c: &Ctx, n: usize, what: &str, find: &(dyn Fn(usize) -> Result<T> + Sync)) -> Result<Vec<T>> {
+    let mut v = vec![];
+    // (more of them wait for one another: photos are developed four at a time)
+    pn_engine::photos::in_turn(n, 4, find, c.cancelled, |i, found| {
+        (c.progress)(i as f64 / n as f64, what);
+        let r = found();
+        ensure!(!(c.cancelled)(), "cancelled; nothing was changed");
+        v.push(r?);
+        Ok(())
+    })?;
+    Ok(v)
 }
 fn export(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
+    if a.get("presets").is_some() {
+        return out::several(app, ctx, a);
+    }
+    out::check(a)?;
     let p = app.project();
     let (list, off): (Vec<Photo>, Vec<Photo>) = photos(&p, a)?.into_iter().partition(|(s, c)| c.enabled && { let solo = s.video.iter().any(|t| t.solo); s.video.iter().any(|t| !t.muted && (t.solo || !solo) && t.clips.iter().any(|x| x.id == c.id)) });
     // what is switched off there is not seen, and not written
     ensure!(a.get("ids").is_none() || off.is_empty(), "{} '{}' is switched off in its album: nothing is seen of it", cid(off[0].1.id), off[0].1.name);
     ensure!(!list.is_empty(), "{}", if off.is_empty() { "there is no photo in it" } else { "every photo of it is switched off" });
+    // (masks that this Mac has not are found again: without them a photo would be written as if it had none)
+    parts::find(app, ctx, &list.iter().map(|x| (x.0.id, x.1.id)).collect::<Vec<_>>());
     let folder = abs_path(a.need("folder")?);
     ensure!(!folder.is_file(), "folder: {} is a file; a folder is needed", folder.display());
     let format = a.str("format").unwrap_or("jpeg");
@@ -670,74 +957,124 @@ fn export(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
     let metadata = a.str("metadata").unwrap_or("all");
     let pattern = a.str("name").unwrap_or("{name}");
     ensure!(!pattern.contains(['/', '\0']), "name: {pattern} is no name of a file");
-    let (mut names, mut taken): (Vec<PathBuf>, std::collections::HashSet<String>) = Default::default();
+    let again = a.bool("again") == Some(true);
+    let over = again || a.bool("overwrite") == Some(true);
+    let name = |c: &Clip, n: &str| {
+        let Some(m) = p.media.get(&c.media) else { return String::new() };
+        let stem = m.name.rsplit_once('.').map_or(m.name.as_str(), |x| x.0);
+        let meta = |k: &str| m.info.meta.get(k).cloned().unwrap_or_default();
+        let s = pattern.replace("{name}", stem).replace("{n}", n).replace("{rating}", &m.rating.to_string()).replace("{camera}", &meta("camera.model")).replace("{date}", meta("date").split(['T', ' ']).next().unwrap_or("").replace(':', "-").as_str());
+        s.replace(['/', ':', '\0'], "-")
+    };
+    let (mut names, mut free) = (vec![], names::Names::new(&p, &folder, ext, &name, over, again));
     for (n, (of, c)) in list.iter().enumerate() {
         let m = p.media.get(&c.media).with_context(|| format!("media:{}", c.media))?;
         ensure!(!m.offline, "'{}' is offline; relink it with media_relink", m.name);
         ensure!(std::path::Path::new(&m.path).is_file(), "'{}' is not where it was ({}); relink it with media_relink", m.name, m.path);
         fits(&Lies::of(of, c, m), &m.name)?;
-        let stem = m.name.rsplit_once('.').map_or(m.name.as_str(), |x| x.0);
-        let meta = |k: &str| m.info.meta.get(k).cloned().unwrap_or_default();
-        let mut s = pattern.replace("{name}", stem).replace("{n}", &format!("{:04}", n + 1)).replace("{rating}", &m.rating.to_string()).replace("{camera}", &meta("camera.model")).replace("{date}", meta("date").split(['T', ' ']).next().unwrap_or("").replace(':', "-").as_str());
-        ensure!(!s.contains('{'), "name: '{pattern}' has a word that is not known: {{name}}, {{n}}, {{date}}, {{rating}}, {{camera}}");
-        s = s.replace(['/', ':', '\0'], "-");
-        // two of one name are told apart, and two names that are one for the disk
-        let mut path = format!("{s}.{ext}");
-        let mut k = 2;
-        while !taken.insert(pn_base::sys::folded(&path)) {
-            path = format!("{s}_{k}.{ext}");
-            k += 1
-        }
-        names.push(folder.join(path))
+        ensure!(!name(c, "").contains('{'), "name: '{pattern}' has a word that is not known: {{name}}, {{n}}, {{date}}, {{rating}}, {{camera}}");
+        names.push(free.name(&(of.clone(), c.clone()), &format!("{:04}", n + 1)))
     }
-    let over = a.bool("overwrite") == Some(true);
     for f in &names {
         ensure!(over || !f.exists(), "{} is there already; overwrite=true replaces it", f.display());
         // a photo is never written over the one that it is made of
         ensure!(!p.media.values().any(|m| std::path::Path::new(&m.path) == f), "{} is media of this project and is not written over", f.display());
     }
+    // (what is written again replaces what it was)
+    let mut put = a.raw().clone();
+    put["overwrite"] = json!(over);
+    let put = &Args::new(put)?;
     for f in &names {
-        crate::files::may_put(app, a, f)?
+        crate::files::may_put(app, put, f)?
     }
     sized(a, 1000, 1000)?;
-    std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
-    let mut rows = vec![];
-    for (n, ((s, c), file)) in list.iter().zip(&names).enumerate() {
-        ensure!(!(ctx.cancelled)(), "cancelled after {n} of {} photos; those are written", list.len());
-        (ctx.progress)(n as f64 / list.len() as f64, &format!("developing {}", c.name));
+    pn_base::ground::folder(&folder)?;
+    struct Made {
+        size: (u32, u32),
+        bytes: Vec<u8>,
+        warnings: Vec<String>,
+    }
+    let make = |n: usize| -> Result<Made> {
+        let (s, c) = &list[n];
         let m = p.media.get(&c.media).context("media")?;
-        let (i, mut warnings) = developed(app, s, c, m, space)?;
-        let (w, h) = sized(a, i.w, i.h)?;
-        let i = smaller(&i, w, h);
-        let bytes = if metadata == "none" || format == "exr" {
-            pn_media::encode_image(&i, f, quality as f32)?
+        let (plan, part) = drawing(&p, s, c, m, space)?;
+        let of = pn_render::space_of(&plan).to_string();
+        let [_, _, fw, fh] = part;
+        let (w, h) = sized(a, fw, fh)?;
+        // (rows of it at a time, where it is not needed whole: a photo of 60 MP is a gigabyte)
+        let rows = |take: &mut dyn FnMut(usize, &[[f32; 4]])| -> Result<Vec<String>> {
+            let (info, lacks) = app.engine.picture_rows(&plan, pn_gpu::fmt::RGBA32F, part, take)?;
+            ensure!(lacks.is_empty(), "'{}' cannot be read: {}", m.name, lacks[0].text);
+            pn_engine::drawn(&info)?;
+            Ok(info.warnings.iter().map(|w| w.to_string()).collect())
+        };
+        let whole = (w, h) == (fw, fh);
+        let file = if whole && out::is_plain(a)? { pn_media::Rows::new(w, h, f)? } else { None };
+        let said = if metadata == "none" || format == "exr" {
+            None
         } else {
-            let said = match metadata {
+            Some(match metadata {
                 "camera" => Said { from: Some(PathBuf::from(&m.path)), place: a.bool("location") == Some(true), ..Default::default() },
                 _ => Said {
                     from: Some(PathBuf::from(&m.path)),
                     place: a.bool("location") == Some(true),
-                    title: String::new(),
+                    title: m.field("title").into(),
                     caption: m.notes.clone(),
-                    artist: a.str("artist").unwrap_or("").into(),
-                    copyright: a.str("copyright").unwrap_or("").into(),
+                    artist: a.str("artist").unwrap_or(m.field("artist")).into(),
+                    copyright: a.str("copyright").unwrap_or(m.field("copyright")).into(),
                     keywords: m.keywords.clone(),
                     rating: Some(m.rating),
                 },
-            };
-            pn_media::encode_said(&i, f, quality as f32, &said)?
+            })
+        };
+        let (bytes, mut warnings) = match file {
+            Some(mut file) => {
+                let warnings = rows(&mut |from, px| file.put(from, px))?;
+                (file.encode(&of, f, quality as f32, said.as_ref())?, warnings)
+            }
+            None => {
+                let (mut i, warnings) = if whole {
+                    let mut px = vec![[0f32; 4]; w as usize * h as usize];
+                    let warnings = rows(&mut |from, rows| px[from * w as usize..][..rows.len()].copy_from_slice(rows))?;
+                    (pn_media::Image { w, h, px, color_space: of }, warnings)
+                } else {
+                    let mut i = Smaller::new([fw, fh], [w, h], &of);
+                    let warnings = rows(&mut |from, px| i.put(from, px))?;
+                    (i.done(), warnings)
+                };
+                // (what is left to do is done in memory: the GPU's picture makes room)
+                pn_gpu::gpu().background.shrink_pool(0);
+                out::finish(app, &p, &mut i, s, c, a)?;
+                (pn_media::encode_said(i, f, quality as f32, said.as_ref())?, warnings)
+            }
         };
         if format == "exr" && metadata != "none" {
             warnings.push("exr holds no metadata of photographs".into())
         }
-        crate::files::put(app, a, file, &bytes)?;
-        let mut o = json!({"clip": cid(c.id), "media": mid(m.id), "path": file, "size": [w, h], "bytes": bytes.len()});
+        Ok(Made { size: (w, h), bytes, warnings })
+    };
+    // several at a time, as many as there is memory for
+    let most = list.iter().filter_map(|(of, c)| Some(bytes(&p, of, c, p.media.get(&c.media)?))).max().unwrap_or(1).max(1);
+    let at_once = (pn_base::sys::physical_memory() / 4 / most).clamp(1, 4) as usize;
+    let mut rows = vec![];
+    pn_engine::photos::in_turn(list.len(), at_once, &make, ctx.cancelled, |n, made| {
+        let ((_, c), file) = (&list[n], &names[n]);
+        ensure!(!(ctx.cancelled)(), "cancelled after {n} of {} photos; those are written", list.len());
+        (ctx.progress)(n as f64 / list.len() as f64, &format!("developing {}", c.name));
+        let r = made();
+        ensure!(!(ctx.cancelled)(), "cancelled after {n} of {} photos; those are written", list.len());
+        let Made { size: (w, h), bytes, warnings } = r?;
+        crate::files::put(app, put, file, &bytes)?;
+        names::note(&p, &list[n], file);
+        crate::files::remember(app, file);
+        let mut o = json!({"clip": cid(c.id), "media": mid(c.media), "path": file, "size": [w, h], "bytes": bytes.len()});
         if !warnings.is_empty() {
             o["warnings"] = json!(warnings)
         }
         crate::partial::tell(&o);
-        rows.push(o)
-    }
+        rows.push(o);
+        Ok(())
+    })?;
     let mut o = json!({"photos": rows, "folder": folder, "format": format});
     if !off.is_empty() {
         o["switched_off"] = json!(off.iter().map(|x| json!({"clip": cid(x.1.id), "name": x.1.name})).collect::<Vec<_>>())

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Changes when a formula of the graph does: pictures of before are not asked for any more.
-const FORMULAS: u64 = 1;
+const FORMULAS: u64 = 2;
 const MAGIC: [u8; 8] = *b"PNNODE01";
 /// Bytes on disk at most; pictures being written at once.
 const MAX: u64 = 8 << 30;

@@ -3,6 +3,7 @@
 use crate::*;
 use pn_model::Project;
 use pn_model::doc::Step;
+pub(crate) use pn_model::named::{apply, diff};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -27,75 +28,6 @@ fn hash_of(v: &Value) -> u64 {
         h = hash64(x.to_string().as_bytes(), hash64(k.as_bytes(), h));
     }
     h
-}
-// ------------------------------------------------------------------ differences
-/// What turns `a` into `b`; Null = nothing.
-pub(crate) fn diff(a: &Value, b: &Value) -> Value {
-    match (a, b) {
-        _ if a == b => Value::Null,
-        (Value::Object(x), Value::Object(y)) => {
-            let mut o = serde_json::Map::new();
-            for (k, v) in y {
-                let d = match x.get(k) {
-                    Some(old) => diff(old, v),
-                    None => json!({"r": v}),
-                };
-                if !d.is_null() {
-                    o.insert(k.clone(), d);
-                }
-            }
-            let gone: Vec<&String> = x.keys().filter(|k| !y.contains_key(*k)).collect();
-            json!({"o": o, "x": gone})
-        }
-        (Value::Array(x), Value::Array(y)) => {
-            let head = x.iter().zip(y).take_while(|(a, b)| a == b).count();
-            let tail = x[head..].iter().rev().zip(y[head..].iter().rev()).take_while(|(a, b)| a == b).count();
-            let (m, n) = (&x[head..x.len() - tail], &y[head..y.len() - tail]);
-            if m.len() == n.len() {
-                let d: Vec<Value> = m
-                    .iter()
-                    .zip(n)
-                    .enumerate()
-                    .map(|(i, (a, b))| (i, diff(a, b)))
-                    .filter(|d| !d.1.is_null())
-                    .map(|(i, d)| json!([head + i, d]))
-                    .collect();
-                return json!({"a": d});
-            }
-            json!({"s": [head, m.len(), n]})
-        }
-        _ => json!({"r": b}),
-    }
-}
-pub(crate) fn apply(v: &mut Value, d: &mut Value) -> Result<()> {
-    if d.is_null() {
-        return Ok(());
-    }
-    let d = d.as_object_mut().context("not a difference")?;
-    if let Some(r) = d.remove("r") {
-        *v = r;
-    } else if let Some(Value::Object(o)) = d.get_mut("o") {
-        let m = v.as_object_mut().context("not an object")?;
-        for (k, x) in o.iter_mut() {
-            apply(m.entry(k.clone()).or_insert(Value::Null), x)?;
-        }
-        for k in d["x"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            m.shift_remove(k);
-        }
-    } else if let Some(Value::Array(a)) = d.get_mut("a") {
-        let l = v.as_array_mut().context("not a list")?;
-        for x in a {
-            let i = x[0].as_u64().context("no index")? as usize;
-            apply(l.get_mut(i).context("index out of range")?, &mut x[1])?;
-        }
-    } else if let Some(s) = d.get_mut("s") {
-        let l = v.as_array_mut().context("not a list")?;
-        let (at, n) = (s[0].as_u64().context("no index")? as usize, s[1].as_u64().context("no count")? as usize);
-        ensure!(at + n <= l.len(), "splice out of range");
-        let new = s[2].as_array_mut().map(std::mem::take).unwrap_or_default();
-        l.splice(at..at + n, new);
-    }
-    Ok(())
 }
 // ------------------------------------------------------------------ writing
 fn key(i: &pn_model::HistoryItem) -> (u64, u64) {

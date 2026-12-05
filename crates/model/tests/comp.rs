@@ -528,8 +528,10 @@ fn ports_match_the_kinds() {
         let (i, m, o, n) = (add(&mut p, c, "color"), add(&mut p, c, "mask.rect"), add(&mut p, c, "shape.rect"), add(&mut p, c, &id));
         let e = add(&mut p, c, "particle.emitter");
         let (sc, mt) = (add(&mut p, c, "3d.shape"), add(&mut p, c, "mat.pbr"));
+        let dp = add(&mut p, c, "deep.read");
         for (at, d) in k.ports.iter().enumerate() {
             let from = match d.ty {
+                PortType::Deep => dp,
                 PortType::Mask => m,
                 PortType::Shape => o,
                 PortType::Particles => e,
@@ -541,7 +543,7 @@ fn ports_match_the_kinds() {
             // and what does not fit is refused with the way out
             match d.ty {
                 PortType::Image => {
-                    for (bad, word) in [(m, "Set Alpha"), (o, "Draw Shape"), (e, "Draw Particles"), (sc, "Draw Scene"), (mt, "a material goes to a thing")] {
+                    for (bad, word) in [(m, "Set Alpha"), (o, "Draw Shape"), (e, "Draw Particles"), (sc, "Draw Scene"), (mt, "a material goes to a thing"), (dp, "Deep to Image")] {
                         let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
                         assert!(e.contains(word), "{id}.{}: {e}", d.id)
                     }
@@ -568,6 +570,12 @@ fn ports_match_the_kinds() {
                     for bad in [i, m] {
                         let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
                         assert!(e.contains("only shape nodes"), "{id}.{}: {e}", d.id)
+                    }
+                }
+                PortType::Deep => {
+                    for bad in [i, m, o, sc] {
+                        let e = connect_comp_nodes(&mut p, c, bad, n, at).unwrap_err().to_string();
+                        assert!(e.contains("only deep nodes"), "{id}.{}: {e}", d.id)
                     }
                 }
                 _ => connect_comp_nodes(&mut p, c, o, n, at).unwrap(),

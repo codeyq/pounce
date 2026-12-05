@@ -119,17 +119,21 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
             }
             "get" => {
                 let r = &o["recipe"];
-                let steps = r["steps"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|x| {
+                // all that runs is there to be read: what its parameters are, each step with what is looked at after it, and what is looked at in the end
+                let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+                let call = |x: &Value| {
                         let op = x["args"]["op"].as_str().map_or(text(&x["tool"]), |p| format!("{} {p}", text(&x["tool"])));
                         let about = text(&x["about"]);
                         let args: Vec<String> = x["args"].as_object().into_iter().flatten().filter(|(k, _)| *k != "op").map(|(k, v)| format!("{k}={v}")).collect();
                         format!("{op}{}{}", if about.is_empty() { String::new() } else { format!(" · {about}") }, if args.is_empty() { String::new() } else { format!(" · {}", args.join(" ")) })
-                    })
-                    .collect();
+                };
+                let looks = |v: &Value| list(v).iter().filter(|c| !text(&c["tool"]).is_empty()).map(|c| format!("    ? {}", call(c))).collect::<Vec<_>>();
+                let mut steps: Vec<String> = list(&r["params"]).iter().map(|p| format!("${{{}}} = {}", text(&p["id"]), if p["default"].is_null() { "…".into() } else { p["default"].to_string() })).collect();
+                for (k, x) in list(&r["steps"]).iter().enumerate() {
+                    steps.push(format!("{}. {}", k + 1, call(x)));
+                    steps.extend(looks(&x["expect"]))
+                }
+                steps.extend(looks(&r["checks"]));
                 let about = ["en", "zh"].map(|l| text(&r["about"][l]));
                 let sound = o["problems"].as_array().is_none_or(Vec::is_empty);
                 let t = Told { id: text(&a["id"]), about, steps, hash: text(&o["hash"]), sound };
@@ -206,7 +210,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
             if !about.is_empty() {
                 lines.push(about.to_string())
             }
-            lines.extend(told.steps.iter().enumerate().map(|(k, x)| format!("{}. {x}", k + 1)));
+            lines.extend(told.steps.iter().cloned());
             for (k, line) in lines.iter().enumerate() {
                 let w = ui.avail().w - 34.0;
                 let h = ui.draw.text.wrap(line, T11, w).height;

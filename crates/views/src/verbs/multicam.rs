@@ -222,6 +222,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         press(s, ui, n);
         return true;
     }
+    // what carries the number: an angle, a photo, an item of the pool
+    if let Some(n) = id.strip_prefix("number.").and_then(|n| n.parse::<usize>().ok()) {
+        if target(s).is_some() || !crate::photo_grid::number(s, ui, n) && !super::media::number(s, ui, n) {
+            press(s, ui, n)
+        }
+        return true;
+    }
     if let Some((_, n)) = GRID.iter().find(|x| x.0 == id) {
         crate::viewer::angles::set_grid(s, *n);
         let name = ui.cmds.label(id);

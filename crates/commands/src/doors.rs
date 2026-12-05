@@ -1,0 +1,335 @@
+//! What reaches into Pounce from outside of it, or out of it: devices, ports, scripts, recordings. Each is off until the person at this Mac has switched it on in
+//! the settings of this Mac. No project, preset or file of settings switches one on, and no agent, whatever its rights; an agent that operates the interface
+//! neither. Without a window a switch is a person's who says so at the terminal (`pounce call --allow connections`). The window says what is on.
+use crate::*;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Door {
+    Surfaces,
+    Osc,
+    Scripts,
+    Links,
+    Hooks,
+    Capture,
+    Remote,
+}
+use Door::*;
+pub const ALL: [Door; 7] = [Surfaces, Osc, Scripts, Links, Hooks, Capture, Remote];
+impl Door {
+    /// The setting (Settings › Connections).
+    pub fn id(self) -> &'static str {
+        ["control_surfaces", "osc", "scripts", "links", "hooks", "capture", "mcp_remote"][self as usize]
+    }
+    pub fn of(setting: &str) -> Option<Door> {
+        // (every name that a setting answers to: mcp.remote, control.surfaces)
+        let s = setting.trim().to_lowercase();
+        let s = s.strip_prefix("app.").unwrap_or(&s).replace('.', "_");
+        ALL.into_iter().find(|d| d.id() == s)
+    }
+    pub fn name(self) -> &'static str {
+        ["Control surfaces", "OSC", "Scripts", "Links and AppleScript", "Hooks", "Screen and camera recording", "Remote agents"][self as usize]
+    }
+    pub fn name_zh(self) -> &'static str {
+        ["控制设备", "OSC", "脚本", "链接与 AppleScript", "触发动作", "录屏与摄像头录制", "远程智能体"][self as usize]
+    }
+    fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
+/// **What this version does not have.** Shut for everybody and whatever the settings say: nothing goes through them, the commands that need them refuse, and the
+/// interface has no switch for them. What somebody has from before (scripts, hooks, pairings, names of devices) stays in its file, is not run and is not deleted.
+/// A door that is to be had again is taken out of here, and there is no other place.
+pub const HELD: &[Door] = &[Scripts, Hooks, Remote];
+/// The same of OSC that comes from other devices of the network. That of this Mac is there.
+const HELD_NETWORK: bool = true;
+static ALL_THERE: AtomicBool = AtomicBool::new(false);
+/// **For tests of what is held back:** from here on this process has all of it, as a version would that does not hold it back. Tests that start the program say
+/// `POUNCE_HELD=there` to it, which only a build with debug assertions listens to. Nothing else calls this (tests/b_mend38.rs looks).
+#[doc(hidden)]
+pub fn with_all() {
+    ALL_THERE.store(true, Ordering::Release)
+}
+fn all_there() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        static SAID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *SAID.get_or_init(|| std::env::var("POUNCE_HELD").is_ok_and(|v| v == "there")) {
+            return true;
+        }
+    }
+    ALL_THERE.load(Ordering::Acquire)
+}
+/// This version does not have it.
+pub fn held(d: Door) -> bool {
+    HELD.contains(&d) && !all_there()
+}
+/// Devices of the network may send OSC, where the person has named them.
+pub fn network() -> bool {
+    !HELD_NETWORK || all_there()
+}
+/// A setting that says something about what this version does not have.
+pub fn held_setting(id: &str) -> bool {
+    let s = id.trim().to_lowercase();
+    let s = s.strip_prefix("app.").unwrap_or(&s).replace('.', "_");
+    match &*s {
+        "osc_hosts" => !network(),
+        "mcp_remote_port" => held(Remote),
+        s => Door::of(s).is_some_and(held),
+    }
+}
+/// What a command needs that this version does not have. (What links and Shortcuts ask for is under `script` as well, and there.)
+pub fn held_call(tool: &str, op: &str) -> Option<Door> {
+    let d = match (tool, op) {
+        ("script", "intents" | "intent") => return None,
+        ("script", _) => Scripts,
+        ("hook", _) => Hooks,
+        ("remote", _) => Remote,
+        _ => return None,
+    };
+    held(d).then_some(d)
+}
+/// A command that this version has nothing of, or too little to tell of it.
+pub fn held_tool(tool: &str) -> bool {
+    held_call(tool, "").is_some()
+}
+/// Refused, whoever calls and whatever is said in the call.
+pub(crate) fn in_this_version(tool: &str, a: &Value) -> Result<()> {
+    if let Some(d) = held_call(tool, a["op"].as_str().unwrap_or("")) {
+        bail!("{} are not in this version of Pounce. Nothing was done", d.name())
+    }
+    let values = || a["values"].as_object().into_iter().flatten().chain(a["settings"].as_object().into_iter().flatten()).map(|x| x.0.as_str());
+    let its = match (tool, a["op"].as_str().unwrap_or("")) {
+        ("prefs", "set") => values().find(|k| held_setting(k)),
+        ("ui_control", "set_view") => values().find(|k| k.starts_with("app.") && held_setting(k)),
+        ("render", _) => values().find(|k| *k == "hooks" && held(Hooks)),
+        ("param_set", _) if a["target"].as_str().is_some_and(|t| t.starts_with("job:")) => values().find(|k| *k == "hooks" && held(Hooks)),
+        _ => None,
+    };
+    ensure!(its.is_none(), "the setting {} is for something that is not in this version of Pounce. Nothing was changed", its.unwrap_or_default());
+    Ok(())
+}
+type Told = Box<dyn Fn() + Send + Sync>;
+/// Which are open, what goes through each at this moment, and who is told when that changes.
+#[derive(Default)]
+pub struct Doors {
+    on: AtomicU32,
+    said: AtomicBool,
+    live: Mutex<std::collections::BTreeMap<Door, String>>,
+    told: RwLock<Vec<Told>>,
+}
+impl Doors {
+    pub fn open(&self, d: Door) -> bool {
+        self.on.load(Ordering::Acquire) & d.bit() != 0 && !held(d)
+    }
+    pub fn any(&self) -> bool {
+        ALL.into_iter().any(|d| self.open(d))
+    }
+    /// What the settings of this Mac say.
+    pub fn set(&self, open: &[Door]) {
+        let bits = open.iter().fold(0, |b, d| b | d.bit());
+        let first = !self.said.swap(true, Ordering::AcqRel);
+        if self.on.swap(bits, Ordering::AcqRel) != bits || first {
+            self.live.lock().retain(|d, _| bits & d.bit() != 0);
+            self.changed()
+        }
+    }
+    /// `f` is called when one is opened or closed, or what goes through one is another.
+    pub fn listen(&self, f: impl Fn() + Send + Sync + 'static) {
+        self.told.write().push(Box::new(f))
+    }
+    /// Something about one of them is another, though its words are the same.
+    pub fn told(&self) {
+        self.changed()
+    }
+    fn changed(&self) {
+        self.told.read().iter().for_each(|f| f())
+    }
+    /// What goes through it now, in words ("port 9000, 1 device"); empty: nothing.
+    pub fn tell(&self, d: Door, words: &str) {
+        let mut l = self.live.lock();
+        let was = l.get(&d).cloned().unwrap_or_default();
+        if was != words {
+            if words.is_empty() { l.remove(&d) } else { l.insert(d, words.into()) };
+            drop(l);
+            self.changed()
+        }
+    }
+    /// Those that are open, with what goes through them.
+    pub fn now(&self) -> Vec<(Door, String)> {
+        let l = self.live.lock();
+        ALL.into_iter().filter(|d| self.open(*d)).map(|d| (d, l.get(&d).cloned().unwrap_or_default())).collect()
+    }
+}
+/// What nobody but the person says: switching a door on, giving a right, a review, pairing a device, the answer to a question. Every command that needs it asks
+/// one of these two, and there is no other way to it.
+///
+/// The person at this Mac with their own hand: in the window, where no agent operates it and nothing that was set up earlier runs (a control, a macro, a script,
+/// a link; whoever set it up, the person did not say this now).
+pub fn person(app: &App, c: &Ctx) -> bool {
+    c.actor == "person" && app.activity.operated_by().is_empty()
+}
+/// The person at the terminal: what the session was started with (`began`), or the answer to a question there (`token`). Not what a script or a macro does in
+/// their name.
+pub fn typed(app: &App, c: &Ctx, began: &AtomicBool, token: &str) -> bool {
+    c.actor == "cli" && app.activity.way().is_none() && (began.load(Ordering::Relaxed) || !token.is_empty() && app.activity.granted("cli", token))
+}
+/// Names of what came in a file begin so: no program has such a name (`agent_name`).
+pub const IMPORTED: &str = "imported ";
+/// After that, of what nobody knows any more who has made it (`makers::unknown`).
+pub const UNKNOWN: &str = "unknown maker of ";
+/// What nobody knows who has made it.
+pub fn is_unknown(client: &str) -> bool {
+    client.strip_prefix(IMPORTED).is_some_and(|c| c.starts_with(UNKNOWN))
+}
+/// In whose name something runs that was set up earlier by `by`: the person's own in theirs. A program of the command line is told apart from the person where
+/// the window can ask them, and what came in a file belongs to nobody here: it has the name of that file and of what is in it (`makers::of_file`).
+pub(crate) fn in_name(app: &App, by: &str, file: &str) -> String {
+    let by = &*remote::as_paired(app, by);
+    match by {
+        "" => format!("agent:{IMPORTED}{UNKNOWN}{file}"),
+        "person" => "person".into(),
+        "cli" if !app.activity.gated() => "cli".into(),
+        "cli" => "agent:command line".into(),
+        x if x.starts_with("agent:") => x.into(),
+        x => format!("agent:{IMPORTED}{}", x.strip_prefix("import:").unwrap_or(file)),
+    }
+}
+/// What a program may call itself: names that Pounce gives to what has none are not among them (that of a device of another machine only takes away).
+pub fn agent_name(says: &str) -> String {
+    // (a + between two names says that both have made something: a name has none by itself)
+    let n = plain::name(&says.replace('+', " "), 200);
+    let low = n.to_lowercase();
+    if [IMPORTED.trim(), "command line", "applescript"].iter().any(|x| low.starts_with(x)) { format!("program {n}") } else { n }
+}
+/// It came in a file, whoever runs it.
+pub(crate) fn from_file(app: &App, actor: &str) -> bool {
+    actor.strip_prefix("agent:").is_some_and(|a| a.starts_with(IMPORTED)) || app.activity.behind(actor).iter().any(|a| a.starts_with(IMPORTED))
+}
+/// Something that goes on at this moment (a recording, a run) is ended by whoever has begun it (`by`: as `maker` says it, or the name of an agent; empty: the person), and by
+/// the person: no agent takes away what others are making.
+pub(crate) fn ends(app: &App, c: &Ctx, what: &str, by: &str) -> Result<()> {
+    let who = maker(app, c);
+    let names = |w: &str| activity::each(w.strip_prefix("agent:").unwrap_or(w)).map(str::to_string).collect::<Vec<_>>();
+    let theirs = by.is_empty() || makers::own(by);
+    ensure!(makers::own(&who) || !theirs && names(&who).iter().any(|n| names(by).contains(n)), "{what} was begun by {}: it is theirs to end. Nothing was done", if theirs { "the person at this Mac".into() } else { names(by).join(" and ") });
+    Ok(())
+}
+/// Who sets something up by this call, for `in_name`.
+pub(crate) fn maker(app: &App, c: &Ctx) -> String {
+    maker_of(app, c.actor)
+}
+pub(crate) fn maker_of(app: &App, actor: &str) -> String {
+    let by = made_by(app, actor);
+    remote::makes(app, &by);
+    by
+}
+fn made_by(app: &App, actor: &str) -> String {
+    let others = app.activity.behind(actor);
+    // (a script that the person has written and runs: what it makes is theirs)
+    if actor == "cli" && others.is_empty() && app.activity.own_script() {
+        return "person".into();
+    }
+    if let Some(who) = actor.strip_prefix("agent:") {
+        // (an agent that runs what others have set up has made it with them)
+        return others.iter().fold(format!("agent:{who}"), |by, o| both(&by, &format!("agent:{o}")));
+    }
+    match actor {
+        _ if !others.is_empty() => format!("agent:{}", others.join(activity::AND)),
+        // (in the name of the person, but not by their hand)
+        "person" if !app.activity.operated_by().is_empty() => "cli".into(),
+        who => who.into(),
+    }
+}
+/// What somebody (`old`) has made, and another one (`new`) has changed: the person's hand in it takes nothing from what an agent or a file has brought, and an
+/// agent's makes it theirs as well.
+pub(crate) fn both(old: &str, new: &str) -> String {
+    let own = |w: &str| makers::own(w) || w.is_empty();
+    let names = |w: &str| w.strip_prefix("import:").map(|f| format!("{IMPORTED}{f}")).or(w.strip_prefix("agent:").map(str::to_string)).unwrap_or(format!("{IMPORTED}{w}"));
+    match (own(old), own(new)) {
+        (true, true) if old.is_empty() => new.into(),
+        (_, true) => old.into(),
+        (true, false) => new.into(),
+        _ if old == new => old.into(),
+        _ => {
+            let mut l: Vec<String> = vec![];
+            for n in activity::each(&names(old)).chain(activity::each(&names(new))) {
+                if !l.iter().any(|x| x == n) {
+                    l.push(n.into())
+                }
+            }
+            format!("agent:{}", l.join(activity::AND))
+        }
+    }
+}
+/// A value that switches something on.
+fn turns_on(v: &Value) -> bool {
+    !matches!(v, Value::Bool(false) | Value::Null) && !v.as_str().is_some_and(|s| matches!(s.trim().to_lowercase().as_str(), "off" | "false" | "0" | "关")) && v.as_f64() != Some(0.0)
+}
+/// Settings that a call would switch on: nobody but the person does.
+pub(crate) fn only_the_person<'a>(app: &App, c: &Ctx, changes: impl Iterator<Item = (&'a String, &'a Value)>) -> Result<()> {
+    for (k, v) in changes {
+        let Some(d) = Door::of(k) else { continue };
+        if !turns_on(v) || app.doors.open(d) || person(app, c) {
+            continue;
+        }
+        ensure!(
+            typed(app, c, &app.may_open, &consent(d)),
+            "{} is off, and only the person at this Mac switches it on: Settings > Connections in the window{}. Nothing was changed",
+            d.id(),
+            if c.actor == "cli" { ", or pounce call at a terminal (without one: --allow connections)" } else { "; an agent cannot, and cannot ask for it" }
+        );
+    }
+    Ok(())
+}
+/// What a person at the terminal says yes to.
+pub fn consent(d: Door) -> String {
+    format!("open {}", d.id())
+}
+/// Settings that say who may come in, or what agents may do: from the command line with the person's word, as the switches themselves (a question at the terminal,
+/// or --allow connections).
+pub const LETS_IN: [&str; 7] = ["osc_hosts", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http"];
+/// What a change of such a setting is called where a person says yes to it. None: it is another setting, or lets nobody in.
+pub fn lets_in(setting: &str, v: &Value) -> Option<String> {
+    let s = setting.strip_prefix("app.").unwrap_or(setting).replace('.', "_");
+    let no = matches!(v, Value::Bool(false)) || v.as_str().is_some_and(|x| matches!(x.trim(), "refuse" | "off") || s == "osc_hosts" && x.trim().is_empty());
+    (LETS_IN.contains(&&*s) && !no).then(|| format!("{s} = {}", v.as_str().map_or(v.to_string(), str::to_string)))
+}
+impl App {
+    /// Refused while it is off, with where it is switched on.
+    pub fn through(&self, d: Door) -> Result<()> {
+        ensure!(!held(d), "{} are not in this version of Pounce. Nothing was done", d.name());
+        ensure!(self.doors.open(d), "{} {} off on this Mac (Settings > Connections, setting {}). Only the person at this Mac switches it on. Nothing was done", d.name(), if matches!(d, Scripts | Hooks | Surfaces | Remote | Links) { "are" } else { "is" }, d.id());
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn each_has_its_names_and_its_bit() {
+        with_all(); // what this version holds back is tested as if it were there
+        let mut seen = std::collections::HashSet::new();
+        for d in ALL {
+            assert!(seen.insert(d.id()) && seen.insert(d.name()) && !d.name_zh().is_empty());
+            assert_eq!(Door::of(d.id()), Some(d));
+            assert_eq!(Door::of(&format!("app.{}", d.id())), Some(d));
+        }
+        for (n, d) in [("mcp.remote", Remote), ("control.surfaces", Surfaces), ("app.Control.Surfaces", Surfaces), ("osc_hosts", Osc)] {
+            assert_eq!(Door::of(n), Some(d).filter(|_| n != "osc_hosts"), "{n}");
+        }
+        let x = Doors::default();
+        assert!(!x.any() && ALL.iter().all(|d| !x.open(*d)), "nothing is open by itself");
+        let n = Arc::new(AtomicU32::new(0));
+        let n2 = n.clone();
+        x.listen(move || _ = n2.fetch_add(1, Ordering::Relaxed));
+        x.set(&[Osc, Remote]);
+        assert!(x.open(Osc) && x.open(Remote) && !x.open(Scripts));
+        x.tell(Osc, "port 9000");
+        x.tell(Osc, "port 9000");
+        assert_eq!(x.now(), [(Osc, "port 9000".to_string()), (Remote, String::new())]);
+        x.set(&[Remote]);
+        assert_eq!(x.now(), [(Remote, String::new())], "what went through it is over");
+        assert_eq!(n.load(Ordering::Relaxed), 3);
+    }
+}

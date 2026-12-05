@@ -1,7 +1,7 @@
 //! What came otherwise, or not at all, when a document of another application was read or written (E-3, G-85): the number in a message, the list
 //! behind it. `pn_interchange` and `pn_commands` write the sentences, in English; every one of them has Chinese words here (a test reads their source).
 use super::words::Said;
-use crate::said::{fill, take};
+use crate::said::{fill, parts, take};
 use pn_model::schemas;
 use pn_ui::i18n::{Entry, Lang, lang, tr, trf};
 
@@ -249,6 +249,8 @@ const WHAT: &[(&str, &str)] = &[
     ("text with several styles: the first one is used for all of it", "多种样式的文字：全部使用第一种"),
     ("the last line lasts five seconds", "最后一行持续五秒"),
     ("the list states no frame rate", "列表没有写明帧率"),
+    ("a source counts its frames otherwise than the list", "某个源的帧计数方式与列表不同"),
+    ("sound without timecode: the list does not say which part of it is heard, it plays from its beginning", "没有时间码的声音：列表未说明使用哪一段，从开头播放"),
     ("the log states no frame rate", "日志没有写明帧率"),
     (
         "the media at the stated path is not the recording the document describes: it is used",
@@ -303,6 +305,8 @@ const WHAT: &[(&str, &str)] = &[
     ("clip volume", "片段音量"),
     ("comments", "批注"),
     ("notes of the timeline", "时间线的备注"),
+    ("gapless storyline", "无间隙主线"),
+    ("cues of ADR", "补录提示"),
     ("compound clips", "复合片段"),
     ("constant speed changes", "匀速变速"),
     ("crop keyframes", "裁切关键帧"),
@@ -310,6 +314,8 @@ const WHAT: &[(&str, &str)] = &[
     ("crops", "裁切"),
     ("curves and repeats of keyframes: written as keyframes of every frame", "关键帧的曲线和循环：按每帧写成关键帧"),
     ("curves of a grade", "调色的曲线"),
+    ("layers of a grade", "调色的节点层"),
+    ("layers of a grade: written as one correction", "调色的节点层：合并写成一个校正"),
     ("disabled clips", "停用的片段"),
     ("disabled parameters and keyframes", "停用的参数和关键帧"),
     ("dissolves", "溶解"),
@@ -324,6 +330,7 @@ const WHAT: &[(&str, &str)] = &[
     ("grade groups", "调色分组"),
     ("grade versions", "调色版本"),
     ("grades", "调色"),
+    ("layers of grades: as one correction (ASC_SOP, ASC_SAT)", "调色的节点层：合并写成一个校正（ASC_SOP、ASC_SAT）"),
     ("grades: only what a CDL can say is written (ASC_SOP, ASC_SAT)", "调色：只写出 CDL 能表达的内容（ASC_SOP、ASC_SAT）"),
     ("grading control '{}'", "调色控制“{0}”"),
     ("hidden tracks", "隐藏的轨道"),
@@ -470,7 +477,7 @@ const WHAT: &[(&str, &str)] = &[
     ("zoom", "缩放"),
     // of bins
     ("its colour settings (those of this project apply)", "其色彩设置（使用本项目的设置）"),
-    ("recipes (those of this project with their names apply)", "配方（使用本项目的同名配方）"),
+    ("recipes (those of this project with their names apply)", "工作流（使用本项目的同名工作流）"),
     ("transcripts of media that are here with their own words", "此处已有自己文字的媒体的转写"),
     ("{} setting '{}'", "{0} 的设置“{1}”"),
 ];
@@ -535,7 +542,7 @@ fn line(text: &str, side: Against) -> (Said, usize) {
         (n, true) => format!("{n}×"),
         (n, false) => format!("{n}× · {first}"),
     };
-    let known = lang() != Lang::Zh || words(what).is_some();
+    let known = lang() == Lang::En || words(what).is_some();
     let what = words(what).unwrap_or_else(|| what.to_string());
     let name = if side != Against::File && outcome.1 == "notes.dropped" { "notes.not_written" } else { outcome.1 };
     (Said { icon: outcome.2, name: tr(name).text.into(), at, what, goal: None, known }, count.max(1))
@@ -557,11 +564,11 @@ fn split(rest: &str) -> (&str, &str) {
 }
 /// In the language of the interface; None: it has no words.
 fn words(what: &str) -> Option<String> {
-    let (w, parts) = WHAT.iter().find_map(|w| Some((w, take(w.0, what)?)))?;
+    let (w, parts) = WHAT.iter().find_map(|w| Some((w, parts(w.0, what)?)))?;
     // a control of a grade by its own name
-    let named = |p: &str| if w.0.starts_with("grading control") { schemas::node().defs.iter().find(|d| d.en == p).map_or(p, |d| d.zh) } else { p }.to_string();
-    let parts: Vec<String> = parts.into_iter().map(named).collect();
-    Some(if lang() == Lang::Zh { fill(w.1, &parts) } else { what.to_string() })
+    let named = |p: &str| if w.0.starts_with("grading control") { schemas::node().defs.iter().find(|d| d.en == p).map_or(p, |d| pn_ui::i18n::pick(d.en, d.zh)) } else { p }.to_string();
+    let parts: Vec<String> = parts.iter().map(|p| named(p)).collect();
+    Some(if lang() == Lang::En { what.to_string() } else { fill(&crate::said::line(w.0, "", w.1), &parts) })
 }
 
 #[cfg(test)]

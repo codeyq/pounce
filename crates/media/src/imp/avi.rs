@@ -416,6 +416,23 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
                 None => ("dv", if pal { *b"dvcp" } else { *b"dvc " }),
             }
         }
+        b"FFV1" => {
+            // (RFC 9043 4.3: the configuration record of version 3 follows the BITMAPINFOHEADER)
+            if let Some(record) = s.format.get(40..).filter(|r| r.len() > 4) {
+                atoms.push(("glbl".to_string(), record.to_vec()));
+            }
+            pn_demux::apply_ffv1(&mut v, atoms.iter().find(|a| a.0 == "glbl").map(|a| a.1.as_slice()), &first);
+            ("ffv1", *b"FFV1")
+        }
+        b"CFHD" => {
+            let c = pn_demux::cineform_header(&first).context("not a sample of CineForm")?;
+            pn_demux::apply_cineform(&mut v, &c);
+            // the second picture of a group is no picture by itself: its sample begins with the type 1 (`SAMPLE_TYPE_FRAME` of the SDK)
+            for s in samples.iter_mut() {
+                s.sync = c.frames != 2 || r.read_some(s.offset, 4).get(..4) != Some(&[0, 1, 0, 1]);
+            }
+            ("cineform", *b"CFHD")
+        }
         b"V210" => {
             (v.bit_depth, v.chroma, v.interlaced) = (10, 422, s.fields == 2);
             ("v210", *b"v210")

@@ -50,7 +50,7 @@ pub(crate) struct NumCfg<'a> {
 }
 /// A number as it was given.
 pub(crate) fn digits(x: f64) -> String {
-    x.to_string().replace('-', "\u{2212}")
+    crate::num!("{x}").replace('-', "\u{2212}")
 }
 /// "-0.02" → "-.02".
 pub(crate) fn without_zero(s: &str) -> String {
@@ -59,7 +59,7 @@ pub(crate) fn without_zero(s: &str) -> String {
         None => ("", s),
     };
     match rest.strip_prefix('0') {
-        Some(r) if r.starts_with('.') => format!("{sign}{r}"),
+        Some(r) if r.starts_with(['.', ',']) => format!("{sign}{r}"),
         _ => s.to_string(),
     }
 }

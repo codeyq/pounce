@@ -47,7 +47,7 @@ impl Info {
         let mut path = path;
         let n = s.target_clips().len();
         if let (Some((Obj::Clip(_), name)), true) = (path.first_mut(), n > 1) {
-            *name = trf("desk.n_clips", &[("n", &n.to_string())]);
+            *name = s.clips_said(n);
         }
         let why = match s.target_why() {
             Why::Current => tr("desk.current").text.to_string(),

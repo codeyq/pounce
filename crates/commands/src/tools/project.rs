@@ -12,7 +12,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Structured project state: name, path, revision, unsaved flag, settings, color management, timelines, media counts, bins, render queue, active timeline, playhead. fields limits the sections returned (project, color, timelines, media, bins, history, jobs, cameras).",
             schema: || obj(json!({"fields": strs("Sections to return; default all except history."), "format": en(&["full", "compact"], "compact: bins and timelines as lines."), "max_tokens": int("Answer no longer than this; left_out says what is missing.")})), run: project_get }.into(),
         D { name: "project_settings", title: "Project settings", zh: "项目设置", core: true, ro: false, destr: false, idem: true, ops: &["get", "set"],
-            desc: "op=get reads, op=set changes project defaults and the settings of the active timeline. values: {name, notes, rate, size:[w,h], sample_rate: 48000, scaling: fit|fill|stretch|none (of pictures of another shape), decode: full|half|quarter (how large ProRes and RAW are decoded while this project plays, on this Mac; what is rendered is always whole, no step of the history), pixel_aspect (width of a pixel over its height: 1:1, 4:3, 1.5, pal_wide; size is in such pixels), monitoring: {loudness_lufs, true_peak} what the loudness meters aim at, lut_dirs:[..]} for the project and its new timelines, {timeline_rate, timeline_size:[w,h], timeline_pixel_aspect, timeline_sample_rate, start_timecode, drop_frame} for the timeline. Changing timeline_rate re-snaps clips to the new frame grid.",
+            desc: "op=get reads, op=set changes project defaults and the settings of the active timeline. values: {name, notes, rate, size:[w,h], sample_rate: 48000, scaling: fit|fill|stretch|none (of pictures of another shape), decode: full|half|quarter (how large ProRes, CineForm, JPEG 2000 and RAW are decoded while this project plays, on this Mac, CineForm and JPEG 2000 at most half; what is rendered is always whole, no step of the history), pixel_aspect (width of a pixel over its height: 1:1, 4:3, 1.5, pal_wide; size is in such pixels), monitoring: {loudness_lufs, true_peak} what the loudness meters aim at, lut_dirs:[..]} for the project and its new timelines, {timeline_rate, timeline_size:[w,h], timeline_pixel_aspect, timeline_sample_rate, start_timecode, drop_frame} for the timeline. Changing timeline_rate re-snaps clips to the new frame grid.",
             schema: || obj(json!({"values": free("Settings to change."), "timeline": tl_s()})), run: settings }.into(),
         D { name: "history", title: "Undo history", zh: "历史记录", core: true, ro: false, destr: false, idem: false, ops: &["list", "undo", "redo", "jump", "revert", "log", "export_log"],
             desc: "Undo/redo. op=undo(count?=1), redo(count?) of your own steps, list(limit?, actor?, state?), jump(index) over anybody's. state=true adds a hash of each state, which is the same whenever that step is the current one. Of one editor only: undo(actor, count?) takes back the last steps of a person or an agent (\"person\", \"agent:claude\") and keeps what others did since; revert(index) takes back one step; both refuse with the reason when later steps build on it, and can be rehearsed with dry_run. log lists every call of agents with arguments and result (actor?, tool?, changes?, failed?, limit?, before?, format=full) ; export_log(path, the same filters).",
@@ -218,6 +218,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             here(app);
             closely(app, c);
+            app.project_event("project.opened");
             let p = doc.snapshot();
             let mut o = json!({"rev": doc.revision(), "name": p.name, "path": p.path, "media": p.media.len(), "timelines": p.sequences.len(), "offline_media": p.media.values().filter(|m| m.offline).map(|m| json!({"id": mid(m.id), "path": m.path})).collect::<Vec<_>>()});
             kept.tell(&mut o);
@@ -272,6 +273,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             // single timelines have copies of their own, also without a window
             super::snapshots::keep_changed(&Project::default(), &doc.snapshot());
+            app.project_event("project.saved");
             let mut o = json!({"saved": path, "rev": doc.revision()});
             // (what others saved comes in with a save of a shared film: programs of custom nodes in it are from elsewhere)
             let code = super::comp_code::came_with(&before, &doc.snapshot());

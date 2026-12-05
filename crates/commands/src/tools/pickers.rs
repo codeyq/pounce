@@ -51,7 +51,7 @@ impl Wheels {
     }
 }
 /// Temperature and tint at which linear light `c` is neutral: the two logarithms of its ratios go to zero (Newton, in the limits of the sliders).
-fn neutral(g: Gamut, c: [f64; 3], limit: f64) -> [f64; 2] {
+pub(super) fn neutral(g: Gamut, c: [f64; 3], limit: f64) -> [f64; 2] {
     let off = |v: [f64; 2]| {
         let l = balance_matrix(g, 0.0, v[0] as f32, v[1] as f32).apply(c);
         [(l[0].max(1e-9) / l[1].max(1e-9)).ln(), (l[2].max(1e-9) / l[1].max(1e-9)).ln()]
@@ -88,7 +88,7 @@ fn graph_before_wheels(g: &Grade, node: Id) -> Grade {
     g
 }
 /// Mean light of a disc, in linear light of the node's space.
-fn light(px: &[[f32; 3]], (w, h): (u32, u32), xy: [f64; 2], size: f64, sp: ColorSpace) -> Option<[f64; 3]> {
+pub(super) fn light(px: &[[f32; 3]], (w, h): (u32, u32), xy: [f64; 2], size: f64, sp: ColorSpace) -> Option<[f64; 3]> {
     let (cx, cy, r) = (xy[0] * w as f64, xy[1] * h as f64, (size * 0.5 * h as f64).max(0.75));
     let (mut sum, mut n) = ([0f64; 3], 0.0);
     for y in (cy - r).floor().max(0.0) as u32..((cy + r).ceil() as u32).min(h) {

@@ -111,7 +111,7 @@ pub struct Offer {
 }
 /// "+0.8", "+0.7 to +0.8"
 fn amounts(v: &[(f32, f32)]) -> String {
-    let say = |x: f32| format!("{x:+.1}").replace('-', "\u{2212}");
+    let say = |x: f32| pn_ui::num!("{x:+.1}").replace('-', "\u{2212}");
     let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |m, x| (m.0.min(x.0), m.1.max(x.0)));
     if say(lo) == say(hi) { say(lo) } else { trf("suggest.range", &[("a", &say(lo)), ("b", &say(hi))]) }
 }

@@ -162,8 +162,12 @@ impl Writer<'_> {
     fn color(&mut self, c: &Clip, at: &str) -> Vec<String> {
         let Some(g) = &c.grade else { return vec![] };
         let d = cdl::of(g);
+        // (layers that are off change nothing, and what a CDL cannot say is left out with the rest)
+        let layers = g.layers.iter().any(|l| g.node(*l).is_some_and(|n| n.enabled));
         if !cdl::exact(g) {
             self.notes.approximated("grades: only what a CDL can say is written (ASC_SOP, ASC_SAT)", at);
+        } else if layers {
+            self.notes.approximated("layers of grades: as one correction (ASC_SOP, ASC_SAT)", at);
         }
         if d == cdl::Cdl::default() {
             return vec![];

@@ -57,8 +57,11 @@ impl<'a> Question<'a> {
         let w = 420.0;
         let tp = ui.draw.text.wrap(self.title, T15, w - 40.0);
         let bp = ui.draw.text.wrap(self.body, T12, w - 40.0);
-        let h = 20.0 + tp.height + 10.0 + bp.height + 20.0 + dim::CTL + 20.0;
         let s = ui.screen();
+        // what is said is seen whole: by scrolling where it is longer than the window
+        let around = 20.0 + tp.height + 10.0 + 20.0 + dim::CTL + 20.0;
+        let body = bp.height.min((s.h - dim::TOP - dim::BOTTOM - around - 40.0).max(60.0));
+        let h = around + body;
         let y = dim::TOP + ((s.h - dim::TOP - dim::BOTTOM - h) * 0.35).round().max(0.0);
         let r = rect(((s.w - w) * 0.5).round(), y, w, h);
         let mut out = None;
@@ -77,7 +80,15 @@ impl<'a> Question<'a> {
             let tr = c.cut_t(tp.height);
             ui.draw.text_wrapped(tr, self.title, T15, t.text_1, Align::Left, 0);
             c.cut_t(10.0);
-            ui.draw.text_wrapped(c, self.body, T12, t.text_2, Align::Left, 0);
+            if body < bp.height {
+                c.cut_b(20.0);
+                ScrollArea::vertical("body").show(ui, c, |ui| {
+                    let r = ui.alloc_fill(bp.height);
+                    ui.draw.text_wrapped(r, self.body, T12, t.text_2, Align::Left, 0)
+                });
+            } else {
+                ui.draw.text_wrapped(c, self.body, T12, t.text_2, Align::Left, 0);
+            }
             ui.row_right_in(row, |ui| {
                 if Button::new(self.safe).primary().show(ui).clicked {
                     out = Some(Reply::Safe);
@@ -219,7 +230,7 @@ impl Palette {
         } else {
             0
         };
-        let esc = ui.input.take(Mods::NONE, Key::Escape);
+        let esc = ui.input.take(Mods::NONE, Key::Escape) || ui.keys_end(fid);
         let rows = Self::rows(ui, &st, extra);
         let calc = st.query.strip_prefix('=').and_then(|q| crate::core::value::parse_number(q, 0.0, ""));
         let n = rows.len();
@@ -457,7 +468,7 @@ impl Palette {
 }
 fn trim_num(v: f64) -> String {
     let s = format!("{v:.6}");
-    s.trim_end_matches('0').trim_end_matches('.').replace('-', "−")
+    crate::i18n::digits(s.trim_end_matches('0').trim_end_matches('.').replace('-', "−"))
 }
 /// First letters of the pinyin of Han text ("分割片段" → "fgpd").
 pub fn latin_initials(s: &str) -> String {

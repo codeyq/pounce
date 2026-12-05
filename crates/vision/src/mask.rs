@@ -12,11 +12,21 @@ use std::sync::Arc;
 
 mod finish;
 mod named;
+mod parts;
+mod photo;
 mod segment;
 pub use finish::{Plate, finish};
 pub use named::{Named, asked, named};
 pub use segment::{Follower, SegmentOptions, pick, segment, subject_at};
+pub(crate) use segment::{covered as covers, witnesses as seen_people};
 
+/// From a place to a piece of a line.
+pub fn away(q: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (d, e) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
+    let n = d[0] * d[0] + d[1] * d[1];
+    let k = if n > 0.0 { ((e[0] * d[0] + e[1] * d[1]) / n).clamp(0.0, 1.0) } else { 0.0 };
+    (e[0] - d[0] * k).hypot(e[1] - d[1] * k)
+}
 /// 8-bit coverage picture.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mask {
@@ -118,6 +128,17 @@ pub enum Subject {
     Faces,
     /// Points of a surface that bends: numbers (`surface`).
     Surface,
+    /// Parts of faces, one mask per face (`parts`).
+    FaceSkin,
+    Eyes,
+    Brows,
+    Lips,
+    Teeth,
+}
+impl Subject {
+    pub fn of_face(self) -> bool {
+        matches!(self, Subject::FaceSkin | Subject::Eyes | Subject::Brows | Subject::Lips | Subject::Teeth)
+    }
 }
 impl From<pn_model::OutlineOf> for Subject {
     fn from(o: pn_model::OutlineOf) -> Subject {
@@ -129,6 +150,11 @@ impl From<pn_model::OutlineOf> for Subject {
             pn_model::OutlineOf::Sky => Subject::Sky,
             pn_model::OutlineOf::Faces => Subject::Faces,
             pn_model::OutlineOf::Surface => Subject::Surface,
+            pn_model::OutlineOf::FaceSkin => Subject::FaceSkin,
+            pn_model::OutlineOf::Eyes => Subject::Eyes,
+            pn_model::OutlineOf::Brows => Subject::Brows,
+            pn_model::OutlineOf::Lips => Subject::Lips,
+            pn_model::OutlineOf::Teeth => Subject::Teeth,
         }
     }
 }
@@ -166,6 +192,8 @@ pub fn faces() -> pn_model::Outline {
 pub fn sky() -> pn_model::Outline {
     open(pn_model::OutlineOf::Sky, 960)
 }
+/// Longest side of the masks of photographs: they are looked at pixel by pixel, and there is one picture of each.
+pub const PHOTO: u32 = 3072;
 pub fn open(of: pn_model::OutlineOf, size: u32) -> pn_model::Outline {
     pn_model::Outline { of, first: 0, last: -1, size, ..Default::default() }
 }
@@ -186,6 +214,32 @@ pub fn pieces(o: &pn_model::Outline, first: i64, last: i64) -> Vec<pn_model::Out
         return vec![o.clone()];
     }
     (first.max(0) / PIECE..=last.max(0) / PIECE).map(|k| piece(o, k * PIECE)).collect()
+}
+/// Another file has taken the place of a recording (fingerprints `from` and `to`; `by`: how many frames later a picture is in it, below 0 where it was cut in front):
+/// what was found for `old` is found for `new`, the same outline in its frames, and nothing is looked for again. An outline without frames of its own has those of
+/// `span` (of the new file). What there is none of, or only a part, is made again when it is asked for.
+pub fn follow((from, old): (u64, &pn_model::Outline), (to, new): (u64, &pn_model::Outline), stream: u32, by: i64, span: (i64, i64)) -> Result<()> {
+    for o in pieces(new, span.0, span.1) {
+        if file(to, stream, &o).is_file() {
+            continue;
+        }
+        let mut t: Option<MaskTrack> = None;
+        for was in pieces(old, o.first - by, o.last - by) {
+            let Ok(mut x) = MaskTrack::load(&file(from, stream, &was), from) else { continue };
+            (x.media, x.first) = (to, x.first + by);
+            let x = x.within(o.first, o.last);
+            match &mut t {
+                None => t = Some(x),
+                Some(t) if t.first + t.len() as i64 == x.first && (t.w, t.h) == (x.w, x.h) => t.frames.extend(x.frames),
+                Some(_) => {}
+            }
+        }
+        // (a piece that begins later than it should has a part that nobody has looked at)
+        if let Some(t) = t.filter(|t| t.first <= o.first.max(0)) && (!is_open(new) || t.first + t.len() as i64 > o.last.min(span.1)) {
+            t.keep(&o)?
+        }
+    }
+    Ok(())
 }
 /// `make` of a piece; that nobody is in it is an answer too.
 pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<MaskTrack> {
@@ -291,6 +345,22 @@ impl MaskTrack {
     }
     pub fn covers(&self, frame: i64) -> bool {
         frame >= self.first && frame < self.first + self.frames.len() as i64
+    }
+    /// The same of pictures that were turned by so many quarters clockwise. `media`: what those are known by.
+    pub fn turned(&self, media: u64, quarters: u16) -> MaskTrack {
+        let (w, h) = if quarters % 2 == 1 { (self.h, self.w) } else { (self.w, self.h) };
+        let mut out = MaskTrack::new(media, self.stream, self.subject, self.instance, self.first, w, h);
+        for m in (self.first..).take(self.len()).map_while(|f| self.get(f)) {
+            let from = |x: u32, y: u32| match quarters % 4 {
+                1 => (y, w - 1 - x),
+                2 => (w - 1 - x, h - 1 - y),
+                3 => (h - 1 - y, x),
+                _ => (x, y),
+            };
+            let v = (0..w * h).map(|i| { let (x, y) = from(i % w, i / w); m.v[(y * m.w + x) as usize] }).collect();
+            out.push(&Mask { w, h, v })
+        }
+        out
     }
     /// The masks of some of the frames.
     pub fn within(&self, first: i64, last: i64) -> MaskTrack {

@@ -249,6 +249,7 @@ mod tests {
     /// be empty has to say so in `MAY_BE_EMPTY`.
     #[test]
     fn an_empty_name_names_nothing() {
+        crate::doors::with_all(); // what this version holds back is tested as if it were there
         let app = App::new(pn_engine::Engine::new());
         let rev = app.engine.doc.revision();
         let (mut n, mut free, mut bad) = (0, std::collections::BTreeSet::new(), vec![]);

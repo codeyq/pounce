@@ -35,6 +35,8 @@ pub struct RenderOpts {
     /// For somebody who watches: what is not ready yet (a stabilisation being solved) is drawn as it was before, and `steady::when_ready` says when
     /// it can be drawn again. Otherwise rendering waits for it.
     pub live: bool,
+    /// It is for somebody who watches, though it is drawn ahead: what they asked to be shown is in it (`broadcast_show`). Such a picture is never delivered.
+    pub marks: bool,
     /// Skip node graphs (transforms/LUT pipeline still apply).
     pub bypass_grades: bool,
     /// Skip color management entirely: show raw code values.
@@ -83,6 +85,7 @@ impl RenderOpts {
             quality: Quality::Normal,
             exact: false,
             live: false,
+            marks: false,
             bypass_grades: false,
             raw: false,
             proxy: false,
@@ -386,7 +389,16 @@ pub struct Plan {
     /// The multicam clip this timeline is shown by, when its grade stands in place of that of the recordings, and its time.
     pub(crate) over: Option<(ClipRef, Time)>,
 }
+/// The small copy has what is shown: of a recording that grows (media-growing) it has what there was when it was made, and what came since is that of the recording.
+fn reaches(m: &MediaItem, t: Time) -> bool {
+    let grows = m.growing || m.replaced.as_ref().is_some_and(|r| r.grew().is_some());
+    !grows || m.offline || pn_media::lasts(std::path::Path::new(m.proxy())).is_none_or(|d| t < d)
+}
 impl Plan {
+    /// Its legal range reaches beyond black and white: what lies there is in the codes that are written.
+    pub fn reaches_beyond(&self) -> bool {
+        self.ends.as_ref().and_then(|e| e.legal).is_some_and(|l| l.range[1] > 1.0)
+    }
     /// What it is drawn into. Where no kernel ends in it (`Renderer::render`: the effects or the transition of the only thing there is) the GPU keeps it
     /// compressed.
     pub fn target(&self, q: &pn_gpu::Queue, f: pn_gpu::Fmt) -> pn_gpu::Tex {
@@ -435,7 +447,7 @@ impl Plan {
             working: find_space(&p.color.working).map_or(DAVINCI, |d| d.space),
             drt: Drt::parse(&p.color.drt),
             peak: display_peak(&own, out, o.peak_nits),
-            ends: crate::ends::Ends::of(&p.color, out).filter(|_| depth == 0 && !holds_scene(out) && !o.raw && !o.unfinished && o.key.is_none()),
+            ends: crate::ends::Ends::of(&p.color, out).filter(|_| depth == 0 && !holds_scene(out) && !o.raw && !o.unfinished && o.key.is_none()).map(|e| e.marked((o.live || o.marks) && p.color.broadcast_show)),
             items: vec![],
             texts: 0,
             needs: vec![],
@@ -811,7 +823,9 @@ impl Plan {
                         _ => 0,
                     };
                     let otherwise = otherwise || eye > 0;
-                    let proxy = self.opts.proxy && !otherwise && !m.proxy().is_empty();
+                    let shown =
+                        hole.map_or_else(|| self.project.shown(c, tr.kind, t), |(h, how)| h.shown(&self.project, c, tr.kind, t, how));
+                    let proxy = self.opts.proxy && !otherwise && !m.proxy().is_empty() && reaches(m, shown.t);
                     let light = if self.opts.optimised && !otherwise && !proxy && c.stream == 0 { crate::optimised::of(m.info.fingerprint) } else { None };
                     let (path, proxy) = match light {
                         Some(f) => (f, true),
@@ -820,8 +834,6 @@ impl Plan {
                     stand_in = proxy.then(|| path.as_str().into());
                     let v = m.info.video.get(c.stream as usize).or(m.info.video.first());
                     let timed = v.filter(|v| !still && v.rate.fps() > 0.0);
-                    let shown =
-                        hole.map_or_else(|| self.project.shown(c, tr.kind, t), |(h, how)| h.shown(&self.project, c, tr.kind, t, how));
                     let wanted = Need {
                         clip: c.id,
                         media: m.id,
@@ -838,12 +850,15 @@ impl Plan {
                         decode: Decode { eye, ..if proxy { Decode::default() } else if m.is_raw_movie() { Decode { raw: Default::default(), ..m.source() } } else { m.source() } },
                         levels: m.range_override,
                         view: Default::default(),
-                        scale: if timed.is_some_and(|v| !v.raw && !v.interlaced && m.fields(v).is_none() && m.decode.pulldown == 0 && v.codec.starts_with("prores")) { self.opts.decode.max(1) } else { 1 },
+                        scale: if timed.is_some_and(|v| !v.raw && !v.interlaced && m.fields(v).is_none() && m.decode.pulldown == 0 && (v.codec.starts_with("prores") || v.codec == "cineform")) { self.opts.decode.max(1) } else { 1 },
                     };
+                    let mut wanted = wanted;
+                    if let Some(v) = v.filter(|v| self.seq.album && still && v.raw && !proxy) {
+                        wanted.decode.raw.reduce = wanted.decode.raw.reduce.max(self.enough(c, lt, v))
+                    }
                     // proxies are rendered, so they are progressive
                     let film = timed.filter(|_| !proxy).and_then(|v| Some((v, m.film(v)?)));
                     let fields = timed.filter(|_| !proxy && film.is_none()).and_then(|v| Some((v, m.fields(v)?)));
-                    let mut wanted = wanted;
                     let mut other = None;
                     if let Some((v, (p, _))) = film {
                         let (a, b) = p.at(shown.t, v.rate);
@@ -972,7 +987,7 @@ impl Plan {
         };
         l.deep = self.deep(&l);
         l.sharp = self.sharp(&l, c);
-        if !echo && !self.opts.bypass_grades && !self.opts.raw {
+        if !echo {
             self.external(tr, c, &mut l, t, depth)
         }
         for f in c.fx.iter().filter(|f| f.enabled && f.composed()) {
@@ -999,12 +1014,17 @@ impl Plan {
         let n = self.needs[blend.filter(|b| b.1 > 0.5).map_or(need, |b| b.0)].clone();
         Some((self.need(Need { path: m.path.clone(), stream: pn_model::around::DEPTH | track, decode: Decode::default(), levels: None, view: Default::default(), scale: 1, ..n }), far))
     }
-    /// The external mattes of the nodes of a layer: frame by frame beside its own picture, and where that lies.
+    /// The external mattes of the nodes of a layer and the second pictures of its effects: frame by frame beside its own picture, and where that lies.
     fn external(&mut self, tr: &TrackRef, c: &ClipRef, l: &mut Layer, t: Time, depth: u32) {
-        let Some(g) = l.grade.clone() else { return };
-        for n in g.nodes.iter().filter(|n| n.enabled) {
-            let Some(m) = pn_model::mattes::matte(n).and_then(|id| self.project.media.get(&id)).filter(|m| m.info.has_video() && !m.offline).cloned() else { continue };
-            let timed = pn_model::mattes::beside(&self.project, c, &m, n.params.i(schemas::node(), schemas::np::MATTE_OFFSET, l.graded.1) as i64);
+        let seconds = c.fx.iter().filter(|f| f.enabled).filter_map(|f| Some((f.id, pn_model::mattes::second(f)?, 0, crate::fx::second_is_data(&f.kind))));
+        let mut list: Vec<_> = seconds.collect();
+        if let Some(g) = l.grade.as_ref().filter(|_| !self.opts.bypass_grades && !self.opts.raw) {
+            let offset = |n: &pn_model::Node| n.params.i(schemas::node(), schemas::np::MATTE_OFFSET, l.graded.1) as i64;
+            list.extend(g.nodes.iter().filter(|n| n.enabled).filter_map(|n| Some((n.id, pn_model::mattes::matte(n)?, offset(n), true))))
+        }
+        for (of, media, offset, data) in list {
+            let Some(m) = self.project.media.get(&media).filter(|m| m.info.has_video() && !m.offline).cloned() else { continue };
+            let timed = pn_model::mattes::beside(&self.project, c, &m, offset);
             let kept = ["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "fit", "filter", "distort", "stab_strength", "stab_zoom"];
             let mut video = c.video.clone();
             let gone: Vec<String> = video.iter().map(|p| p.id.to_string()).filter(|i| !kept.contains(&i.as_str()) && !i.starts_with("input_")).collect();
@@ -1020,9 +1040,11 @@ impl Plan {
             }
             if let Some(mut x) = self.layer_at(tr, &Arc::new(k), t, depth, true, None) {
                 // as it is in the file: a key does not depend on the output
-                x.pipeline = ColorPipeline { mode: PipelineMode::Bypass, ..Default::default() };
+                if data {
+                    x.pipeline = ColorPipeline { mode: PipelineMode::Bypass, ..Default::default() }
+                }
                 (x.grade, x.opacity, x.blend) = (None, 1.0, 0);
-                l.mattes.push((n.id, Arc::new(x)))
+                l.mattes.push((of, Arc::new(x)))
             }
         }
     }
@@ -1046,6 +1068,20 @@ impl Plan {
     }
     /// What a vector graphic is drawn anew for where it is seen larger than it is by itself: the part of it that is in the frame, as large as it is
     /// seen there (in steps of the root of two, in parts of it that are halves of halves: what moves is not drawn anew with every frame).
+    /// By how much smaller camera RAW of an album can be developed where it is looked at, without being enlarged: it takes a fraction of the time and of the memory.
+    /// What is written is made of all its pixels.
+    fn enough(&self, c: &Clip, lt: Time, v: &VideoStream) -> u8 {
+        // a viewer in a window; not smaller, or every other size of it would be developed anew
+        const LEAST: f64 = 2880.0;
+        if self.opts.exact || self.opts.quality == Quality::High {
+            return 1;
+        }
+        let (w, h) = (v.width as f64, v.height as f64);
+        let g = geometry(c, lt, w, h, &self.seq, self.opts.w, self.opts.h);
+        let zoom = crate::sizing::Sizing::input(c, lt).map_or(1.0, |x| x.zoom[0].abs().max(x.zoom[1].abs()).max(1.0));
+        let seen = g.size.0.max(g.size.1) * zoom;
+        if g.persp || !seen.is_finite() { 1 } else { (w.max(h) / seen.max(LEAST)).clamp(1.0, 16.0) as u8 }
+    }
     pub(crate) fn sharp(&mut self, l: &Layer, c: &Clip) -> Option<Sharp> {
         let Content::Frame { need, blend: None } = l.content else { return None };
         let (m, n) = (l.media.as_ref()?, self.needs.get(need)?);
@@ -1231,7 +1267,7 @@ impl Plan {
         Rendering { drt: self.drt, peak: self.peak, white: self.project.color.paper_white, contrast: self.project.color.contrast, limit: crate::ends::limit_of(&self.project.color, self.out) }
     }
     /// The rendering of a layer's light. SDR white is where its camera clips (`Transfer::sensor_clip`, moved by the exposure of the media).
-    pub(crate) fn rendering_of(&self, l: &Layer, from: Gamut) -> DrtParams {
+    pub fn rendering_of(&self, l: &Layer, from: Gamut) -> DrtParams {
         let gain = l.media.as_ref().map_or(1.0, |m| (m.exposure as f64).exp2());
         let clip = match &l.content {
             Content::Comp(c) => c.space.clip,

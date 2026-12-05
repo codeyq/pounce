@@ -1,0 +1,291 @@
+//! Control surfaces as a command: what is there, which control does what, learning one, profiles.
+use super::*;
+use crate::control::map::{self, Binding, MODES, Mode};
+use crate::control::{Protocol, osc};
+use crate::doors::Door;
+use std::time::Duration;
+
+pub(super) fn tools() -> Vec<ToolDef> {
+    vec![
+        D { name: "device", title: "Control surfaces", zh: "控制设备", core: false, ro: false, destr: false, idem: false, ops: &["list", "state", "midi_map", "hid_map", "osc_map", "unmap", "learn", "protocol", "page", "remove", "export", "import", "discover", "timecode", "allow", "refuse"],
+            desc: "Control surfaces: MIDI (plain, Mackie Control, HUI), HID (jog wheels, macro pads, game controllers, 3D mice), OSC. No device is opened and no port before the person at this Mac has switched it on (Settings > Connections: control_surfaces, osc); an agent cannot. op=list devices, profiles, what each control does ; state which controls were moved last, OSC addresses that nothing listens to, problems ; midi_map(control, param or command) a control of a MIDI device (midi:X-Touch/cc/1/16, of any device midi:*/cc/1/16; kinds cc, note, pitch, pressure, program with the channel 1 to 16, or the names of a desk: fader/1, knob/1, f/1) ; hid_map(device, control, command or param) (hid:ShuttleXpress/dial, button/3, x, wheel) ; osc_map(control = /master/volume, param or command) ; with learn=true instead of a control: the next control that is moved ; unmap(control) ; learn(stop=true) ends it ; protocol(device, protocol: mcu|hui|midi) ; page(profile, page) the page of the window that a profile holds on ; remove(profile) ; export(profile, path), import(path) ; discover(seconds) OSC programs that are announced on this Mac or, where hosts of the network are allowed, there. param: an address (track:A1.volume, node:12/3.gain[0]) or what is meant at the moment: selected.opacity (the chosen clip), node.exposure (the chosen node), strip:3.volume (third strip of the bank). command: a tool with args, a command of the interface (cut.split), or a word: play, stop, play_stop, rewind, forward, to_start, to_end, jog, shuttle, bank_left, bank_right, channel_left, channel_right, record. mode: absolute, pickup (no jump), relative (127 = one back), relative_sign, relative_offset, counter, rate (how far it is held), toggle, hold, press. One gesture is one undo step; values go back to MIDI controls that can show them and to OSC. What an agent puts on a control runs in its name. Without a mapping: /pounce/play, /stop, /goto, /timecode, /strip/1/volume, /pan, /mute, /solo, /master/volume. Transport for programs on this Mac: lines on TCP at the port of OSC (play [speed], stop, goto TIME, timecode, state, help). op=timecode(mode, source, device, channel, offset, freewheel): mode=chase follows time code that comes in, source=ltc from a channel of an input device (device: its identifier, audio_record op=devices; default the system's) or source=mtc from a MIDI device; the transport plays where the code is plus offset (frames of the timeline), runs on for freewheel frames (default 15) when it stops coming, then stops ; mode=generate source=mtc sends MIDI time code of the transport to a MIDI device (LTC goes out of a track: the generator ltc) ; mode=off ends both ; without mode: what holds (state locking, locked, freewheel, off) and what goes out. To follow LTC is to open an input: an agent needs the right to record for it. allow(device), refuse(device): the person's answer about an HID device; none is opened before it.",
+            schema: || obj(json!({"control": st("Control: midi:X-Touch/cc/1/16, dial, /master/volume."), "device": st("Device, as list names it."), "param": st("Address of a parameter."), "command": st("Tool, command of the interface, or word of the transport."), "args": free("Arguments of the tool."), "mode": en(&MODES.iter().copied().chain(["chase", "generate", "off"]).collect::<Vec<_>>(), "How the control is meant; timecode: chase, generate or off."), "min": num("Value at the lowest place."), "max": num("Value at the highest place."), "step": num("What one step is: share of the whole way; jog: frames."), "profile": st("Profile (default: Controls)."), "page": en(&["all", "media", "edit", "color", "audio", "deliver"], "Page that the profile holds on."), "learn": boolean("The next control that is moved."), "stop": boolean("learn: end it."), "seconds": num("learn: how long it waits; discover: how long it looks."), "protocol": en(&["mcu", "hui", "midi"], "What the device speaks."), "path": st("File (.json)."), "overwrite": boolean("Replace a file that is there."), "source": en(&["ltc", "mtc"], "timecode: LTC of an input, MIDI time code."), "channel": int("timecode: channel of the input that carries LTC, from 1."), "offset": int("timecode: frames of the timeline added to the code."), "freewheel": int("timecode: frames that it runs on without code (default 15).")})), run }.into(),
+    ]
+}
+const PROFILE: &str = "Controls";
+/// The whole name of the control that a call means.
+fn control_of(kind: &str, a: &Value) -> String {
+    let control = a["control"].as_str().unwrap_or("").trim();
+    let k = kind.trim_end_matches("_map");
+    let want = format!("{k}:");
+    match k {
+        _ if control.is_empty() || control.starts_with(&want) => control.into(),
+        "osc" => format!("osc:{control}"),
+        _ => format!("{want}{}/{control}", a["device"].as_str().unwrap_or("*").trim_start_matches(&*want).trim()),
+    }
+}
+/// What the person has put there themselves and a call would change or take: the name of the control, of the profile, of the device. (A control that is learnt is
+/// looked at when it is moved.)
+pub(crate) fn theirs(app: &App, a: &Value) -> Option<String> {
+    let f = app.control.kept().ok()?;
+    let s = |k: &str| a[k].as_str().unwrap_or("").trim();
+    match a["op"].as_str().unwrap_or("") {
+        op @ ("midi_map" | "hid_map" | "osc_map") => f.theirs(&control_of(op, a)).map(|b| b.control.clone()),
+        "unmap" => f.profiles.iter().filter(|p| s("profile").is_empty() || p.name == s("profile")).flat_map(|p| &p.bindings).find(|b| b.own() && b.control == s("control")).map(|b| b.control.clone()),
+        "remove" | "page" => {
+            let name = if s("profile").is_empty() { PROFILE } else { s("profile") };
+            f.profiles.iter().find(|p| p.name == name && p.bindings.iter().any(Binding::own)).map(|p| p.name.clone())
+        }
+        "protocol" => {
+            let d = s("device").trim_start_matches("midi:");
+            (f.protocols.contains_key(d) && !f.protocols_by.contains_key(d)).then(|| d.to_string())
+        }
+        _ => None,
+    }
+}
+fn binding(app: &App, a: &Args, c: &Ctx) -> Result<Binding> {
+    let kind = a.op();
+    let control = a.str("control").unwrap_or("").trim();
+    let want = format!("{}:", kind.trim_end_matches("_map"));
+    let other = ["midi:", "hid:", "osc:"].iter().any(|k| *k != want && control.starts_with(k));
+    ensure!(!other, "{kind} is for controls of {want}, not '{control}'");
+    let control = control_of(kind, a.raw());
+    Ok(Binding {
+        control,
+        param: a.str("param").unwrap_or("").trim().into(),
+        command: a.str("command").unwrap_or("").trim().into(),
+        args: a.get("args").cloned().unwrap_or_default(),
+        mode: a.str("mode").map(Mode::parse).transpose()?.unwrap_or_default(),
+        min: a.f64("min"),
+        max: a.f64("max"),
+        step: a.f64("step"),
+        by: crate::doors::maker(app, c),
+        means: a.get("args").map(|x| crate::meant::of(app, a.str("command").unwrap_or("").trim(), x)).unwrap_or_default(),
+    })
+}
+/// The page that a profile holds on; every page is none.
+fn page<'a>(a: &'a Args) -> Option<&'a str> {
+    a.str("page").map(|p| if p == "all" { "" } else { p })
+}
+fn shown(f: &map::File) -> Value {
+    json!(f.profiles.iter().map(|p| json!({"profile": p.name, "page": if p.page.is_empty() { json!("all") } else { json!(p.page) }, "controls": p.bindings.iter().map(|b| serde_json::to_value(map::Binding { means: Default::default(), ..b.clone() }).unwrap_or_default()).collect::<Vec<_>>()})).collect::<Vec<_>>())
+}
+fn on(app: &App) -> Value {
+    json!({"control_surfaces": app.doors.open(Door::Surfaces), "osc": app.doors.open(Door::Osc)})
+}
+fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    let s = &app.control;
+    let profile = a.str("profile").map(str::trim).filter(|p| !p.is_empty()).unwrap_or(PROFILE);
+    ensure!(profile.chars().count() <= 60, "the name of a profile has up to 60 letters");
+    Ok(match a.op() {
+        "list" => {
+            let f = s.kept()?;
+            let mut o = s.state();
+            for k in ["moved", "unknown_addresses", "learnt", "learning"] {
+                o.as_object_mut().map(|m| m.shift_remove(k));
+            }
+            o["on"] = on(app);
+            o["protocols"] = json!(f.protocols);
+            o["profiles"] = shown(&f);
+            o
+        }
+        "state" => {
+            let mut o = s.state();
+            o["on"] = on(app);
+            o
+        }
+        op @ ("midi_map" | "hid_map" | "osc_map") => {
+            let mut b = binding(app, a, c)?;
+            let learn = a.bool("learn") == Some(true);
+            ensure!(learn != !b.control.is_empty(), "either control, or learn=true: the next one that is moved");
+            if learn {
+                let door = if op == "osc_map" { Door::Osc } else { Door::Surfaces };
+                app.through(door)?;
+                // everything else about it is right
+                let mut x = b.clone();
+                x.control = if op == "osc_map" { "osc:/x".into() } else { "midi:*/cc/1/1".into() };
+                x.check()?;
+                let t = a.f64("seconds").unwrap_or(20.0);
+                ensure!((1.0..=120.0).contains(&t), "seconds: 1 to 120");
+                s.learn(b, profile, page(a).unwrap_or(""), Duration::from_secs_f64(t));
+                return Ok(json!({"learning": true, "seconds": t, "note": "the next control that is moved gets it; device(op=state) says which one it was"}).into());
+            }
+            b.check()?;
+            s.bind(b.clone(), profile, page(a))?;
+            // what it would move now, if it can be said
+            let mut o = json!({"mapped": map::Binding { means: Default::default(), ..b.clone() }, "profile": profile});
+            if b.by.starts_with("agent:") && !b.command.is_empty() {
+                o["runs_as"] = json!(b.by)
+            }
+            if !b.own() && s.by_itself(&b.control) {
+                o["note"] = json!("this control works without a mapping, and goes on as it does: only what the person at this Mac puts there takes its place")
+            }
+            o
+        }
+        "unmap" => {
+            let x = a.need("control")?.trim();
+            let n = s.change(|f| {
+                let mut n = 0;
+                for p in f.profiles.iter_mut().filter(|p| a.str("profile").is_none_or(|x| p.name == x)) {
+                    let k = p.bindings.len();
+                    p.bindings.retain(|b| b.control != x);
+                    n += k - p.bindings.len()
+                }
+                ensure!(n > 0, "nothing is on '{x}'; device(op=list) shows what is");
+                Ok(n)
+            })?;
+            json!({"removed": n})
+        }
+        "learn" => {
+            ensure!(a.bool("stop") == Some(true), "learn: stop=true ends it; midi_map, hid_map and osc_map with learn=true begin it");
+            json!({"learning": false, "was": s.forget_learn()})
+        }
+        "protocol" => {
+            let d = a.need("device")?.trim().trim_start_matches("midi:").to_string();
+            ensure!(!d.is_empty() && !d.starts_with("hid:") && !d.starts_with("osc"), "a protocol is of a MIDI device");
+            let p = a.need("protocol")?.to_string();
+            Protocol::parse(&p)?;
+            s.change(|f| {
+                if p == "midi" { f.protocols.remove(&d); } else { f.protocols.insert(d.clone(), p.clone()); }
+                let by = crate::doors::maker(app, c);
+                if p == "midi" || by == "person" { f.protocols_by.remove(&d); } else { f.protocols_by.insert(d.clone(), by); }
+                Ok(())
+            })?;
+            json!({"device": d, "protocol": p})
+        }
+        "page" => {
+            let page = page(a).unwrap_or("").to_string();
+            s.change(|f| {
+                let p = f.profiles.iter_mut().find(|p| p.name == profile).with_context(|| format!("there is no profile '{profile}'"))?;
+                p.page = page.clone();
+                Ok(())
+            })?;
+            json!({"profile": profile, "page": if page.is_empty() { json!("all") } else { json!(page) }})
+        }
+        "remove" => {
+            let name = a.need("profile")?.trim();
+            let p = s.change(|f| {
+                let i = f.profiles.iter().position(|p| p.name == name).with_context(|| format!("there is no profile '{name}'"))?;
+                Ok(f.profiles.remove(i))
+            })?;
+            json!({"removed": name, "back": p})
+        }
+        "export" => {
+            let f = s.kept()?;
+            let p = f.profiles.iter().find(|p| p.name == profile).with_context(|| format!("there is no profile '{profile}'"))?;
+            let path = abs_path(a.need("path")?);
+            crate::files::put(app, a, &path, &map::File::write_profile(p))?;
+            json!({"exported": path, "controls": p.bindings.len()})
+        }
+        "import" => {
+            let path = abs_path(a.need("path")?);
+            let b = match pn_base::bounded::read(&path, 4 << 20) {
+                Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => bail!("{} is too large for a profile", path.display()),
+                r => r.with_context(|| format!("{} cannot be read", path.display()))?,
+            };
+            let mut p = map::File::read_profile(&b, &crate::doors::maker(app, c)).with_context(|| path.display().to_string())?;
+            let n = p.bindings.len();
+            let name = s.change(|f| {
+                let base = p.name.trim().to_string();
+                let mut name = base.clone();
+                for k in 2.. {
+                    if !f.profiles.iter().any(|x| x.name == name) {
+                        break;
+                    }
+                    name = format!("{base} {k}")
+                }
+                p.name = name.clone();
+                f.profiles.push(p);
+                Ok(name)
+            })?;
+            json!({"imported": name, "controls": n})
+        }
+        "timecode" => timecode(app, c, a)?,
+        op @ ("allow" | "refuse") => {
+            ensure!(crate::doors::person(app, c), "only the person at this Mac says which device is opened: in the window, when it is there for the first time, or in Settings, Control surfaces. Nothing was done");
+            json!({"device": s.allow(a.need("device")?.trim(), op == "allow")?, "opened": op == "allow"})
+        }
+        _ => {
+            app.through(Door::Osc)?;
+            let t = a.f64("seconds").unwrap_or(2.0);
+            ensure!((0.2..=10.0).contains(&t), "seconds: 0.2 to 10");
+            let net = app.control.on_network();
+            let reach = if net { sys::bonjour::Reach::Network } else { sys::bonjour::Reach::ThisMac };
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let found = sys::bonjour::browse("_osc._udp", reach, Duration::from_secs_f64(t), &stop);
+            json!({"found": found.iter().map(|f| json!({"name": f.name, "host": f.host, "port": f.port})).collect::<Vec<_>>(), "looked": if net { "on the network" } else { "on this Mac" }})
+        }
+    }
+    .into())
+}
+/// Time code: chasing what comes in, sending MIDI time code (aud-chase).
+fn timecode(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
+    let e = &app.engine;
+    let pb = e.playback.clone();
+    let device = a.str("device").unwrap_or("").trim().trim_start_matches("midi:").to_string();
+    let source = a.str("source");
+    // the MIDI devices that are there, and what they do
+    let ports = || app.control.midi_port().and_then(|w| w.upgrade()).map(|m| m.devices()).unwrap_or_default();
+    let named = |sends: bool| -> Result<()> {
+        app.through(Door::Surfaces)?;
+        let all = ports();
+        let ok = |d: &pn_audio::device::midi::Device| if sends { d.sends } else { d.receives };
+        ensure!(!device.is_empty(), "device is required: a MIDI device that {}; there are: {}", if sends { "sends" } else { "takes MIDI" }, names(&all, sends));
+        ensure!(all.iter().any(|d| d.name == device && ok(d)), "there is no MIDI device '{device}' that {}; there are: {}", if sends { "sends" } else { "takes MIDI" }, names(&all, sends));
+        Ok(())
+    };
+    match a.str("mode") {
+        None => ensure!(source.is_none() && a.get("device").is_none(), "mode is required with source or device: chase, generate or off"),
+        Some("off") => {
+            e.chase.stop();
+            e.chase.stop_sending();
+        }
+        Some("chase") => {
+            let s = pn_engine::chase::Settings { channel: a.u32("channel").unwrap_or(1), offset: a.i64("offset").unwrap_or(0), freewheel: a.f64("freewheel").unwrap_or(15.0) };
+            match source.unwrap_or("ltc") {
+                "mtc" => {
+                    ensure!(a.get("channel").is_none(), "channel is of LTC; MIDI time code comes from a device");
+                    named(true)?;
+                    e.chase.start_mtc(pb, &s, &device)?
+                }
+                _ => {
+                    let fake = e.voice.fake();
+                    ensure!(fake.is_some() || !e.sound.is_silent(), "sound devices are not used here (POUNCE_AUDIO=null): no input to read LTC from");
+                    e.chase.start(pb, &s, &device, fake)?;
+                    e.chase.opened_by(crate::doors::maker(app, c).strip_prefix("agent:").unwrap_or(""))
+                }
+            }
+        }
+        Some(m) if m != "generate" => bail!("mode of timecode: chase, generate or off, not '{m}'"),
+        Some(_) => {
+            ensure!(source.unwrap_or("mtc") == "mtc", "LTC goes out of a track of sound: place the generator ltc on one (place source kind=generator, generator=ltc) and route it to the output that carries it");
+            ensure!(a.get("channel").is_none() && a.get("offset").is_none() && a.get("freewheel").is_none(), "channel, offset and freewheel are of a chase");
+            named(false)?;
+            let port = app.control.midi_port().context("MIDI devices are closed")?;
+            let to = device.clone();
+            e.chase.send_mtc(pb, &device, Box::new(move |b: &[u8]| port.upgrade().is_some_and(|m| m.send(&to, b))))?
+        }
+    }
+    let seq = e.playback.sequence();
+    let chase = e.chase.seen().map(|s| {
+        let mut o = json!(s);
+        if let (Some(f), Some(q)) = (s.frame, &seq) {
+            let words = if q.rate.nominal() > 30 { pn_audio::ltc::halved(q.rate) } else { q.rate };
+            o["timecode"] = json!(pn_audio::ltc::Word::of(f.floor() as i64, words, q.drop_frame).label())
+        }
+        o
+    });
+    Ok(json!({"chase": chase, "generate": e.chase.sent()}))
+}
+fn names(all: &[pn_audio::device::midi::Device], sends: bool) -> String {
+    let v: Vec<&str> = all.iter().filter(|d| if sends { d.sends } else { d.receives }).map(|d| d.name.as_str()).collect();
+    if v.is_empty() { "none (MIDI devices are listed while control surfaces are on)".into() } else { v.join(", ") }
+}
+impl App {
+    /// The ports of OSC as the settings say: the port, and who of the network may send.
+    pub fn follow_surfaces(&self, port: u16, hosts: &str) -> Result<()> {
+        let place = osc::Place::parse(port, hosts)?;
+        self.control.follow(self, &place, |_| true);
+        Ok(())
+    }
+}

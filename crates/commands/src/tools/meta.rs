@@ -48,9 +48,9 @@ fn server(app: &App, c: &Ctx) -> Value {
     json!({
         "name": "Pounce", "version": env!("CARGO_PKG_VERSION"), "commit": app.commit.get().copied().unwrap_or(""),
         "protocols": PROTOCOLS, "window": app.ui.read().is_some(),
-        "rights": may, "may": crate::scopes::of(app, client), "rights_mean": "replace: files that this session did not make (never: recordings, other projects and their media); move: files of the person are moved, renamed or removed; take_over: a project that another process has open; eject: disks; settings: those marked consent in prefs. A session without a window gets rights by its start (pounce mcp --allow ...) or by the setting agent_rights",
+        "rights": may, "may": crate::scopes::of(app, client), "rights_mean": "replace: files that this session did not make (never: recordings, other projects and their media); move: files of the person are moved, renamed or removed; take_over: a project that another process has open; eject: disks; unlock: the lock of a project is taken off; place: new files go into a folder that is neither that of the project nor the temporary one nor among those that the person has given (may.writes_into); record: the microphone (in the window the person answers once for each program, until Pounce quits; agent_rights=allow does not give it); settings: those marked consent in prefs. A session without a window gets rights by its start (pounce mcp --allow ...) or by the setting agent_rights",
         "capabilities": {
-            "tools": tools::all().len(), "undo": true, "dry_run": true, "expect_rev": true, "batch": BATCH_MOST, "jobs": true, "pictures": true,
+            "tools": tools::there().count(), "undo": true, "dry_run": true, "expect_rev": true, "batch": BATCH_MOST, "jobs": true, "pictures": true,
             "interface": app.ui.read().is_some(), "video_codecs": choices("codec"), "audio_codecs": choices("audio"), "image_formats": choices("image_format"),
         }
     })
@@ -66,7 +66,7 @@ fn info(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "diagnostics" => super::diagnostics::list(app),
         "display" => display(app)?,
         "performance" => json!({"gpu": pn_gpu::gpu().name(), "recommended_gpu_bytes": pn_gpu::gpu().recommended_memory(), "memory_bytes": sys::physical_memory()}),
-        _ => json!({"app": "Pounce", "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "gpu": pn_gpu::gpu().name(), "window": app.ui.read().is_some(), "rev": app.engine.doc.revision(), "tools": tools::all().len(), "core_tools": tools::all().iter().filter(|t| t.core).map(|t| t.name).collect::<Vec<_>>(), "topics": ["server", "fonts", "workflow", "time", "selectors", "performance", "media_extensions", "display"], "notes": "Professional editor + grader. Every edit returns a semantic diff and is undoable; use dry_run to preview, batch for atomic multi-step edits, frame_get to look, scope_read to measure."}),
+        _ => json!({"app": "Pounce", "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "gpu": pn_gpu::gpu().name(), "window": app.ui.read().is_some(), "rev": app.engine.doc.revision(), "tools": tools::there().count(), "core_tools": tools::all().iter().filter(|t| t.core).map(|t| t.name).collect::<Vec<_>>(), "topics": ["server", "fonts", "workflow", "time", "selectors", "performance", "media_extensions", "display"], "notes": "Professional editor + grader. Every edit returns a semantic diff and is undoable; use dry_run to preview, batch for atomic multi-step edits, frame_get to look, scope_read to measure."}),
     }.into())
 }
 /// What the displays can show, and what the timeline is made for.
@@ -95,7 +95,7 @@ fn schema(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             .map(|s| json!({"id": s.id, "name": s.en, "name_zh": s.zh, "category": s.category}))
             .collect::<Vec<_>>()
     };
-    let full = |s: &'static ParamSchema| json!({"id": s.id, "name": s.en, "name_zh": s.zh, "params": s.defs.iter().map(|d| params::describe(s, d)).collect::<Vec<_>>()});
+    let full = |s: &'static ParamSchema| json!({"id": s.id, "name": s.en, "name_zh": s.zh, "params": s.defs.iter().filter(|d| d.group != pn_model::plugins::SECRET).map(|d| params::describe(s, d)).collect::<Vec<_>>()});
     // with a call that puts it there
     let shown = |kind: &str, domain: &str, s: &'static ParamSchema| {
         let mut o = full(s);
@@ -104,8 +104,8 @@ fn schema(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     };
     let _ = app;
     Ok(match a.need("kind")? {
-        "tools" => json!({"tools": tools::all().iter().filter(|x| hit(x.name) || hit(x.desc)).map(|x| json!({"name": x.name, "title": x.title, "title_zh": x.title_zh, "ops": x.ops, "core": x.core})).collect::<Vec<_>>()}),
-        "tool" => { let n = a.need("id")?; let x = find(n).with_context(|| format!("unknown tool '{n}'. Similar: {}. schema_get(kind=tools, text=...) searches names and descriptions.", nearest(n, tools::all().iter().map(|t| t.name)).join(", ")))?; with(json!({"name": x.name, "description": x.desc, "input_schema": x.input_schema(), "listed": x.core || x.name == "command_run", "examples": crate::examples::of(x.name)}), listed::about_arguments(x)) }
+        "tools" => json!({"tools": tools::there().filter(|x| hit(x.name) || hit(x.desc)).map(|x| json!({"name": x.name, "title": x.title, "title_zh": x.title_zh, "ops": x.ops, "core": x.core})).collect::<Vec<_>>()}),
+        "tool" => { let n = a.need("id")?; let x = find(n).filter(|t| !crate::doors::held_tool(t.name)).with_context(|| format!("unknown tool '{n}'. Similar: {}. schema_get(kind=tools, text=...) searches names and descriptions.", nearest(n, tools::there().map(|t| t.name)).join(", ")))?; with(json!({"name": x.name, "description": x.desc, "input_schema": x.input_schema(), "listed": x.core || x.name == "command_run", "examples": crate::examples::of(x.name)}), listed::about_arguments(x)) }
         "params" => full(match a.need("id")? { "clip_video" => schemas::clip_video(), "clip_audio" => schemas::clip_audio(), "node" => schemas::node(), "window" => schemas::window(), "title" => schemas::title(), "track_audio" => schemas::track_audio(), "mixer" => schemas::layer(), "transform_node" => schemas::transform_node(), x => bail!("unknown parameter table '{x}'. Tables: clip_video, clip_audio, node, window, title, track_audio, mixer, transform_node; of effects: schema_get(kind=effect, id=...)") }),
         "effects" => json!({"video": list(schemas::all_video_fx().collect()), "audio": list(schemas::AUDIO_FX.iter().collect())}),
         // one id may name a video and an audio effect (noise_reduction): both are shown, each with where it applies

@@ -88,6 +88,8 @@ pub struct RenderInfo {
     pub interpreted: u32,
     /// Things that could not be done as asked (missing LUT, failed effect, ...): the picture shows a fallback there.
     pub warnings: Vec<String>,
+    /// Effects of plug-ins that the picture was to have and does not, and why (also among the warnings): it is shown, and not delivered.
+    pub undrawn: Vec<String>,
     /// Source frames that were not there, or not what their file holds.
     pub lacks: Vec<Lack>,
 }

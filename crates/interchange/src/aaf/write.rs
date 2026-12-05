@@ -21,7 +21,7 @@ use std::path::PathBuf;
 const CARRIED: &[Feature] = {
     use Feature::*;
     &[
-        StartTimecode, TimelineMarkers, MarkerRanges, MarkerNotes, MarkerColors, MarkerKeywords, MarkerDrawings, Chapters, Subtitles, SubtitleStyle, SubtitleTrackNames, TrackNames, SoundTrackNames, MutedTracks, TrackStrip, AudioTracks,
+        StartTimecode, TimelineMarkers, MarkerRanges, MarkerNotes, MarkerColors, MarkerKeywords, MarkerDrawings, Chapters, Cues, Subtitles, SubtitleStyle, SubtitleTrackNames, TrackNames, SoundTrackNames, MutedTracks, TrackStrip, AudioTracks,
         DisabledClips, Titles, TitleStyle, TitleStroke, TitleShadow, TitleBox, TitleLine, TitleAnimation, Generators, Adjustments, Compounds, Multicams, Streams, ChannelModes, ChannelOrder, Speed, Reverse, Freeze, SpeedRamps, VolumeKeys,
         PanKeys, EasedKeys, HoldKeys, Volume, Pan, AudioFades, FadeCurves, AudioEffects, Dissolves, Wipes, OtherTransitions, AudioCrossfades, TransitionParams, TransitionPlacement, SubFrameEdits,
     ]
@@ -640,7 +640,7 @@ impl Writer<'_, '_> {
             }
             said(o, MARKER, &own)
         }).collect();
-        let more = s.markers.iter().filter(|m| m.color != LabelColor::None || !m.keywords.is_empty() || !m.shapes.is_empty() || m.chapter.is_some()).count();
+        let more = s.markers.iter().filter(|m| m.color != LabelColor::None || !m.keywords.is_empty() || !m.shapes.is_empty() || m.chapter.is_some() || m.cue.is_some()).count();
         if more > 0 {
             self.notes.add_many(Outcome::Private, "colors, keywords, drawings and chapters of markers", more, &s.name)
         }

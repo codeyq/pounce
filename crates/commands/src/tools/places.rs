@@ -1,6 +1,6 @@
 //! Where things are: the folders a project works in, and the rules of this Mac that say where a volume is now.
 use super::*;
-use pn_model::places::{Place, Rule, Rules, rename, rules, set_rules};
+use pn_model::places::{Place, Rule, Rules, rename, rules, set_rules, there as lies};
 use std::path::Path;
 
 pub(super) fn tools() -> Vec<ToolDef> {
@@ -24,6 +24,12 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "set" => {
             let v = a.get("values").and_then(Value::as_object).context("'values' is required, e.g. {\"media\": \"Media\"}")?.clone();
+            // (what is made by itself goes there from then on)
+            for d in v.values().filter_map(Value::as_str).filter_map(|x| folder(&p, x.trim())) {
+                if let Some(why) = ground::closed(&d) {
+                    bail!("cannot write into {}: {why}; choose another folder", d.display())
+                }
+            }
             let (_, info) = app.mutate(a, "Folders", |p| {
                 for (k, x) in &v {
                     let x = x.as_str().with_context(|| format!("{k} must be a folder"))?.trim().to_string();
@@ -40,8 +46,8 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 Ok(())
             })?;
             // (what a project from elsewhere names is not written into by itself)
-            if ["cache", "proxies"].iter().any(|k| v.contains_key(*k)) && !DRY.get() && a.bool("dry_run") != Some(true) {
-                pn_engine::chosen::choose(&app.engine.doc.snapshot())?;
+            if !v.is_empty() && !DRY.get() && a.bool("dry_run") != Some(true) {
+                pn_engine::chosen::choose(&app.engine.doc.snapshot(), v.keys().map(String::as_str), crate::files::by_agent(app))?;
                 app.engine.cache.look_again()
             }
             info
@@ -51,7 +57,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let (from, to) = (trim(a.need("from")?), trim(a.need("to")?));
             ensure!(from != to, "from and to are the same path: {from}");
             let mut r = Rules::clone(&rules());
-            r.map.retain(|x| x.from != from);
+            r.forget(&from);
             r.map.push(Rule { from, to });
             r.map.sort_by(|a, b| a.from.cmp(&b.from));
             set_rules(&r)?;
@@ -61,7 +67,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let from = a.need("from")?.trim().trim_end_matches('/').to_string();
             let mut r = Rules::clone(&rules());
             let n = r.map.len();
-            r.map.retain(|x| x.from != from);
+            r.forget(&from);
             ensure!(r.map.len() < n, "there is no rule for '{from}'. Rules: {}", r.map.iter().map(|x| x.from.as_str()).collect::<Vec<_>>().join(", "));
             set_rules(&r)?;
             json!({"rules": r.map})
@@ -69,9 +75,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "check" => {
             let (mut there, mut missing, mut mapped) = (0, vec![], vec![]);
             for ((k, s), n) in pn_model::places::list(&p).into_iter().filter(|x| x.0.0.read()) {
-                if Path::new(&s).exists() || k == Place::Media && p.media.values().any(|m| m.path == s && pn_engine::carry::files_exist(m)) {
+                if lies(k, &s) || k == Place::Media && p.media.values().any(|m| m.path == s && pn_engine::carry::files_exist(m)) {
                     there += 1;
-                } else if let Some(t) = rules().map(&s).into_iter().find(|t| t.exists()) {
+                } else if let Some(t) = rules().map(&s).into_iter().find(|t| lies(k, &t.to_string_lossy())) {
                     mapped.push(json!({"what": k, "path": s, "to": t, "uses": n}));
                 } else {
                     missing.push(json!({"what": k, "path": s, "uses": n}));
@@ -82,9 +88,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         _ => {
             let r = rules();
             ensure!(!r.is_empty(), "there are no rules: media_location(op=map, from=…, to=…)");
-            let find = |s: &str| (!Path::new(s).exists()).then(|| r.map(s).into_iter().find(|t| t.exists())).flatten().map(|t| t.to_string_lossy().into_owned());
+            let find = |k: Place, s: &str| (!lies(k, s)).then(|| r.map(s).into_iter().map(|t| t.to_string_lossy().into_owned()).find(|t| lies(k, t))).flatten();
             let (n, info) = app.mutate(a, "Map locations", |p| {
-                let n = rename(p, |k, s| if k.read() { find(s) } else { None });
+                let n = rename(p, |k, s| if k.read() { find(k, s) } else { None });
                 for m in p.media.values_mut().filter(|m| m.offline && Path::new(&m.path).exists()) {
                     Arc::make_mut(m).offline = false;
                 }

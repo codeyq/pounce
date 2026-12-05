@@ -59,7 +59,7 @@ impl Snapshots {
                     act = Some((i, remove));
                 }
             }
-            let time = pn_base::sys::local_time(*at as i64);
+            let time = pn_ui::i18n::local_time(*at as i64);
             let w = ui.draw.text.width(&time, N10).ceil();
             let x = b.cut_r(w + 8.0);
             ui.draw.text_in(x, &time, N10, t.promote_if(t.text_3, lit), Align::Right);

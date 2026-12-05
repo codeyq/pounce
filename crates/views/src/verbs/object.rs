@@ -8,7 +8,7 @@ use pn_model::schemas::{ca, cv};
 use pn_model::*;
 use pn_ui::i18n::Entry;
 use pn_ui::prelude::{
-    Align, Button, Caption, Checkbox, Choice, CmdPhase, Elide, Flags, Id as WId, LABELS, Menu, PopupOpts, R3, RectExt, Role, Segmented, Sense, Side, T11, TextField, Timecode, TimeBase, Toast, ToastKind, Ui, tr, trf,
+    Align, Button, Caption, Checkbox, Choice, CmdPhase, Elide, Flags, Id as WId, LABELS, Menu, PopupOpts, R3, RectExt, Role, Segmented, Sense, Side, T11, TextField, Timecode, TimeBase, Toast, ToastKind, Toggle, Ui, tr, trf,
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -82,6 +82,8 @@ pub const STRINGS: &[Entry] = &[
     ("obj.chapters_start", "the first one begins behind 0:00", "第一个不从 0:00 开始"),
     ("obj.chapters_few", "video sites want three", "视频网站要求至少三个"),
     ("obj.keywords_hint", "Keywords, with commas between them", "关键词，以逗号分隔"),
+    ("obj.cue", "Cue of ADR", "补录提示"),
+    ("obj.character", "Character", "角色"),
     ("obj.crop", "Crop", "裁切"),
     ("obj.composite", "Composite", "合成"),
     ("obj.lens", "Lens", "镜头"),
@@ -121,6 +123,8 @@ struct Chosen {
     serial: Option<u64>,
     label: String,
     remove: bool,
+    /// Photos: settings in the groups of their page.
+    photo: bool,
 }
 /// Open the marker's popover from elsewhere (double click).
 pub struct OpenMarker(pub Id);
@@ -129,7 +133,7 @@ pub struct OpenMarker(pub Id);
 enum Pop {
     /// A text of an object, committed with Return.
     Text { objs: Vec<Obj>, key: &'static str, text: String, title: &'static str },
-    Marker { id: Id, name: String, note: String, words: String, frames: i64 },
+    Marker { id: Id, name: String, note: String, words: String, frames: i64, who: String },
     Time { o: Obj, frame: i64 },
     Onto(Chosen),
     /// Four points that do not agree: `place` waits for what is left out.
@@ -193,7 +197,7 @@ fn pops(s: &mut Session, ui: &mut Ui) {
         let o = PopupOpts::new(st.anchor, w).side(Side::Below);
         ui.popup(id, &o, |ui| match p {
             Pop::Text { objs, key, text, title } => close = text_pop(s, ui, objs, key, text, title, fresh),
-            Pop::Marker { id, name, note, words, frames } => marker_pop(s, ui, *id, (name, note, words, frames), fresh),
+            Pop::Marker { id, name, note, words, frames, who } => marker_pop(s, ui, *id, (name, note, words, frames, who), fresh),
             Pop::Time { o, frame } => close = time_pop(s, ui, o, frame, fresh),
             Pop::Onto(c) => onto_pop(s, ui, c),
             Pop::Four { cmd, args, source, range } => close = four_pop(s, ui, cmd, args, *source, *range),
@@ -291,7 +295,7 @@ fn text_pop(s: &mut Session, ui: &mut Ui, objs: &[Obj], key: &'static str, text:
     }
     false
 }
-fn marker_pop(s: &mut Session, ui: &mut Ui, id: Id, (name, note, words, frames): (&mut String, &mut String, &mut String, &mut i64), fresh: bool) {
+fn marker_pop(s: &mut Session, ui: &mut Ui, id: Id, (name, note, words, frames, who): (&mut String, &mut String, &mut String, &mut i64, &mut String), fresh: bool) {
     let o = Obj::Marker(id);
     let Some(m) = s.seq().and_then(|q| crate::marks::find(q, id)) else { return };
     let nid = ui.id_of("name");
@@ -316,6 +320,20 @@ fn marker_pop(s: &mut Session, ui: &mut Ui, id: Id, (name, note, words, frames):
         let r = Timecode::new(Caption::keyed("length", tr("obj.length").text), TimeBase { rate: q.rate, drop: false, start: 0 }).fill().show(ui, frames);
         if r.changed && r.ended {
             s.run(ui, "marker", json!({"op": "set", "id": a, "dur": format!("{}f", (*frames).max(0)), "label": label}));
+        }
+    }
+    // a cue of ADR: a marker of the timeline whose note is the line, with who speaks it
+    if s.seq().is_some_and(|q| crate::marks::owner(q, id).is_none()) {
+        ui.space(6.0);
+        let mut on = m.cue.is_some();
+        if Toggle::new(Caption::keyed("cue", tr("obj.cue").text)).show(ui, &mut on).changed {
+            s.run(ui, "marker", json!({"op": "set", "id": a, "role": if on { "cue" } else { "none" }, "label": label}));
+        }
+        if on {
+            ui.space(6.0);
+            if TextField::new(Caption::keyed("character", tr("obj.character").text)).placeholder(tr("obj.character").text).fill().held().show(ui, who).ended && Some(who.as_str()) != m.cue.as_ref().map(|c| c.character.as_str()) {
+                s.run(ui, "marker", json!({"op": "set", "id": a, "character": who.as_str(), "label": label}));
+            }
         }
     }
     ui.space(6.0);
@@ -378,14 +396,17 @@ fn onto_pop(s: &mut Session, ui: &mut Ui, c: &mut Chosen) {
     head(ui, tr(if c.remove { "obj.remove_attributes" } else { "obj.paste_onto" }).text);
     ui.space(4.0);
     let mut changed = c.serial.is_none() && !c.remove;
-    for (i, (_, key, _)) in ATTRS.iter().enumerate() {
+    let attrs: &[(&str, &'static str, bool)] = if c.photo { &crate::photo_copy::PARTS } else { &ATTRS };
+    for (i, (_, key, _)) in attrs.iter().enumerate() {
         changed |= Checkbox::new(tr(key)).show(ui, &mut c.on[i]).changed;
     }
     ui.space(6.0);
     // removing goes by whole attributes, or by their keyframes alone
     let items: Vec<Choice> = KEYS.iter().filter(|k| !c.remove || k.0 != "without").map(|k| Choice::new(k.0, tr(k.1).text)).collect();
-    let r = ui.alloc_fill(22.0);
-    changed |= Segmented::new(Caption::keyed("keyframes", tr("obj.keyframes").text), &items).at(r).show(ui, &mut c.keys).changed;
+    if !c.photo {
+        let r = ui.alloc_fill(22.0);
+        changed |= Segmented::new(Caption::keyed("keyframes", tr("obj.keyframes").text), &items).at(r).show(ui, &mut c.keys).changed;
+    }
     if !changed {
         return;
     }
@@ -396,11 +417,15 @@ fn onto_pop(s: &mut Session, ui: &mut Ui, c: &mut Chosen) {
         let p = doc.snapshot();
         (s.f.seq, s.f.p) = (p.active().cloned(), p);
     }
-    let what: Vec<&str> = ATTRS.iter().zip(c.on.iter()).filter(|x| *x.1).map(|x| x.0.0).collect();
+    let what: Vec<&str> = attrs.iter().zip(c.on.iter()).filter(|x| *x.1).map(|x| x.0.0).collect();
     c.serial = Some(0);
     let op = if c.remove { "remove_attributes" } else { "paste_attributes" };
     let before = doc.position().1;
-    if !what.is_empty() && s.run(ui, "edit", json!({"op": op, "clips": c.clips, "what": what, "keyframes": KEYS[c.keys].0, "label": c.label})).is_some() {
+    let (tool, args) = match c.photo {
+        true => ("photo", crate::photo_copy::call(&c.clips, &what, c.remove, &c.label)),
+        false => ("edit", json!({"op": op, "clips": c.clips, "what": what, "keyframes": KEYS[c.keys].0, "label": c.label})),
+    };
+    if !what.is_empty() && s.run(ui, tool, args).is_some() {
         // where nothing had to be changed there is no step that another choice could take back
         c.serial = Some(doc.position().1).filter(|now| *now != before).or(Some(0));
     }
@@ -451,7 +476,7 @@ fn step(s: &Session, ui: &Ui, id: &str, v: &[Obj]) -> String {
     let what = match v {
         [] => String::new(),
         [o] => s.name(o),
-        _ if v[0].kind() == Kind::Clip => trf("tl.n_clips", &[("n", &v.len().to_string())]),
+        _ if v[0].kind() == Kind::Clip => s.clips_said(v.len()),
         _ if v[0].kind() == Kind::Cut => {
             let edges: Vec<(Id, Edge)> = v.iter().filter_map(|o| if let Obj::Cut(c, e) = o { Some((*c, *e)) } else { None }).collect();
             match s.seq().map_or(0, |q| cut::cuts(q, &edges)) {
@@ -638,7 +663,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         Some(Obj::Bus(_)) => Some(true),
         _ => None,
     };
+    let photo = matches!(v.first(), Some(Obj::Clip(i)) if s.photo_of(*i).is_some());
     let l = tr(match (sound, on || v.is_empty()) {
+        (None, true) if photo => "shot.reject",
+        (None, false) if photo => "shot.keep",
         (None, true) => "obj.disable",
         (None, false) => "obj.enable",
         (Some(true), true) => "tl.mute",
@@ -867,7 +895,8 @@ fn edit(s: &mut Session, ui: &mut Ui, v: &[Obj]) {
 }
 fn open_marker(s: &Session, ui: &mut Ui, id: Id) {
     if let Some(m) = s.seq().and_then(|q| crate::marks::find(q, id)) {
-        open(ui, Pop::Marker { id, name: m.name.clone(), note: m.note.clone(), words: m.keywords.join(", "), frames: s.rate().to_frame_round(m.dur) });
+        let who = m.cue.as_ref().map_or(String::new(), |c| c.character.clone());
+        open(ui, Pop::Marker { id, name: m.name.clone(), note: m.note.clone(), words: m.keywords.join(", "), frames: s.rate().to_frame_round(m.dur), who });
     }
 }
 /// Attributes of the target clips are taken away: which, is chosen; each choice is seen at once.
@@ -885,7 +914,7 @@ fn remove_attributes(s: &mut Session, ui: &mut Ui) {
     let objs: Vec<Obj> = ids.iter().map(|i| Obj::Clip(*i)).collect();
     let label = step(s, ui, "clip.removeAttributes", &objs[..1]);
     let clips = ids.iter().map(|i| format!("clip:{i}")).collect();
-    open(ui, Pop::Onto(Chosen { clips, on: [false; 14], keys: 0, serial: None, label, remove: true }));
+    open(ui, Pop::Onto(Chosen { clips, on: [false; 14], keys: 0, serial: None, label, remove: true, photo: s.seq().is_some_and(|q| q.album) }));
 }
 fn add_marker(s: &mut Session, ui: &mut Ui) {
     let Some(q) = s.seq().cloned() else {
@@ -991,7 +1020,7 @@ fn add_clip_marker(s: &mut Session, ui: &mut Ui) {
         open_marker(s, ui, m.id);
         return;
     }
-    let label = format!("{} · {}", ui.cmds.label("marker.addClip"), c.name);
+    let label = format!("{} · {}", ui.cmds.label("marker.addClip"), crate::objects::clip_name(&c));
     if let Some(i) = s.run(ui, "marker", json!({"op": "add", "at": fr(&q, t), "clip": format!("clip:{}", c.id), "label": label})).and_then(|o| o.json["id"].as_u64()) {
         s.sub.clear();
         s.sel.replace(Obj::Marker(i));
@@ -1327,12 +1356,13 @@ fn clip_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
     let Some(q) = s.seq().cloned() else { return };
     match id {
         "object.remove" | "object.removeClose" => {
-            let close = id == "object.removeClose";
+            // (what follows in an album has no place in time of its own)
+            let close = id == "object.removeClose" || q.album;
             let set: HashSet<Id> = ids.iter().copied().collect();
             let first = q.tracks().flat_map(|k| k.clips.iter()).filter(|c| set.contains(&c.id)).map(|c| c.start).min();
             let args = json!({"op": if close { "ripple_delete" } else { "delete" }, "clips": a, "linked": linked, "label": label});
             let name = ui.cmds.label(id);
-            let done = if close { cut::rippling(s, ui, &name, &ids, |s, ui| s.run(ui, "edit", args).map(|o| o.json)) } else { s.run(ui, "edit", args).map(|o| o.json) };
+            let done = if close && !q.album { cut::rippling(s, ui, &name, &ids, |s, ui| s.run(ui, "edit", args).map(|o| o.json)) } else { s.run(ui, "edit", args).map(|o| o.json) };
             if done.is_some() {
                 s.sel.clear();
                 s.held = false;
@@ -1344,7 +1374,14 @@ fn clip_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
         }
         "object.enable" => {
             let on = enabled(s, v);
-            s.run(ui, "edit", json!({"op": if on { "disable" } else { "enable" }, "clips": a, "linked": false, "label": label}));
+            let set = json!({"op": if on { "disable" } else { "enable" }, "clips": a, "linked": false, "label": label});
+            // photos: what was said of the file, here or by another program, is taken back as well
+            let files: Vec<String> = ids.iter().filter(|_| !on && q.album).filter_map(|i| s.f.p.media.get(&q.clip(*i)?.media)).filter(|m| m.rating < 0).map(|m| format!("media:{}", m.id)).collect();
+            if files.is_empty() {
+                s.run(ui, "edit", set);
+            } else {
+                many(s, ui, label, vec![("edit", set), ("photo", json!({"op": "tag", "ids": files, "rating": 0}))]);
+            }
         }
         "object.solo" => {
             // of the view, not of the project: the other pictures (and the other sounds) leave the result until it is pressed again
@@ -1353,6 +1390,10 @@ fn clip_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
             if !all {
                 s.solo.extend(v.iter().cloned());
             }
+        }
+        "object.reset" if q.album => {
+            let v: Vec<ClipRef> = ids.iter().filter_map(|i| q.clip(*i).cloned()).collect();
+            crate::photo_menu::reset(s, ui, &v, &ui.cmds.label(id))
         }
         "object.reset" => {
             let mut calls = vec![];
@@ -1382,7 +1423,7 @@ fn clip_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
                 // the clipboard is text that an agent can read (G-32)
                 let t = s.app.clipboard().to_string();
                 ui.plat.set_clipboard_text(&t);
-                let what = if v.len() == 1 { s.name(&v[0]) } else { trf("desk.n_clips", &[("n", &v.len().to_string())]) };
+                let what = if v.len() == 1 { s.name(&v[0]) } else { s.clips_said(v.len()) };
                 if id == "object.copy" {
                     ui.set_hint(&trf("grade.copied", &[("name", &what)]));
                 }
@@ -1391,6 +1432,7 @@ fn clip_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
                 }
             }
         }
+        "object.duplicate" if crate::photo_copy::double(s, ui, &q, &a, &label) => {}
         "object.duplicate" => {
             // right after the last one: into free space, else later clips make room
             let set: HashSet<Id> = pn_model::edit::expand_linked(&q, &ids).into_iter().collect();
@@ -1790,7 +1832,11 @@ fn paste(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) {
             let clips: Vec<String> = ids.iter().map(|i| format!("clip:{i}")).collect();
             let objs: Vec<Obj> = ids.iter().map(|i| Obj::Clip(*i)).take(2.min(ids.len())).collect();
             let label = format!("{name} · {}", s.name(&objs[0]));
-            open(ui, Pop::Onto(Chosen { clips, on: ATTRS.map(|a| a.2), keys: 0, serial: None, label, remove: false }));
+            let mut on = ATTRS.map(|a| a.2);
+            if q.album {
+                on.iter_mut().zip(&crate::photo_copy::PARTS).for_each(|(o, p)| *o = p.2)
+            }
+            open(ui, Pop::Onto(Chosen { clips, on, keys: 0, serial: None, label, remove: false, photo: q.album }));
         }
         (Some("clips"), _) => {
             // the lowest copied track of each kind lands on the first target track of the kind that has auto-select: one row decides where placing and
@@ -1807,7 +1853,7 @@ fn paste(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) {
             }
             s.app.set_clipboard(moved);
             let n = c["clips"].as_array().map_or(0, Vec::len);
-            let what = if n == 1 { c["clips"][0]["clip"]["name"].as_str().unwrap_or("").to_string() } else { trf("tl.n_clips", &[("n", &n.to_string())]) };
+            let what = if n == 1 { c["clips"][0]["clip"]["name"].as_str().unwrap_or("").to_string() } else { s.clips_said(n) };
             let mode = if id == "object.pasteInsert" { "insert" } else { "overwrite" };
             let at = cut::place_time(s, &q);
             let mut args = json!({"op": "paste", "at": fr(&q, at), "mode": mode, "label": format!("{name} · {what}")});
@@ -1904,7 +1950,7 @@ fn why(s: &Session, o: &Obj) -> Pop {
                     add("obj.why_handles", format!("{} · {}", h(pn_model::edit::handle_head(&s.f.p, c)), h(pn_model::edit::handle_tail(&s.f.p, c))));
                 }
                 if c.speed != 1.0 || c.reverse {
-                    add("obj.why_speed", format!("{}{:.1} %", if c.reverse { "−" } else { "" }, c.speed * 100.0));
+                    add("obj.why_speed", pn_ui::num!("{}{:.1} %", if c.reverse { "−" } else { "" }, c.speed * 100.0));
                 }
                 if c.link != 0 {
                     let p: Vec<String> = q.tracks().filter(|t| t.clips.iter().any(|x| x.link == c.link && x.id != c.id)).map(|t| q.track_label(t.id)).collect();
@@ -1936,7 +1982,7 @@ fn why(s: &Session, o: &Obj) -> Pop {
                 if k.kind == TrackKind::Audio {
                     let d = &schemas::clip_audio().defs[ca::VOLUME];
                     let v = c.audio.f(schemas::clip_audio(), ca::VOLUME, c.local_time(s.f.t));
-                    add("tl.value", format!("{} {v:.1} dB", crate::params::param_name(d)));
+                    add("tl.value", format!("{} {}", crate::params::param_name(d), pn_ui::num!("{v:.1} dB")));
                 }
             }
         }

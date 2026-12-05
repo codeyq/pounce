@@ -1286,3 +1286,6 @@ fn dwa(d: &[u8], a: &Area, inflate: &Inflate) -> Res<Vec<u8>> {
     }
     Ok(a.by_lines(&out))
 }
+#[path = "exr_deep.rs"]
+mod deep;
+pub use deep::{Deep, DeepOut, write_deep, write_deep_as};

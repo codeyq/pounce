@@ -35,6 +35,14 @@ pub const FX_PRESETS: &[FxPreset] = &[
     preset("film_look/album", "Old Album", "旧相册", &[("stock", 6.), ("strength", 80.), ("fade", 22.), ("saturation", -10.), ("halation", 20.), ("grain", 22.), ("bloom", 14.), ("vignette", 20.)]),
     preset("film_look/projector", "Home Projector", "家庭放映", &[("stock", 1.), ("strength", 90.), ("fade", 14.), ("halation", 30.), ("grain", 55.), ("bloom", 16.), ("flicker", 35.), ("weave", 40.), ("vignette", 45.)]),
     preset("film_look/newsreel", "Newsreel", "新闻短片", &[("stock", 7.), ("strength", 95.), ("contrast", 12.), ("halation", 15.), ("grain", 60.), ("flicker", 25.), ("weave", 30.), ("vignette", 25.)]),
+    // apertures: straight blades of still lenses, rounded ones of lenses for film, a star filter is many long spikes
+    preset("optics_diffraction/six_blades", "Six Blades", "六叶光圈", &[("blades", 6.), ("roundness", 0.), ("size", 3.), ("reach", 300.)]),
+    preset("optics_diffraction/five_blades", "Five Blades", "五叶光圈", &[("blades", 5.), ("roundness", 0.), ("size", 3.), ("reach", 260.)]),
+    preset("optics_diffraction/nine_rounded", "Nine Rounded Blades", "九片圆形叶片", &[("blades", 9.), ("roundness", 60.), ("size", 4.), ("reach", 200.)]),
+    preset("optics_diffraction/star", "Star", "星芒", &[("blades", 8.), ("roundness", 0.), ("size", 2.), ("reach", 700.), ("amount", 300.)]),
+    preset("optics_reflections/spherical", "Spherical Lens", "球面镜头", &[("lens", 0.), ("amount", 100.)]),
+    preset("optics_reflections/anamorphic", "Anamorphic Lens", "变形镜头", &[("lens", 1.), ("amount", 120.)]),
+    preset("optics_reflections/vintage", "Uncoated Lens", "无镀膜镜头", &[("lens", 2.), ("amount", 200.), ("size", 140.)]),
 ];
 pub fn fx_preset(id: &str) -> Option<&'static FxPreset> {
     FX_PRESETS.iter().find(|p| p.id == id)

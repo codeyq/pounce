@@ -94,7 +94,7 @@ pub fn keep(name: &str, values: &Values, replace: bool, all: &[Value]) -> Result
         n += 1;
     }
     std::fs::create_dir_all(folder())?;
-    write_atomic(&to, &bytes(name.trim(), values))?;
+    write_own(&to, &bytes(name.trim(), values), Taken::said(replace))?;
     Ok(to)
 }
 /// What this Mac cannot take from a file: audio devices that are not connected, channels that the one here has not. The rest is judged by the table of settings.

@@ -10,8 +10,8 @@ Objects have addresses: media:3, timeline:1, clip:12, node:12/1 (node 1 of clip 
 words (\"playhead\", \"end\", \"clip:12.start\", \"+12f\"). Clips can be named by selectors: \"track:V1 and camera:sony\", \"selected\", \"ungraded\". \
 schema_get describes every tool in full, parameter, effect, transition, generator and colour space; command_run reaches tools that are not listed here. \
 Tools that change something take dry_run (rehearse, returns the diff), expect_rev (fail when the revision is another one) and label (name of the undo step). \
-Files that exist are replaced only with overwrite=true, recordings, other sources and other projects never; what this session did not make, as moving files of the person, take_over, eject and taking off the lock of a project, \
-only with the person's word (without a window: pounce mcp --allow replace,move,take_over,eject,unlock). job(op=list | wait) is for renders and long tools, render(op=cancel) stops either. \
+Files that exist are replaced only with overwrite=true, recordings, other sources and other projects never; what this session did not make, as moving files of the person, take_over, eject, taking off the lock of a project, writing outside of the project's folder and recording the microphone, \
+only with the person's word (without a window: pounce mcp --allow replace,move,take_over,eject,unlock,place,record). job(op=list | wait) is for renders and long tools, render(op=cancel) stops either. \
 Log footage (S-Log3, N-Log, D-Log M, Apple Log and others) is detected on import and colour managed; color_manage(op=cameras) shows what was decided and why, op=input_lut takes a camera maker's LUT instead.";
 /// The instructions name this argument, as a word of its own. Words of plain text count as well (at, in, start), so this alone lets nothing be left
 /// out of the list of tools: see `left_out`.
@@ -28,8 +28,8 @@ const BRIEF: &[(&str, &str)] = &[
     ("param_set", "Set parameters of objects (addresses as in param_get, or clip selectors). values: {\"position\":[100,0], \"opacity\":50, \"gain\":{\"master\":1.2}, \"fade_in\":\"12f\"}; {\"add\":0.3}, {\"mul\":1.1} ; null resets ; {\"keys\":[{\"t\":0,\"v\":0,\"interp\":\"bezier\"}]}: t counts seconds from the head of the clip as it was placed, {\"at\":...} instead is a time on the timeline ; at sets one key of what has keys ; [100,null] leaves a part ; {\"enabled\":false} takes it out. speed is a factor; names, labels, fades, color_space, rate, size are parameters too. Out of range: listed under clamped."),
     ("param_get", "Read parameters. target: clip:12, node:12/3 (12/1 = first node), fx:88, title:12, generator:12, transition:12.head|tail, window:5, track:A1, bus:B1, send:34, group:7, master, media:7, job:5 (job:0 = draft), project, timeline:3, marker:9, bin:2, still:4; or one: clip:12.opacity. all: with range and unit; at: of animation; why: from where."),
     ("grade", "Clip grades; primaries: param_set node:<clip>/<node>. op=get(clips) ; set_curve(clip, node? | targets, curve, points) ; apply(from, clips), copy(clip) ; reset(clips, node?) ; enable, disable(clips) ; look(clips, lut, mix) ; pipeline(clips, mode, lut, look) ; cdl_set(clips, slope, offset, power, sat), cdl_export(clips, path), cdl_import(path, clips) ; auto(clips) ; pick_white, pick_grey, pick_black(clip, xy) ; pick(clip | node, xy | patch, mode) the key ; warp(node, points) ; ripple(clips | group, mode, from?) ; match(clips, reference, at?) ; chart(clip) ; save(clip, name?, album?), saved, load(path, clips), saved_remove(path) ; trace(from_seq, to_seq?): grades of another edit. More: schema_get. Nodes, windows: command_run grade_node."),
-    ("color_manage", "How camera code values reach the screen. op=get ; set(values: working, output, peak_nits, paper_white, drt, contrast, default, monitor_lut) ; spaces ; register(def), unregister, adopt, keep(space) ; cameras ; input(ids | clips, space, range?, exposure?) ; input_lut(ids | clips, lut, lut_input?): a LUT instead ; rule_set(match, mode, lut?, look?) for a camera, rule_remove(match) ; ocio(config), trim(target, values, clips) deliverables: schema_get."),
-    ("edit", "op=split(at, tracks? | clips?) ; delete, ripple_delete(clips) ; lift, extract(from, to, tracks?) ; move(clips, dt | to, dtrack? +1 = up, mode) ; duplicate(clips, dt, dtrack) ; copy, cut(clips), paste(at, mode, dtrack) ; join(clips:[left]) ; enable, disable, link, unlink(clips) ; rename(name) ; label(value) ; close_gap(track, at), close_all_gaps(track?), insert_gap(at, dur) ; swap(clips:[a,b]) ; freeze(clips:[c], at, dur) ; nudge(clips, dt) ; paste_attributes, remove_attributes(clips, what?, keyframes?). from, to, tracks instead of clips: a range. ripple_tracks: which follow (default: sync lock). ; set(role) ; split_layers(clip). More: schema_get."),
+    ("color_manage", "How camera code values reach the screen. op=get ; set(values: working, output, peak_nits, paper_white, drt, contrast, default, monitor_lut) ; spaces ; register(def), unregister, adopt, keep(space) ; cameras ; input(ids | clips, space, range?, exposure?) ; input_lut(ids | clips, lut, lut_input?): a LUT instead ; rule_set(match, mode, lut?, look?) for a camera, rule_remove(match) ; ocio(config), trim(target, values, clips) deliverables, hdr10plus | hdrvivid(path | media, to?) dynamic HDR metadata: schema_get."),
+    ("edit", "op=split(at, tracks? | clips?) ; delete, ripple_delete(clips) ; lift, extract(from, to, tracks?) ; move(clips, dt | to, dtrack? +1 = up, mode) ; duplicate(clips, dt, dtrack) ; copy, cut(clips), paste(at, mode, dtrack) ; join(clips:[left]) ; enable, disable, link, unlink(clips) ; rename(name) ; label(value) ; close_gap(track, at), close_all_gaps(track?), insert_gap(at, dur) ; swap(clips:[a,b]) ; freeze(clips:[c], at, dur) ; nudge(clips, dt) ; paste_attributes, remove_attributes(clips, what?, keyframes?). from, to, tracks instead of clips: a range. ripple_tracks: which follow (default: sync lock). ; set(role) ; split_layers(clip) ; align_frame, distribute_frame(clips) pictures in line ; connect(clips) to the storyline. More: schema_get."),
     ("trim", "op=resize, ripple(clip, edge | edits, delta | to) ; roll(clip, edge | edits, delta) ; slip, slide(clip, delta) ; to_playhead(clips, edge, at?, ripple?) ; extend(clip, edge, to) ; set_source(clip, in, out: times of its media; ripples) ; dynamic(edits:[{clip, edge}], mode, to | delta | rate, seconds). delta: + = later. More: schema_get."),
     ("place", "3- and 4-point edits. source: \"media:7\", {media, in, out, duration, video, audio, speed} or {kind: title|generator|adjustment|compound|multicam, preset, generator, timeline, duration}; several: sources. in/out: times of the media; duration: on the timeline. mode: append (default, no at), insert (ripples), overwrite, on_top, replace (clip under at), fit_to_fill (fill), ripple_overwrite. range {in, out, sound_in, sound_out}: timeline marks, any three decide. More: schema_get."),
     ("frame_get", "op=frame(at | clip) ; grid(at:[times] | clips) ; contact_sheet(count | every, from?, to?) ; before_after(at | clip) ; media(ids, at seconds?) ; clip(clip | from, to; as) a stretch ; pixel(xy, radius?) as numbers. bypass_grades, raw: earlier stages; key=node:<clip>/<node>: its matte; stats adds numbers, scopes strips. command_run frame_save: files; frame_sheet: versions, stills, clips side by side. Crop, space, overlays: schema_get."),
@@ -194,7 +194,7 @@ const MORE: &[(&str, &[&str])] = &[
     ("place", &["four_point", "new_tracks", "linked", "clip", "scale", "duration", "point", "angle"]),
     ("timeline", &["arrange", "remove_empty", "clips", "from", "changes", "guides"]),
     ("media_import", &["watch", "stop"]),
-    ("edit", &["role", "clip"]),
+    ("edit", &["role", "clip", "anchor", "reference", "axis"]),
     // two copies that went their ways, what is copied between open projects, a project that is locked
     ("project", &["recovery", "on", "ids", "bin", "base", "a", "b", "resolve", "prefer"]),
     ("ui_control", &["seqs"]),
@@ -202,7 +202,7 @@ const MORE: &[(&str, &[&str])] = &[
     ("select", &["nearest", "edits", "dir", "from", "to", "kind", "av", "tracks", "at"]),
     ("scope_read", &["region", "zones"]),
     // nine places for a grade, beside the library; by what a grade is matched
-    ("color_manage", &["target", "whole", "show", "remove", "config", "display", "view", "looks", "text"]),
+    ("color_manage", &["target", "whole", "show", "remove", "config", "display", "view", "looks", "text", "path", "media", "to", "overwrite", "analyze"]),
     ("grade", &["from_seq", "to_seq", "rules", "choose", "memory", "method", "space", "plane", "range", "chart", "quad", "patches", "columns", "white", "display"]),
 ];
 /// Arguments of a tool that its short text leaves to schema_get.
@@ -291,6 +291,9 @@ pub(crate) fn about_arguments(t: &ToolDef) -> Value {
     }
     let mut also: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     for (other, own) in crate::args::OTHER_NAMES.iter().filter(|(a, b)| props.contains_key(*b) && !props.contains_key(*a)) {
+        also.entry(own).or_default().push(other)
+    }
+    for (_, _, other, own) in crate::args::OTHER_NAMES_OF.iter().filter(|x| x.0 == t.name) {
         also.entry(own).or_default().push(other)
     }
     if !also.is_empty() {

@@ -67,6 +67,7 @@ pub const PATHS: &[PathArg] = &[
     p("project", &["archive"], "path", Into),
     p("project", &["recent_remove"], "path", Refer),
     p("diagnostics", &["save"], "path", Write(&["json"])),
+    p("audio_process", &["field_mix"], "path", Write(&["caf", "wav"])),
     p("diff", &["compare"], "a", Read),
     p("diff", &["compare"], "b", Read),
     p("project_settings", &[], "values.lut_dirs", Refer),
@@ -99,6 +100,9 @@ pub const PATHS: &[PathArg] = &[
     p("color_manage", &[], "values.monitor_lut.viewer", Refer),
     p("color_manage", &[], "values.monitor_lut.feed", Refer),
     p("color_manage", &[], "values.monitor_lut.scopes", Refer),
+    p("color_manage", &["hdr10plus", "hdrvivid"], "path", Read),
+    p("color_manage", &["hdr10plus"], "to", Write(JSON)),
+    p("color_manage", &["hdrvivid"], "to", Write(&["xml"])),
     p("lut", &[], "lut", Refer),
     p("lut", &["import"], "paths", Read),
     p("lut", &["remove", "restore"], "paths", Own),
@@ -117,6 +121,8 @@ pub const PATHS: &[PathArg] = &[
     p("subtitle", &["export_srt"], "path", Write(&["srt"])),
     p("subtitle", &["export"], "path", Write(CAPTIONS)),
     p("transcript", &["import", "assemble"], "path", Read),
+    p("transcript", &["align_script"], "script", Read),
+    p("multicam", &["originals"], "paths", Read),
     p("transcript", &["export"], "path", Write(TRANSCRIPTS)),
     p("sound_library", &["index"], "paths", Read),
     p("sound_library", &["tag"], "paths", Own),
@@ -127,7 +133,12 @@ pub const PATHS: &[PathArg] = &[
     p("frame_save", &[], "path", Write(PICTURES)),
     p("still_export", &["markers", "clips", "times"], "folder", Into),
     p("still_export", &["plan"], "folder", Refer),
-    p("photo", &["export"], "folder", Into),
+    p("photo", &["export", "sidecar_write", "merge", "denoise"], "folder", Into),
+    p("photo", &["incoming"], "folder", Read),
+    // (a text, or the path of a picture)
+    p("photo", &["export"], "watermark", Refer),
+    p("openfx", &["look"], "bundle", Read),
+    p("openfx", &["folders"], "folders", Refer),
     p("qc", &["scan", "flash", "verify"], "path", Read),
     p("frame_compare", &[], "a", Read),
     p("frame_compare", &[], "b", Read),
@@ -154,6 +165,7 @@ pub const PATHS: &[PathArg] = &[
     p("param_set", &[], "values.scopes_lut", Refer),
     p("interchange", &["import"], "path", Read),
     p("interchange", &["import"], "search", Read),
+    p("interchange", &["import"], "originals", Read),
     p("interchange", &["import"], "extract", Into),
     p("interchange", &["export"], "path", Write(&[])),
     p("conform", &["report"], "path", Write(LISTS)),
@@ -195,6 +207,10 @@ pub const PATHS: &[PathArg] = &[
     p("media_search", &[], "like", Read),
     p("bin_file", &["export"], "path", Write(BIN)),
     p("bin_file", &["import", "contents"], "path", Read),
+    p("device", &["export"], "path", Write(JSON)),
+    p("device", &["import"], "path", Read),
+    p("hook", &["set"], "path", Refer),
+    p("script", &["client"], "path", Write(&["py", "js"])),
     p("macro", &["export"], "path", Write(JSON)),
     p("macro", &["import"], "path", Read),
     p("fx", &["install", "add", "seal"], "path", Read),
@@ -291,9 +307,11 @@ pub(crate) fn mentioned(tool: &str, args: &Value) -> Vec<String> {
         }
     }
     let mut out = vec![];
-    // the paths of the interface are no files
-    if tool != "ui_control" {
-        walk("", args, &mut out)
+    match tool {
+        // the paths of the interface are no files, nor are the addresses of OSC
+        "ui_control" => {}
+        "device" => args.as_object().into_iter().flatten().filter(|(k, _)| *k != "control").for_each(|(k, v)| walk(k, v, &mut out)),
+        _ => walk("", args, &mut out),
     }
     out
 }
@@ -324,28 +342,61 @@ pub struct Made {
     agent: bool,
 }
 /// Files that this session wrote, as it left them: what was changed since is somebody else's, what an earlier session left is not this one's.
-/// `before`: what jobs of this project's queue wrote earlier counts as well (a person, or the command line, asks).
+/// `before`: what anybody has made here, also what jobs of this project's queue wrote earlier (a person, or the command line, asks). Without it: what an agent's own call
+/// has written, that very file; whatever else lies there is the person's, also what they have rendered a minute ago.
 fn made_by(app: &App, f: &Path, before: bool) -> bool {
     let me = guard::plain(f);
+    let left = |m: &Made| Seen::of(&me) == Some(m.seen) && m.of.as_ref().is_none_or(|u| *u == app.project().uuid) && (before || m.agent);
+    let (own, others) = app.made.lock().get(&me).map_or((false, false), |m| (left(m), m.of.as_ref().is_some_and(|u| *u != app.project().uuid)));
+    // (the file of a project belongs to that project, whoever of this session has saved it)
+    let project = file_ext(&me.to_string_lossy()) == "pounce";
+    if own || !others && !project && pn_base::output::is_agents(f, app.session) {
+        return true;
+    }
+    if !before {
+        return false;
+    }
     // what a job wrote, not where one that waits is going to write
     let ex = &app.engine.exporter;
     // a file is younger than the end of the job that wrote it, or another one than the command left
     let written = std::fs::symlink_metadata(&me).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(i64::MAX, |d| d.as_secs() as i64);
     let p = app.project();
-    let earlier = p.queue.iter().filter(|_| before).filter_map(|j| ex.status(j.id));
-    let done: Vec<_> = ex.list().into_iter().chain(earlier).filter(|s| s.state == JobState::Done && !s.path.is_empty() && (s.ended == 0 || written <= s.ended + 2)).map(|s| guard::plain(Path::new(&s.path))).collect();
+    let earlier = p.queue.iter().filter_map(|j| ex.status(j.id));
+    let done: Vec<_> = ex.list().into_iter().chain(earlier).filter(|s| s.state == JobState::Done && !s.path.is_empty() && (s.ended == 0 || written <= s.ended + 2)).flat_map(|s| s.files.into_iter().chain([s.path])).map(|f| guard::plain(Path::new(&f))).collect();
     // an image sequence is named after its frames
     let frame_of = |p: &Path| p.parent() == me.parent() && file_stem(&me.to_string_lossy()).rsplit_once('.').is_some_and(|(a, n)| n.len() >= 6 && n.bytes().all(|b| b.is_ascii_digit()) && a == file_stem(&p.to_string_lossy()));
-    let left = |m: &Made| Seen::of(&me) == Some(m.seen) && m.of.as_ref().is_none_or(|u| *u == p.uuid) && (before || m.agent);
-    app.made.lock().get(&me).is_some_and(left) || done.iter().any(|p| *p == me || frame_of(p))
+    // the sound of OP-Atom lies beside its pictures
+    let sound_of = |p: &Path| file_stem(&me.to_string_lossy()).rsplit_once("_a").and_then(|x| x.1.parse::<usize>().ok()).is_some_and(|n| guard::plain(&pn_media::atom_sound(p, n)) == me);
+    done.iter().any(|p| *p == me || frame_of(p) || sound_of(p))
+}
+/// Anybody has made it in this session.
+pub(crate) fn made_here(app: &App, f: &Path) -> bool {
+    made_by(app, f, true)
 }
 pub(crate) fn made(app: &App, f: &Path) -> bool {
     made_by(app, f, !pn_model::actor().starts_with("agent:"))
 }
+/// Where every project lies that Pounce has opened or saved on this Mac. It is asked before every file that is written, and there may be thousands: what was read
+/// is kept for a second, as long as no project came or went.
+fn remembered() -> Vec<PathBuf> {
+    type Kept = (std::time::Instant, Option<std::time::SystemTime>, PathBuf, Vec<PathBuf>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let dir = support_dir().join("Projects");
+    let changed = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+    let mut kept = KEPT.lock();
+    if let Some((t, c, d, v)) = kept.as_ref() {
+        if *d == dir && *c == changed && t.elapsed().as_millis() < 1000 {
+            return v.clone();
+        }
+    }
+    let v: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| std::fs::read_to_string(e.path().join("path")).ok()).map(PathBuf::from).collect();
+    *kept = Some((std::time::Instant::now(), changed, dir, v.clone()));
+    v
+}
 /// Projects that are known on this Mac: those that Pounce has opened or saved, and those that lie around a file.
 fn projects_known(app: &App, f: &Path) -> Vec<PathBuf> {
     let own = guard::plain(Path::new(&app.project().path));
-    let mut out: Vec<PathBuf> = std::fs::read_dir(support_dir().join("Projects")).into_iter().flatten().flatten().filter_map(|e| std::fs::read_to_string(e.path().join("path")).ok()).map(PathBuf::from).collect();
+    let mut out = remembered();
     out.extend(app.met.lock().iter().cloned());
     let here = |d: &Path, out: &mut Vec<PathBuf>, below: &mut Vec<PathBuf>| {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten().take(2000) {
@@ -422,6 +473,84 @@ pub(crate) fn theirs(app: &App, f: &Path) -> Option<String> {
         Some(why.replace("this project", &format!("another project, '{}' ({})", p.name, x.display())).replace("the open project", "another project"))
     })
 }
+/// An agent calls, or stands behind what runs.
+pub(crate) fn by_agent(app: &App) -> bool {
+    pn_model::actor().starts_with("agent:") || app.activity.driver().is_some()
+}
+/// It is the person's own doing, in the window.
+pub(crate) fn by_hand(app: &App) -> bool {
+    pn_model::actor() == "person" && app.activity.driver().is_none()
+}
+/// Folders that the files of agents go into without a question: that of the project, the temporary one, those that the person has given them (Settings > Agent,
+/// `--folders`) and has just been asked about.
+pub(crate) fn given(app: &App) -> ground::Given {
+    ground::Given::new(writes_into(app).into_iter().chain(crate::rights::places()))
+}
+/// The folder for temporary files of this session. (Made when an agent is told of it; the system clears it away.)
+fn passing() -> PathBuf {
+    std::env::temp_dir().join(format!("Pounce {}", std::process::id()))
+}
+/// The folders that an agent is told of.
+pub(crate) fn told_of(app: &App) -> Vec<PathBuf> {
+    if let Err(e) = std::fs::create_dir_all(passing()) {
+        logw!("files", "{}: {e}", passing().display())
+    }
+    writes_into(app)
+}
+pub(crate) fn writes_into(app: &App) -> Vec<PathBuf> {
+    let own = own_place(app).parent().map(Path::to_path_buf);
+    let set = [&app.limits, &app.session_limits].into_iter().flat_map(|l| l.read().folders().to_vec()).collect::<Vec<_>>();
+    let more = if app.with_cargo.load(std::sync::atomic::Ordering::Relaxed) { pn_base::person::given() } else { vec![] };
+    let works_in = pn_engine::chosen::all(&app.project());
+    [passing()].into_iter().chain(own).chain(works_in).chain(set).chain(more).collect()
+}
+/// Who chooses where the files of a call go.
+pub(crate) fn hand(app: &App, actor: &str, behind: bool) -> ground::Hand {
+    match actor.strip_prefix("agent:") {
+        None if actor == "person" && !behind => ground::Hand::Person,
+        None if !behind => ground::Hand::Nobody,
+        who if crate::rights::state(app, who.unwrap_or(""), crate::rights::Right::Place) == "allowed" => ground::Hand::Nobody,
+        _ => ground::Hand::Agent(Arc::new(given(app))),
+    }
+}
+/// The folders of a call that an agent needs somebody's word for: files go there that it has not been given.
+pub(crate) fn elsewhere(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
+    let op = args["op"].as_str().unwrap_or("");
+    let mut to = vec![];
+    for x in PATHS.iter().filter(|x| x.tool == tool && (x.ops.is_empty() || x.ops.contains(&op)) && matches!(x.role, Write(_) | Into | Render)) {
+        let named = values(x, args).into_iter().filter(|s| !s.trim().is_empty()).map(abs_path);
+        to.extend(named.filter_map(|f| if x.role == Into { Some(f) } else { f.parent().map(Path::to_path_buf) }))
+    }
+    if tool == "render" && to.is_empty() {
+        let p = &*app.project();
+        let of = |j: &RenderJob| Some(pn_engine::job::output_path(j, p, pn_engine::job::sequence(p, j)?).parent()?.to_path_buf());
+        match op {
+            "add" => to.extend(of(&pn_engine::job::draft(p))),
+            "start" => {
+                let ids: HashSet<Id> = args["jobs"].as_array().into_iter().flatten().chain([&args["job"]]).filter_map(crate::tools::render::job_id).collect();
+                to.extend(p.queue.iter().filter(|j| ids.is_empty() || ids.contains(&j.id)).filter_map(of))
+            }
+            _ => {}
+        }
+    }
+    // (files are made there by themselves from then on)
+    if (tool, op) == ("media_location", "set") {
+        let p = app.project();
+        to.extend(args["values"].as_object().into_iter().flatten().filter_map(|(_, x)| pn_model::places::folder(&p, x.as_str()?.trim())))
+    }
+    if to.is_empty() {
+        return to;
+    }
+    let (given, mut out) = (given(app), vec![]);
+    for d in to {
+        // (what is closed for everybody is refused with its reason, not asked about; what is Pounce's own has rules of its own)
+        let me = guard::plain(&d);
+        if !given.holds(&me) && guard::reserved(&d).is_none() && guard::closed(&d).is_none() && !out.contains(&d) {
+            out.push(d)
+        }
+    }
+    out
+}
 /// May this file be written? `overwrite`: the call agreed to replace what is there.
 pub(crate) fn allowed(app: &App, f: &Path, overwrite: bool) -> Result<()> {
     let p = app.project();
@@ -429,13 +558,13 @@ pub(crate) fn allowed(app: &App, f: &Path, overwrite: bool) -> Result<()> {
         bail!("cannot write {}: {why}; choose another place", f.display());
     }
     if std::fs::symlink_metadata(f).is_ok() {
-        if let Some(why) = theirs(app, f).filter(|_| pn_model::actor().starts_with("agent:")) {
+        if let Some(why) = theirs(app, f).filter(|_| by_agent(app)) {
             bail!("cannot write {}: it exists and is not replaced, {why}; choose another name", f.display());
         }
         ensure!(overwrite, "{} exists; pass overwrite=true to replace it, or choose another name", f.display());
         pn_base::output::changeable(f).with_context(|| format!("cannot write {}", f.display()))?;
         // a person picked this very file in a panel that asked
-        if let Some(why) = guard::among_recordings(&p, f, |x| made(app, x)).filter(|_| pn_model::actor() != "person") {
+        if let Some(why) = guard::among_recordings(&p, f, |x| made(app, x)).filter(|_| !by_hand(app)) {
             bail!("cannot write {}: {why}; choose another name", f.display());
         }
         if let Some(why) = original(app, f) {
@@ -472,6 +601,10 @@ fn read_from(tool: &str, op: &str, args: &Value) -> Vec<PathBuf> {
 /// Before a command runs: every file it names is one it may write, and what it reads is a file or a folder (a pipe is waited for without an end, and a device
 /// has none).
 pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args) -> Result<()> {
+    // (which folders an agent has is asked behind this, where a person can give one: `rights`)
+    ground::by(if by_hand(app) { ground::Hand::Person } else { ground::Hand::Nobody }, || admitted(app, t, a))
+}
+fn admitted(app: &App, t: &ToolDef, a: &Args) -> Result<()> {
     for f in read_from(t.name, a.op(), a.raw()) {
         if std::fs::metadata(&f).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
             bail!("cannot read {}: it is a pipe, a device or a socket, not a file", f.display())
@@ -480,7 +613,7 @@ pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args) -> Result<()> {
     let into = PATHS.iter().filter(|x| x.tool == t.name && x.role == Into && (x.ops.is_empty() || x.ops.contains(&a.op())));
     // (one folder, or several)
     for f in into.flat_map(|x| values(x, a.raw())).filter(|s| !s.trim().is_empty()).map(abs_path) {
-        if let Some(why) = guard::reserved(&f) {
+        if let Some(why) = guard::closed(&f) {
             bail!("cannot write into {}: {why}; choose another folder", f.display())
         }
     }
@@ -491,6 +624,13 @@ pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args) -> Result<()> {
         }
     }
     for (f, exts) in written(t.name, a.op(), a.raw()) {
+        // a shot folder is a folder: what is written into it is asked for file by file (`put`)
+        if (t.name, a.op(), a.str("format")) == ("interchange", "export", Some("vfx")) {
+            if let Some(why) = guard::closed(&f) {
+                bail!("cannot write into {}: {why}; choose another folder", f.display())
+            }
+            continue;
+        }
         fits(&f, exts)?;
         // several tracks become files named after their languages: it asks for all of them before it writes the first
         if (t.name, a.op()) == ("subtitle", "export") {
@@ -518,19 +658,21 @@ pub(crate) fn may_put(app: &App, a: &Args, f: &Path) -> Result<()> {
 /// Writes a file for a command: the whole of it or nothing, and nothing that was not agreed to is replaced.
 pub(crate) fn put(app: &App, a: &Args, f: &Path, data: &[u8]) -> Result<()> {
     let overwrite = a.bool("overwrite") == Some(true);
+    let there = Seen::of(f);
     may_put(app, a, f)?;
     if let Some(d) = f.parent().filter(|d| !d.is_dir()) {
         bail!("cannot write {}: there is no folder {}; make it first (project_manager op=folder, to = the folder it goes into, name)", f.display(), d.display())
     }
-    write_output(f, data, if overwrite { Taken::Replace } else { Taken::Fail })?;
+    write_output(f, data, if overwrite { Taken::OnlyOrFail(there) } else { Taken::Fail })?;
     remember(app, f);
     Ok(())
 }
 /// Puts a file that a command made aside where it belongs, as `put` writes one: whole or not at all, and nothing that was not agreed to is replaced. (A
 /// clone where the disk makes one: no byte is copied.)
 pub(crate) fn put_from(app: &App, a: &Args, from: &Path, f: &Path) -> Result<()> {
+    let there = Seen::of(f);
     may_put(app, a, f)?;
-    let taken = if a.bool("overwrite") == Some(true) { Taken::Replace } else { Taken::Fail };
+    let taken = if a.bool("overwrite") == Some(true) { Taken::OnlyOrFail(there) } else { Taken::Fail };
     pn_base::output::Output::clone_of(f, from, taken)?.commit_exactly()?;
     remember(app, f);
     Ok(())
@@ -544,7 +686,7 @@ pub(crate) fn remember_of(app: &App, f: &Path, uuid: Option<String>) {
     if let Some(seen) = Seen::of(&me) {
         let mut g = app.made.lock();
         let of = uuid.or_else(|| g.get(&me).and_then(|m| m.of.clone()));
-        g.insert(me, Made { seen, of, agent: pn_model::actor() != "person" });
+        g.insert(me, Made { seen, of, agent: by_agent(app) });
     }
 }
 /// Where the file of the open project is: where it was moved to while it was open. Empty: it has none.
@@ -573,13 +715,13 @@ pub(crate) fn own_file(app: &App, f: &Path, uuid: &str) {
 }
 /// There is a file that an agent needs somebody's word to replace.
 pub(crate) fn foreign(app: &App, f: &Path) -> bool {
-    pn_model::actor().starts_with("agent:") && f.exists() && !made_by(app, f, false)
+    by_agent(app) && f.exists() && !made_by(app, f, false)
 }
 /// Why a file is not moved, renamed or removed, whatever right there is: it is Pounce's own, or a camera recorded it. Only the person in the window
 /// may. `pounce call` in the shell of an agent is the command line like any other, nothing tells them apart: so it holds there too, and for whatever
 /// operates the window in place of the person.
 pub(crate) fn fixed(app: &App, f: &Path) -> Option<String> {
-    if pn_model::actor() == "person" && app.activity.driver().is_none() {
+    if by_hand(app) {
         return None;
     }
     f.parent().and_then(guard::reserved).or_else(|| original(app, f))
@@ -614,13 +756,18 @@ fn replaced(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
         return crate::tools::interchange::names(app, args);
     }
     if tool == "render" {
-        let of = |j: &RenderJob| pn_engine::job::sequence(p, j).map(|s| pn_engine::job::output_path(j, p, s));
-        // the pictures of a sequence have numbers; a few of those that are there stand for all
+        let of = |j: &RenderJob| -> Vec<PathBuf> {
+            let Some(s) = pn_engine::job::sequence(&app.project(), j).cloned() else { return vec![] };
+            let path = pn_engine::job::output_path(j, p, &s);
+            let mut v: Vec<PathBuf> = pn_engine::job::replaces(&path, j, &app.project(), &s).into_iter().map(|f| f.0).collect();
+            v.push(path);
+            v
+        };
+        // the pictures of a sequence have numbers
         let still = |v: &Value| v["kind"] == "still";
         let frames = |f: PathBuf| -> Vec<PathBuf> {
             let seq = PICTURES.contains(&file_ext(&f.to_string_lossy()).as_str()) && !still(&args["settings"]) && !still(&args["values"]);
             let mut v = if seq { pn_engine::export::frames_of(&f) } else { vec![] };
-            v.truncate(3);
             v.push(f);
             v
         };
@@ -636,17 +783,18 @@ fn replaced(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
         let add = agreed || by_itself(&draft) || said(&args["values"]) || said(&args["settings"]);
         let all: Vec<PathBuf> = match (op, args["path"].as_str()) {
             ("add", Some(f)) if add => vec![abs_path(f)],
-            ("add", None) if add => of(&draft).into_iter().collect(),
+            ("add", None) if add => of(&draft),
             // (what its pictures replace is gone, whatever the call is called)
             ("patch", Some(f)) => vec![abs_path(f)],
             ("start", _) => {
                 let one = |v: &Value| crate::tools::render::job_id(v);
                 let ids: HashSet<Id> = args["jobs"].as_array().into_iter().flatten().chain([&args["job"]]).filter_map(one).collect();
-                p.queue.iter().filter(|j| (ids.is_empty() || ids.contains(&j.id)) && (agreed || by_itself(j))).filter_map(of).collect()
+                p.queue.iter().filter(|j| (ids.is_empty() || ids.contains(&j.id)) && (agreed || by_itself(j))).flat_map(of).collect()
             }
             _ => vec![],
         };
-        return all.into_iter().flat_map(frames).collect();
+        let mut seen = HashSet::new();
+        return all.into_iter().flat_map(|f| if op == "start" { vec![f] } else { frames(f) }).filter(|f| seen.insert(f.clone())).collect();
     }
     written(tool, op, args).into_iter().map(|x| x.0).collect()
 }
@@ -656,8 +804,11 @@ mod tests {
     use super::*;
     /// Arguments that are text but no path. A new name goes here, or into PATHS with what it is for.
     const NO_PATH: &[&str] = &[
-        // (what a plug-in remembers)
-        "sync", "flags", "artist", "copyright", "within", "state", "crossfade", "link", "ref", "of", "layer", "amounts",
+        // (what a plug-in remembers, and a score that an instrument plays)
+        "score",
+        "sync", "flags", "artist", "copyright", "within", "state", "crossfade", "link", "ref", "of", "layer", "amounts", "graph",
+        // (the cards of cameras, beside the recording of a switcher: a role in PATHS)
+        "originals",
         "config", "view", "looks", "from_seq", "to_seq", "choose", "notes", "extract", "occluder", "export", "password", "after", "album", "args", "around", "aspect", "at", "audio_track", "before", "bin", "camera", "checksum", "clip", "clips", "color", "delta", "dt", "dur", "edits", "fields", "fill", "format", "from",
         "fx", "fxs", "gesture", "group", "handles", "id", "ids", "in", "items", "job", "jobs", "key", "keys", "kind", "label", "language", "languages", "lut_input", "lut_output", "match", "media",
         "name", "node", "nodes", "note", "object", "objects", "offset", "ops", "out", "panel", "param", "params", "parent", "overlays", "patch", "points", "positions", "preset", "project", "query", "rate", "reference", "rolling_shutter",
@@ -675,8 +826,12 @@ mod tests {
         "anyway", "hash", "jump", "section", "chart", "display",
         "code", "mark", "page", "script",
         "expr", "file", "fonts", "mapping",
+        "control", "command", "profile", "on", "url", "sound", "scopes", "request",
         "guides", "changes", "role", "choices", "long", "short", "watch", "pattern", "prefer",
-        "seqs", "recovery", "base", "resolve",
+        "seqs", "recovery", "base", "resolve", "character",
+        "why", "phase",
+        // (names of presets of exports, the mask of a node, and a watermark, whose picture has its role above)
+        "presets", "mask", "watermark",
     ];
     /// Names that are paths wherever they stand: every command with one says what it is for.
     const ALWAYS: &[&str] = &["path", "paths", "folder", "folders", "file", "files", "dir", "dirs", "volume", "search", "lut", "look"];
@@ -738,43 +893,49 @@ mod tests {
             // (the log of a project that is locked with a key is sealed as its file is, or not kept)
             ("audit.rs", "write_atomic(", 1),
             ("audit.rs", "remove_file(", 1),
+            // (controls, hooks and scripts of this Mac: Pounce's own, in the library)
+            ("control/map.rs", "write_atomic(", 1),
+            ("hooks.rs", "write_atomic(", 1),
+            // (a script of a hook as it was reviewed, for as long as it runs)
+            ("hooks.rs", "Output::create(", 1),
+            ("hooks.rs", "Output::own(", 1),
+            ("scripts/mod.rs", "remove_file(", 1),
+            ("scripts/mod.rs", "write_atomic(", 1),
+            ("scripts/mod.rs", "write_own(", 1),
             ("files.rs", "write_output(", 1),
             // (what a command made aside, put where it belongs: `put_from`)
             ("files.rs", "Output::clone_of(", 1),
+            ("makers.rs", "write_atomic(", 1),
             ("recent.rs", "remove_file(", 1),
             ("recent.rs", "write_atomic(", 2),
             ("steps.rs", "OpenOptions", 2),
             // (Pounce's own: the steps of earlier sessions of a project that is locked with a key are not kept)
             ("steps.rs", "remove_file(", 1),
             ("steps.rs", "write_atomic(", 1),
-            ("tools/color.rs", "remove_file(", 1),
             ("tools/color.rs", "rename_new(", 4),
             ("tools/color.rs", "save_image(", 2),
-            ("tools/color.rs", "write_output(", 2),
-            ("tools/comp.rs", "write_atomic(", 1),
-            ("tools/comp_more.rs", "write_atomic(", 1),
+            ("tools/color.rs", "write_output(", 1),
+            ("tools/color.rs", "write_own(", 1),
             ("tools/daw.rs", "Output::create(", 1),
             ("tools/daw.rs", "remove_dir_all(", 1),
             ("tools/interchange.rs", "Output::create(", 1),
             ("tools/library.rs", "write_output(", 2),
-            ("tools/macros.rs", "remove_file(", 1),
             ("tools/macros.rs", "rename_new(", 1),
-            ("tools/macros.rs", "write_output(", 1),
+            ("tools/macros.rs", "write_own(", 1),
             ("tools/manage.rs", "remove_file(", 1),
-            ("tools/manager.rs", "remove_file(", 2),
-            ("tools/manager.rs", "rename_new(", 3),
-            ("tools/manager.rs", "write_atomic(", 3),
-            ("tools/manager.rs", "write_output(", 4),
+            ("tools/manager.rs", "rename_new(", 4),
+            ("tools/manager.rs", "write_atomic(", 2),
+            ("tools/manager.rs", "write_output(", 5),
             ("tools/node_presets.rs", "write_atomic(", 1),
             ("tools/sizing.rs", "write_atomic(", 1),
             ("tools/packages.rs", "write_atomic(", 1),
-            ("tools/plug.rs", "write_atomic(", 2),
+            // (a photo that was just made and came into no album)
+            ("tools/photo/merge.rs", "remove_file(", 1),
+            // (Pounce's own: presets of exports of photos)
+            ("tools/photo/out.rs", "write_own(", 1),
+            ("tools/photo/out.rs", "rename_new(", 1),
             ("tools/prefs.rs", "remove_file(", 1),
-            // (what a bounce made that came to nothing)
-            ("tools/produce.rs", "remove_file(", 1),
             ("tools/project.rs", "save_project(", 1),
-            ("tools/review.rs", "remove_file(", 1),
-            ("tools/settings_files.rs", "write_atomic(", 1),
             ("tools/snapshots.rs", "remove_file(", 1),
             ("tools/snapshots.rs", "write_atomic(", 1),
             // (Pounce's own: the recordings that tasks of the evaluation are made of, in the cache)
@@ -783,32 +944,35 @@ mod tests {
             // (previews that are too large, and the sound of one that has been read: in the cache, under names of their own)
             ("tools/story/preview.rs", "remove_file(", 2),
             ("tools/story/recipe.rs", "rename_new(", 1),
-            ("tools/story/recipe.rs", "write_atomic(", 1),
+            ("tools/story/recipe.rs", "write_own(", 1),
             // (Pounce's own: what was reviewed on this Mac, and what was told by a project from elsewhere)
-            ("tools/story/reviews.rs", "write_atomic(", 1),
+            ("tools/story/reviews.rs", "write_atomic(", 2),
             ("foreign_facts.rs", "write_atomic(", 1),
             ("tools/templates.rs", "rename_new(", 1),
             ("tools/templates.rs", "write_atomic(", 1),
-            ("tools/templates.rs", "write_output(", 2),
+            ("tools/templates.rs", "write_own(", 2),
             // (what comes of two files that went their ways: a project in a place that `path` was asked about, as save_as has)
             ("tools/together_files.rs", "serialize::prepare(", 1),
             ("tools/title_templates.rs", "rename_new(", 2),
-            ("tools/title_templates.rs", "write_atomic(", 1),
+            ("tools/title_templates.rs", "write_own(", 1),
             ("tools/usage.rs", "write_atomic(", 2),
             ("tools/vision.rs", "OpenOptions", 1),
             ("tools/vision/mask.rs", "remove_file(", 1),
-            // (the picture of a wipe: a new name; and gone again when the transition could not take it)
-            ("tools/vision/wipe.rs", "remove_file(", 1),
+            // (the picture of a wipe: a new name)
             ("tools/vision/wipe.rs", "write_output(", 1),
             ("versions.rs", "sys::copy_file(", 1),
             ("versions.rs", "fs::rename(", 1),
             ("versions.rs", "remove_dir(", 1),
-            ("versions.rs", "remove_file(", 2),
+            ("versions.rs", "remove_file(", 1),
             ("versions.rs", "rename_new(", 2),
             ("versions.rs", "serialize::prepare(", 1),
             ("versions.rs", "write_atomic(", 3),
+            ("tools/settings_files.rs", "write_own(", 1),
+            ("tools/comp.rs", "write_own(", 1),
+            ("tools/plug.rs", "write_own(", 2),
+            ("tools/comp_more.rs", "write_own(", 1),
         ];
-        let calls = ["fs::write(", "File::create(", "OpenOptions", "write_atomic(", "write_output(", "Output::create(", "Output::clone_of(", "fs::rename(", "fs::copy(", "sys::copy_file(", "save_image(", "write_wav(", "save_project(", "create_writer(", "serialize::prepare(", "rename_new(", "rename_exclusive(", "remove_file(", "remove_dir(", "remove_dir_all("];
+        let calls = ["fs::write(", "File::create(", "OpenOptions", "write_atomic(", "write_output(", "write_own(", "Output::create(", "Output::own(", "Output::clone_of(", "fs::rename(", "fs::copy(", "sys::copy_file(", "save_image(", "write_wav(", "save_project(", "create_writer(", "serialize::prepare(", "rename_new(", "rename_exclusive(", "remove_file(", "remove_dir(", "remove_dir_all("];
         let mut files = vec![root.clone()];
         let mut seen: Vec<(String, &str, usize)> = vec![];
         while let Some(f) = files.pop() {
@@ -847,7 +1011,7 @@ mod tests {
         for f in [&theirs, &asked] {
             std::fs::write(f, "somebody's").unwrap();
         }
-        let needs = [(rights::Right::Replace, asked.display().to_string())];
+        let needs = [(rights::Right::Replace, rights::On::file(&asked))];
         let write = |f: &Path| pn_model::acting_as("agent:t", || rights::granting(&needs, || put(&app, &a, f, b"new")));
         assert!(format!("{:#}", write(&theirs).unwrap_err()).contains("nobody was asked"));
         assert_eq!(std::fs::read(&theirs).unwrap(), b"somebody's");
@@ -901,6 +1065,8 @@ mod tests {
             ("snapshot", _) => json!({"id": "guarded"}),
             ("bin_file", _) => json!({"bin": "guarded"}),
             ("macro", _) => json!({"name": "guarded"}),
+            ("device", _) => json!({"profile": "guarded"}),
+            ("script", _) => json!({"lang": "python"}),
             ("library", "export") => json!({"keys": [pn_engine::library::shelf().own.iter().find(|o| o.name == "guarded").map(|o| o.key())]}),
             ("recipe", _) => json!({"id": "guarded"}),
             ("media_table", _) => json!({}),
@@ -908,6 +1074,24 @@ mod tests {
             ("comp", "export_camera") => json!({"comp": "guarded", "node": CAMERA.load(std::sync::atomic::Ordering::Relaxed)}),
             ("comp", _) => json!({"comp": "guarded", "name": "guarded"}),
             ("title", _) => json!({"timeline": "plain", "clip": "clip:7", "name": "guarded"}),
+            // (dynamic metadata of one frame, in a file of its own)
+            ("color_manage", "hdr10plus" | "hdrvivid") => {
+                use pn_model::dynamic_hdr::{st2094_40, vivid};
+                let f = dir.join(format!("foot/one.{}", if op == "hdr10plus" { "json" } else { "xml" }));
+                if !f.exists() {
+                    let bytes = if op == "hdr10plus" {
+                        let light = st2094_40::Light { maxscl: [400, 300, 200], average_maxrgb: 50, distribution: st2094_40::PERCENTAGES[1].iter().map(|p| (*p, 4 * *p as u32)).collect(), fraction_bright_pixels: 0 };
+                        let one = st2094_40::Metadata { version: 1, light: vec![light], tone: vec![None], ..Default::default() }.write().unwrap();
+                        serde_json::to_vec(&st2094_40::to_json(&[one], "test", "1").unwrap()).unwrap()
+                    } else {
+                        let one = vivid::Metadata { oriented: vivid::VERSION_1, system_start_code: 1, minimum_maxrgb_pq: 12, average_maxrgb_pq: 1500, variance_maxrgb_pq: 300, maximum_maxrgb_pq: 3000, tone: None, saturation: None };
+                        pn_interchange::vivid_to_xml(&[one.write().unwrap()]).unwrap()
+                    };
+                    std::fs::write(&f, bytes).unwrap();
+                }
+                json!({"path": f})
+            }
+            ("audio_process", "field_mix") => json!({}),
             x => panic!("{x:?} writes a file: say here what else it needs, so that the rule is tested"),
         }
     }
@@ -1004,6 +1188,7 @@ mod tests {
     /// N1 of  generated from the table, so that a new command that writes is tested with the others.
     #[test]
     fn nothing_is_written_over_unasked() {
+        crate::doors::with_all(); // what this version holds back is tested as if it were there
         let dir = std::env::temp_dir().join(format!("pn-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for d in ["foot", "out", "cards/DCIM/100NZ_F"] {
@@ -1024,6 +1209,7 @@ mod tests {
             ("comp", json!({"op": "add", "comp": "guarded", "kind": "color"})),
             ("media_set", json!({"op": "bin_create", "name": "guarded"})),
             ("media_manage", json!({"op": "ingest_save", "name": "guarded", "values": {}, "overwrite": true})),
+            ("device", json!({"op": "midi_map", "control": "midi:*/cc/1/16", "command": "play", "profile": "guarded"})),
             ("macro", json!({"op": "set", "name": "guarded", "steps": [{"tool": "project_get", "args": {}}]})),
             ("recipe", json!({"op": "save", "recipe": {"recipe": 1, "id": "guarded", "version": "1", "name": {"en": "x", "zh": ""}, "about": {"en": "", "zh": ""}, "params": [], "steps": [{"id": "m", "about": "x", "tool": "project_get", "args": {}}]}})),
         ] {

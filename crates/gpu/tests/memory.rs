@@ -75,6 +75,37 @@ fn the_pool_has_a_cap_and_keeps_what_was_used_last() {
     assert_eq!(q.pool_bytes(), 0);
     q.set_pool_cap(gpu().recommended_memory() / 8);
 }
+/// A picture that goes through twenty steps, each into a new texture: a thrifty command holds only so much of them, and makes the same picture.
+#[test]
+fn a_thrifty_command_holds_what_it_needs() {
+    let _a = alone();
+    let q = &gpu().background;
+    const SIDE: u32 = 2048;
+    let each = SIDE as u64 * SIDE as u64 * 8;
+    let px: Vec<[half::f16; 4]> = (0..SIDE * SIDE).map(|i| [i % 251, i % 13, i % 7, 1].map(|v| half::f16::from_f32(v as f32))).collect();
+    let go = |most: u64| {
+        let start = at_rest();
+        let mut cmd = q.cmd("steps");
+        cmd.thrifty(most);
+        let mut now = q.texture_from(SIDE, SIDE, fmt::RGBA16F, bytemuck::cast_slice(&px));
+        let mut peak = 0;
+        for _ in 0..20 {
+            cmd.room();
+            let next = q.texture(SIDE, SIDE, fmt::RGBA16F);
+            cmd.copy(&now, &next);
+            now = next;
+            peak = peak.max(gpu().allocated().saturating_sub(start))
+        }
+        let b = q.buffer(SIDE as usize * SIDE as usize * 8);
+        cmd.copy_to_buffer(&now, &b);
+        cmd.commit().wait().unwrap();
+        assert!(b.read::<[half::f16; 4]>(0, px.len()) == px, "the picture is another one");
+        peak / each
+    };
+    let (all, few) = (go(0), go(3 * each));
+    println!("{all} textures are held, and {few}");
+    assert!(all >= 20 && few <= 8, "{all} {few}");
+}
 #[test]
 fn running_out_of_memory_fails_the_commands_not_the_process() {
     let _a = alone();

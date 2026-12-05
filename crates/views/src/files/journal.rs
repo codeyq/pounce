@@ -110,7 +110,7 @@ impl Journal {
             logw!("files", "{e:#}")
         }
         // (the whole state. The file says at its beginning where the project belongs, who made what is not in its file, and which session has it)
-        let file = write_output(&at, &serialize::journal_bytes(&now.header(), &now.p)?, if first { Taken::Number } else { Taken::Replace })?;
+        let file = write_own(&at, &serialize::journal_bytes(&now.header(), &now.p)?, if first { Taken::Number } else { Taken::Replace })?;
         fault::step("journal");
         doc.kept_to(&now.opening, now.rev);
         // the project was opened by somebody else (an agent): the next start has to find it

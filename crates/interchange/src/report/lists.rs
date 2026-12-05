@@ -530,6 +530,7 @@ pub fn effects_table(p: &Project, s: &Sequence) -> Table {
                 add(c.start, c.end(), "stabilised", "", format!("smooth {} s, largest zoom {}", plain(st.smooth), plain(st.max_zoom)), true);
             }
             if let Some(g) = &c.grade {
+                let on: Vec<u64> = pn_model::edit::compound::on(g).map(|n| n.id).collect();
                 for (i, n) in g.nodes.iter().enumerate() {
                     let mut v = values(&n.params, Some(n.schema()));
                     for (have, what) in [(!n.lut.is_empty(), format!("LUT {}", file_name(&n.lut))), (!n.windows.is_empty(), format!("{} windows", n.windows.len())), (n.curves != Curves::default(), "curves".to_string())] {
@@ -539,7 +540,7 @@ pub fn effects_table(p: &Project, s: &Sequence) -> Table {
                     }
                     if !v.is_empty() {
                         let name = if n.label.is_empty() { format!("node {}", i + 1) } else { n.label.clone() };
-                        add(c.start, c.end(), "grade", &name, v, n.enabled);
+                        add(c.start, c.end(), "grade", &name, v, on.contains(&n.id));
                     }
                 }
             }

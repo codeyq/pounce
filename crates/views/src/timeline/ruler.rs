@@ -51,7 +51,10 @@ impl RulerState {
         let head = rate.to_frame(s.f.t);
         let targets = if self.scrubbing && grammar::stepped(ui.input.mods) { self.targets(s, &seq) } else { vec![] };
         // signs that would cover each other: markers give way into the label band, and labels to them
-        let places = places(&seq, g, s.f.t);
+        // a marker that was clicked stays under the pointer
+        let pointer = r.contains(ui.input.mouse).then_some(ui.input.mouse.x);
+        let chosen: Vec<Id> = seq.markers.iter().filter(|m| s.sel.contains(&Obj::Marker(m.id))).map(|m| m.id).collect();
+        let places = places(&seq, g, s.f.t, pointer, &chosen);
         let signs: Vec<Rect> = places.iter().filter(|p| p.2).map(|p| rect(p.1 - 5.0, r.y + 1.0, 10.0, 12.0)).collect();
         // the axis; ears and markers lie above it
         let out = Ruler::new("ruler", base, view).signs(&signs).targets(&targets).head(head).range(seq.mark_in.map(fr), seq.mark_out.map(fr)).len((fr(seq.duration()) + 1).max(1)).show(ui, r);
@@ -279,15 +282,19 @@ impl RulerState {
     }
 }
 /// Where markers stand, in the order they are drawn: those near an ear, the playhead or the marker before them in the label band, which is smaller.
-fn places<'a>(seq: &'a Sequence, g: &Geom, head: Time) -> Vec<(&'a Marker, f32, bool)> {
-    let others: Vec<f32> = [seq.mark_in, seq.mark_out, Some(seq.rate.snap_down(head))].into_iter().flatten().map(|t| g.ax.x(t)).collect();
+/// Where markers stand, and whether they give way upwards. A chosen one under the pointer does not give way to the playhead: a click on it puts the
+/// playhead there, and the second click of a double-click finds it where the first one did.
+fn places<'a>(seq: &'a Sequence, g: &Geom, head: Time, pointer: Option<f32>, chosen: &[Id]) -> Vec<(&'a Marker, f32, bool)> {
+    let marks: Vec<f32> = [seq.mark_in, seq.mark_out].into_iter().flatten().map(|t| g.ax.x(t)).collect();
+    let head = g.ax.x(seq.rate.snap_down(head));
     let mut order: Vec<usize> = (0..seq.markers.len()).collect();
     order.sort_by_key(|i| seq.markers[*i].t);
     let (mut low, mut high) = (f32::MIN, f32::MIN);
     let mut up = vec![false; seq.markers.len()];
     for i in order {
         let x = g.ax.x(seq.markers[i].t);
-        let beside = others.iter().any(|y| (x - y).abs() < 10.0);
+        let held = pointer.is_some_and(|p| (p - x).abs() < 7.0) && chosen.contains(&seq.markers[i].id);
+        let beside = marks.iter().any(|y| (x - y).abs() < 10.0) || (x - head).abs() < 10.0 && !held;
         up[i] = beside || x - low < 10.0 && x - high >= 9.0;
         if up[i] {
             high = x;

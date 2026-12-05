@@ -1,6 +1,13 @@
 //! The only unsafe corner of pn-base: thread QoS/naming and local time formatting.
 #![allow(unsafe_code)]
 
+pub mod bonjour;
+pub mod cf;
+pub mod hid;
+pub mod js;
+pub mod lazy;
+pub mod tls;
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Qos {
     UserInteractive,
@@ -70,6 +77,18 @@ pub fn spawn<F: FnOnce() + Send + 'static>(name: &str, q: Qos, f: F) -> std::thr
     std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
+            set_thread_qos(q);
+            crate::set_own_home(home);
+            f()
+        })
+        .expect("spawn thread")
+}
+/// The same inside of a scope: what is there only for a while can be used.
+pub fn spawn_in<'s, T: Send + 's>(scope: &'s std::thread::Scope<'s, '_>, name: &str, q: Qos, f: impl FnOnce() -> T + Send + 's) -> std::thread::ScopedJoinHandle<'s, T> {
+    let home = crate::own_home();
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn_scoped(scope, move || {
             set_thread_qos(q);
             crate::set_own_home(home);
             f()
@@ -458,16 +477,54 @@ fn volume_uuid(at: &[libc::c_char]) -> Option<String> {
     struct List(u16, u16, u32, u32, u32, u32, u32);
     #[repr(C)]
     struct Answer(u32, [u8; 16]);
-    unsafe extern "C" {
-        fn getattrlist(path: *const libc::c_char, list: *const List, buf: *mut Answer, size: usize, options: u32) -> i32;
-    }
     const INFO: u32 = 0x8000_0000;
     const UUID: u32 = 0x0004_0000;
-    let list = List(5, 0, 0, INFO | UUID, 0, 0, 0);
+    let mut list = List(5, 0, 0, INFO | UUID, 0, 0, 0);
     let mut a = Answer(0, [0; 16]);
     // SAFETY: `at` is a name that the system has ended with 0; the answer is as large as is said.
-    let r = unsafe { getattrlist(at.as_ptr(), &list, &mut a, size_of::<Answer>(), 0) };
+    let r = unsafe { libc::getattrlist(at.as_ptr(), (&raw mut list).cast(), (&raw mut a).cast(), size_of::<Answer>(), 0) };
     (r == 0 && a.0 as usize == size_of::<Answer>() && a.1 != [0; 16]).then(|| a.1.iter().map(|b| format!("{b:02x}")).collect())
+}
+/// The one name that a file or folder has which is there: links followed, letters as the disk has them, and none of the other ways that lead to it (the second
+/// path of the data volume, its number under /.vol, the prefixes /.nofollow and /.resolve). None: it is not there.
+pub fn full_path(p: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    #[repr(C)]
+    struct List(u16, u16, u32, u32, u32, u32, u32);
+    /// Its length; where the name begins (from this number on) and how long it is, with its 0; the name.
+    #[repr(C)]
+    struct Answer(u32, i32, u32, [u8; 4096]);
+    const FULLPATH: u32 = 0x0800_0000;
+    let mut at = p.to_path_buf();
+    // (what those prefixes are before is read as it is named without them)
+    for _ in 0..4 {
+        let name = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+        let mut list = List(5, 0, FULLPATH, 0, 0, 0, 0);
+        let mut a = Answer(0, 0, 0, [0; 4096]);
+        // SAFETY: the name ends with 0; the answer is as large as is said.
+        if unsafe { libc::getattrlist(name.as_ptr(), (&raw mut list).cast(), (&raw mut a).cast(), size_of::<Answer>(), 0) } != 0 {
+            return None;
+        }
+        let from = usize::try_from(a.1).ok()?.checked_sub(8)?;
+        let b = a.3.get(from..from.checked_add((a.2 as usize).checked_sub(1)?)?)?;
+        at = std::path::PathBuf::from(std::ffi::OsString::from_vec(b.to_vec()));
+        let mut c = at.components().skip(1);
+        let skip = match c.next()?.as_os_str().to_str() {
+            Some(".nofollow") => 2,
+            Some(".resolve") => 3,
+            _ => return Some(at),
+        };
+        at = std::path::Path::new("/").join(at.components().skip(skip).collect::<std::path::PathBuf>());
+    }
+    None
+}
+/// The file of a program that runs.
+pub fn program_of(pid: i32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut b = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the system writes at most as much as is said.
+    let n = unsafe { libc::proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32) };
+    (pid > 0 && n > 0).then(|| std::ffi::OsString::from_vec(b[..n as usize].to_vec()).into())
 }
 static PRETENDED: std::sync::Mutex<Vec<(std::path::PathBuf, Option<String>)>> = std::sync::Mutex::new(vec![]);
 /// Tests: this folder is another volume.
@@ -597,9 +654,10 @@ pub fn path_of(f: &std::fs::File) -> Option<std::path::PathBuf> {
     let n = b.iter().position(|c| *c == 0)?;
     Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&b[..n])))
 }
-/// The file with this number on this device, wherever it is now (`metadata`: `dev`, `ino`). None when it is gone, or the file system cannot tell.
+/// The file with this number on this device, wherever it is now (`metadata`: `dev`, `ino`). None when it is gone (also when only a process that died in the
+/// moment in which it was replaced has left it), or the file system cannot tell.
 pub fn file_by_number(dev: u64, ino: u64) -> Option<std::path::PathBuf> {
-    by_number(dev, ino, false)
+    by_number(dev, ino, false).filter(|p| !crate::output::is_part(p))
 }
 /// The same of a folder.
 pub fn folder_by_number(dev: u64, ino: u64) -> Option<std::path::PathBuf> {
@@ -635,19 +693,30 @@ pub fn disk_read() -> u64 {
 }
 /// Renames only when nothing has the new name. `Unsupported` on volumes that cannot do that in one step.
 pub fn rename_exclusive(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes());
-    let (a, b) = (c(from)?, c(to)?);
-    // SAFETY: both are NUL-terminated strings that outlive the call.
-    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    rename_as(from, to, libc::RENAME_EXCL, libc::VOL_CAP_INT_RENAME_EXCL)
 }
 /// Two names change places in one step: what had the second one has the first one then. `Unsupported` on volumes that cannot do that.
 pub fn rename_swap(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<()> {
+    rename_as(a, b, libc::RENAME_SWAP, libc::VOL_CAP_INT_RENAME_SWAP)
+}
+/// The volume is asked first whether it can: FAT says that two names have changed places when one file has taken the place of the other, which is gone then.
+fn rename_as(from: &std::path::Path, to: &std::path::Path, how: u32, can: u32) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let c = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes());
-    let (a, b) = (c(a)?, c(b)?);
-    // SAFETY: both are NUL-terminated strings that outlive the call.
-    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    let (a, b) = (c(from)?, c(to)?);
+    let mut l = libc::attrlist { bitmapcount: libc::ATTR_BIT_MAP_COUNT, reserved: 0, commonattr: 0, volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_CAPABILITIES, dirattr: 0, fileattr: 0, forkattr: 0 };
+    // how long it is; what it can and what of that it says, four times 32 bits each
+    let mut v = [0u32; 9];
+    // SAFETY: NUL-terminated strings that outlive the calls; the answer is written into as many bytes as are said.
+    unsafe {
+        if libc::getattrlist(a.as_ptr(), (&raw mut l).cast(), v.as_mut_ptr().cast(), size_of_val(&v), libc::FSOPT_NOFOLLOW) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if v[1 + libc::VOL_CAPABILITIES_INTERFACES] & v[5 + libc::VOL_CAPABILITIES_INTERFACES] & can == 0 {
+            return Err(std::io::Error::from_raw_os_error(libc::ENOTSUP));
+        }
+        if libc::renamex_np(a.as_ptr(), b.as_ptr(), how) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
 }
 /// Files may be made in this folder; this file may be changed.
 pub fn may_write(dir: &std::path::Path) -> bool {
@@ -655,6 +724,30 @@ pub fn may_write(dir: &std::path::Path) -> bool {
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
     // SAFETY: a NUL-terminated string that outlives the call.
     unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+}
+/// What was noted on a file beside its bytes (an extended attribute). None: nothing, or nothing that is a text.
+pub fn noted(file: &std::path::Path, name: &str) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let (f, n) = (std::ffi::CString::new(file.as_os_str().as_bytes()).ok()?, std::ffi::CString::new(name).ok()?);
+    let mut v = vec![0u8; 1024];
+    // SAFETY: both are NUL-terminated strings that outlive the call, and the buffer is as long as stated.
+    let n = unsafe { libc::getxattr(f.as_ptr(), n.as_ptr(), v.as_mut_ptr().cast(), v.len(), 0, libc::XATTR_NOFOLLOW) };
+    v.truncate(usize::try_from(n).ok()?);
+    String::from_utf8(v).ok()
+}
+/// The volume of a folder keeps notes itself. (Elsewhere the system would put them into files of their own beside, which other devices take for pictures.)
+pub fn keeps_notes(dir: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
+    // SAFETY: a NUL-terminated string that outlives the call.
+    unsafe { libc::pathconf(c.as_ptr(), libc::_PC_XATTR_SIZE_BITS) > 0 }
+}
+/// Notes something on a file: it goes with the file wherever that is moved to, and takes nothing of its bytes.
+pub fn note(file: &std::path::Path, name: &str, text: &str) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let (f, n) = (std::ffi::CString::new(file.as_os_str().as_bytes())?, std::ffi::CString::new(name)?);
+    // SAFETY: as above.
+    if unsafe { libc::setxattr(f.as_ptr(), n.as_ptr(), text.as_ptr().cast(), text.len(), 0, libc::XATTR_NOFOLLOW) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 /// What a file has besides its bytes and the time of its last change, given to the one that takes its place: extended attributes (tags, comments,
 /// the icon of the Finder), owner and group, mode, whether it is hidden, date of creation, access list. Returns what could not be kept.
@@ -860,6 +953,14 @@ pub fn boot_id() -> String {
     // SAFETY: the buffer is as long as stated.
     unsafe { libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), b.as_mut_ptr().cast(), &mut n, std::ptr::null_mut(), 0) };
     String::from_utf8_lossy(&b[..n.min(b.len())]).trim_end_matches('\0').to_string()
+}
+/// When this start of the computer was.
+pub fn boot_time() -> std::time::SystemTime {
+    let mut t = libc::timeval { tv_sec: 0, tv_usec: 0 };
+    let mut n = size_of_val(&t);
+    // SAFETY: the answer is as large as is said; on failure it stays zero.
+    unsafe { libc::sysctlbyname(c"kern.boottime".as_ptr(), (&raw mut t).cast(), &mut n, std::ptr::null_mut(), 0) };
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(t.tv_sec.max(0) as u64)
 }
 /// How hot the machine is, as the system sees it: 0 nominal, 1 warm, 2 it slows down, 3 and more it protects itself. None: it does not say.
 pub fn thermal_pressure() -> Option<u32> {
@@ -1078,6 +1179,39 @@ pub fn hmac(key: &[u8], pieces: &[&[u8]]) -> [u8; 32] {
     // SAFETY: every pointer comes with its length; 2 = SHA-256, which has 32 bytes
     unsafe { CCHmac(2, key.as_ptr().cast(), key.len(), data.as_ptr().cast(), data.len(), m.as_mut_ptr().cast()) };
     m
+}
+/// SHA-1 of what comes piece by piece (digests of files that a standard asks for; nothing is kept secret with it), by the processor's own instructions.
+pub struct Sha1([u32; 24]);
+impl Default for Sha1 {
+    fn default() -> Sha1 {
+        unsafe extern "C" {
+            fn CC_SHA1_Init(state: *mut u32) -> i32;
+        }
+        let mut s = [0u32; 24];
+        // SAFETY: CC_SHA1_CTX is 24 words (CommonDigest.h: five of the digest, two of the length, sixteen of a block, one count)
+        unsafe { CC_SHA1_Init(s.as_mut_ptr()) };
+        Sha1(s)
+    }
+}
+impl Sha1 {
+    pub fn update(&mut self, data: &[u8]) {
+        unsafe extern "C" {
+            fn CC_SHA1_Update(state: *mut u32, data: *const libc::c_void, n: u32) -> i32;
+        }
+        for d in data.chunks(1 << 30) {
+            // SAFETY: the state of `default`, a pointer with its length
+            unsafe { CC_SHA1_Update(self.0.as_mut_ptr(), d.as_ptr().cast(), d.len() as u32) };
+        }
+    }
+    pub fn finish(mut self) -> [u8; 20] {
+        unsafe extern "C" {
+            fn CC_SHA1_Final(out: *mut u8, state: *mut u32) -> i32;
+        }
+        let mut o = [0u8; 20];
+        // SAFETY: a digest has 20 bytes
+        unsafe { CC_SHA1_Final(o.as_mut_ptr(), self.0.as_mut_ptr()) };
+        o
+    }
 }
 /// AES-256, chained blocks, PKCS#7. None: this was not written with that key.
 pub fn aes(encrypt: bool, key: &[u8; 32], iv: &[u8; 16], data: &[u8]) -> Option<Vec<u8>> {

@@ -13,17 +13,19 @@ use std::path::PathBuf;
 const HELP: &str = "pounce — professional editing and grading
 
   pounce [files]                  open the application (and projects or media in it)
-  pounce shot <out> [-p project]  pictures of the interface without a window: --page --size WxH --scale --lang zh|en --script file --overwrite
+  pounce shot <out> [-p project]  pictures of the interface without a window: --page --size WxH --scale --lang en|zh|ja|ko|es|fr|de --script file --overwrite
   pounce mcp                      MCP server on stdio. Without a window nobody can be asked: what an agent does only with a person's word is
-                                  refused, unless the session is started with --allow replace,move,take_over,eject,unlock (or all): replace
+                                  refused, unless the session is started with --allow replace,move,take_over,eject,unlock,place (or all), record: replace
                                   files that the session did not make (other projects and recordings never), move, rename or remove files of
-                                  the person, take a project away from another process, eject disks, take off the lock of a project. The
-                                  setting agent_rights (Settings > Agent) holds here too: allow gives all five, refuse none.
+                                  the person, take a project away from another process, eject disks, take off the lock of a project, write into
+                                  folders that are neither the project's nor temporary nor among --folders; record
+                                  the microphone, which has to be named beside all. The setting agent_rights (Settings > Agent) holds here
+                                  too: allow gives the six that all gives, refuse none; agent_record refuses the microphone.
                                   With ask among them the person is asked through the program, where it can show a question.
                                   --scopes read,edit,render,files,delete: what its calls may do at all; --folders /a:/b: the only
                                   folders that they may name (both also in the settings, for each program by its name)
   pounce call <tool> ['{json}']   run one tool. What only a person says (a recipe is good, another program may be connected) is asked for at the
-                                  terminal; without one: --allow review,assistants
+                                  terminal; without one: --allow review,assistants,connections
   pounce run < ops                run newline-delimited {\"tool\",\"args\"} objects in one session
       -p film.pounce [--new]      opens the film before, and saves it after when something was changed, as project(op=save) does. Nothing else is written:
                                   another project that was edited and what cannot be saved are kept (project op=recover) and are an error. Without -p
@@ -68,9 +70,21 @@ fn main() {
     if std::env::args().nth(1).is_some_and(|x| x == "au-host") {
         std::process::exit(pn_audio::au::host::run().is_err() as i32);
     }
+    // and one with one VST3 plug-in in it
+    if std::env::args().nth(1).is_some_and(|x| x == "vst3-host") {
+        std::process::exit(pn_audio::vst3::host::run().is_err() as i32);
+    }
+    // a helper process with one OpenFX plug-in in it
+    if std::env::args().nth(1).is_some_and(|x| x == "ofx-host") {
+        std::process::exit(pn_media::ofx::host::run().is_err() as i32);
+    }
     // a helper process in which what a stranger has written is compiled
     if std::env::args().nth(1).is_some_and(|x| x == "shader-host") {
         pn_gpu::apart::host()
+    }
+    // one script in JavaScript, which is ended from outside when it takes too long
+    if std::env::args().nth(1).is_some_and(|x| x == "js-host") {
+        std::process::exit(pn_commands::scripts::js_host().is_err() as i32);
     }
     // the translation of macOS wants a main thread of its own
     if std::env::args().nth(1).is_some_and(|x| x == "translate-host") {
@@ -78,11 +92,16 @@ fn main() {
         std::process::exit(1)
     }
     if let Ok(me) = std::env::current_exe() {
+        pn_commands::scripts::set_helper(me.clone(), &["js-host"]);
         pn_speech::apple::translate::set_helper(me.clone(), &["translate-host"]);
         pn_gpu::apart::set_helper(me.clone(), &["shader-host"]);
         // in the application a program of its own hosts plug-ins (it alone may load code of other makers)
         let own = me.with_file_name("pounce-au-host");
-        if own.exists() { pn_audio::au::set_helper(own, &[]) } else { pn_audio::au::set_helper(me, &["au-host"]) }
+        if own.exists() { pn_audio::au::set_helper(own, &[]) } else { pn_audio::au::set_helper(me.clone(), &["au-host"]) }
+        let own = me.with_file_name("pounce-vst3-host");
+        if own.exists() { pn_audio::vst3::set_helper(own, &[]) } else { pn_audio::vst3::set_helper(me.clone(), &["vst3-host"]) }
+        let own = me.with_file_name("pounce-ofx-host");
+        if own.exists() { pn_media::ofx::set_helper(own, &[], &[]) } else { pn_media::ofx::set_helper(me, &["ofx-host"], &[]) }
     }
     pn_views::app::mark_start();
     if let Err(e) = start(std::env::args().skip(1).collect()) {
@@ -128,8 +147,8 @@ fn start(mut a: Vec<String>) -> Result<()> {
         "shot" => shot(after, &which),
         "call" => {
             let mut after = after;
-            let allow = opt(&mut after, "--allow").context("what a person at the command line allows is review (of recipes) and assistants (their settings)")?;
-            let mut r = rest("call", after, "a tool and its arguments", 2, "--allow review,assistants, --new")?.into_iter();
+            let allow = opt(&mut after, "--allow").context("what a person at the command line allows is review (of recipes, scripts, hooks), assistants (their settings) and connections (what is switched on)")?;
+            let mut r = rest("call", after, "a tool and its arguments", 2, "--allow review,assistants,connections, --new")?.into_iter();
             call(&which, &r.next().context("give the tool to run: pounce tools lists them")?, r.next(), allow)
         }
         "run" => rest("run", after, "no arguments: its operations come on stdin", 0, "--new").and_then(|_| run(&which)),
@@ -168,7 +187,7 @@ fn size(s: &str) -> Result<(f32, f32)> {
     Ok((w.parse()?, h.parse()?))
 }
 fn mcp(mut a: Vec<String>, which: &Which) -> Result<()> {
-    let rights = opt(&mut a, "--allow").context("rights are replace, move, take_over, eject, or all")?;
+    let rights = opt(&mut a, "--allow").context("rights are replace, move, take_over, eject, unlock, place, record, or all")?;
     let scopes = opt(&mut a, "--scopes").context("scopes are read, edit, render, files and delete")?;
     let folders = opt(&mut a, "--folders").context("folders are given as /one:/two")?;
     rest("mcp", a, "no arguments", 0, "--allow RIGHTS, --scopes SCOPES, --folders /ONE:/TWO, --new")?;
@@ -205,11 +224,11 @@ fn shot(mut a: Vec<String>, which: &Which) -> Result<()> {
         overwrite,
         size: opt(&mut a, "--size")?.map_or(Ok((1728.0, 1117.0)), |s| size(&s))?,
         scale: opt(&mut a, "--scale")?.map_or(Ok(1.0), |s| s.parse()).context("--scale")?,
-        lang: opt(&mut a, "--lang")?.map(|l| pn_ui::i18n::Lang::parse(&l).context("--lang zh or en")).transpose()?,
+        lang: opt(&mut a, "--lang")?.map(|l| pn_ui::i18n::Lang::parse(&l).context("--lang en, zh, ja, ko, es, fr or de")).transpose()?,
         page: opt(&mut a, "--page")?,
         script: opt(&mut a, "--script")?.map(|s| abs_path(&s)),
         out: abs_path(
-            rest("shot", a, "one picture or directory", 1, "--page NAME, --size WxH, --scale N, --lang zh|en, --script FILE, --overwrite")?
+            rest("shot", a, "one picture or directory", 1, "--page NAME, --size WxH, --scale N, --lang en|zh|ja|ko|es|fr|de, --script FILE, --overwrite")?
                 .first()
                 .context("give the picture to write, or a directory for all pages")?,
         ),
@@ -433,11 +452,44 @@ fn asked(question: &str) -> Option<bool> {
 /// What only a person says: asked for at the terminal, for this one call.
 fn at_the_terminal(app: &App, tool: &str, v: &Value) {
     let (op, id) = (v["op"].as_str().unwrap_or(""), v["id"].as_str().unwrap_or(""));
+    // (what this version does not have is refused, and nobody is asked about it)
+    if pn_commands::doors::held_call(tool, op).is_some() {
+        return;
+    }
     if tool == "assistants" && matches!(op, "connect" | "disconnect") && v["agreed"] == true && v["dry_run"] != true {
         let shown = app.call(&Ctx::none(), "assistants", json!({"op": "show", "id": id})).map(|o| o.json).unwrap_or_default();
         let q = format!("Pounce writes into {} ({op} {id}). Go on?", shown["config"].as_str().unwrap_or("the settings of another program"));
         if asked(&q) == Some(true) {
             app.activity.grant("cli", &pn_commands::assistants::consent(op, id))
+        }
+    }
+    if tool == "prefs" && op == "set" {
+        for (k, x) in v["values"].as_object().into_iter().flatten() {
+            if let Some(what) = pn_commands::doors::lets_in(k, x).filter(|_| !pn_commands::doors::held_setting(k))
+                && asked(&format!("This says who may come in, or what agents may do: {what}. Change it?")) == Some(true)
+            {
+                app.activity.grant("cli", &what)
+            }
+            let Some(d) = pn_commands::doors::Door::of(k).filter(|d| !matches!(x, Value::Bool(false) | Value::Null) && !app.doors.open(*d) && !pn_commands::doors::held(*d)) else { continue };
+            if asked(&format!("{} is off on this Mac. Switch it on?", d.name())) == Some(true) {
+                app.activity.grant("cli", &pn_commands::doors::consent(d))
+            }
+        }
+    }
+    if tool == "script" {
+        for u in pn_commands::tools::script::unread_by("cli", tool, v) {
+            if asked(&format!("The {} script {} has not been reviewed on this Mac:\n{}\nRun it?", u.lang.id(), u.name, pn_base::plain::shown(&u.code))) == Some(true) {
+                app.activity.grant("cli", &u.token)
+            }
+        }
+    }
+    if tool == "hook" && op == "review" {
+        let name = v["name"].as_str().unwrap_or("");
+        for h in pn_commands::hooks::all().unwrap_or_default().into_iter().filter(|h| h.name == name) {
+            let text = if h.kind == "script" { format!("\n{}\n", pn_base::plain::shown(&h.text(h.read().1))) } else { String::new() };
+            if asked(&format!("The hook {} {} (on {}).{text} Do you find it good?", h.name, h.what(), h.on.join(", "))) == Some(true) {
+                app.activity.grant("cli", &pn_commands::tools::hook::token(&h))
+            }
         }
     }
     if tool == "fx" && op == "review" {
@@ -465,8 +517,8 @@ fn call(which: &Which, tool: &str, args: Option<String>, allow: Option<String>) 
     };
     let mut s = Session::new(which)?;
     if let Some(words) = allow {
-        let one = |w: &str| matches!(w, "review" | "assistants");
-        ensure!(words.split(',').all(|w| one(w.trim())), "--allow of pounce call takes review and assistants; what else is called here counts as done by the person");
+        let one = |w: &str| matches!(w, "review" | "assistants" | "connections");
+        ensure!(words.split(',').all(|w| one(w.trim())), "--allow of pounce call takes review, assistants and connections; what else is called here counts as done by the person");
         s.app.allow(&words)?
     }
     at_the_terminal(&s.app, tool, &v);
@@ -493,6 +545,10 @@ fn wait_jobs(app: &App) -> usize {
     }
     // asked to end while waiting: what was cancelled is not saved as if it were the result
     sys::yield_to_end();
+    // what the person has set up to be done after a render
+    if !app.hooks_settle(std::time::Duration::from_secs(610)) {
+        note("a hook did not end")
+    }
     failed
 }
 fn run(which: &Which) -> Result<()> {
@@ -540,12 +596,12 @@ fn run(which: &Which) -> Result<()> {
 fn tools(name: Option<String>) -> Result<()> {
     match name {
         Some(n) => {
-            let t = pn_commands::find(&n).context("no such tool")?;
+            let t = pn_commands::tools::there().find(|t| t.name == n).context("no such tool")?;
             say(format_args!("{} — {} / {}\n\n{}\n\n{}", t.name, t.title, t.title_zh, t.desc, serde_json::to_string_pretty(&t.input_schema())?))
         }
         None => {
             let line = |t: &pn_commands::ToolDef| format!("{:<18}{} {:<28} {}", t.name, if t.core { "*" } else { " " }, t.title_zh, t.ops.join(" "));
-            say(pn_commands::tools::all().iter().map(line).collect::<Vec<_>>().join("\n"))
+            say(pn_commands::tools::there().map(line).collect::<Vec<_>>().join("\n"))
         }
     }
 }

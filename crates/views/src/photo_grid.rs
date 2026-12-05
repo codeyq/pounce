@@ -1,0 +1,614 @@
+//! Photos of an album beside each other: the strip below the photo and the grid of the viewer are one list in one order, with one filter. What lies where, how a
+//! photo is drawn, stars, the fold of a set, and which photo comes next.
+use crate::session::Session;
+use crate::shots::{Shot, Shots};
+use pn_base::Id as Num;
+use pn_commands::tools::photo_cull::{self as cull, Ask, Found};
+use pn_gpu::Tex;
+use pn_model::*;
+use pn_model::LabelColor as Colour;
+use pn_ui::i18n::Entry;
+use pn_ui::prelude::*;
+use serde_json::json;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+pub const STRINGS: &[Entry] = &[
+    ("grid.rejected", "Rejected", "已拒"),
+    ("grid.fold", "Set of {n}", "一组 {n} 张"),
+    ("grid.order", "Order", "排序"),
+    ("grid.o.album", "As in the album", "相册顺序"),
+    ("grid.o.taken", "By time", "按时间"),
+    ("grid.o.name", "By name", "按名称"),
+    ("grid.o.rating", "By stars", "按星级"),
+    ("grid.o.camera", "By camera", "按相机"),
+    ("grid.o.lens", "By lens", "按镜头"),
+    ("grid.o.iso", "By ISO", "按 ISO"),
+    ("grid.o.size", "By size", "按尺寸"),
+    ("grid.reverse", "The other way round", "倒序"),
+    ("grid.fold_all", "Fold sets", "折叠各组"),
+    ("grid.unfold_all", "Unfold sets", "展开各组"),
+    ("grid.stars", "At least {n} stars", "{n} 星以上"),
+    ("grid.kept", "Not rejected", "未拒"),
+    ("grid.edited", "Edited", "已调整"),
+    ("grid.unedited", "Not edited", "未调整"),
+    ("grid.in_set", "In a set", "在组里"),
+    ("grid.no_set", "In no set", "不在组里"),
+    ("grid.none_left", "No photo matches the search", "没有符合搜索的照片"),
+    ("grid.none", "No photos in this album", "相册里没有照片"),
+    ("grid.photos", "{n} photos", "{n} 张照片"),
+    ("grid.size", "Photo size", "照片大小"),
+    ("grid.rate", "Stars", "星级"),
+    ("grid.colour", "Label colour", "标签颜色"),
+];
+/// Label colours of the number keys 6 to 9.
+pub const COLOURS: [&str; 4] = ["orange", "yellow", "green", "blue"];
+
+/// How the photos of an album are looked at, in the strip and in the grid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub ask: Ask,
+    /// Sets that are one cell.
+    pub folded: HashSet<Num>,
+    /// Height of a photo in the grid; 0 = as large as all of them can be seen.
+    pub size: f32,
+}
+impl Default for View {
+    fn default() -> View {
+        View { ask: Ask::default(), folded: HashSet::new(), size: 0.0 }
+    }
+}
+pub fn view(ui: &mut Ui) -> &mut View {
+    ui.state::<View>(Id::new("photo.view"))
+}
+/// The viewer shows the grid.
+pub fn shown(s: &Session) -> bool {
+    s.viewer.tiles == crate::viewer::state::Tiles::Lightbox && !s.toggles.compare && s.seq().is_some_and(|q| q.album)
+}
+/// All photos are shown in the viewer.
+pub fn on(ui: &mut Ui) -> bool {
+    *ui.state::<bool>(Id::new("photo.grid.on"))
+}
+/// The photos that are shown, in their order; and how many there are of them all.
+pub fn list(p: &Project, q: &Sequence, v: &View) -> (Vec<Found>, usize) {
+    let (all, n) = cull::photos(p, Some(q), &v.ask).unwrap_or_default();
+    (cull::fold(all, &|g| v.folded.contains(&g)), n)
+}
+/// What is known of a photo that is drawn.
+#[derive(Clone)]
+pub struct Photo {
+    pub media: Arc<MediaItem>,
+    /// As wide as it is high.
+    pub aspect: f32,
+    /// Photos of the set that it stands for or is the first of; 0 = none.
+    pub count: usize,
+    pub folded: bool,
+    /// Light that the camera let in, of camera RAW that nothing was merged of.
+    pub stops: Option<f64>,
+    /// Photos of its set that are exposures of one picture, said on the first of them; 0 = none.
+    pub bracket: usize,
+}
+impl Photo {
+    pub fn of(q: &Sequence, c: &Clip, media: &Arc<MediaItem>) -> Photo {
+        let [_, _, w, h] = pn_commands::tools::photo_part(q, c, media);
+        let aspect = (w * q.width as f32 / (h * q.height as f32).max(1.0)).clamp(0.25, 4.0);
+        Photo { media: media.clone(), aspect, count: 0, folded: false, stops: pn_commands::tools::photo_merge::stops(media), bracket: 0 }
+    }
+}
+/// Where the cells lie, in points of what is scrolled.
+pub struct Lay {
+    pub cells: Vec<Rect>,
+    /// Photos of a set lie on one ground.
+    pub grounds: Vec<Rect>,
+    pub size: Vec2,
+    /// Rows below each other; else one row.
+    pub grid: bool,
+}
+const GAP: f32 = 8.0;
+/// As wide as one can hit it: a star, a colour.
+const PLACE: f32 = 16.0;
+/// The line below a photo: stars and colour.
+pub const LINE: f32 = 18.0;
+impl Lay {
+    /// One row of photos of one height, each as wide as it is.
+    pub fn strip(shots: &[Shot], h: f32) -> Lay {
+        let ph = (h - 2.0 * GAP - LINE).max(24.0).floor();
+        let mut x = GAP;
+        let mut cells = vec![];
+        for s in shots {
+            let w = (ph * s.photo.as_ref().map_or(1.5, |p| p.aspect)).round().max(24.0);
+            cells.push(rect(x, GAP, w, ph + LINE));
+            x += w + GAP
+        }
+        let mut l = Lay { cells, grounds: vec![], size: vec2(x, h), grid: false };
+        l.ground(shots);
+        l
+    }
+    /// Rows that are filled, as high as they are asked to be or a little more.
+    pub fn grid(shots: &[Shot], w: f32, size: f32) -> Lay {
+        let aspect = |s: &Shot| s.photo.as_ref().map_or(1.5, |p| p.aspect);
+        let room = (w - GAP).max(80.0);
+        let (mut cells, mut y, mut i) = (vec![], GAP, 0);
+        while i < shots.len() {
+            let (mut n, mut sum) = (0, 0.0);
+            while i + n < shots.len() && (n == 0 || (sum + aspect(&shots[i + n])) * size + GAP * (n + 1) as f32 <= room) {
+                sum += aspect(&shots[i + n]);
+                n += 1
+            }
+            // the last row is as high as it comes
+            let full = (room - GAP * n as f32) / sum;
+            let h = if i + n < shots.len() { full.min(size * 1.5) } else { full.min(size) }.floor();
+            let mut x = GAP;
+            for s in &shots[i..i + n] {
+                let cw = (h * aspect(s)).floor();
+                cells.push(rect(x, y, cw, h + LINE));
+                x += cw + GAP
+            }
+            y += h + LINE + GAP;
+            i += n
+        }
+        let mut l = Lay { cells, grounds: vec![], size: vec2(w, y), grid: true };
+        l.ground(shots);
+        l
+    }
+    /// The same, as it is seen: a size of 0 is the largest at which all photos are there at once, and beside a scrollbar there is room for it.
+    pub fn seen(shots: &[Shot], body: Rect, size: f32) -> Lay {
+        let size = if size > 0.0 { size } else { Lay::fitting(shots, body) };
+        let l = Lay::grid(shots, body.w, size);
+        if l.size.y > body.h { Lay::grid(shots, body.w - 4.0, size) } else { l }
+    }
+    pub fn fitting(shots: &[Shot], body: Rect) -> f32 {
+        // (one row more or less: what is larger may fit where less does not)
+        let fit = |h: &f32| Lay::grid(shots, body.w, *h).size.y <= body.h;
+        if shots.len() > 400 { 124.0 } else { (0..25).map(|i| 320.0 - 8.0 * i as f32).find(fit).unwrap_or(124.0) }
+    }
+    fn ground(&mut self, shots: &[Shot]) {
+        let mut i = 0;
+        while i < shots.len() {
+            let g = shots[i].clip.group;
+            let n = shots[i..].iter().take_while(|x| x.clip.group == g).count();
+            if g != 0 && (n > 1 || shots[i].photo.as_ref().is_some_and(|p| p.folded)) {
+                // (a set that goes on in the next row has a ground in each)
+                let mut k = i;
+                while k < i + n {
+                    let row = self.cells[k..i + n].iter().take_while(|c| c.y == self.cells[k].y).count();
+                    let (a, b) = (self.cells[k], self.cells[k + row - 1]);
+                    self.grounds.push(rect(a.x - 3.0, a.y - 4.0, b.r() - a.x + 6.0, a.h + 6.0));
+                    k += row
+                }
+            }
+            i += n
+        }
+    }
+    /// The photo that lies beside, above or below another one.
+    pub fn step(&self, i: usize, dx: i32, dy: i32) -> usize {
+        let last = self.cells.len().saturating_sub(1);
+        if dy == i32::MIN {
+            return 0;
+        }
+        if dy == i32::MAX {
+            return last;
+        }
+        if !self.grid || dy == 0 {
+            return (i as i32 + if dx != 0 { dx } else { dy }).clamp(0, last as i32) as usize;
+        }
+        let (mut at, mid) = (i, self.cells[i].cx());
+        for _ in 0..dy.unsigned_abs() {
+            let y = self.cells[at].y;
+            // the next row in that direction, and of it what lies nearest
+            let row = if dy > 0 { (at..=last).find(|k| self.cells[*k].y > y) } else { (0..at).rev().find(|k| self.cells[*k].y < y) };
+            let Some(row) = row.map(|k| self.cells[k].y) else { break };
+            at = (0..=last).filter(|k| self.cells[*k].y == row).min_by(|a, b| (self.cells[*a].cx() - mid).abs().total_cmp(&(self.cells[*b].cx() - mid).abs())).unwrap_or(at)
+        }
+        at
+    }
+}
+/// What was pressed on a photo.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// What its set is meant for.
+    Merge,
+    /// The count of its set.
+    Fold,
+    /// One of the nine places below it: stars and colours, as the number keys have them.
+    Number(usize),
+}
+/// A photo in its cell, without what lies beside it in the frame of its album.
+#[allow(clippy::too_many_arguments)]
+pub fn cell(ui: &mut Ui, s: &Session, q: &Sequence, x: &Shot, p: &Photo, r: Rect, pic: Option<(Tex, bool)>, gone: bool, lit: bool, changes: bool) -> Option<Press> {
+    let t = ui.theme;
+    let c = &x.clip;
+    let photo = ui.draw.snap_rect(rect(r.x, r.y, r.w, r.h - LINE));
+    match pic {
+        _ if gone => {
+            ui.draw.rect(photo, t.bg_lane);
+            ui.draw.icon(photo, "offline", 16.0, t.err)
+        }
+        Some((tex, whole)) => {
+            let [x, y, w, h] = if whole { [0.0, 0.0, 1.0, 1.0] } else { pn_commands::tools::photo_part(q, c, &p.media) };
+            let dim = !c.enabled;
+            ui.draw.image(photo, &tex, &ImageOpts { uv: [x, y, x + w, y + h], opaque: true, grey: dim, tint: Color::white(if dim { 0.45 } else { 1.0 }), ..Default::default() })
+        }
+        None => {
+            ui.draw.rect(photo, t.bg_well);
+            ui.draw.icon(photo, "image", 20.0, t.text_4)
+        }
+    }
+    let mut badge = rect(photo.x + 4.0, photo.b() - 18.0, 14.0, 14.0);
+    let mut mark = |ui: &mut Ui, icon: &str, ink: Color| {
+        ui.draw.rrect(badge, R2, Color::BLACK.fade(0.6));
+        ui.draw.icon(badge, icon, 10.0, ink);
+        badge.x += 17.0
+    };
+    if !c.enabled {
+        mark(ui, "reject", t.warn)
+    }
+    if cull::edited(&s.f.p, c) {
+        mark(ui, "wheel", t.text_1)
+    }
+    if c.enabled && changes {
+        ui.draw.rect(rect(photo.x, photo.b() + 1.0, photo.w, 2.0), t.accent_dim)
+    }
+    // how many photos stand behind this one, or that there are more beside it
+    let mut pressed = None;
+    if p.count > 1 {
+        let n = p.count.to_string();
+        let w = (ui.draw.text.width(&n, N10).ceil() + 20.0).min(photo.w);
+        let b = rect(photo.r() - w - 4.0, photo.y + 4.0, w, 16.0);
+        let id = ui.make_id("fold");
+        let o = ui.interact(b, id, Sense::CLICK);
+        ui.draw.rrect(b, R2, Color::BLACK.fade(if o.hovered { 0.85 } else { 0.6 }));
+        ui.draw.icon(rect(b.x + 3.0, b.y, 12.0, b.h), "group", 10.0, t.text_1);
+        ui.draw.text_in(rect(b.x + 15.0, b.y, b.w - 18.0, b.h), &n, N10, t.text_1, Align::Right);
+        let name = trf("grid.fold", &[("n", &n)]);
+        ui.tooltip(&o, &name, None, None);
+        ui.node(id, "fold", b, Role::Button, &name, |_| {});
+        pressed = o.clicked.then_some(Press::Fold)
+    }
+    if p.bracket > 1 && crate::photo_merge::offer(ui, photo, p.bracket) {
+        pressed = Some(Press::Merge)
+    }
+    let mut line = rect(photo.x, photo.b() + 4.0, photo.w, LINE - 4.0);
+    // all nine places while the pointer is there; with less room the stars
+    let places = if line.w >= 9.0 * PLACE + 6.0 { 9 } else { 5 };
+    if line.w >= 5.0 * PLACE && ui.over_free(r) {
+        let now = label_id(p.media.label);
+        for n in 1..=places {
+            let b = line.cut_l(if n == 5 { PLACE + 6.0 } else { PLACE }).left_strip(PLACE);
+            let id = ui.make_id(("number", n));
+            let o = ui.interact(b, id, Sense::CLICK);
+            if n <= 5 {
+                let on = n as i8 <= p.media.rating;
+                ui.draw.icon(b, if on || o.hovered { "star_filled" } else { "star" }, 10.0, if on || o.hovered { t.text_1 } else { t.text_4 })
+            } else if let Some(l) = LABELS.iter().find(|l| l.id == COLOURS[n - 6]) {
+                let on = now == l.id;
+                ui.draw.rrect(b.centered(8.0, 8.0), R2, if on || o.hovered { l.chip } else { l.chip.fade(0.45) });
+                if on {
+                    ui.draw.stroke(b.centered(11.0, 11.0), 3.0, 1.0, t.sel_edge)
+                }
+            }
+            let name = number_name(n);
+            ui.tooltip(&o, &name, None, None);
+            ui.node(id, ("number", n), b, Role::Button, &name, |_| {});
+            if o.clicked {
+                pressed = Some(Press::Number(n))
+            }
+        }
+        return pressed;
+    }
+    if let Some(l) = LABELS.iter().find(|l| p.media.label != Colour::None && l.id == label_id(p.media.label)) {
+        let d = line.cut_l(12.0);
+        ui.draw.rrect(rect(d.x, d.cy() - 4.0, 8.0, 8.0), R2, l.chip)
+    }
+    // its name, and at the right its stars
+    let ink = if lit { t.text_1 } else { t.text_3 };
+    for _ in 0..p.media.rating.max(0) {
+        if line.w >= 11.0 {
+            ui.draw.icon(line.cut_r(11.0), "star_filled", 10.0, ink)
+        }
+    }
+    if line.w > 40.0 {
+        ui.draw.text_elided(line, &p.media.name, T10, if lit { t.text_2 } else { t.text_4 }, Align::Left, Elide::Middle);
+    }
+    pressed
+}
+pub fn label_id(l: Colour) -> &'static str {
+    let v = serde_json::to_value(l).ok();
+    let v = v.as_ref().and_then(|v| v.as_str()).unwrap_or("none");
+    LABELS.iter().find(|x| x.id == v).map_or("none", |x| x.id)
+}
+/// The panel below the photo: the photos of the album in one row, what is looked for, and what is done with all of them.
+pub fn strip(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, area: Rect) {
+    let (n, total) = shots.count(ui, s, q);
+    let grid = shown(s);
+    if on(ui) != grid {
+        *ui.state::<bool>(Id::new("photo.grid.on")) = grid;
+        ui.relayout()
+    }
+    let v = view(ui).clone();
+    let on = !v.ask.text.trim().is_empty() || v.ask.order.len() > 5 || v.ask.reverse;
+    let (chosen, text) = (RefCell::<Option<String>>::default(), RefCell::new(v.ask.text.clone()));
+    let offer = menu(&s.f.p, q, &v);
+    let s = RefCell::new(s);
+    let body = Panel::new("shots", tr("menu.photos")).tools(|ui| {
+        crate::photo_out::button(ui, &mut s.borrow_mut(), q.id);
+        IconButton::cmd("photo.group").show(ui);
+        let b = IconButton::new("filter", tr("shots.filter")).on(on).show(ui);
+        if let Some(c) = ui.menu_button(&b, move || offer) {
+            *chosen.borrow_mut() = Some(c)
+        }
+        if area.w > 700.0 {
+            let a = ui.alloc(200.0, 22.0);
+            let mut t = text.take();
+            SearchField::new("search").at(a).placeholder(tr("ui.search").text).show(ui, &mut t);
+            text.replace(t);
+        }
+        let n = if n == total { total.to_string() } else { format!("{n}/{total}") };
+        let w = ui.draw.text.width(&n, N10).ceil() + 8.0;
+        let r = ui.alloc(w, dim::HEADER);
+        ui.draw.text_in(r, &n, N10, ui.theme.text_3, Align::Right);
+    });
+    body.show(ui, area, |ui| {
+        let r = ui.avail();
+        photos(shots, ui, &mut s.borrow_mut(), q, n, total, r)
+    });
+    let s = s.into_inner();
+    let (c, t) = (chosen.into_inner(), text.into_inner());
+    if t != v.ask.text {
+        view(ui).ask.text = t;
+        ui.relayout()
+    }
+    if let Some(c) = c {
+        let p = s.f.p.clone();
+        choose(&p, q, view(ui), &c);
+        ui.relayout()
+    }
+}
+fn photos(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, n: usize, total: usize, body: Rect) {
+    if n == 0 {
+        let text = tr(if total > 0 { "grid.none_left" } else { "grid.none" }).text;
+        let c = body.centered((body.w - 32.0).max(40.0), 40.0);
+        ui.draw.text_wrapped(c, text, T11, ui.theme.text_3, Align::Center, 3);
+        return;
+    }
+    shots.photo_cells(ui, s, q, body)
+}
+/// All photos of the album in the viewer. ⌥-scroll and a pinch make them larger and smaller.
+pub fn grid(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, area: Rect) {
+    shots.grid = true;
+    let (n, total) = shots.count(ui, s, q);
+    let by = if ui.over_free(area) { 1.0 + ui.input.magnify } else { 1.0 };
+    let now = shots.height(ui, area);
+    *ui.state::<f32>(Id::new("photo.grid.height")) = now;
+    if by != 1.0 {
+        view(ui).size = (now * by).clamp(LEAST, MOST);
+        ui.relayout()
+    }
+    ui.scope("photo.grid", |ui| {
+        ui.draw.rect(area, ui.theme.bg_panel);
+        photos(shots, ui, s, q, n, total, area)
+    });
+}
+const LEAST: f32 = 64.0;
+const MOST: f32 = 640.0;
+/// The header of the viewer while it shows the grid: which album, how many, and how large they are.
+pub fn head(ui: &mut Ui, s: &mut Session, h: Rect) {
+    let Some(q) = s.seq().cloned() else { return };
+    let mut r = h.inset2(14.0, 0.0);
+    let size = r.cut_r(220.0);
+    let now = *ui.state::<f32>(Id::new("photo.grid.height"));
+    // (as it is by itself it counts as not changed)
+    let usual = if view(ui).size == 0.0 { now } else { 0.0 };
+    let d = ParamDesc::float("size", tr("grid.size").text).range(LEAST, 400.0).hard(LEAST, MOST).def(usual).decimals(0);
+    for a in ui.param_at(size.mid_strip(22.0), &d, &ParamVal::scalar(now), ParamLook::Inline) {
+        view(ui).size = match a {
+            ParamAct::Set { v, .. } => v[0].clamp(LEAST, MOST),
+            ParamAct::Exact(x) => (x as f32).clamp(LEAST, MOST),
+            ParamAct::Reset => 0.0,
+            _ => continue,
+        };
+        ui.relayout()
+    }
+    let n = q.video.iter().map(|t| t.clips.len()).sum::<usize>();
+    let text = format!("{} · {}", q.name, crate::photo_parts::photos(n));
+    ui.draw.text_elided(r, &text, T11.weight(600), ui.theme.text_2, Align::Left, Elide::Middle);
+    ui.node(pn_ui::core::Id::NONE, "title", r, Role::Text, &text, |_| {});
+}
+/// Photos of the open album that a key means: those that are chosen, else the one that is looked at.
+pub fn meant(s: &Session) -> Vec<ClipRef> {
+    if !s.seq().is_some_and(|q| q.album) {
+        return vec![];
+    }
+    let v = s.target_video();
+    if v.is_empty() { s.clip_under_playhead().into_iter().collect() } else { v }
+}
+/// The chosen photo, when it was rejected in this album.
+pub fn rejected(s: &Session) -> Option<ClipRef> {
+    s.seq().filter(|q| q.album)?;
+    s.target_clip().filter(|c| !c.enabled)
+}
+/// What a number does to a photo.
+fn number_name(n: usize) -> String {
+    match n {
+        1..=5 => format!("{} {}", tr("grid.rate").text, "★".repeat(n)),
+        _ => COLOURS.get(n.wrapping_sub(6)).and_then(|c| LABELS.iter().find(|l| l.id == *c)).map_or(String::new(), |l| format!("{} {}", tr("grid.colour").text, pick(l.en, l.zh))),
+    }
+}
+/// A number on photos: 1 to 5 are stars, 6 to 9 colours; the same again takes it away.
+pub fn number(s: &mut Session, ui: &mut Ui, n: usize) -> bool {
+    let v = meant(s);
+    number_on(s, ui, v, n)
+}
+pub fn number_on(s: &mut Session, ui: &mut Ui, v: Vec<ClipRef>, n: usize) -> bool {
+    let media: Vec<Arc<MediaItem>> = v.iter().filter_map(|c| s.f.p.media.get(&c.media).cloned()).collect();
+    if media.is_empty() {
+        return false;
+    }
+    match n {
+        1..=5 => {
+            let to = if media.iter().all(|m| m.rating == n as i8) { 0 } else { n };
+            tag(s, ui, &v, json!({"rating": to}), &stars_name(to))
+        }
+        6..=9 => {
+            let to = COLOURS[n - 6];
+            let to = if media.iter().all(|m| label_id(m.label) == to) { "none" } else { to };
+            tag(s, ui, &v, json!({"color": to}), &colour_name(to))
+        }
+        _ => return false,
+    }
+    true
+}
+pub fn stars_name(n: usize) -> String {
+    format!("{} {}", tr("grid.rate").text, if n == 0 { "–".into() } else { "★".repeat(n) })
+}
+pub fn colour_name(id: &str) -> String {
+    format!("{} {}", tr("grid.colour").text, LABELS.iter().find(|l| l.id == id && id != "none").map_or("–", |l| pick(l.en, l.zh)))
+}
+/// Stars or a colour on photos.
+pub fn tag(s: &mut Session, ui: &mut Ui, v: &[ClipRef], values: serde_json::Value, what: &str) {
+    let Some(first) = v.first() else { return };
+    let who = if v.len() == 1 { first.name.clone() } else { crate::photo_parts::photos(v.len()) };
+    let label = format!("{what} · {who}");
+    let mut a = json!({"op": "tag", "ids": v.iter().map(|c| format!("clip:{}", c.id)).collect::<Vec<_>>(), "label": label});
+    for (k, x) in values.as_object().into_iter().flatten() {
+        a[k] = x.clone()
+    }
+    if s.run(ui, "photo", a).is_some() {
+        ui.set_hint(&label)
+    }
+}
+/// The next photo of the order that is shown, or the first one of the next set. False: what is open is no album.
+pub fn go(s: &mut Session, ui: &mut Ui, dir: i32, sets: bool) -> bool {
+    let Some(q) = s.seq().filter(|q| q.album).cloned() else { return false };
+    let v = view(ui).clone();
+    let all: Vec<ClipRef> = list(&s.f.p, &q, &v).0.into_iter().filter_map(|f| f.clip).collect();
+    let here = s.target_clip().or_else(|| s.clip_under_playhead());
+    let at = here.as_ref().and_then(|h| all.iter().position(|c| c.id == h.id).or_else(|| all.iter().position(|c| c.group != 0 && c.group == h.group)));
+    let Some(at) = at else {
+        if let Some(c) = all.first() {
+            s.reach(c.id)
+        }
+        return true;
+    };
+    let mut to = at as i32 + dir;
+    if sets {
+        let g = all[at].group;
+        while g != 0 && all.get(to.max(0) as usize).is_some_and(|c| to >= 0 && c.group == g) {
+            to += dir
+        }
+        // backwards to where that set begins
+        if let Some(g) = all.get(to.max(0) as usize).map(|c| c.group).filter(|g| *g != 0 && dir < 0) {
+            while to > 0 && all[to as usize - 1].group == g {
+                to -= 1
+            }
+        }
+    }
+    if let Some(c) = all.get(to.max(0) as usize).filter(|_| to >= 0) {
+        s.push_back();
+        s.reach(c.id);
+        ui.relayout()
+    }
+    true
+}
+/// What the menu of the filter offers, as parts of the search.
+pub fn menu(p: &Project, q: &Sequence, v: &View) -> Menu {
+    let has = |t: &str| v.ask.text.split_whitespace().any(|w| w == t);
+    let mut stars = Menu::new();
+    for n in (1..=5).rev() {
+        let t = format!("rating:>={n}");
+        stars = stars.item(&t, &trf("grid.stars", &[("n", &n.to_string())])).checked(has(&t))
+    }
+    let mut labels = Menu::new();
+    let photos = || q.video.iter().flat_map(|t| &t.clips).filter_map(|c| p.media.get(&c.media));
+    let used: HashSet<&str> = photos().map(|m| label_id(m.label)).filter(|l| *l != "none").collect();
+    for l in LABELS.iter().filter(|l| used.contains(l.id)) {
+        let t = format!("label:{}", l.id);
+        labels = labels.item(&t, pick(l.en, l.zh)).checked(has(&t)).swatch(l.chip)
+    }
+    let of = |field: &str, says: &dyn Fn(&MediaItem) -> String| {
+        let all: std::collections::BTreeSet<String> = photos().map(|m| says(m)).filter(|x| !x.is_empty()).collect();
+        all.into_iter().take(40).fold(Menu::new(), |m, x| {
+            let t = format!("{field}:={}", pn_engine::query::quoted(&x));
+            let on = v.ask.text.contains(&t);
+            m.item(&t, &x).checked(on)
+        })
+    };
+    let mut m = Menu::new().sub(tr("grid.rate").text, stars);
+    if !used.is_empty() {
+        m = m.sub(tr("grid.colour").text, labels)
+    }
+    for (t, name) in [("-rating:reject", "grid.kept"), ("rating:reject", "grid.rejected"), ("edited:yes", "grid.edited"), ("edited:no", "grid.unedited"), ("set:yes", "grid.in_set"), ("set:no", "grid.no_set")] {
+        m = m.item(t, tr(name).text).checked(has(t))
+    }
+    m = m.sub(tr("shots.camera").text, of("cam", &|m| m.info.camera().to_string())).sub(tr("rules.f.lens").text, of("lens", &|m| m.info.meta.get("lens").cloned().unwrap_or_default()));
+    let mut o = Menu::new();
+    for k in cull::ORDERS {
+        let on = if v.ask.order.is_empty() { *k == "album" } else { v.ask.order == *k };
+        o = o.item(&format!("order.{k}"), tr(order_name(k)).text).checked(on)
+    }
+    m.sep().sub(tr("grid.order").text, o.sep().item("reverse", tr("grid.reverse").text).checked(v.ask.reverse)).item("fold", tr("grid.fold_all").text).item("unfold", tr("grid.unfold_all").text)
+}
+fn order_name(k: &str) -> &'static str {
+    STRINGS.iter().map(|s| s.0).find(|s| s.strip_prefix("grid.o.") == Some(k)).unwrap_or("grid.o.album")
+}
+/// A choice of that menu: a part of the search comes or goes, and the one that says otherwise goes with it.
+pub fn choose(p: &Project, q: &Sequence, v: &mut View, c: &str) {
+    if let Some(o) = c.strip_prefix("order.") {
+        v.ask.order = o.into()
+    } else if c == "reverse" {
+        v.ask.reverse = !v.ask.reverse
+    } else if c == "fold" {
+        v.folded = q.video.iter().flat_map(|t| &t.clips).map(|c| c.group).filter(|g| *g != 0 && p.groups.iter().any(|x| x.id == *g)).collect()
+    } else if c == "unfold" {
+        v.folded.clear()
+    } else {
+        let on = v.ask.text.contains(c) && (c.contains(' ') || v.ask.text.split_whitespace().any(|w| w == c));
+        let field = |w: &str| w.trim_start_matches('-').split_once(':').map(|x| x.0.to_string());
+        let mine = field(c);
+        let mut words: Vec<String> = if c.contains(' ') || v.ask.text.contains('"') { vec![v.ask.text.replace(c, "").trim().to_string()] } else { v.ask.text.split_whitespace().filter(|w| field(w) != mine).map(str::to_string).collect() };
+        if !on {
+            words.push(c.into())
+        }
+        v.ask.text = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn shots(v: &[(f32, Num)]) -> Vec<Shot> {
+        v.iter().enumerate().map(|(i, (a, g))| Shot::photo(Arc::new(Clip { id: i as Num + 1, group: *g, ..Default::default() }), Photo { media: Arc::default(), aspect: *a, count: 0, folded: false, stops: None, bracket: 0 })).collect()
+    }
+    #[test]
+    fn photos_lie_as_they_are() {
+        let l = Lay::strip(&shots(&[(1.5, 0), (0.75, 7), (1.5, 7), (1.5, 0)]), 129.0);
+        let w: Vec<f32> = l.cells.iter().map(|c| c.w).collect();
+        assert_eq!(w, [143.0, 71.0, 143.0, 143.0]);
+        assert!(l.cells.windows(2).all(|c| c[1].x - c[0].r() == 8.0 && c[0].h == c[1].h));
+        assert_eq!(l.grounds.len(), 1);
+        assert!(l.grounds[0].x < l.cells[1].x && l.grounds[0].r() > l.cells[2].r() && l.grounds[0].r() < l.cells[3].x);
+        // a thousand photos in rows that fill the width, none over another
+        let many: Vec<(f32, Num)> = (0..1000).map(|i| ([1.5, 0.67, 1.33][i % 3], (i / 5) as Num)).collect();
+        let l = Lay::grid(&shots(&many), 1100.0, 168.0);
+        for c in l.cells.windows(2) {
+            assert!(if c[0].y == c[1].y { c[1].x >= c[0].r() + 7.9 } else { c[1].y >= c[0].b() && c[0].r() > 900.0 }, "{c:?}");
+        }
+        assert!(l.cells.iter().all(|c| c.r() <= 1100.0 - 8.0));
+        assert!(l.size.y > l.cells[999].b());
+        // below a photo lies one of the next row, and the way back leads near to it
+        let d = l.step(10, 0, 1);
+        assert!(l.cells[d].y > l.cells[10].y && (l.cells[d].cx() - l.cells[10].cx()).abs() < 200.0);
+        assert_eq!((l.step(0, -1, 0), l.step(999, 0, 1), l.step(5, 1, 0), l.step(5, 0, i32::MAX)), (0, 999, 6, 999));
+    }
+    #[test]
+    fn the_menu_writes_the_search() {
+        let (p, q, mut v) = (Project::default(), Sequence::default(), View::default());
+        for (c, want) in [("rating:>=3", "rating:>=3"), ("edited:yes", "rating:>=3 edited:yes"), ("rating:>=5", "edited:yes rating:>=5"), ("edited:yes", "rating:>=5"), ("rating:>=5", "")] {
+            choose(&p, &q, &mut v, c);
+            assert_eq!(v.ask.text, want, "{c}");
+        }
+        choose(&p, &q, &mut v, "order.rating");
+        assert_eq!(v.ask.order, "rating");
+        assert!(cull::ORDERS.iter().all(|k| order_name(k).ends_with(k)));
+    }
+}

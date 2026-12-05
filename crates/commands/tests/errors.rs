@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 fn app() -> Arc<App> {
+    pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
     let a = App::new(Engine::new());
     // (a call that is taken by mistake renders nothing)
     a.engine.exporter.close();

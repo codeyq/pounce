@@ -209,6 +209,13 @@ pub const OTHER_NAMES: &[(&str, &str)] = &[
     ("job_id", "job"), ("replace", "overwrite"), ("param", "params"), ("effect", "type"), ("color", "value"), ("rate", "speed"),
     ("path", "lut"), ("in", "lut_input"), ("out", "lut_output"),
 ];
+/// The same for operations whose tool has an argument of the other name for other operations (tool, operations, another name, what it is called here).
+pub const OTHER_NAMES_OF: &[(&str, &[&str], &str, &str)] =
+    &[("color_manage", &["input", "input_lut", "rule_set"], "path", "lut"), ("color_manage", &["input", "input_lut"], "media", "ids")];
+/// What an operation calls an argument that its tool has for others.
+pub fn other_name_of(tool: &str, op: &str, k: &str) -> Option<&'static str> {
+    OTHER_NAMES_OF.iter().find(|x| x.0 == tool && x.2 == k && x.1.contains(&op)).map(|x| x.3)
+}
 /// Words of the selector language, the one list for texts, errors and app_info.
 pub const SELECTORS: &[&str] = &[
     "all", "video", "audio", "selected", "under_playhead", "current", "track:V1", "name:<text>", "media:<id>", "group:<id>", "camera:<text>",
@@ -528,7 +535,12 @@ pub fn parse_time(v: &Value, app: &App, seq: &Sequence) -> Result<Time> {
                 bail!("{why}")
             }
             let f = label(s, seq.rate).with_context(|| format!("there is no timecode {s} at {}", seq.rate))?;
-            let t = seq.rate.from_frame(f);
+            let mut t = seq.rate.from_frame(f);
+            // (behind midnight of a timeline that began before it)
+            let day = pn_model::edit::day_of_timecode(seq.rate, seq.drop_frame);
+            if t < seq.start_tc && t + day <= seq.start_tc + seq.duration() {
+                t += day
+            }
             let first = || seq.rate.timecode(seq.rate.to_frame_round(seq.start_tc), seq.drop_frame);
             // three numbers are minutes, seconds and frames: where the timecode begins with an hour they read like hours
             ensure!(

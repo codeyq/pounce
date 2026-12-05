@@ -701,13 +701,13 @@ pub enum Kept {
 }
 /// What a file is by the place where it lies.
 pub fn kept(file: &Path) -> Option<Kept> {
-    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.into());
+    let file = real_path(file).unwrap_or_else(|| file.into());
     let dir = file.parent()?;
     if inside(&file) {
         return Some(Kept::Backup);
     }
     let home = support_dir();
-    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    let home = real_path(&home).unwrap_or(home);
     let rest = dir.strip_prefix(home).ok()?;
     let parts: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     match parts.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -744,7 +744,7 @@ pub struct Found {
     pub was: Option<PathBuf>,
 }
 pub fn found(file: &Path) -> Option<Found> {
-    let file = &std::fs::canonicalize(file).unwrap_or_else(|_| file.into());
+    let file = &real_path(file).unwrap_or_else(|| file.into());
     let (kept, (uuid, name)) = (kept(file)?, identity(file)?);
     let dir = file.parent()?;
     let was = match kept {

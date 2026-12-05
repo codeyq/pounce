@@ -24,17 +24,23 @@ mod generators;
 pub(crate) mod key;
 mod light;
 mod motion;
+mod optics;
+pub use optics::reflections_of;
 mod matte;
 pub mod ml;
 pub(crate) mod nr;
+mod ofx;
 pub(crate) mod paint;
 pub mod plug;
 mod recover;
 mod relief;
 mod relight;
 pub(crate) mod repair;
+pub(crate) use ofx::span as told;
+pub use fill::covered;
 pub use repair::{good_beside, without_good};
 mod restore;
+mod retouch;
 mod sky;
 pub(crate) mod spatial;
 mod stylize;
@@ -134,8 +140,16 @@ pub(crate) fn paints(kind: &str) -> bool {
         || matches!(kind, "emboss" | "pencil" | "watercolor" | "abstraction" | "halftone" | "dither")
         || kind.starts_with(pn_model::plug::PLUG) && plug::paints(kind)
 }
+/// The second picture of such an effect is a mask: what is in its file, whatever the output is.
+pub(crate) fn second_is_data(kind: &str) -> bool {
+    pn_media::ofx::seen(kind, pn_model::plug::Kind::Effect).plugin.is_none_or(|p| p.data)
+}
 /// What is drawn changes from moment to moment though nothing of the effect does.
 pub(crate) fn animates(f: &Effect) -> bool {
+    // (what a plug-in of another maker draws may change with time alone)
+    if f.kind.starts_with(pn_model::plugins::OFX) {
+        return true;
+    }
     let Some(s) = schemas::video_fx(&f.kind) else { return true };
     let is = |id: &str| f.params.float(s, id, Time::ZERO) > 0.0;
     match f.kind.as_str() {
@@ -412,6 +426,9 @@ fn unlimited(
     if f.kind == "comp" {
         return crate::comp::apply(r, cmd, env, l, f, input, info);
     }
+    if f.kind.starts_with(pn_model::plugins::OFX) {
+        return ofx::run(r, cmd, env, l, f, input, space, near.is_some(), info);
+    }
     // (a plug-in that is not here or was not reviewed leaves the picture as it is)
     let plugged = match f.kind.starts_with(pn_model::plug::PLUG) {
         true => match plug::known(&f.kind, env.plan.opts.live, info) {
@@ -590,6 +607,8 @@ fn unlimited(
         "vhs" => tape::vhs(c, &p, t)?,
         "jpeg_damage" => tape::jpeg_damage(c, &p, t)?,
         "lens_flare" => flare::lens_flare(c, &p, t)?,
+        "optics_diffraction" => optics::diffraction(c, &p, t)?,
+        "optics_reflections" => optics::reflections(c, &p, t)?,
         "inner_shadow" => relief::inner_shadow(c, &p, t)?,
         "bevel" => relief::bevel(c, &p, t)?,
         "matte_tools" => relief::matte_tools(c, &p, t)?,
@@ -609,6 +628,7 @@ fn unlimited(
         "detail_recovery" => recover::detail(c, &p, t)?,
         "dead_pixels" => repair::dead_pixels(c, l, &p, t)?,
         "patch" => repair::patch(c, l, f, &p, t, info)?,
+        "retouch" => retouch::run(c, l, &p, t)?,
         "motion_deblur" => c.overlap(|c| recover::motion(c, &p, t, &near))?,
         _ => match &plugged {
             Some(x) => {

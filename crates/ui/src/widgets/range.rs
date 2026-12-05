@@ -191,7 +191,7 @@ impl<'a> RangeStrip<'a> {
             if ui.value_dragging(&o) {
                 live = Some((p, u));
             }
-            let val = format!("{u:.3}");
+            let val = crate::num!("{u:.3}");
             ui.node(id, key, hit, if p == Part::Body { Role::Slider } else { Role::Key }, name, |n| {
                 n.value(val);
                 n.addr = v.addr.into();
@@ -253,7 +253,7 @@ impl<'a> RangeStrip<'a> {
         }
         ui.draw.pop_clip();
         if let Some((_, u)) = live {
-            let s = format!("{}  {u:.3}", d.name);
+            let s = format!("{}  {}", d.name, crate::num!("{u:.3}"));
             ui.drag_plate(&s, false);
         }
     }

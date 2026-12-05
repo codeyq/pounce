@@ -21,7 +21,7 @@ pub struct LookCtx {
 }
 thread_local! {
     static CTX: Cell<LookCtx> = const { Cell::new(LookCtx { size: (3840, 2160), rate: FrameRate { num: 24, den: 1 }, secs: 3600.0 }) };
-    static CACHE: RefCell<HashMap<(usize, bool), Rc<Vec<Look>>>> = RefCell::default();
+    static CACHE: RefCell<HashMap<(usize, Lang), Rc<Vec<Look>>>> = RefCell::default();
 }
 impl LookCtx {
     pub fn of(s: &Session) -> LookCtx {
@@ -65,6 +65,8 @@ pub enum Pick {
     /// The subtitles that show, or one track of them (pictures of a render).
     BurnOf,
     MatteOf,
+    /// The choices that its table names (plug-ins).
+    Named,
     /// Media of the project that have a picture (image wipes).
     Pictures,
     /// Sounds of the pool that an impulse response can be.
@@ -153,6 +155,7 @@ fn make(schema: &'static ParamSchema, d: &'static ParamDef) -> Look {
         _ => None,
     };
     p.stars = (schema.id, d.id) == ("media", "rating");
+    p.left = matches!((schema.id, d.id), ("clip_audio", "field_yaw" | "field_azimuth"));
     p.group = d.group;
     p.choices = choices(d);
     p.preview = true;
@@ -212,14 +215,31 @@ fn help(schema: &str, d: &ParamDef) -> &'static str {
         ("media", "exposure") => tr("param.media_exposure").text,
         ("media", "channel_mode") => tr("param.media_channels").text,
         ("clip", "channel_mode") => tr("param.clip_channels").text,
+        ("clip_audio", "field_azimuth") => tr("param.field_azimuth").text,
+        ("clip_audio", "field_spread") => tr("param.field_spread").text,
         _ => "",
     }
 }
-fn zh() -> bool {
-    lang() == Lang::Zh
+/// What caches of names are kept by: the language.
+fn zh() -> Lang {
+    lang()
 }
 fn names(en: &'static [&'static str], zh_: &'static [&'static str]) -> &'static [&'static str] {
-    if zh() { zh_ } else { en }
+    match lang() {
+        Lang::En => en,
+        Lang::Zh => zh_,
+        l => in_lang_all(l, en, zh_),
+    }
+}
+/// A list of names in a language that finds them by their English, made once per list and language.
+fn in_lang_all(l: Lang, en: &'static [&'static str], zh: &'static [&'static str]) -> &'static [&'static str] {
+    thread_local! { static MADE: std::cell::RefCell<HashMap<(usize, Lang), &'static [&'static str]>> = std::cell::RefCell::new(HashMap::new()); }
+    MADE.with_borrow_mut(|m| {
+        *m.entry((en.as_ptr() as usize, l)).or_insert_with(|| {
+            let v: Vec<&'static str> = en.iter().enumerate().map(|(i, e)| pn_ui::i18n::in_lang(l, e, zh.get(i).copied().unwrap_or(e))).collect();
+            Box::leak(v.into_boxed_slice())
+        })
+    })
 }
 fn comps(schema: &str, d: &ParamDef) -> &'static [&'static str] {
     match (schema, d.id) {
@@ -277,7 +297,9 @@ fn pick_of(schema: &str, d: &ParamDef) -> Pick {
         ("track_audio", "duck_source") => Pick::Tracks,
         ("track_audio", "gate_key" | "comp_key") => Pick::Keys,
         ("matte_wipe", "media") | ("node", "matte") => Pick::Pictures,
+        (k, pn_model::plugins::SECOND) if k.starts_with(pn_model::plugins::OFX) => Pick::Pictures,
         ("convolution", "ir") => Pick::Responses,
+        _ if d.ty == ParamType::Str && !d.choices.is_empty() => Pick::Named,
         ("job", "audio_of") => Pick::SoundOf,
         ("job", "burn_track") => Pick::BurnOf,
         ("job", "matte_of") => Pick::MatteOf,
@@ -302,26 +324,43 @@ pub fn intern(s: &str) -> &'static str {
     t.insert(s.to_string(), l);
     l
 }
-/// Name of a parameter in the language of the interface: sentence case, without the list of its components (which have names of their own).
+thread_local! { static PHOTOS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// The Photo page is shown: some parameters have the names that photographers have for them (one name everywhere on the page).
+pub fn of_photos(on: bool) {
+    PHOTOS.set(on)
+}
+/// Name of a parameter in the language of the interface, without the list of its components (which have names of their own) and what stands behind
+/// it in brackets. English titles are put into sentence case; the words of every other language stay as its list has them.
 pub fn param_name(d: &ParamDef) -> &'static str {
-    thread_local! { static C: RefCell<HashMap<usize, &'static str>> = RefCell::default(); }
+    if let Some(name) = PHOTOS.get().then(|| crate::photo_desk::own_name(d)).flatten() {
+        return name;
+    }
+    thread_local! { static C: RefCell<HashMap<(usize, usize), &'static str>> = RefCell::default(); }
     if matches!(d.id, "qual_clean" | "matte_clean") {
         return pick("Clean-up", "清理");
     }
-    let raw = pick(d.en, d.zh);
-    C.with_borrow_mut(|c| *c.entry(raw.as_ptr() as usize).or_insert_with(|| intern(&plain_name(raw))))
+    let own = pick(d.en, d.zh);
+    let (en, at) = (d.en.as_ptr() as usize, own.as_ptr() as usize);
+    // (the table's own words: a list may have the same, with the capitals of its language)
+    let title = at == en || at == d.zh.as_ptr() as usize;
+    C.with_borrow_mut(|c| *c.entry((en, at)).or_insert_with(|| intern(&plain_name(d.en, own, title))))
 }
-fn plain_name(s: &str) -> String {
-    let s = s.split(" (").next().unwrap_or(s);
-    let s = s.split(':').next().unwrap_or(s);
-    let word = |(i, w): (usize, &str)| -> Option<String> {
-        if i > 0 && w.len() > 1 && w.contains('/') {
-            return None;
+/// `own` is the name in some language, `en` its English: what that has of components and brackets goes, a colon or a slash of the word itself stays.
+fn plain_name(en: &str, own: &str, title: bool) -> String {
+    let mut s = own;
+    for (has, ends) in [(en.contains(" ("), &[" (", "（"]), (en.contains(':'), &[":", "："])] {
+        if has {
+            s = ends.iter().filter_map(|e| s.find(e)).min().map_or(s, |i| &s[..i]).trim_end();
         }
-        let name = i > 0 && w.chars().next().is_some_and(char::is_uppercase) && w.chars().count() > 1 && w.chars().skip(1).all(char::is_lowercase);
-        Some(if name { w.to_lowercase() } else { w.to_string() })
+    }
+    // "Crop L/R/T/B"
+    let parts = |(i, w): &(usize, &str)| *i > 0 && w.len() > 1 && w.contains('/');
+    let components = en.split_whitespace().enumerate().any(|x| parts(&x));
+    let word = |(i, w): (usize, &str)| {
+        let title = title && i > 0 && w.chars().next().is_some_and(char::is_uppercase) && w.chars().count() > 1 && w.chars().skip(1).all(char::is_lowercase);
+        if title { w.to_lowercase() } else { w.to_string() }
     };
-    s.split_whitespace().enumerate().filter_map(word).collect::<Vec<_>>().join(" ")
+    s.split_whitespace().enumerate().filter(|x| !components || !parts(x)).map(word).collect::<Vec<_>>().join(" ")
 }
 /// "soft_light" → "Soft light".
 fn words(id: &str) -> String {
@@ -339,6 +378,10 @@ pub fn choice_name(id: &str) -> &'static str {
 }
 /// Name of a choice of one parameter: some words mean different things in different parameters.
 pub fn choice_of(d: &ParamDef, id: &str) -> &'static str {
+    // (choices with names: what people read is the plug-in's)
+    if d.ty == ParamType::Str {
+        return d.choices.iter().position(|c| *c == id).and_then(|i| pn_model::plugins::called(d).get(i).copied()).unwrap_or_else(|| intern(id));
+    }
     if std::ptr::eq(d.choices.as_ptr(), schemas::BLEND_MODES.as_ptr()) {
         return choice_name(id);
     }
@@ -376,6 +419,10 @@ pub fn group_name(id: &str) -> &'static str {
 }
 /// (parameter, choice, English, 中文)
 const OF_PARAM: &[(&str, &str, &str, &str)] = &[
+    ("j2k_bits", "8", "8 bit", "8 位"),
+    ("j2k_bits", "10", "10 bit", "10 位"),
+    ("j2k_bits", "12", "12 bit", "12 位"),
+    ("j2k_bits", "16", "16 bit", "16 位"),
     ("hdr_space", "light", "Light", "光"),
     ("hdr_space", "perceptual", "Perceptual", "感知均匀"),
     ("qual_mode", "volume", "3D", "三维"),
@@ -422,6 +469,10 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("projection", "flat", "Picture", "画面"),
     ("projection", "equirect", "360 (equirectangular)", "360（等距柱状）"),
     ("projection", "half_equirect", "180 (equirectangular)", "180（等距柱状）"),
+    ("sound_field", "auto", "As the file says", "按文件"),
+    ("sound_field", "ambix", "AmbiX (ACN, SN3D)", "AmbiX（ACN、SN3D）"),
+    ("sound_field", "fuma", "FuMa (B-format)", "FuMa（B 格式）"),
+    ("sound_field", "n3d", "N3D (ACN)", "N3D（ACN）"),
     ("stab_mode", "gyro", "Recorded motion", "录制的运动数据"),
     ("range", "video", "Video", "视频"),
     ("range", "full", "Full", "全"),
@@ -448,6 +499,10 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("gamut_limit", "none", "None", "无"),
     ("gamut_limit", "p3", "P3", "P3"),
     ("gamut_limit", "rec709", "Rec.709", "Rec.709"),
+    ("dynamic_hdr", "file", "Of a file", "来自文件"),
+    ("broadcast_safe", "none", "Off", "关"),
+    ("broadcast_safe", "nominal", "Nominal (0 to 100 %)", "标称（0 至 100%）"),
+    ("broadcast_safe", "preferred", "Preferred (-5 to 105 %)", "建议（-5% 至 105%）"),
     ("white", "own", "Output's own", "输出自带"),
     ("white", "d60", "D60", "D60"),
     ("white", "dci", "DCI", "DCI"),
@@ -485,6 +540,8 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("shape", "square", "Square", "方波"),
     ("detect", "absolute", "Absolute level", "绝对电平"),
     ("detect", "relative", "Relative to the voice", "相对人声"),
+    ("method", "classic", "Classic", "经典"),
+    ("method", "precise", "Precise", "精确"),
     ("method", "auto", "Automatic", "自动"),
     ("method", "apple", "Apple sound isolation", "Apple 声音隔离"),
     ("method", "spectral", "Spectral", "频谱"),
@@ -498,8 +555,12 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("format", "5.1", "5.1", "5.1"),
     ("format", "7.1", "7.1", "7.1"),
     ("format", "adaptive", "Adaptive", "自适应"),
+    ("format", "ambisonic", "Sound field", "声场"),
     ("audio_channels", "5.1", "5.1", "5.1"),
     ("audio_channels", "7.1", "7.1", "7.1"),
+    ("audio_channels", "timeline", "As the timeline", "同时间线"),
+    ("rate_change", "time", "Same length", "保持时长"),
+    ("rate_change", "frames", "Every frame once", "逐帧对应"),
     ("sync", "off", "By time", "按时间"),
     ("sync", "1/1", "Whole note", "全音符"),
     ("sync", "1/2", "1/2", "1/2"),
@@ -517,7 +578,7 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
 ];
 /// Choice list of a parameter, made once per language.
 pub fn choices(d: &'static ParamDef) -> &'static [Choice<'static>] {
-    type Map = HashMap<(usize, usize, bool), &'static [Choice<'static>]>;
+    type Map = HashMap<(usize, usize, Lang), &'static [Choice<'static>]>;
     thread_local! { static C: RefCell<Map> = RefCell::default(); }
     if d.choices.is_empty() {
         return &[];
@@ -525,6 +586,18 @@ pub fn choices(d: &'static ParamDef) -> &'static [Choice<'static>] {
     let key = (d.choices.as_ptr() as usize, d.id.as_ptr() as usize, zh());
     let one = |(i, x): (usize, &&'static str)| Choice::new(x, choice_of(d, x)).curve(curve_of(d, i).map_or(&[], |v| Box::leak(v.into_boxed_slice())));
     C.with_borrow_mut(|c| *c.entry(key).or_insert_with(|| Box::leak(d.choices.iter().enumerate().map(one).collect::<Vec<_>>().into_boxed_slice())))
+}
+/// The choices of a text that is one of several, and the place of what it is now: the default where nothing was chosen, behind the others what is none of them any more.
+pub fn named(d: &'static ParamDef, now: &str) -> (&'static [Choice<'static>], usize) {
+    let all = choices(d);
+    let at = if now.is_empty() { Some(d.def[0] as usize) } else { d.choices.iter().position(|c| *c == now) };
+    if let Some(at) = at {
+        return (all, at.min(all.len().saturating_sub(1)));
+    }
+    thread_local! { static C: RefCell<HashMap<(usize, &'static str), &'static [Choice<'static>]>> = RefCell::default(); }
+    let now = intern(now);
+    let more = || -> &'static [Choice<'static>] { Box::leak(all.iter().cloned().chain(Some(Choice::new(now, now))).collect::<Vec<_>>().into_boxed_slice()) };
+    (C.with_borrow_mut(|c| *c.entry((all.as_ptr() as usize, now)).or_insert_with(more)), all.len())
 }
 /// A kind that is none of the choices of its definition: a place after them.
 pub fn beyond(d: &ParamDef, v: &serde_json::Value) -> [f32; 4] {
@@ -543,17 +616,18 @@ pub fn kinds(d: &'static ParamDef, now: &str, name: impl FnOnce() -> String) -> 
         "type" if d.choices.contains(&"cross_dissolve") => plug::Kind::Transition,
         _ => return None,
     };
-    if known.is_some() && !plug::any() {
+    if known.is_some() && !plug::any() && !pn_model::plugins::any_openfx() {
         return None;
     }
     let mut more: Vec<(String, String)> = plug::all().iter().filter(|p| p.runs() && p.schema.id == p.key && plug::schema(&p.key, kind).is_some()).map(|p| (p.key.clone(), pick(p.schema.en, p.schema.zh).to_string())).collect();
+    more.extend(pn_model::plugins::openfx(kind).into_iter().filter(|s| pn_media::ofx::seen(s.id, kind).not.is_none()).map(|s| (s.id.to_string(), s.en.to_string())));
     if known.is_none() && !more.iter().any(|m| m.0 == now) {
         more.push((now.into(), name()))
     }
     if more.is_empty() {
         return None;
     }
-    type Made = (bool, usize, Vec<(String, String)>, &'static [Choice<'static>]);
+    type Made = (Lang, usize, Vec<(String, String)>, &'static [Choice<'static>]);
     thread_local! { static C: RefCell<Vec<Made>> = RefCell::default(); }
     let list = C.with_borrow_mut(|v| {
         let key = (zh(), d.choices.as_ptr() as usize);
@@ -607,7 +681,7 @@ pub fn curve_of(d: &'static ParamDef, i: usize) -> Option<Vec<f32>> {
 pub const RATES: &[&str] = &["23.976", "24", "25", "29.97", "30", "47.952", "48", "50", "59.94", "60", "100", "119.88", "120", "12", "15", "18"];
 /// Entries of a list and the index of the current text; a text that is not in the list becomes an entry of its own.
 pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [Choice<'static>], usize) {
-    type Map = HashMap<(Pick, bool, String), (&'static [Choice<'static>], usize)>;
+    type Map = HashMap<(Pick, Lang, String), (&'static [Choice<'static>], usize)>;
     thread_local! { static C: RefCell<Map> = RefCell::default(); }
     let fonts = if p == Pick::Fonts { fonts_ready() } else { 0 };
     // (of a job: the timeline it renders, by its id)
@@ -629,7 +703,8 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
     let spaces = |f: &dyn Fn(&pn_color::SpaceDef) -> bool| pn_color::spaces().into_iter().filter(|s| f(s)).map(|s| Choice::new(s.id, crate::said::space(s)).sub(s.vendor)).collect::<Vec<_>>();
     let auto_text = if auto.is_empty() { tr("ui.auto").text.to_string() } else { format!("{} · {auto}", tr("ui.auto").text) };
     let mut v: Vec<Choice<'static>> = match p {
-        Pick::None => vec![],
+        // (those of its table: `named`)
+        Pick::None | Pick::Named => vec![],
         Pick::Input => {
             let mut v = vec![Choice::new("", intern(&auto_text))];
             v.extend(spaces(&|s| s.cat == Cat::Camera));
@@ -700,7 +775,7 @@ pub fn list(p: Pick, cur: &str, auto: &str, s: Option<&Session>) -> (&'static [C
             v.extend(tags(p).into_iter().map(|(k, n)| Choice::new(k, n)));
             v
         }
-        Pick::Rates => RATES.iter().map(|r| Choice::new(r, r)).collect(),
+        Pick::Rates => RATES.iter().map(|r| Choice::new(r, intern(&pn_ui::num!("{r}")))).collect(),
         Pick::Pictures | Pick::Responses => {
             let mut v = vec![Choice::new("", tr("ui.none").text)];
             v.extend(of_pool(p, s).into_iter().map(|(k, n)| Choice::new(intern(&k), intern(&n))));
@@ -886,23 +961,42 @@ mod tests {
         let schemas: Vec<&'static ParamSchema> = own.into_iter().chain(all).chain(lists).collect();
         let mut by: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
         let mut bad = std::collections::BTreeSet::new();
-        for l in [pn_ui::i18n::Lang::En, pn_ui::i18n::Lang::Zh] {
+        use pn_ui::i18n::Lang;
+        // of the language: Chinese characters in Chinese and none in English; in the others not the English word, and in Japanese and
+        // Korean their own letters
+        let mut english: std::collections::BTreeMap<String, String> = Default::default();
+        for l in Lang::ALL {
             pn_ui::i18n::set_thread_lang(Some(l));
             let han = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+            let own = |s: &str| s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{ac00}'..='\u{d7af}').contains(&c));
+            let mut of = |shown: &'static str, at: String| {
+                let wrong = match l {
+                    Lang::En | Lang::Zh => han(shown) != (l == Lang::Zh),
+                    Lang::Ja => !own(shown) || shown.chars().any(|c| ('\u{ac00}'..='\u{d7af}').contains(&c)),
+                    Lang::Ko => !own(shown) || shown.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c)),
+                    // (an abbreviation may be the same: "f", "min", "oct"; a word may not)
+                    _ => english.get(&at).is_some_and(|e| e == shown && shown.chars().count() > 3) || han(shown),
+                };
+                if l == Lang::En {
+                    english.insert(at.clone(), shown.to_string());
+                }
+                if wrong {
+                    bad.insert(format!("{l:?}: {at} is in '{shown}'"));
+                }
+            };
             for s in &schemas {
                 for (i, d) in s.defs.iter().enumerate() {
                     let shown = look(&looks(s)[i], s, d).desc.unit;
                     by.entry(shown).or_default().push(d.id);
-                    let word = !SIGNS.contains(&shown);
-                    if word && han(shown) != (l == pn_ui::i18n::Lang::Zh) {
-                        bad.insert(format!("{l:?}: {}.{} is in '{shown}'", s.id, d.id));
+                    if !SIGNS.contains(&shown) {
+                        of(shown, format!("{}.{}", s.id, d.id));
                     }
                 }
             }
             for d in crate::prefs::DEFS {
                 let shown = unit(d.unit);
-                if !SIGNS.contains(&shown) && han(shown) != (l == pn_ui::i18n::Lang::Zh) {
-                    bad.insert(format!("{l:?}: settings {} in '{shown}'", d.id));
+                if !SIGNS.contains(&shown) {
+                    of(shown, format!("settings {}", d.id));
                 }
             }
         }
@@ -952,10 +1046,15 @@ mod tests {
     }
     #[test]
     fn names_are_plain() {
-        let n = |x: &str| plain_name(x);
-        assert_eq!((n("Crop L/R/T/B"), n("裁切 左/右/上/下")), ("Crop".into(), "裁切".into()));
+        let n = |x: &str| plain_name(x, x, true);
+        let own = |en: &str, x: &str| plain_name(en, x, false);
+        assert_eq!((n("Crop L/R/T/B"), own("Crop L/R/T/B", "裁切 左/右/上/下")), ("Crop".into(), "裁切".into()));
         assert_eq!((n("Blend Mode"), n("LUT Mix"), n("Flip H"), n("Roll / Crawl")), ("Blend mode".into(), "LUT mix".into(), "Flip H".into(), "Roll / crawl".into()));
         assert_eq!((n("Pivot (0 = mid grey)"), n("Upper limits: black, dark")), ("Pivot".into(), "Upper limits".into()));
+        // another language keeps its capitals, colons and slashes
+        assert_eq!((own("Orient to Path", "Am Pfad ausrichten"), own("Write-on End", "Schreiben: Ende")), ("Am Pfad ausrichten".into(), "Schreiben: Ende".into()));
+        assert_eq!((own("Reach (0 = all)", "影響範囲（0 = 全体）"), own("Metal: Front, Sides", "Métal : avant, côtés")), ("影響範囲".into(), "Métal".into()));
+        assert_eq!((own("Feather", "Innen/Außen weich"), own("Timeline Name", "Timeline Name")), ("Innen/Außen weich".into(), "Timeline Name".into()));
     }
     #[test]
     fn lists_hold_what_is_set() {

@@ -10,7 +10,7 @@ use pn_model::edit as ed;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples"];
+pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples", "field_mix"];
 pub(super) fn props(mut o: Value) -> Value {
     for (k, v) in [
         ("ids", strs("renew: media:7 ...")),
@@ -33,6 +33,10 @@ pub(super) fn props(mut o: Value) -> Value {
         ("amount", num("match: how much, 0..100.")),
         ("amounts", json!({"type": "object", "properties": {"eq": {"type": "number", "minimum": 0, "maximum": 100}, "level": {"type": "number", "minimum": 0, "maximum": 100}, "room": {"type": "number", "minimum": 0, "maximum": 100}}, "description": "match: how much of each, 0..100."})),
         ("crossfade", dur_s("checkerboard: overlap of the parts (default 20 ms; \"0\" = none).")),
+        ("as", en(&["ambix", "5.1.4", "7.1.4"], "field_mix: AmbiX (.caf) or decoded for loudspeakers with height (.wav).")),
+        ("order", int("field_mix: of the field, 1 to 3 (default 3).")),
+        ("path", st("field_mix: the file.")),
+        ("overwrite", boolean("field_mix: replace a file that is there.")),
     ] {
         o["properties"][k] = v
     }
@@ -50,6 +54,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "match" => super::matching::run(app, c, a),
         "zero_crossing" => super::samples::zero_crossing(app, a),
         "repair_samples" => super::samples::repair(app, a),
+        "field_mix" => super::field_mix::run(app, c, a),
         _ => learn_noise(app, c, a),
     }
 }
@@ -84,27 +89,30 @@ pub(super) fn only_clips(p: &Project, seq: &Sequence, ids: &[Id]) -> Result<(Pro
     snapped(q, seq.id)
 }
 fn free_wav(dir: &std::path::Path, name: &str) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir).with_context(|| format!("cannot make the folder {}", dir.display()))?;
+    pn_base::ground::folder(dir)?;
     let clean: String = name.chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).take(80).collect();
     (1..10_000).map(|n| dir.join(format!("{} {n:02}.wav", clean.trim()))).find(|p| !p.exists()).context("no free file name")
 }
 /// Renders a range to a 32-bit float file and describes it for import.
 fn render(app: &App, c: &Ctx, mix: &(ProjectRef, SequenceRef), rate: u32, range: (Time, Time), name: &str) -> Result<MediaItem> {
+    pn_engine::plugins::needed(&mix.0, &mix.1).context("nothing was written")?;
     let path = free_wav(&super::record::sound_dir(app, "Bounces"), name)?;
     let r = (range.0.to_scale(rate as i64), range.1.to_scale(rate as i64));
     ensure!(r.1 > r.0, "nothing to bounce: the range is empty");
-    offline::bounce_wav(&path, &mix.0, &mix.1, rate, r, 32, &*app.engine.sound.assets, &mut |x| {
+    // (whatever came under that name while it was made stays)
+    let made = offline::bounce_wav((&path, Taken::Number), &mix.0, &mix.1, rate, r, 32, &*app.engine.sound.assets, &mut |x| {
         (c.progress)(x, "bouncing");
         !(c.cancelled)()
     })?;
-    let mut m = pn_engine::import::item(&path)?;
+    let path = made.path;
+    let mut m = pn_engine::import::item(&path).map_err(|e| unmade(&[path.to_string_lossy().into_owned()], e))?;
     m.name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(m)
 }
-/// Nothing came of it: the files that were made for it go again.
+/// Nothing came of it: the files that were made for it go again, as long as they are those.
 fn unmade(files: &[String], e: AnyError) -> AnyError {
     for f in files {
-        let _ = std::fs::remove_file(f);
+        output::unmake(std::path::Path::new(f));
     }
     e
 }

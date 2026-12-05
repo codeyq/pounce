@@ -47,6 +47,9 @@ pub enum Transfer {
     ACEScc,
     /// Printing density of film (Kodak): code 685 of 1023 is white, 95 black, 0.002 of density a code over a gamma of 0.6.
     Cineon,
+    /// X'Y'Z' of digital cinema (SMPTE ST 428-1; ITU-T H.273 (07/2024) Table 3, value 17): V = (48 · L / 52.37)^(1/2.6), L = 1 the white of
+    /// 48 cd/m² (DCDM_WHITE), the code 1 is 52.37 cd/m² (DCDM_PEAK).
+    Dcdm,
     /// Of a space of one's own (`own`): its place.
     Own(u16),
 }
@@ -186,6 +189,9 @@ pub fn hlg_inv_oetf(s: f64) -> f64 {
 pub const HLG_WHITE: f64 = 0.26496256042100724;
 /// PQ/HLG reference white.
 pub const HDR_WHITE_NITS: f64 = 203.0;
+/// X'Y'Z' of digital cinema (H.273 Table 3, value 17, after SMPTE ST 428-1): the light of the code 1, and the white, in cd/m².
+pub const DCDM_PEAK: f64 = 52.37;
+pub const DCDM_WHITE: f64 = 48.0;
 
 impl Transfer {
     pub fn decode(self, v: f64) -> f64 {
@@ -200,6 +206,7 @@ impl Transfer {
             Gamma22 => odd(v, |v| v.powf(2.2)),
             Gamma24 => odd(v, |v| v.powf(2.4)),
             Gamma26 => odd(v, |v| v.powf(2.6)),
+            Dcdm => odd(v, |v| v.powf(2.6) * DCDM_PEAK / DCDM_WHITE),
             Pq => pq_to_nits(v) / HDR_WHITE_NITS,
             Hlg => hlg_inv_oetf(v) / HLG_WHITE,
             NLog if v < NL_CUT_CODE => (v * 1023.0 / 650.0).powi(3) - 0.0075,
@@ -247,6 +254,7 @@ impl Transfer {
             Gamma22 => odd(x, |x| x.powf(1.0 / 2.2)),
             Gamma24 => odd(x, |x| x.powf(1.0 / 2.4)),
             Gamma26 => odd(x, |x| x.powf(1.0 / 2.6)),
+            Dcdm => odd(x, |x| (x * DCDM_WHITE / DCDM_PEAK).powf(1.0 / 2.6)),
             Pq => nits_to_pq(x * HDR_WHITE_NITS),
             Hlg => hlg_oetf(x * HLG_WHITE),
             NLog if x < NL_CUT_LIN => 650.0 / 1023.0 * (x + 0.0075).cbrt(),
@@ -296,7 +304,7 @@ impl Transfer {
         if let Own(i) = self {
             return crate::own::scene(i);
         }
-        !matches!(self, Srgb | Gamma22 | Gamma24 | Gamma26 | Pq)
+        !matches!(self, Srgb | Gamma22 | Gamma24 | Gamma26 | Pq | Dcdm)
     }
     /// Scene light of a neutral at which cameras that record this curve clip  7.5); None where the curve is used by
     /// cameras that differ, or says nothing about a sensor.
@@ -340,9 +348,9 @@ impl Transfer {
     /// A number that means it in every process: its place in the list, as it always was.
     pub fn number(self) -> u64 {
         use Transfer::*;
-        const ORDER: [Transfer; 39] = [
+        const ORDER: [Transfer; 40] = [
             Linear, Srgb, Gamma22, Gamma24, Gamma26, Rec709Oetf, Pq, Hlg, SLog2, SLog3, NLog, DLog, DLog2, DLogM, VLog, CLog, CLog2, CLog3, LogC3, LogC4, FLog, FLog2, BmdFilm5, DavinciIntermediate, Log3G10,
-            AppleLog, MiLog, SamsungLog, OLog, OLog2, KineLog3, Protune, GpLog, GpLog2, LLog, ILog, ACEScct, ACEScc, Cineon,
+            AppleLog, MiLog, SamsungLog, OLog, OLog2, KineLog3, Protune, GpLog, GpLog2, LLog, ILog, ACEScct, ACEScc, Cineon, Dcdm,
         ];
         match self {
             Own(i) => crate::own::stamp_at(i) | 1 << 63,
@@ -369,6 +377,8 @@ impl Transfer {
             Gamma22 => mk(TF_GAMMA, &[2.2]),
             Gamma24 => mk(TF_GAMMA, &[2.4]),
             Gamma26 => mk(TF_GAMMA, &[2.6]),
+            // a power whose code 1 is above 1: ((|v| + 0) / a)^2.6 with a = (48 / 52.37)^(1/2.6), nothing linear below
+            Dcdm => mk(TF_PIECEWISE, &[2.6, (DCDM_WHITE / DCDM_PEAK).powf(1.0 / 2.6), 0.0, 1.0, 0.0, 0.0]),
             Pq => mk(TF_PQ, &[HDR_WHITE_NITS]),
             Hlg => mk(TF_HLG, &[HLG_WHITE]),
             NLog => mk(TF_NLOG, &[NL_CUT_LIN, NL_CUT_CODE]),
@@ -436,7 +446,7 @@ fn parabolic_encode(p: &[f64; 6], x: f64) -> f64 {
 mod tests {
     use super::*;
     use Transfer::*;
-    const ALL: [Transfer; 38] = [
+    const ALL: [Transfer; 39] = [
         Linear,
         Srgb,
         Gamma22,
@@ -475,6 +485,7 @@ mod tests {
         ILog,
         ACEScct,
         Cineon,
+        Dcdm,
     ];
     #[test]
     fn round_trips() {
@@ -571,6 +582,28 @@ mod tests {
         }
         let (e, cut) = (1e-9, DLOGM[2]);
         assert!((DLogM.decode(cut - e) - DLogM.decode(cut + e)).abs() < 1e-6);
+    }
+    /// X'Y'Z' of digital cinema as H.273 Table 3 (value 17) writes it, V = (48 · L / 52.37)^(1/2.6), and in codes of 12 bits as SMPTE ST 428-1
+    /// rounds 4095 · V: the white of DCI (x 0.314, y 0.351, H.273 Table 2 value 11) at 48 cd/m² is X'Y'Z' 3794, 3960, 3890; L of 52.37/48 is
+    /// the code 4095; black is 0.
+    #[test]
+    fn dcdm_of_its_clauses() {
+        let v = |l: f64| (48.0 * l / 52.37).powf(1.0 / 2.6);
+        for l in [0.0, 1e-4, 0.01, 0.18, 0.5, 1.0, 52.37 / 48.0] {
+            assert!((Dcdm.encode(l) - v(l)).abs() < 1e-12, "{l}");
+            assert!((Dcdm.decode(v(l)) - l).abs() < 1e-12, "{l}");
+        }
+        let (x, y) = (0.314, 0.351);
+        let white = [x / y, 1.0, (1.0 - x - y) / y];
+        let codes = white.map(|c| (Dcdm.encode(c) * 4095.0).round());
+        assert_eq!(codes, [3794.0, 3960.0, 3890.0]);
+        assert_eq!((Dcdm.encode(52.37 / 48.0) * 4095.0).round(), 4095.0);
+        assert!(!Dcdm.scene_referred() && !Dcdm.is_log());
+        // (the GPU's form of it: TF_PIECEWISE, decode ((|v| + k2) / k1)^k0 above k5, encode k1 |x|^(1/k0) − k2)
+        let k = Dcdm.params().k.map(|k| k as f64);
+        for c in [0.1, 0.5, 0.967, 1.0] {
+            assert!(((c / k[1]).powf(k[0]) - Dcdm.decode(c)).abs() < 1e-6, "{c}");
+        }
     }
     #[test]
     fn pq_known() {

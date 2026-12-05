@@ -178,3 +178,16 @@ fn a_render_ignores_how_little_playback_decodes() {
     assert!(render("again") == full, "the render took what playback decodes");
     k.ok("playback", json!({"op": "set", "decode": "full"}));
 }
+/// CineForm is decoded smaller too: playback counts it, and the window shows the choice where there is such media (both ask `MediaItem::decodes_smaller`).
+#[test]
+fn cineform_is_media_that_can_be_decoded_smaller() {
+    let _home = Home::new();
+    let k = empty("b-decode-cf");
+    let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cineform/tests/vectors/sdk422.mov");
+    k.ok("project", json!({"op": "new", "name": "CineForm", "discard": true}));
+    assert_eq!(k.ok("playback", json!({"op": "get"}))["media_that_can"], 0);
+    k.ok("media_import", json!({"paths": [f]}));
+    let r = k.ok("playback", json!({"op": "get"}));
+    assert_eq!(r["media_that_can"], 1, "{r}");
+    assert!(k.p().media.values().all(|m| m.info.video[0].codec == "cineform"));
+}

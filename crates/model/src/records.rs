@@ -145,4 +145,7 @@ pub struct Folders {
     /// Where the pictures that are kept of its timelines go; "" = where this Mac keeps its own.
     #[serde(skip_serializing_if = "dflt")]
     pub cache: String,
+    /// Shot folders made for compositors elsewhere (comp-io): the renders of their shots are watched while the project is open.
+    #[serde(skip_serializing_if = "dflt")]
+    pub shots: Vec<String>,
 }

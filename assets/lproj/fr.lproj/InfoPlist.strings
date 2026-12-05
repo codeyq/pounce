@@ -1,0 +1,8 @@
+"NSSpeechRecognitionUsageDescription" = "Transcrit des enregistrements sur ce Mac, pour les sous-titres et le montage par le texte";
+"NSCameraUsageDescription" = "Enregistre une caméra dans le chutier";
+"NSScreenCaptureUsageDescription" = "Enregistre l’écran dans le chutier";
+"NSLocalNetworkUsageDescription" = "Connecte les appareils OSC et les agents distants autorisés";
+"NSMicrophoneUsageDescription" = "Enregistre la voix off et le son sur la timeline";
+"NSMotionUsageDescription" = "Fait tourner un champ sonore avec votre tête pendant l’écoute au casque";
+"Pounce Project" = "Projet Pounce";
+"Media" = "Média";

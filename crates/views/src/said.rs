@@ -1,6 +1,7 @@
 //! What Pounce says when something cannot be done, in the words and the language of the interface (G-85). The command layer speaks to agents, in
 //! English and with addresses; here its messages become sentences for people. Also: why a colour space was recognised.
 use pn_ui::i18n::{Entry, Lang, lang};
+use std::borrow::Cow;
 
 pub const STRINGS: &[Entry] = &[
     ("said.not_done", "{what} was not done", "{what}没有完成"),
@@ -76,6 +77,15 @@ const ERRORS: &[Line] = &[
     ("{} was renamed to {}, which is not followed{}", "The file was renamed to {1}, which is no project's name", "文件已改名为 {1}，这不是项目文件名"),
     ("{} is another project now ('{}'){}", "Another project is in this place now: {1}", "这个位置现在是另一个项目：{1}"),
     ("{} changed on disk{}", "The file was changed by another program", "文件已被其他程序更改"),
+    ("cannot write into {}: {}, where files run by themselves{}", "Files run by themselves in {0}: choose another folder", "{0} 中的文件会自行运行：请选择其他文件夹"),
+    ("cannot write {}: {}, where files run by themselves{}", "Files run by themselves where {0} would lie: choose another place", "{0} 所在位置的文件会自行运行：请选择其他位置"),
+    ("cannot write into {}: plug-ins are installed there{}", "{0} holds plug-ins: choose another folder", "{0} 用于存放插件：请选择其他文件夹"),
+    ("cannot write {}: plug-ins are installed there{}", "{0} would lie among plug-ins: choose another place", "{0} 会放在插件文件夹中：请选择其他位置"),
+    ("cannot write into {}: it is inside {}, which belongs to another application{}", "{1} belongs to another application: choose another folder", "{1} 属于其他应用：请选择其他文件夹"),
+    ("cannot write {}: it is inside {}, which belongs to another application{}", "{1} belongs to another application: choose another folder", "{1} 属于其他应用：请选择其他文件夹"),
+    ("cannot write into {}: an agent writes into the folder of the project{}", "Agents have not been given {0}", "{0} 尚未交给智能体使用"),
+    ("cannot write {}: an agent writes into the folder of the project{}", "The folder of {0} has not been given to agents", "{0} 所在的文件夹尚未交给智能体使用"),
+    ("only the person at this Mac takes a folder of plug-ins away ({}), in the settings (Settings > Plug-ins): films use what lies in it. Nothing was changed", "Take the folder away in Settings, Plug-ins", "请在“设置 · 插件”中移除该文件夹"),
     ("cannot write {}: it is media of this project{}", "{0} is media of this project", "{0} 是本项目的媒体"),
     ("cannot write {}: it is the proxy of{}", "{0} is a proxy of this project", "{0} 是本项目的代理"),
     ("cannot write {}: it is the open project{}", "{0} is the open project", "{0} 是打开的项目"),
@@ -371,6 +381,12 @@ const EVIDENCE: &[Line] = &[
     ("no colour tags or camera metadata: Rec.709 assumed", "", "没有色彩标记，也没有摄影机元数据：假定为 Rec.709"),
     ("{} colour tags {}: wide gamut with an unspecified curve, possibly log", "", "{0}色彩标记 {1}：广色域，曲线未注明，可能是 Log"),
     ("{} colour tags {} (SD colorimetry treated as Rec.709)", "", "{0}色彩标记 {1}（标清色度按 Rec.709 处理）"),
+    ("{} colour tags {}: X'Y'Z' of digital cinema (SMPTE ST 428-1)", "", "{0}色彩标记 {1}：数字电影的 X'Y'Z'（SMPTE ST 428-1）"),
+    (
+        "{} colour tags {}: XYZ with transfer {}, which Pounce does not have: read as X'Y'Z' of SMPTE ST 428-1",
+        "",
+        "{0}色彩标记 {1}：XYZ 配传递特性 {2}，Pounce 没有这条曲线：按 SMPTE ST 428-1 的 X'Y'Z' 读取",
+    ),
     ("{} colour tags {}", "", "{0}色彩标记 {1}"),
     (
         "cameras often tag log footage this way, check the input if the picture looks flat",
@@ -391,6 +407,10 @@ const EVIDENCE: &[Line] = &[
     ("unknown color profile {}, converted", "", "未知的色彩描述文件 {0}，已转换"),
     ("color profile {}", "", "色彩描述文件 {0}"),
     ("untagged image", "", "图片没有色彩标记"),
+    // JPEG 2000 (media/src/imp/j2c.rs)
+    ("a profile of digital cinema: X'Y'Z' of SMPTE ST 428-1", "", "数字电影的规格：SMPTE ST 428-1 的 X'Y'Z'"),
+    ("the colour space of its JP2 header ({})", "", "JP2 文件头所写的色彩空间（{0}）"),
+    ("a codestream says nothing of its colours: sRGB assumed", "", "码流没有写明色彩：假定为 sRGB"),
     ("drawn by the system", "", "由系统绘制"),
     ("camera RAW, developed into this space", "", "相机 RAW，显影到此色彩空间"),
     ("32 bits a channel are linear light", "", "每通道 32 位，为线性光"),
@@ -449,17 +469,44 @@ pub(crate) fn take<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
     }
     rest.is_empty().then_some(out)
 }
-pub(crate) fn fill(words: &str, parts: &[String]) -> String {
-    let mut o = words.to_string();
-    for (i, p) in parts.iter().enumerate() {
-        o = o.replace(&format!("{{{i}}}"), p);
+/// The words of a line in the language of the interface. A line without English of its own shows the message itself in English; in the other
+/// languages its pattern, numbered, is its English.
+pub(crate) fn line(p: &str, en: &'static str, zh: &'static str) -> String {
+    match lang() {
+        Lang::Zh => zh.into(),
+        Lang::En => if en.is_empty() { zh } else { en }.into(),
+        l if en.is_empty() => {
+            let p = numbered(p);
+            pn_ui::i18n::listed(l, &p, zh).map_or(p, str::to_string)
+        }
+        l => pn_ui::i18n::in_lang(l, en, zh).into(),
+    }
+}
+/// "{} is {}" as "{0} is {1}".
+pub(crate) fn numbered(p: &str) -> String {
+    let mut o = String::with_capacity(p.len() + 4);
+    for (i, part) in p.split("{}").enumerate() {
+        if i > 0 {
+            o += &format!("{{{}}}", i - 1);
+        }
+        o += part;
     }
     o
 }
+/// The parts as a person reads them: a number is written as the language writes it, a name stays. That it is a name the message says: it stands in
+/// quotation marks, is a path, or follows the word of something that has names or versions.
+pub(crate) fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<Cow<'a, str>>> {
+    const NAMED: [&str; 11] = ["'", "version ", "FBX ", "bus ", "buses: ", "track ", "template ", "format ", "format: ", "named ", "."];
+    let named = |before: &str| NAMED.iter().any(|n| before.ends_with(n));
+    Some(take(pattern, text)?.into_iter().zip(pattern.split("{}")).map(|(p, before)| if named(before) { p.into() } else { pn_ui::i18n::number(p) }).collect())
+}
+pub(crate) fn fill(words: &str, parts: &[String]) -> String {
+    pn_ui::i18n::fill(words, |k| parts.get(k.parse::<usize>().ok()?).map(String::as_str))
+}
 fn find(table: &[Line], text: &str, word: impl Fn(&str) -> String) -> Option<String> {
     table.iter().find_map(|(p, en, zh)| {
-        let parts: Vec<String> = take(p, text)?.into_iter().map(&word).collect();
-        Some(fill(if lang() == Lang::Zh || en.is_empty() { zh } else { en }, &parts))
+        let parts: Vec<String> = parts(p, text)?.iter().map(|x| word(x)).collect();
+        Some(fill(&line(p, en, zh), &parts))
     })
 }
 /// What of an error chain says why, as a sentence for people. None: not known here.
@@ -504,7 +551,7 @@ pub fn error(e: &str) -> Option<String> {
     let mut rest = e.trim();
     loop {
         // (those of working together are more particular than what they are like)
-        let tables = [crate::refusals_together::REFUSED, ERRORS, crate::refusals_photo::REFUSED, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED];
+        let tables = [crate::refusals_together::REFUSED, crate::refusals_outside::REFUSED, ERRORS, crate::refusals_photo::REFUSED, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::LAST];
         if let Some(t) = tables.iter().find_map(|l| find(l, rest, |p| short(p).to_string())) {
             return Some(match system(e) {
                 Some(w) => format!("{t}{}{w}", pn_ui::i18n::pick(": ", "：")),
@@ -577,18 +624,19 @@ fn short(p: &str) -> &str {
 }
 /// The words for a plate beside the pointer, which has no room for more.
 pub fn plate(e: &str) -> String {
-    error(e).unwrap_or_else(|| if lang() == Lang::Zh { pn_ui::i18n::tr("said.impossible").text.into() } else { e.to_string() })
+    error(e).unwrap_or_else(|| if lang() != Lang::En { pn_ui::i18n::tr("said.impossible").text.into() } else { e.to_string() })
 }
 /// Name of a colour space.
 pub fn space(d: &pn_color::SpaceDef) -> &'static str {
-    if lang() == Lang::Zh { d.zh() } else { d.name }
+    pn_ui::i18n::pick(d.name, d.zh())
 }
 /// Why a colour space was recognised.
 pub fn evidence(e: &str) -> String {
-    if lang() != Lang::Zh {
+    let l = lang();
+    if l == Lang::En {
         return e.to_string();
     }
-    let one = |p: &str| PARTS.iter().find(|x| x.0 == p).map_or(p, |x| x.1).to_string();
+    let one = |p: &str| PARTS.iter().find(|x| x.0 == p).map_or(p, |x| pn_ui::i18n::pick(x.0, x.1)).to_string();
     let word = |p: &str| p.split('/').map(one).collect::<Vec<_>>().join("/");
     let (v, mut out) = (e.split("; ").collect::<Vec<_>>(), vec![]);
     let mut i = 0;
@@ -596,7 +644,7 @@ pub fn evidence(e: &str) -> String {
         // what one source says against another
         if let Some([a, b]) = take("but {} says {}", v[i]).as_deref() {
             let b = pn_color::input_space(b).map_or(b.to_string(), |d| space(d).to_string());
-            out.extend(EVIDENCE.iter().find(|l| l.0 == "but {} says {}").map(|l| fill(l.2, &[evidence(a), b])));
+            out.extend(EVIDENCE.iter().find(|l| l.0 == "but {} says {}").map(|l| fill(&line(l.0, l.1, l.2), &[evidence(a), b])));
             i += 1;
             continue;
         }
@@ -609,7 +657,7 @@ pub fn evidence(e: &str) -> String {
         out.push(t);
         i += n;
     }
-    out.join("；")
+    out.join(if matches!(l, Lang::Zh | Lang::Ja) { "；" } else { "; " })
 }
 
 #[cfg(test)]
@@ -623,6 +671,24 @@ mod tests {
         assert_eq!(take("no clip:{}", "no clip:7 in this timeline"), Some(vec!["7 in this timeline"]));
         assert_eq!(take("x", "xy"), None);
         assert_eq!(take("'{}' has no sound", "'片段' has no sound"), Some(vec!["片段"]));
+    }
+    /// What a message says is a number is written as the language writes it; a name stays as it was given.
+    #[test]
+    fn names_stay_and_numbers_follow_the_language() {
+        set_thread_lang(Some(Lang::De));
+        for (e, want) in [
+            ("'5.1' is offline", "5.1"),
+            ("'24.12' is offline", "24.12"),
+            ("cannot open /a/1.5: gone", "1.5"),
+            ("version 6.1 of FBX: 7.0 and later are read", "6.1"),
+            ("/a/b needs 1.5 GB but only 0.25 GB are free", "1,5 GB"),
+            ("/a/b needs 1.5 GB but only 0.25 GB are free", "0,25 GB"),
+            ("exposure must be -8 to 8.5 stops, not 9.5", "8,5"),
+        ] {
+            let said = error(e).unwrap_or_default();
+            assert!(said.contains(want), "{e}: {said}");
+        }
+        set_thread_lang(None);
     }
     #[test]
     fn errors_in_both_languages() {

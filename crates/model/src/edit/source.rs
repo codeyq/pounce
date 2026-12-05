@@ -272,9 +272,9 @@ fn describe(e: &Ed, s: &SourceSpec, c: &mut Clip) -> Result<(String, Option<u32>
                 )
             })?;
             c.generator = g.id.into();
-            // a tone is only heard; bars come with theirs
-            let video = (s.want_video && g.id != "tone").then_some(0);
-            let audio = if s.want_audio && schemas::tone_of(g.id, &c.gen_params).is_some() { vec![0] } else { vec![] };
+            // a tone and time code are only heard; bars come with theirs
+            let video = (s.want_video && !schemas::sound_alone(g.id)).then_some(0);
+            let audio = if s.want_audio && (schemas::tone_of(g.id, &c.gen_params).is_some() || schemas::ltc_of(g.id, &c.gen_params).is_some()) { vec![0] } else { vec![] };
             Ok((g.en.into(), video, audio, Src::default()))
         }
         ClipKind::Adjustment => Ok(("Adjustment Clip".into(), s.want_video.then_some(0), vec![], Src::default())),

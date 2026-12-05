@@ -60,7 +60,7 @@ fn place(c: &mut Clip, v: Value) {
 /// A picture that suits the effect.
 fn stage(id: &str) -> Scene {
     match id {
-        "glow" | "halation" | "light_rays" | "lens_blur" | "luma_key" | "diffusion" => Scene::Night,
+        "glow" | "halation" | "light_rays" | "lens_blur" | "luma_key" | "diffusion" | "optics_diffraction" | "optics_reflections" => Scene::Night,
         "chroma_key" => Scene::Green,
         "haze" | "pin_warp" | "curve_warp" => Scene::Vista,
         "noise_reduction" => Scene::Noisy,
@@ -129,8 +129,9 @@ fn neutral(id: &str) -> Option<Value> {
         "detail_recovery" | "motion_deblur" => json!({"amount": 0}),
         "dust" => json!({"find": false}),
         // (no pixels, no outline, no frame, nothing that is followed, nothing asked for)
-        "dead_pixels" | "patch" | "repair_frame" | "remove" | "surface" | "face" => json!({}),
+        "dead_pixels" | "patch" | "retouch" | "repair_frame" | "remove" | "surface" | "face" => json!({}),
         "relight" => json!({"type1": "off"}),
+        "optics_diffraction" | "optics_reflections" => json!({"amount": 0}),
         "sky" => json!({"shrink": 60, "feather": 0, "edges": 0, "relight": 0, "mix": 0}),
         // these always change the picture
         "edge_detect" | "posterize" | "mirror" | "invert" | "kaleidoscope" | "threshold" | "jpeg_damage" | "pencil" | "watercolor" | "abstraction" | "halftone" => return None,

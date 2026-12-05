@@ -698,6 +698,20 @@ fn name(fingerprint: u64, stream: u32, s: &pn_model::Stabilize) -> String {
     let key = key.unwrap_or_default();
     format!("{fingerprint:016x}-{stream}-{:016x}.pnstab", hash64(&key, 3))
 }
+/// Another file has taken the place of a recording (`mask::follow`): the measurement for `old` is there for `new`, the same in its frames.
+pub fn follow((from, old): (u64, &pn_model::Stabilize), (to, new): (u64, &pn_model::Stabilize), stream: u32, by: i64) -> Result<()> {
+    let p = cache_dir().join("stabilize").join(name(to, stream, new));
+    if p.is_file() {
+        return Ok(());
+    }
+    let Ok(mut x) = Stabilization::load(&file(from, stream, old), from) else { return Ok(()) };
+    x.fingerprint = to;
+    Arc::make_mut(&mut x.path).first += by;
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).with_context(|| format!("cannot make {}", d.display()))?;
+    }
+    x.save(&p)
+}
 /// Measures what the settings of a clip ask for, keeps the measurement and solves the virtual camera.
 /// `file`: where the recording is, whose own words a recorded path is taken from.
 pub fn make(src: &Arc<dyn VideoSource>, file: &Path, fingerprint: u64, stream: u32, s: &pn_model::Stabilize, ctl: &Ctl) -> Result<Arc<Stabilization>> {

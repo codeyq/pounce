@@ -690,7 +690,14 @@ pub fn texts_of(l: &crate::params::Look, d: &ParamDef, v: [f32; 4], which: usize
     }
     let n = written(d, &v);
     let one = (1..n).all(|c| v[c] == v[0]);
-    let mut add = |s: String| if !s.is_empty() && !out.contains(&s) { out.push(s) };
+    // (worked on with a decimal point, shown as the language writes it)
+    let full = if pn_ui::i18n::decimal_comma() { full.replace(',', ".") } else { full };
+    let mut add = |s: String| {
+        let s = pn_ui::i18n::digits(s);
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s)
+        }
+    };
     // trailing zeros say nothing
     let trim = |s: &str| if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s.to_string() };
     let digits = |s: &str| s.split_once('.').map_or(0, |x| x.1.len());

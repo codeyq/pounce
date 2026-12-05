@@ -1,0 +1,482 @@
+//! Who is changed on the Photo page (docs/design/photo-page.md, 1 and 4.2): the set or this photo, and which part of it. The parts are nodes; what is chosen here is
+//! what every slider of the page changes.
+use crate::desk::cap;
+use crate::objects::Obj;
+use crate::photo_brush::{self, Tool};
+use crate::session::Session;
+use crate::tasks::Task;
+use pn_commands::bound::Here;
+use parking_lot::Mutex;
+use pn_commands::Ctx;
+use pn_commands::tools::photo_parts as parts;
+use pn_model::{Clip, MaskOp, Node, WindowType};
+use pn_ui::i18n::{Entry, tr, trf};
+use pn_ui::prelude::*;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+type Num = pn_base::Id;
+
+pub const STRINGS: &[Entry] = &[
+    ("part.set", "Set of {n}", "整组 {n} 张"),
+    ("part.photos", "{n} photos", "{n} 张照片"),
+    ("part.sets", "Their sets, {n}", "整组 {n} 张"),
+    ("part.alone", "This photo", "只这张"),
+    ("part.these", "These {n}", "只这 {n} 张"),
+    ("part.who", "What a change is for", "调整的范围"),
+    ("part.whole", "Whole photo", "整张"),
+    ("part.new", "Mask", "蒙版"),
+    ("part.more", "{n} more masks", "另外 {n} 个蒙版"),
+    ("part.found", "Found in the photo", "自动识别"),
+    ("part.drawn", "Drawn", "手绘"),
+    ("part.by_value", "By value", "按数值"),
+    ("part.sky", "Sky", "天空"),
+    ("part.subject", "Subject", "主体"),
+    ("part.background", "Background", "背景"),
+    ("part.people", "People", "人物"),
+    ("part.everybody", "Everybody", "所有人"),
+    ("part.person", "One person", "一个人"),
+    ("part.face_skin", "Facial skin", "面部皮肤"),
+    ("part.eyes", "Eyes", "眼睛"),
+    ("part.brows", "Eyebrows", "眉毛"),
+    ("part.lips", "Lips", "嘴唇"),
+    ("part.teeth", "Teeth", "牙齿"),
+    ("part.near", "Near and far", "远近"),
+    ("part.brush", "Brush", "画笔"),
+    ("part.linear", "Gradient", "线性渐变"),
+    ("part.radial", "Ellipse", "圆形"),
+    ("part.color", "Colour range", "颜色范围"),
+    ("part.light", "Light range", "亮度范围"),
+    ("part.shape", "Outline", "轮廓"),
+    ("part.add", "Add to the mask", "添加到蒙版"),
+    ("part.subtract", "Take out of the mask", "从蒙版减去"),
+    ("part.intersect", "Only where both are", "与蒙版相交"),
+    ("part.only_narrows", "A range narrows a mask or is taken out of it; a mask of its own adds", "范围只能缩小蒙版或从中减去；需要添加时请新建蒙版"),
+    ("part.amount", "Amount", "数量"),
+    ("part.edge", "Edge", "边缘"),
+    ("part.invert", "Invert", "反选"),
+    ("part.paint", "Paint", "涂抹"),
+    ("part.erase", "Erase", "擦除"),
+    ("part.finding", "Finding: {name}", "正在识别：{name}"),
+];
+const FOUND: [&str; 5] = ["sky", "subject", "background", "people", "near"];
+const FACE: [&str; 5] = ["face_skin", "eyes", "brows", "lips", "teeth"];
+
+/// Name of a kind of part.
+pub fn name_of(what: &str) -> &'static str {
+    STRINGS.iter().find(|e| e.0.strip_prefix("part.") == Some(what)).map_or("", |e| tr(e.0).text)
+}
+/// What a mask is called: by a person, else by what it is of.
+pub fn name(n: &Node) -> String {
+    if !n.label.is_empty() {
+        return n.label.clone();
+    }
+    name_of(n.windows.first().map_or_else(|| parts::range_kind(n), parts::kind)).to_string()
+}
+/// What a node of a photo, or of a set, is called.
+pub fn node_name(n: &Node) -> String {
+    if parts::is_mask(n) { name(n) } else if n.label.is_empty() { tr("part.whole").text.to_string() } else { n.label.clone() }
+}
+/// A set of photos by how many there are.
+pub fn set_name(p: &pn_model::Project, group: Num) -> String {
+    trf("part.set", &[("n", &of_sets(p, &|c| c.group == group).to_string())])
+}
+/// Photos that change together: each once, in however many albums it is.
+fn of_sets(p: &pn_model::Project, of: &dyn Fn(&Clip) -> bool) -> usize {
+    let all = p.sequences.values().filter(|q| q.album).flat_map(|q| &q.video).flat_map(|t| &t.clips);
+    all.filter(|c| of(c)).map(|c| c.media).collect::<std::collections::HashSet<Num>>().len()
+}
+/// The sets of the chosen photos, by how many photos change with them: "Set of 3", of several sets "Their sets, 7".
+pub fn sets(s: &Session) -> String {
+    let chosen = s.target_clips();
+    if let [c] = &chosen[..] {
+        return set_name(&s.f.p, c.group);
+    }
+    let of: std::collections::HashSet<Num> = chosen.iter().flat_map(|x| [x.group, x.id]).filter(|g| *g != 0).collect();
+    let media: std::collections::HashSet<Num> = chosen.iter().map(|c| c.media).collect();
+    let all = of_sets(&s.f.p, &|x| of.contains(&x.group) || media.contains(&x.media));
+    trf("part.sets", &[("n", &all.to_string())])
+}
+/// The chosen photos, without their sets.
+pub fn these(s: &Session) -> String {
+    match s.target_clips().len() {
+        0 | 1 => tr("part.alone").to_string(),
+        n => trf("part.these", &[("n", &n.to_string())]),
+    }
+}
+pub fn photos(n: usize) -> String {
+    trf("part.photos", &[("n", &n.to_string())])
+}
+/// A mask of the photo: of its set, or its own.
+struct Chip {
+    owner: Num,
+    node: Num,
+    name: String,
+    set: bool,
+    on: bool,
+}
+fn chips_of(s: &Session, c: &Clip) -> Vec<Chip> {
+    let group = s.f.p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+    let of = |owner: Num, set: bool, g: &pn_model::Grade| g.nodes.iter().filter(|n| parts::is_mask(n)).map(move |n| Chip { owner, node: n.id, name: name(n), set, on: n.enabled }).collect::<Vec<_>>();
+    let mut v: Vec<Chip> = group.into_iter().flat_map(|g| g.pre.iter().chain(&g.post).flat_map(move |x| of(g.id, true, x))).collect();
+    v.extend(c.grade.iter().flat_map(|g| of(c.id, false, g)));
+    // two of a name are told apart by a number
+    let names: Vec<String> = v.iter().map(|x| x.name.clone()).collect();
+    for i in 0..v.len() {
+        if names.iter().filter(|n| **n == names[i]).count() > 1 {
+            v[i].name = format!("{} {}", names[i], names[..i].iter().filter(|n| **n == names[i]).count() + 1)
+        }
+    }
+    v
+}
+/// The node that changes all of a photo, or of its set.
+fn whole(s: &Session, c: &Clip, owner: Num) -> Num {
+    let first = |g: &pn_model::Grade| g.nodes.iter().find(|n| !parts::is_mask(n) && n.label.is_empty()).or(g.nodes.iter().find(|n| !parts::is_mask(n))).map(|n| n.id);
+    match s.f.p.groups.iter().find(|g| g.id == owner) {
+        Some(g) => g.post.as_deref().and_then(first).unwrap_or(0),
+        None => c.grade.as_deref().and_then(first).unwrap_or(0),
+    }
+}
+/// "This photo" is lit: what is changed is a node of a photo that is in a set.
+pub(crate) fn by_itself(s: &Session, owner: Num) -> bool {
+    s.clip_ref(owner).is_some_and(|c| s.set_node(c).is_some())
+}
+/// Every node that the sliders change: each of the chosen photos changes what it belongs to, a set once, and itself where it is in none; with "This photo" lit each
+/// changes alone. A mask is changed where there is one of its name.
+pub fn changed(s: &Session, owner: Num, node: Num) -> Vec<Obj> {
+    let mut v = vec![Obj::Node(owner, node)];
+    let alone = by_itself(s, owner);
+    let mask = s.node(owner, node).filter(|n| parts::is_mask(n)).map(name);
+    for c in s.target_clips() {
+        let k = s.set_node(&c).filter(|_| !alone).map_or(c.id, |g| g.0);
+        if v.iter().any(|o| matches!(o, Obj::Node(x, _) if *x == k)) || !s.is_video(c.id) {
+            continue;
+        }
+        let n = match &mask {
+            None => whole(s, &c, k),
+            Some(name) => match chips_of(s, &c).into_iter().find(|x| x.owner == k && x.name == *name) {
+                Some(x) => x.node,
+                None => continue,
+            },
+        };
+        v.push(Obj::Node(k, n))
+    }
+    v
+}
+/// Whose the nodes are that the sliders change: sets, and photos that change alone.
+pub fn owners(s: &Session) -> Vec<Num> {
+    match s.target_node() {
+        Some((k, n)) => changed(s, k, n).iter().filter_map(|o| if let Obj::Node(k, _) = o { Some(*k) } else { None }).collect(),
+        // (nothing was changed yet)
+        None => s.target_clips().iter().map(|c| c.id).collect(),
+    }
+}
+/// Of the node that the sliders change a window is drawn or moved in the picture: it has handles there.
+pub fn has_handles(s: &Session) -> bool {
+    s.target_node().and_then(|(k, n)| s.node(k, n)).is_some_and(|n| n.windows.iter().any(|w| w.kind != WindowType::Matte))
+}
+// ------------------------------------------------------------------ what is being found
+#[derive(Default)]
+struct Work {
+    said: Arc<Mutex<Vec<(Here, Result<Value, String>)>>>,
+    /// What is looked for now.
+    task: Option<Task>,
+}
+fn work_id() -> Id {
+    Id::new("photo.parts.work")
+}
+/// Makes a part in the background; it is chosen when it is there.
+pub fn start(ui: &mut Ui, s: &mut Session, label: &str, args: Value) {
+    let (app, here, waker) = (s.app.clone(), s.app.here(), ui.waker());
+    let said = ui.state::<Work>(work_id()).said.clone();
+    let mut args = args;
+    args["label"] = json!(label);
+    let task = s.tasks.spawn(&trf("part.finding", &[("name", label)]), "matte", waker, move |t| {
+        let c = Ctx { actor: "person", progress: &|p, n| t.progress(p as f32, n), cancelled: &|| t.cancelled() };
+        let r = app.for_project(&here, || app.call(&c, "photo", args)).map(|o| o.json).map_err(|e| format!("{e:#}"));
+        let failed = r.as_ref().err().cloned();
+        said.lock().push((here, r));
+        match failed.filter(|_| !t.cancelled()) {
+            Some(e) => Err(pn_base::anyhow!("{e}")),
+            None => Ok(()),
+        }
+    });
+    ui.state::<Work>(work_id()).task = Some(task);
+}
+fn take_results(ui: &mut Ui, s: &mut Session) {
+    let said = ui.state::<Work>(work_id()).said.clone();
+    let done: Vec<_> = std::mem::take(&mut *said.lock());
+    for (here, r) in done {
+        match r {
+            Ok(v) if here.is(&s.app.engine.doc) => chosen(ui, s, &v),
+            Ok(_) => {}
+            Err(e) => ui.toast(Toast::new(ToastKind::Info, e)),
+        }
+    }
+}
+/// The mask of an answer becomes what is changed.
+pub fn chosen(ui: &mut Ui, s: &mut Session, v: &Value) {
+    let Some((k, n)) = v["mask"].as_str().and_then(|m| m.strip_prefix("node:")?.split_once('/')).and_then(|(k, n)| Some((k.parse().ok()?, n.parse().ok()?))) else { return };
+    let w = v["masks"][0]["window"].as_str().and_then(|w| w.strip_prefix("window:")?.parse().ok());
+    s.set_sub(w.map_or(Obj::Node(k, n), |w| Obj::Window(k, n, w)));
+    photo_brush::flash(ui);
+    ui.relayout();
+}
+/// Arguments for a part of what is lit: a new mask, or one more part of `mask`.
+fn args(c: &Clip, alone: bool, mask: Option<(String, &str)>, what: &str) -> Value {
+    let mut a = json!({"op": "mask", "ids": [format!("clip:{}", c.id)], "part": what, "alone": alone});
+    if let Some((m, join)) = mask {
+        a["mask"] = json!(m);
+        a["join"] = json!(join)
+    }
+    a
+}
+/// The menu of everything that a part can be.
+fn menu(join: Option<&str>) -> Menu {
+    let one = |m: Menu, k: &&str| m.item(k, name_of(k));
+    let faces = FACE.iter().fold(Menu::new().item("people", name_of("everybody")).item("person", name_of("person")).sep(), one);
+    let m = Menu::new().section(tr("part.found").text);
+    let m = FOUND.iter().fold(m, |m, k| if *k == "people" { m.sub(name_of("people"), faces.clone()) } else { one(m, k) });
+    let m = ["brush", "linear", "radial"].iter().fold(m.section(tr("part.drawn").text), one);
+    // (a range is the key of the node)
+    if join == Some("add") { m } else { ["color", "light"].iter().fold(m.section(tr("part.by_value").text), one) }
+}
+/// What was chosen of the menu: found at once, or drawn, painted or pressed in the photo.
+fn begin(ui: &mut Ui, s: &mut Session, c: &Clip, alone: bool, mask: Option<(String, &'static str)>, what: &str) {
+    let tool = match what {
+        "brush" => Some(Tool::Paint),
+        "linear" => Some(Tool::Linear),
+        "radial" => Some(Tool::Radial),
+        "color" => Some(Tool::Colour),
+        "person" => Some(Tool::Person),
+        _ => None,
+    };
+    let a = args(c, alone, mask, what);
+    match tool {
+        Some(t) => photo_brush::arm(ui, s, t, a),
+        None => start(ui, s, name_of(what), a),
+    }
+}
+/// Takes its rows off the top of `r`.
+pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, whole: &mut Rect) {
+    take_results(ui, s);
+    let mut r = whole.inset2(dim::PAD, 0.0);
+    r.cut_t(4.0);
+    let r = &mut r;
+    ui.scope("parts", |ui| {
+        who(ui, s, c, r.cut_t(dim::CTL_S));
+        r.cut_t(6.0);
+        chips(ui, s, c, r.cut_t(dim::CTL_S));
+        r.cut_t(6.0);
+        let Some((owner, node)) = s.target_node() else { return };
+        let Some(n) = s.node(owner, node).filter(|n| parts::is_mask(n)).cloned() else { return };
+        let mut area = r.cut_t(76.0);
+        area.cut_b(4.0);
+        rows(ui, s, c, owner, &n, area);
+    });
+    whole.cut_t(r.y - whole.y);
+}
+/// The set, or this photo: the one choice decides for every control below it.
+fn who(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
+    // (of several it is what any of them belongs to)
+    let chosen = s.target_clips();
+    let c = if s.set_node(c).is_some() { c } else { chosen.iter().find(|x| s.set_node(x).is_some()).map_or(c, |x| &**x) };
+    let set = s.set_node(c).map(|n| n.0);
+    let (all, alone) = (sets(s), these(s));
+    let alone = Choice::new("alone", &alone);
+    let Some(group) = set else {
+        Segmented::new(cap("part.who"), &[alone]).at(r).show(ui, &mut 0);
+        return;
+    };
+    let choices = [Choice::new("set", &all), alone];
+    let mut at = s.target_node().is_some_and(|t| by_itself(s, t.0)) as usize;
+    let before = at;
+    Segmented::new(cap("part.who"), &choices).at(r).show(ui, &mut at);
+    if at == before {
+        return;
+    }
+    let owner = if at == 0 { group } else { c.id };
+    // a found part of the set goes on as one of this photo alone
+    let lit = s.target_node().and_then(|(k, n)| s.node(k, n)).filter(|n| at == 1 && parts::is_mask(n)).and_then(|n| n.windows.first()).map(parts::kind);
+    if let Some(what) = lit.filter(|w| FOUND.contains(w) || FACE.contains(w)) {
+        return start(ui, s, name_of(what), args(c, true, None, what));
+    }
+    s.set_sub(Obj::Node(owner, whole(s, c, owner)));
+    ui.relayout();
+}
+fn chips(ui: &mut Ui, s: &mut Session, c: &Clip, mut r: Rect) {
+    let Some((owner, at)) = s.target_node() else { return };
+    let list = chips_of(s, c);
+    let alone = owner == c.id;
+    // always at the end, always seen
+    let new = tr("part.new").text;
+    let b = r.cut_r(ui.draw.text.width(new, T11.weight(500)).ceil() + 36.0);
+    r.cut_r(4.0);
+    let o = Button::new(cap("part.new")).icon("plus").small().at(b).show(ui);
+    if let Some(k) = ui.menu_button(&o, || menu(None)) {
+        begin(ui, s, c, alone, None, &k)
+    }
+    let width = |ui: &mut Ui, t: &str| ui.draw.text.width(t, T11).ceil() + 18.0;
+    let all = tr("part.whole").text;
+    let w = width(ui, all);
+    let mut pick = None;
+    let lit = !list.iter().any(|x| (x.owner, x.node) == (owner, at));
+    if Button::new(cap("part.whole")).small().on(lit).at(r.cut_l(w)).show(ui).clicked {
+        pick = Some((owner, whole(s, c, owner)))
+    }
+    let mut rest: Vec<&Chip> = vec![];
+    let wide: Vec<f32> = list.iter().map(|x| width(ui, &x.name)).collect();
+    for (i, x) in list.iter().enumerate() {
+        // of the set first, then, after a line, those of this photo
+        let line = !x.set && i > 0 && list[i - 1].set;
+        // (room for what hides the rest, and for the one that is lit, which is always seen)
+        let lit = list.iter().position(|x| (x.owner, x.node) == (owner, at));
+        let more = if i + 1 < list.len() { 40.0 } else { 0.0 } + lit.filter(|l| *l > i).map_or(0.0, |l| wide[l] + 4.0);
+        if (!rest.is_empty() && lit != Some(i)) || r.w < wide[i] + 4.0 + more + if line { 7.0 } else { 0.0 } {
+            rest.push(x);
+            continue;
+        }
+        r.cut_l(4.0);
+        if line {
+            let l = r.cut_l(7.0);
+            ui.draw.rect(rect(l.x + 2.0, l.y + 4.0, 1.0, l.h - 8.0), ui.theme.line_soft);
+        }
+        let b = r.cut_l(wide[i]);
+        let key = format!("part.{}", x.node);
+        let o = Button::new(Caption::keyed(&key, &x.name)).small().on((owner, at) == (x.owner, x.node)).at(b).show(ui);
+        if !x.on {
+            ui.draw.line(vec2(b.x + 6.0, b.cy()), vec2(b.r() - 6.0, b.cy()), 1.0, ui.theme.text_3);
+        }
+        if o.hovered {
+            photo_brush::show(ui, x.owner, x.node)
+        }
+        if o.clicked {
+            pick = Some((x.owner, x.node))
+        }
+    }
+    if !rest.is_empty() {
+        r.cut_l(4.0);
+        let t = format!("⋯ {}", rest.len());
+        let in_it = rest.iter().any(|x| (owner, at) == (x.owner, x.node));
+        let o = Button::new(Caption::keyed("part.more", &t)).small().on(in_it).at(r.cut_l(36.0)).show(ui);
+        let items = rest.iter().fold(Menu::new(), |m, x| m.item(&format!("{}/{}", x.owner, x.node), x.name.clone()));
+        if let Some(k) = ui.menu_button(&o, move || items) {
+            pick = k.split_once('/').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+        }
+    }
+    if let Some((k, n)) = pick {
+        s.set_sub(Obj::Node(k, n));
+        ui.relayout();
+    }
+}
+/// The sign of a piece of a mask.
+fn sign(op: MaskOp, first: bool) -> &'static str {
+    match op {
+        MaskOp::Add => if first { "" } else { "+ " },
+        MaskOp::Subtract => "− ",
+        MaskOp::Intersect => "∩ ",
+    }
+}
+fn rows(ui: &mut Ui, s: &mut Session, c: &Clip, owner: Num, n: &Node, mut r: Rect) {
+    let mask = s.addr(&Obj::Node(owner, n.id));
+    let alone = owner == c.id;
+    // ------------------------------------------------ its pieces, and more of them
+    let mut top = r.cut_t(22.0);
+    r.cut_t(2.0);
+    let mut joins = top.cut_r(3.0 * 26.0);
+    for (join, text, tip) in [("add", "+", "part.add"), ("subtract", "−", "part.subtract"), ("intersect", "∩", "part.intersect")] {
+        let o = Button::new(Caption::keyed(join, text)).small().tip(tr(tip).text).at(joins.cut_l(26.0).inset2(1.0, 0.0)).show(ui);
+        if o.hovered && join == "add" {
+            ui.set_hint(tr("part.only_narrows").text)
+        }
+        if let Some(k) = ui.menu_button(&o, move || menu(Some(join))) {
+            begin(ui, s, c, alone, Some((mask.clone(), join)), &k)
+        }
+    }
+    let subject = s.window_subjects(owner, n.id);
+    for (i, w) in n.windows.iter().enumerate() {
+        let t = format!("{}{}", sign(w.op, i == 0), name_of(parts::kind(w)));
+        let wide = ui.draw.text.width(&t, T11).ceil() + 16.0;
+        if top.w < wide {
+            break;
+        }
+        let o = Obj::Window(owner, n.id, w.id);
+        if Button::new(Caption::keyed(&format!("piece.{}", w.id), &t)).small().ghost().on(subject.contains(&o)).at(top.cut_l(wide)).show(ui).clicked {
+            s.set_sub(o);
+            ui.relayout();
+        }
+    }
+    if parts::ranged(n) {
+        let out = n.params.b(pn_model::schemas::node(), pn_model::schemas::np::QUAL_INVERT, pn_base::Time::ZERO);
+        let t = format!("{}{}", sign(if out { MaskOp::Subtract } else { MaskOp::Intersect }, n.windows.is_empty() && !out), name_of(parts::range_kind(n)));
+        ui.draw.text_in(top.inset2(8.0, 0.0), &t, T11, ui.theme.text_2, Align::Left);
+    }
+    // ------------------------------------------------ how much of it
+    let names = ["part.amount", "part.edge"].map(|k| ui.draw.text.width(tr(k).text, T11).ceil()).into_iter().fold(0.0, f32::max);
+    let is = |id: usize| n.params.f(pn_model::schemas::node(), id, pn_base::Time::ZERO);
+    let piece = subject.iter().find_map(|o| if let Obj::Window(_, _, w) = o { n.windows.iter().find(|x| x.id == *w) } else { None }).or(n.windows.last());
+    let mut row = r.cut_t(24.0);
+    // (beside the amount: the row below is narrow with the brushes in it)
+    if let Some(w) = piece {
+        let inv = tr("part.invert").text;
+        let b = row.cut_r(ui.draw.text.width(inv, T11.weight(500)).ceil() + 18.0);
+        row.cut_r(4.0);
+        if Button::new(cap("part.invert")).small().on(w.invert).at(b.inset2(0.0, 1.0)).show(ui).clicked {
+            s.run(ui, "param_set", json!({"target": format!("window:{}", w.id), "values": {"invert": !w.invert}, "label": inv}));
+        }
+    }
+    let key = tr("part.amount").text;
+    row.cut_l(names - ui.draw.text.width(key, T11).ceil());
+    let d = ParamDesc::float("amount", key).range(0.0, 100.0).def(100.0).unit("%").decimals(0);
+    let addr = format!("{mask}.mix");
+    for a in ui.param_at(row, &d, &ParamVal::scalar(is(pn_model::schemas::np::MIX) * 100.0).addr(&addr), ParamLook::Inline) {
+        let Some((v, phase)) = value(a, 100.0) else { continue };
+        photo_brush::show(ui, owner, n.id);
+        put(ui, s, phase, key, &mask, json!({"mix": (v / 100.0).clamp(0.0, 1.0)}));
+    }
+    // ------------------------------------------------ its edge
+    let mut row = r.cut_t(24.0);
+    let Some(w) = piece else { return };
+    let target = format!("window:{}", w.id);
+    if w.kind == WindowType::Matte {
+        for (id, key) in [("window.erase", "part.erase"), ("window.paint", "part.paint")] {
+            let b = row.cut_r(ui.draw.text.width(tr(key).text, T11.weight(500)).ceil() + 18.0);
+            row.cut_r(2.0);
+            let why = ui.cmds.reason(id).map(str::to_string);
+            let aim = if id == "window.paint" { crate::desk::pick::Aim::Paint } else { crate::desk::pick::Aim::Erase };
+            if Button::new(cap(key)).small().on(s.pick.aim == Some(aim)).unavailable(why.as_deref()).at(b.inset2(0.0, 1.0)).show(ui).clicked {
+                s.set_sub(Obj::Window(owner, n.id, w.id));
+                s.pick.toggle(aim);
+            }
+        }
+        row.cut_r(4.0);
+    }
+    let key = tr("part.edge").text;
+    row.cut_l(names - ui.draw.text.width(key, T11).ceil());
+    let sc = pn_model::schemas::window();
+    let matte = w.kind == WindowType::Matte;
+    let (id, lo, hi) = if matte { ("matte_grow", -20.0, 20.0) } else { ("softness", 0.0, 100.0) };
+    let now = sc.find(id).map_or(0.0, |i| w.params.get(sc, i, pn_base::Time::ZERO)[0]) * if matte { 1.0 } else { 100.0 };
+    let d = ParamDesc::float("edge", key).range(lo, hi).def(0.0).decimals(0);
+    let addr = format!("{target}.{id}");
+    for a in ui.param_at(row, &d, &ParamVal::scalar(now).addr(&addr), ParamLook::Inline) {
+        let Some((v, phase)) = value(a, 0.0) else { continue };
+        photo_brush::show(ui, owner, n.id);
+        let k = v / 100.0;
+        put(ui, s, phase, key, &target, if matte { json!({"matte_grow": v}) } else if w.kind == WindowType::Gradient { json!({"softness": [k, k, k, k]}) } else { json!({"softness": [k, 0, k, 0]}) });
+    }
+}
+/// What a slider says: the value and where its drag is.
+pub fn value(a: ParamAct, def: f32) -> Option<(f32, EditPhase)> {
+    match a {
+        ParamAct::Set { v, phase, .. } => Some((v[0], phase)),
+        ParamAct::Exact(x) => Some((x as f32, EditPhase::Once)),
+        ParamAct::Reset => Some((def, EditPhase::Once)),
+        _ => None,
+    }
+}
+fn put(ui: &mut Ui, s: &mut Session, phase: EditPhase, name: &str, target: &str, values: Value) {
+    if let Err(e) = s.drag(phase, name, "param_set", json!({"target": target, "values": values})) {
+        ui.set_hint(&e)
+    }
+}

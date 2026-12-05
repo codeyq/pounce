@@ -49,6 +49,7 @@ impl Stage {
         (0..2).for_each(|k| picture(&dir.join(format!("still{k}.png")), k));
         (0..12).for_each(|k| picture(&dir.join(format!("shot/s_{k:04}.png")), k));
         (0..2).for_each(|k| pn_media::write_wav(&dir.join(format!("tone{k}.wav")), 48_000, 1, 16, &vec![0.1; 96_000]).unwrap());
+        pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
         let app = App::new(Engine::new());
         app.engine.exporter.close();
         let ok = |tool: &str, a: Value| as_(&app, "cli", tool, a.clone()).unwrap_or_else(|e| panic!("{tool} {a}: {e}"));

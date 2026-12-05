@@ -1,6 +1,7 @@
 //! Pounce's interface: panels, pages and the shell. State lives in `Session`; every change is a command of `pn-commands`.
 #![forbid(unsafe_code)]
 
+pub mod asked;
 pub mod assistants;
 pub mod agent;
 pub mod audio;
@@ -15,12 +16,32 @@ pub mod layout;
 pub mod leave;
 mod marks;
 pub mod palette;
+pub mod photo_albums;
+pub mod photo_brush;
+pub mod photo_colour;
+pub mod photo_copy;
+pub mod photo_crop;
+pub mod photo_desk;
+pub mod photo_detail;
+pub mod photo_frame;
+pub mod photo_grid;
+pub mod photo_info;
+pub mod photo_light;
+pub mod photo_menu;
+pub mod photo_merge;
+pub mod photo_out;
+pub mod photo_parts;
+pub mod photo_repair;
+pub mod photo_scope;
 pub mod posters;
 pub mod prefs;
 pub mod render_presets;
 pub mod settings_presets;
 pub mod ingest_presets;
 pub mod macros;
+pub mod outside;
+pub mod surfaces;
+pub mod timecode;
 pub mod manual;
 pub mod demos;
 pub mod guide;
@@ -87,6 +108,7 @@ mod refusals_photo;
 mod refusals_exchange;
 mod refusals_made;
 mod refusals_more;
+mod refusals_outside;
 mod refusals_rest;
 pub mod registry;
 pub mod said;

@@ -492,6 +492,9 @@ impl Ui {
         }
         let n = batches.len();
         for (i, (by, mut b)) in batches.into_iter().enumerate() {
+            if by == 0 {
+                self.hand_ends(&mut b, f)
+            }
             self.done_by(by, &b, f);
             self.settle(&mut b, f);
             self.pass(b, if i == 0 { dt } else { 0.0 }, i == 0, i + 1 == n, f);

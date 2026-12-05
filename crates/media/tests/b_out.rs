@@ -333,7 +333,7 @@ fn h264_and_hevc_in_mkv() {
             metadata: vec![("title".into(), "A film".into()), ("com.apple.quicktime.author".into(), "Somebody".into())],
             start_timecode: Some(107_892),
             drop_frame: true,
-            streams: vec![StreamLabel { name: "Main".into(), language: "eng".into() }],
+            streams: vec![StreamLabel { name: "Main".into(), language: "eng".into(), ..Default::default() }],
             ..base(VideoCodec::H264)
         };
         taken_over(&p, &from, &s, secs);

@@ -86,7 +86,7 @@ inline float3 key_hsv(float3 kc) { float3 h = rgb2hsv(kc); h.y *= sm(1.0f / 255.
 // pictures a program reads: node images by pixel, masks of windows (frame-sized)
 #ifdef EXT_OPS
 typedef array<texture2d<float>, 8> Imgs;
-typedef array<texture2d<float>, 4> Mattes;
+typedef array<texture2d<float>, 8> Mattes;
 #define IMG_PARAM , uint2 px, Imgs imgs, Mattes mattes
 #define IMG_ARG , px, imgs, mattes
 #else
@@ -107,7 +107,7 @@ inline float window_mask(constant WinU& w, float2 uv, constant float2* pts, uint
         case 1: { float2 p = q / max(w.c.zw * float2(asp, 1), 1e-5f); float4 e = float4(-p.x, p.x, -p.y, p.y) - 1.0f; float4 s = max(w.soft, 1e-4f); float4 k = 1.0f - smoothstep(-s, s, e); m = k.x * k.y * k.z * k.w; break; }
         case 4: { float s = max(w.soft.x + w.soft.y, 1e-4f); m = 1.0f - sm(-s, s, q.y); break; }
 #ifdef EXT_OPS
-        case 5: m = mattes[w.b.y & 3].sample(sLin, uv).r; break;
+        case 5: m = mattes[w.b.y & 7].sample(sLin, uv).r; break;
 #endif
         default: { // polygon (bezier is flattened on the CPU): signed distance in aspect-corrected space, in the space of the outline (shape.rs)
             if (are != 0) break;

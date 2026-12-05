@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.4.0 (preview) — 2026-12-04
+
+- New: a page for photos: albums, developing camera RAW and other photos, masks, repairs, bursts developed as one, HDR and panoramas out of several photos, noise reduction, export with presets. 新增照片页：相册，相机 RAW 和其他照片的调整，蒙版，修复，连拍一起调整，多张合成 HDR 和全景，降噪，按预设导出。
+- New: packages for cinemas and masters (DCP, IMF), MXF with VC-3 and JPEG 2000; reads CineForm, JPEG 2000, FFV1 and files that are still being written; OpenFX and VST3 plug-ins. 新增：影院包和母版（DCP、IMF），VC-3 与 JPEG 2000 的 MXF；能读 CineForm、JPEG 2000、FFV1 和仍在写入的文件；OpenFX 和 VST3 插件。
+- New: control surfaces (MIDI, and OSC from programs on this Mac), timecode in and out, ADR, sound fields, recording of the screen and cameras; a gapless storyline, multicam clips of switcher recordings, timelines made after a script, layers of grades, deep compositing; the interface in Japanese, Korean, Spanish, French and German. 新增：控制设备（MIDI，以及本机程序的 OSC）、时间码收发、补录对白、声场、录屏与摄像头录制；无间隙主线，由切换台录制生成的多机位，按剧本生成时间线，调色节点层，深度图像合成；日语、韩语、西班牙语、法语和德语界面。
+- Fixed: a delivery with compositions or 3D titles could contain colours or a draft quality from what had been seen in the viewer before (0.3.0 and earlier): films delivered with them should be rendered again. An agent records the microphone only after you have allowed it. 修正：带节点合成或三维标题的成片，可能混进之前在查看器里看过的颜色或草稿画质（0.3.0 及更早版本），这类成片请重新导出；智能体要用麦克风录音，须先经你允许。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.3.0 (preview) — 2026-12-03
 
 - New: 3D text and 3D scenes with materials, projection and camera tracking; particles; composition, title and transition templates; relight, face retouching, object removal, dust and frame repair, surface tracking; AI frame interpolation and upscaling; expressions, modifiers and Lottie animations. 新增：三维文字和三维场景（材质、投射、摄像机跟踪）；粒子；合成、标题和转场模板；重新打光、人脸精修、物体移除、除尘与换帧、曲面跟踪；AI 补帧和超分辨率；表达式、修饰器和 Lottie 动画。

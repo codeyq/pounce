@@ -90,6 +90,10 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj], in_clip: b
             }
         }
         media(g, ui, s, &o);
+        if let Some(k) = at(s, &o).map(|t| t.kind.clone()) {
+            let of: Vec<String> = objs.iter().filter(|o| at(s, o).is_some_and(|t| t.kind == k)).map(|o| s.addr(o)).collect();
+            super::fx::presses(g, ui, s, (&k, pn_model::plug::Kind::Transition), &of, &name)
+        }
         ui.space(6.0);
     }
     ui.pop_scope();
@@ -193,7 +197,7 @@ fn curve(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         ui.draw.circle(p, if o.hovered || o.dragging { 4.5 } else { 3.5 }, if o.dragging { t.accent } else if custom { t.text_1 } else { t.text_2 });
         ui.tooltip(&o, name, None, None);
         ui.node(id, ("ease", k), hit, Role::Key, name, |n| {
-            n.value(&format!("{:.2}, {:.2}", h[k * 2], h[k * 2 + 1]));
+            n.value(&num!("{:.2}, {:.2}", h[k * 2], h[k * 2 + 1]));
             n.min_hit = 14.0;
         });
     }

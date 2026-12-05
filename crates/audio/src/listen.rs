@@ -1,7 +1,7 @@
 //! What only the listener hears: mono and side listening, dim, mute, the level of the room and its reference, trims and delays of the loudspeakers, test signals,
-//! the input while recording. It is applied in the device callback, behind the meters; renders never contain it.
+//! the input while recording, sounds that keys play. It is applied in the device callback, behind the meters; renders never contain it.
 //!
-//! Order: the programme (or the test signal in its place), the matrix of the mode, level, dim and mute; what is recorded and the beeps of a count-in, which are not
+//! Order: the programme (or the test signal in its place), the matrix of the mode, level, dim and mute; what is recorded, what keys play and the beeps of a count-in, which are not
 //! turned down; trim and delay of each loudspeaker, which are for all of it.
 use crate::dsp::fft::RealFft;
 use crate::dsp::math::{Rng, lin};
@@ -150,6 +150,8 @@ pub struct Listen {
     input_rate: AtomicU64,
     /// Beeps of a count-in: (host ns of the first beep, ns between, number).
     beeps: Cell3,
+    /// Sounds that keys play (the sampler of foley).
+    pub pads: crate::pads::Pads,
 }
 impl Default for Listen {
     fn default() -> Self {
@@ -171,6 +173,7 @@ impl Default for Listen {
             input: Ring::new(1 << 14),
             input_rate: AtomicU64::new(48000f64.to_bits()),
             beeps: Cell3::new([0; 3]),
+            pads: Default::default(),
         }
     }
 }
@@ -333,6 +336,7 @@ pub(crate) struct Ear {
     head: usize,
     kept: bool,
     delay: [u32; 2],
+    pads: crate::pads::Voices,
 }
 impl Ear {
     pub fn new(rate: u32) -> Ear {
@@ -356,6 +360,7 @@ impl Ear {
             head: 0,
             kept: false,
             delay: [0; 2],
+            pads: crate::pads::Voices::new(rate),
         }
     }
     /// `host`: time at which the first frame is heard.
@@ -377,6 +382,7 @@ impl Ear {
             (self.m, self.dim) = (to, dim);
         }
         self.input(l, out, n);
+        self.pads.process(&l.pads, out, host);
         let [first, step, count] = l.beeps.get();
         if count > 0 && step > 0 {
             for (i, f) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {

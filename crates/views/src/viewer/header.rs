@@ -87,7 +87,7 @@ pub const CHANNELS: [Channel; 7] = [Channel::Color, Channel::Red, Channel::Green
 /// "65 %"
 pub fn percent(z: f32) -> String {
     let p = z * 100.0;
-    if p < 9.95 { format!("{p:.1} %") } else { format!("{p:.0} %") }
+    if p < 9.95 { num!("{p:.1} %") } else { format!("{p:.0} %") }
 }
 fn divisor_text(d: u32) -> &'static str {
     match d {
@@ -103,6 +103,10 @@ impl Head {
         let hair = ui.draw.hair();
         // the panel has drawn its name; the header says what is shown and leaves room for the badges
         ui.draw.rect(rect(h.x + 12.0, h.y, (h.w - 12.0).max(0.0), h.h - hair), t.bg_header);
+        if info.axis == Axis::Timeline && crate::photo_grid::shown(s) {
+            crate::photo_grid::head(ui, s, h);
+            return None;
+        }
         let mut right = h.r() - 6.0;
         // ---------------------------------------------------------------- zoom
         let wide = h.w >= 420.0;
@@ -149,7 +153,7 @@ impl Head {
                 m.sep().cmds(&["version.new", "version.next", "version.prev", "version.share", "version.unshare"])
             });
             if let Some(i) = picked.and_then(|x| x.parse::<usize>().ok()).filter(|i| *i != cur) {
-                let a = json!({"op": "select", "clips": [format!("clip:{}", c.id)], "label": format!("{} · {}", name.text, c.name)});
+                let a = json!({"op": "select", "clips": [format!("clip:{}", c.id)], "label": format!("{} · {}", name.text, crate::objects::clip_name(&c))});
                 let a = crate::gallery::version_call(s, c.id, i as u32, a);
                 s.run(ui, "grade_version", a);
             }
@@ -264,6 +268,11 @@ impl Head {
 pub fn title(s: &Session, axis: Axis) -> String {
     match axis {
         Axis::Timeline => {
+            // of an album the photo is what is shown: its name and its size
+            if let Some(m) = s.seq().filter(|q| q.album).and_then(|_| s.clip_under_playhead()).and_then(|c| s.f.p.media.get(&c.media)) {
+                let size = m.info.video.first().map_or(String::new(), |v| format!("  {}×{}", v.width, v.height));
+                return format!("{}{size}", m.name);
+            }
             let q = s.seq().map(|q| q.name.clone()).unwrap_or_default();
             match crate::viewer::output_job(s) {
                 Some(j) => format!("{q}  {}", s.name(&Obj::Job(j.id))),
@@ -298,9 +307,10 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(s.app.engine.sound.stalled(), "noSound", name("viewer.no_sound"), "mute", true, Act::Run("app.settings"));
     let preview = s.preview.clone().unwrap_or_default();
     add(s.preview.is_some(), "preview", format!("{} {preview}", tr("viewer.preview").text), "eye", false, Act::None);
-    add(g.compare, "compare", format!("{} · {}", tr("viewer.compare_on").text, tr(w.wipe.key()).text), w.wipe.icon(), false, Act::Compare);
+    let how = if s.seq().is_some_and(|q| q.album) && w.wipe == super::state::Wipe::Vertical { String::new() } else { format!(" · {}", tr(w.wipe.key()).text) };
+    add(g.compare, "compare", format!("{}{how}", tr("viewer.compare_on").text), w.wipe.icon(), false, Act::Compare);
     let tiles = w.tiles != Tiles::Off && !g.compare;
-    add(tiles, "tiles", if w.tiles == Tiles::Lightbox { name("tiles.lightbox") } else { format!("{} · {}", tr("tiles.on").text, tr(super::tiles::WITH[w.with as usize]).text) }, "grid_view", false, Act::Tiles);
+    add(tiles, "tiles", if w.tiles == Tiles::Lightbox { name(if s.seq().is_some_and(|q| q.album) { "tiles.grid" } else { "tiles.lightbox" }) } else if s.seq().is_some_and(|q| q.album) { name("tiles.on") } else { format!("{} · {}", tr("tiles.on").text, tr(super::tiles::WITH[w.with as usize]).text) }, "grid_view", false, Act::Tiles);
     add(g.bypass, "bypass", name("viewer.bypassed"), "bypass", true, Act::Run("viewer.bypass"));
     let without = s.playback().view();
     let named = |id: &str| crate::registry::CMDS.iter().find(|d| d.id == id).map_or(String::new(), |d| d.name().to_string());
@@ -311,7 +321,7 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(without.look.is_some() && round, "look", named("viewer.look"), "eye", true, Act::Run("viewer.look"));
     add(without.eye == 1 && eyes, "leftEye", named("viewer.leftEye"), "eye", true, Act::Run("viewer.leftEye"));
     add(without.eye == 2 && eyes, "rightEye", named("viewer.rightEye"), "eye", true, Act::Run("viewer.rightEye"));
-    add(without.whole.is_some(), "pan", named("pan.rects"), "transform", false, Act::Run("pan.rects"));
+    add(without.whole.is_some() && !s.seq().is_some_and(|q| q.album), "pan", named("pan.rects"), "transform", false, Act::Run("pan.rects"));
     add(g.key, "key", name("viewer.key_on"), "matte", false, Act::Run("viewer.key"));
     let out = crate::viewer::shown_node(s).filter(|_| w.node && !g.key);
     let of = out.map_or(String::new(), |(o, n)| trf("viewer.node_on", &[("name", &crate::desk::header::node_label(s, o, n))]));

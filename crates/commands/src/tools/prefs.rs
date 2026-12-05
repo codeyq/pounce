@@ -28,9 +28,25 @@ pub fn change(id: &str, v: &Value) -> String {
 }
 /// Only with the person's answer to exactly these changes does an agent get through, by whatever way the call came here.
 pub(crate) fn need_consent<'a>(app: &App, c: &Ctx, changes: impl Iterator<Item = (&'a String, &'a Value)>) -> Result<()> {
-    let Some(client) = c.actor.strip_prefix("agent:") else { return Ok(()) };
+    let changes: Vec<_> = changes.collect();
+    crate::doors::only_the_person(app, c, changes.iter().copied())?;
+    // what was set up earlier switches off, and gives nobody a right
+    if let (Some(way), Some(h)) = (app.activity.way(), app.prefs.read().clone()) {
+        let theirs: Vec<&str> = changes.iter().map(|x| x.0.strip_prefix("app.").unwrap_or(x.0)).filter(|k| h.needs_consent(k) && crate::doors::Door::of(k).is_none()).collect();
+        ensure!(theirs.is_empty(), "{} {} for the person at this Mac to change, with their own hand (Settings): a {way} cannot. Nothing was changed", theirs.join(", "), if theirs.len() == 1 { "is" } else { "are" });
+    }
     let Some(h) = app.prefs.read().clone() else { return Ok(()) };
-    let theirs: Vec<(&str, &Value)> = changes.map(|(k, v)| (k.strip_prefix("app.").unwrap_or(k), v)).filter(|(k, _)| h.needs_consent(k)).collect();
+    // a program of the command line is nobody's word: who may come in, and what agents may do, is said by a person at the terminal
+    if c.actor == "cli" {
+        let now = h.list()?;
+        for (k, v) in &changes {
+            let id = k.strip_prefix("app.").unwrap_or(k);
+            let Some(what) = crate::doors::lets_in(k, v).filter(|_| !now.iter().any(|x| x["id"] == id && x["value"] == **v)) else { continue };
+            ensure!(crate::doors::typed(app, c, &app.may_open, &what), "{id} says who may come in or what agents may do, and only the person at this Mac changes it: in the window, or pounce call at a terminal (without one: --allow connections). Nothing was changed");
+        }
+    }
+    let Some(client) = c.actor.strip_prefix("agent:") else { return Ok(()) };
+    let theirs: Vec<(&str, &Value)> = changes.into_iter().map(|(k, v)| (k.strip_prefix("app.").unwrap_or(k), v)).filter(|(k, _)| h.needs_consent(k)).collect();
     let names = || theirs.iter().map(|x| x.0).collect::<Vec<_>>().join(", ");
     ensure!(
         theirs.is_empty() || app.activity.gated(),
@@ -47,19 +63,23 @@ fn host(app: &App) -> Result<std::sync::Arc<dyn PrefsHost>> {
     app.prefs.read().clone().context("settings are not available here: this process runs without the application")
 }
 /// What the network sees of Pounce. It is the same with and without a window.
-fn network() -> Value {
-    json!({"connects_to": [], "listens": "only for agents on this Mac, when the person allows it", "opens_in_browser_when_a_button_is_pressed": pn_engine::looks::hosts()})
+fn network(app: &App) -> Value {
+    // what the person has set up, and nothing else
+    let hosts: std::collections::BTreeSet<String> = if app.doors.open(crate::doors::Door::Hooks) { crate::hooks::all().unwrap_or_default().iter().filter(|h| h.kind == "webhook").filter_map(|h| crate::hooks::host(&h.url).ok()).filter(|h| !h.1).map(|h| h.0).collect() } else { Default::default() };
+    json!({"connects_to": hosts, "open": app.doors.now().iter().map(|d| json!({"setting": d.0.id(), "now": d.1})).collect::<Vec<_>>(), "listens": "only for agents on this Mac, when the person allows it", "opens_in_browser_when_a_button_is_pressed": pn_engine::looks::hosts()})
 }
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let of_network = a.op() == "get" && a.strings("keys").iter().any(|k| k == "network");
     if of_network && a.strings("keys").len() == 1 {
-        return Ok(json!({"settings": [], "network": network()}).into());
+        return Ok(json!({"settings": [], "network": network(app)}).into());
     }
     let h = host(app)?;
     if a.op().starts_with("keymap_") {
-        return keymap(app, &*h, a);
+        return keymap(app, c, &*h, a);
     }
-    let all = h.list()?;
+    let mut all = h.list()?;
+    // (what is for something that this version does not have is kept as it is, and not told of)
+    all.retain(|v| !v["id"].as_str().is_some_and(crate::doors::held_setting));
     let id = |v: &Value| v["id"].as_str().unwrap_or("").to_string();
     let known = |k: &str| -> Result<&Value> {
         let k = k.strip_prefix("app.").unwrap_or(k);
@@ -84,7 +104,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             .collect();
         let mut o = json!({"settings": v});
         if of_network {
-            o["network"] = network()
+            o["network"] = network(app)
         }
         return Ok(o.into());
     }
@@ -173,9 +193,11 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     Ok(extra.into())
 }
 /// The keys of the commands. The window knows them; files are read and written here.
-fn keymap(app: &App, h: &dyn PrefsHost, a: &Args) -> Result<Out> {
+fn keymap(app: &App, c: &Ctx, h: &dyn PrefsHost, a: &Args) -> Result<Out> {
+    // (a key that the person presses is their hand: what opens the microphone by it, they put there themselves)
+    let hand = crate::doors::person(app, c);
     let given = |op: &str, keys: &[&str]| {
-        let mut o = json!({"op": op});
+        let mut o = json!({"op": op, "hand": hand});
         for k in keys {
             if let Some(v) = a.get(k) {
                 o[*k] = v.clone()
@@ -205,7 +227,7 @@ fn keymap(app: &App, h: &dyn PrefsHost, a: &Args) -> Result<Out> {
             let name = file_name(&path.to_string_lossy()).to_string();
             let d = pn_base::bounded::read(&path, pn_base::bounded::DOCUMENT).map_err(|e| anyhow!("{}: {}", path.display(), pn_engine::walk::why(&e)))?;
             let keys: Value = serde_json::from_slice(&d).map_err(|e| anyhow!("{name} is not a list of shortcuts: {e}. Nothing was changed"))?;
-            h.keymap(&json!({"op": "import", "name": name, "keys": keys}))?
+            h.keymap(&json!({"op": "import", "name": name, "keys": keys, "hand": hand}))?
         }
     }
     .into())
@@ -239,6 +261,8 @@ mod tests {
     fn app() -> Arc<App> {
         let a = App::new(Engine::new());
         *a.prefs.write() = Some(Arc::new(Kept::default()));
+        // (the person at the terminal has said so: no agent has it from that)
+        a.allow("connections").unwrap();
         a
     }
     fn as_(a: &App, who: &'static str, v: Value) -> Result<Value> {

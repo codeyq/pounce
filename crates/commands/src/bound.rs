@@ -8,11 +8,13 @@ use pn_model::doc::Elsewhere;
 pub struct Here {
     opened: u64,
     then: ProjectRef,
+    /// Who operated the interface then (`Activity::operated_by`): what begins later is still theirs.
+    by: Option<String>,
 }
 impl Here {
     fn now(doc: &Document) -> Here {
         let (opened, then) = doc.here();
-        Here { opened, then }
+        Here { opened, then, by: None }
     }
     /// Whether it is still open.
     pub fn is(&self, doc: &Document) -> bool {
@@ -91,7 +93,7 @@ pub(crate) fn told(e: AnyError) -> AnyError {
 impl App {
     /// The project that is open now, for work that begins later or takes several calls.
     pub fn here(&self) -> Here {
-        Here::now(&self.engine.doc)
+        Here { by: Some(self.activity.operated_by()), ..Here::now(&self.engine.doc) }
     }
     /// Calls for a project that was open before: when another one has taken its place, they read it as it was and change nothing.
     pub fn for_project<R>(&self, here: &Here, f: impl FnOnce() -> R) -> R {
@@ -102,7 +104,10 @@ impl App {
             }
         }
         let _back = Back(WITHIN.replace(Some(here.clone())));
-        f()
+        match &here.by {
+            Some(who) => self.activity.for_driver(who.clone(), f),
+            None => f(),
+        }
     }
 }
 /// A long call could not end as it should: where what it has found out is all the same.

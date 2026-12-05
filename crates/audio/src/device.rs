@@ -5,16 +5,19 @@ use objc2_audio_toolbox::*;
 use objc2_core_audio::*;
 use objc2_core_audio_types::*;
 use objc2_core_foundation::{CFRetained, CFString};
-use pn_base::{Result, bail, ensure};
+use pn_base::{Result, bail, ensure, logw};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{NonNull, null, null_mut};
 
+pub mod head;
 pub mod input;
+pub mod midi;
 pub mod ports;
 pub mod unit;
 pub mod view;
+pub mod vst3;
 
 /// Nanoseconds of the host clock (mach_absolute_time; the same time base as `CACurrentMediaTime` and display-link timestamps).
 pub fn host_time_ns() -> u64 {
@@ -200,6 +203,8 @@ pub type Callback = Box<dyn FnMut(&mut [f32], u64) + Send>;
 struct Context {
     f: Callback,
     latency_ns: u64,
+    /// A device of one channel: room for left and right, which it gets together. Else empty.
+    two: Vec<f32>,
 }
 /// An open output unit. Stops and frees itself when dropped.
 pub struct Output {
@@ -219,11 +224,12 @@ unsafe extern "C-unwind" fn render(
     frames: u32,
     abl: *mut AudioBufferList,
 ) -> i32 {
-    // SAFETY: CoreAudio passes the registered context, a valid timestamp and one interleaved f32 stereo buffer of `frames` frames.
+    // SAFETY: CoreAudio passes the registered context, a valid timestamp and one interleaved f32 buffer of `frames` frames, of as many channels as `feed` said.
     unsafe {
         let Some(list) = abl.as_mut() else { return 0 };
         let b = &mut list.mBuffers[0];
-        let n = (frames as usize * 2).min(b.mDataByteSize as usize / 4);
+        let one = !ctx.cast::<Context>().as_ref().two.is_empty();
+        let n = (frames as usize * if one { 1 } else { 2 }).min(b.mDataByteSize as usize / 4);
         if b.mData.is_null() || n == 0 {
             return 0;
         }
@@ -233,11 +239,55 @@ unsafe extern "C-unwind" fn render(
         let host =
             if ts.mFlags.contains(AudioTimeStampFlags::HostTimeValid) { AudioConvertHostTimeToNanos(ts.mHostTime) } else { host_time_ns() };
         let at = host + c.latency_ns;
-        if catch_unwind(AssertUnwindSafe(|| (c.f)(out, at))).is_err() {
-            out.fill(0.0);
+        let Context { f, two, .. } = c;
+        let fill = || match one {
+            false => f(out, at),
+            true => {
+                out.fill(0.0);
+                let two = &mut two[..(n * 2).min(SLICE as usize * 2)];
+                f(two, at);
+                out.iter_mut().zip(two.as_chunks::<2>().0).for_each(|(x, [l, r])| *x = 0.5 * (l + r))
+            }
+        };
+        if catch_unwind(AssertUnwindSafe(fill)).is_err() {
+            std::slice::from_raw_parts_mut(b.mData.cast::<f32>(), n).fill(0.0);
         }
     }
     0
+}
+/// The bytes of a value that a unit is told.
+fn bytes<T: Copy>(v: &T) -> &[u8] {
+    // SAFETY: a live value of plain numbers without gaps (the types of this module: u32, AudioStreamBasicDescription).
+    unsafe { std::slice::from_raw_parts((v as *const T).cast(), size_of::<T>()) }
+}
+/// Everything that an output unit is told before it runs: which device, the sound that it gets, which of its channels plays what. `set`: a property, its scope, its value.
+fn feed(dev: AudioObjectID, info: &DeviceInfo, s: &ports::Setup, set: &mut dyn FnMut(u32, u32, &[u8], &str) -> Result<()>) -> Result<()> {
+    set(kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, bytes(&dev), "selecting the device")?;
+    // left and right, or both together where there is one channel (`render`): what the system leaves out of two is not asked
+    let n = info.channels.clamp(1, 2);
+    let fmt = AudioStreamBasicDescription {
+        mSampleRate: s.rate as f64,
+        mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+        mBytesPerPacket: 4 * n,
+        mFramesPerPacket: 1,
+        mBytesPerFrame: 4 * n,
+        mChannelsPerFrame: n,
+        mBitsPerChannel: 32,
+        mReserved: 0,
+    };
+    set(kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, bytes(&fmt), "setting the format")?;
+    set(kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, bytes(&SLICE), "setting the slice size")?;
+    let _ = set(kAudioUnitProperty_RenderQuality, kAudioUnitScope_Global, bytes(&127u32), "setting the converter quality");
+    // the pair that was chosen, else the one the device has for stereo
+    let map = ports::channel_map(info.channels, info.stereo, s.pair);
+    if n == 2 && map != [0, 1] {
+        let told: Vec<u8> = map.iter().flat_map(|c| c.to_ne_bytes()).collect();
+        if let Err(e) = set(kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, &told, "setting the channel map") {
+            logw!("audio", "{}: {e:#}; left and right are on its first two channels", info.name)
+        }
+    }
+    Ok(())
 }
 fn check(r: i32, what: &str) -> Result<()> {
     ensure!(r == 0, "audio device: {what} failed ({r})");
@@ -246,7 +296,7 @@ fn check(r: i32, what: &str) -> Result<()> {
 impl Output {
     /// Opens a device for interleaved stereo f32 at `rate`; the unit converts when the hardware runs at another rate.
     pub fn open(s: &ports::Setup, f: Callback) -> Result<Output> {
-        let (uid, rate) = (s.uid.as_deref(), s.rate);
+        let uid = s.uid.as_deref();
         let def = default_device();
         let dev = match uid {
             Some(u) => get_ids(SYSTEM, kAudioHardwarePropertyDevices, GLOBAL)
@@ -270,60 +320,15 @@ impl Output {
             let mut unit: AudioUnit = null_mut();
             check(AudioComponentInstanceNew(comp, NonNull::from(&mut unit)), "opening the output unit")?;
             let latency_ns = (info.latency * 1e9) as u64;
-            let ctx = Box::into_raw(Box::new(Context { f, latency_ns }));
+            let two = vec![0.0; if info.channels < 2 { SLICE as usize * 2 } else { 0 }];
+            let ctx = Box::into_raw(Box::new(Context { f, latency_ns, two }));
             let out = Output { unit, ctx, info, dev };
             out.buffer(s.buffer);
-            let set = |id: u32, scope: u32, p: *const c_void, n: usize, what: &str| {
-                check(AudioUnitSetProperty(unit, id, scope, 0, p, n as u32), what)
-            };
-            set(kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, (&raw const out.dev).cast(), 4, "selecting the device")?;
-            let fmt = AudioStreamBasicDescription {
-                mSampleRate: rate as f64,
-                mFormatID: kAudioFormatLinearPCM,
-                mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-                mBytesPerPacket: 8,
-                mFramesPerPacket: 1,
-                mBytesPerFrame: 8,
-                mChannelsPerFrame: 2,
-                mBitsPerChannel: 32,
-                mReserved: 0,
-            };
-            set(
-                kAudioUnitProperty_StreamFormat,
-                kAudioUnitScope_Input,
-                (&raw const fmt).cast(),
-                size_of::<AudioStreamBasicDescription>(),
-                "setting the format",
-            )?;
-            let max = SLICE;
-            set(kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, (&raw const max).cast(), 4, "setting the slice size")?;
-            let quality = 127u32;
-            let _ = set(
-                kAudioUnitProperty_RenderQuality,
-                kAudioUnitScope_Global,
-                (&raw const quality).cast(),
-                4,
-                "setting the converter quality",
-            );
-            if out.info.channels > 2 {
-                // the pair that was chosen, else the one the device has for stereo
-                let map = ports::channel_map(out.info.channels, out.info.stereo, s.pair);
-                let _ = set(
-                    kAudioOutputUnitProperty_ChannelMap,
-                    kAudioUnitScope_Output,
-                    map.as_ptr().cast(),
-                    map.len() * 4,
-                    "setting the channel map",
-                );
-            }
+            let mut set = |id: u32, scope: u32, v: &[u8], what: &str| check(AudioUnitSetProperty(unit, id, scope, 0, v.as_ptr().cast(), v.len() as u32), what);
+            feed(dev, &out.info, s, &mut set)?;
             let cb = AURenderCallbackStruct { inputProc: Some(render), inputProcRefCon: ctx.cast() };
-            set(
-                kAudioUnitProperty_SetRenderCallback,
-                kAudioUnitScope_Input,
-                (&raw const cb).cast(),
-                size_of::<AURenderCallbackStruct>(),
-                "installing the callback",
-            )?;
+            let n = size_of::<AURenderCallbackStruct>() as u32;
+            check(AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, (&raw const cb).cast(), n), "installing the callback")?;
             check(AudioUnitInitialize(unit), "initializing")?;
             Ok(out)
         }
@@ -383,6 +388,53 @@ mod tests {
         }
         drop(Watch::new(|| {}));
     }
+    /// What CoreAudio is told of a device, by a stand-in that writes it down: no device of this Mac is opened.
+    #[test]
+    fn the_system_is_told_which_channel_plays_what() {
+        let told = |channels: u32, stereo: [u32; 2], pair: [u32; 2]| {
+            let info = DeviceInfo { stereo, ..ports::Virtual::device("stand-in", channels) };
+            let mut v: Vec<(u32, u32, Vec<u8>)> = vec![];
+            let s = ports::Setup { uid: None, rate: 48000, buffer: 0, pair };
+            feed(77, &info, &s, &mut |id, scope, b, _| { v.push((id, scope, b.to_vec())); Ok(()) }).unwrap();
+            assert_eq!(v[0], (kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 77u32.to_ne_bytes().to_vec()));
+            let f = &v.iter().find(|x| x.0 == kAudioUnitProperty_StreamFormat).unwrap().2;
+            let word = |i: usize| u32::from_ne_bytes(f[i..i + 4].try_into().unwrap());
+            let map = v.iter().find(|x| x.0 == kAudioOutputUnitProperty_ChannelMap).map(|x| {
+                assert_eq!(x.1, kAudioUnitScope_Output);
+                x.2.as_chunks::<4>().0.iter().map(|b| i32::from_ne_bytes(*b)).collect::<Vec<_>>()
+            });
+            assert_eq!((f.len(), word(16), word(24)), (40, 4 * word(28), word(16)), "bytes of a packet and of a frame");
+            (word(28), map)
+        };
+        // a pair of two: as it is there is nothing to say, the other way round there is
+        assert_eq!(told(2, [1, 2], [0, 0]), (2, None));
+        assert_eq!(told(2, [1, 2], [1, 2]), (2, None));
+        assert_eq!(told(2, [1, 2], [2, 1]), (2, Some(vec![1, 0])));
+        assert_eq!(told(2, [2, 1], [0, 0]), (2, Some(vec![1, 0])), "the pair that the device has for stereo");
+        assert_eq!(told(2, [2, 1], [1, 2]), (2, None));
+        // more of them
+        assert_eq!(told(4, [1, 2], [4, 3]), (2, Some(vec![-1, -1, 1, 0])));
+        assert_eq!(told(4, [1, 2], [0, 0]), (2, Some(vec![0, 1, -1, -1])));
+        // one: both sides together, and nothing to choose
+        assert_eq!(told(1, [1, 2], [2, 1]), (1, None));
+    }
+    /// A device of one channel gets left and right, as the virtual one does.
+    #[test]
+    fn one_channel_plays_both_sides() {
+        let mut c = Context {
+            f: Box::new(|out, _| out.as_chunks_mut::<2>().0.iter_mut().enumerate().for_each(|(i, f)| *f = [i as f32, 1.0])),
+            latency_ns: 0,
+            two: vec![0.0; SLICE as usize * 2],
+        };
+        let mut samples = [9f32; 256];
+        // SAFETY: plain C structures of numbers.
+        let (mut ts, mut flags) = unsafe { (std::mem::zeroed::<AudioTimeStamp>(), std::mem::zeroed::<AudioUnitRenderActionFlags>()) };
+        let mut list = AudioBufferList { mNumberBuffers: 1, mBuffers: [AudioBuffer { mNumberChannels: 1, mDataByteSize: 1024, mData: samples.as_mut_ptr().cast() }] };
+        // SAFETY: the context, the timestamp and the buffer live for the call, as the system's do.
+        let r = unsafe { render(NonNull::from(&mut c).cast(), NonNull::from(&mut flags), NonNull::from(&mut ts), 0, 256, &mut list) };
+        assert_eq!(r, 0);
+        assert!(samples.iter().enumerate().all(|(i, s)| *s == 0.5 * (i as f32 + 1.0)), "{:?}", &samples[..4]);
+    }
     /// What the system asks for is told with the moment at which it is heard: the one of the buffer, and as much later as the device sounds.
     #[test]
     fn a_buffer_is_told_when_it_is_heard() {
@@ -395,6 +447,7 @@ mod tests {
                 t.lock().unwrap().push((out.len(), at))
             }),
             latency_ns: 180_000_000,
+            two: vec![],
         };
         let mut samples = [0f32; 512];
         // SAFETY: a plain C structure of numbers; every field that is read is set here.

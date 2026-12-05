@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+mod gapless;
 
 /// Both sides changed the same thing differently.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -40,6 +41,8 @@ pub(crate) struct Ctx<'a> {
     /// `theirs` was written by something that does not share the film: what it adds comes in, and whatever it changes or takes away of `base` is a conflict, also
     /// where `ours` did not change it.
     pub strange: bool,
+    /// What is otherwise now than either of them had it, in words.
+    pub told: Vec<String>,
 }
 impl Ctx<'_> {
     /// What nobody has decided stays as it is here.
@@ -59,9 +62,9 @@ impl Ctx<'_> {
 }
 /// `ours` with the change from `base` to `theirs`. Fails with everything that stands in the way; nothing is decided by itself.
 pub fn merge(base: &Project, ours: &Project, theirs: &Project) -> std::result::Result<Project, Vec<Conflict>> {
-    let mut c = Ctx::default();
+    let mut c = Ctx { next: base.next_id.max(ours.next_id).max(theirs.next_id), ..Ctx::default() };
     let mut p = all(base, ours, theirs, &mut c)?;
-    p.next_id = base.next_id.max(ours.next_id).max(theirs.next_id);
+    p.next_id = c.next;
     if !c.out.is_empty() {
         return Err(c.out);
     }
@@ -93,7 +96,11 @@ pub(crate) fn all(base: &Project, ours: &Project, theirs: &Project, c: &mut Ctx)
             o.cloned()
         } else {
             match (b, o, t) {
-                (Some(b), Some(o), Some(t)) => Some(Arc::new(sequence(b, o, t, &name, c))),
+                (Some(b), Some(o), Some(t)) if gapless::is([b, o, t]) => Some(Arc::new(gapless::sequence(b, o, t, &name, c))),
+                (Some(b), Some(o), Some(t)) => {
+                    let s = sequence(b, o, t, &name, c);
+                    Some(Arc::new(gapless::closed(s, o, t, &name, c)))
+                }
                 (b, o, t) => match c.add(&name, "", gone_text(c, b.is_some(), o.is_some(), t.is_some())) {
                     Side::Ours => o.cloned(),
                     Side::Theirs => t.cloned(),
@@ -128,8 +135,7 @@ fn rest(base: &Project, ours: &Project, theirs: &Project, c: &mut Ctx) -> Result
     p.foreign = ours.foreign.clone();
     p.uuid = ours.uuid.clone();
     p.ui = ours.ui.clone();
-    // (a chain of differences: whoever can read it brings both together)
-    p.snapshots = ours.snapshots.clone();
+    p.snapshots = crate::named::join(&base.snapshots, &ours.snapshots, &theirs.snapshots, c)?;
     p.origins = ours.origins.clone();
     p.active_sequence = ours.active_sequence;
     Ok(p)
@@ -270,79 +276,85 @@ fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: &mut Ctx) -
             Arc::make_mut(x).start += d;
         }
     }
-    let mut lay = |kind: &str, b: &[TrackRef], o: &[TrackRef], t: &[TrackRef], c: &mut Ctx| -> Vec<TrackRef> {
-        let find = |l: &[TrackRef], id: Id| l.iter().find(|x| x.id == id).map(|x| Arc::new(Track { clips: vec![], ..(**x).clone() }));
-        let ids = |l: &[TrackRef]| l.iter().map(|x| x.id).collect::<Vec<Id>>();
-        // (of what both made, where nobody noted who gave the numbers: by what it is and what lies on it, whichever side it is named on; numbers are those of one
-        // side, which are others in the other order)
-        let what = |id: &Id| {
-            let Some(x) = o.iter().chain(t).find(|x| x.id == *id) else { return String::new() };
-            let mut clips = x.clips.clone();
-            clips.iter_mut().for_each(|c| crate::merge::map_clip(c, &|n: &mut Id| *n = 0));
-            serde_json::to_string(&Track { id: 0, clips, ..(**x).clone() }).unwrap_or_default()
-        };
-        let first = { let w = c.whose; move |x: &Id, y: &Id| by_origin(w, *x, *y).then_with(|| if x == y { Ordering::Equal } else { what(x).cmp(&what(y)) }) };
-        let strange = c.strange;
-        let order = order(&ids(b), &ids(o), &ids(t), &first, strange, &mut || c.add(name, &format!("{kind}.order"), "the tracks were put into another order meanwhile"));
-        let mut out = vec![];
-        for id in order {
-            let Some(tr) = one(find(b, id).as_ref(), find(o, id).as_ref(), find(t, id).as_ref(), &format!("track:{id}"), c, &|_, _| {}) else {
-                // (the one that has it as it was)
-                let kept = if o.iter().any(|x| x.id == id) { (Side::Ours, find(o, id)) } else { (Side::Theirs, find(t, id)) };
-                let full = clips.get(&id).is_some_and(|l| !l.is_empty());
-                if full && c.add(&format!("track:{id}"), "", "has clips that were put there meanwhile, and would have to be deleted") == kept.0 {
-                    let mut l = clips.remove(&id).unwrap_or_default();
-                    l.sort_by_key(|x| (x.start, x.id));
-                    out.extend(kept.1.map(|tr| Arc::new(Track { clips: l, ..(*tr).clone() })));
-                }
+    s.markers.sort_by_key(|m| m.t);
+    // what lies over another one that is there: it goes to a track of its own
+    let mut apart = |tr: TrackRef, l: Vec<ClipRef>, c: &mut Ctx, out: &mut Vec<TrackRef>| {
+        let id = tr.id;
+        let mut laid: Vec<ClipRef> = vec![];
+        let mut aside: Vec<ClipRef> = vec![];
+        for x in l {
+            let Some(w) = laid.last().filter(|w| w.end() > x.start).cloned() else {
+                laid.push(x);
                 continue;
             };
-            let mut l = clips.remove(&id).unwrap_or_default();
-            l.sort_by_key(|x| (x.start, x.id));
-            // what lies over another one that is there: it goes to a track of its own
-            let mut laid: Vec<ClipRef> = vec![];
-            let mut aside: Vec<ClipRef> = vec![];
-            for x in l {
-                let Some(w) = laid.last().filter(|w| w.end() > x.start).cloned() else {
-                    laid.push(x);
-                    continue;
-                };
-                // (it came to lie there by the other side's doing)
-                let theirs = |x: &ClipRef| co.get(&x.id).is_none_or(|h| h.0 != id || (h.1.start, h.1.dur) != (x.start, x.dur));
-                let (here, there) = if theirs(&w) && !theirs(&x) { (&x, &w) } else { (&w, &x) };
-                let (of, over) = if c.decide.is_some() { (there, here) } else { (&w, &x) };
-                let side = c.add(&format!("clip:{}", of.id), "start", format!("would lie over clip:{}, which is there now", over.id));
-                let (stays, goes) = if side == Side::Ours { (here.clone(), there.clone()) } else { (there.clone(), here.clone()) };
-                if stays.id == x.id {
-                    laid.pop();
-                    // (it may lie over more of them)
-                    while laid.last().is_some_and(|y| y.end() > x.start) {
-                        aside.extend(laid.pop())
-                    }
-                    laid.push(x)
+            // (it came to lie there by the other side's doing)
+            let theirs = |x: &ClipRef| co.get(&x.id).is_none_or(|h| h.0 != id || (h.1.start, h.1.dur) != (x.start, x.dur));
+            let (here, there) = if theirs(&w) && !theirs(&x) { (&x, &w) } else { (&w, &x) };
+            let (of, over) = if c.decide.is_some() { (there, here) } else { (&w, &x) };
+            let side = c.add(&format!("clip:{}", of.id), "start", format!("would lie over clip:{}, which is there now", over.id));
+            let (stays, goes) = if side == Side::Ours { (here.clone(), there.clone()) } else { (there.clone(), here.clone()) };
+            if stays.id == x.id {
+                laid.pop();
+                // (it may lie over more of them)
+                while laid.last().is_some_and(|y| y.end() > x.start) {
+                    aside.extend(laid.pop())
                 }
-                aside.push(goes)
+                laid.push(x)
             }
-            out.push(Arc::new(Track { clips: laid, ..(*tr).clone() }));
-            while !aside.is_empty() {
-                aside.sort_by_key(|x| (x.start, x.id));
-                let (mut on, mut more): (Vec<ClipRef>, Vec<ClipRef>) = (vec![], vec![]);
-                for x in aside {
-                    if on.last().is_none_or(|y| y.end() <= x.start) { on.push(x) } else { more.push(x) }
-                }
-                aside = more;
-                let (n, kind) = (c.next, tr.kind);
-                c.next += 1;
-                out.push(Arc::new(Track { id: n, kind, clips: on, ..Default::default() }))
-            }
+            aside.push(goes)
         }
-        out
+        out.push(Arc::new(Track { clips: laid, ..(*tr).clone() }));
+        while !aside.is_empty() {
+            aside.sort_by_key(|x| (x.start, x.id));
+            let (mut on, mut more): (Vec<ClipRef>, Vec<ClipRef>) = (vec![], vec![]);
+            for x in aside {
+                if on.last().is_none_or(|y| y.end() <= x.start) { on.push(x) } else { more.push(x) }
+            }
+            aside = more;
+            let (n, kind) = (c.next, tr.kind);
+            c.next += 1;
+            out.push(Arc::new(Track { id: n, kind, clips: on, ..Default::default() }))
+        }
     };
-    s.markers.sort_by_key(|m| m.t);
-    s.video = lay("video", &b.video, &o.video, &t.video, c);
-    s.audio = lay("audio", &b.audio, &o.audio, &t.audio, c);
-    s.subs = lay("subs", &b.subs, &o.subs, &t.subs, c);
+    s.video = lay("video", [&b.video, &o.video, &t.video], &mut clips, name, c, &mut apart);
+    s.audio = lay("audio", [&b.audio, &o.audio, &t.audio], &mut clips, name, c, &mut apart);
+    s.subs = lay("subs", [&b.subs, &o.subs, &t.subs], &mut clips, name, c, &mut apart);
     s
+}
+/// The tracks of one kind, in order; `put` lays what comes onto each, by its time.
+type Put<'a> = &'a mut dyn FnMut(TrackRef, Vec<ClipRef>, &mut Ctx, &mut Vec<TrackRef>);
+fn lay(kind: &str, [b, o, t]: [&[TrackRef]; 3], clips: &mut BTreeMap<Id, Vec<ClipRef>>, name: &str, c: &mut Ctx, put: Put) -> Vec<TrackRef> {
+    let find = |l: &[TrackRef], id: Id| l.iter().find(|x| x.id == id).map(|x| Arc::new(Track { clips: vec![], ..(**x).clone() }));
+    let ids = |l: &[TrackRef]| l.iter().map(|x| x.id).collect::<Vec<Id>>();
+    // (of what both made, where nobody noted who gave the numbers: by what it is and what lies on it, whichever side it is named on; numbers are those of one
+    // side, which are others in the other order)
+    let what = |id: &Id| {
+        let Some(x) = o.iter().chain(t).find(|x| x.id == *id) else { return String::new() };
+        let mut clips = x.clips.clone();
+        clips.iter_mut().for_each(|c| crate::merge::map_clip(c, &|n: &mut Id| *n = 0));
+        serde_json::to_string(&Track { id: 0, clips, ..(**x).clone() }).unwrap_or_default()
+    };
+    let first = { let w = c.whose; move |x: &Id, y: &Id| by_origin(w, *x, *y).then_with(|| if x == y { Ordering::Equal } else { what(x).cmp(&what(y)) }) };
+    let strange = c.strange;
+    let order = order(&ids(b), &ids(o), &ids(t), &first, strange, &mut || c.add(name, &format!("{kind}.order"), "the tracks were put into another order meanwhile"));
+    let mut out = vec![];
+    for id in order {
+        let Some(tr) = one(find(b, id).as_ref(), find(o, id).as_ref(), find(t, id).as_ref(), &format!("track:{id}"), c, &|_, _| {}) else {
+            // (the one that has it as it was)
+            let kept = if o.iter().any(|x| x.id == id) { (Side::Ours, find(o, id)) } else { (Side::Theirs, find(t, id)) };
+            let full = clips.get(&id).is_some_and(|l| !l.is_empty());
+            if full && c.add(&format!("track:{id}"), "", "has clips that were put there meanwhile, and would have to be deleted") == kept.0 {
+                let mut l = clips.remove(&id).unwrap_or_default();
+                l.sort_by_key(|x| (x.start, x.id));
+                out.extend(kept.1.map(|tr| Arc::new(Track { clips: l, ..(*tr).clone() })));
+            }
+            continue;
+        };
+        let mut l = clips.remove(&id).unwrap_or_default();
+        l.sort_by_key(|x| (x.start, x.id));
+        put(tr, l, c, &mut out)
+    }
+    out
 }
 /// Where a side rippled: of each track, the place behind which all that was there moved by one length, and what did not move is before it; and the same of all
 /// tracks, where every one that moved moved so (a ripple of all tracks), for those that had nothing there. A ripple is told by what made it: the clip before that
@@ -524,7 +536,7 @@ fn gone_text(c: &Ctx, b: bool, o: bool, t: bool) -> &'static str {
     }
 }
 /// Lists whose order nobody has chosen.
-const LOOSE: &[&str] = &["markers", "comments", "keywords", "flags", "marks"];
+const LOOSE: &[&str] = &["markers", "comments", "keywords", "flags", "marks", "snapshots"];
 /// What is there or is not there: it has no parts that stand for themselves, as settings that are left out where they are as usual have.
 fn whole_or_not(object: &str, path: &str) -> bool {
     let (up, last) = path.rsplit_once('.').unwrap_or(("", path));

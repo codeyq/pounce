@@ -4,7 +4,7 @@ use crate::playback::Playback;
 use crate::sound::Sound;
 use parking_lot::Mutex;
 use pn_audio::device::host_time_ns;
-use pn_audio::device::input::plays_into_the_room;
+use pn_audio::device::input::{InputInfo, Permission, inputs, permission, plays_into_the_room};
 use pn_audio::record::{Fake, InputState, Recorded, Recorder, Source};
 use pn_base::*;
 use pn_model::edit::{PlaceMode, SourceSpec, place};
@@ -19,6 +19,8 @@ pub const T0: &str = "take.start";
 pub const TRACK: &str = "take.track";
 pub const SEQ: &str = "take.timeline";
 pub const NUMBER: &str = "take.number";
+/// The cue of ADR that it was recorded for, and where that stood then: "12,1411200000".
+pub const CUE: &str = "take.cue";
 
 /// A track that is recorded, and which channel of the input it gets (from 1 on; 0: all of them, as the file has them).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -50,6 +52,10 @@ pub struct Plan {
     /// Folder for the file.
     pub dir: PathBuf,
     pub name: String,
+    /// The agent that records, "" = the person.
+    pub by: String,
+    /// The cue that it is for (its marker).
+    pub cue: Option<Id>,
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +77,8 @@ pub struct Status {
     pub to_go: f64,
     /// Beeps that are still to come.
     pub beats_left: u32,
+    /// Seconds of the count-in: over these a streamer crosses the picture to the punch in.
+    pub lead: f64,
     pub monitoring: bool,
     /// The input was taken out of the output because it fed back.
     pub feedback_cut: bool,
@@ -80,6 +88,8 @@ pub struct Status {
     /// Passes of a loop that are finished.
     pub passes: u32,
     pub error: String,
+    /// The agent that records, "" = the person.
+    pub by: String,
 }
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct Take {
@@ -124,6 +134,14 @@ impl VoiceOver {
     pub fn set_fake(&self, f: Option<Arc<Fake>>) {
         *self.fake.lock() = f
     }
+    /// The stand-in input of tests, if there is one.
+    pub fn fake(&self) -> Option<Arc<Fake>> {
+        self.fake.lock().clone()
+    }
+    /// The input is a stand-in (tests): no permission of the system is needed for it.
+    pub fn faked(&self) -> bool {
+        self.fake.lock().is_some()
+    }
     /// The input device of recordings that name none; "" follows the system.
     pub fn set_input(&self, uid: &str) {
         *self.input.lock() = uid.into()
@@ -150,6 +168,19 @@ impl VoiceOver {
     }
     pub fn busy(&self) -> bool {
         self.sh.status.lock().phase != Phase::Idle
+    }
+    /// The agent that records at this moment, "" = none.
+    pub fn agent(&self) -> String {
+        let s = self.sh.status.lock();
+        if s.phase == Phase::Idle { String::new() } else { s.by.clone() }
+    }
+    /// Ends the recording, as `stop` does, and waits for nothing.
+    pub fn let_go(&self) {
+        self.sh.stop.store(true, Release)
+    }
+    /// Whether macOS lets Pounce record, and the inputs of this Mac. Nothing is opened. (A stand-in may be used, and nothing is asked about others.)
+    pub fn inputs(&self) -> (Permission, Vec<InputInfo>) {
+        if self.fake.lock().is_some() { (Permission::Granted, vec![]) } else { (permission(), inputs()) }
     }
     /// Why the input must not be heard on this output; None = it may.
     pub fn monitor_problem(&self) -> Option<&'static str> {
@@ -192,13 +223,12 @@ impl VoiceOver {
         if let Some(x) = plan.tracks.iter().find(|x| x.input > rec.channels) {
             bail!("the input has {} channels: there is no channel {} for {}", rec.channels, x.input, s.track_label(x.track));
         }
-        std::fs::create_dir_all(&plan.dir).with_context(|| format!("cannot make the folder {}", plan.dir.display()))?;
-        let path = free_name(&plan.dir, &plan.name);
-        rec.start(&path)?;
+        pn_base::ground::folder(&plan.dir)?;
+        let path = begin(&mut rec, &plan.dir, &plan.name)?;
         player.listen().set_input(if plan.monitor { 1.0 } else { 0.0 });
         self.sh.stop.store(false, Release);
         self.sh.cancel.store(false, Release);
-        *self.sh.status.lock() = Status { phase: Phase::CountIn, monitoring: plan.monitor, beats_left: plan.count, ..Default::default() };
+        *self.sh.status.lock() = Status { phase: Phase::CountIn, monitoring: plan.monitor, beats_left: plan.count, lead: plan.count as f64 * plan.beat, by: plan.by.clone(), ..Default::default() };
         let (doc, playback, sh) = (self.doc.clone(), self.playback.clone(), self.sh.clone());
         let t = std::thread::Builder::new().name("voice-over".into()).spawn(move || {
             let end = roll(&plan, &mut rec, &player, &playback, &doc, &sh);
@@ -210,7 +240,7 @@ impl VoiceOver {
             drop(rec);
             let r = match r {
                 _ if cancelled => {
-                    let _ = std::fs::remove_file(&path);
+                    output::unmake(&path);
                     Ok(None)
                 }
                 Ok(r) => keep(&plan, &r, end, &doc, opened).map(Some),
@@ -269,10 +299,20 @@ impl Drop for VoiceOver {
         }
     }
 }
-fn free_name(dir: &std::path::Path, name: &str) -> PathBuf {
+/// Records into a new file under the first free name, also when another process takes one in the same moment.
+fn begin(rec: &mut Recorder, dir: &std::path::Path, name: &str) -> Result<PathBuf> {
     let clean: String = name.chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
     let name = if clean.trim().is_empty() { "Voice" } else { clean.trim() };
-    (1..).map(|n| dir.join(format!("{name} {n:02}.wav"))).find(|p| !p.exists()).unwrap_or_else(|| dir.join("Voice.wav"))
+    for p in (1..10_000).map(|n| dir.join(format!("{name} {n:02}.wav"))).filter(|p| std::fs::symlink_metadata(p).is_err()) {
+        match rec.start(&p) {
+            Err(e) if is_taken(&e) => {}
+            r => return r.map(|_| p),
+        }
+    }
+    bail!("no free file name")
+}
+pub(crate) fn is_taken(e: &AnyError) -> bool {
+    e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists))
 }
 /// What is known about time when a recording ends.
 struct End {
@@ -402,6 +442,9 @@ fn keep(plan: &Plan, r: &Recorded, end: End, doc: &Arc<Document>, opened: u64) -
         for (k, v) in [(T0, t0.0.to_string()), (TRACK, on), (SEQ, plan.seq.to_string()), (NUMBER, number.to_string())] {
             item.info.meta.insert(k.into(), v);
         }
+        if let Some(m) = plan.cue.and_then(|c| seq.markers.iter().find(|m| m.id == c)) {
+            item.info.meta.insert(CUE.into(), format!("{},{},{}", m.id, m.t.0, m.cue.as_ref().map_or(0, |c| c.of)));
+        }
         item.name = format!("{} take {number}", plan.name);
         item.bin = bin(p);
         let media = p.add_media(item.clone());
@@ -476,6 +519,21 @@ fn keep(plan: &Plan, r: &Recorded, end: End, doc: &Arc<Document>, opened: u64) -
     })?;
     Ok(takes)
 }
+/// The cue that a take was recorded for, when it is still on the timeline, and how far it has gone since.
+pub fn cue_of<'a>(seq: &'a Sequence, m: &MediaItem) -> Option<(&'a Marker, Time)> {
+    let mut said = m.info.meta.get(CUE)?.split(',');
+    let (id, at): (Id, i64) = (said.next()?.parse().ok()?, said.next()?.parse().ok()?);
+    // (the cue of the first version, when it was recorded for that of a later one: every version of a cut has the same line)
+    let first: Id = said.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let hit = |f: &dyn Fn(Id, Id) -> bool| seq.markers.iter().find(|x| x.cue.as_ref().is_some_and(|c| f(x.id, c.of)));
+    let c = hit(&|x, _| x == id).or_else(|| hit(&|_, of| of == id)).or_else(|| hit(&|x, of| first != 0 && (x == first || of == first)))?;
+    Some((c, c.t - Time(at)))
+}
+/// Where the file of a take begins on the timeline: where it was recorded, and along with its cue when the cut has moved that.
+pub fn began(seq: Option<&Sequence>, m: &MediaItem) -> Option<Time> {
+    let t0 = Time(m.info.meta.get(T0)?.parse().ok()?);
+    Some(t0 + seq.and_then(|s| cue_of(s, m)).map_or(Time::ZERO, |c| c.1))
+}
 /// Takes of a track: (media, number, start of the file on the timeline), by number.
 pub fn takes(p: &Project, seq: Id, track: Id) -> Vec<(Id, u32, Time)> {
     let num = |m: &MediaItem, k: &str| m.info.meta.get(k).and_then(|v| v.parse::<i64>().ok());
@@ -485,7 +543,7 @@ pub fn takes(p: &Project, seq: Id, track: Id) -> Vec<(Id, u32, Time)> {
         .media
         .values()
         .filter(|m| num(m, SEQ) == Some(seq as i64) && of(m))
-        .filter_map(|m| Some((m.id, num(m, NUMBER)? as u32, Time(num(m, T0)?))))
+        .filter_map(|m| Some((m.id, num(m, NUMBER)? as u32, began(p.seq(seq).map(|s| &**s), m)?)))
         .collect();
     v.sort_by_key(|t| t.1);
     v
@@ -515,7 +573,7 @@ fn bin(p: &mut Project) -> Id {
 }
 /// Puts another take under a clip: it stays where it is and as long as both takes allow.
 pub fn choose(p: &mut Project, seq: Id, clip: Id, media: Id) -> Result<()> {
-    let t0 = p.media_item(media).and_then(|m| m.info.meta.get(T0)?.parse::<i64>().ok()).map(Time).with_context(|| format!("media:{media} is not a take"))?;
+    let t0 = p.media_item(media).and_then(|m| began(p.seq(seq).map(|s| &**s), m)).with_context(|| format!("media:{media} is not a take"))?;
     let len = p.media_item(media).map_or(Time::ZERO, |m| m.info.audio.first().map_or(m.info.duration, |a| a.duration));
     let on = p.seq(seq).and_then(|s| s.find(clip).map(|f| (f.0.kind, s.track_label(f.0.id))));
     if let Some((kind, label)) = on.filter(|o| o.0 != TrackKind::Audio) {
@@ -542,8 +600,13 @@ pub struct Line {
     pub at: Option<Time>,
     pub text: String,
 }
-/// The script of a timeline, else its subtitles.
+/// The script of a timeline, else its cues of ADR (their lines), else its subtitles.
 pub fn script(s: &Sequence) -> Vec<Line> {
+    let mut cues: Vec<&pn_model::Marker> = s.markers.iter().filter(|m| m.cue.is_some() && !m.off).collect();
+    if s.script.trim().is_empty() && !cues.is_empty() {
+        cues.sort_by_key(|m| m.t);
+        return cues.into_iter().map(|m| Line { at: Some(m.t), text: m.note.clone() }).collect();
+    }
     if s.script.trim().is_empty() {
         let sc = schemas::title();
         let subs = s.subs.iter().flat_map(|t| &t.clips).filter(|c| c.enabled);
@@ -620,7 +683,7 @@ mod tests {
         })
     }
     fn plan(seq: Id, track: Id, dir: &Path) -> Plan {
-        Plan { seq, tracks: vec![Armed { track, input: 0 }], passes: None, at: Time::SECOND * 2, until: Some(Time::SECOND * 4), preroll: 1.0, count: 2, beat: 0.4, device: String::new(), monitor: false, dir: dir.into(), name: "VO".into() }
+        Plan { seq, tracks: vec![Armed { track, input: 0 }], passes: None, at: Time::SECOND * 2, until: Some(Time::SECOND * 4), preroll: 1.0, count: 2, beat: 0.4, device: String::new(), monitor: false, dir: dir.into(), name: "VO".into(), by: String::new(), cue: None }
     }
     /// Where the clicks of a take are on the timeline.
     fn clicks(e: &Engine, seq: Id, clip: Id) -> Vec<f64> {

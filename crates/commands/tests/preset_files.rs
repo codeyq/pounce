@@ -7,7 +7,7 @@ use films::{Dir, ffmpeg, there};
 use pn_commands::{App, Ctx};
 use pn_engine::Engine;
 use pn_model::*;
-use preset_table::{CLIPS, MOVIES, Row};
+use preset_table::{CLIPS, MOVIES, PACKAGES, Row};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -131,6 +131,14 @@ fn the_table_is_whole() {
             assert_eq!((x.id, coding_of(s.codec).0, s.handles), (CLIPS.0, CLIPS.1, CLIPS.3));
             continue;
         }
+        if s.dcp.on() || s.dcp.imf() {
+            let r = PACKAGES.iter().find(|r| r.0 == x.id).unwrap_or_else(|| panic!("{} is not in the table", x.id));
+            // (a cinema plays JPEG 2000 whatever the codec of the job says)
+            let coded = if s.dcp.on() { "jpeg2000" } else { coding_of(s.codec).0 };
+            assert_eq!((if s.dcp.on() { "dcp" } else { "imf" }, coded, s.frame_size(&q)), (r.1, r.2, (r.3, r.4)), "{}", x.id);
+            assert_eq!((s.rate.map_or(0, |r| r.num / r.den), sound_of(&s), s.sample_rate, s.audio_channels, s.loudness_lufs), (r.5 as i32, Some(("pcm", 24)), 48000, 0, None), "{}", x.id);
+            continue;
+        }
         let r = MOVIES.iter().find(|r| r.0 == x.id).unwrap_or_else(|| panic!("{} is not in the table", x.id));
         let (codec, bits, chroma) = coding_of(s.codec);
         assert_eq!((x.ext, codec, bits, chroma, s.frame_size(&q)), (r.1, r.2, r.3, r.4, (r.5, r.6)), "{}", x.id);
@@ -138,7 +146,7 @@ fn the_table_is_whole() {
         assert_eq!((s.sample_rate, s.audio_channels, s.faststart, s.full_range), (48000, 2, true, false), "{}", x.id);
         assert!(r.8.is_none() || (s.true_peak + 1.0).abs() < 1e-9, "{}", x.id);
     }
-    assert_eq!(MOVIES.len(), PRESETS.iter().filter(|x| preset(x.id).is_some_and(|s| s.kind == Kind::Movie && s.mode == Mode::Single)).count());
+    assert_eq!(MOVIES.len() + PACKAGES.len(), PRESETS.iter().filter(|x| preset(x.id).is_some_and(|s| s.kind == Kind::Movie && s.mode == Mode::Single)).count());
 }
 #[test]
 fn a_file_as_the_table_says_is_taken() {

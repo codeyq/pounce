@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// "14:32" today, "11-24 14:32" on other days.
 pub fn clock(unix: u64) -> String {
     let (t, now) = (sys::local_time(unix as i64), sys::local_time(unix_now() as i64));
-    if t.get(..10) == now.get(..10) { t.get(11..16).unwrap_or("").into() } else { t.get(5..16).unwrap_or("").into() }
+    if t.get(..10) == now.get(..10) { t.get(11..16).unwrap_or("").into() } else { pn_ui::i18n::written(t.get(5..16).unwrap_or("")) }
 }
 
 /// What happened on disk, for the interface.
@@ -137,7 +137,8 @@ struct State {
     events: Vec<FileEvent>,
 }
 pub struct Files {
-    tx: Sender<Job>,
+    /// With whether the person asked for it (or somebody who operates the window).
+    tx: Sender<(Job, bool)>,
     st: Arc<Mutex<State>>,
     app: Arc<App>,
     wake: Arc<Mutex<Waker>>,
@@ -157,7 +158,7 @@ pub struct Files {
 }
 impl Files {
     pub fn new(app: Arc<App>) -> Files {
-        let (tx, rx) = channel::<Job>();
+        let (tx, rx) = channel::<(Job, bool)>();
         let st = Arc::new(Mutex::new(State::default()));
         let wake: Arc<Mutex<Waker>> = Arc::default();
         let kept: Arc<Journal> = Arc::default();
@@ -165,7 +166,7 @@ impl Files {
         sys::spawn("pounce.files", sys::Qos::UserInitiated, move || {
             let mut w = Worker { steps: Steps::default(), journal };
             loop {
-                let job = match rx.recv_timeout(lock::BEAT) {
+                let (job, theirs) = match rx.recv_timeout(lock::BEAT) {
                     Ok(j) => j,
                     Err(RecvTimeoutError::Timeout) => {
                         // taken over by another process: from now on it is only read here
@@ -182,7 +183,7 @@ impl Files {
                     continue;
                 }
                 s.lock().busy = true;
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| run(&a, &s, &mut w, job))));
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| ground::by(if theirs { ground::Hand::Person } else { ground::Hand::Nobody }, || run(&a, &s, &mut w, job)))));
                 if r.is_err() {
                     loge!("files", "internal error");
                 }
@@ -217,7 +218,7 @@ impl Files {
         *self.wake.lock() = w
     }
     fn send(&self, j: Job) {
-        let _ = self.tx.send(j);
+        let _ = self.tx.send((j, self.app.activity.operated_by().is_empty()));
     }
     /// Write now; a project without a file needs a path.
     pub fn save(&self, path: Option<PathBuf>) {
@@ -664,6 +665,9 @@ fn saved(app: &App, journal: &Journal, steps: &mut Steps, keep: bool, explicit: 
         if let Err(e) = steps.write(&app.engine.doc) {
             logw!("files", "cannot write the history: {e:#}");
         }
+    }
+    if explicit {
+        app.project_event("project.saved")
     }
     // single timelines have copies of their own
     pn_commands::tools::keep_changed(&Project::default(), &now);

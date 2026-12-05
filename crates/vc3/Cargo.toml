@@ -1,0 +1,15 @@
+[package]
+name = "pn-vc3"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+[dev-dependencies]
+# the decoder checks what the encoder makes; nothing of it is in the encoder
+pn-dnx.workspace = true
+# a test that cannot run says so
+pn-base.workspace = true
+[lints]
+workspace = true
+[lib]
+doctest = false

@@ -39,7 +39,13 @@ pub fn fixture(name: &str, args: &[&str]) -> Option<PathBuf> {
     let p = d.canonicalize().unwrap().join(name);
     if !p.exists() {
         let tmp = p.with_file_name(format!("tmp-{}-{name}", std::process::id()));
-        let ok = Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).args(["-threads", "4"]).arg(&tmp).status().is_ok_and(|s| s.success());
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-y"])
+            .args(args)
+            .args(["-threads", "4"])
+            .arg(&tmp)
+            .status()
+            .is_ok_and(|s| s.success());
         if !ok {
             skips::missing("ffmpeg");
         }
@@ -48,10 +54,51 @@ pub fn fixture(name: &str, args: &[&str]) -> Option<PathBuf> {
     Some(p)
 }
 pub fn movie() -> Option<PathBuf> {
-    fixture("a.mov", &["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25,trim=end_frame=250", "-f", "lavfi", "-i", "sine=440:d=10:r=48000", "-c:v", "prores_ks", "-profile:v", "1", "-c:a", "pcm_s16le", "-timecode", "01:00:00:00", "-shortest"])
+    fixture(
+        "a.mov",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=25,trim=end_frame=250",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=440:d=10:r=48000",
+            "-c:v",
+            "prores_ks",
+            "-profile:v",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            "-timecode",
+            "01:00:00:00",
+            "-shortest",
+        ],
+    )
 }
 pub fn movie2() -> Option<PathBuf> {
-    fixture("b.mp4", &["-f", "lavfi", "-i", "mandelbrot=size=320x180:rate=25,trim=end_frame=200,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-bf", "2", "-metadata", "location=+39.9042+116.4074/", "-metadata", "artist=Somebody"])
+    fixture(
+        "b.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "mandelbrot=size=320x180:rate=25,trim=end_frame=200,format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "25",
+            "-bf",
+            "2",
+            "-metadata",
+            "location=+39.9042+116.4074/",
+            "-metadata",
+            "artist=Somebody",
+        ],
+    )
 }
 pub struct Kit {
     pub app: Arc<App>,

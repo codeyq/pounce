@@ -241,7 +241,8 @@ pub fn register(o: &Own, over: bool) -> Result<()> {
         }
     }
     std::fs::create_dir_all(folder()).with_context(|| format!("cannot make {}", folder().display()))?;
-    write_atomic(&f, &serde_json::to_vec_pretty(&json_of(o))?).with_context(|| format!("cannot write {}", f.display()))?;
+    // (what had the name is aside: another one that came since stays)
+    write_own(&f, &serde_json::to_vec_pretty(&json_of(o))?, Taken::Fail).with_context(|| format!("cannot write {}", f.display()))?;
     library();
     Ok(())
 }

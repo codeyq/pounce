@@ -39,7 +39,10 @@ A composition is a graph of nodes that makes one picture. It stands on the timel
 | Filters | Defocus, Variable Blur, Vector Motion Blur, Custom Convolution, Rank Filter, Erode / Dilate, Bump Map, Grain, and the picture effects |
 | Shapes | Rectangle, ellipse, polygon, star, text and path as outlines; Outline Shape, Boolean, Merge Shapes, Transform Shape, Jitter, Shape Grid, Duplicate, Connect Lines, Draw Shape, Replicator, Pattern, Halftone |
 | Warp | Grid Warp, Displace, Vector Distortion, Lens Distort (and back), Coordinate Space |
-| Channels | Swizzle, Depth Mask, Relight, Cryptomatte |
+| Channels | Swizzle, Depth Mask, Relight, Cryptomatte, Ambient Occlusion, Depth Fog, Position Matte |
+| Optical flow | Optical Flow, Tween, Frame Repair, Smooth Motion, Vector Warp, Denoise Along Motion |
+| Deep | Deep Read, Deep Merge, Deep Holdout, Deep Recolor, Deep Transform, Deep to Image, Deep to Points |
+| File | Saver |
 | Particles | Emitter, Image Emitter, Directional Force, Point Force, Vortex, Turbulence, Drag, Bounce, Flock, Spawn, Merge Particles, Draw Particles |
 | 3D, Materials | below |
 | Paint, Custom | below |
@@ -47,6 +50,8 @@ A composition is a graph of nodes that makes one picture. It stands on the timel
 - **Grid Warp**: its points are dragged in the viewer and can have keyframes.
 - **Lens Distort** is calibrated by lines that are straight in the world: `comp` with `calibrate`.
 - **Shape nodes** hand outlines on; Draw Shape makes a picture of them.
+- **Optical flow** works along the movement of a recording: Tween makes the moment between two frames, Frame Repair makes the frames that you list from the good ones beside them, Vector Warp moves a picture as its plate moves, so that paint stays where it was painted.
+- **Saver** writes the picture it gets as numbered files (OpenEXR, TIFF, PNG or DPX): Write files in its menu. It hands the picture on.
 
 ## 3D scenes
 
@@ -70,6 +75,10 @@ Solid, Image Plane, Text 3D, Model, Point Cloud, Light, Surroundings and Camera 
 `comp` with `passes` makes a loader for every layer of an OpenEXR file; depth, normals and vectors stay numbers. Depth Mask, Relight, Vector Motion Blur and Displace read them.
 
 **Cryptomatte** makes mattes of things by their names: press a thing in the viewer to pick it, `⌥`-press to take it out. Names come from the manifest of the file; without one a thing is an id. Picture sequences work like movies.
+
+**Deep pictures** of OpenEXR files have several samples at their depths in every pixel. Deep Read loads them, Deep Merge and Deep Holdout put them together without mattes, Deep to Image makes a picture of them. Ambient Occlusion, Depth Fog and Position Matte work with ordinary passes of depth and positions.
+
+To hand shots to a compositor elsewhere, see [Deliver](deliver.md#visual-effects).
 
 ## Particles
 
@@ -156,6 +165,7 @@ pounce call comp '{"op":"template_save","comp":"comp:6","kind":"transition","nam
 - Light does not go from one matt surface to another. Glass does not bend light.
 - Of files: curves, compressed geometry of glTF (Draco, meshopt), Alembic files of the old kind (HDF5) and FBX before 7.0 are not read; skins of dual quaternions are moved as those of matrices; what shines through a material (transmission) and coats, sheens and iridescence of glTF materials are not drawn. The first animation and the first layer of it are shown.
 - Letters that are pictures (emoji) have no body. Letters of bodies come and go as flat letters do, but are not blurred (Blur, Defocus).
-- Deep pictures are not there.
+- Deep pictures are worked out on the processor for every frame: large ones are slow.
+- A Vector Warp over a long stretch moves a little away from its plate (about a quarter of a pixel after 37 frames).
 
 Next: [Colour](color.md).

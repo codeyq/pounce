@@ -1047,7 +1047,7 @@ pub fn open_ramp(ui: &mut Ui, s: &mut Session, clip: ObjId) {
         }
         pts.push((t1, last));
         let pts: Vec<Value> = pts.iter().map(|(t, x)| json!({"t": t.secs(), "src": x.secs(), "interp": "linear"})).collect();
-        let label = format!("{} · {}", tr("keys.ramp"), c.name);
+        let label = format!("{} · {}", tr("keys.ramp"), crate::objects::clip_name(&c));
         s.run(ui, "speed", json!({"op": "points", "clip": format!("clip:{clip}"), "points": pts, "ripple": false, "label": label}));
     }
     use crate::layout::{self, PanelId};

@@ -2,7 +2,7 @@
 //! Readers only fill drafts; inside a draft `Clip::media` is a source handle, `Clip::sequence` a draft handle and `Clip::link` any group number.
 use crate::exact::{LIMIT, SPEEDS, align_of, within};
 use crate::ids::*;
-use crate::media::{Resolution, Source, Sources};
+use crate::media::{Resolution, Source, Sources, reel_names};
 use crate::notes::Notes;
 use crate::transitions;
 use crate::{ImportOptions, ImportReport};
@@ -62,12 +62,30 @@ pub(crate) struct Import<'a> {
     drafts: Vec<Draft>,
     /// Frame rate for documents that do not state one.
     pub rate: FrameRate,
+    /// That is what a person chose for the project, not what it began with.
+    pub chosen: bool,
+    /// How media of the project count their frames, by the names and reels that a document may call them; None where several of that name count otherwise.
+    pub counts: HashMap<String, Option<FrameRate>>,
     pub size: (u32, u32),
+}
+/// A name as documents of other applications write it.
+pub(crate) fn called(s: &str) -> String {
+    file_stem(file_name(&s.replace('\\', "/"))).to_lowercase()
 }
 impl<'a> Import<'a> {
     pub fn new(p: &Project, opts: &'a ImportOptions<'a>) -> Self {
         let rate = opts.rate.filter(|r| sane_rate(*r)).unwrap_or(p.default_rate);
-        Import { opts, notes: Notes::default(), sources: Sources::default(), drafts: vec![], rate, size: (p.default_w, p.default_h) }
+        let mut counts: HashMap<String, Option<FrameRate>> = HashMap::new();
+        for m in p.media.values().filter(|m| !m.info.is_still()) {
+            let Some(r) = m.info.video.first().map(|v| m.info.tc_rate.unwrap_or(v.rate)).filter(|r| sane_rate(*r)) else { continue };
+            let names = [called(&m.name), called(&m.path)].into_iter().filter(|n| !n.is_empty()).chain(reel_names(m));
+            for n in names {
+                let held = counts.entry(n).or_insert(Some(r));
+                *held = held.filter(|h| *h == r)
+            }
+        }
+        let chosen = p.default_chosen || opts.rate.is_some();
+        Import { opts, notes: Notes::default(), sources: Sources::default(), drafts: vec![], rate, chosen, counts, size: (p.default_w, p.default_h) }
     }
     pub fn source(&mut self, s: Source) -> Id {
         self.sources.add(s)

@@ -141,6 +141,7 @@ impl Renderer {
         info.jit |= sub.jit;
         info.interpreted += sub.interpreted;
         info.warnings.append(&mut sub.warnings);
+        info.undrawn.append(&mut sub.undrawn);
         let small = Layer { clip: whole(&l.clip, i, a), src_space: plan.out, ..l.clone() };
         let pic = self.stacked(cmd, &Env { plan: &plan, below: None, ..*env }, &small, Prepared::picture(&plan, tex), i + 1, info)?;
         let before = |cmd: &mut Cmd, info: &mut RenderInfo| {

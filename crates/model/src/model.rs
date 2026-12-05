@@ -26,7 +26,9 @@ pub const FORMAT: u32 = 1;
 /// 4: a job of the render queue has its own range (`queue`; jobs of earlier files get the one that they have then).
 /// 5: what a cut divides stays what it was (`Beyond`: fades, the life of a title, transitions over the parts of a clip).
 /// 6: documents in grey with a colour profile are drawn by the tone curve of the profile (`older`: files of before say so when they are opened).
-pub const FORMAT_MINOR: u32 = 6;
+/// 7: gapless timelines, compound nodes and node layers, cues, the sound field of a medium, broadcast safe, shot folders, plug-ins of VST3; sound fields
+/// are decoded for the loudspeakers of their track (`older`: files of before say so when they are opened).
+pub const FORMAT_MINOR: u32 = 7;
 
 // ------------------------------------------------------------------ media
 /// ISO/IEC 23091-2 (H.273) code points; 2 = unspecified.
@@ -314,6 +316,21 @@ pub struct Replaced {
     pub imported: MediaInfo,
     /// Why it cannot be read.
     pub why: String,
+    /// Of a recording that grew while it was written (media-growing) and is not there any more: as far as it grew, which is saved in place of its beginning.
+    pub grown: Option<Box<MediaInfo>>,
+}
+impl Replaced {
+    /// What a look found under the path of an item (`now`), of which an earlier look knew `old`.
+    pub fn found(old: Option<&Replaced>, change: Change, now: MediaInfo, imported: &MediaInfo, why: String) -> Replaced {
+        let r = Replaced { change, now, imported: imported.clone(), why, grown: None };
+        let grown = if r.grew().is_some() { None } else { old.and_then(Replaced::grew).map(|g| Box::new(g.clone())) };
+        Replaced { grown, ..r }
+    }
+    /// The recording that was imported, as far as it grew while it was written. None: it never did.
+    pub fn grew(&self) -> Option<&MediaInfo> {
+        let grows = self.change == Change::Grown && !matches!(self.imported.pictures(), Pictures::Run { .. });
+        if grows { Some(&self.now) } else { self.grown.as_deref() }
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, remote = "Self")]
@@ -367,6 +384,8 @@ pub struct MediaItem {
     #[serde(skip_serializing_if = "Option::is_none")] pub original: Option<ClipRef>,
     /// And where that begins in it, after its handle (before the beginning, when the file was cut since); None: of an older file, in the middle.
     #[serde(skip_serializing_if = "Option::is_none")] pub original_in: Option<Time>,
+    /// A photo that is in no album: as it was developed when it left the last one (`edit::spread_photos`), in a frame of 2160 by 2160.
+    #[serde(skip_serializing_if = "Option::is_none")] pub photo: Option<ClipRef>,
     /// Versions of a grade that clips of it share (`Clip::shared` names one): the same for all of them, keyframes in the time of the source.
     #[serde(skip_serializing_if = "Vec::is_empty")] pub grades: Vec<Arc<Grade>>,
     /// The one that clips begin with that are made of it; "" = none.
@@ -375,6 +394,9 @@ pub struct MediaItem {
     #[serde(skip_serializing_if = "dflt")] pub mattes: Vec<crate::mattes::Attached>,
     /// It came out of a watched folder before it was whole, and was taken up again when it was.
     #[serde(skip_serializing_if = "Option::is_none")] pub grew: Option<Grew>,
+    /// The file is still being written (a recording that goes on, a transfer): what is added to it is taken up as it comes, as length and
+    /// pictures, without being told as another file.
+    #[serde(skip_serializing_if = "dflt")] pub growing: bool,
     #[serde(skip)] pub offline: bool,
     /// Nothing lies under `proxy_path`. Of this session, like `offline`.
     #[serde(skip)] pub proxy_gone: bool,
@@ -384,7 +406,7 @@ pub struct MediaItem {
 /// What this session found under the path is no difference between two states of the work: what was imported is compared.
 impl PartialEq for MediaItem {
     fn eq(&self, o: &MediaItem) -> bool {
-        let MediaItem { id, name, path, bin, label, flags, rating, notes, keywords, mark_in, mark_out, sound_in, sound_out, color_space_override, range_override, exposure, pipeline, channel_mode, channel_order, synced, proxy_path, decode, order, transcripts, measured, fields, good, limit, original, original_in, grades, default_grade, mattes, grew, offline, proxy_gone, info: _, replaced: _ } = self;
+        let MediaItem { id, name, path, bin, label, flags, rating, notes, keywords, mark_in, mark_out, sound_in, sound_out, color_space_override, range_override, exposure, pipeline, channel_mode, channel_order, synced, proxy_path, decode, order, transcripts, measured, fields, good, limit, original, original_in, photo, grades, default_grade, mattes, grew, growing, offline, proxy_gone, info: _, replaced: _ } = self;
         self.imported() == o.imported()
             && *id == o.id
             && *name == o.name
@@ -416,10 +438,12 @@ impl PartialEq for MediaItem {
             && *limit == o.limit
             && *original == o.original
             && *original_in == o.original_in
+            && *photo == o.photo
             && *grades == o.grades
             && *default_grade == o.default_grade
             && *mattes == o.mattes
             && *grew == o.grew
+            && *growing == o.growing
             && *offline == o.offline
             && *proxy_gone == o.proxy_gone
     }
@@ -429,7 +453,8 @@ impl Serialize for MediaItem {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match &self.replaced {
             None => MediaItem::serialize(self, s),
-            Some(r) => MediaItem::serialize(&MediaItem { info: r.imported.clone(), replaced: None, ..self.clone() }, s),
+            // (a recording that grew while it was written is what it grew into: media-growing)
+            Some(_) => MediaItem::serialize(&MediaItem { info: self.recording().clone(), replaced: None, ..self.clone() }, s),
         }
     }
 }
@@ -463,6 +488,8 @@ impl MediaItem {
     }
     /// The facts of the file that was imported.
     pub fn imported(&self) -> &MediaInfo { self.replaced.as_ref().map_or(&self.info, |r| &r.imported) }
+    /// The facts of the recording that was imported, as far as it is known: of one that grew while it was written what it grew into.
+    pub fn recording(&self) -> &MediaInfo { self.replaced.as_ref().map_or(&self.info, |r| r.grew().unwrap_or(&r.imported)) }
     /// What was found under the path, or that it is what was imported.
     pub fn becomes(&mut self, r: Option<Arc<Replaced>>) {
         self.info = match &r {
@@ -579,6 +606,9 @@ pub struct Window {
     #[serde(skip_serializing_if = "Option::is_none")] pub outline: Option<Outline>,
     /// Matte: what was mended by hand, in this order.
     #[serde(skip_serializing_if = "dflt")] pub paint: Vec<Arc<MaskStroke>>,
+    /// It lies on the picture and goes with it, however that lies in the frame; its numbers are shares of the picture. The shape (width over height) of the one that it was
+    /// drawn on: in one of another shape it is at the same place of it. 0: it stands in the frame. (An outline is of the picture always.)
+    #[serde(skip_serializing_if = "dflt")] pub on_picture: f32,
     /// Unknown: what the file says.
     #[serde(skip)] pub raw: Option<Arc<serde_json::Value>>,
 }
@@ -592,6 +622,8 @@ pub struct MaskStroke {
     pub radius: f32, pub soft: f32,
     /// The source frame it was painted in, and those it is for: in the others it goes along with the mask.
     pub frame: i64, pub first: i64, pub last: i64,
+    /// In the window of a group: of whose picture it is (0: whichever is there).
+    #[serde(skip_serializing_if = "dflt")] pub media: Id,
     pub points: Vec<[f32; 2]>,
 }
 impl MaskStroke {
@@ -599,7 +631,7 @@ impl MaskStroke {
     pub const MOST: usize = 512;
     pub const POINTS: usize = 2048;
 }
-impl Default for MaskStroke { fn default() -> Self { MaskStroke { erase: false, radius: 0.02, soft: 0.5, frame: 0, first: 0, last: 0, points: vec![] } } }
+impl Default for MaskStroke { fn default() -> Self { MaskStroke { erase: false, radius: 0.02, soft: 0.5, frame: 0, first: 0, last: 0, media: 0, points: vec![] } } }
 /// What a segmentation looks for.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", remote = "Self")]
@@ -615,6 +647,12 @@ pub enum OutlineOf {
     Faces,
     /// The points of a surface that bends, from `quad` in `frame` on.
     Surface,
+    /// Parts of everybody's face, or of the one at `at`.
+    FaceSkin,
+    Eyes,
+    Brows,
+    Lips,
+    Teeth,
 }
 /// The subject of a matte window in the frames of its clip's media.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -720,7 +758,8 @@ impl<'de> Deserialize<'de> for Window {
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", remote = "Self")]
-pub enum NodeType { #[default] Corrector, Parallel, Layer, Splitter, Combiner, Fx, Transform }
+pub enum NodeType { #[default] Corrector, Parallel, Layer, Splitter, Combiner, Fx, Transform, /// A graph in one node (`edit::compound`): its nodes stand `inside` it.
+    Compound }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Node {
@@ -758,8 +797,13 @@ pub struct Node {
     #[serde(skip_serializing_if = "dflt")] pub shared_at: Time,
     /// A shared one that cannot be changed.
     #[serde(skip_serializing_if = "dflt")] pub locked: bool,
+    /// The compound node (or the layer, `Grade::layers`) whose graph it is a part of; 0 = the first graph. Its inputs and its key are of that graph,
+    /// where 0 is what goes into the compound (of a layer: the source).
+    #[serde(skip_serializing_if = "dflt")] pub inside: Id,
+    /// Of a compound node: the node of its graph whose picture comes out of it; 0 = what goes in.
+    #[serde(skip_serializing_if = "dflt")] pub output: Id,
 }
-impl Default for Node { fn default() -> Self { Node { id: 0, kind: NodeType::Corrector, label: String::new(), color: LabelColor::None, enabled: true, held: false, pos: [0.0; 2], inputs: vec![0], key_in: 0, params: ParamSet::default(), curves: Curves::default(), shapes: vec![], windows: vec![], lut: String::new(), lut_mix: 1.0, fx: String::new(), strokes: vec![], warp: vec![], shared: String::new(), shared_at: Time::ZERO, locked: false } } }
+impl Default for Node { fn default() -> Self { Node { id: 0, kind: NodeType::Corrector, label: String::new(), color: LabelColor::None, enabled: true, held: false, pos: [0.0; 2], inputs: vec![0], key_in: 0, params: ParamSet::default(), curves: Curves::default(), shapes: vec![], windows: vec![], lut: String::new(), lut_mix: 1.0, fx: String::new(), strokes: vec![], warp: vec![], shared: String::new(), shared_at: Time::ZERO, locked: false, inside: 0, output: 0 } } }
 impl Window {
     /// Its points at a moment. Of two outlines with as many points each goes its way; of others the nearer one is there.
     pub fn points_at(&self, t: Time) -> std::borrow::Cow<'_, [[f32; 2]]> {
@@ -789,7 +833,7 @@ impl Node {
             }
         }
     }
-    pub fn schema(&self) -> &'static ParamSchema { match self.kind { NodeType::Parallel | NodeType::Layer => schemas::layer(), NodeType::Transform => schemas::transform_node(), NodeType::Fx => schemas::video_fx(&self.fx).unwrap_or(schemas::node()), _ => schemas::node() } }
+    pub fn schema(&self) -> &'static ParamSchema { match self.kind { NodeType::Parallel | NodeType::Layer | NodeType::Compound => schemas::layer(), NodeType::Transform => schemas::transform_node(), NodeType::Fx => schemas::video_fx(&self.fx).unwrap_or(schemas::node()), _ => schemas::node() } }
 }
 /// Of which colours a warp is: hue and saturation, or chroma along an axis and lightness.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -819,8 +863,22 @@ pub struct Grade {
     #[serde(skip_serializing_if = "dflt")] pub pipeline: ColorPipeline,
     /// Switched off as a whole: `Node::held` says which nodes that took.
     #[serde(skip_serializing_if = "dflt")] pub off: bool,
+    /// Graphs over the first one, from below: compound nodes that read the source as it does, each laid over what is below it by its blend and
+    /// opacity and where its key is, as a layer mixer does (`edit::compound`).
+    #[serde(skip_serializing_if = "dflt")] pub layers: Vec<Id>,
 }
 impl Grade {
+    /// Every id of its own nodes that it holds: theirs, what they read, where they stand, what comes out of them, its output and its layers.
+    pub fn map_ids(&mut self, mut to: impl FnMut(Id) -> Id) {
+        self.output = to(self.output);
+        self.layers.iter_mut().for_each(|l| *l = to(*l));
+        for n in &mut self.nodes {
+            (n.id, n.key_in, n.inside, n.output) = (to(n.id), to(n.key_in), to(n.inside), to(n.output));
+            n.inputs.iter_mut().for_each(|i| *i = to(*i));
+        }
+    }
+    /// One graph of nodes, without compounds and layers: what the renderer reads.
+    pub fn is_flat(&self) -> bool { self.layers.is_empty() && self.nodes.iter().all(|n| n.kind != NodeType::Compound) }
     pub fn node(&self, id: Id) -> Option<&Node> { self.nodes.iter().find(|n| n.id == id) }
     pub fn node_mut(&mut self, id: Id) -> Option<&mut Node> { self.nodes.iter_mut().find(|n| n.id == id) }
     /// One node by itself: what the whole grade remembers of it is no longer true.
@@ -873,7 +931,9 @@ pub struct GradeGroup { pub id: Id, pub name: String, pub pre: Option<Arc<Grade>
     /// Which of them is in use.
     #[serde(skip_serializing_if = "dflt")] pub version: String,
     /// Effects of its clips, after their own. Their keyframes are in the time of the timeline.
-    #[serde(skip_serializing_if = "dflt")] pub fx: Vec<Effect> }
+    #[serde(skip_serializing_if = "dflt")] pub fx: Vec<Effect>,
+    /// Photographs that were made one set: the white balance (kelvin, tint) that their camera RAW was given then.
+    #[serde(skip_serializing_if = "Option::is_none")] pub white: Option<[f32; 2]> }
 /// What a group grades its clips with, under a name.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -894,7 +954,18 @@ pub struct Marker { pub id: Id, pub t: Time, #[serde(skip_serializing_if = "dflt
     #[serde(skip_serializing_if = "dflt")] pub shapes: Vec<crate::records::Drawing>,
     /// A chapter of the film begins here (markers of timelines only).
     #[serde(skip_serializing_if = "dflt")] pub chapter: Option<Chapter>,
+    /// A line to be spoken again (ADR) over the range of the marker: its name is the number of the cue, its note the line (markers of timelines only).
+    #[serde(skip_serializing_if = "dflt")] pub cue: Option<Cue>,
     #[serde(skip_serializing_if = "Option::is_none")] pub others: Others }
+/// What a marker says as a cue of ADR.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cue {
+    /// Who speaks it.
+    #[serde(skip_serializing_if = "dflt")] pub character: String,
+    /// The cue that it was copied from, with its timeline: what was recorded for that one was recorded for it.
+    #[serde(skip_serializing_if = "dflt")] pub of: Id,
+}
 /// What other applications keep in an interchange file about an object (`{"item": {their name: …}}`; of a clip also "media", of a timeline also
 /// "stack"): handed on to the next one as it is, and without any effect here.
 pub type Others = Option<Arc<serde_json::Value>>;
@@ -1058,6 +1129,14 @@ pub struct Slot {
     /// What the file says.
     pub value: String,
 }
+/// Where a connected clip hangs on a clip of the primary storyline: that clip, and the moment of its content (its local time, `Clip::local_time`) at which
+/// the connected clip begins. `to` 0: none.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Connection {
+    pub to: Id,
+    pub at: Time,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Clip {
@@ -1082,6 +1161,8 @@ pub struct Clip {
     #[serde(skip_serializing_if = "dflt")] pub burn: crate::burns::Burn,
     /// Multicam: nested video track index.
     #[serde(skip_serializing_if = "dflt")] pub angle: u32,
+    /// In a gapless timeline (`Sequence::gapless`): the clip of the primary storyline that it moves with (`edit::gapless`).
+    #[serde(skip_serializing_if = "dflt")] pub connected: Connection,
     /// Multicam: how its own grade meets that of its angle, and whether it is set aside (kept, not seen: the angle's alone).
     #[serde(skip_serializing_if = "dflt")] pub angle_grade: AngleGrade,
     #[serde(skip_serializing_if = "dflt")] pub grade_off: bool,
@@ -1164,7 +1245,7 @@ pub struct Clip {
 }
 impl Default for Clip {
     fn default() -> Self {
-        Clip { id: 0, link: 0, kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, runs: vec![], stream: 0, conform_lock: false, input: Default::default(), burn: Default::default(), angle: 0, angle_grade: AngleGrade::Over, grade_off: false, takes: vec![], take: 0, name: String::new(), enabled: true, off_with: 0, label: LabelColor::None, flags: vec![], note: String::new(), role: String::new(), start: Time::ZERO, dur: Time::ZERO, src_in: Time::ZERO, speed: 1.0, reverse: false, freeze: false, preserve_pitch: true, retime: RetimeMode::Nearest, flow: Flow::default(), remap: vec![], key_origin: Time::ZERO, video: ParamSet::default(), fx: vec![], grade: None, versions: vec![], shared: String::new(), group: 0, trims: vec![], gen_params: ParamSet::default(), generator: String::new(), stabilization: None, audio: ParamSet::default(), afx: vec![], channel_mode: 0, channel_order: vec![], fade_in: Time::ZERO, fade_out: Time::ZERO, fade_in_part: Beyond::default(), fade_out_part: Beyond::default(), life: Beyond::default(), head: None, tail: None, keys_go: KeysGo::Content, keys_from: None, markers: vec![], data: None, words: vec![], others: None }
+        Clip { id: 0, link: 0, kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, runs: vec![], stream: 0, conform_lock: false, input: Default::default(), burn: Default::default(), connected: Connection::default(), angle: 0, angle_grade: AngleGrade::Over, grade_off: false, takes: vec![], take: 0, name: String::new(), enabled: true, off_with: 0, label: LabelColor::None, flags: vec![], note: String::new(), role: String::new(), start: Time::ZERO, dur: Time::ZERO, src_in: Time::ZERO, speed: 1.0, reverse: false, freeze: false, preserve_pitch: true, retime: RetimeMode::Nearest, flow: Flow::default(), remap: vec![], key_origin: Time::ZERO, video: ParamSet::default(), fx: vec![], grade: None, versions: vec![], shared: String::new(), group: 0, trims: vec![], gen_params: ParamSet::default(), generator: String::new(), stabilization: None, audio: ParamSet::default(), afx: vec![], channel_mode: 0, channel_order: vec![], fade_in: Time::ZERO, fade_out: Time::ZERO, fade_in_part: Beyond::default(), fade_out_part: Beyond::default(), life: Beyond::default(), head: None, tail: None, keys_go: KeysGo::Content, keys_from: None, markers: vec![], data: None, words: vec![], others: None }
     }
 }
 /// d * |speed| rounded up (exact for rational speeds). Every source position is rounded this one way: a frame that starts exactly at
@@ -1364,6 +1445,9 @@ pub struct Sequence {
     #[serde(skip_serializing_if = "dflt")] pub drop_frame: bool,
     #[serde(skip_serializing_if = "dflt")] pub bin: Id,
     #[serde(skip_serializing_if = "dflt")] pub multicam: bool,
+    /// The first video track is a primary storyline without gaps, and clips of the other tracks move with the clip of it that they are connected to
+    /// (`edit::gapless`).
+    #[serde(skip_serializing_if = "dflt")] pub gapless: bool,
     /// Multicam: what its clips sound like when their angle changes, and the angle that is heard all the time.
     #[serde(skip_serializing_if = "dflt")] pub angle_sound: AngleSound,
     #[serde(skip_serializing_if = "dflt")] pub sound_angle: u32,
@@ -1437,7 +1521,7 @@ pub struct Sequence {
 }
 /// Timelines inside timelines, counted from the one that is played.
 pub const MAX_NESTING: usize = 9;
-impl Default for Sequence { fn default() -> Self { Sequence { id: 0, name: "Timeline 1".into(), rate: FrameRate::default(), width: 3840, height: 2160, sample_rate: 48000, start_tc: Time::ZERO, drop_frame: false, bin: 0, multicam: false, angle_sound: AngleSound::Locked, sound_angle: 0, auto: false, off: false, decompose: false, album: false, sphere: false, stereo: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], mark_in: None, mark_out: None, sound_in: None, sound_out: None, grade: None, fx: vec![], sizing: ParamSet::default(), master: ParamSet::default(), master_fx: vec![], master_muted: false, main_format: Default::default(), automation_follows: false, guides: vec![], markers_stay: false, position_lock: false, buses: vec![], vcas: vec![], linked: vec![], folders: vec![], script: String::new(), notes: String::new(), scaling: 0, pixels: None, output: String::new(), peak_nits: None, target: String::new(), trims: vec![], loudness: None, true_peak: None, others: None } } }
+impl Default for Sequence { fn default() -> Self { Sequence { id: 0, name: "Timeline 1".into(), rate: FrameRate::default(), width: 3840, height: 2160, sample_rate: 48000, start_tc: Time::ZERO, drop_frame: false, bin: 0, gapless: false, multicam: false, angle_sound: AngleSound::Locked, sound_angle: 0, auto: false, off: false, decompose: false, album: false, sphere: false, stereo: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], mark_in: None, mark_out: None, sound_in: None, sound_out: None, grade: None, fx: vec![], sizing: ParamSet::default(), master: ParamSet::default(), master_fx: vec![], master_muted: false, main_format: Default::default(), automation_follows: false, guides: vec![], markers_stay: false, position_lock: false, buses: vec![], vcas: vec![], linked: vec![], folders: vec![], script: String::new(), notes: String::new(), scaling: 0, pixels: None, output: String::new(), peak_nits: None, target: String::new(), trims: vec![], loudness: None, true_peak: None, others: None } } }
 impl Sequence {
     /// Effects of the picture that are no clip's: of its tracks, and of all of it.
     pub fn picture_fx(&self) -> impl Iterator<Item = &Effect> { self.video.iter().flat_map(|t| &t.fx).chain(&self.fx) }
@@ -1547,6 +1631,10 @@ pub struct ColorSettings {
     #[serde(skip_serializing_if = "dflt")] pub viewer_lut: String,
     #[serde(skip_serializing_if = "dflt")] pub feed_lut: String,
     #[serde(skip_serializing_if = "dflt")] pub scopes_lut: String,
+    /// Broadcast safe: "" (off) | "nominal" | "preferred" (`pn_color::legal::RANGES`): what lies outside of it is brought inside at the output.
+    #[serde(skip_serializing_if = "dflt")] pub broadcast_safe: String,
+    /// The viewers stripe what the limit brings inside.
+    #[serde(skip_serializing_if = "dflt")] pub broadcast_show: bool,
 }
 impl ColorSettings {
     /// What `color_manage` and the Inspector call them.
@@ -1556,7 +1644,7 @@ impl ColorSettings {
     pub fn monitor_lut(&self, surface: &str) -> Option<&String> { match surface { "viewer" => Some(&self.viewer_lut), "feed" => Some(&self.feed_lut), "scopes" => Some(&self.scopes_lut), _ => None } }
     pub fn monitor_lut_mut(&mut self, surface: &str) -> Option<&mut String> { match surface { "viewer" => Some(&mut self.viewer_lut), "feed" => Some(&mut self.feed_lut), "scopes" => Some(&mut self.scopes_lut), _ => None } }
 }
-impl Default for ColorSettings { fn default() -> Self { ColorSettings { working: "davinci-intermediate".into(), output: "rec709-g24".into(), peak_nits: 100.0, paper_white: 203.0, drt: "pounce".into(), contrast: 1.0, defaults: ColorPipeline { mode: PipelineMode::Managed, ..Default::default() }, gamut_limit: String::new(), white: String::new(), gamut_compress: false, sdr_to_hdr: String::new(), hdr_to_sdr: String::new(), ocio: String::new(), ocio_display: String::new(), ocio_view: String::new(), ocio_looks: String::new(), viewer_lut: String::new(), feed_lut: String::new(), scopes_lut: String::new() } } }
+impl Default for ColorSettings { fn default() -> Self { ColorSettings { working: "davinci-intermediate".into(), output: "rec709-g24".into(), peak_nits: 100.0, paper_white: 203.0, drt: "pounce".into(), contrast: 1.0, defaults: ColorPipeline { mode: PipelineMode::Managed, ..Default::default() }, gamut_limit: String::new(), white: String::new(), gamut_compress: false, sdr_to_hdr: String::new(), hdr_to_sdr: String::new(), ocio: String::new(), ocio_display: String::new(), ocio_view: String::new(), ocio_looks: String::new(), viewer_lut: String::new(), feed_lut: String::new(), scopes_lut: String::new(), broadcast_safe: String::new(), broadcast_show: false } } }
 /// `matches`: color-space id, or "model:<camera model>" (case-insensitive substring).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]

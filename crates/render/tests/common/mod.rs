@@ -862,6 +862,7 @@ pub fn found_active(id: &str) -> Option<serde_json::Value> {
         "face" => json!({"smooth": 80, "forehead": 60, "lips_amount": 100, "eyes_size": 60, "slim": 60}),
         "surface" => json!({"track": surface_track(), "show_mesh": true}),
         "dead_pixels" => json!({"map": "[[30, 30], [100, 60], [200, 90]]", "size": 4}),
+        "retouch" => json!({"spots": r#"[{"id":1,"how":"clone","points":[[0.4,0.4]],"radius":0.15,"soft":0.3,"from":[0.3,0.2],"amount":1}]"#}),
         _ => return None,
     })
 }
@@ -1069,3 +1070,14 @@ const FONT: [u8; 95 * 5] = [
     0xfc,0x18,0x24,0x24,0x18, 0x18,0x24,0x24,0x18,0xfc, 0x7c,8,4,4,8, 0x48,0x54,0x54,0x54,0x24, 4,4,0x3f,0x44,0x24, 0x3c,0x40,0x40,0x20,0x7c, 0x1c,0x20,0x40,0x20,0x1c, 0x3c,0x40,0x30,0x40,0x3c, 0x44,0x28,0x10,0x28,0x44, 0x4c,0x90,0x90,0x90,0x7c,
     0x44,0x64,0x54,0x4c,0x44, 0,8,0x36,0x41,0, 0,0,0x77,0,0, 0,0x41,0x36,8,0, 2,1,2,4,2,
 ];
+/// A small deep picture in a file of its own (for what has an input of deep pictures): two samples in every pixel, the nearer half as light on the left.
+pub fn deep_file() -> String {
+    static F: OnceLock<String> = OnceLock::new();
+    F.get_or_init(|| {
+        let d = pn_media::DeepPicture::of(32, 18, |i, j| vec![(2.0, 2.0, [0.3, 0.2 + j as f32 * 0.02, 0.1, if i < 16 { 0.5 } else { 0.8 }]), (5.0, 6.0, [0.1, 0.4, 0.6, 0.9])]);
+        let f = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("deep-{}.exr", std::process::id()));
+        std::fs::write(&f, pn_media::encode_deep(&d, true)).unwrap();
+        f.to_string_lossy().into_owned()
+    })
+    .clone()
+}

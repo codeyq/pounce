@@ -11,6 +11,7 @@ pub const STRINGS: &[Entry] = &[
         "Level meters stand beside the timeline, which this page does not show",
         "电平显示在时间线旁，此页面没有时间线",
     ),
+    ("layout.no_time_here", "Photos have no timeline and no sound", "照片没有时间线和声音"),
     ("layout.only_color", "Only on the Color page", "仅在调色页"),
     ("layout.last_page", "One page stays", "至少保留一个页面"),
     ("layout.all_pages", "Every page is shown", "所有页面都已显示"),
@@ -159,12 +160,12 @@ pub const BESIDE_W: f32 = 420.0;
 /// Panels at home in a dock, in tab order.
 pub fn home(d: Dock) -> &'static [PanelId] {
     match d {
-        "ME1" | "ME2" | "ME4" | "ED1" => &[Browser],
-        "ME3" | "ED2" | "CO2" | "AU2" | "DE2" => &[Viewer],
-        "ME5" | "ED4" | "CO5" | "DE3" => &[Inspector],
+        "ME1" | "ME2" | "ME4" | "ED1" | "PH1" => &[Browser],
+        "ME3" | "ED2" | "CO2" | "AU2" | "DE2" | "PH2" => &[Viewer],
+        "ME5" | "ED4" | "CO5" | "DE3" | "PH3" => &[Inspector],
         "ED6" | "AU1" | "DE4" => &[Timeline],
         "ED7" => &[Meters],
-        "CO1" => &[Shots],
+        "CO1" | "PH4" => &[Shots],
         "CO3" => &[Nodes],
         "CO4" => &[Scopes],
         "CO7" => &[Keyframes],
@@ -184,6 +185,7 @@ pub fn home_dock(page: Page, p: PanelId) -> Option<Dock> {
         Page::Color => &["CO1", "CO2", "CO3", "CO4", "CO5", "CO7"],
         Page::Audio => &["AU1", "AU2", "AU3", "AU4", "AU5"],
         Page::Deliver => &["DE1", "DE2", "DE3", "DE4"],
+        Page::Photo => &["PH1", "PH2", "PH3", "PH4"],
     };
     docks.iter().copied().find(|d| home(d).contains(&p))
 }
@@ -191,10 +193,12 @@ pub fn home_dock(page: Page, p: PanelId) -> Option<Dock> {
 pub fn guest_dock(page: Page, p: PanelId) -> Option<Dock> {
     let row = match (p.side(), p) {
         (_, Shots | Viewer) => return None,
+        // (photos have no time)
+        (_, Timeline | Mixer | Keyframes | Loudness) if page == Page::Photo => return None,
         (_, Meters) => return matches!(page, Page::Audio | Page::Deliver).then_some("MG"),
-        (Where::Left, _) => ["ME1", "ED1", "CG1", "AG1", "DE1"],
-        (Where::Right, _) => ["ME5", "ED4", "CO3", "AU3", "DE3"],
-        _ => ["ME4", "ED6", "CG2", "AU4", "DE4"],
+        (Where::Left, _) => ["ME1", "ED1", "CG1", "AG1", "DE1", "PH1"],
+        (Where::Right, _) => ["ME5", "ED4", "CO3", "AU3", "DE3", "PH3"],
+        _ => ["ME4", "ED6", "CG2", "AU4", "DE4", "PH4"],
     };
     Some(row[page as usize])
 }
@@ -224,6 +228,9 @@ fn pane(d: Dock) -> Option<(&'static str, usize)> {
         "DE1" => ("deliver.main", 0),
         "DE3" => ("deliver.main", 2),
         "DE4" => ("deliver.rows", 1),
+        "PH1" => ("photo.main", 0),
+        "PH3" => ("photo.main", 2),
+        "PH4" => ("photo.rows", 1),
         _ => return None,
     })
 }
@@ -340,6 +347,7 @@ pub fn reason(page: Page, p: PanelId) -> Option<&'static str> {
     match (home_dock(page, p), p) {
         (Some(d), _) if pane(d).is_none() && !SHARED.contains(&(page, d)) => Some(tr("layout.page_needs").text),
         (None, Meters) if guest_dock(page, Meters).is_none() => Some(tr("layout.no_timeline_here").text),
+        (None, Timeline | Mixer | Keyframes | Loudness) if page == Page::Photo => Some(tr("layout.no_time_here").text),
         (None, Shots) => Some(tr("layout.only_color").text),
         _ => None,
     }
@@ -462,7 +470,7 @@ pub fn hide_page(ui: &mut Ui, p: Page, on: bool) -> Result<(), &'static str> {
     Ok(())
 }
 /// Page whose guests a page shows: for tests.
-pub fn pages() -> [Page; 5] {
+pub fn pages() -> [Page; 6] {
     PAGES
 }
 

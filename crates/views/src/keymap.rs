@@ -17,7 +17,7 @@ fn now(k: &Keys, id: &str) -> Vec<String> {
     k.get(id).cloned().unwrap_or_else(|| keysets::delivered(id))
 }
 fn label(k: &str) -> String {
-    Shortcut::parse(k).map_or_else(|| k.to_string(), |s| s.label())
+    Shortcut::parse(k).map_or_else(|| k.to_string(), |s| s.label_in(Lang::En))
 }
 fn known(id: &str) -> Result<&'static CmdDef> {
     let d = registry::CMDS.iter().find(|d| d.id == id);
@@ -65,7 +65,7 @@ fn get(p: &Prefs, a: &Value) -> Result<Value> {
 /// What a key is called by those who write it.
 fn one(k: &str) -> Result<String> {
     let s = Shortcut::parse(k).with_context(|| format!("'{k}' is not a key: write it like cmd+shift+b, f5, space or comma"))?;
-    ensure!(!reserved(&s), "{} belongs to the system. Nothing was changed", s.label());
+    ensure!(!reserved(&s), "{} belongs to the system. Nothing was changed", s.label_in(Lang::En));
     Ok(key_text(&s))
 }
 fn wanted(id: &str, v: &Value) -> Result<Vec<String>> {
@@ -143,6 +143,8 @@ fn import(a: &Value) -> Result<Keys> {
     twice(&out, name)?;
     Ok(keysets::settled(&out).1)
 }
+/// Commands that open an input of this Mac.
+pub const LISTEN: [&str; 3] = ["audio.record", "audio.recordCue", "capture.record"];
 /// A call: the settings as they are afterwards, when it changes them, and the answer.
 pub fn call(p: &Prefs, a: &Value) -> Result<(Option<Prefs>, Value)> {
     let keys = match a["op"].as_str().unwrap_or("") {
@@ -158,6 +160,11 @@ pub fn call(p: &Prefs, a: &Value) -> Result<(Option<Prefs>, Value)> {
     for d in registry::CMDS {
         let (from, to) = (now(&p.keys, d.id), now(&keys, d.id));
         if from != to {
+            // what comes by a call, or in a file, puts no microphone under a key of the person (the delivered sets are nobody's doing)
+            let new = to.iter().any(|k| !from.contains(k));
+            // (nor what they have kept as a macro, which may do the same)
+            let runs = crate::macros::SLOTS.contains(&d.id);
+            ensure!(a["hand"] != false || a["op"] == "preset" || !new || !(runs || LISTEN.contains(&d.id)), "{} {}: only the person at this Mac gives it a key, in Shortcuts. Nothing was changed", d.id, if runs { "runs a macro" } else { "records" });
             changed.insert(d.id.into(), json!({"from": from, "to": to}));
             // another command has it now
             for k in from.iter().filter(|k| !to.contains(k) && !given.iter().any(|g| *g == d.id)) {

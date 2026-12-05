@@ -38,7 +38,12 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("meta", "name=value of what the file says: meta:iso=800, meta:lens=sigma"),
     ("person", "who speaks, by the names of its transcripts, or is seen and was named; yes, no: anybody who is named"),
     ("sound", "what is heard: speech, music, crowd, effects, silence (a quarter of it or most); yes, no: listened to"),
+    ("edited", "photo that was developed: yes, no"),
+    ("set", "photos that are developed with it: yes, no, a number"),
+    ("album", "album that it is in; yes, no"),
 ];
+/// Fields that albums answer (`Around::edited`, `set`, `albums`).
+const ALBUMS: [&str; 3] = ["edited", "set", "album"];
 /// Kinds of sound that a search asks for.
 const SOUNDS: [&str; 7] = ["speech", "music", "crowd", "effects", "silence", "yes", "no"];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -100,7 +105,9 @@ impl Rule {
             Some(t) if !t.is_empty() => (true, t),
             _ => (false, tok),
         };
-        let hit = tok.split_once(':').and_then(|(k, v)| FIELDS.iter().find(|f| f.0 == k.to_lowercase()).map(|f| (f.0, v)));
+        // (key: and keyword:, cam: and camera:)
+        let named = |k: &str| FIELDS.iter().find(|f| f.0 == k).or_else(|| FIELDS.iter().find(|f| f.1 == k));
+        let hit = tok.split_once(':').and_then(|(k, v)| Some((named(&k.to_lowercase())?.0, v)));
         Some(match hit {
             Some((field, v)) => {
                 let (op, v) = OPS.iter().find_map(|(p, _)| v.strip_prefix(p).map(|v| (*p, v))).unwrap_or(("", v));
@@ -230,6 +237,12 @@ pub struct Around<'a> {
     pub more: &'a str,
     /// The flags that are seen, where others count besides those of the item (a clip of it).
     pub flags: Option<&'a [LabelColor]>,
+    /// A photo that was developed, how many are developed together with it (with itself), and the names of the albums that it is in, one a line.
+    pub edited: bool,
+    /// Switched off in its album: rejected there.
+    pub off: bool,
+    pub set: usize,
+    pub albums: &'a str,
 }
 /// Something that can be seen.
 fn seen(c: char) -> bool {
@@ -298,7 +311,7 @@ fn tokens(s: &str) -> Vec<Tok> {
 pub const CODECS: &[&str] = &[
     "aac", "ac3", "ac4", "aes3_d10", "aic", "alac", "alaw", "amr", "apac", "apv", "arriraw", "av1", "braw", "canon_raw", "cineform", "cinemadng", "dnxhd", "dts", "dv", "eac3", "ffv1", "flac", "h264", "hap", "hevc", "iamf", "ima4", "image", "jpeg2000",
     "legacy_video", "mjpeg", "mp2", "mp3", "mpeg1", "mpeg2", "mpeg4", "mpegh", "mulaw", "opus", "pcm", "png", "prores_422", "prores_422_hq", "prores_422_lt", "prores_422_proxy", "prores_4444", "prores_4444_xq", "prores_raw", "prores_raw_hq",
-    "raw_video", "truehd", "unknown", "usac", "uyvy", "v210", "vorbis", "vp8", "vp9", "vvc", "xocn", "yuyv",
+    "qtrle", "raw_video", "truehd", "unknown", "usac", "uyvy", "v210", "vorbis", "vp8", "vp9", "vvc", "xocn", "yuyv",
 ];
 /// Some codec can be meant by this.
 pub fn codec_known(v: &str) -> bool {
@@ -326,7 +339,8 @@ impl Query {
                 "rating" => number() || word(&["reject", "rejected", "x"]),
                 "used" => number() || word(&["yes", "true", "no", "false"]),
                 "kind" => word(&["video", "audio", "sound", "still", "image"]),
-                "offline" | "proxy" | "log" => word(&["yes", "no", "1", "0", "true", "false", "是", "否"]),
+                "offline" | "proxy" | "log" | "edited" => word(&["yes", "no", "1", "0", "true", "false", "是", "否"]),
+                "set" => number() || word(&["yes", "no"]),
                 "sound" => SOUNDS.iter().any(|s| *s == v),
                 "date" => date_like(v),
                 "meta" => v.contains('='),
@@ -382,6 +396,10 @@ impl Query {
     }
     pub fn is_empty(&self) -> bool {
         self.root.is_empty()
+    }
+    /// It asks what only albums know: whoever answers finds that out first.
+    pub fn asks_albums(&self) -> bool {
+        self.terms().iter().any(|t| t.field.is_some_and(|f| ALBUMS.contains(&FIELDS[f].0)))
     }
     pub fn matches(&self, m: &MediaItem, a: &Around) -> bool {
         self.root.iter().all(|n| n.holds(&|t| t.hit(m, a)))
@@ -575,7 +593,7 @@ impl Term {
             "flag" => flagged(v, a.flags.unwrap_or(&m.flags)),
             "label" => label(m) == v || (v == "any" && m.label != LabelColor::None),
             "rating" => {
-                if matches!(v, "reject" | "rejected" | "x") { m.rating < 0 } else { num(self.op, m.rating as f64, v) }
+                if matches!(v, "reject" | "rejected" | "x") { m.rating < 0 || a.off } else { num(self.op, m.rating as f64, v) }
             }
             "used" => {
                 if matches!(v, "yes" | "true") { a.used > 0 } else if matches!(v, "no" | "false") { a.used == 0 } else { num(self.op, a.used as f64, v) }
@@ -604,6 +622,15 @@ impl Term {
                 v => meta("sound.kind") == v || share_of(meta("sound.heard"), v).is_some_and(|s| s >= 25.0),
             },
             "good" => m.good == yes(v),
+            "edited" => a.edited == yes(v),
+            "set" => match v {
+                "yes" | "no" => (a.set > 1) == yes(v),
+                v => num(self.op, a.set as f64, v),
+            },
+            "album" => match v {
+                "yes" | "no" => !a.albums.is_empty() == yes(v),
+                v => a.albums.lines().any(|n| has(n, v)),
+            },
             "sub" => m.limit.is_some() == yes(v),
             // a scene is the whole word: "1" is not "12"
             k @ ("scene" | "shot" | "take") => match (self.op, m.field(k)) {
@@ -704,6 +731,9 @@ mod tests {
             ("cam:=nikon", false),
             ("note:=golden", false),
             ("key:=沙丘", true),
+            ("keyword:沙丘", true),
+            ("keyword:snow", false),
+            ("camera:zf", true),
             ("bin:=\"day 01\"", true),
             ("flag:pink", true),
             ("flag:green flag:pink", true),

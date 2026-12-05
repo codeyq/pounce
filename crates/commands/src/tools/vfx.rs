@@ -179,6 +179,10 @@ fn reach(c: &Clip, m: &MediaItem, rate: FrameRate, handles: i64) -> Option<(i64,
     (b > a).then_some((lo, hi - lo, a - lo, hi - b))
 }
 fn pull(app: &App, a: &Args) -> Result<Out> {
+    pull_and(app, a, "VFX pull", &|_| Ok(()))
+}
+/// The plates, and in the same step of the history what `also` does.
+fn pull_and(app: &App, a: &Args, label: &str, also: &dyn Fn(&mut Project) -> Result<()>) -> Result<Out> {
     let seq = app.seq(a)?;
     let p = app.project();
     let ids = shots(app, a, &seq)?;
@@ -233,7 +237,8 @@ fn pull(app: &App, a: &Args) -> Result<Out> {
         Some(n) => n.to_string(),
         None => (1..).map(|i| format!("VFX pull {i}")).find(|n| !p.sequences.values().any(|s| same(&s.name, n))).unwrap_or_default(),
     };
-    let ((id, plates), info) = app.mutate(a, "VFX pull", |p| {
+    let ((id, plates), info) = app.mutate(a, label, |p| {
+        also(p)?;
         let bin = bin(p);
         let mut plates = vec![];
         for (_, q, _) in &made {
@@ -284,6 +289,7 @@ fn pull(app: &App, a: &Args) -> Result<Out> {
             f if f.starts_with("dpx") => "dpx",
             "jpeg" => "jpg",
             "cineon" => "cin",
+            "htj2k" => "j2c",
             f => f,
         }).to_string(),
         _ => "mov".into(),
@@ -571,5 +577,119 @@ mod tests {
             assert_eq!(number(n, &p), want, "{n}");
         }
         assert!(parts("SH").is_err() && parts("S#H#").is_err() && parts("#########").is_err());
+    }
+}
+
+// ------------------------------------------------------------------ a folder for a compositor elsewhere (comp-io)
+/// The OpenColorIO configuration that is written beside the shots: one of those that OpenColorIO has built in (made by OpenColorIO-Config-ACES), as it is.
+const OCIO: &str = "cg-config-v1.0.0_aces-v1.3_ocio-v2.1";
+/// What the plates are in: ACES2065-1, the light that ACES files are exchanged in (SMPTE ST 2065-4) and that the configuration reads every file as.
+const PLATES: (&str, &str) = ("aces2065-1", "ACES2065-1");
+/// The first frame of a plate.
+const FIRST: i64 = 1001;
+/// Of `interchange op=export format=vfx`: a plate of every shot of the timeline between from and to (handles, no slate) as OpenEXR frames in ACES2065-1, its colour space named in
+/// every file and in an OpenColorIO configuration beside them, a folder for the renders of each that is watched from now on (what comes into it is placed as a version of the
+/// shot), and the shot in words (`<shot>.json`). The plates are timelines of the project as `pull` makes them.
+pub(super) fn shot_folder(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, root: &Path) -> Result<Out> {
+    let (from, to) = (a.time("from", app, seq)?, a.time("to", app, seq)?);
+    let all = shots(app, a, seq)?;
+    let ids: Vec<Id> = all.into_iter().filter(|id| seq.clip(*id).is_some_and(|k| from.is_none_or(|f| k.end() > f) && to.is_none_or(|t| k.start < t))).collect();
+    ensure!(!ids.is_empty(), "no shot lies between from and to");
+    for id in &ids {
+        let n = seq.clip(*id).map_or(String::new(), |k| k.name.trim().to_string());
+        ensure!(!n.is_empty(), "{} has no name: shots are named first (vfx op=name)", cid(*id));
+    }
+    // (nothing is made when the files could not be written)
+    if a.bool("overwrite") != Some(true) {
+        for id in &ids {
+            let plates = root.join(seq.clip(*id).map_or(String::new(), |k| k.name.trim().to_string())).join("plate");
+            ensure!(std::fs::read_dir(&plates).map_or(true, |mut d| d.next().is_none()), "plates exist in {}; overwrite=true replaces them", plates.display());
+        }
+    }
+    // handles: a duration, in frames of every recording
+    let handles = a.dur("handles", seq.rate)?;
+    ensure!(!root.is_file(), "{} is a file: a shot folder is a folder", root.display());
+    crate::files::may_put(app, a, &root.join("config.ocio"))?;
+    let mut args = json!({"op": "pull", "clips": ids.iter().map(|i| cid(*i)).collect::<Vec<_>>(), "slate": false, "timeline": format!("timeline:{}", seq.id), "handles": 0});
+    if let Some(h) = handles {
+        // (in frames of the timeline, which every recording has about as many of)
+        args["handles"] = json!(seq.rate.to_frame_round(h).clamp(0, 1000))
+    } else {
+        args["handles"] = json!(8)
+    }
+    // the folder is the project's from now on (folders.shots): its renders are watched while the project is open, and when it is opened again
+    let named = root.to_string_lossy().into_owned();
+    let keep = |p: &mut Project| -> Result<()> {
+        if !p.folders.shots.contains(&named) {
+            p.folders.shots.push(named.clone())
+        }
+        Ok(())
+    };
+    let pulled = pull_and(app, &Args::new(args)?, "Shot folder", &keep)?.json;
+    pn_base::ground::folder(root)?;
+    let p = app.project();
+    let (_, text) = pn_color::ocio::configs::named(OCIO)?;
+    crate::files::put(app, a, &root.join("config.ocio"), text.as_bytes())?;
+    let mut rows = vec![];
+    let total: i64 = pulled["shots"].as_array().into_iter().flatten().map(|r| r["frames"].as_i64().unwrap_or(0)).sum();
+    let mut done = 0;
+    for r in pulled["shots"].as_array().into_iter().flatten() {
+        let shot = r["shot"].as_str().unwrap_or("").to_string();
+        let plate = r["plate"].as_str().and_then(|t| t.strip_prefix("timeline:")).and_then(|t| t.parse::<Id>().ok()).and_then(|i| p.seq(i).cloned()).context("the plate is gone")?;
+        let frames = r["frames"].as_i64().unwrap_or(0);
+        let dir = root.join(&shot);
+        let (plates, renders) = (dir.join("plate"), dir.join("renders"));
+        for d in [&plates, &renders] {
+            pn_base::ground::folder(d)?;
+        }
+        let o = pn_render::RenderOpts { exact: true, quality: pn_render::Quality::High, output: Some(PLATES.0.into()), ..pn_render::RenderOpts::new(plate.width, plate.height) };
+        let name = |f: i64| plates.join(format!("{shot}_plate.{:04}.exr", FIRST + f));
+        for f in 0..frames {
+            ensure!(!(c.cancelled)(), "cancelled after {done} of {total} frames; the plates of the project stay, the files that were written too");
+            let img = pn_gpu::autorelease(|| app.engine.render_frame(&plate, plate.rate.from_frame(f), &o))?;
+            let mut d = pn_media::encode_exr(&img, false, pn_media::Exr::default())?;
+            if let Some((n, drop)) = pn_engine::job::start_timecode(&plate, f, plate.rate) {
+                pn_media::stamp_timecode(&mut d, pn_media::ImageFormat::Exr, n, plate.rate, drop)
+            }
+            crate::files::put(app, a, &name(f), &d)?;
+            done += 1;
+            (c.progress)(done as f64 / total.max(1) as f64, &shot);
+        }
+        // frames of a longer plate that this one replaces are none of it: those that Pounce wrote go, others are named
+        let (mut f, mut left) = (frames, vec![]);
+        while name(f).is_file() {
+            match crate::files::made(app, &name(f)) {
+                true => std::fs::remove_file(name(f)).with_context(|| format!("cannot remove {}", name(f).display()))?,
+                false => left.push(FIRST + f),
+            }
+            f += 1
+        }
+        if let (Some(a), Some(b)) = (left.first(), left.last()) {
+            crate::value::warn(format!("{}: frames {a} to {b} of another plate lie behind the new one; nobody knows here who wrote them, so they stay: remove them", plates.display()))
+        }
+        let tc = |f: i64| pn_engine::job::start_timecode(&plate, f, plate.rate).map(|(n, drop)| plate.rate.timecode(n, drop));
+        let said = json!({
+            "shot": shot, "clip": r["clip"], "timeline": format!("timeline:{}", seq.id), "plate_timeline": r["plate"],
+            "frames": [FIRST, FIRST + frames - 1], "handles": r["handles"], "cut": [FIRST + r["cut"][0].as_i64().unwrap_or(0), FIRST + r["cut"][1].as_i64().unwrap_or(0)],
+            "rate": plate.rate.to_string(), "size": [plate.width, plate.height], "timecode": [tc(0), tc(frames - 1)],
+            "plate": format!("plate/{shot}_plate.####.exr"), "colour_space": PLATES.1, "ocio": "../config.ocio", "renders": "renders/",
+        });
+        crate::files::put(app, a, &dir.join(format!("{shot}.json")), serde_json::to_string_pretty(&said)?.as_bytes())?;
+        rows.push(json!({"shot": shot, "clip": r["clip"], "frames": frames, "plate": name(0).with_file_name(format!("{shot}_plate.####.exr")), "renders": renders}));
+    }
+    // what comes back is placed by itself: the renders are there now
+    pn_engine::watched::shots(&app.engine, &app.project(), true);
+    Ok(json!({"folder": root, "format": "vfx", "colour_space": PLATES.1, "ocio": root.join("config.ocio"), "shots": rows, "pulled": pulled["timeline"]}).into())
+}
+/// Something came into the renders of a shot (`shot_folder`): the newest version of it is placed, as `return` does.
+pub fn came(app: &App, renders: &Path) {
+    let Some(dir) = renders.parent() else { return };
+    let shot = file_name(&dir.to_string_lossy()).to_string();
+    let said: Option<Value> = std::fs::read(dir.join(format!("{shot}.json"))).ok().and_then(|d| serde_json::from_slice(&d).ok());
+    let Some(said) = said else { return };
+    let args = json!({"op": "return", "paths": [renders], "clips": [said["clip"]], "timeline": said["timeline"]});
+    match Args::new(args).and_then(|a| back(app, &Ctx::none(), &a)) {
+        Ok(o) => logi!("vfx", "{}: {}", renders.display(), o.json["placed"]),
+        Err(e) => logw!("vfx", "{}: {e:#}", renders.display()),
     }
 }

@@ -133,7 +133,7 @@ fn zones(ui: &mut Ui, p: &mut Params, z: Rect, page: usize) {
         show_acts(ui, p, id, None, |ui, desc, v| ColorWheel::zone(desc).aside(36.0).show(ui, c, v));
         // the limit ends where the diamond begins
         let n = rect(c.r() - 16.0 - 46.0, c.y - 1.0, 54.0, 20.0);
-        let num = format!("{:.1}", p.v(lim)[comp]).replace('-', "\u{2212}");
+        let num = num!("{:.1}", p.v(lim)[comp]).replace('-', "\u{2212}");
         let w = ui.draw.text.width(&num, N11).ceil();
         component(ui, p, n, lim, &[comp], sign, None, ParamLook::Strip);
         let ink = if ui.is_enabled() { ui.theme.text_3 } else { ui.theme.text_4 };
@@ -265,10 +265,10 @@ fn log_range(ui: &mut Ui, p: &mut Params, r: Rect) {
                 };
                 ui.draw.slit(vec2(x(u), tr.cy()), 5.0, 18.0, ink, Some((ui.draw.hair(), t.bg_app)));
                 if drag {
-                    ui.drag_plate(&format!("{}  {u:.3}", d.name), false);
+                    ui.drag_plate(&format!("{}  {}", d.name, num!("{u:.3}")), false);
                 }
                 ui.node(hid, key, hit, Role::Slider, d.name, |n| {
-                    n.value(format!("{u:.3}"));
+                    n.value(num!("{u:.3}"));
                     n.addr = v.addr.into();
                     n.reset = true;
                 });

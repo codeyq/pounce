@@ -121,10 +121,10 @@ pub fn join_as(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn
         p.origins.learn(&theirs.origins, first, theirs.next_id, by);
     }
     p.next_id = c.next;
-    let Ctx { out: open, settled, .. } = c;
-    let mut mended = vec![];
+    let Ctx { out: open, settled, told, .. } = c;
+    let mut mended = told;
     if open.is_empty() && !crate::validate::validate(&p).is_empty() {
-        mended = crate::load::settle(&mut p, true)?;
+        mended.extend(crate::load::settle(&mut p, true)?);
         let bad = crate::validate::validate(&p);
         ensure!(bad.is_empty(), "what comes out is no project: {}", bad.into_iter().take(4).collect::<Vec<_>>().join("; "));
     }

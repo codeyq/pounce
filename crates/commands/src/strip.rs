@@ -33,11 +33,11 @@ pub enum Order {
     Source,
 }
 /// A node that changes the picture, or is set up to.
-fn does(n: &Node) -> bool {
+pub(crate) fn does(n: &Node) -> bool {
     let s = n.schema();
     let moving = s.defs.iter().any(|d| n.params.animated(d.id)) || n.windows.iter().any(|w| schemas::window().defs.iter().any(|d| w.params.animated(d.id)));
     let set = |d: &pn_model::params::ParamDef| n.params.find(d.id).is_some() && !n.params.is_default(d.id);
-    let group = ["primary", "wheels", "log", "hdr", "mixer", "softclip", "detail", "nr", "key"];
+    let group = ["primary", "wheels", "log", "hdr", "mixer", "slice", "softclip", "detail", "nr", "key"];
     n.kind != NodeType::Corrector
         || !n.windows.is_empty()
         || n.key_in != 0

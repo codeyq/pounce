@@ -266,14 +266,14 @@ fn a_conform_is_locked_and_its_conflicts_are_decided() {
 fn sound_is_turned_over() {
     let mut r = Rig::new();
     assert_eq!(r.why("timeline.turnover"), "The timeline has no sound that is heard");
-    let wav = r._home.path().join("a.wav");
+    // (not into what Pounce keeps for itself)
+    let dir = std::env::temp_dir().join(format!("pounce-turned-over-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("a.wav");
     pn_audio::offline::write_wav(&wav, 48_000, 2, 24, &(0..192_000).map(|i| (i as f32 * 0.01).sin() * 0.2).collect::<Vec<_>>()).unwrap();
     let m = r.call("media_import", json!({"paths": [wav]}))["imported"][0]["id"].as_str().unwrap().to_string();
     r.call("place", json!({"source": m, "mode": "overwrite", "at": 0.0}));
     assert!(r.h.ui.cmds.reason("timeline.turnover").is_none(), "{}", r.why("timeline.turnover"));
-    // (not into what Pounce keeps for itself)
-    let dir = std::env::temp_dir().join(format!("pounce-turned-over-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
     let to = dir.join("turned over");
     r.h.platform().save_answers.push_back(Some(to.clone()));
     r.cmd("timeline.turnover");
@@ -281,6 +281,37 @@ fn sound_is_turned_over() {
     r.until("the turnover", |_| aaf.exists());
     r.until("its notes", |_| r_notes(&aaf).exists());
     r.until("the job", |r| r.p().queue.len() == 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+/// comp-io: the shot folder of a timeline (`interchange op=export format=vfx`) by command, under a name that a panel asks for; shots without names of their
+/// own are named first, and it says so.
+#[test]
+fn a_shot_folder_is_made_from_its_menu() {
+    let mut r = Rig::new();
+    let dir = std::env::temp_dir().join(format!("pounce-shot-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..12 {
+        let img = pn_media::Image { w: 64, h: 36, px: vec![[0.2, 0.2, 0.2, 1.0]; 64 * 36], color_space: "linear-rec709".into() };
+        pn_media::save_image(&dir.join(format!("A.{i:04}.exr")), &img, pn_media::ImageFormat::Exr, 1.0).unwrap();
+    }
+    let m = r.call("media_import", json!({"paths": [dir.join("A.0000.exr")], "as_sequence": true, "rate": "25"}))["imported"][0]["id"].as_str().unwrap().to_string();
+    r.call("timeline", json!({"op": "create", "name": "Shots", "rate": "25", "size": [64, 36]}));
+    let clips: Vec<Value> = [(0.0, 0.2), (0.24, 0.44)].iter().map(|(i, o)| r.call("place", json!({"source": {"media": m, "in": i, "out": o}, "mode": "append"}))["video"][0].clone()).collect();
+    assert_eq!(r.why("timeline.shotFolder"), "Name the shots first");
+    r.call("vfx", json!({"op": "name", "clips": clips}));
+    assert!(r.h.ui.cmds.reason("timeline.shotFolder").is_none(), "{}", r.why("timeline.shotFolder"));
+    let to = dir.join("Shots VFX");
+    r.h.platform().save_answers.push_back(Some(to.clone()));
+    r.cmd("timeline.shotFolder");
+    // every shot with its plate and its words
+    r.until("the shot folder", |_| to.join("config.ocio").exists() && ["SH0010", "SH0020"].iter().all(|n| to.join(n).join(format!("{n}.json")).exists()));
+    for n in ["SH0010", "SH0020"] {
+        let said: Value = serde_json::from_slice(&std::fs::read(to.join(n).join(format!("{n}.json"))).unwrap()).unwrap();
+        let frames = said["frames"][1].as_i64().unwrap() - 1000;
+        assert!(frames >= 5 && std::fs::read_dir(to.join(n).join("plate")).unwrap().count() == frames as usize, "{n}: {said}");
+    }
+    r.until("the folder in the project", |r| r.p().folders.shots == vec![to.to_string_lossy().to_string()]);
+    // (only its own folder, by its path)
     std::fs::remove_dir_all(&dir).unwrap();
 }
 fn r_notes(aaf: &std::path::Path) -> std::path::PathBuf {

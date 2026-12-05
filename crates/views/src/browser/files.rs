@@ -861,7 +861,7 @@ fn date(secs: i64) -> String {
     if secs <= 0 {
         return String::new();
     }
-    pn_base::sys::local_time(secs)
+    pn_ui::i18n::local_time(secs)
 }
 #[cfg(test)]
 mod tests {

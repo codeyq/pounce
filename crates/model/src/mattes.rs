@@ -90,6 +90,20 @@ impl MediaItem {
     }
 }
 
+/// The medium whose picture an effect is given beside that of its clip.
+pub fn second(f: &Effect) -> Option<Id> {
+    if !f.kind.starts_with(crate::plugins::OFX) {
+        return None;
+    }
+    let s = f.params.text(crate::plugins::SECOND).trim();
+    s.strip_prefix("media:").unwrap_or(s).parse().ok().filter(|i| *i != 0)
+}
+pub fn set_second(f: &mut Effect, id: Option<Id>) {
+    match id {
+        Some(i) => f.params.set_text(crate::plugins::SECOND, &format!("media:{i}")),
+        None => f.params.reset(crate::plugins::SECOND),
+    }
+}
 /// What a node says where its matte has no picture: before the first one or behind the last one.
 pub const BEYOND: &str = "an external matte has no picture at this moment (it begins later or ends earlier than its clip): its node keys nothing here";
 /// The times of the clip that shows the matte `m` of a node beside `c`: how much later in it each moment is (`offset`: frames of the node).

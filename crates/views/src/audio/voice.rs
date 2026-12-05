@@ -3,7 +3,7 @@
 use super::routing::row;
 use super::*;
 use parking_lot::Mutex;
-use pn_audio::device::input::{InputInfo, Permission, inputs, permission};
+use pn_audio::device::input::{InputInfo, Permission};
 use pn_base::Id;
 use pn_engine::takes::{self, Phase};
 use pn_ui::prelude::*;
@@ -41,6 +41,10 @@ pub const STRINGS: &[Entry] = &[
     ("voice.takes", "Takes", "条次"),
     ("voice.take", "Take {n}", "第 {n} 条"),
     ("voice.cut", "Input monitoring was cut: it fed back", "已切断输入监听：出现啸叫"),
+    ("voice.streamer", "Streamer", "提示条"),
+    ("voice.no_cue", "No cue of ADR at the playhead or after it", "播放头处及其后没有补录提示"),
+    ("voice.running", "A recording is running", "正在录音"),
+    ("voice.punch", "Now", "开始"),
 ];
 /// What the system says about recording. Asking it takes 20 ms: that is done behind the interface, and only while a track is armed.
 #[derive(Debug, Default)]
@@ -117,12 +121,37 @@ fn put(s: &mut Session, ui: &mut Ui, ids: &[Id], inputs: Option<Vec<u32>>) {
     s.audio.voice.armed = read(s);
     ui.repaint();
 }
+/// The cue of ADR under the playhead, else the next one.
+pub fn cue_here(s: &Session) -> Option<Id> {
+    let q = s.seq()?;
+    let t = s.f.t;
+    let mut cues: Vec<&pn_model::Marker> = q.markers.iter().filter(|m| m.cue.is_some() && !m.off).collect();
+    cues.sort_by_key(|m| m.t);
+    cues.iter().find(|m| m.t <= t && t < m.t + m.dur).or(cues.iter().find(|m| m.t >= t)).map(|m| m.id)
+}
+/// Records the cue under the playhead, or the next one, on the armed tracks: three beeps a second apart and a streamer before its line.
+pub fn record_cue(s: &mut Session, ui: &mut Ui) {
+    let Some(id) = cue_here(s) else { return ui.set_hint(tr("voice.no_cue").text) };
+    if s.audio.voice.armed.is_empty() {
+        return ui.set_hint(tr("voice.arm_first").text);
+    }
+    let v = &s.audio.voice;
+    let mut a = json!({"op": "start", "marker": format!("marker:{id}"), "count": 3, "beat": 1.0, "preroll": 3.0, "monitor": v.monitor});
+    if !v.device.is_empty() {
+        a["device"] = json!(v.device)
+    }
+    let label = ui.cmds.label("audio.recordCue");
+    crate::verbs::media::background(s, ui, &label, "record", "audio_record", a);
+}
 /// The record key: starts at the in mark or the playhead, stops what is running.
 pub fn toggle(s: &mut Session, ui: &mut Ui) {
     if busy(s) {
         // the take is read and laid in the background
         let label = tr("voice.stop").text.to_string();
         crate::verbs::media::background(s, ui, &label, "record", "audio_record", json!({"op": "stop"}));
+        return;
+    }
+    if !crate::agent::reach(s, ui, crate::agent::Class::Record, "record") {
         return;
     }
     if s.audio.voice.seen.lock().permission == Some(Permission::Undetermined) {
@@ -164,7 +193,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
             v.looked = now;
             let (seen, app) = (v.seen.clone(), s.app.clone());
             pn_base::sys::spawn("microphones", pn_base::sys::Qos::Utility, move || {
-                let (permission, devices, room) = (permission(), inputs(), app.engine.voice.monitor_problem());
+                let ((permission, devices), room) = (app.engine.voice.inputs(), app.engine.voice.monitor_problem());
                 *seen.lock() = Seen { asking: false, permission: Some(permission), devices, room };
             });
         }
@@ -260,9 +289,9 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
             _ => "voice.phase_finishing",
         };
         let text = if st.phase == Phase::Recording && st.passes > 0 {
-            format!("{}  {:.1} s  ×{}", tr(word).text, -st.to_go, st.passes + 1)
+            num!("{}  {:.1} s  ×{}", tr(word).text, -st.to_go, st.passes + 1)
         } else if st.phase == Phase::Recording {
-            format!("{}  {:.1} s", tr(word).text, -st.to_go)
+            num!("{}  {:.1} s", tr(word).text, -st.to_go)
         } else { format!("{}  {:.0}", tr(word).text, st.to_go.max(0.0).ceil()) };
         ui.draw.text_elided(r, &text, T11.weight(600), if st.phase == Phase::Recording { t.err } else { t.text_1 }, Align::Left, Elide::End);
     } else if let Some(w) = hint {
@@ -321,12 +350,30 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
         toggle(s, ui);
     }
 }
-/// Over the picture while it records: the line to speak, the next one, the count.
+fn streamer(ui: &mut Ui, s: &Session, st: &takes::Status, area: Rect) {
+    let flash = s.seq().map_or(0.08, |q| 2.0 * q.rate.frame_dur().secs());
+    let t = ui.theme;
+    if st.lead > 0.0 && st.to_go > 0.0 && st.to_go <= st.lead && matches!(st.phase, Phase::CountIn | Phase::PreRoll) {
+        let w = (area.w * 0.012).clamp(4.0, 12.0);
+        let x = area.x + (area.w - w) * (1.0 - st.to_go / st.lead) as f32;
+        let bar = rect(x, area.y, w, area.h);
+        ui.draw.rect(bar, t.warn);
+        ui.node(pn_ui::prelude::Id::NONE, "streamer", bar, Role::Image, &tr("voice.streamer").text, |_| {});
+    } else if st.lead > 0.0 && st.to_go <= 0.0 && st.to_go > -flash {
+        let r = (area.w.min(area.h) * 0.08).max(12.0);
+        let dot = rect(area.cx() - r, area.cy() - r, 2.0 * r, 2.0 * r);
+        ui.draw.circle(dot.center(), r, t.text_1);
+        ui.node(pn_ui::prelude::Id::NONE, "punch", dot, Role::Image, &tr("voice.punch").text, |_| {});
+    }
+}
+/// Over the picture while it records: the line to speak, the next one, the count; over the count-in a streamer crosses the picture from the left and
+/// reaches the right edge at the punch in, where a punch flashes for two frames (as ADR has them).
 pub fn prompter(ui: &mut Ui, s: &Session, area: Rect) {
     let st = s.app.engine.voice.status();
     if st.phase == Phase::Idle {
         return;
     }
+    streamer(ui, s, &st, area);
     let Some(q) = s.seq() else { return };
     let t = ui.theme;
     let lines = takes::script(q);
@@ -339,11 +386,14 @@ pub fn prompter(ui: &mut Ui, s: &Session, area: Rect) {
     let mut r = b.inset2(16.0, 10.0);
     let head = r.cut_t(18.0);
     let text = match st.phase {
-        Phase::Recording => format!("● {:.1} s", -st.to_go),
+        Phase::Recording => num!("● {:.1} s", -st.to_go),
         _ => format!("{}", st.to_go.max(0.0).ceil()),
     };
+    let text = if st.by.is_empty() { text } else { format!("{text}  {}", trf("agent.records", &[("who", &st.by)])) };
     ui.draw.text_in(head, &text, T11.weight(600), if st.phase == Phase::Recording { t.err } else { t.warn }, Align::Left);
     let from = now.unwrap_or(0);
+    // what is to be spoken, for who cannot see it
+    ui.node(pn_ui::prelude::Id::NONE, "prompter", b, Role::Text, lines.get(from).map_or("", |l| l.text.as_str()), |_| {});
     for (k, l) in lines.iter().enumerate().skip(from).take(3) {
         let on = Some(k) == now || now.is_none() && k == 0;
         let line = r.cut_t(if on { 30.0 } else { 24.0 });

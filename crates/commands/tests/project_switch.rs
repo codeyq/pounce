@@ -10,8 +10,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// One test at a time: they look at the folder of autosaves.
-static ALONE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+/// One test at a time, in a home of its own: they look at the folder of autosaves, into which other programs save too.
+fn alone() -> (Home, parking_lot::MutexGuard<'static, ()>) {
+    static ALONE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let one = ALONE.lock();
+    (Home::new(), one)
+}
 fn dir(n: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("pn-switch-{n}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -32,7 +36,7 @@ fn ok(app: &App, tool: &str, a: Value) -> Value {
 fn mine(d: &Path) -> Arc<App> {
     // the first file that a process writes in a folder clears away what killed ones left there: before it is looked at
     std::fs::create_dir_all(home().join("Autosave")).unwrap();
-    drop(pn_base::output::Output::create(&home().join("Autosave/swept"), pn_base::output::Taken::Number).unwrap());
+    drop(pn_base::output::Output::own(&home().join("Autosave/swept"), pn_base::output::Taken::Number).unwrap());
     let app = App::new(Engine::new());
     // what is tested here fails for other reasons than a missing right
     app.allow("all").unwrap();
@@ -137,7 +141,7 @@ fn held(project: &Path, pid: u32) -> PathBuf {
 /// As the QA lead found it; the cases behind are its relatives.
 #[test]
 fn a_refused_new_or_close_keeps_the_open_project() {
-    let _one = ALONE.lock();
+    let _one = alone();
     let d = dir("new");
     std::fs::write(d.join("file"), "x").unwrap();
     std::fs::create_dir(d.join("shut")).unwrap();
@@ -234,7 +238,7 @@ impl TakePath for Value {
 /// Open and recover read the whole file before anything is let go of.
 #[test]
 fn what_cannot_be_opened_takes_nobodys_place() {
-    let _one = ALONE.lock();
+    let _one = alone();
     let d = dir("open");
     let whole = {
         std::fs::create_dir(d.join("first")).unwrap();
@@ -271,7 +275,7 @@ fn what_cannot_be_opened_takes_nobodys_place() {
 /// An older autosave of the very project that is open: keeping what is open does not write over what is asked for.
 #[test]
 fn an_autosave_of_the_open_project_is_recovered_as_it_is() {
-    let _one = ALONE.lock();
+    let _one = alone();
     let d = dir("recover");
     let app = mine(&d);
     let auto = PathBuf::from(ok(&app, "project", json!({"op": "autosave"}))["autosaved"].as_str().unwrap());
@@ -291,7 +295,7 @@ fn an_autosave_of_the_open_project_is_recovered_as_it_is() {
 /// A save that fails leaves the file, its backups and the document as they were.
 #[test]
 fn a_save_that_fails_changes_nothing() {
-    let _one = ALONE.lock();
+    let _one = alone();
     let d = dir("save");
     std::fs::write(d.join("file"), "x").unwrap();
     std::fs::create_dir_all(d.join("full")).unwrap();
@@ -337,7 +341,7 @@ fn a_save_that_fails_changes_nothing() {
 /// Before what is on disk is replaced on purpose, it is in the backups; if it cannot be kept, it is not replaced.
 #[test]
 fn what_is_replaced_is_kept_first() {
-    let _one = ALONE.lock();
+    let _one = alone();
     let d = dir("backup");
     let app = mine(&d);
     let f = d.join("mine.pounce");

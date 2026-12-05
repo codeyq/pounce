@@ -384,7 +384,7 @@ fn routers_are_points_of_a_wire() {
 fn new_kinds_are_in_the_menu() {
     let mut r = R::new();
     let l = r.g().nodes[0].id;
-    for kind in ["filter.defocus", "gen.sky", "shape.star", "warp.displace", "channel.swizzle", "time.average", "custom", "paint", "mat.plain"] {
+    for kind in ["filter.defocus", "gen.sky", "shape.star", "warp.displace", "channel.swizzle", "time.average", "custom", "paint", "mat.plain", "flow.tween", "flow.smooth", "saver", "deep.read", "channel.fog"] {
         r.t.sh.s.set_sub(Obj::CompNode(r.comp, l));
         r.t.frames(4);
         let n = r.steps();
@@ -692,4 +692,24 @@ fn a_grid_is_dragged_in_the_viewer() {
     assert!((0..was.len()).all(|k| k == i || now[k].p == was[k].p));
     r.undo();
     assert_eq!(pts(&r)[i].p, was[i].p);
+}
+
+// ------------------------------------------------------------------ comp-io
+/// A saver writes its files from its menu, as `comp op=write` does, and that is no step.
+#[test]
+fn a_saver_writes_from_its_menu() {
+    let mut r = R::new();
+    let l = r.g().nodes[0].id;
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("b-comp-saver-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = r.add("saver", json!({"after": l, "values": {"path": dir.join("out.####.png").to_string_lossy(), "format": "png16"}}));
+    let n = r.steps();
+    r.menu(s, &["/write"]);
+    let files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let clip = r.p().active().unwrap().clip(r.clip).unwrap().clone();
+    let frames = r.p().active().unwrap().rate.to_frame_round(clip.dur) as usize;
+    assert!(files.len() == frames && files.iter().any(|f| f == "out.1001.png"), "{files:?} of {frames}");
+    assert_eq!(r.steps(), n, "writing files is no step");
+    // (only its own folder, by its path)
+    std::fs::remove_dir_all(&dir).unwrap();
 }

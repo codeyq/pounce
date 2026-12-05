@@ -2,12 +2,14 @@
 //! selection, menu, keys and drops as in the timeline.
 use crate::favourites;
 use crate::objects::*;
+use crate::photo_grid::{self, Lay, Photo, View};
 use crate::session::Session;
 use crate::stamp;
 use crate::verbs::grade as verbs;
 use pn_base::*;
 use pn_commands::strip::{self, Filter, Order, graded};
 use pn_commands::tools::color::version_state;
+use pn_commands::tools::photo_cull as cull;
 use pn_engine::thumbs::Prio;
 use pn_gpu::Tex;
 use pn_model::*;
@@ -68,6 +70,12 @@ fn measure(body: Rect, n: usize, aspect: f32) -> (f32, f32, f32) {
     let full = of((body.w - 16.0).max(40.0));
     if full.2 * n as f32 > body.h { of((body.w - 24.0).max(40.0)) } else { full }
 }
+/// `measure` of cells side by side: size of a thumbnail and width of a cell.
+fn beside(body: Rect, aspect: f32) -> (f32, f32, f32) {
+    let th = (body.h - 34.0).max(32.0).round();
+    let tw = (th / aspect.max(0.1)).clamp(th * 0.55, th * 2.4).round();
+    (tw, th, tw + 16.0)
+}
 /// What a grade contains, for the marks in a cell.
 fn marks(c: &Clip) -> Vec<(&'static str, bool)> {
     let Some(g) = &c.grade else { return vec![] };
@@ -87,12 +95,19 @@ fn marks(c: &Clip) -> Vec<(&'static str, bool)> {
     }
     v
 }
-struct Shot {
-    clip: ClipRef,
+pub struct Shot {
+    pub clip: ClipRef,
     number: usize,
     track: String,
     marks: Vec<(&'static str, bool)>,
     version: (usize, usize),
+    /// Of an album.
+    pub photo: Option<Photo>,
+}
+impl Shot {
+    pub fn photo(clip: ClipRef, photo: Photo) -> Shot {
+        Shot { clip, number: 0, track: String::new(), marks: vec![], version: (0, 0), photo: Some(photo) }
+    }
 }
 #[derive(Default)]
 pub struct Shots {
@@ -103,6 +118,10 @@ pub struct Shots {
     shown: Id,
     /// The press in progress is on the cell that was the selection before it.
     on_current: bool,
+    /// The state of an album that the cells were made for.
+    album: Option<(ProjectRef, Id, View)>,
+    /// Photos in rows, in the viewer; else one strip.
+    pub grid: bool,
 }
 impl Shots {
     fn update(&mut self, p: &ProjectRef, q: &SequenceRef, filter: &Filter, order: Order) {
@@ -122,12 +141,36 @@ impl Shots {
             .map(|x| {
                 let (c, track) = (x.clip, format!("V{}", x.track + 1));
                 match old.get(&c.id).filter(|o| Arc::ptr_eq(&o.clip, &c)) {
-                    Some(o) => Shot { number: x.number, track, marks: o.marks.clone(), version: o.version, clip: c },
-                    None => Shot { number: x.number, track, marks: marks(&c), version: version_state(&c), clip: c },
+                    Some(o) => Shot { number: x.number, track, marks: o.marks.clone(), version: o.version, clip: c, photo: None },
+                    None => Shot { number: x.number, track, marks: marks(&c), version: version_state(&c), clip: c, photo: None },
                 }
             })
             .collect();
         self.list = Some(((q.clone(), filter.clone(), order, asks), shots, total));
+    }
+    /// The cells of an album; what did not change is as it was found out.
+    fn photos(&mut self, p: &ProjectRef, q: &SequenceRef, v: &View) {
+        if self.album.as_ref().is_some_and(|a| Arc::ptr_eq(&a.0, p) && a.1 == q.id && a.2 == *v) {
+            return;
+        }
+        let (kept, total) = photo_grid::list(p, q, v);
+        let old: HashMap<Id, Shot> = self.list.take().map(|l| l.1.into_iter().map(|s| (s.clip.id, s)).collect()).unwrap_or_default();
+        let frame = self.album.as_ref().and_then(|a| a.0.seq(a.1)).is_some_and(|a| (a.id, a.width, a.height) == (q.id, q.width, q.height));
+        let mut sizes: HashMap<Id, usize> = HashMap::new();
+        kept.iter().filter_map(|f| f.clip.as_ref()).filter(|c| c.group != 0).for_each(|c| *sizes.entry(c.group).or_default() += 1);
+        let shots = kept.into_iter().filter_map(|f| {
+            let c = f.clip?;
+            let same = |o: &&Shot| frame && Arc::ptr_eq(&o.clip, &c) && o.photo.as_ref().is_some_and(|x| Arc::ptr_eq(&x.media, &f.media));
+            let mut x = old.get(&c.id).filter(same).and_then(|o| o.photo.clone()).unwrap_or_else(|| Photo::of(q, &c, &f.media));
+            // the first one of a set tells how many there are
+            x.folded = f.behind > 0;
+            x.count = if x.folded { f.behind + 1 } else { sizes.remove(&c.group).unwrap_or(0) };
+            Some(Shot::photo(c, x))
+        });
+        let mut shots: Vec<Shot> = shots.collect();
+        crate::photo_merge::brackets(&mut shots);
+        self.list = Some(((q.clone(), Filter::All, Order::Record, Some(p.clone())), shots, total));
+        self.album = Some((p.clone(), q.id, v.clone()))
     }
     fn filter_menu(&self, p: &Project, q: &Sequence, filter: &Filter, order: Order) -> Menu {
         let item = |m: Menu, id: &str, key: &'static str, f: Filter| m.item(id, tr(key).text).checked(*filter == f);
@@ -195,6 +238,10 @@ impl Shots {
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         let _p = perf::scope("ui.shots");
         let seq = s.seq().cloned();
+        if let Some(q) = seq.clone().filter(|q| q.album) {
+            return photo_grid::strip(self, ui, s, &q, area);
+        }
+        self.album = None;
         let order = order(ui);
         if let Some(q) = &seq {
             self.update(&s.f.p, q, &s.strip, order);
@@ -235,10 +282,33 @@ impl Shots {
             ui.repaint();
         }
     }
+    /// Photos of an album, as many as the search keeps; how many there are of them, and of them all.
+    pub fn photo_cells(&mut self, ui: &mut Ui, s: &mut Session, q: &SequenceRef, body: Rect) {
+        self.count(ui, s, q);
+        if self.list.as_ref().is_some_and(|l| !l.1.is_empty()) {
+            self.cells(ui, s, q, body)
+        }
+    }
+    /// How high photos are in the grid.
+    pub fn height(&self, ui: &mut Ui, body: Rect) -> f32 {
+        let size = photo_grid::view(ui).size;
+        if size > 0.0 { size } else { self.list.as_ref().map_or(0.0, |l| Lay::fitting(&l.1, body)) }
+    }
+    pub fn count(&mut self, ui: &mut Ui, s: &Session, q: &SequenceRef) -> (usize, usize) {
+        let v = photo_grid::view(ui).clone();
+        self.photos(&s.f.p, q, &v);
+        self.list.as_ref().map_or((0, 0), |l| (l.1.len(), l.2))
+    }
     fn cells(&mut self, ui: &mut Ui, s: &mut Session, q: &SequenceRef, body: Rect) {
         let Some(shots) = self.list.as_mut().map(|l| std::mem::take(&mut l.1)) else { return };
         let keys: Vec<Obj> = shots.iter().map(|x| Obj::Clip(x.clip.id)).collect();
-        let (tw, th, row) = measure(body, shots.len(), q.height as f32 / q.width.max(1) as f32);
+        let shape = q.height as f32 / q.width.max(1) as f32;
+        // a low, wide panel: side by side (4.10)
+        let size = photo_grid::view(ui).size;
+        let upright = !self.grid && body.h > body.w;
+        let lay = q.album.then(|| if self.grid || upright { Lay::seen(&shots, body, if upright { body.w } else { size }) } else { Lay::strip(&shots, body.h) });
+        let across = lay.as_ref().map_or(body.w > 3.0 * body.h, |l| !l.grid);
+        let (tw, th, row) = if across { beside(body, shape) } else { measure(body, shots.len(), shape) };
         let mut sel = s.sel.clone();
         let find = |o: &Obj| keys.iter().position(|k| k == o);
         let range = |a: &Obj, b: &Obj| -> Vec<Obj> {
@@ -249,7 +319,7 @@ impl Shots {
         };
         ui.push_scope("cells");
         let vid = ui.id_of("rows");
-        let scroll = vec2(0.0, ui.scroll_state(vid).y as f32);
+        let scroll = if across { vec2(ui.scroll_state(vid).x as f32, 0.0) } else { vec2(0.0, ui.scroll_state(vid).y as f32) };
         // the keys of a subject (a point of a curve, a parameter) are for what shows it
         let own = s.sub.is_empty();
         // a part with siblings of its own keeps the arrows; from a parameter they go on to the next shot
@@ -265,14 +335,36 @@ impl Shots {
         let under = s.clip_under_playhead().map_or(0, |c| c.id);
         let mut dropped: Option<(Id, Obj)> = None;
         let mut pressed: Option<Id> = None;
-        let mut view = VirtualList::new("rows", shots.len(), row);
-        view = view.reveal(reveal);
+        let mut folds: Option<Id> = None;
+        let mut merges: Option<Id> = None;
+        let mut number: Option<(usize, Vec<ClipRef>)> = None;
+        // what a change of a slider is for
+        let owners = match lay {
+            Some(_) if crate::photo_desk::single(ui, s) => s.target_clips().iter().map(|c| c.id).collect(),
+            Some(_) => crate::photo_parts::owners(s),
+            None => vec![],
+        };
         let this = RefCell::new(&mut *self);
-        view.show(ui, body, |ui, i, r| {
+        let mut cell = |ui: &mut Ui, i: usize, r: Rect| {
             let x = &shots[i];
             let key = &keys[i];
             let it = items.item(ui, i, key, r);
-            let drop = this.borrow_mut().cell(ui, s, q, x, r, vec2(tw, th), &it, x.clip.id == under);
+            let drop = match &x.photo {
+                Some(p) => {
+                    let gone = offline(&s.f.p, &x.clip);
+                    let pic = if gone { None } else { this.borrow_mut().photo(ui, s, q, &x.clip, p, r.h - photo_grid::LINE) };
+                    let changes = owners.contains(&x.clip.id) || x.clip.group != 0 && owners.contains(&x.clip.group);
+                    match photo_grid::cell(ui, s, q, x, p, r, pic, gone, it.lit, changes) {
+                        Some(photo_grid::Press::Fold) => folds = Some(x.clip.group),
+                        Some(photo_grid::Press::Merge) => merges = Some(x.clip.group),
+                        // one that is chosen stands for all that are
+                        Some(photo_grid::Press::Number(n)) => number = Some((n, if it.lit { photo_grid::meant(s) } else { vec![x.clip.clone()] })),
+                        None => {}
+                    }
+                    this.borrow_mut().around(ui, s, &x.clip, rect(r.x, r.y, r.w, r.h - photo_grid::LINE), r, &it, x.clip.id == under)
+                }
+                None => this.borrow_mut().cell(ui, s, q, x, r, vec2(tw, th), &it, x.clip.id == under),
+            };
             if it.resp.middle_clicked {
                 pressed = Some(x.clip.id);
             }
@@ -281,7 +373,7 @@ impl Shots {
             }
             let (id, lit, addr) = (it.resp.id, it.lit, format!("clip:{}", x.clip.id));
             let gone = offline(&s.f.p, &x.clip);
-            ui.node(id, ("shot", i), r, Role::GridItem, &x.clip.name, |n| {
+            ui.node(id, ("shot", i), r, Role::GridItem, crate::objects::clip_name(&x.clip), |n| {
                 if gone {
                     n.value(tr("shots.offline").text.to_string());
                 }
@@ -298,8 +390,46 @@ impl Shots {
             if it.resp.hovered {
                 s.hover = Some(key.clone());
             }
-        });
-        let step = |l: Option<&Obj>, _: i32, dy: i32| -> Option<Obj> {
+        };
+        if let Some(l) = &lay {
+            let area = if l.grid { ScrollArea::vertical("rows") } else { ScrollArea::horizontal("rows") };
+            area.show(ui, body, |ui| {
+                let all = ui.alloc(if l.grid { body.w } else { l.size.x }, if l.grid { l.size.y } else { body.h });
+                let at = |r: &Rect| rect(all.x + r.x, all.y + r.y, r.w, r.h);
+                let seen = |r: &Rect| r.r() > body.x && r.x < body.r() && r.b() > body.y && r.y < body.b();
+                for g in l.grounds.iter().map(at).filter(|r| seen(r)) {
+                    ui.draw.rrect(g, R4, ui.theme.bg_raised)
+                }
+                for i in (0..shots.len()).filter(|i| seen(&at(&l.cells[*i]))).collect::<Vec<_>>() {
+                    ui.push_scope(i);
+                    cell(ui, i, at(&l.cells[i]));
+                    ui.pop_scope();
+                }
+                if let Some(i) = reveal {
+                    ui.reveal(at(&l.cells[i]).inset(-8.0))
+                }
+            });
+        } else if across {
+            ScrollArea::horizontal("rows").show(ui, body, |ui| {
+                let all = ui.alloc(row * shots.len() as f32, body.h);
+                let at = |i: usize| rect(all.x + i as f32 * row, all.y, row, body.h);
+                for i in (0..shots.len()).filter(|i| at(*i).r() > body.x && at(*i).x < body.r()).collect::<Vec<_>>() {
+                    ui.push_scope(i);
+                    cell(ui, i, at(i));
+                    ui.pop_scope();
+                }
+                if let Some(i) = reveal {
+                    ui.reveal(at(i))
+                }
+            });
+        } else {
+            VirtualList::new("rows", shots.len(), row).reveal(reveal).show(ui, body, &mut cell);
+        }
+        let step = |l: Option<&Obj>, dx: i32, dy: i32| -> Option<Obj> {
+            if let (Some(lay), Some(i)) = (&lay, l.and_then(find)) {
+                return keys.get(lay.step(i, dx, dy)).cloned();
+            }
+            let dy = if across && dy == 0 { dx } else { dy };
             let n = keys.len() as i32;
             // what is not in this list belongs to another one
             let i = match l {
@@ -353,6 +483,12 @@ impl Shots {
                 },
                 ItemEvent::Verb(c) => verbs::part_verb(s, ui, &c),
                 ItemEvent::Menu(Some(_), _) => open = true,
+                // a photo is looked at by itself
+                ItemEvent::Open(Obj::Clip(c)) if q.album => {
+                    s.viewer.tiles = Default::default();
+                    s.reach(c);
+                    ui.relayout()
+                }
                 ItemEvent::Open(Obj::Clip(_)) => ui.run("go.source"),
                 ItemEvent::Rename(o) => crate::verbs::object::rename(s, ui, &o),
                 _ => {}
@@ -368,7 +504,23 @@ impl Shots {
             apply(ui, s, clip, &o);
         }
         if let Some(c) = pressed {
-            take_grade(ui, s, c);
+            match s.clip_ref(c).cloned().filter(|_| q.album) {
+                Some(c) => crate::photo_copy::take(s, ui, &c),
+                None => take_grade(ui, s, c),
+            }
+        }
+        if let Some((n, v)) = number {
+            photo_grid::number_on(s, ui, v, n);
+        }
+        if let Some(g) = merges {
+            crate::photo_merge::merge_set(s, ui, g)
+        }
+        if let Some(g) = folds {
+            let v = photo_grid::view(ui);
+            if !v.folded.remove(&g) {
+                v.folded.insert(g);
+            }
+            ui.relayout()
         }
         if let Some(l) = &mut self.list {
             l.1 = shots;
@@ -452,12 +604,19 @@ impl Shots {
             ui.draw.text_in(b.cut_r(w), &v, N10, ink(t.text_3), Align::Right);
         }
         ui.draw.text_in(b, &x.track, N10, ink(t.text_3), Align::Left);
+        self.around(ui, s, c, tr_, r, it, under)
+    }
+    /// What is around a picture: that it is chosen, what is dragged out of it and what is dropped on it.
+    #[allow(clippy::too_many_arguments)]
+    fn around(&mut self, ui: &mut Ui, s: &mut Session, c: &ClipRef, tr_: Rect, r: Rect, it: &ItemOut, under: bool) -> Option<(Id, Obj)> {
+        let t = ui.theme;
+        let hot = ui.over_free(r);
         // states
         if it.lit {
             let (w, c) = if s.clip_follows() { (ui.draw.hair(), t.sel_edge.alpha(0.7)) } else { (1.5, t.sel_edge) };
             ui.draw.stroke(tr_.inset(-1.0), 0.0, w, c);
             if !s.held {
-                ui.draw.rrect(rect(r.x + 3.0, tr_.cy() - 12.0, 2.5, 24.0), 1.25, t.accent);
+                ui.draw.rrect(rect(tr_.x - 5.0, tr_.cy() - 12.0, 2.5, 24.0), 1.25, t.accent);
             }
         } else if under && s.sel.is_empty() {
             ui.draw.stroke(tr_.inset(-1.0), 0.0, ui.draw.hair(), t.sel_edge);
@@ -467,10 +626,10 @@ impl Shots {
         if it.lit {
             ui.mark_subject();
         }
-        ui.tooltip(&it.resp, &c.name, None, None);
+        ui.tooltip(&it.resp, crate::objects::clip_name(c), None, None);
         // drag out
         let v: Vec<Obj> = if it.lit { s.sel.iter().filter(|o| o.kind() == Kind::Clip).cloned().collect() } else { vec![Obj::Clip(c.id)] };
-        let (name, n) = (c.name.clone(), v.len());
+        let (name, n) = (crate::objects::clip_name(c).to_string(), v.len());
         ui.drag_source(&it.resp, || ObjDrag(v), move |ui, p| ui.drag_ghost(p, "film", &name, n));
         // drop in
         let ok = |d: &ObjDrag| match d.0.first() {
@@ -481,8 +640,24 @@ impl Shots {
         };
         let d = ui.drop_target::<ObjDrag>(r, ok).filter(|d| d.over)?;
         ui.draw.stroke(tr_.inset(-2.0), 0.0, 2.0, t.accent);
-        ui.drag_plate(&trf("shots.apply_here", &[("name", &c.name)]), false);
+        ui.drag_plate(&trf("shots.apply_here", &[("name", crate::objects::clip_name(c))]), false);
         d.dropped.then(|| (c.id, d.payload.0[0].clone()))
+    }
+    /// A photo as it is developed; as long as that is not made, or nobody changed anything, what its camera showed. True: the picture is the photo, not the frame of
+    /// its album.
+    fn photo(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, p: &Photo, h: f32) -> Option<(Tex, bool)> {
+        let m = &p.media;
+        let px = ((h * ui.draw.scale) as u32).next_multiple_of(64);
+        let camera = |prio| s.app.engine.thumbs.camera(m, px, prio);
+        if m.decode.turn == 0 && !cull::edited(&s.f.p, c) {
+            return camera(Prio::Visible).map(|t| (t, true));
+        }
+        // (the album is higher than a photo that lies in it)
+        let part = pn_commands::tools::photo_part(q, c, m)[3].clamp(0.3, 1.0);
+        match self.picture(ui, s, q, c, h / part) {
+            Some(t) => Some((t, false)),
+            None => camera(Prio::Visible).filter(|_| m.decode.turn == 0).map(|t| (t, true)),
+        }
     }
     /// The middle frame of a clip; while something is dragged the pictures stay.
     fn picture(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, h: f32) -> Option<Tex> {
@@ -517,7 +692,7 @@ fn apply(ui: &mut Ui, s: &mut Session, clip: Id, o: &Obj) {
     let ids: Vec<Id> = ids.into_iter().filter(|i| *o != Obj::Clip(*i)).collect();
     match favourites::apply(s, o, &ids) {
         Ok((tool, mut a)) => {
-            let who = if ids.len() == 1 { s.name(&Obj::Clip(ids[0])) } else { format!("{} {}", ids.len(), Kind::Clip.name()) };
+            let who = if ids.len() == 1 { s.name(&Obj::Clip(ids[0])) } else { s.clips_said(ids.len()) };
             a["label"] = serde_json::json!(format!("{} · {} · {who}", crate::verbs::object::put(o), favourites::name(s, o)));
             s.run(ui, tool, a);
         }

@@ -27,7 +27,7 @@ impl<'a> Build<'a, '_> {
                 v.extend((0..count).map(|i| (0, t + self.step.mul_f64(step * i as f64))));
                 v
             }
-            _ => return None,
+            _ => return self.flow_asked(n, &x, t),
         })
     }
     /// The port a switch shows; what is asked beyond them is the last one that is there.

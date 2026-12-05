@@ -422,7 +422,7 @@ impl<'a> KeyLanes<'a> {
                             st.last = keys.clone();
                             acts.push(KeyAct::Move { keys, phase, copy: m.copy });
                         }
-                        let s = if st.in_graph { format!("{tc}  {vs:.3}") } else { tc };
+                        let s = if st.in_graph { crate::num!("{tc}  {vs:.3}") } else { tc };
                         ui.drag_plate(&s.replace('-', "−"), false);
                     }
                 }
@@ -561,7 +561,7 @@ impl<'a> KeyLanes<'a> {
             for i in 0..=3 {
                 let k = i as f32 / 3.0;
                 let val = lo + (hi - lo) * k;
-                let s = fmt.map_or_else(|| format!("{val:.2}"), |f| f.number(val)).replace('-', "−");
+                let s = fmt.map_or_else(|| crate::num!("{val:.2}"), |f| f.number(val)).replace('-', "−");
                 let y = g.b() - 8.0 - k * (g.h - 16.0);
                 ui.draw.text_in(rect(g.x, y - 7.0, g.w - 6.0, 14.0), &s, N10, t.text_3, Align::Right);
             }
@@ -677,13 +677,13 @@ impl<'a> KeyLanes<'a> {
                 let s = format!(
                     "{}  {}",
                     self.base.timecode(k.t.round() as i64),
-                    row.param.as_ref().map_or_else(|| format!("{:.3}", k.v), |p| p.0.fmt().full(k.v))
+                    row.param.as_ref().map_or_else(|| crate::num!("{:.3}", k.v), |p| p.0.fmt().full(k.v))
                 );
                 ui.set_hint(&s);
                 ui.tooltip(&o.resp, &s, None, None);
             }
             let seg = format!("{}@{}", row.seg, k.t.round() as i64);
-            let val = minus(&format!("{:.3}", k.v));
+            let val = minus(&crate::num!("{:.3}", k.v));
             ui.node(o.resp.id, seg.as_str(), hit, Role::Key, row.name, |n| {
                 n.value(val).flag(Flags::SELECTED, o.selected).flag(Flags::OFF, k.off);
                 n.reset = true;
@@ -977,7 +977,7 @@ impl<'a> KeyLanes<'a> {
                     acts.push(KeyAct::Pull { row: ri, frame: f, value: val, phase: if st.began { EditPhase::Change } else { EditPhase::Begin } });
                     st.began = true;
                 }
-                let s = format!("{}  {:.3}", self.base.timecode(f as i64), val).replace('-', "\u{2212}");
+                let s = crate::num!("{}  {:.3}", self.base.timecode(f as i64), val).replace('-', "\u{2212}");
                 ui.drag_plate(&s, false);
                 if let Some(level) = st.keep.axis.filter(|_| !careful) {
                     let line = if level { rect(g.x, ui.draw.snap(st.from.y), g.w, ui.draw.hair()) } else { rect(ui.draw.snap(st.from.x), g.y, ui.draw.hair(), g.h) };

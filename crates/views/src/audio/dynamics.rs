@@ -61,7 +61,7 @@ fn comp(v: &dyn Fn(&str) -> f32) -> CompParams {
 }
 /// A level as a value: −80 is a number here, not silence.
 pub(super) fn level_text(v: f32, digits: usize) -> String {
-    format!("{v:.digits$}").replace('-', "−")
+    num!("{v:.digits$}").replace('-', "−")
 }
 /// Room of the gain-reduction meter beside the graph.
 pub const METER: f32 = 46.0;
@@ -238,7 +238,7 @@ pub fn meter(ui: &mut Ui, r: Rect, gr: f32, held: f32) {
         ui.draw.text_in(rect(b.r() + 1.0, cy - 7.0, 23.0, 14.0), &n, N10, t.text_3, Align::Right);
     }
     ui.node(pn_ui::prelude::Id::NONE, "reduction", b, Role::Meter, tr("audio.gr").text, |n| {
-        n.value(format!("{gr:.1} dB"));
+        n.value(num!("{gr:.1} dB"));
         n.min_hit = 4.0;
     });
 }

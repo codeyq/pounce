@@ -24,6 +24,7 @@ pub const STRINGS: &[Entry] = &[
     ("nodes.kind.combiner", "Combiner", "合并"),
     ("nodes.kind.fx", "Effect", "特效"),
     ("nodes.kind.transform", "Transform", "转换"),
+    ("nodes.kind.compound", "Compound node", "复合节点"),
 ];
 fn kind_name(k: NodeType) -> &'static str {
     match k {
@@ -34,6 +35,7 @@ fn kind_name(k: NodeType) -> &'static str {
         NodeType::Combiner => tr("nodes.kind.combiner"),
         NodeType::Fx => tr("nodes.kind.fx"),
         NodeType::Transform => tr("nodes.kind.transform"),
+        NodeType::Compound => tr("nodes.kind.compound"),
     }
     .text
 }
@@ -45,6 +47,7 @@ fn icon(k: NodeType) -> &'static str {
         NodeType::Transform => "color_pipeline",
         NodeType::Fx => "fx",
         NodeType::Corrector => "node",
+        NodeType::Compound => "compound",
     }
 }
 /// Grades of clips.

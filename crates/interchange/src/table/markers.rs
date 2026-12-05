@@ -1,4 +1,5 @@
-//! Marker lists. Reads those of Premiere ("Marker Name", "Description", "In", …) and Resolve ("Record In", "Name", "Notes", "Color") too.
+//! Marker lists. Reads those of Premiere ("Marker Name", "Description", "In", …) and Resolve ("Record In", "Name", "Notes", "Color") too. A list of cues of
+//! ADR is one whose rows name who speaks ("Character"): its markers are cues, their name the number of the cue, their note the line.
 use super::{Lines, Sheet, Stamp, length, stamp};
 use crate::build::Import;
 use crate::clock::Clock;
@@ -12,8 +13,11 @@ const IN: &[&str] =
     &["In", "Start", "Record In", "Timecode", "Timecode In", "Time", "Position", "TC", "Begin", "入点", "开始", "时间码", "时间"];
 const OUT: &[&str] = &["Out", "End", "Record Out", "Timecode Out", "出点", "结束"];
 const DURATION: &[&str] = &["Duration", "Dur", "Length", "时长"];
-const NAME: &[&str] = &["Marker Name", "Name", "Title", "Marker", "Label", "名称", "标记"];
+const NAME: &[&str] = &["Marker Name", "Name", "Title", "Marker", "Label", "Cue", "Cue #", "Cue No", "名称", "标记", "提示", "编号"];
 const NOTE: &[&str] = &["Note", "Notes", "Description", "Comment", "Comments", "备注", "注释"];
+/// What a cue says: in a list of cues it is the note.
+const LINE: &[&str] = &["Dialogue", "Dialog", "Line", "Text", "台词"];
+const CHARACTER: &[&str] = &["Character", "Role", "Speaker", "角色", "说话人"];
 const KEYWORDS: &[&str] = &["Keywords", "关键词"];
 const COLOR: &[&str] = &["Color", "Colour", "Marker Color", "颜色"];
 
@@ -30,7 +34,13 @@ pub(crate) fn write(s: &Sequence, tabs: bool, notes: &mut Notes) -> String {
     }
     list.sort_by_key(|m| m.0);
     let mut out = Lines::new(tabs);
-    out.row(["#", "Name", "Note", "Color", "In", "Out", "Duration", "Clip", "Keywords"]);
+    // who speaks the cues of ADR, where there are any
+    let cues = list.iter().any(|m| m.1.cue.is_some());
+    if cues {
+        out.row(["#", "Name", "Note", "Color", "In", "Out", "Duration", "Clip", "Keywords", "Character"]);
+    } else {
+        out.row(["#", "Name", "Note", "Color", "In", "Out", "Duration", "Clip", "Keywords"]);
+    }
     for (i, (at, m, clip)) in list.into_iter().enumerate() {
         let (a, n) = (s.rate.to_frame_round(at), s.rate.to_frame_round(m.dur));
         if s.rate.snap(at) != at || s.rate.snap(m.dur) != m.dur {
@@ -40,26 +50,25 @@ pub(crate) fn write(s: &Sequence, tabs: bool, notes: &mut Notes) -> String {
             notes.approximated("chapters: they are written as markers", m.title());
         }
         let color = if m.color == LabelColor::None { "" } else { labels::id(m.color) };
-        out.row([
-            &(i + 1).to_string(),
-            &m.name,
-            &m.note,
-            color,
-            &clock.label(a),
-            &clock.label(a + n),
-            &s.rate.timecode(n, clock.drop),
-            &clip,
-            &m.keywords.join(", "),
-        ]);
+        let (n1, k, from, to, long) = ((i + 1).to_string(), m.keywords.join(", "), clock.label(a), clock.label(a + n), s.rate.timecode(n, clock.drop));
+        let row = [n1.as_str(), &m.name, &m.note, color, &from, &to, &long, &clip, &k];
+        if cues {
+            // (a cue that nobody speaks yet: "?")
+            let who = m.cue.as_ref().map(|c| if c.character.is_empty() { "?" } else { c.character.as_str() }).unwrap_or("");
+            out.row(row.into_iter().chain([who]));
+        } else {
+            out.row(row);
+        }
     }
     out.text()
 }
 /// Markers with times from the start of the timeline.
 pub(crate) fn read(bytes: &[u8], s: &Sequence, imp: &mut Import) -> Result<Vec<Marker>> {
     let sheet = Sheet::read(bytes, imp.opts.encoding, &mut imp.notes)?;
-    let [at, end, dur, name, note, color, words] = [IN, OUT, DURATION, NAME, NOTE, COLOR, KEYWORDS].map(|n| sheet.column(n));
+    let [at, end, dur, name, note, color, words, who, line] = [IN, OUT, DURATION, NAME, NOTE, COLOR, KEYWORDS, CHARACTER, LINE].map(|n| sheet.column(n));
+    let note = if who.is_some() { line.or(note) } else { note.or(line) };
     ensure!(at.is_some(), "no column for the time of the markers: expected one of {}", IN.join(", "));
-    sheet.report_rest(&[at, end, dur, name, note, color, words, sheet.column(&["#", "No", "Marker Type", "Clip"])], &mut imp.notes);
+    sheet.report_rest(&[at, end, dur, name, note, color, words, who, sheet.column(&["#", "No", "Marker Type", "Clip"])], &mut imp.notes);
     let stamps: Vec<Option<Stamp>> = sheet.rows.iter().map(|r| stamp(r.get(at), s.rate, s.drop_frame)).collect();
     // timecodes of a list that ends before the timeline begins count from its first frame
     let first = s.rate.to_frame_round(s.start_tc);
@@ -95,6 +104,7 @@ pub(crate) fn read(bytes: &[u8], s: &Sequence, imp: &mut Import) -> Result<Vec<M
             note: r.get(note).into(),
             color: label.unwrap_or_default(),
             keywords: pn_model::edit::keywords_of(r.get(words).split([',', '，'])),
+            cue: (!r.get(who).is_empty()).then(|| Cue { character: r.get(who).trim_matches('?').trim().into(), of: 0 }),
             ..Default::default()
         });
     }

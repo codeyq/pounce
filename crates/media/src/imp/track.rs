@@ -274,6 +274,17 @@ impl VTrack {
             desc.chroma = 420
         }
         let sync = *index.syncs.first().unwrap_or(&0);
+        if t.codec == "ffv1" {
+            // (the renderer has no picture of colours of a quarter of a line or a column: refused here, not at every picture; the parameters are those
+            // of the configuration record of version 3, or of the first key frame of versions 0 and 1, RFC 9043 4.2)
+            let p = match t.atom("glbl") {
+                Some(r) => pn_ffv1::configuration(r).ok(),
+                None => pn_ffv1::key_frame_parameters(&first(&t.samples[sync as usize])).ok().flatten(),
+            };
+            if p.is_some_and(|p| p.chroma_planes && p.colorspace == 0 && (p.log2_h > 1 || p.log2_v > 1)) {
+                bail!(MediaError::new(Fault::Decoder, format!("{}: FFV1 with colours of a quarter of a line or a column, or less (4:1:1, 4:1:0), is not read", path.display())))
+            }
+        }
         let (fd, bits) = format::track_format(&t, &first(&t.samples[sync as usize]))?;
         if desc.coded_w == 0 || desc.coded_h == 0 {
             (desc.coded_w, desc.coded_h) = format::dimensions(&fd)
@@ -328,10 +339,21 @@ impl VTrack {
                 desc.top_field_first = !lower;
             }
         }
+        // QuickTime Animation, which the system does not decode: Pounce's own (`pn_qtrle`); what it cannot show is refused here
+        let animation = t.fourcc == *b"rle " && t.desc_runs.iter().all(|r| r.fourcc == *b"rle ");
+        if animation {
+            for r in &mut runs {
+                if let Err(e) = pn_qtrle::Format::of(r.bits.sets.first().map_or(&[][..], Vec::as_slice)) {
+                    bail!(MediaError::new(Fault::Decoder, format!("{}: {e}", path.display())))
+                }
+                r.codec = "qtrle".into();
+            }
+        }
         // a decoder that has none of these fails in ways that look like a passing trouble
-        let soft = matches!(t.codec.as_str(), "vp9" | "av1")
+        let soft = animation
+            || matches!(t.codec.as_str(), "vp9" | "av1" | "ffv1")
             && runs.iter().all(|r| r.codec == t.codec)
-            && (super::soft::needed(&t.codec) || super::soft::rare(&desc) && refused(&c, &t, &file, &index, &runs[0], true));
+            && (t.codec == "ffv1" || super::soft::needed(&t.codec) || super::soft::rare(&desc) && refused(&c, &t, &file, &index, &runs[0], true));
         own |= soft;
         let gather = (t.ts.is_some() || t.atom("icpf").is_some()).then(|| Gather { t: t.clone(), c: Mutex::default() });
         // an opened clip that nobody looks at holds no handle

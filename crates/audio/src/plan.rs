@@ -3,6 +3,7 @@
 //! not by clip ids, which is what lets voices survive edits.
 use crate::fx;
 use crate::live::Keyed;
+use crate::placed::Place;
 use crate::recorded::{self, Recorded};
 use pn_base::{FLICKS, Id, Time, small_ratio};
 use pn_model::{ChannelFormat, Clip, ClipKind, Effect, Interp, MediaItem, Project, Track, Transition, schemas, schemas::ca};
@@ -234,6 +235,13 @@ pub(crate) enum RunSource {
         hz: f64,
         amp: f64,
     },
+    /// Time code that says the timecode of its timeline: words a second, drop frame, the word (with its fraction) at frame 0 of the source, amplitude.
+    Ltc {
+        rate: pn_base::FrameRate,
+        drop: bool,
+        origin: f64,
+        amp: f64,
+    },
 }
 impl RunSource {
     fn same(&self, o: &RunSource) -> bool {
@@ -243,6 +251,7 @@ impl RunSource {
             }
             (RunSource::Nested { seq: a, angle: x, tracks: t }, RunSource::Nested { seq: b, angle: y, tracks: u }) => a == b && x == y && t == u,
             (RunSource::Tone { hz: a, amp: x }, RunSource::Tone { hz: b, amp: y }) => a == b && x == y,
+            (RunSource::Ltc { rate: a, drop: d, origin: o, amp: x }, RunSource::Ltc { rate: b, drop: e, origin: p, amp: y }) => (a, d, o, x) == (b, e, p, y),
             _ => false,
         }
     }
@@ -259,6 +268,11 @@ pub(crate) struct Identity {
     pub pair: u8,
     pub map: TimeMap,
     pub pitch: Keyed,
+    /// How a sound field is turned: yaw, pitch, roll in degrees.
+    pub turn: [Keyed; 3],
+    /// It is put into the sound field (`placed`), and whether it is one channel.
+    pub placed: bool,
+    pub one: bool,
     pub preserve: bool,
     /// How it is stretched: index of `schemas::STRETCH`.
     pub stretch: u8,
@@ -278,6 +292,8 @@ impl Identity {
             && self.preserve == o.preserve
             && self.stretch == o.stretch
             && self.pitch == o.pitch
+            && self.turn == o.turn
+            && (self.placed, self.one) == (o.placed, o.one)
             && self.source.same(&o.source)
             && self.map.same(&o.map)
             && (self.rest - o.rest).abs() < 1e-6
@@ -298,6 +314,8 @@ pub(crate) struct Member {
     pub base: Time,
     pub gain: Keyed,
     pub pan: Keyed,
+    /// Where it is in the sound field, where it was put into one.
+    pub place: Option<Arc<Place>>,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Run {
@@ -355,6 +373,15 @@ pub fn transition_curve(t: &Transition) -> FadeCurve {
         FadeCurve::EqualPower
     }
 }
+/// A clip of sound is put into the sound field: it says so, and is no recording of one (which is turned instead).
+pub fn put_into_field(p: &Project, c: &Clip) -> bool {
+    c.audio.b(schemas::clip_audio(), ca::FIELD_ON, Time::ZERO) && !recorded_field(p, c)
+}
+/// It plays a recording of a sound field as one.
+pub fn recorded_field(p: &Project, c: &Clip) -> bool {
+    let m = p.media_item(c.media).filter(|m| c.kind == ClipKind::Media && c.channel_mode == 0 && m.channel_mode == 0);
+    m.is_some_and(|m| crate::sound_field::field_of(m, c.stream).is_some())
+}
 fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32, rest: f64) -> Option<Identity> {
     if !c.enabled || c.dur.0 <= 0 {
         return None;
@@ -363,6 +390,7 @@ fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32,
         ClipKind::Media => RunSource::Media { media: p.media_item(c.media)?.clone(), stream: c.stream },
         ClipKind::Compound => RunSource::Nested { seq: p.seq(c.sequence)?.id, angle: None, tracks: Recorded::Own },
         ClipKind::Multicam => RunSource::Nested { seq: p.seq(c.sequence)?.id, angle: Some(c.angle), tracks: Recorded::of(c) },
+        ClipKind::Generator if c.generator == "ltc" => ltc(p, c)?,
         ClipKind::Generator => {
             let (hz, db) = schemas::tone_of(&c.generator, &c.gen_params)?;
             RunSource::Tone { hz, amp: 10f64.powf(db / 20.0) }
@@ -375,17 +403,29 @@ fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32,
         RunSource::Media { media, .. } if c.channel_mode == 0 => media.channel_mode,
         _ => c.channel_mode,
     };
-    // (timelines and tones are two channels)
-    if pair > 1 {
+    let placed = put_into_field(p, c);
+    // (timelines and tones are two channels; what is placed is decoded for every pair of its track)
+    if pair > 1 && !placed {
+        let layout = match &source {
+            RunSource::Media { media, stream } => media.sound_layout(*stream),
+            _ => "".into(),
+        };
         let channels = match &source {
             RunSource::Media { media, stream } => media.info.audio.get(*stream as usize).map_or(0, |a| a.channels as usize),
             RunSource::Nested { angle: Some(a), tracks: Recorded::All, .. } => p.seq(c.sequence).map_or(0, |q| recorded::channels(p, q, *a)),
             _ => 0,
         };
-        if !crate::formats::on_pair(channels, mode, format, pair as usize - 1) {
+        if !crate::formats::on_pair_of(channels, mode, &layout, format, pair as usize - 1) {
             return None;
         }
     }
+    let one = placed
+        && match &source {
+            _ if mode != 0 || format == ChannelFormat::Mono => true,
+            RunSource::Media { media, stream } => recorded::count(media, *stream) == 1,
+            RunSource::Nested { seq, .. } => p.seq(*seq).is_some_and(|s| s.main_format == ChannelFormat::Mono),
+            RunSource::Tone { .. } | RunSource::Ltc { .. } => true,
+        };
     let order = match &source {
         RunSource::Media { media, .. } if c.channel_order.is_empty() => media.channel_order.clone(),
         RunSource::Media { .. } => c.channel_order.clone(),
@@ -399,6 +439,9 @@ fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32,
         pair,
         map,
         pitch: Keyed::new(&schemas::clip_audio().defs[ca::PITCH], &c.audio),
+        turn: [ca::FIELD_YAW, ca::FIELD_PITCH, ca::FIELD_ROLL].map(|k| Keyed::new(&schemas::clip_audio().defs[k], &c.audio)),
+        placed,
+        one,
         preserve: c.preserve_pitch,
         stretch: c.audio.i(schemas::clip_audio(), ca::STRETCH, Time::ZERO) as u8,
         base: c.start - c.key_origin,
@@ -412,8 +455,20 @@ fn source_len(p: &Project, s: &RunSource, rate: u32) -> Option<f64> {
             media.info.audio.get(*stream as usize).map(|a| samples(a.start + a.duration, rate)).filter(|d| *d > 0.0)
         }
         RunSource::Nested { seq, .. } => p.seq(*seq).map(|s| samples(s.duration(), rate)),
-        RunSource::Tone { .. } => None,
+        RunSource::Tone { .. } | RunSource::Ltc { .. } => None,
     }
+}
+/// The code of a generator of LTC: the timecode of the timeline that holds it, where it plays (ST 12-1:2008 § 9.1: above 30 frames a second a word is a
+/// pair of frames, so that the words come at half the rate).
+fn ltc(p: &Project, c: &Clip) -> Option<RunSource> {
+    let db = schemas::ltc_of(&c.generator, &c.gen_params)?;
+    let s = p.sequences.values().find(|s| s.audio.iter().any(|t| t.clips.iter().any(|x| x.id == c.id)))?;
+    let pairs = s.rate.nominal() > 30;
+    let rate = if pairs { crate::ltc::halved(s.rate) } else { s.rate };
+    let drop = s.drop_frame && crate::ltc::drop_counts(rate);
+    // the timeline's own time of the first frame of the source
+    let zero = s.start_tc + c.start - c.src_in;
+    Some(RunSource::Ltc { rate, drop, origin: zero.0 as f64 / FLICKS as f64 * rate.fps(), amp: 10f64.powf(db / 20.0) })
 }
 /// The cut or fade at this sample needs no anti-click ramp because the source itself begins / ends there.
 fn natural(p: &Project, id: &Identity, n: i64, rate: u32) -> bool {
@@ -526,7 +581,8 @@ pub(crate) fn compile_pair(p: &Project, track: &Track, pair: u8, rate: u32, edge
                     end: ceil_sample(c.end(), rate, rest),
                     base: c.start - c.key_origin,
                     gain: Keyed::new(&sch.defs[ca::VOLUME], &c.audio),
-                    pan: Keyed::new(&sch.defs[ca::PAN], &c.audio),
+                    pan: if id.placed { Keyed::constant(0.0) } else { Keyed::new(&sch.defs[ca::PAN], &c.audio) },
+                    place: id.placed.then(|| Arc::new(Place::of(c))),
                 }
             })
             .collect();
@@ -661,6 +717,8 @@ mod tests {
             ("backwards, goes on", Clip { reverse: true, src_in: Time::SECOND * 3, ..base(1) }, Box::new(move |l| Clip { src_in: l.src_in - l.dur, ..on(l) })),
             ("its left channel", base(1), Box::new(move |l| Clip { channel_mode: 1, ..on(l) })),
             ("higher", base(1), Box::new(move |l| { let mut c = on(l); c.audio.set_f(s, "pitch", 2.0).unwrap(); c })),
+            ("turned as a field", base(1), Box::new(move |l| { let mut c = on(l); c.audio.set_f(s, "field_yaw", 20.0).unwrap(); c })),
+            ("put into the sound field", base(1), Box::new(move |l| { let mut c = on(l); c.audio.set_f(s, "field_on", 1.0).unwrap(); c })),
             ("its pitch kept", base(1), Box::new(move |l| Clip { preserve_pitch: true, ..on(l) })),
             ("standing still", base(1), Box::new(move |l| Clip { freeze: true, ..on(l) })),
             ("off", base(1), Box::new(move |l| Clip { enabled: false, ..on(l) })),

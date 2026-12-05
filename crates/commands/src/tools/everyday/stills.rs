@@ -139,14 +139,17 @@ fn run(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
         let pic = super::super::view::shot_for_file(app, &seq, s.t, &o)?;
         let mut r = row(s);
         super::super::view::told(&mut r, &pic);
-        if let Err(e) = pic.whole() {
+        if let Err(e) = pic.to_keep() {
+            if let Err(e) = pn_engine::drawn(&pic.info) {
+                r["why"] = json!(e.to_string())
+            }
             left.push((r, e));
             continue;
         }
         let img = &pic.image;
         let p = path(s).context("path")?;
         // made for the first picture: a call that is refused leaves no folder behind
-        std::fs::create_dir_all(&folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
+        pn_base::ground::folder(&folder)?;
         crate::files::put(app, a, &p, &pn_media::encode_image(img, fmt, q as f32)?)?;
         r["size"] = json!([img.w, img.h]);
         rows.push(r);

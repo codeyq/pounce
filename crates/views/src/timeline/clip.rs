@@ -540,8 +540,8 @@ fn written<'a>(cx: &Cx, l: &Lane, c: &'a Clip) -> (std::borrow::Cow<'a, str>, Op
     }
     let p = &cx.s.prefs;
     let name = match p.clip_names {
-        0 => Cow::Borrowed(c.name.as_str()),
-        1 => cx.p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media).map_or(Cow::Borrowed(c.name.as_str()), |m| Cow::Owned(pn_base::file_name(&m.path).to_string())),
+        0 => Cow::Borrowed(crate::objects::clip_name(c)),
+        1 => cx.p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media).map_or(Cow::Borrowed(crate::objects::clip_name(c)), |m| Cow::Owned(pn_base::file_name(&m.path).to_string())),
         _ => Cow::Borrowed(""),
     };
     if !p.clip_durations {
@@ -606,7 +606,7 @@ fn badges(ui: &mut Ui, cx: &Cx, v: &Vis, l: &Lane, name_x: f32, right: f32, held
         list.push(B::Icon("speed", ink));
     } else if c.speed != 1.0 || c.reverse {
         let p = (c.speed * 1000.0).round() / 10.0;
-        let p = if p.fract() == 0.0 { format!("{p:.0}") } else { format!("{p:.1}") };
+        let p = if p.fract() == 0.0 { format!("{p:.0}") } else { num!("{p:.1}") };
         list.push(B::Text(format!("{}{p}%", if c.reverse { "−" } else { "" }), false));
     }
     if c.kind == ClipKind::Multicam {
@@ -898,7 +898,7 @@ pub fn nodes(ui: &mut Ui, cx: &Cx, vis: &[Vis], id: pn_ui::prelude::Id) {
         }
         let val = format!("{} {} – {}{}{}", l.label(), f(v.c.start), f(v.c.end()), if states.is_empty() { "" } else { ", " }, states.join(", "));
         let shown = v.r.intersect(&cx.g.part(l.kind));
-        ui.node(id.child(v.c.id), ("clip", v.c.id), shown, Role::GridItem, &v.c.name, |n| {
+        ui.node(id.child(v.c.id), ("clip", v.c.id), shown, Role::GridItem, crate::objects::clip_name(&v.c), |n| {
             n.value(val).flag(Flags::SELECTED, v.selected).flag(Flags::OFF, !v.c.enabled);
             n.addr = format!("clip:{}", v.c.id);
             n.min_hit = 1.0;

@@ -332,10 +332,10 @@ impl<'a> ColorWheel<'a> {
         }
         if drag {
             let deg = cur.y.atan2(cur.x).to_degrees().rem_euclid(360.0);
-            let s = format!("{}  {:.0}°  {:.3}", d.name, deg, len);
+            let s = format!("{}  {}", d.name, crate::num!("{deg:.0}°  {len:.3}"));
             ui.drag_plate(&s, false);
         }
-        let val = crate::core::minus(&format!("{:.3} {:.3}", cur.x, cur.y));
+        let val = crate::core::minus(&crate::num!("{:.3} {:.3}", cur.x, cur.y));
         ui.node(id, "puck", ring, Role::Wheel, d.name, |n| {
             n.value(val);
             n.addr = v.addr.into();

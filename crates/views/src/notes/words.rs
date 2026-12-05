@@ -2,7 +2,7 @@
 //! (G-85). `pn_model::load` writes sentences with addresses, for agents; every one of them has words here (a test reads its source).
 use crate::objects::{Obj, fx_schema, schema_name};
 use crate::params::look::param_name;
-use crate::said::{Line, fill, take};
+use crate::said::{Line, fill, parts, take};
 use pn_base::Id;
 use pn_model::params::{ParamDef, ParamSchema};
 use pn_model::{Clip, Project, Sequence, schemas};
@@ -101,6 +101,7 @@ const ABOUT: &[Line] = &[
     ("its sample rate was {}, it is 48000", "", "采样率原为 {0}，现为 48000"),
     ("its markers were not in order", "", "标记次序不对，已排好"),
     ("it was a chapter, which markers of clips are not", "", "片段标记不能作章节，已去掉"),
+    ("it was a cue of ADR, which markers of clips are not", "", "片段标记不能作补录提示，已去掉"),
     ("its clips were not in order", "", "片段次序不对，已排好"),
     ("was filed as another kind", "Was filed as another kind of track", "登记为另一种轨道，已更正"),
     (
@@ -278,6 +279,11 @@ const WHOLE: &[Line] = &[
         "{0} documents in grey with a colour profile are drawn by the tone curve of their profile now and look a little different: {1}",
         "{0} 个带色彩配置文件的灰度文档现在按配置文件的色调曲线显示，看起来与存储时略有不同：{1}",
     ),
+    (
+        "{} recording(s) of a sound field are decoded for the loudspeakers of their track now, and sound a little otherwise than when the project was saved: {}",
+        "{0} recordings of a sound field are decoded for the loudspeakers of their track now and sound a little different: {1}",
+        "{0} 个声场录音现在按轨道的扬声器布局解码，听起来与存储时略有不同：{1}",
+    ),
     ("made by a newer Pounce (format {}, this one writes {})", "Made by a newer version", "由较新版本创建"),
     (
         "{} window(s) are of a kind this version does not know: kept in the file, without effect",
@@ -369,6 +375,7 @@ const NOUNS: &[(&str, &str, &str)] = &[
     ("window's name", "window's name", "窗口名称"),
     ("keyword", "keyword", "关键词"),
     ("title", "title", "标题"),
+    ("character", "character", "角色"),
     ("picture", "picture", "画面"),
     ("container", "container", "封装"),
     ("reel", "reel", "卷名"),
@@ -744,7 +751,7 @@ fn noun(s: &str, effect: Option<&str>) -> String {
 fn say(table: &[Line], text: &str, effect: Option<&str>) -> Option<String> {
     table.iter().find_map(|(p, en, zh)| {
         let names = p.starts_with("{}") || p.starts_with("its {}");
-        let parts = take(p, text)?;
+        let parts = parts(p, text)?;
         // the sentence "its …" is meant by its own words, not by a value's
         if p.starts_with("{} was") && parts[0].contains(' ') && !NOUNS.iter().any(|n| n.0 == parts[0]) {
             return None;
@@ -752,9 +759,8 @@ fn say(table: &[Line], text: &str, effect: Option<&str>) -> Option<String> {
         let parts: Vec<String> =
             parts.iter().enumerate().map(|(i, x)| if i == 0 && names { noun(x, effect) } else { x.to_string() }).collect();
         Some(capital(&match (lang(), en.is_empty()) {
-            (Lang::Zh, _) => fill(zh, &parts),
-            (_, true) => text.to_string(),
-            _ => fill(en, &parts),
+            (Lang::En, true) => text.to_string(),
+            _ => fill(&crate::said::line(p, en, zh), &parts),
         }))
     })
 }
@@ -867,13 +873,13 @@ pub fn refusal(e: &str) -> Option<Said> {
 }
 fn unreadable(field: &str, why: &str) -> String {
     let known = WHY.iter().find_map(|(p, en, zh)| {
-        let parts: Vec<String> = take(p, why)?.into_iter().map(kind).collect();
+        let parts: Vec<String> = parts(p, why)?.iter().map(|x| kind(x)).collect();
         let field = if p.starts_with("missing") {
             [field, &parts[0]].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(".")
         } else {
             field.into()
         };
-        Some((field, fill(if lang() == Lang::Zh { zh } else { en }, &parts)))
+        Some((field, if lang() == Lang::En && en.is_empty() { why.to_string() } else { fill(&crate::said::line(p, en, zh), &parts) }))
     });
     let (field, words) = known.unwrap_or_else(|| (field.to_string(), why.to_string()));
     if field.is_empty() { words } else { capital(&format!("{} · {words}", noun(&field, None))) }

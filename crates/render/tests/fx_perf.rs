@@ -31,7 +31,7 @@ fn budget(id: &str) -> f64 {
         "dust" => 30.0,
         "relight" => 20.0,
         "sky" | "face" | "surface" => 16.0,
-        "patch" | "remove" | "repair_frame" | "dead_pixels" => 8.0,
+        "patch" | "remove" | "repair_frame" | "dead_pixels" | "retouch" => 8.0,
         "depth" | "emboss" | "dither" | "halftone" | "pin_warp" => 4.0,
         "border" => 10.0,
         "noise_reduction" => 5.0,

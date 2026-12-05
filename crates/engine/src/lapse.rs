@@ -85,7 +85,7 @@ pub struct Lapse {
 /// Fewer pictures are a burst, or chance.
 const LEAST: usize = 24;
 /// Seconds since the year 0 of "2026:09:03 06:45:12" (EXIF).
-fn seconds(s: &str) -> Option<i64> {
+pub fn seconds(s: &str) -> Option<i64> {
     let n: Vec<i64> = s.split([':', ' ', '-', 'T']).take(6).map(|x| x.trim().get(..x.trim().len().min(4)).and_then(|x| x.parse().ok())).collect::<Option<_>>()?;
     let [y, m, d, h, mi, s] = n[..] else { return None };
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {

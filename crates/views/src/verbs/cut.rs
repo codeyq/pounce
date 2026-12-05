@@ -62,7 +62,7 @@ fn addrs(v: &[ClipRef]) -> Vec<String> {
 pub fn label(ui: &Ui, id: &str, v: &[ClipRef]) -> String {
     let what = match v {
         [] => String::new(),
-        [c] => c.name.clone(),
+        [c] => crate::objects::clip_name(c).to_string(),
         _ => trf("tl.n_clips", &[("n", &v.len().to_string())]),
     };
     named(ui, id, &what)
@@ -570,6 +570,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
             let r = trf("cut.no_angle", &[("n", &n.to_string())]);
             ui.cmds.enable(&id, Err(&r));
         }
+        // (a number is for what carries it; where nothing does it says so)
+        let carries = !crate::photo_grid::meant(s).is_empty() || !s.ids(Kind::Media).is_empty();
+        let why = if carries { None } else { ui.cmds.reason(&format!("angle.{n}")).map(str::to_string) };
+        ui.cmds.enable(&format!("number.{n}"), why.as_deref().map_or(Ok(()), Err));
         for k in ["v", "a"] {
             if n > 8 {
                 continue;
@@ -814,7 +818,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "clip.compound" | "clip.compoundAnyway" => {
             let v = targets(s);
             let l = label(ui, "clip.compound", &v);
-            let name = v.first().map(|c| c.name.clone()).unwrap_or_default();
+            let name = v.first().map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
             s.whole = Some((s.app.project(), v.iter().map(|c| c.id).collect()));
             if let Some(o) = s.run(ui, "compound", json!({"op": "create", "clips": addrs(&v), "name": name, "force": id != "clip.compound", "label": l})) {
                 if let Some(c) = pn_commands::id_of(&o.json["clip"]) {

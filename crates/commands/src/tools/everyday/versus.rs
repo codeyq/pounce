@@ -192,11 +192,8 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     for g in k.grade.iter_mut().chain(&mut k.versions) {
                         let g = Arc::make_mut(g);
                         let ids: Vec<Id> = g.nodes.iter().map(|n| n.id).collect();
-                        let to = |i: Id| ids.iter().position(|x| *x == i).map_or(0, |i| i as Id + 1);
-                        g.output = to(g.output);
+                        g.map_ids(|i: Id| ids.iter().position(|x| *x == i).map_or(0, |i| i as Id + 1));
                         for n in &mut g.nodes {
-                            (n.id, n.key_in) = (to(n.id), to(n.key_in));
-                            n.inputs.iter_mut().for_each(|i| *i = to(*i));
                             n.windows.iter_mut().for_each(|w| w.id = 0);
                         }
                     }

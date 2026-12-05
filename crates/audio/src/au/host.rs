@@ -4,7 +4,6 @@ use super::link::Opened;
 use super::wire::{self, Event};
 use crate::device::unit::{Unit, UnitParam};
 use pn_base::{Context, Result, bail, ensure};
-use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -28,6 +27,8 @@ enum Fake {
     Crash { left: u32 },
     Hang { left: u32 },
     Nan,
+    /// Half as loud, and no sound for `n` blocks after `left` of them: it says an error, or gives one number that is none, or 180 dB above full scale.
+    Fails { left: u32, n: u32, how: &'static str },
 }
 impl Fake {
     fn open(id: &str) -> Option<Fake> {
@@ -40,6 +41,10 @@ impl Fake {
             "test:crash_at_once" => Fake::Crash { left: 0 },
             "test:hang" => Fake::Hang { left: 60 },
             "test:nan" => Fake::Nan,
+            "test:error_once" => Fake::Fails { left: 60, n: 1, how: "error" },
+            "test:nan_once" => Fake::Fails { left: 60, n: 1, how: "nan" },
+            "test:loud_once" => Fake::Fails { left: 60, n: 1, how: "loud" },
+            "test:loud" => Fake::Fails { left: 60, n: u32::MAX, how: "loud" },
             _ => return None,
         })
     }
@@ -55,7 +60,7 @@ impl Fake {
         }
         Ok(())
     }
-    fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+    fn process(&mut self, l: &mut [f32], r: &mut [f32]) -> Result<()> {
         match self {
             Fake::Gain { db } | Fake::Secret { db } => {
                 let g = crate::dsp::math::lin(get(db));
@@ -81,7 +86,21 @@ impl Fake {
                 *left -= 1;
             }
             Fake::Nan => l.fill(f32::NAN),
+            Fake::Fails { left, n, how } => {
+                l.iter_mut().chain(&mut *r).for_each(|v| *v *= 0.5);
+                if *left > 0 {
+                    *left -= 1
+                } else if *n > 0 {
+                    *n -= 1;
+                    match *how {
+                        "error" => bail!("the unit said -50"),
+                        "nan" => r[7] = f32::NAN,
+                        _ => l[100..].fill(1e9),
+                    }
+                }
+            }
         }
+        Ok(())
     }
     fn params(&self) -> Vec<UnitParam> {
         match self {
@@ -109,9 +128,12 @@ impl Plug {
         Ok(Plug::Real(u))
     }
     fn opened(&self) -> Opened {
+        self.says().tidy()
+    }
+    fn says(&self) -> Opened {
         match self {
-            Plug::Real(u) => Opened { latency: u.latency(), tail: u.tail(), params: u.params(), presets: u.presets() },
-            Plug::Fake(f) => Opened { latency: if matches!(f, Fake::Late { .. }) { 100.0 / 48000.0 } else { 0.0 }, tail: 0.0, params: f.params(), presets: vec![] },
+            Plug::Real(u) => Opened { latency: u.latency(), tail: u.tail(), params: u.params(), presets: u.presets(), instrument: false },
+            Plug::Fake(f) => Opened { latency: if matches!(f, Fake::Late { .. }) { 100.0 / 48000.0 } else { 0.0 }, tail: 0.0, params: f.params(), presets: vec![], instrument: false },
         }
     }
     fn set(&mut self, id: u32, v: f32) {
@@ -124,10 +146,7 @@ impl Plug {
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) -> Result<()> {
         match self {
             Plug::Real(u) => u.process(l, r),
-            Plug::Fake(f) => {
-                f.process(l, r);
-                Ok(())
-            }
+            Plug::Fake(f) => f.process(l, r),
         }
     }
     fn reset(&mut self) {
@@ -233,7 +252,7 @@ impl Face for crate::device::view::Window {
     }
 }
 /// A plug-in that hangs must not outlive the program that started it: nobody would read the socket then.
-fn end_with_parent() {
+pub(crate) fn end_with_parent() {
     let parent = std::os::unix::process::parent_id();
     let _ = std::thread::Builder::new().name("parent".into()).spawn(move || {
         while parent > 1 && std::os::unix::process::parent_id() == parent {
@@ -244,8 +263,7 @@ fn end_with_parent() {
 }
 /// Serves until the other side is gone.
 pub fn run() -> Result<()> {
-    let fd = std::io::stdin().as_fd().try_clone_to_owned().context("standard input")?;
-    let s = UnixStream::from(fd);
+    let s = UnixStream::from(crate::device::unit::take_stdin().context("standard input")?);
     s.set_read_timeout(None).context("this program is started by Pounce, not by hand")?;
     end_with_parent();
     if std::env::var_os(wire::CONTROL).is_none() {

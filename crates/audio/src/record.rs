@@ -3,6 +3,7 @@
 //! time it was at the microphone, and the player knows which timeline position was heard at that time.
 use crate::device::input::{Input, InputInfo};
 use crate::device::{self, host_time_ns};
+use crate::dsp::resample;
 use crate::listen::Listen;
 use parking_lot::Mutex;
 use pn_base::{Context, Result, ensure, logw};
@@ -26,16 +27,29 @@ pub struct Fake {
     pub channels: u32,
     pub rate: f64,
     tap: Mutex<Option<Tap>>,
+    /// Who else listens (a chase of LTC).
+    ear: Mutex<Option<Box<dyn FnMut(&[f32], u64) + Send>>>,
 }
 impl Fake {
     pub fn new(channels: u32, rate: f64) -> Arc<Fake> {
-        Arc::new(Fake { channels, rate, tap: Mutex::new(None) })
+        Arc::new(Fake { channels, rate, tap: Mutex::new(None), ear: Mutex::new(None) })
     }
     /// Interleaved frames; the first was at the microphone at `host_ns`.
     pub fn push(&self, x: &[f32], host_ns: u64) {
         if let Some(t) = &mut *self.tap.lock() {
             t.push(x, host_ns)
         }
+        if let Some(e) = &mut *self.ear.lock() {
+            e(x, host_ns)
+        }
+    }
+    /// What comes is also had here, as the callback of a device has it; None: no more.
+    pub fn listen(&self, ear: Option<Box<dyn FnMut(&[f32], u64) + Send>>) {
+        *self.ear.lock() = ear
+    }
+    /// Somebody else listens.
+    pub fn heard(&self) -> bool {
+        self.ear.lock().is_some()
     }
     /// Somebody listens.
     pub fn open(&self) -> bool {
@@ -82,6 +96,8 @@ struct Shared {
     first: AtomicU64,
     frames: AtomicU64,
     newest: AtomicU64,
+    /// Odd while the three above are written: they are read together.
+    turn: AtomicU64,
     /// Frames that were lost because nobody emptied the ring; the hole in front of sample `gap_at` is written as silence, so time stays right.
     lost: AtomicU64,
     gap_at: AtomicU64,
@@ -89,8 +105,22 @@ struct Shared {
     clipped: AtomicU64,
     peak: [AtomicU32; 2],
     listen: Arc<Listen>,
+    /// The file goes by the host's clock (`Recorder::by_host`).
+    by_host: AtomicBool,
 }
 impl Shared {
+    /// The device's clock against the host's: so many frames had come, and the last of them ended at this host time, since the first.
+    fn clock(&self) -> Option<(u64, u64)> {
+        for _ in 0..8 {
+            let t = self.turn.load(Acquire);
+            let (first, n, end) = (self.first.load(Acquire), self.frames.load(Acquire), self.newest.load(Acquire));
+            if t.is_multiple_of(2) && n > 0 && self.turn.load(Acquire) == t {
+                return Some((n, end.saturating_sub(first)));
+            }
+            std::thread::yield_now()
+        }
+        None
+    }
     /// Silence for what was lost behind everything that was in the ring.
     fn fill_gap(&self, buf: &mut Vec<f32>) {
         if self.gap.load(Acquire) > 0 && self.fifo.r.load(Relaxed) == self.gap_at.load(Relaxed) {
@@ -123,21 +153,114 @@ impl Tap {
             sh.clipped.fetch_add(1, Relaxed);
         }
         sh.listen.push_input(x, self.channels);
-        sh.newest.store(host + (n as f64 * 1e9 / self.rate) as u64, Relaxed);
+        let end = host + (n as f64 * 1e9 / self.rate) as u64;
         if !sh.armed.load(Acquire) {
+            sh.newest.store(end, Relaxed);
             return;
         }
+        sh.turn.fetch_add(1, AcqRel);
+        let put = |x: &[f32]| {
+            let full = sh.gap.load(Acquire) > 0 || !sh.fifo.push(x);
+            if full {
+                if sh.gap.load(Acquire) == 0 {
+                    sh.gap_at.store(sh.fifo.w.load(Relaxed), Relaxed);
+                }
+                sh.gap.fetch_add(x.len() as u64, AcqRel);
+            }
+            full
+        };
+        let mut missed = 0;
         if sh.frames.load(Relaxed) == 0 {
             sh.first.store(host, Relaxed);
-        }
-        if sh.gap.load(Acquire) > 0 || !sh.fifo.push(x) {
-            if sh.gap.load(Acquire) == 0 {
-                sh.gap_at.store(sh.fifo.w.load(Relaxed), Relaxed);
+        } else if sh.by_host.load(Relaxed) {
+            // the device has missed a moment (a hub that hiccups): that is silence in the file, and what follows lies where it was said. (What is less is its clock.)
+            let hole = host.saturating_sub(sh.newest.load(Relaxed));
+            if hole > 10_000_000 && self.channels <= 1024 {
+                missed = ((hole as f64 * 1e-9).min(600.0) * self.rate).round() as usize;
+                const NONE: [f32; 1024] = [0.0; 1024];
+                let mut left = missed * self.channels;
+                while left > 0 {
+                    let k = left.min(NONE.len() / self.channels * self.channels);
+                    left -= k;
+                    if put(&NONE[..k]) {
+                        sh.gap.fetch_add(left as u64, AcqRel);
+                        break;
+                    }
+                }
             }
-            sh.gap.fetch_add(x.len() as u64, AcqRel);
+        }
+        if put(x) {
             sh.lost.fetch_add(n as u64, Relaxed);
         }
-        sh.frames.fetch_add(n as u64, Release);
+        sh.newest.store(end, Release);
+        sh.frames.fetch_add((n + missed) as u64, Release);
+        sh.turn.fetch_add(1, AcqRel);
+    }
+}
+/// A device has a clock of its own: 48000 of its frames are a second and a little. What is recorded beside pictures and other devices is written as the host's
+/// clock goes, so that all of it stays together however long it is: a little more or less of the sound is made where a millisecond has come apart.
+struct Follow {
+    channels: usize,
+    rate: f64,
+    /// What came, channel by channel, from frame `base` on.
+    x: Vec<Vec<f32>>,
+    base: i64,
+    /// The frame that is written next, and how many were.
+    pos: f64,
+    out: u64,
+    /// It has come apart once: from then on it is followed.
+    on: bool,
+    apart: f64,
+}
+impl Follow {
+    /// Seconds in which what is apart is made up for: nobody hears a change of pitch of a few millionths.
+    const MAKES_UP: f64 = 1.0;
+    fn new(channels: usize, rate: f64) -> Follow {
+        resample::warm_up();
+        let before = resample::reach(1.0);
+        Follow { channels, rate, x: vec![vec![0.0; before as usize]; channels], base: -before, pos: 0.0, out: 0, on: false, apart: 0.0 }
+    }
+    /// `clock`: `Shared::clock`. `last`: nothing comes any more.
+    fn push(&mut self, x: &[f32], clock: Option<(u64, u64)>, last: bool, out: &mut Vec<f32>) {
+        for f in x.chunks_exact(self.channels) {
+            self.x.iter_mut().zip(f).for_each(|(c, v)| c.push(*v))
+        }
+        let have = self.base + self.x[0].len() as i64;
+        if let Some((n, ns)) = clock {
+            // frames of the file that belong to all that came, and those that it will have
+            let due = ns as f64 * 1e-9 * self.rate - (n as i64 - have) as f64;
+            let apart = due - (self.out as f64 + have as f64 - self.pos);
+            self.apart += (apart - self.apart) * 0.05;
+            self.on |= self.apart.abs() > 0.001 * self.rate
+        }
+        let step = if self.on { (1.0 - self.apart / (self.rate * Self::MAKES_UP)).clamp(0.98, 1.02) } else { 1.0 };
+        let reach = resample::reach(1.0);
+        if last {
+            self.x.iter_mut().for_each(|c| c.resize(c.len() + reach as usize + 1, 0.0))
+        }
+        let end = self.base + self.x[0].len() as i64 - reach;
+        while self.pos < end.min(have) as f64 {
+            let at = self.pos.floor() as i64;
+            if self.on {
+                for c in (0..self.channels).step_by(2) {
+                    let d = (c + 1).min(self.channels - 1);
+                    let v = resample::sample(&self.x[c], &self.x[d], self.base, self.pos, 1.0);
+                    out.push(v[0]);
+                    if d > c {
+                        out.push(v[1])
+                    }
+                }
+            } else {
+                out.extend(self.x.iter().map(|c| c[(at - self.base) as usize]))
+            }
+            self.pos += step;
+            self.out += 1
+        }
+        let gone = (self.pos.floor() as i64 - reach - self.base).max(0) as usize;
+        if gone > 4096 {
+            self.x.iter_mut().for_each(|c| drop(c.drain(..gone)));
+            self.base += gone as i64
+        }
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
@@ -178,16 +301,20 @@ pub struct Recorder {
     pub channels: u32,
     pub rate: f64,
     file: Option<(PathBuf, std::thread::JoinHandle<Result<u64>>, Arc<AtomicBool>)>,
+    /// The file goes by the host's clock (`Follow`), not by the device's.
+    pub by_host: bool,
 }
 impl Recorder {
     pub fn open(src: &Source, listen: Arc<Listen>) -> Result<Recorder> {
         let make = |channels: u32, rate: f64| {
             Arc::new(Shared {
+                by_host: AtomicBool::new(false),
                 fifo: Fifo::new((rate * 4.0) as usize * channels as usize),
                 armed: AtomicBool::new(false),
                 first: AtomicU64::new(0),
                 frames: AtomicU64::new(0),
                 newest: AtomicU64::new(0),
+                turn: AtomicU64::new(0),
                 lost: AtomicU64::new(0),
                 gap_at: AtomicU64::new(0),
                 gap: AtomicU64::new(0),
@@ -215,7 +342,7 @@ impl Recorder {
             }
         };
         listen.set_input_rate(rate);
-        Ok(Recorder { sh, dev, name, channels, rate, file: None })
+        Ok(Recorder { sh, dev, name, channels, rate, file: None, by_host: false })
     }
     /// The device is still there.
     pub fn alive(&self) -> bool {
@@ -252,17 +379,26 @@ impl Recorder {
         for a in [&sh.first, &sh.frames, &sh.lost, &sh.gap, &sh.clipped] {
             a.store(0, Relaxed);
         }
+        sh.by_host.store(self.by_host, Relaxed);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
+        let mut follow = self.by_host.then(|| Follow::new(self.channels as usize, self.rate.round()));
         let t = std::thread::Builder::new().name("audio-record".into()).spawn(move || -> Result<u64> {
-            let mut buf = vec![];
+            let (mut buf, mut made) = (vec![], vec![]);
             let mut round = 0u32;
             loop {
                 let last = flag.load(Acquire);
                 buf.clear();
                 sh.fifo.drain(&mut buf);
                 sh.fill_gap(&mut buf);
-                w.write(&buf)?;
+                match &mut follow {
+                    Some(f) => {
+                        made.clear();
+                        f.push(&buf, sh.clock(), last && buf.is_empty(), &mut made);
+                        w.write(&made)?
+                    }
+                    None => w.write(&buf)?,
+                }
                 round += 1;
                 if round.is_multiple_of(50) {
                     w.settle()?;
@@ -309,17 +445,24 @@ impl Drop for Recorder {
 /// 32-bit float WAV whose header always tells what is in it; RF64 beyond 4 GB.
 pub struct SafeWav {
     f: File,
+    path: PathBuf,
     rate: u32,
     channels: u32,
     bytes: u64,
     out: Vec<u8>,
+}
+impl Drop for SafeWav {
+    fn drop(&mut self) {
+        // (whoever does not want it removes this file, and no other one that has its name)
+        pn_base::output::made(&self.path, &self.f)
+    }
 }
 /// Bytes in front of the samples.
 const HEAD: u64 = 80;
 impl SafeWav {
     pub fn create(path: &Path, rate: u32, channels: u32) -> Result<SafeWav> {
         let f = File::options().write(true).create_new(true).open(path).with_context(|| format!("cannot make {}", path.display()))?;
-        let mut w = SafeWav { f, rate, channels, bytes: 0, out: vec![] };
+        let mut w = SafeWav { f, path: path.into(), rate, channels, bytes: 0, out: vec![] };
         w.header()?;
         Ok(w)
     }
@@ -416,6 +559,44 @@ mod tests {
         assert!(r.stop().is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
+    /// A device whose clock is 300 millionths fast (and one that is slow): by the host's clock its file is as long as it took, what was spoken lies where it was, and
+    /// a tone is as clean as before. One that goes as the host does is written as it came.
+    #[test]
+    fn the_file_goes_by_the_clock_of_the_host() {
+        for (fast, ppm) in [(1.0003, 300.0), (0.9997, -300.0), (1.0, 0.0)] {
+            let mut f = Follow::new(2, 48000.0);
+            let real = 48000.0 * fast;
+            let (mut n, mut y, mut x) = (0u64, vec![], vec![]);
+            let tone = |i: u64| (i as f64 / real * 997.0 * std::f64::consts::TAU).sin() as f32 * 0.5;
+            while n < (40.0 * real) as u64 {
+                x.clear();
+                x.extend((n..n + 960).flat_map(|i| [tone(i), if i % 48000 == 0 { 1.0 } else { 0.0 }]));
+                n += 960;
+                f.push(&x, Some((n, (n as f64 / real * 1e9) as u64)), false, &mut y);
+            }
+            f.push(&[], None, true, &mut y);
+            let long = y.len() as f64 / 2.0;
+            let want = n as f64 / fast;
+            assert!((long - want).abs() < 60.0, "{ppm}: {long} frames for {want}");
+            if ppm == 0.0 {
+                assert_eq!(long, n as f64);
+                assert!(y.chunks(2).enumerate().all(|(i, f)| f[0] == tone(i as u64)), "as it came");
+                continue;
+            }
+            // the click of every second of the device's clock, where it was by the host's
+            let clicks: Vec<usize> = y.chunks(2).enumerate().filter(|(_, f)| f[1] > 0.4).map(|x| x.0).collect();
+            let worst = (2..38).map(|k| { let at = k as f64 * 48000.0 / fast; clicks.iter().map(|c| (*c as f64 - at).abs()).fold(f64::MAX, f64::min) }).fold(0.0, f64::max);
+            assert!(worst < 70.0, "{ppm}: {worst} frames beside");
+            // after it has settled: a tone of the same pitch as the room's, 80 dB above what it is not
+            let part: Vec<f64> = (30 * 48000..31 * 48000).map(|i| y[2 * i] as f64).collect();
+            let w = 997.0 / 48000.0 * std::f64::consts::TAU;
+            let (s, c) = part.iter().enumerate().fold((0.0, 0.0), |a, (i, v)| (a.0 + v * (w * i as f64).sin(), a.1 + v * (w * i as f64).cos()));
+            let (s, c) = (s / 24000.0, c / 24000.0);
+            let rest = part.iter().enumerate().map(|(i, v)| (v - s * (w * i as f64).sin() - c * (w * i as f64).cos()).powi(2)).sum::<f64>() / 48000.0;
+            let snr = 10.0 * ((s * s + c * c) / 2.0 / rest).log10();
+            assert!(snr > 60.0, "{ppm}: {snr} dB");
+        }
+    }
     #[test]
     fn a_crash_leaves_a_whole_file() {
         let d = dir("crash");
@@ -432,11 +613,13 @@ mod tests {
     #[test]
     fn a_ring_that_nobody_empties_says_what_it_lost() {
         let sh = Arc::new(Shared {
+                by_host: AtomicBool::new(false),
             fifo: Fifo::new(1024),
             armed: AtomicBool::new(true),
             first: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             newest: AtomicU64::new(0),
+            turn: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             gap_at: AtomicU64::new(0),
             gap: AtomicU64::new(0),

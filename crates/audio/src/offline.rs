@@ -54,7 +54,7 @@ impl OfflineMix {
 /// An export with holes in it is not a success.
 fn check(m: &mut Mixer) -> Result<()> {
     match m.take_fault() {
-        Some(e) if e.starts_with(pn_model::plugins::AU) => bail!("{e}"),
+        Some(e) if pn_model::plugins::hosted(&e) => bail!("{e}"),
         Some(e) => bail!("cannot read the sound of {e}"),
         None => Ok(()),
     }
@@ -195,6 +195,9 @@ pub fn render_range(
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct BounceReport {
+    /// The name that the file got: another one than was asked for when that was taken meanwhile.
+    #[serde(skip)]
+    pub path: PathBuf,
     pub frames: i64,
     pub loudness: LoudnessStats,
     /// dBTP
@@ -204,9 +207,10 @@ pub struct BounceReport {
     /// Samples that hit full scale in an integer file.
     pub clipped: u64,
 }
-/// Mixes a range straight into a WAV file (16 / 24 bit integer or 32 bit float) without holding it in memory.
+/// Mixes a range straight into a WAV file (16 / 24 bit integer or 32 bit float) without holding it in memory. `taken`: what happens to a file that has the name at
+/// the end.
 pub fn bounce_wav(
-    path: &Path,
+    (path, taken): (&Path, Taken),
     p: &Arc<Project>,
     s: &Arc<Sequence>,
     rate: u32,
@@ -216,7 +220,7 @@ pub fn bounce_wav(
     progress: &mut dyn FnMut(f64) -> bool,
 ) -> Result<BounceReport> {
     ensure!(range.1 > range.0, "empty range");
-    let mut w = WavWriter::create(path, rate, 2, bits, Taken::Replace)?;
+    let mut w = WavWriter::create(path, rate, 2, bits, taken)?;
     let mut m = Mixer::new(rate);
     let o = RenderOpts::offline();
     let mut buf = vec![0.0f32; rate as usize * 2];
@@ -235,8 +239,8 @@ pub fn bounce_wav(
         r?;
     }
     let clipped = w.clipped;
-    w.finish()?;
-    Ok(BounceReport { frames: range.1 - range.0, loudness, true_peak: crate::dsp::math::db(tp), peak: crate::dsp::math::db(peak), clipped })
+    let (_, path) = w.finish()?;
+    Ok(BounceReport { path, frames: range.1 - range.0, loudness, true_peak: crate::dsp::math::db(tp), peak: crate::dsp::math::db(peak), clipped })
 }
 /// Post-fader stems of every track in one pass: (track id, interleaved stereo). With a neutral master bus their sum is the mix.
 pub fn render_stems(
@@ -303,6 +307,11 @@ impl WavWriter {
         ensure!(matches!(bits, 16 | 24 | 32) && rate > 0, "WAV supports 16, 24 or 32 (float) bits, not {bits}");
         let says = if format.pairs() > 1 { crate::bed::wav_order(format) } else { (&[][..], 0) };
         Self::begin(path, rate, format.channels() as u32, bits, taken, says)
+    }
+    /// For loudspeakers that a mask of WAVE_FORMAT_EXTENSIBLE names; `order`: which channel of what is written stands in each place of the file.
+    pub fn masked(path: &Path, rate: u32, channels: u32, bits: u32, taken: Taken, mask: u32, order: &'static [usize]) -> Result<WavWriter> {
+        ensure!(matches!(bits, 16 | 24 | 32) && rate > 0 && order.len() == channels as usize, "WAV supports 16, 24 or 32 (float) bits, not {bits}");
+        Self::begin(path, rate, channels, bits, taken, (order, mask))
     }
     fn begin(path: &Path, rate: u32, channels: u32, bits: u32, taken: Taken, (order, mask): (&'static [usize], u32)) -> Result<WavWriter> {
         let f = Output::create(path, taken)?;

@@ -1,7 +1,6 @@
 //! Objects of the interface (GT-1): what can be selected, its kind, its address and its name.
 use pn_base::*;
 use pn_model::*;
-use pn_ui::i18n::{Lang, lang};
 use std::sync::Arc;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -149,7 +148,7 @@ impl Kind {
     }
     pub fn name(self) -> &'static str {
         let n = self.names();
-        if lang() == Lang::Zh { n.1 } else { n.0 }
+        pn_ui::i18n::pick(n.0, n.1)
     }
     /// Objects that live in time: a plain click brings the playhead (G-03).
     pub fn in_time(self) -> bool {
@@ -159,6 +158,13 @@ impl Kind {
     pub fn is_part(self) -> bool {
         matches!(self, Kind::Key | Kind::Node | Kind::Fx | Kind::Window | Kind::Point | Kind::Param | Kind::Version)
     }
+}
+/// What a clip is called in the window: a generator that nobody named (the project has its English name) by its name in the language that is shown.
+pub fn clip_name(c: &pn_model::Clip) -> &str {
+    if c.generator.is_empty() || pn_ui::i18n::lang() == pn_ui::i18n::Lang::En {
+        return &c.name;
+    }
+    pn_model::schemas::generator(&c.generator).filter(|s| s.en == c.name).map_or(&c.name, |s| pn_ui::i18n::pick(s.en, s.zh))
 }
 impl Obj {
     pub fn kind(&self) -> Kind {
@@ -246,9 +252,19 @@ impl Obj {
     }
     /// Name shown to people.
     pub fn name(&self, p: &Project, seq: Option<&Sequence>) -> String {
-        let clip = |i: &Id| seq.and_then(|s| s.clip(*i)).map(|c| c.name.clone()).unwrap_or_else(|| format!("{} {i}", Kind::Clip.name()));
+        // (what has a grade for several clips is their group)
+        let group = |i: &Id| p.groups.iter().find(|g| g.id == *i).map(|g| seq.filter(|s| s.album).map_or_else(|| g.name.clone(), |_| crate::photo_parts::set_name(p, *i)));
+        let clip = |i: &Id| seq.and_then(|s| s.clip(*i)).map(|c| clip_name(c).to_string()).or_else(|| group(i)).unwrap_or_else(|| format!("{} {i}", Kind::Clip.name()));
+        let of_photo = |c: &Id, n: &Id| {
+            let s = seq.filter(|s| s.album)?;
+            let own = s.clip(*c).and_then(|c| c.grade.as_ref());
+            let g = own.into_iter().chain(p.groups.iter().filter(|g| g.id == *c).flat_map(|g| g.pre.iter().chain(&g.post)));
+            g.flat_map(|g| &g.nodes).find(|x| x.id == *n).map(crate::photo_parts::node_name)
+        };
         match self {
             Obj::App => "Pounce".into(),
+            // (nobody named it yet)
+            Obj::Project if p.name == "Untitled" && p.path.is_empty() => pn_ui::i18n::pick("Untitled", "未命名").into(),
             Obj::Project => p.name.clone(),
             Obj::File(f) => crate::browser::locations::place_name(f),
             Obj::Bin(i) => crate::browser::catalog::bin_name(p, None, *i),
@@ -268,6 +284,7 @@ impl Obj {
                 .and_then(|s| crate::marks::find(s, *i))
                 .map(|m| if m.name.is_empty() { Kind::Marker.name().to_string() } else { m.name.clone() })
                 .unwrap_or_default(),
+            Obj::Node(c, n) if of_photo(c, n).is_some() => of_photo(c, n).unwrap_or_default(),
             Obj::Node(c, n) => seq
                 .and_then(|s| s.clip(*c))
                 .and_then(|c| c.grade.as_ref())
@@ -342,7 +359,7 @@ pub fn owner_of(addr: &str) -> Option<Obj> {
     })
 }
 pub fn schema_name(s: &ParamSchema) -> &'static str {
-    if lang() == Lang::Zh { s.zh } else { s.en }
+    pn_ui::i18n::pick(s.en, s.zh)
 }
 /// A kind that nothing is known of: of a plug-in that is not here, what that is called.
 fn plain_kind(k: &str) -> String {

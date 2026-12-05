@@ -26,6 +26,7 @@ fn kit() -> Kit {
     p.active_sequence = s;
     let src = edit::SourceSpec { media, src_in: Some(Time::SECOND), src_out: Some(Time::SECOND * 5), ..Default::default() };
     let placed: Vec<_> = (0..4).map(|_| edit::place(&mut p, s, &src, edit::PlaceMode::Append, Time::ZERO, None, None, None).unwrap()).collect();
+    pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
     let app = App::new(Engine::new());
     app.engine.doc.reset(p);
     let mut k = Kit { app, targets: vec![], three: vec![] };
@@ -47,8 +48,9 @@ fn kit() -> Kit {
     t.extend([format!("title:{}", &title[5..]), format!("marker:{}", q.markers[0].id), format!("bin:{}", now.bins.iter().find(|b| b.name == "b").unwrap().id), format!("transition:{}.head", &k.three[0][5..])]);
     for (i, g) in schemas::GENERATORS.iter().enumerate() {
         // (one that is only heard goes to a track of sound)
-        let track = if g.id == "tone" { "audio_track" } else { "track" };
-        let o = k.ok("place", json!({"source": {"kind": "generator", "generator": g.id, "duration": 1}, "mode": "overwrite", "at": 100 + 2 * i, track: if g.id == "tone" { "A1" } else { "V3" }}));
+        let heard = schemas::sound_alone(g.id);
+        let track = if heard { "audio_track" } else { "track" };
+        let o = k.ok("place", json!({"source": {"kind": "generator", "generator": g.id, "duration": 1}, "mode": "overwrite", "at": 100 + 2 * i, track: if heard { "A1" } else { "V3" }}));
         // (one that is only heard has a clip of sound)
         let Some(x) = o["video"][0].as_str().or(o["audio"][0].as_str()) else { panic!("{}: {o}", g.id) };
         t.push(format!("generator:{}", &x[5..]));
@@ -120,9 +122,9 @@ fn other(d: &Value) -> Option<Value> {
 const NOT_OFFERED: &[(&str, &str)] = &[
     // of sound, on a clip that is a picture: its sound is the clip on the audio track
     // (and of everything around, of both eyes, of depth: this footage has none)
-    ("picture", "sphere look_yaw look_pitch look_roll look_fov aperture point convergence swap_eyes volume pan fade_in_curve fade_out_curve preserve_pitch stretch channel_mode channel_order alpha"),
+    ("picture", "sphere look_yaw look_pitch look_roll look_fov aperture point convergence swap_eyes volume pan fade_in_curve fade_out_curve preserve_pitch stretch channel_mode channel_order alpha field_yaw field_pitch field_roll field_on field_azimuth field_elevation field_spread"),
     // of the frames of a picture, on a clip that is sound
-    ("sound", "retime flow_range flow_quality freeze color_space range alpha"),
+    ("sound", "retime flow_range flow_quality freeze color_space range alpha field_yaw field_pitch field_roll"),
     // the main output has nothing to duck under or to listen to, and nothing to be late against
     ("master", "gate_key comp_key duck_on duck_source duck_amount duck_threshold duck_attack duck_release delay pan_depth divergence lfe"),
     // where it is in the room: the main output of this timeline is stereo
@@ -145,8 +147,10 @@ const REFUSED: &[(&str, &str)] = &[
 ];
 /// Parameters that are set, and those that have no other value in the list (texts, files, addresses: `texts_files_and_addresses_are_set_and_read`). Exactly:
 /// who adds a parameter, an effect or a target counts it here; who finds fewer has lost one.
-const SET: usize = 1772;
-const NO_OTHER_VALUE: usize = 103;
+// (a DCP of a job: package, dcp_standard, dcp_format, content_kind, reel_minutes are set; subtitle_font and base_package are names of files)
+// (j2k_bits; and of a movie at another rate, rate_change; of packages for stores, store_textless is set, master_package, store_provider and store_title are texts)
+const SET: usize = 1822;
+const NO_OTHER_VALUE: usize = 111;
 impl Kit {
     /// What a target is, for the lists.
     fn sort(&self, t: &str) -> String {

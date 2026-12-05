@@ -33,6 +33,21 @@ COLOUR = [
     ("Alembic", "https://github.com/alembic/alembic", "the layout of Ogawa archives and what their schemas mean", "alembic.txt"),
     ("OpenUSD", "https://github.com/PixarAnimationStudios/OpenUSD", "the layout of binary USD files and what its schemas mean", "openusd.txt"),
     ("ufbx", "https://github.com/ufbx/ufbx", "what the numbers of keys, cameras, scales that are handed down and shapes of FBX files mean", "ufbx.txt"),
+    ("gomcu", "https://github.com/chabad360/gomcu", "buttons, lamps and displays of Mackie Control", "gomcu.txt"),
+    ("libMackieControl", "https://github.com/Do-sth-sharp/libMackieControl", "knobs and wheel of Mackie Control", "libmackiecontrol.txt"),
+    ("swift-midi-controlsurfaces", "https://github.com/orchetect/swift-midi-controlsurfaces", "zones, ports and displays of HUI", "swift-midi-controlsurfaces.txt"),
+    ("OpenEXR and its sample images", "https://github.com/AcademySoftwareFoundation/openexr", "how the samples of a deep tile are laid out; the deep sample images that reading and compositing deep files are checked against", "openexr.txt"),
+    ("OpenJPH 0.26.0", "https://github.com/aous72/OpenJPH", "how its block coder of HTJ2K decodes, read; the VLC tables of ITU-T T.814 Annex C compared with its own; the CAP marker as it writes it", "openjph.txt"),
+    ("OpenJPEG 2.5.4", "https://github.com/uclouvain/openjpeg", "the limits of the cinema and IMF profiles of JPEG 2000 as it checks them, and how it reads HT packet headers, read", "openjpeg.txt"),
+    ("CineForm SDK", "https://github.com/gopro/cineform-sdk", "the codebooks of CineForm (Common/table9.inc, table17.inc, table18.inc), copied; what its decoder does, read and written again in Rust", "cineform-sdk.txt"),
+    ("Codestreams of ITU-T T.803 | ISO/IEC 15444-4", "https://github.com/uclouvain/openjpeg-data", "conformance codestreams of JPEG 2000 that the tests of pn-j2k decode", "jpeg2000-conformance.txt"),
+    ("asdcplib 2.13.3", "https://github.com/cinecert/asdcplib", "the two labels of MXF Interop (OP-Atom and SubDescriptors of their earlier versions) and how a reader tells MXF Interop from SMPTE, read", "asdcplib.txt"),
+]
+
+# interfaces that Pounce speaks with programs of others, written after the headers that declare them: name, where, for what, the file of its licence in assets/licenses
+INTERFACES = [
+    ("VST 3 SDK 3.8.1", "https://github.com/steinbergmedia/vst3sdk", "the interfaces of VST3 plug-ins (tables of methods, ids, structures and constants of pluginterfaces) and the format of .vstpreset files", "vst3-sdk.txt"),
+    ("OpenFX", "https://github.com/AcademySoftwareFoundation/openfx", "the binary interface of OpenFX 1.5 that plug-ins are hosted by (its headers, written again in Rust and in the C of the plug-ins of the tests; the tests build its examples, which are part of the source and not of the program) and the names of the colourspaces of its native configuration", "openfx.txt"),
 ]
 
 # programs in C that are compiled into Pounce from a package that holds their source, and nothing else: package, its name, version, licence, where, for what, files of the package
@@ -106,7 +121,11 @@ def main():
     lines += ["## A part of Pounce under another licence", "", "The DNxHD and DNxHR decoder (`crates/dnx`, in the source of this version of Pounce) is under the GNU Lesser General Public License, version 2.1 or later.", ""]
     notice = read(d / "NOTICE.md").split("\n", 1)[1].replace("[LICENSE](LICENSE)", "the text below").replace("[DEVELOPING](../../docs/DEVELOPING.md)", "docs/DEVELOPING.md")
     lines += [notice.strip(), "", "```text", read(d / "LICENSE"), "```", ""]
-    lines += ["## Numbers and methods", "", "Numbers of colour spaces and cameras, how they are rendered, and tables of codecs were taken from or checked against these publications. The code of Pounce is its own.", ""]
+    lines += ["## Interfaces", "", "Pounce hosts plug-ins of other makers through these interfaces; what it says of them is written after their headers. No code of these packages is linked.", ""]
+    for name, url, what, f in INTERFACES:
+        lines += [f"### {name}", "", f"{url} ({what})", "", "```text", read(ROOT / "assets/licenses" / f), "```", ""]
+    lines += ["VST is a registered trademark of Steinberg Media Technologies GmbH.", ""]
+    lines += ["## Numbers and methods", "", "Numbers of colour spaces and cameras, how they are rendered, tables of codecs and of control surfaces were taken from or checked against these publications. The code of Pounce is its own.", ""]
     for name, url, what, f in COLOUR:
         lines += [f"### {name}", "", f"{url} ({what})", "", "```text", read(ROOT / "assets/licenses" / f), "```", ""]
     text = "\n".join(lines).rstrip() + "\n"

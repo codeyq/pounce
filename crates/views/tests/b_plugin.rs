@@ -192,6 +192,46 @@ fn plug_ins_are_reviewed_in_the_window() {
     r.click(&p);
     r.until("gone", |r| state(r).is_empty() && pn_model::plug::find("plug:views.review@1").is_none());
 }
+#[path = "../../media/tests/ofx/bundle.rs"]
+mod openfx;
+/// Hosts plug-ins of OpenFX when this program is started as their helper.
+#[test]
+fn openfx_helper() {
+    if std::env::var_os("POUNCE_OFX_BE_HELPER").is_some() {
+        let _ = pn_media::ofx::host::run();
+        std::process::exit(0)
+    }
+}
+/// The folders of OpenFX plug-ins stand under the others, with what it means to add one. The person adds one with the panel, and what is in it is looked at; in the hand of an
+/// agent the button does nothing.
+#[test]
+fn the_person_adds_a_folder_of_openfx_plug_ins() {
+    use pn_media::ofx;
+    ofx::set_helper(std::env::current_exe().unwrap(), &["--exact", "openfx_helper", "--test-threads=1", "-q"], &[("POUNCE_OFX_BE_HELPER", "1")]);
+    let mut r = Rig::new(Lang::En, 3600.0, 3000.0);
+    r.h.ui.persist.set_bool("section/app/plugs", true);
+    r.h.ui.run("app.settings");
+    r.settle();
+    r.until("what it means", |r| r.reads("", "whatever is in them may run"));
+    let dir = openfx::bundle().parent().unwrap().canonicalize().unwrap();
+    r.sh.s.agent.set_rights(1);
+    let add = r.node("", "Add folder…").unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.reveal(&add);
+    r.h.platform().open_answers.push_back(vec![dir.clone()]);
+    let _ = r.asks("agent:test", "ui_control", json!({"op": "act", "path": add}));
+    r.settle();
+    assert!(ofx::added().is_empty() && r.said().iter().any(|t| t.contains("Only the person at this Mac adds folders")), "{:?} {:?}", ofx::added(), r.said());
+    std::thread::sleep(Duration::from_millis(500));
+    r.settle();
+    // the person
+    let add = r.node("", "Add folder…").unwrap();
+    r.click(&add);
+    r.until("it is added", |r| ofx::added() == [dir.clone()] && r.reads("/openfx.", &dir.to_string_lossy()));
+    r.until("it is looked at", |_| ofx::known("app.pounce.test.invert").is_some());
+    let gone = r.node("/openfx.", &format!("Do not use plug-ins in {} any more", dir.display())).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.click(&gone);
+    r.until("it is taken away", |_| ofx::added().is_empty() && ofx::known("app.pounce.test.invert").is_none());
+}
 /// One that the compiler does not take in its time: while it is compiled that stands in the place of the buttons, then why it is not reviewed, in both languages.
 #[test]
 fn what_is_compiled_too_long_is_not_reviewed() {

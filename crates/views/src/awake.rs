@@ -103,8 +103,8 @@ impl Off {
 /// A clip that is off takes everything in it with it.
 pub(crate) fn clip(c: Option<&pn_model::ClipRef>) -> Option<Off> {
     c.filter(|c| !c.enabled).map(|c| {
-        let on = Switch { tool: "param_set", args: json!({"target": format!("clip:{}", c.id), "values": {"enabled": true}}), name: c.name.clone() };
-        Off::around(What::Clip, c.name.clone(), Some(on))
+        let on = Switch { tool: "param_set", args: json!({"target": format!("clip:{}", c.id), "values": {"enabled": true}}), name: crate::objects::clip_name(c).to_string() };
+        Off::around(What::Clip, crate::objects::clip_name(c).to_string(), Some(on))
     })
 }
 /// What an edit touches that is off, by the rule: what is switched on with it; Err: why it is refused.

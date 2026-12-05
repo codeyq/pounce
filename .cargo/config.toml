@@ -10,3 +10,5 @@ POUNCE_HOME = { value = "target/scratch/home", relative = true }
 # tests make no sound and open no window of a plug-in
 POUNCE_AUDIO = "null"
 POUNCE_AU_NO_WINDOWS = "1"
+# no MIDI or HID device is opened by anything that Cargo starts
+POUNCE_DEVICES = "none"

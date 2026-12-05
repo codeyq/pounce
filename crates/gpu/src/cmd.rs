@@ -50,6 +50,9 @@ pub struct Cmd {
     pub work: f64,
     /// How much of it since the last `split`.
     since: f64,
+    /// Bytes of textures that may be held for it (`thrifty`; 0: as many as it takes), and that are.
+    most: u64,
+    held: u64,
     /// Parts of it that were handed over already.
     parts: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     after: Vec<Fence>,
@@ -181,6 +184,8 @@ impl Cmd {
             failed: None,
             work: 0.0,
             since: 0.0,
+            most: 0,
+            held: 0,
             parts: vec![],
             after: vec![],
             wrong,
@@ -206,6 +211,9 @@ impl Cmd {
     fn hold_tex(&mut self, t: &Tex) {
         if let Some(e) = &t.0.failed {
             self.fail(e)
+        }
+        if self.most > 0 && !self.keep.tex.iter().any(|l| l.ptr_eq(t)) {
+            self.held += t.allocated()
         }
         // the same texture is often bound to many slots in a row
         if !self.keep.tex.last().is_some_and(|l| l.ptr_eq(t)) {
@@ -339,12 +347,17 @@ impl Cmd {
         self.blit(|e| unsafe { e.copyFromTexture_toTexture(src.raw(), dst.raw()) });
     }
     pub fn copy_to_buffer(&mut self, src: &Tex, dst: &Buf) {
-        let (w, h) = (src.width() as usize, src.height() as usize);
+        self.copy_part_to_buffer(src, [0, 0, src.width(), src.height()], dst)
+    }
+    /// A part of a texture (left, top, width, height), its rows one behind the other.
+    pub fn copy_part_to_buffer(&mut self, src: &Tex, [x, y, w, h]: [u32; 4], dst: &Buf) {
+        assert!(x.checked_add(w).is_some_and(|e| e <= src.width()) && y.checked_add(h).is_some_and(|e| e <= src.height()) && w > 0 && h > 0, "readback out of range");
+        let (w, h) = (w as usize, h as usize);
         let bpr = w * bytes_per_pixel(src.format());
         assert!(dst.len() >= bpr * h, "readback buffer too small");
         self.hold_tex(src);
         self.hold_buf(dst);
-        let (o, s) = (MTLOrigin { x: 0, y: 0, z: 0 }, MTLSize { width: w, height: h, depth: 1 });
+        let (o, s) = (MTLOrigin { x: x as usize, y: y as usize, z: 0 }, MTLSize { width: w, height: h, depth: 1 });
         // SAFETY: destination size checked above.
         self.blit(|e| unsafe {
             e.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(src.raw(), 0, 0, o, s, dst.raw(), 0, bpr, bpr * h)
@@ -362,6 +375,36 @@ impl Cmd {
         if self.since > most {
             self.split()
         }
+    }
+    /// For one picture that is large and that nobody waits for: not more than about so many bytes of textures are held for it. Without this all that it is made of on
+    /// its way is held until it is there: a photo of 60 megapixels, through ten effects, is ten gigabytes.
+    pub fn thrifty(&mut self, most: u64) {
+        self.most = most
+    }
+    pub fn is_thrifty(&self) -> bool {
+        self.most > 0
+    }
+    /// Between two steps: where that was said and too much is held, what was put in is run and waited for, and what nobody else holds is free for the next step.
+    pub fn room(&mut self) {
+        if self.most == 0 || self.held <= self.most {
+            return;
+        }
+        let n = self.parts.len();
+        self.split();
+        if self.parts.len() == n {
+            return;
+        }
+        // (what `split` holds for it)
+        let k = self.keep.any.pop();
+        if let Some(p) = self.parts.last() {
+            p.waitUntilCompleted()
+        }
+        if let Some(k) = k.and_then(|k| k.downcast::<Arc<Mutex<Payload>>>().ok()) {
+            let gone = std::mem::take(&mut k.lock().0);
+            drop(gone)
+        }
+        self.held = 0;
+        self.pool.shrink(self.most)
     }
     fn split(&mut self) {
         self.close();

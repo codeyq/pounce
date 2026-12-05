@@ -124,6 +124,8 @@ struct Inner {
     driven: Option<std::time::Instant>,
     /// Who made it.
     driver: String,
+    /// Questions of agents stand in the window, with their answers.
+    asks: bool,
     /// Pictures to take after the frame.
     shots: Vec<(Value, Sender<Answer>)>,
     /// Trees to read after a recorded frame.
@@ -144,6 +146,8 @@ pub struct Host {
 }
 /// Longest wait for a person to let go of a button or a key.
 const HOLD: Duration = Duration::from_secs(2);
+/// Where the person is asked something, nobody else presses: no answer is given by a hand that is not theirs, and none is prepared.
+const ASKED: &str = "a question is open in the window: the person at this Mac answers requests of agents and all other questions, nobody does by operating the interface, and nothing is pressed there meanwhile";
 impl Host {
     pub fn new(app: Arc<App>) -> Arc<Host> {
         Arc::new(Host { m: Mutex::default(), waker: Mutex::default(), thread: Mutex::default(), limit: Mutex::new(Duration::from_secs(20)), app })
@@ -251,6 +255,10 @@ impl Host {
                 What::Control(op, a) if op == "command" => match r.ran {
                     None if !r.begin() => {}
                     None => {
+                        if ui.asking(true) {
+                            let _ = r.reply.send(Err(anyhow!("{ASKED}")));
+                            continue;
+                        }
                         let by = {
                             let mut m = self.m.lock();
                             m.driven = Some(std::time::Instant::now());
@@ -321,6 +329,17 @@ impl Host {
             let idle = if sc.steps.is_empty() { sc.before.take().and_then(|b| b.idle(ui, &sc.at.1, self.app.engine.doc.revision())) } else { None };
             if let Some(why) = back.or(lost).or(idle) {
                 sc.stop(why);
+            }
+        }
+        let asks = m.asks || ui.asking(false);
+        let Some(sc) = &mut m.script else { return vec![] };
+        if asks && sc.failed.is_none() {
+            // (letting go, and looking at what came of it, is not pressing)
+            let presses = |s: &auto::Step| s.focus.is_some() || s.events.iter().any(|e| !matches!(e, Event::MouseUp { .. } | Event::KeyUp { .. } | Event::MouseMove { .. } | Event::Mods(_)));
+            let next = sc.lines.front().filter(|l| sc.steps.is_empty() && !matches!(l.1.split_whitespace().next(), Some("wait" | "window" | "release"))).cloned();
+            if next.is_some() || sc.steps.iter().any(presses) {
+                sc.at = next.unwrap_or_else(|| sc.at.clone());
+                sc.stop(ASKED.into())
             }
         }
         // one pointer and one keyboard: a person who holds something down goes on with what they do
@@ -411,6 +430,17 @@ impl Host {
     pub fn driven(&self) -> bool {
         let m = self.m.lock();
         m.script.is_some() || m.driven.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(400))
+    }
+    /// The agent that has operated the window last.
+    pub fn last(&self) -> String {
+        self.m.lock().driver.clone()
+    }
+    /// Once per pass: questions of agents stand in the window.
+    pub fn set_asks(&self, on: bool) {
+        let mut m = self.m.lock();
+        if m.asks != on {
+            m.asks = on
+        }
     }
     /// The agent whose gestures or commands these are; empty when nobody's.
     pub fn driver(&self) -> String {

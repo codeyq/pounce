@@ -1326,6 +1326,146 @@
    "max": "290000000",
    "reason": "228 M; the rounding of two pictures to 8 bits, worked out for every component, is 130 M more.",
    "group": "Agents"
+  },
+  {
+   "id": "photo.next",
+   "metric": "seen.median",
+   "max": "50 ms",
+   "reason": "The next photo of an album is there when the key is pressed: it was developed before.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.next",
+   "metric": "sharp.median",
+   "max": "250 ms",
+   "reason": "The same, with every pixel that the viewer shows.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.next.60mp",
+   "metric": "seen.median",
+   "max": "50 ms",
+   "reason": "Photos of 60 MP, too.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.next.60mp",
+   "metric": "sharp.median",
+   "max": "250 ms",
+   "reason": "Photos of 60 MP, too.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.jump.60mp",
+   "metric": "seen.median",
+   "max": "80 ms",
+   "reason": "A photo anywhere in an album is clicked: what its camera stored of it is seen at once.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.jump.60mp",
+   "metric": "sharp.median",
+   "max": "600 ms",
+   "reason": "Until it is developed: to read the data of 60 MP and to develop them takes a third of a second.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.held.60mp",
+   "metric": "missed.median",
+   "max": "1",
+   "reason": "A key that is held shows every photo that it goes past, ten a second.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.held.60mp",
+   "metric": "last_sharp.median",
+   "max": "900 ms",
+   "reason": "And the last one is sharp soon after it: nothing is developed for those that were gone past.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.drag.60mp",
+   "metric": "change.median",
+   "max": "8.3 ms",
+   "reason": "A slider changes the picture within a frame of a 120 Hz display.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.zoom.60mp",
+   "metric": "whole.median",
+   "max": "1 s",
+   "reason": "From fit to 100 %: every pixel of the file is one of the picture.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.zoom.60mp",
+   "metric": "at100.change.median",
+   "max": "33 ms",
+   "reason": "A slider at 100 % of 60 MP, while the next photo is read at the same size.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.white.60mp",
+   "metric": "change.median",
+   "max": "16.7 ms",
+   "reason": "The light that camera RAW is developed for is dragged: each change is seen within a frame.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.white.60mp",
+   "metric": "rests.median",
+   "max": "500 ms",
+   "reason": "And it is as it is developed soon after the hand rests.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.import",
+   "metric": "import.median",
+   "max": "30 s",
+   "reason": "A thousand camera RAW files are taken in.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.import",
+   "metric": "group.median",
+   "max": "10 s",
+   "reason": "A thousand photos are compared, and those that belong together are found.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.import",
+   "metric": "strip_seen.p95",
+   "max": "1 s",
+   "reason": "A page of the strip of photos, scrolled to for the first time.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.auto",
+   "metric": "photo.median",
+   "max": "500 ms",
+   "reason": "A photo is made to look as its camera showed it.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.export.60mp",
+   "metric": "photo.median",
+   "max": "1 s",
+   "reason": "A photo of 60 MP is developed whole and written as JPEG.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.memory",
+   "metric": "most.max",
+   "max": "11 GB",
+   "reason": "Two hundred photos one after another: what is kept of them has a part of the memory, however many there are.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.memory",
+   "metric": "after.max",
+   "max": "2 GB",
+   "reason": "And it is given back when nobody looks at them any more.",
+   "group": "Photographs"
   }
  ]
 }

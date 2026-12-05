@@ -220,7 +220,7 @@ pub struct Writer {
     mux: Option<(std::thread::JoinHandle<()>, Receiver<Result<(u64, PathBuf)>>)>,
     scale: i64,
     unit: i64,
-    channels: usize,
+    /// Samples of a piece of sound.
     chunk: usize,
     /// Frames inside of encoders at most.
     most: usize,
@@ -231,6 +231,7 @@ struct Stream {
     enc: audio_enc::Encoder,
     /// Interleaved audio waiting to fill a chunk.
     pending: Vec<f32>,
+    channels: usize,
 }
 /// (timescale, frame duration) of a frame rate: exact and fine enough for players that round.
 pub fn timebase(r: FrameRate) -> (u32, u32) {
@@ -308,7 +309,24 @@ fn video_entry(s: &WriterSettings, brand: Brand, atoms: &[(String, Vec<u8>)]) ->
             o = o.raw(bx(b"clli", c))
         }
     }
+    if s.dynamic.iter().flat_map(|r| &r.payloads).any(|p| pn_model::dynamic_hdr::Kind::of(p) == Some(pn_model::dynamic_hdr::Kind::Vivid)) {
+        o = o.raw(cuvv(&s.dynamic))
+    }
     bx(&cc, o.0)
+}
+/// The box of a track of HDR Vivid (T/UWA 005.2-1-2022 7, Table 6): a bit for every version that its pictures carry, the provider, the highest version.
+fn cuvv(runs: &[pn_model::dynamic_hdr::Run]) -> Vec<u8> {
+    let versions = runs.iter().flat_map(|r| &r.payloads).filter(|p| pn_model::dynamic_hdr::Kind::of(p) == Some(pn_model::dynamic_hdr::Kind::Vivid)).map(|p| u16::from_be_bytes([p[3], p[4]]));
+    let map = versions.fold(0u16, |m, c| m | 1 << (c - 5));
+    bx(b"cuvv", Out::default().u16(map).u16(4).u16(5 + 15 - map.leading_zeros() as u16).zeros(16).0)
+}
+/// The coded picture with the dynamic metadata of its frame in front of it (HEVC; the encoder writes lengths of 4 bytes).
+fn with_dynamic<R>(s: &WriterSettings, frame: i64, d: &[u8], f: impl FnOnce(&[u8]) -> R) -> Result<R> {
+    let p = pn_model::dynamic_hdr::at(&s.dynamic, frame);
+    if p.is_empty() || !matches!(s.codec, VideoCodec::Hevc | VideoCodec::Hevc10 | VideoCodec::Hevc42210) {
+        return Ok(f(d));
+    }
+    Ok(f(&pn_model::dynamic_hdr::into_access_unit(d, 4, p)?))
 }
 fn timecode_entry(s: &WriterSettings) -> Vec<u8> {
     let flags = 2 | u32::from(s.drop_frame);
@@ -339,9 +357,15 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let brand = match ext.as_str() {
         "mov" | "qt" => Brand::Mov,
         "mp4" | "m4v" => Brand::Mp4,
-        "webm" | "mkv" | "m3u8" => return super::package::create(path, s),
-        e => bail!("unknown movie extension '.{e}': use .mov, .mp4, .webm, .mkv or .m3u8"),
+        "webm" | "mkv" | "m3u8" if !s.codec.is_vc3() && !s.codec.is_j2k() => return super::package::create(path, s),
+        "mxf" => return super::mxf::create(path, s),
+        "dcp" => return super::dcp::create(path, s),
+        "imf" => return super::dcp::create_imf(path, s),
+        e => bail!("unknown movie extension '.{e}': use .mov, .mp4, .webm, .mkv, .m3u8 or .mxf"),
     };
+    if let Some(p) = super::mxf::problem(&ext, s) {
+        bail!("{p}");
+    }
     ensure!(!(brand == Brand::Mp4 && s.codec.is_prores()), "ProRes needs a .mov file");
     ensure!(s.width <= 16384 && s.height <= 16384, "frame size {}x{} is too large", s.width, s.height);
     if s.drop_frame {
@@ -364,15 +388,17 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     m.cover = s.cover.clone();
     let mut audio = vec![];
     for k in 0..s.streams.len().max(1) {
-        let Some(a) = audio_enc::Encoder::new(s)? else { break };
+        let channels = s.streams.get(k).map_or(0, |l| l.channels);
+        let own = WriterSettings { audio_channels: if channels > 0 { channels } else { s.audio_channels }, ..s.clone() };
+        let Some(a) = audio_enc::Encoder::new(&own)? else { break };
         let mut t = Track::new(Media::Audio, s.audio_rate, 1);
         if let Some(l) = s.streams.get(k) {
             (t.name, t.language) = (l.name.clone(), l.language.clone());
         }
         t.alternate = k > 0;
-        t.entry = audio_enc::entry(s, &a, brand);
+        t.entry = audio_enc::entry(&own, &a, brand, s.streams.get(k).filter(|l| l.channels > 0).map(|l| l.layout));
         match &a {
-            audio_enc::Encoder::Pcm { bits, .. } => t.fixed = Some(bits / 8 * s.audio_channels),
+            audio_enc::Encoder::Pcm { bits, .. } => t.fixed = Some(bits / 8 * own.audio_channels),
             audio_enc::Encoder::Conv(c) => {
                 t.unit = c.frames_per_packet;
                 t.roll = s.audio == AudioCodec::Aac
@@ -380,7 +406,7 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
             audio_enc::Encoder::Opus(_) => t.unit = audio_enc::OPUS_FRAMES,
         }
         m.tracks.push(t);
-        audio.push(Stream { enc: a, pending: vec![] });
+        audio.push(Stream { enc: a, pending: vec![], channels: own.audio_channels.max(1) as usize });
     }
     let (tx, rx) = crossbeam_channel::bounded(256);
     let reorder = !s.codec.is_prores() && !s.all_intra;
@@ -423,8 +449,7 @@ impl Writer {
             });
             (th, result)
         };
-        let channels = s.audio_channels.max(1) as usize;
-        let chunk = ((s.audio_rate as f64 * AUDIO_CHUNK) as usize).max(1) * channels;
+        let chunk = ((s.audio_rate as f64 * AUDIO_CHUNK) as usize).max(1);
         Writer {
             enc: Some(enc),
             audio,
@@ -432,7 +457,6 @@ impl Writer {
             mux: Some(mux),
             scale: scale as i64,
             unit: unit as i64,
-            channels,
             chunk,
             most: IN_FLIGHT * s.split.map_or(1, |x| x.lanes.max(1) as usize),
             pass: s.two_passes as u8,
@@ -504,11 +528,12 @@ impl MovieWriter for Writer {
     fn append_stream(&mut self, stream: usize, samples: &[f32]) -> Result<()> {
         self.sh.check()?;
         ensure!(stream < self.audio.len(), "this movie has {} audio tracks", self.audio.len());
-        ensure!(samples.len().is_multiple_of(self.channels), "audio must be whole frames of {} channels", self.channels);
+        let channels = self.audio[stream].channels;
+        ensure!(samples.len().is_multiple_of(channels), "audio must be whole frames of {channels} channels");
         self.audio[stream].pending.extend_from_slice(samples);
-        while self.audio[stream].pending.len() >= self.chunk {
+        while self.audio[stream].pending.len() >= self.chunk * channels {
             let a = &mut self.audio[stream];
-            let rest = a.pending.split_off(self.chunk);
+            let rest = a.pending.split_off(self.chunk * channels);
             let part = std::mem::replace(&mut a.pending, rest);
             self.send_audio(stream, &part)?
         }
@@ -694,13 +719,15 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
                     let t = pts as f64 / scale;
                     flush(&mut m, &mut queue, &mut waiting, t)?;
                     e.with_bytes(|d| {
-                        if hdr && s.codec.is_av1() {
-                            m.light_in_next(&encoder::light_places_av1(d));
-                        } else if hdr && e.sync() && !matches!(e, Unit::Copied(_)) {
-                            m.light_in_next(&encoder::light_places(d));
-                        }
-                        m.sample(0, d, pts, e.sync())
-                    })??;
+                        with_dynamic(s, e.frame(), d, |d| {
+                            if hdr && s.codec.is_av1() {
+                                m.light_in_next(&encoder::light_places_av1(d));
+                            } else if hdr && e.sync() && !matches!(e, Unit::Copied(_)) {
+                                m.light_in_next(&encoder::light_places(d));
+                            }
+                            m.sample(0, d, pts, e.sync())
+                        })
+                    })???;
                     video = video.max(t);
                 }
                 sh.cv.notify_all();
@@ -778,10 +805,12 @@ fn write_kept(k: &mut Kept, m: &mut Muxer, s: &WriterSettings, brand: Brand, hdr
             m.describe(0, video_entry(s, brand, atoms));
         }
         before(m, t)?;
-        if hdr && u.sync {
-            m.light_in_next(&encoder::light_places(&d));
-        }
-        m.sample(0, &d, pts, u.sync)?;
+        with_dynamic(s, u.frame, &d, |d| {
+            if hdr && u.sync {
+                m.light_in_next(&encoder::light_places(d));
+            }
+            m.sample(0, d, pts, u.sync)
+        })??;
         at = at.max(t);
     }
     Ok(at)
@@ -905,7 +934,7 @@ mod tests {
                 m.tracks.push(Track::new(Media::Video { w: 320, h: 180 }, scale, unit));
                 let a = audio_enc::Encoder::new(&s).unwrap().unwrap();
                 let mut t = Track::new(Media::Audio, 48_000, 1);
-                t.entry = audio_enc::entry(&s, &a, brand);
+                t.entry = audio_enc::entry(&s, &a, brand, None);
                 match &a {
                     audio_enc::Encoder::Pcm { bits, .. } => t.fixed = Some(bits / 8 * 2),
                     audio_enc::Encoder::Conv(c) => t.unit = c.frames_per_packet,
@@ -928,7 +957,7 @@ mod tests {
                     }),
                     open: vec![],
                 };
-                Writer::new(&s, m, rx, sh, machines, vec![Stream { enc: a, pending: vec![] }], brand, (scale, unit))
+                Writer::new(&s, m, rx, sh, machines, vec![Stream { enc: a, pending: vec![], channels: 2 }], brand, (scale, unit))
             };
             let mut w = make(false);
             let mut most = 0;
@@ -976,6 +1005,59 @@ mod tests {
             let e = r.map(|_| Box::new(w).finish_named()).and_then(|x| x).unwrap_err();
             assert!(format!("{e:#}").contains("frames"), "{name}: {e:#}");
             assert!(!f.exists(), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// cm-hdr10plus, cm-hdrvivid: the dynamic metadata of every frame is in front of its picture, whatever order the encoder gives them in; the pictures
+    /// are those that were encoded, and a track of HDR Vivid says so in its box.
+    #[test]
+    fn dynamic_metadata_is_in_front_of_every_picture() {
+        use pn_model::dynamic_hdr::{Kind, Run, st2094_40, vivid};
+        let dir = std::env::temp_dir().join(format!("pn-writer-dynamic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let total = 40i64;
+        let src = dir.join("x265.mov");
+        let v = ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-frames:v", "40", "-threads", "4", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=20:bframes=3:log-level=none", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"];
+        if ffmpeg(&[&v[..], &[src.to_str().unwrap()]].concat()).is_none() {
+            return pn_base::skips::missing("ffmpeg");
+        }
+        let want = pictures(&src);
+        let c = pn_demux::open(&src).unwrap();
+        let t = c.tracks.iter().find(|t| t.kind == pn_demux::Kind::Video).unwrap();
+        let first = t.samples.iter().map(|s| s.pts).min().unwrap();
+        let units: Vec<Made> = t.samples.iter().map(|s| Made { frame: (s.pts - first) / s.dur as i64, sync: s.sync, data: c.read_sample(t, s).unwrap(), atoms: t.atoms.clone() }).collect();
+        let frame = |peak: u32| st2094_40::Metadata { version: 1, light: vec![st2094_40::Light { maxscl: [peak, peak, peak], average_maxrgb: peak / 4, distribution: vec![(1, 1), (50, peak / 3), (99, peak)], fraction_bright_pixels: 0 }], tone: vec![None], ..Default::default() }.write().unwrap();
+        let vivid = vivid::Metadata { oriented: vivid::VERSION_1, system_start_code: 1, maximum_maxrgb_pq: 3000, ..Default::default() }.write().unwrap();
+        let runs = vec![Run { from: 0, count: 10, payloads: vec![frame(1000)] }, Run { from: 10, count: 15, payloads: vec![frame(4000), vivid.clone()] }, Run { from: 30, count: 10, payloads: vec![frame(200)] }];
+        for (name, runs) in [("dynamic.mov", runs), ("none.mov", vec![])] {
+            let s = WriterSettings { codec: VideoCodec::Hevc10, width: 320, height: 180, rate: FrameRate::new(25, 1), primaries: 9, transfer: 16, matrix: 9, audio: AudioCodec::None, dynamic: runs.clone(), ..Default::default() };
+            let f = dir.join(name);
+            let mut m = Muxer::create(&f, Brand::Mov, true, 1 << 16, Taken::Replace).unwrap();
+            let (scale, unit) = timebase(s.rate);
+            m.tracks.push(Track::new(Media::Video { w: 320, h: 180 }, scale, unit));
+            let (tx, rx) = crossbeam_channel::bounded(256);
+            let sh = Arc::new(Shared { st: Mutex::new(Flow { limit: 16, ..Default::default() }), cv: Condvar::new(), tx });
+            let (sh2, u) = (sh.clone(), units.clone());
+            let machines = Lanes { split: None, make: Box::new(move |_| Ok(Box::new(Fake::new(sh2.clone(), u.clone(), 3)))), open: vec![] };
+            let mut w = Writer::new(&s, m, rx, sh, machines, vec![], Brand::Mov, (scale, unit));
+            for n in 0..total {
+                let pb = w.pixel_buffer_of(n).unwrap();
+                w.append_video(n, pb.freeze()).unwrap();
+            }
+            Box::new(w).finish_named().unwrap();
+            assert!(pictures(&f) == want, "{name}: other pictures than were encoded");
+            let got = pn_demux::dynamic::read(&f, &|| false).unwrap();
+            assert_eq!(got.frames.len() as i64, total);
+            for n in 0..total {
+                assert_eq!(got.frames[n as usize], pn_model::dynamic_hdr::at(&runs, n), "{name}: frame {n}");
+            }
+            let b = std::fs::read(&f).unwrap();
+            assert_eq!(b.windows(4).any(|w| w == b"cuvv"), got.kinds().contains(&Kind::Vivid), "{name}: the box of HDR Vivid");
+            if let Some(at) = b.windows(4).position(|w| w == b"cuvv") {
+                assert_eq!(&b[at + 4..at + 10], &[0, 1, 0, 4, 0, 5], "version 1 alone, its provider, its highest version");
+            }
+            let i = crate::probe(&f).unwrap();
+            assert_eq!(i.meta.get("video.dynamic_hdr").map(String::as_str), (!runs.is_empty()).then_some("st2094_40"), "{name}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1077,7 +1159,7 @@ mod tests {
                 m.tracks.push(Track::new(Media::Video { w: 320, h: 180 }, scale, unit));
                 let a = audio_enc::Encoder::new(&s).unwrap().unwrap();
                 let mut t = Track::new(Media::Audio, 48_000, 1);
-                t.entry = audio_enc::entry(&s, &a, brand);
+                t.entry = audio_enc::entry(&s, &a, brand, None);
                 if let audio_enc::Encoder::Conv(c) = &a {
                     t.unit = c.frames_per_packet
                 }
@@ -1088,7 +1170,7 @@ mod tests {
                 let mut machine = Some(Twice { passes: vec![first.clone(), second], again: again.clone(), at: Mutex::default(), sh: sh.clone(), log: log.clone() });
                 let mut lanes = Lanes { split: None, make: Box::new(move |_| Ok(Box::new(machine.take().context("another encoder")?))), open: vec![] };
                 lanes.of(0).unwrap().1.begin_pass(false).unwrap();
-                let mut w = Box::new(Writer::new(&s, m, rx, sh, lanes, vec![Stream { enc: a, pending: vec![] }], brand, (scale, unit)));
+                let mut w = Box::new(Writer::new(&s, m, rx, sh, lanes, vec![Stream { enc: a, pending: vec![], channels: 2 }], brand, (scale, unit)));
                 let mut todo: Vec<i64> = (0..total).collect();
                 let mut seen = vec![];
                 loop {

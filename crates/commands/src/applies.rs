@@ -83,6 +83,13 @@ pub(crate) fn idle(p: &Project, seq: &Sequence, t: &Target, id: &str) -> Option<
                 "color_space" | "range" | "alpha" if !matches!(s, Sort::Footage | Sort::Still) => Some(format!("{id} says how a recorded picture is read, and {} is {what}", name(*c))),
                 "stretch" if s == Sort::NestedSound => Some(format!("stretch is of the sound of media; {} is the mix of a timeline, which is always stretched as a whole (general)", name(*c))),
                 "channel_mode" | "channel_order" if s == Sort::NestedSound => Some(format!("{id} is of the sound of media; {} is the mix of a timeline", name(*c))),
+                "field_yaw" | "field_pitch" | "field_roll" if !pn_audio::recorded_field(p, k) => {
+                    Some(format!("{id} turns a recording of a sound field (ambisonic), and {} is none: field_on=true puts it into the field, field_azimuth and field_elevation say where", name(*c)))
+                }
+                "field_on" | "field_azimuth" | "field_elevation" | "field_spread" if pn_audio::recorded_field(p, k) => {
+                    Some(format!("{id} is of a sound that is put into a sound field, and {} is a recording of one: field_yaw, field_pitch and field_roll turn it", name(*c)))
+                }
+                "pan" if pn_audio::put_into_field(p, k) => Some(format!("pan: {} is in the sound field (field_on), where field_azimuth says where it is", name(*c))),
                 "alpha" if k.kind == ClipKind::Media && p.media.get(&k.media).is_some_and(|m| crate::tools::decode::get(m, "alpha").is_none()) => {
                     Some(format!("alpha is of pictures that have an alpha channel, and those of {} have none", name(*c)))
                 }
@@ -173,6 +180,10 @@ fn nowhere(seq: &Sequence, strip: Id, id: &str) -> Option<String> {
 }
 /// It is one of the parameters of a target that can have an effect, in this table.
 pub(crate) fn in_set(p: &Project, seq: &Sequence, t: &Target, s: &ParamSchema, id: &str) -> bool {
+    // (what a plug-in keeps for itself is offered to nobody)
+    if s.def(id).is_some_and(|d| d.group == pn_model::plugins::SECRET) {
+        return false;
+    }
     if let (Target::Clip(c), true) = (t, s.id == schemas::clip_audio().id) {
         if sort(p, seq, *c).is_some_and(|x| !sound(x)) {
             return false;
@@ -205,6 +216,7 @@ const SWITCHES: &[(&str, &[&str], &str)] = &[
     ("track_audio", &["comp_"], "comp_on"),
     ("track_audio", &["lim_"], "lim_on"),
     ("track_audio", &["duck_"], "duck_on"),
+    ("clip_audio", &["field_azimuth", "field_elevation", "field_spread"], "field_on"),
     ("node", &["qual_"], "qual_on"),
     ("title", &["shadow_"], "shadow"),
     ("title", &["box_"], "box"),

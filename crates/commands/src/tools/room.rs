@@ -6,8 +6,8 @@ use pn_engine::speakers::{self, Speakers};
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "audio_monitor", title: "Listen", zh: "监听", core: false, ro: false, destr: false, idem: true, ops: &["state", "set", "signal", "speakers", "speakers_save", "speakers_use", "speakers_remove"],
-            desc: "What only the listener hears (renders and meters are not changed). op=state ; set(mode=stereo|mono|left|right|side|swap, dim? dB, e.g. -20, 0 = off, mute?, level? dB of the room, reference? dB, at_reference? the room stands at its reference level instead of level, source=main|bus:B1 what is heard, a bus behind its fader); mono tells what is lost on one loudspeaker, side plays only what mono loses ; signal(signal=off|tone|pink|white|beep, dbfs=-20, hz=1000, every=1 seconds from beep to beep, to=both|left|right) in the place of the programme, through level, trims and delays: dBFS as AES17 counts (RMS against that of a full-scale sine), noise has 20 Hz to 20 kHz ; speakers lists the sets of loudspeakers of this Mac ; speakers_save(name, device?, channels? [left, right] of the device, trim? [left, right] dB, delay? [left, right] ms, overwrite?) ; speakers_use(name; \"\": as the settings say) ; speakers_remove(name). Solo tracks and buses with track(op=set) and audio_bus(op=set).",
-            schema: || obj(json!({"mode": en(&["stereo", "mono", "left", "right", "side", "swap"], "What is heard."), "dim": num("dB, 0 = not dimmed."), "mute": boolean("Nothing is heard."), "level": num("dB of the room, -100 to 12."), "reference": num("dB of the reference level; kept on this Mac."), "at_reference": boolean("The room stands at its reference level."), "source": st("main or bus:B1."), "signal": en(&["off", "tone", "pink", "white", "beep"], "Test signal."), "dbfs": num("signal: -100 to 0 dBFS."), "hz": num("signal: of tone and beep."), "every": num("signal: seconds from beep to beep."), "to": en(&["both", "left", "right"], "signal: where."), "name": st("Of a set of loudspeakers."), "device": st("Output device, by name or identifier; default: the one of the settings."), "channels": ints("[left, right], from 1."), "trim": nums("[left, right] dB, -60 to 12."), "delay": nums("[left, right] ms, 0 to 100."), "overwrite": boolean("Replaces a set of that name.")})), run }.into(),
+            desc: "What only the listener hears (renders and meters are not changed). op=state ; set(mode=stereo|mono|left|right|side|swap, dim? dB, e.g. -20, 0 = off, mute?, level? dB of the room, reference? dB, at_reference? the room stands at its reference level instead of level, source=main|bus:B1 what is heard, a bus behind its fader; binaural: recordings of sound fields that come to two channels are heard on headphones around the head (Turn, Tilt and Roll of a clip turn a field), follow_head: headphones that report their motion turn them with the head (the application asks macOS; state says tracking), head: [yaw, pitch, roll] degrees where the head points when it is not followed); mono tells what is lost on one loudspeaker, side plays only what mono loses ; signal(signal=off|tone|pink|white|beep, dbfs=-20, hz=1000, every=1 seconds from beep to beep, to=both|left|right) in the place of the programme, through level, trims and delays: dBFS as AES17 counts (RMS against that of a full-scale sine), noise has 20 Hz to 20 kHz ; speakers lists the sets of loudspeakers of this Mac ; speakers_save(name, device?, channels? [left, right] of the device, trim? [left, right] dB, delay? [left, right] ms, overwrite?) ; speakers_use(name; \"\": as the settings say) ; speakers_remove(name). Solo tracks and buses with track(op=set) and audio_bus(op=set).",
+            schema: || obj(json!({"mode": en(&["stereo", "mono", "left", "right", "side", "swap"], "What is heard."), "dim": num("dB, 0 = not dimmed."), "mute": boolean("Nothing is heard."), "level": num("dB of the room, -100 to 12."), "reference": num("dB of the reference level; kept on this Mac."), "at_reference": boolean("The room stands at its reference level."), "source": st("main or bus:B1."), "binaural": boolean("Sound fields heard around the head."), "follow_head": boolean("binaural: turned with headphones that report their motion."), "head": nums("binaural: [yaw, pitch, roll] degrees where the head points when it is not followed."), "signal": en(&["off", "tone", "pink", "white", "beep"], "Test signal."), "dbfs": num("signal: -100 to 0 dBFS."), "hz": num("signal: of tone and beep."), "every": num("signal: seconds from beep to beep."), "to": en(&["both", "left", "right"], "signal: where."), "name": st("Of a set of loudspeakers."), "device": st("Output device, by name or identifier; default: the one of the settings."), "channels": ints("[left, right], from 1."), "trim": nums("[left, right] dB, -60 to 12."), "delay": nums("[left, right] ms, 0 to 100."), "overwrite": boolean("Replaces a set of that name.")})), run }.into(),
     ]
 }
 fn tenth(x: f32) -> f64 {
@@ -44,6 +44,11 @@ fn state(app: &App, pl: &pn_audio::Player) -> Value {
     let source = p.active().filter(|s| s.bus(bus).is_some()).map_or("main".into(), |s| mixer::strip_name(s, bus));
     let mut o = json!({"mode": l.mode().id(), "dim": (dim as f64 * 10.0).round() / 10.0, "mute": l.mute(), "level": tenth(l.level()), "reference": tenth(l.reference()), "at_reference": l.at_reference(), "source": source,
         "speakers": speakers::room().used, "trim": trim.map(tenth), "delay": delay.map(tenth), "signal": g.signal.id(), "input": l.input() > 0.0, "input_cut": l.howled()});
+    // (said where it is on, as a test signal is)
+    let f = pn_audio::sound_field::monitor();
+    if f.binaural {
+        (o["binaural"], o["follow_head"], o["head"], o["tracking"]) = (json!(true), json!(f.follow), json!(f.turn.map(|x| (x * 10.0).round() / 10.0)), json!(f.tracking));
+    }
     if g.signal != Signal::Off {
         o["dbfs"] = json!(tenth(g.level));
         o["to"] = json!(to);
@@ -79,7 +84,7 @@ fn source(app: &App, s: &str) -> Result<Id> {
     mixer::bus_of(s, seq)
 }
 fn set(app: &App, pl: &pn_audio::Player, a: &Args) -> Result<()> {
-    let keys = ["mode", "dim", "mute", "level", "reference", "at_reference", "source"];
+    let keys = ["mode", "dim", "mute", "level", "reference", "at_reference", "source", "binaural", "follow_head", "head"];
     ensure!(keys.iter().any(|k| a.get(k).is_some()), "give {}", keys.join(", "));
     let l = pl.listen();
     let mode = a.str("mode").map(|m| ListenMode::parse(m).with_context(|| format!("mode is one of {}", LISTEN_MODES.map(|m| m.id()).join(", ")))).transpose()?;
@@ -89,6 +94,14 @@ fn set(app: &App, pl: &pn_audio::Player, a: &Args) -> Result<()> {
     }
     let (level, reference) = (within(a, "level", -100.0..=12.0, "dB")?, within(a, "reference", -100.0..=12.0, "dB")?);
     let bus = a.str("source").map(|s| source(app, s)).transpose()?;
+    let head: Option<[f64; 3]> = match a.get("head") {
+        None => None,
+        Some(v) => {
+            let x: Vec<f64> = v.as_array().map(|v| v.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+            ensure!(x.len() == 3 && x[0].abs() <= 180.0 && x[1].abs() <= 90.0 && x[2].abs() <= 180.0, "head: [yaw, pitch, roll] in degrees, yaw and roll -180 to 180, pitch -90 to 90");
+            Some([x[0], x[1], x[2]])
+        }
+    };
     // (all of it can be: now it is done)
     if let Some(r) = reference {
         speakers::change(|room| {
@@ -114,6 +127,10 @@ fn set(app: &App, pl: &pn_audio::Player, a: &Args) -> Result<()> {
     }
     if let Some(b) = bus {
         pl.listen_at(b)
+    }
+    if a.get("binaural").is_some() || a.get("follow_head").is_some() || head.is_some() {
+        let f = pn_audio::sound_field::monitor();
+        pn_audio::sound_field::set_monitor(a.bool("binaural").unwrap_or(f.binaural), a.bool("follow_head").unwrap_or(f.follow), head.unwrap_or(f.turn));
     }
     Ok(())
 }

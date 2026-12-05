@@ -537,7 +537,7 @@ pub(crate) fn current(p: &ProjectRef, seq: &SequenceRef, t: &Target, ps: &ParamS
     }
 }
 pub(crate) fn describe(s: &ParamSchema, d: &ParamDef) -> Value {
-    let mut o = json!({"id": d.id, "name": d.en, "name_zh": d.zh, "type": format!("{:?}", d.ty).to_lowercase(), "default": if d.ty == ParamType::Str { json!("") } else { pn_model::params::value_json(d, &d.def) }, "group": d.group});
+    let mut o = json!({"id": d.id, "name": d.en, "name_zh": d.zh, "type": format!("{:?}", d.ty).to_lowercase(), "default": if d.ty == ParamType::Str { json!(d.choices.get(d.def[0] as usize).unwrap_or(&"")) } else { pn_model::params::value_json(d, &d.def) }, "group": d.group});
     if d.ty != ParamType::Str && d.choices.is_empty() && d.ty != ParamType::Bool {
         o["min"] = pn_model::params::num(d.min);
         o["max"] = pn_model::params::num(d.max)
@@ -1614,8 +1614,14 @@ fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             o["plug_ins"] = json!(plugs)
         }
         pn_audio::au::load_known();
-        let units: Vec<Value> = pn_model::plugins::all().into_iter().filter(|s| t.is_empty() || s.id.contains(&t) || s.en.to_ascii_lowercase().contains(&t)).map(|s| json!({"type": s.id, "name": s.en, "kind": "audio", "params": s.defs.len()})).collect();
+        pn_audio::vst3::load_known();
+        let units: Vec<Value> = pn_model::plugins::all().into_iter().filter(|s| pn_model::plugins::hosted(s.id) && (t.is_empty() || s.id.contains(&t) || s.en.to_ascii_lowercase().contains(&t))).map(|s| json!({"type": s.id, "name": s.en, "kind": "audio", "params": s.defs.len()})).collect();
         o["audio_units"] = json!(units);
+        // OpenFX plug-ins that were looked at (openfx op=list looks at the folders)
+        let ofx: Vec<Value> = pn_model::plugins::all().into_iter().filter(|s| s.id.starts_with(pn_model::plugins::OFX) && (t.is_empty() || s.id.to_ascii_lowercase().contains(&t) || s.en.to_ascii_lowercase().contains(&t))).map(|s| json!({"type": s.id, "name": s.en, "kind": "video", "params": s.defs.len()})).collect();
+        if !ofx.is_empty() {
+            o["openfx"] = json!(ofx)
+        }
         // what is asked for may be a parameter of every track instead of an effect
         let near: Vec<&str> = schemas::track_audio().defs.iter().filter(|d| !t.is_empty() && (d.id.contains(&t) || d.en.to_ascii_lowercase().contains(&t) || d.zh.contains(&t) || t.starts_with("duck") && d.id.starts_with("duck"))).map(|d| d.id).collect();
         if !near.is_empty() {
@@ -1688,8 +1694,11 @@ fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     }
                     let s = fx_schema_in(&x.base, audio)?;
                     let mut e = super::library::effect_of(p, x, audio, from)?;
-                    if own.is_none() && default.is_none() && x.base.starts_with(pn_model::plugins::AU) {
-                        pn_audio::au::fresh(&x.base, &mut e.params)?
+                    if own.is_none() && default.is_none() {
+                        if pn_model::plugins::hosted(&x.base) {
+                            pn_audio::au::fresh(&x.base, &mut e.params)?
+                        }
+                        schemas::begin(&x.base, &mut e.params)
                     }
                     if let Some(v) = a.get("values").and_then(|v| v.as_object()).filter(|v| !v.is_empty()) {
                         ensure!(single, "values: a stack of {} effects has its own; set one of them with param_set(target=fx:<id>)", stack.len());
@@ -1790,7 +1799,11 @@ fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 "enable" => l[i].enabled = true,
                 "disable" => l[i].enabled = false,
-                "reset" => (l[i].params, l[i].light) = (Default::default(), None),
+                "reset" => {
+                    (l[i].params, l[i].light) = (Default::default(), None);
+                    let e = &mut l[i];
+                    schemas::begin(&e.kind, &mut e.params)
+                }
                 _ => {
                     let e = l.remove(i);
                     match crate::reasons::place("index", index.unwrap_or(0), l.len()) {

@@ -4,7 +4,9 @@
 mod build;
 mod cache;
 pub mod crypto;
+mod deep;
 mod disk;
+mod flow;
 mod gen_;
 pub(crate) mod ir;
 mod keyer;
@@ -129,6 +131,8 @@ pub struct CompPlan {
     pub(crate) fx: Option<Id>,
     /// Values whose pictures are kept on disk.
     pub(crate) disk: HashSet<Vid>,
+    /// What its values are made for beside what they are: size, colours, output, quality. What is kept for one is not handed to another.
+    pub(crate) made_for: u64,
 }
 impl std::fmt::Debug for CompPlan {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -158,7 +162,7 @@ impl CompPlan {
     /// are asked for beside it. Without `moment` only what has to be done for it: graphs that say the same cost about the same.
     /// Taken apart field by field, without `..`: what is added does not compile until somebody has decided here.
     pub fn write(&self, moment: bool, out: &mut Vec<u8>) {
-        let CompPlan { name: _, ir, out: at, space, warnings: _, fx, disk: _ /* (where a picture is kept, not what it is) */ } = self;
+        let CompPlan { name: _, ir, out: at, space, warnings: _, fx, disk: _ /* (where a picture is kept, not what it is) */, made_for: _ /* (the plan says it) */ } = self;
         let Light { space, code, scene, clip } = space;
         out.extend(format!("{space:?} {code:?} {scene} {:?} {at} {fx:?}", clip.map(f64::to_bits)).as_bytes());
         let Ir { vals, layers, echoes, index: _ } = ir;
@@ -199,6 +203,10 @@ impl CompPlan {
         v.sort();
         v.dedup();
         v
+    }
+    /// An OpenFX plug-in draws in it.
+    pub fn openfx(&self) -> bool {
+        self.ir.vals.iter().any(|v| matches!(&v.op, Op::Fx(f, _) if f.kind.starts_with(pn_model::plugins::OFX)))
     }
     /// Layers whose pictures it needs.
     pub fn layers(&self) -> impl Iterator<Item = &Arc<Layer>> {
@@ -315,6 +323,7 @@ impl Renderer {
         let frame = Area::new(0.0, 0.0, w, h);
         let want = plan.ir.regions(plan.out, frame, part(env), 1.0);
         let before = std::mem::replace(&mut info.complete, true);
+        let interpreted = std::mem::take(&mut info.interpreted);
         let mut run = Run {
             r: self,
             env,
@@ -336,8 +345,8 @@ impl Renderer {
             run.value(cmd, v)?
         }
         let out = run.whole(cmd, plan.out)?;
-        // what lacks a frame is not what its name says
-        if run.info.complete {
+        // what lacks a frame or an effect is not what its name says, and what the interpreter drew is not, bit for bit, what is drawn a moment later
+        if run.info.complete && run.info.undrawn.is_empty() && run.info.interpreted == 0 {
             let kept = std::mem::take(&mut run.kept);
             if !kept.is_empty() {
                 cmd.on_done(move |t| {
@@ -348,6 +357,7 @@ impl Renderer {
             }
         }
         info.complete &= before;
+        info.interpreted += interpreted;
         Ok(out)
     }
 }
@@ -463,6 +473,10 @@ impl Run<'_, '_> {
             let want = if v == self.plan.out { part(self.env) } else { self.want[v].unwrap_or(Area::EMPTY) };
             return want.grown(x, y).cut(&Area::new(-w, -h, w * 2.0, h * 2.0)).pixels();
         }
+        // (it has pixels of its own)
+        if let Op::Deep(f) = &self.val(v).op {
+            return [0, 0, f.w as i32, f.h as i32];
+        }
         if self.val(v).op.whole() {
             let frame = Area::of_pixels(frame_rect(self.env));
             return self.plan.ir.drawn(v, self.want[v].unwrap_or(frame), frame).pixels();
@@ -516,7 +530,7 @@ impl Run<'_, '_> {
         if rect[2] <= 0 || rect[3] <= 0 {
             return Ok(());
         }
-        let key = self.val(v).hash.map(|h| hash64(bytemuck::cast_slice(&rect), h));
+        let key = self.val(v).hash.map(|h| hash64(bytemuck::cast_slice(&rect), hash64(&self.plan.made_for.to_le_bytes(), h)));
         let from = key.and_then(|_| self.shown(v));
         let key = key.filter(|_| from.is_some());
         if let Some((tex, rect)) = key.zip(from.as_deref()).and_then(|(k, f)| cache::get(k, f)) {
@@ -607,6 +621,14 @@ impl Run<'_, '_> {
             }
             Op::Grade(g, t) => self.grades(cmd, x.ins[0], g, *t, rect)?,
             Op::Kern(k) => self.kern(cmd, &x, k, rect, f)?,
+            Op::Deep(f) => {
+                let pictures = x.ins.iter().map(|i| self.whole(cmd, *i)).collect::<Result<Vec<_>>>()?;
+                deep::drawn(&mut Ctx::new(cmd, self.env, self.l.local_t, self.plan.space.space), f, &pictures)?
+            }
+            Op::Flow(j) => {
+                let pictures = x.ins.iter().map(|i| self.whole(cmd, *i)).collect::<Result<Vec<_>>>()?;
+                flow::run(&mut Ctx::new(cmd, self.env, self.l.local_t, self.plan.space.space), j, &pictures)?
+            }
             Op::Crypto(p) => match crypto::mask(p, rect, frame_rect(self.env), self.env.q) {
                 Ok(t) => t,
                 Err(e) => {
@@ -618,7 +640,9 @@ impl Run<'_, '_> {
         self.info.passes += 1;
         self.info.nodes_made += self.plan.disk.contains(&v) as u32;
         if let Some(n) = file {
-            disk::put(cmd, n, &tex, rect, self.env.q)
+            if self.info.interpreted == 0 {
+                disk::put(cmd, n, &tex, rect, self.env.q)
+            }
         } else if self.plan.disk.contains(&v) && key.is_none() {
             self.info.warn("comp", "a node is not kept on disk: it shows the picture of the clip it is an effect of, or a file that can change unseen".into())
         }
@@ -792,7 +816,7 @@ impl Run<'_, '_> {
         let (rows, kind) = decode_rows(from, self.plan.space.space);
         let mut u = vec![[0.0, 0.0, t.width() as f32, t.height() as f32], [0.0; 4]];
         u.extend(rows);
-        dispatch(cmd, &gpu().compute_pipeline(&gen_::single()?, "one_px_decode", &[])?, "comp.decode", &out, std::slice::from_ref(t), &u, &[kind]);
+        dispatch(cmd, &gpu().compute_pipeline(&gen_::nodes()?, "kn_decode", &[])?, "comp.decode", &out, std::slice::from_ref(t), &u, &[kind]);
         self.info.passes += 1;
         Ok(out)
     }
@@ -837,11 +861,11 @@ impl Run<'_, '_> {
         let mid = self.env.q.texture(w, h, fmt::RGBA16F);
         let mut u = vec![[0.0, 0.0, w as f32, h as f32], [0.0; 4]];
         u.extend(rows);
-        dispatch(cmd, &gpu().compute_pipeline(&gen_::single()?, "one_px_decode", &[])?, "comp.grade", &mid, &[input], &u, &[0]);
+        dispatch(cmd, &gpu().compute_pipeline(&gen_::nodes()?, "kn_decode", &[])?, "comp.grade", &mid, &[input], &u, &[0]);
         let (rows, kind) = encode_rows(working);
         let mut u = vec![[0.0, 0.0, w as f32, h as f32], [0.0; 4]];
         u.extend(rows);
-        dispatch(cmd, &gpu().compute_pipeline(&gen_::single()?, "one_px_encode", &[])?, "comp.grade", &code, &[mid], &u, &[kind]);
+        dispatch(cmd, &gpu().compute_pipeline(&gen_::nodes()?, "kn_encode", &[])?, "comp.grade", &code, &[mid], &u, &[kind]);
         let l = Layer {
             grade: Some(g.clone()),
             local_t: t,
@@ -865,7 +889,6 @@ impl Run<'_, '_> {
         self.fuse(cmd, &mut b, v, v, rect)?;
         let p = Program { steps: b.steps, leaves: b.leaves.len(), rows: b.rows };
         let out = self.env.q.texture(rect[2] as u32, rect[3] as u32, f);
-        // one operation needs no kernel of its own
         let exact = self.env.plan.opts.exact;
         match gen_::kernel(&p, exact) {
             Some(k) => {
@@ -874,7 +897,7 @@ impl Run<'_, '_> {
             }
             None => {
                 self.info.interpreted += 1;
-                self.one_by_one(cmd, &p, &b.leaves, &b.u, rect, &out)?
+                one_by_one(cmd, self.env.q, &p, &b.leaves, &b.u, rect, &out)?
             }
         }
         Ok(out)
@@ -955,43 +978,62 @@ impl Run<'_, '_> {
         }
         Ok((t, (s.ceil() as usize).clamp(2, 6)))
     }
-    /// The same without a kernel: every step as a pass.
-    fn one_by_one(&mut self, cmd: &mut Cmd, p: &Program, leaves: &[Tex], u: &[Row], rect: [i32; 4], out: &Tex) -> Result<()> {
-        let lib = gen_::single()?;
-        let mut done: Vec<Tex> = vec![];
-        let last = p.steps.len() - 1;
-        for (i, (s, row)) in p.steps.iter().zip(&p.rows).enumerate() {
-            let t = if i == last { out.clone() } else { self.env.q.texture(rect[2] as u32, rect[3] as u32, fmt::RGBA16F) };
-            let head = u[0];
-            match s {
-                Step::Zero => {
-                    let k = gpu().compute_pipeline(&lib, "one_px_color", &[])?;
-                    dispatch(cmd, &k, "comp.zero", &t, &[], &[head, [0.0; 4]], &[])
-                }
-                Step::Read(l) => {
-                    let k = gpu().compute_pipeline(&lib, "one_copy", &[])?;
-                    dispatch(cmd, &k, "comp.read", &t, &[leaves[*l].clone()], &[head, u[*row]], &[])
-                }
-                Step::Sample(l, edge, filt, n, taps) => {
-                    let k = gpu().compute_pipeline(&lib, "one_xf", &[])?;
-                    let mut x = vec![head];
-                    x.extend(&u[*row..*row + 2 + 3 * n]);
-                    dispatch(cmd, &k, "comp.sample", &t, &[leaves[*l].clone()], &x, &[*edge, *filt, *n as i32, *taps as i32])
-                }
-                Step::Px(px, ins) => {
-                    let Some(d) = gen_::def(px.name) else { bail!("no operation {}", px.name) };
-                    let k = gpu().compute_pipeline(&lib, &format!("one_{}", px.name), &[])?;
-                    let mut x = vec![head];
-                    x.extend(std::iter::repeat_n([0.0f32; 4], d.1));
-                    x.extend(&u[*row..(*row + 8).min(u.len())]);
-                    let ins: Vec<Tex> = ins.iter().map(|i| done[*i].clone()).collect();
-                    dispatch(cmd, &k, "comp.single", &t, &ins, &x, &px.lits)
-                }
-            }
-            done.push(t)
+}
+/// The same without a kernel, to the bit: every step as a pass. What one hands to the next is as exact as in the kernel.
+fn one_by_one(cmd: &mut Cmd, q: &Queue, p: &Program, leaves: &[Tex], u: &[Row], rect: [i32; 4], out: &Tex) -> Result<()> {
+    let lib = gen_::single()?;
+    let last = p.steps.len() - 1;
+    // a picture that nobody reads any more is drawn over by the next step: what a frame holds is what is read at one time, not one for every step
+    let mut until = vec![0; p.steps.len()];
+    for (i, s) in p.steps.iter().enumerate() {
+        if let Step::Px(_, ins) = s {
+            ins.iter().for_each(|k| until[*k] = i)
         }
-        Ok(())
     }
+    let (mut done, mut free): (Vec<Option<Tex>>, Vec<Tex>) = (vec![], vec![]);
+    for (i, (s, row)) in p.steps.iter().zip(&p.rows).enumerate() {
+        let t = match free.pop() {
+            _ if i == last => out.clone(),
+            Some(t) => t,
+            None => q.texture(rect[2] as u32, rect[3] as u32, fmt::RGBA32F),
+        };
+        let head = u[0];
+        let lits = |l: &[i32]| {
+            let mut l = l.to_vec();
+            l.resize(8, 0);
+            l[7] = (i != last) as i32;
+            l
+        };
+        match s {
+            Step::Zero => {
+                let k = gpu().compute_pipeline(&lib, "one_px_color", &[])?;
+                dispatch(cmd, &k, "comp.zero", &t, &[], &[head, [0.0; 4]], &lits(&[]))
+            }
+            Step::Read(l) => {
+                let k = gpu().compute_pipeline(&lib, "one_px_finite", &[])?;
+                let k = if i == last { k } else { gpu().compute_pipeline(&lib, "one_copy", &[])? };
+                dispatch(cmd, &k, "comp.read", &t, &[leaves[*l].clone()], &[head, u[*row]], &lits(&[]))
+            }
+            Step::Sample(l, edge, filt, n, taps) => {
+                let k = gpu().compute_pipeline(&lib, "one_xf", &[])?;
+                let mut x = vec![head];
+                x.extend(&u[*row..*row + 2 + 3 * n]);
+                dispatch(cmd, &k, "comp.sample", &t, &[leaves[*l].clone()], &x, &lits(&[*edge, *filt, *n as i32, *taps as i32]))
+            }
+            Step::Px(px, ins) => {
+                let Some(d) = gen_::def(px.name) else { bail!("no operation {}", px.name) };
+                let k = gpu().compute_pipeline(&lib, &format!("one_{}", px.name), &[])?;
+                let mut x = vec![head];
+                x.extend(std::iter::repeat_n([0.0f32; 4], d.1));
+                x.extend(&u[*row..(*row + 8).min(u.len())]);
+                let ins: Vec<Tex> = ins.iter().filter_map(|i| done[*i].clone()).collect();
+                dispatch(cmd, &k, "comp.single", &t, &ins, &x, &lits(&px.lits))
+            }
+        }
+        done.push(Some(t));
+        free.extend(done.iter_mut().zip(&until).take(i).filter(|x| *x.1 <= i).filter_map(|x| x.0.take()))
+    }
+    Ok(())
 }
 struct Fuse {
     steps: Vec<Step>,
@@ -1035,11 +1077,9 @@ fn dispatch(cmd: &mut Cmd, k: &ComputePso, label: &str, out: &Tex, ins: &[Tex], 
             e.tex(4 + i, t)
         }
         e.data(0, u);
-        if !lits.is_empty() {
-            let mut l = lits.to_vec();
-            l.resize(8, 0);
-            e.data(2, &l)
-        }
+        let mut l = lits.to_vec();
+        l.resize(8, 0);
+        e.data(2, &l);
         e.dispatch(out.width() as usize, out.height() as usize);
     });
 }

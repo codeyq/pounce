@@ -181,6 +181,10 @@ fn add(out: &mut BTreeMap<Id, MediaUse>, p: &Project, timeline: Id, c: &Clip, be
                 b = b.max(v.rate.from_frame(st.last + 1));
             }
         }
+        if let (Some((first, last)), Some(v)) = (super::tied::frames(c), m.info.video.first()) {
+            a = a.min(v.rate.from_frame(first));
+            b = b.max(v.rate.from_frame(last + 1));
+        }
         u.ranges.push((a, b.min(length(m).max(a))));
         // keys of a composition and expressions run in the time of the source: that of a cut file would be another one
         if p.reaches_far(c) {

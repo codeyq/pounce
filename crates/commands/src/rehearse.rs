@@ -44,6 +44,7 @@ pub(crate) fn told(app: &App, t: &ToolDef, a: &Args) -> Value {
         Some(rights::Touch::Moves) => Some("files of the person change their place or name, or go"),
         Some(rights::Touch::Takes) => Some("the project is taken away from the process that has it"),
         Some(rights::Touch::Ejects) if raw["eject"] == true => Some("a disk is ejected"),
+        Some(rights::Touch::Records) => Some("the microphone is opened, or macOS is asked for it"),
         Some(rights::Touch::Opens) => Some("another project takes the place of this one; unsaved work goes into an autosave first"),
         Some(rights::Touch::Own) => Some("things of Pounce's own change (its library, caches, what it has not finished); what is removed from the library is kept aside"),
         _ if (tool, op) == ("project", "open") || (tool, op) == ("project", "new") => Some("another project takes the place of this one; unsaved work goes into an autosave first"),

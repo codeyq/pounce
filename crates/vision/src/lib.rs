@@ -16,6 +16,8 @@
 //! | Where the sky is | [`sky::mask`] |
 //! | A surface that bends | [`surface::track`] |
 //! | Points of faces | [`landmarks::analyze`] |
+//! | A photograph without its noise | [`clean::clean`] |
+//! | One photograph of many | [`merge::stack`] |
 //! | Reframe to another aspect | [`reframe::sight`], [`reframe::ReframePath::plan`], [`reframe::ReframePath::keys`] |
 //! | What a reframing holds | [`framed::held`], [`framed::only`] |
 //! | Similar pictures, duplicates, labels | [`search::index`], [`search::find`], [`search::duplicates`] |
@@ -35,8 +37,10 @@
 //! * `unsafe` exists only in [`apple`], the Vision bindings.
 #![deny(unsafe_code)]
 
+pub mod alike;
 pub mod apple;
 pub mod camera;
+pub mod clean;
 pub mod cloud;
 pub mod defects;
 pub mod depth;
@@ -47,13 +51,16 @@ pub mod framed;
 pub mod frames;
 pub mod geom;
 pub mod gyro;
+pub mod heal;
 pub mod image;
 pub mod keys;
+pub mod fringes;
 pub mod lens;
 pub mod lips;
 mod klt;
 pub mod landmarks;
 pub mod mask;
+pub mod merge;
 pub mod object;
 pub mod palette;
 pub mod screens;

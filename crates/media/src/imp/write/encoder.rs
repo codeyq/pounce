@@ -165,6 +165,10 @@ pub fn codec_type(c: VideoCodec) -> u32 {
         Prores4444Xq => b"ap4x",
         Av1 | Av1Ten => b"av01",
         Vp9 | Vp9Ten => b"vp09",
+        // (not one of QuickTime: VC-3 is written into MXF alone)
+        DnxhrLb | DnxhrSq | DnxhrHq | DnxhrHqx | Dnxhr444 => b"vc-3",
+        // (of MXF: ST 422 says the coding by its label, not by a four-character code)
+        Jpeg2000 | Htj2k => b"mjp2",
     })
 }
 /// What decides about the size of a file.

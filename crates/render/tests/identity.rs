@@ -441,6 +441,7 @@ fn everything() -> (Project, Id) {
             decode: Decode { par: 10_000, turn: 0, start_tc: Some(90_000), ..Default::default() },
             original: Some(Arc::new(Clip::default())),
             original_in: Some(f(2)),
+            photo: Some(Arc::new(Clip::default())),
             grades: vec![],
             default_grade: String::new(),
             mattes: vec![pn_model::mattes::Attached { media: b, channel: "red".into(), offset: Some(2) }],
@@ -449,6 +450,7 @@ fn everything() -> (Project, Id) {
             proxy_gone: false,
             replaced: None,
             grew: None,
+            growing: true,
         };
     }
     let ns = schemas::node();
@@ -487,6 +489,7 @@ fn everything() -> (Project, Id) {
             shapes: vec![vec![[0.2, 0.2], [0.8, 0.3], [0.5, 0.9]], vec![[0.3, 0.2], [0.8, 0.4], [0.5, 0.7]]],
             outline: None,
             paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })],
+            on_picture: 1.5,
             raw: None,
         }],
         lut: "builtin:teal_orange".into(),
@@ -498,6 +501,8 @@ fn everything() -> (Project, Id) {
         shared: String::new(),
         shared_at: Time::ZERO,
         locked: false,
+        inside: 0,
+        output: 0,
     };
     n1.params.set_f(ns, "exposure", 0.7).unwrap();
     n1.params.set_keys(ns, "curve_shape", vec![Keyframe::new(f(0), 0.0), Keyframe::new(f(90), 1.0)]).unwrap();
@@ -517,6 +522,7 @@ fn everything() -> (Project, Id) {
         output: 2,
         pipeline: ColorPipeline { look: "builtin:teal_orange".into(), look_mix: 0.4, ..Default::default() },
         off: false,
+        layers: vec![],
     });
     let group = p.new_id();
     let wide = Effect::new(p.new_id(), "vignette");
@@ -529,6 +535,7 @@ fn everything() -> (Project, Id) {
         versions: vec![GroupVersion { name: "two".into(), pre: Some(Arc::new(Grade { nodes: vec![Node { id: 1, ..n1.clone() }], output: 1, ..Default::default() })), post: None }],
         version: "one".into(),
         fx: vec![wide],
+        white: None,
     });
     let mut title = ParamSet::default();
     title.set_text("text", "Text 34");
@@ -550,6 +557,7 @@ fn everything() -> (Project, Id) {
         input: pn_model::camera_rules::Reading { space: "nlog".into(), full: Some(true), ..Default::default() },
         burn: [("burn_top".to_string(), "x".to_string())].into(),
         angle: 0, comp: 0, runs: vec![],
+        connected: Connection::default(),
         name: "c".into(),
         enabled: true,
         off_with: 0,
@@ -1064,13 +1072,19 @@ fn nothing_else_is_read() {
             let light = (name.as_str(), x.as_str()) == ("mod.rs", "media");
             // the same layers as on an SDR timeline, a plan of its own that says of the project what this one does (`painted_tones_on_hdr_outputs`)
             let sdr = (name.as_str(), x.as_str()) == ("paint.rs", "clone");
-            if x != "color" && !light && !sdr {
+            // which helper of a plug-in draws it: a place to find that
+            let helper = (name.as_str(), x.as_str()) == ("ofx.rs", "uuid");
+            // which frame of a recording or a timeline stands behind a repaired one: what they are is in the identity by the frames that are read of them
+            let behind = name == "flow_nodes.rs" && (x == "media" || x == "seq");
+            if x != "color" && !light && !sdr && !helper && !behind {
                 bad.push(format!("{name}: project.{x}"))
             }
         }
         for x in of(text, "plan.seq.") {
             // (how a picture is scaled: of the timeline and the clip, both part of the key)
-            if !["rate", "width", "height", "scaling_of", "sphere"].contains(&x.as_str()) {
+            // what a plug-in of OpenFX is told of the length of what it is on is part of the key (`ofx::span`)
+            let span = name == "ofx.rs" && ["id", "video", "duration"].contains(&x.as_str());
+            if !["rate", "width", "height", "scaling_of", "sphere"].contains(&x.as_str()) && !span {
                 bad.push(format!("{name}: plan.seq.{x}"))
             }
         }
@@ -1083,6 +1097,10 @@ fn nothing_else_is_read() {
                 ("titles.rs", "life_run" | "words") | ("generators.rs", "life_run") | ("compose.rs" | "layer.rs" | "automatic.rs", "id")
                     // whose pictures of nodes are kept: a place to find them, not what is drawn
                     | ("node_cache.rs", "id")
+                    // which helper draws it: a place to find that, not what is drawn
+                    | ("ofx.rs", "id")
+                    // how long what it is on is, part of the key (`ofx::span`)
+                    | ("ofx.rs", "dur" | "key_origin")
                     // which clip is nothing but its recording (told to the export; nothing is drawn)
                     | ("recorded.rs", "id")
                     // whose layer it is among those of the plan, and the clip with one of its effects at full strength

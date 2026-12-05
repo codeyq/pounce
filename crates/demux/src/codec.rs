@@ -26,6 +26,7 @@ fn video_codec_of(f: &[u8; 4]) -> Option<&'static str> {
         b"vp09" | b"VP90" => "vp9",
         b"jpeg" | b"mjpg" | b"mjpa" | b"mjpb" | b"MJPG" | b"mjp2" | b"AVDJ" | b"dmb1" | b"AVRn" => "mjpeg",
         b"png " => "png",
+        b"FFV1" => "ffv1",
         b"mp4v" | b"XVID" | b"DIVX" | b"DX50" | b"3IV2" | b"FMP4" => "mpeg4",
         b"AVdn" | b"AVdh" => "dnxhd",
         b"m2v1" | b"mpg2" | b"mp2v" | b"mpeg" | b"mmes" | b"m2t1" | b"AVmp" => "mpeg2",
@@ -39,7 +40,9 @@ fn video_codec_of(f: &[u8; 4]) -> Option<&'static str> {
         b"v210" => "v210",
         b"2vuy" | b"2Vuy" | b"UYVY" => "uyvy",
         b"yuv2" | b"yuvs" | b"YUY2" => "yuyv",
-        b"v216" | b"v308" | b"v408" | b"v410" | b"r210" | b"R210" | b"R10k" | b"r10k" | b"b64a" | b"b48r" | b"BGRA" | b"raw " | b"RGB " | b"rle " | b"WRLE" => "raw_video",
+        b"v216" | b"v308" | b"v408" | b"v410" | b"r210" | b"R210" | b"R10k" | b"r10k" | b"b64a" | b"b48r" | b"BGRA" | b"raw " | b"RGB " | b"WRLE" => "raw_video",
+        // QuickTime Animation, read by Pounce's own decoder (`pn_qtrle`)
+        b"rle " => "qtrle",
         b"SVQ1" | b"SVQ3" | b"cvid" | b"rpza" | b"smc " | b"h263" | b"s263" => "legacy_video",
         b"Hap1" | b"Hap5" | b"HapY" | b"HapM" | b"HapA" | b"Hap7" | b"HapH" => "hap",
         b"mjp3" | b"mj2k" | b"MJ2C" => "jpeg2000",
@@ -70,6 +73,9 @@ fn audio_codec_of(f: &[u8; 4]) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// The atom in which a track of QuickTime Animation ('rle ') hands on what its sample description says of its pixels: depth (2 bytes), colour table
+/// ID (2) and the table that follows an ID of 0, as they lie there. (Not a name of four letters: no atom of a file has it.)
+pub const ANIMATION: &str = "rle depth";
 /// Codec id for a sample entry; refines `mp4v` through its esds object type.
 pub fn video_codec(f: &[u8; 4], atoms: &[(String, Vec<u8>)], name: &str) -> String {
     let get = |n: &str| atoms.iter().find(|a| a.0 == n).map(|a| a.1.as_slice());
@@ -883,6 +889,8 @@ pub fn describe_video(v: &mut VideoDesc, f: &[u8; 4], codec: &str, atoms: &[(Str
             }
         }
         "png" => (v.chroma, v.alpha) = (0, depth == 32),
+        // (QuickTime Animation: RGB, 32 bits with alpha)
+        "qtrle" => (v.bit_depth, v.chroma, v.alpha) = (8, 0, depth == 32),
         "cineform" => (v.bit_depth, v.chroma) = (10, 422),
         "braw" | "canon_raw" => (v.bit_depth, v.chroma) = (12, 0),
         "mpeg2" => {
@@ -1017,10 +1025,11 @@ pub fn peek_video(v: &mut VideoDesc, codec: &mut String, atoms: &mut Vec<(String
                     // (the first unit says which field it is: SMPTE ST 2019-1, the field count of coding control A)
                     v.top_field_first = head[5] & 1 == 0;
                 }
-                if hr && w > 0 && h > 0 && (v.coded_w == 0 || v.coded_h == 0) {
+                // (a frame of the resolution independent ids says its size; MXF stores it to a multiple of 16: ST 2019-4 Table 5)
+                if hr && w > 0 && h > 0 {
                     (v.coded_w, v.coded_h) = (w, h);
                 }
-                v.profile = if hr { format!("DNxHR {}", dnxhr_name(be32(head, 0x28))) } else { "DNxHD".into() };
+                v.profile = if hr { format!("VC-3 {}", dnxhr_name(be32(head, 0x28))) } else { "VC-3 HD".into() };
                 // (ALP, LLA and PMA of coding control A: SMPTE ST 2019-1:2016 7.2.2 and amendment 1:2023)
                 v.alpha |= head[4] >= 3 && head[7] & 1 != 0;
                 v.premultiplied |= head[4] >= 3 && head[7] & 5 == 5;
@@ -1033,6 +1042,17 @@ pub fn peek_video(v: &mut VideoDesc, codec: &mut String, atoms: &mut Vec<(String
                 if let Some((prim, m)) = head.get(0x2c).and_then(|b| [Some((1, 1)), Some((9, 9)), Some((9, 10)), None][(b >> 1 & 3) as usize]) {
                     fill_tags(&mut v.tags, prim, 2, m, None);
                 }
+            }
+        }
+        "ffv1" => apply_ffv1(v, atom(atoms, "glbl"), head),
+        "cineform" => {
+            if let Some(c) = cineform_header(head) {
+                apply_cineform(v, &c);
+            }
+        }
+        "jpeg2000" => {
+            if let Some(j) = j2k_header(head) {
+                apply_j2k(v, &j);
             }
         }
         "mjpeg" => {
@@ -1362,6 +1382,72 @@ pub fn apply_mpeg2(v: &mut VideoDesc, m: &Mpeg2) {
     fill_tags(&mut v.tags, m.prim, m.trc, m.mtx, None);
 }
 pub fn gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { gcd(b, a % b) } }
+/// What the first sample of CineForm says of itself (its tags: CODEC_TAG_* of the SDK's `Codec/codec.h`, github.com/gopro/cineform-sdk).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct CineformHead {
+    /// 1 = Y'CbCr 4:2:2, 3 = RGB 4:4:4, 4 = RGBA 4:4:4:4 (ENCODED_FORMAT).
+    pub format: u16,
+    pub channels: u16,
+    /// Pictures coded together: 1, or 2 for a group.
+    pub frames: u16,
+    pub width: u16,
+    pub height: u16,
+    pub interlaced: bool,
+    /// RGB at video levels.
+    pub studio: bool,
+}
+/// The header tags of a CineForm sample, up to its first channel.
+pub fn cineform_header(d: &[u8]) -> Option<CineformHead> {
+    let tag = |i: usize| Some((i16::from_be_bytes([*d.get(i)?, *d.get(i + 1)?]), u16::from_be_bytes([*d.get(i + 2)?, *d.get(i + 3)?])));
+    let (first, kind) = tag(0)?;
+    // a picture alone (9) or the first of a group (2)
+    if first != 1 || !matches!(kind, 2 | 9) {
+        return None;
+    }
+    let mut h = CineformHead { format: 1, channels: 3, frames: 1, width: 0, height: 0, interlaced: false, studio: false };
+    let mut flags = None;
+    let mut i = 4;
+    while i < d.len().min(4096) {
+        let (t, v) = tag(i)?;
+        i += 4;
+        match t.unsigned_abs() {
+            // the sizes of the channels follow their count
+            2 => i += 4 * v as usize,
+            4 if v == 0x1a4a => break,
+            11 => h.frames = v,
+            12 => h.channels = v,
+            20 => h.width = v,
+            21 => h.height = v,
+            68 => flags = Some(v),
+            84 => h.format = v,
+            85 if v > 0 => h.height = h.height.min(v).max(1),
+            91 => h.studio = v & 4 != 0,
+            t if t & 0x4000 != 0 => i += 4 * v as usize,
+            _ => {}
+        }
+    }
+    // (a sample without flags has its lines in two fields: `ParseSampleHeader` of the SDK)
+    h.interlaced = flags.is_none_or(|f| f & 1 == 0);
+    (h.width > 0 && h.height > 0).then_some(h)
+}
+/// Depth, sampling, alpha and range of CineForm as its first sample says.
+pub fn apply_cineform(v: &mut VideoDesc, c: &CineformHead) {
+    let rgb = matches!(c.format, 3 | 4);
+    (v.bit_depth, v.chroma) = if rgb { (12, 0) } else { (10, 422) };
+    v.alpha = c.format == 4 && c.channels == 4;
+    v.interlaced |= c.interlaced;
+    if rgb {
+        v.tags.full_range = !c.studio;
+        v.tags.matrix = 0;
+    }
+    let kind = match (c.format, c.channels) {
+        (3, _) | (4, 3) => "RGB 4:4:4",
+        (4, _) => "RGBA 4:4:4:4",
+        (2, _) => "RAW",
+        _ => "4:2:2",
+    };
+    v.profile = format!("CineForm {kind}{}", if c.frames == 2 { ", groups of two pictures" } else { "" });
+}
 /// (bit depth, chroma, interlaced, width, height, is DNxHR).
 pub fn dnx_header(d: &[u8]) -> Option<(u8, u16, bool, u32, u32, bool)> {
     // header size, then 1 = DNxHD, 2 = DNxHD 4:4:4, 3 = DNxHR, 4 = DNxHD with alpha
@@ -1754,5 +1840,103 @@ pub fn cbr_layout(codec: &str, f: &[u8; 4], a: &AudioDesc, (spp, bpp, bpf): (u32
         "aac" | "usac" | "alac" | "opus" | "flac" => None,
         _ if ver == 1 && spp > 1 && bpf > 0 && !matches!(f, b"mp4a" | b"ac-3" | b"ec-3") => Some((bpf.max(bpp), spp)),
         _ => None,
+    }
+}
+
+/// What the parameters of FFV1 say (RFC 9043 4.2): depth, how colours are cut, transparency. They are in its configuration record (version 3), or in its first
+/// frame.
+pub fn apply_ffv1(v: &mut VideoDesc, record: Option<&[u8]>, first: &[u8]) {
+    let p = match record {
+        Some(r) => pn_ffv1::configuration(r).ok(),
+        None => pn_ffv1::key_frame_parameters(first).ok().flatten(),
+    };
+    let Some(p) = p else { return };
+    v.bit_depth = p.bits as u8;
+    v.chroma = match (p.colorspace, p.chroma_planes, p.log2_h, p.log2_v) {
+        (1, ..) => 0,
+        (_, false, ..) => 400,
+        (_, _, 1, 1) => 420,
+        (_, _, 1, 0) => 422,
+        (_, _, 0, 1) => 440,
+        (_, _, 2, 2) => 410,
+        (_, _, 2, 0) => 411,
+        _ => 444,
+    };
+    v.alpha = p.extra_plane;
+}
+
+/// What the main header of a JPEG 2000 codestream says (T.800 A.5.1 SIZ, A.6.1 COD; T.814 A.3 CAP).
+#[derive(Debug, PartialEq)]
+pub struct J2k {
+    pub rsiz: u16,
+    pub width: u32,
+    pub height: u32,
+    /// (bits, signed, dx, dy) of every component.
+    pub comps: Vec<(u8, bool, u8, u8)>,
+    pub mct: bool,
+    pub reversible: bool,
+    pub ht: bool,
+}
+pub fn j2k_header(h: &[u8]) -> Option<J2k> {
+    // (a JP2 or JPH file: the codestream is in its jp2c box)
+    let h = if h.starts_with(&[0, 0, 0, 12, b'j', b'P']) { &h[h.windows(4).position(|w| w == b"jp2c")? + 4..] } else { h };
+    if !h.starts_with(&[0xff, 0x4f, 0xff, 0x51]) {
+        return None;
+    }
+    let len = be16(h, 4) as usize;
+    let n = be16(h, 40) as usize;
+    if len < 38 + 3 * n || h.len() < 4 + len {
+        return None;
+    }
+    let comps = (0..n).map(|i| { let c = &h[42 + 3 * i..]; ((c[0] & 0x7f) + 1, c[0] & 0x80 != 0, c[1], c[2]) }).collect();
+    let mut j = J2k { rsiz: be16(h, 6), width: be32(h, 8).saturating_sub(be32(h, 16)), height: be32(h, 12).saturating_sub(be32(h, 20)), comps, mct: false, reversible: false, ht: false };
+    let mut at = 4 + len;
+    while at + 4 <= h.len() {
+        let (m, l) = (be16(h, at), be16(h, at + 2) as usize);
+        match m {
+            0xff52 if at + 13 <= h.len() => {
+                j.mct = h[at + 8] == 1;
+                j.ht = j.ht || h[at + 12] & 0x40 != 0;
+                j.reversible = h.get(at + 13) == Some(&1);
+            }
+            0xff50 => j.ht = true,
+            0xff90 | 0xff93 | 0xffd9 => break,
+            _ => {}
+        }
+        at += 2 + l;
+    }
+    j.ht |= j.rsiz & 0x4000 != 0;
+    Some(j)
+}
+fn apply_j2k(v: &mut VideoDesc, j: &J2k) {
+    let Some(&(bits, _, _, _)) = j.comps.first() else { return };
+    v.bit_depth = bits;
+    if let Some(&(_, _, dx, dy)) = j.comps.get(1).filter(|_| j.comps.len() >= 3) {
+        match (dx, dy) {
+            (2, 2) => v.chroma = 420,
+            (2, 1) => v.chroma = 422,
+            // (three components of one size: RGB after the transform; what the container said otherwise)
+            _ if j.mct => v.chroma = 0,
+            _ => {}
+        }
+    }
+    v.alpha |= j.comps.len() == 4;
+    let kind = if j.ht { "HTJ2K" } else { "JPEG 2000" };
+    let profile = match j.rsiz & !0x4000 {
+        3 => ", Cinema 2K",
+        4 => ", Cinema 4K",
+        0x0100..=0x03ff => ", Broadcast",
+        0x0400..=0x09ff => ", IMF",
+        _ => "",
+    };
+    v.profile = format!("{kind}{}{profile}", if j.reversible { ", reversible" } else { "" });
+    // the profiles of cinema are of X'Y'Z' (SMPTE ST 428-1: primaries 10 and transfer 17 of H.273) where the container says nothing of the colours;
+    // what it says is read as it says
+    if (3..=7).contains(&(j.rsiz & !0x4000)) && unset(v.tags.primaries) && unset(v.tags.transfer) {
+        fill_tags(&mut v.tags, 10, 17, 0, Some(true));
+    }
+    // XYZ has the curve of ST 428-1 where nothing says another one
+    if v.tags.primaries == 10 && unset(v.tags.transfer) {
+        v.tags.transfer = 17;
     }
 }

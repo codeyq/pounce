@@ -280,7 +280,7 @@ impl M4a {
         m.cover = s.cover.clone();
         m.chapters = s.chapters.clone();
         let mut t = Track::new(Media::Audio, s.rate, 1);
-        t.entry = audio_enc::entry(&w, &enc, Brand::Mp4);
+        t.entry = audio_enc::entry(&w, &enc, Brand::Mp4, None);
         if let audio_enc::Encoder::Conv(c) = &enc {
             t.unit = c.frames_per_packet;
         }

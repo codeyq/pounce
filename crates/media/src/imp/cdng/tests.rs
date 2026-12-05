@@ -1,6 +1,6 @@
 use super::*;
 #[path = "../../../tests/common/cdng.rs"]
-mod made;
+pub(super) mod made;
 use made::{Form, PLAIN};
 
 const W: u32 = 112;

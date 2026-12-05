@@ -4,11 +4,12 @@ use crate::params::ParamDef;
 use crate::schemas::{ch, f, int, on, txt, v2};
 
 pub const KINDS: &[&str] = &["movie", "image_sequence", "audio_only", "still", "animation"];
-pub const CONTAINERS: &[&str] = &["mp4", "mov", "webm", "mkv", "m3u8"];
-pub const CODECS: &[&str] = &["h264", "hevc", "hevc10", "hevc42210", "prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "prores4444_xq", "av1", "av1_10", "vp9", "vp9_10"];
-pub const IMAGE_FORMATS: &[&str] = &["png8", "png16", "jpeg", "heic", "tiff8", "tiff16", "exr", "dpx10", "dpx12", "dpx16", "cineon"];
+pub const CONTAINERS: &[&str] = &["mp4", "mov", "webm", "mkv", "m3u8", "mxf"];
+pub const CODECS: &[&str] = &["h264", "hevc", "hevc10", "hevc42210", "prores422_proxy", "prores422_lt", "prores422", "prores422_hq", "prores4444", "prores4444_xq", "av1", "av1_10", "vp9", "vp9_10", "dnxhr_lb", "dnxhr_sq", "dnxhr_hq", "dnxhr_hqx", "dnxhr_444", "jpeg2000", "htj2k"];
+pub const IMAGE_FORMATS: &[&str] = &["png8", "png16", "jpeg", "heic", "tiff8", "tiff16", "exr", "dpx10", "dpx12", "dpx16", "cineon", "j2c", "htj2k"];
 pub const RATES: &[&str] = &["timeline", "12", "15", "18", "23.976", "24", "25", "29.97", "30", "47.952", "48", "50", "59.94", "60", "100", "119.88", "120", "12.5", "5", "8", "10"];
 pub const AUDIO_CODECS: &[&str] = &["none", "aac", "alac", "pcm16", "pcm24", "pcm32f", "opus"];
+pub const RATE_CHANGES: &[&str] = &["time", "frames"];
 pub const SAMPLE_RATES: &[&str] = &["44100", "48000", "88200", "96000", "22050", "32000", "176400", "192000"];
 /// How a picture of another shape fills the frame that is written.
 pub const FITS: &[&str] = &["fit", "fill", "stretch", "inside"];
@@ -24,6 +25,18 @@ pub const DITHERS: &[&str] = &["diffusion", "ordered", "none"];
 pub const MODES: &[&str] = &["single", "individual"];
 /// The mix, every audio track as a stream of its own, or both; the same with buses, and with what tracks are for (`mixing::role`).
 pub const STREAMS: &[&str] = &["main", "tracks", "main_and_tracks", "buses", "main_and_buses", "roles", "main_and_roles"];
+/// How an MXF file is made: pictures and sound in one (OP1a), or a file for each (OP-Atom).
+pub const MXF_PATTERNS: &[&str] = &["op1a", "op_atom"];
+/// Bits of a sample of JPEG 2000 (auto: 10 of films, 12 of pictures).
+pub const J2K_BITS: &[&str] = &["auto", "8", "10", "12", "16"];
+/// A movie as a file, or as a package of files for a cinema (DCP: a folder of track files and their documents).
+pub const PACKAGES: &[&str] = &["none", "dcp", "imf", "film5", "mmc"];
+/// The DCP of SMPTE (ST 429-2) or of Interop, the package that came before it.
+pub const DCP_STANDARDS: &[&str] = &["smpte", "interop"];
+/// The containers of ST 429-2 Table 1: 2K or 4K, flat 1.85, scope 2.39, full 1.90.
+pub const DCP_FORMATS: &[&str] = &["2k_flat", "2k_scope", "2k_full", "4k_flat", "4k_scope", "4k_full"];
+/// ContentKind of ST 429-7 Table 2 (the common ones).
+pub const DCP_KINDS: &[&str] = &["feature", "trailer", "short", "teaser", "test", "advertisement", "transitional", "rating", "policy", "psa"];
 /// The last two with a loss that is not seen.
 pub const EXR: &[&str] = &["zip", "zips", "piz", "rle", "none", "dwaa", "dwab"];
 /// How many encoders share a movie; auto: as many as the Mac has.
@@ -42,10 +55,13 @@ pub const PLACES: &[&str] = &["top_left", "top", "top_right", "left", "center", 
 pub const EMBEDS: &[&str] = &["timed_text", "webvtt"];
 pub const SIDECARS: &[&str] = &["none", "srt", "vtt", "ttml", "ass"];
 
+/// Where the dynamic HDR metadata of a movie comes from (`pn_engine::dynamic_hdr::Carry`).
+pub const DYNAMIC: &[&str] = &["none", "source", "file"];
+
 /// Files with sound alone.
 pub const SOUND_FILES: &[&str] = &["wav", "aiff", "m4a", "flac", "mp3"];
 
-pub(crate) static JOB: [ParamDef; 93] = [
+pub(crate) static JOB: [ParamDef; 110] = [
     txt("file_name", "File name", "文件名", "file"),
     txt("location", "Location", "存储位置", "file"),
     ch("range", "Render range", "渲染范围", RANGES, 0, "file"),
@@ -69,7 +85,7 @@ pub(crate) static JOB: [ParamDef; 93] = [
     on("bypass_grades", "Without grades", "不含调色", false, "color"),
     ch("audio", "Audio codec", "音频编码", AUDIO_CODECS, 1, "audio"),
     int("audio_bitrate_kbps", "Audio bit rate", "音频码率", 320., [32., 640.], "audio"),
-    ch("audio_channels", "Channels", "声道", &["mono", "stereo", "5.1", "7.1"], 1, "audio"),
+    ch("audio_channels", "Channels", "声道", &["mono", "stereo", "5.1", "7.1", "timeline"], 1, "audio"),
     ch("sample_rate", "Sample rate", "采样率", SAMPLE_RATES, 1, "audio"),
     on("loudness_on", "Loudness", "响度", false, "audio"),
     f("loudness_lufs", "Target Loudness", "目标响度", -14., [-60., 0.], [-30., -10.], "LUFS", "audio"),
@@ -156,4 +172,28 @@ pub(crate) static JOB: [ParamDef; 93] = [
     int("patch_at", "First picture that is replaced", "从第几帧起替换", 0., [0., 100_000_000.], "advanced"),
     // pictures that nothing has changed are taken from their recording as they are
     on("passthrough", "Copy what is untouched", "直通未改动的画面", false, "advanced"),
+    // "notify, upload": names of hooks of the Mac that renders, between commas (what they do is never in a project)
+    txt("hooks", "Hooks", "触发动作", "file"),
+    // what is said of every picture of HEVC for displays that map its light (SMPTE ST 2094-40, HDR Vivid): of the sources, or of a file
+    ch("dynamic_hdr", "Dynamic HDR metadata", "动态 HDR 元数据", DYNAMIC, 0, "color"),
+    // a .json file of ST 2094-40 or an .xml file of HDR Vivid, from the first frame of the range on
+    txt("dynamic_hdr_file", "Dynamic metadata file", "动态元数据文件", "color"),
+    ch("mxf_pattern", "MXF operational pattern", "MXF 操作模式", MXF_PATTERNS, 0, "advanced"),
+    // a package for cinemas: what it is, its picture, what it holds, reels, the font of its subtitles, the package that it supplements
+    ch("package", "Package", "封装", PACKAGES, 0, "file"),
+    ch("dcp_standard", "DCP standard", "DCP 标准", DCP_STANDARDS, 0, "file"),
+    ch("dcp_format", "DCP picture", "DCP 画面", DCP_FORMATS, 0, "file"),
+    ch("content_kind", "Content kind", "内容类型", DCP_KINDS, 0, "file"),
+    int("reel_minutes", "Reel length (minutes)", "卷长（分钟）", 0., [0., 60.], "file"),
+    txt("subtitle_font", "Subtitle font", "字幕字体", "file"),
+    txt("base_package", "Supplement to", "补充于", "file"),
+    // where the rate is that of the timeline, 0.1 % faster or slower: as long as the timeline, or every frame once with its sound
+    ch("rate_change", "At another rate", "改变帧率时", RATE_CHANGES, 0, "video"),
+    // packages for stores: the IMF master that they are made of, and what a person has from the store
+    txt("master_package", "Master", "母版", "file"),
+    txt("store_provider", "Provider (from the store)", "提供方简称（商店分配）", "file"),
+    txt("store_title", "Film number (from the store)", "影片编号（商店分配）", "file"),
+    on("store_textless", "No burnt-in text", "画面无烧录文字", true, "file"),
+    // JPEG 2000 and HTJ2K, as a film in MXF or as pictures
+    ch("j2k_bits", "JPEG 2000 depth", "JPEG 2000 位深", J2K_BITS, 0, "advanced"),
 ];

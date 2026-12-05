@@ -260,5 +260,85 @@ fn the_callback_of_the_device_is_allocation_free() {
         l.set_mute(k == 3);
         pull(0.3, &format!("the control room, {signal:?}"));
     }
+    // the sampler: more keys than voices, choke groups, sounds that nobody else holds and that end while they are heard
+    for k in 0..48u64 {
+        let sound: pn_audio::pads::Sound = vec![0.1f32; 2 * (400 + 300 * k as usize)].into();
+        assert!(l.pads.hit(pn_audio::pads::Hit { sound, gain: 0.5, group: (k % 4) as u8, at: 0 }));
+        pull(0.02, "a key of the sampler");
+    }
+    pull(1.0, "the sampler rings out");
+    assert_eq!((l.pads.heard(), l.pads.sounding()), (48, 0));
     assert!(calls > 3000, "{calls}");
+}
+
+/// Recordings of sound fields that begin and end all the time, turned by keys, decoded for stereo and 5.1, and binaural while that is heard: what plays
+/// neither allocates nor frees (aud-ambisonics).
+#[test]
+fn sound_fields_are_allocation_free() {
+    let mut r = Rig::new(2);
+    let a = r.media(16, noise(9, 0.05, 48000 * 4 * 16));
+    r.p.media_mut(a).unwrap().info.audio[0].layout = "ambisonic 3".into();
+    let key = |t: f64, v: f32| Keyframe::new(Time::from_secs(t), v);
+    for i in 0..6 {
+        let t = i as f64 * 0.6;
+        for track in 0..2 {
+            let c = r.clip(track, a, t, 0.5, 0.0);
+            r.edit(c, |c| c.audio.set_keys(schemas::clip_audio(), "field_yaw", vec![key(0.0, 0.0), key(0.5, 170.0)]).unwrap());
+        }
+    }
+    r.track_mut(1).feed.format = ChannelFormat::Surround51;
+    pn_audio::sound_field::set_monitor(true, false, [30.0, 0.0, 0.0]);
+    let (p, s) = r.snap();
+    let o = RenderOpts::default();
+    let mut m = Mixer::new(SR);
+    let mut out = vec![0.0f32; 1024];
+    m.set_project(&p, &s, &o);
+    m.prefetch(&p, 48000, &r.assets, &o);
+    m.render(&p, &s, 0, &mut out, &r.assets, &o);
+    let mut heard: f32 = 0.0;
+    for k in 1..340i64 {
+        m.prefetch(&p, 24000, &r.assets, &o);
+        let (_, n) = counted(|| m.render(&p, &s, k * 512, &mut out, &r.assets, &o).end);
+        assert_eq!(n, 0, "block {k} allocated or freed {n} times");
+        heard = heard.max(peak(&out));
+    }
+    pn_audio::sound_field::set_monitor(false, false, [0.0; 3]);
+    assert!(heard > 0.0);
+}
+
+/// Clips that are put into the sound field and begin and end all the time, moved by keys (direction, height, spread), on stereo and 5.1, binaural while that
+/// is heard, switched while they play: what plays neither allocates nor frees (aud-ambisonics).
+#[test]
+fn placed_clips_are_allocation_free() {
+    let mut r = Rig::new(2);
+    let (a, b) = (r.mono(noise(9, 0.05, 48000 * 4)), r.media(2, noise(8, 0.05, 48000 * 4 * 2)));
+    let key = |t: f64, v: f32| Keyframe::new(Time::from_secs(t), v);
+    for i in 0..6 {
+        let t = i as f64 * 0.6;
+        for track in 0..2 {
+            let c = r.clip(track, if i % 2 == 0 { a } else { b }, t, 0.5, 0.0);
+            r.clip_audio(c, &[("field_on", 1.0)]);
+            for (id, v) in [("field_azimuth", 170.0), ("field_elevation", 80.0), ("field_spread", 120.0)] {
+                r.edit(c, |c| c.audio.set_keys(schemas::clip_audio(), id, vec![key(0.0, 0.0), key(0.5, v)]).unwrap());
+            }
+        }
+    }
+    r.track_mut(1).feed.format = ChannelFormat::Surround51;
+    let (p, s) = r.snap();
+    let o = RenderOpts::default();
+    let mut m = Mixer::new(SR);
+    let mut out = vec![0.0f32; 1024];
+    m.set_project(&p, &s, &o);
+    m.prefetch(&p, 48000, &r.assets, &o);
+    m.render(&p, &s, 0, &mut out, &r.assets, &o);
+    let mut heard: f32 = 0.0;
+    for k in 1..340i64 {
+        pn_audio::sound_field::set_monitor(k / 40 % 2 == 0, false, [k as f64, 0.0, 0.0]);
+        m.prefetch(&p, 24000, &r.assets, &o);
+        let (_, n) = counted(|| m.render(&p, &s, k * 512, &mut out, &r.assets, &o).end);
+        assert_eq!(n, 0, "block {k} allocated or freed {n} times");
+        heard = heard.max(peak(&out));
+    }
+    pn_audio::sound_field::set_monitor(false, false, [0.0; 3]);
+    assert!(heard > 0.0);
 }

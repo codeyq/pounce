@@ -165,9 +165,9 @@ fn written(app: &App, a: &Args, path: &std::path::Path, v: &Value, before: Optio
     if let Some(mut b) = before {
         // (one that had no id has it from now on, its old version as well)
         b["id"] = v["id"].clone();
-        keep(&older(v["id"].as_str().unwrap_or(""), version_in(&b)), &b)?
+        keep(&older(v["id"].as_str().unwrap_or(""), version_in(&b)), &b, Taken::Replace)?
     }
-    keep(path, v)
+    keep(path, v, Taken::said(a.bool("overwrite") == Some(true)))
 }
 /// Inputs of a graph by their number.
 fn inputs(g: &Comp) -> Vec<u32> {
@@ -349,9 +349,9 @@ pub(super) fn bring_back(names: Option<&[&str]>) -> Result<Vec<String>> {
     Ok(todo.into_iter().map(|x| x.0).collect())
 }
 /// A template in the library.
-fn keep(path: &std::path::Path, t: &Value) -> Result<()> {
+fn keep(path: &std::path::Path, t: &Value, taken: Taken) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("library")?)?;
-    write_atomic(path, serde_json::to_string_pretty(t)?.as_bytes())?;
+    write_own(path, serde_json::to_string_pretty(t)?.as_bytes(), taken)?;
     changed();
     Ok(())
 }
@@ -368,6 +368,7 @@ pub(super) fn template_import(a: &Args) -> Result<Out> {
     }
     let had = id_in(&t).and_then(|id| all().into_iter().find(|x| x.1.as_ref().is_ok_and(|x| id_in(x) == Some(id))));
     let n = version_in(&t);
+    let mut taken = Taken::Fail;
     let to = match had {
         Some((f, Ok(b))) => {
             let id = id_in(&t).context("id")?.to_string();
@@ -376,7 +377,8 @@ pub(super) fn template_import(a: &Args) -> Result<Out> {
             ensure!(!versions(&id, now).contains(&n), "the library has version {n} of {name} already");
             t["name"] = name;
             if n > now {
-                keep(&older(&id, now), &b)?;
+                keep(&older(&id, now), &b, Taken::Replace)?;
+                taken = Taken::Replace;
                 f
             } else {
                 older(&id, n)
@@ -390,7 +392,7 @@ pub(super) fn template_import(a: &Args) -> Result<Out> {
             f
         }
     };
-    keep(&to, &t)?;
+    keep(&to, &t, taken)?;
     Ok(json!({"name": t["name"], "path": to, "version": n}).into())
 }
 fn emptied(g: &mut Comp) {

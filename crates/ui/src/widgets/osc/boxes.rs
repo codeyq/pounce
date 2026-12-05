@@ -258,7 +258,7 @@ impl Gizmos {
         out.open = body.double_clicked;
         out.menu = body.right_clicked;
         self.line(ui, &path, true, &o.look, body.hovered);
-        let val = format!("{:.0}, {:.0}  {:.0} x {:.0}  {:.1}°", g.center.x, g.center.y, g.size.x, g.size.y, g.rotation);
+        let val = crate::num!("{:.0}, {:.0}  {:.0} x {:.0}  {:.1}°", g.center.x, g.center.y, g.size.x, g.size.y, g.rotation);
         ui.node(bid, "body", bb.inset(6.0), Role::Custom, o.look.name, |n| {
             n.value(crate::core::minus(&val));
             n.addr = o.look.addr.into();
@@ -412,12 +412,12 @@ impl Gizmos {
             let s = match p {
                 OscPart::Body => format!("{:.0}, {:.0}", now.center.x, now.center.y),
                 OscPart::Corner(_) | OscPart::Edge(_) if o.natural.x > 0.0 => {
-                    format!("{:.1} × {:.1} %", now.size.x / o.natural.x * 100.0, now.size.y / o.natural.y.max(1.0) * 100.0)
+                    crate::num!("{:.1} × {:.1} %", now.size.x / o.natural.x * 100.0, now.size.y / o.natural.y.max(1.0) * 100.0)
                 }
                 OscPart::Corner(_) | OscPart::Edge(_) | OscPart::Rim => format!("{:.0} × {:.0}", now.size.x, now.size.y),
-                OscPart::Rotate => format!("{:.1}°", now.rotation),
+                OscPart::Rotate => crate::num!("{:.1}°", now.rotation),
                 OscPart::Anchor => format!("{:.0}, {:.0}", now.anchor.x, now.anchor.y),
-                OscPart::Softness(i) => format!("{:.3}", now.soft[soft_index(i)]),
+                OscPart::Softness(i) => crate::num!("{:.3}", now.soft[soft_index(i)]),
                 OscPart::Radius => format!("{:.0}", now.radius),
                 _ => String::new(),
             };
@@ -727,7 +727,7 @@ impl Gizmos {
                     if part == OscPart::Rotate {
                         let turn = if grammar::stepped(pull.mods) { (pull.turn / 15.0).round() * 15.0 } else { pull.turn };
                         let c = pin_middle(s);
-                        ui.drag_plate(&format!("{}  {turn:.1}°", tr("ui.rotation").text).replace('-', "−"), false);
+                        ui.drag_plate(&crate::num!("{}  {turn:.1}°", tr("ui.rotation").text).replace('-', "−"), false);
                         return s.map(|p| c + rot(p - c, turn));
                     }
                     let which: &[usize] = match part {

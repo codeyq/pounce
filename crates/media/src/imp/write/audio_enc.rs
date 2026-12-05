@@ -465,8 +465,8 @@ pub fn pack(x: &[f32], bits: u32, float: bool) -> Vec<u8> {
     }
     o
 }
-/// Sound sample entry.
-pub fn entry(s: &WriterSettings, e: &Encoder, brand: Brand) -> Vec<u8> {
+/// Sound sample entry. `said`: what its channels are is in it also where there are no more than two (0: as so many usually lie).
+pub fn entry(s: &WriterSettings, e: &Encoder, brand: Brand, said: Option<u32>) -> Vec<u8> {
     let (rate, ch) = (s.audio_rate, s.audio_channels);
     let head = |version: u16| Out::default().zeros(6).u16(1).u16(version).u16(0).u32(0);
     // QuickTime version 2 description
@@ -486,7 +486,7 @@ pub fn entry(s: &WriterSettings, e: &Encoder, brand: Brand) -> Vec<u8> {
             .u32(packet)
             .u32(frames)
     };
-    let chan = || if ch > 2 { full(b"chan", 0, 0, Out::default().u32(layout_tag(ch)).u32(0).u32(0).0) } else { vec![] };
+    let chan = || if ch > 2 || said.is_some() { full(b"chan", 0, 0, Out::default().u32(said.filter(|t| *t != 0).unwrap_or_else(|| layout_tag(ch))).u32(0).u32(0).0) } else { vec![] };
     let v0 = |bits: u16| head(0).u16(ch as u16).u16(bits).u16(0).u16(0).u32(if rate < 65536 { rate << 16 } else { 0 });
     match e {
         Encoder::Pcm { bits, float } if brand == Brand::Mov => {

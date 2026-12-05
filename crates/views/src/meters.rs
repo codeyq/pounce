@@ -86,7 +86,7 @@ impl Meters {
             let (a, b) = (mid.min(x), mid.max(x));
             ui.draw.rect(rect(a, low.y, (b - a).max(1.0), low.h), if phase < -0.02 { t.err } else { t.text_2 });
             ui.draw.rect(rect(ui.draw.snap(mid), low.y, hair, low.h), t.line_strong);
-            let phase = format!("{phase:+.2}").replace('-', "−");
+            let phase = num!("{phase:+.2}").replace('-', "−");
             ui.node(Id::NONE, "phase", low, Role::Meter, tr("meters.phase").text, |n| {
                 n.value(phase);
                 n.min_hit = 4.0;

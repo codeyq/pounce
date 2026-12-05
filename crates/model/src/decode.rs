@@ -4,8 +4,24 @@ use crate::model::{MediaItem, Pictures, dflt};
 use pn_base::*;
 use serde::{Deserialize, Serialize};
 
-crate::foreign::lenient!(Numbered, AlphaMode, RawSpace, Deinterlace, FieldOrder, Demosaic, RawGamut);
+crate::foreign::lenient!(Numbered, AlphaMode, RawSpace, Deinterlace, FieldOrder, Demosaic, RawGamut, SoundField);
 
+/// What a recording of sound is, in place of what its file says (aud-ambisonics): a sound field in the channel order and normalisation of AmbiX
+/// (ACN, SN3D), of Furse-Malham B-format or of N3D (ACN). It applies to streams of 4, 9 or 16 channels, a field of order 1, 2 or 3.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum SoundField {
+    /// What the file says.
+    #[default]
+    Auto,
+    Ambix,
+    Fuma,
+    N3d,
+}
+impl SoundField {
+    pub const NAMES: &[&str] = &["auto", "ambix", "fuma", "n3d"];
+    pub const ALL: [SoundField; 4] = [SoundField::Auto, SoundField::Ambix, SoundField::Fuma, SoundField::N3d];
+}
 /// Is a picture with a number in its name one picture, or a frame of a run?
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", remote = "Self")]
@@ -237,6 +253,9 @@ pub struct Decode {
     /// What the picture shows of everything around, in place of what the file says.
     #[serde(skip_serializing_if = "dflt")]
     pub around: crate::around::Around,
+    /// What its sound is, in place of what the file says: a sound field of one of three conventions.
+    #[serde(skip_serializing_if = "dflt")]
+    pub field: SoundField,
 }
 /// What stands in the place of texts and colours that a file holds (Lottie: `lottie.slots`). The same object for the same words, so that how something is decoded can
 /// be compared and kept as ever; it is of clips (`Reading::over`).
@@ -271,11 +290,32 @@ impl std::fmt::Debug for Over {
 impl Decode {
     /// Settings that decide what the decoder hands out. The others (alpha, pixel aspect, how it is turned, when it was recorded) are not its business.
     pub fn source(&self) -> Decode {
-        Decode { alpha: AlphaMode::Auto, par: 0, turn: 0, start_tc: None, conform: None, deinterlace: Deinterlace::Adaptive, field_order: FieldOrder::Auto, pulldown: 0, around: Default::default(), ..*self }
+        Decode { alpha: AlphaMode::Auto, par: 0, turn: 0, start_tc: None, conform: None, deinterlace: Deinterlace::Adaptive, field_order: FieldOrder::Auto, pulldown: 0, around: Default::default(), field: SoundField::Auto, ..*self }
     }
     /// Pixel aspect, when it was set.
     pub fn aspect(&self) -> Option<f64> {
         (self.par > 0).then(|| self.par as f64 / 1e4)
+    }
+}
+impl MediaItem {
+    /// The layout of a stream of its sound as it is heard: what its file says ("stereo", "ambisonic 1", ...), or the sound field that was chosen
+    /// (`Decode::field`) where the stream has as many channels as one of order 1 to 3 ("ambisonic 2 b-format").
+    pub fn sound_layout(&self, stream: u32) -> std::borrow::Cow<'_, str> {
+        let Some(a) = self.info.audio.get(stream as usize) else { return "".into() };
+        let order = match a.channels {
+            4 => 1,
+            9 => 2,
+            16 => 3,
+            _ => 0,
+        };
+        let tail = match self.decode.field {
+            _ if order == 0 => return a.layout.as_str().into(),
+            SoundField::Auto => return a.layout.as_str().into(),
+            SoundField::Ambix => "",
+            SoundField::Fuma => " b-format",
+            SoundField::N3d => " n3d",
+        };
+        format!("ambisonic {order}{tail}").into()
     }
 }
 /// Where the file's own first timecode is kept while another one is chosen.
@@ -329,6 +369,11 @@ impl MediaItem {
     /// A camera RAW photograph, which is developed as settings say.
     pub fn is_raw_photo(&self) -> bool {
         self.info.video.first().is_some_and(|v| v.raw && v.codec == "image")
+    }
+    /// A movie that playback can decode smaller than it is (`decode` of the project): ProRes, CineForm, JPEG 2000 (these two at most at half size) and
+    /// RAW.
+    pub fn decodes_smaller(&self) -> bool {
+        self.info.video.first().is_some_and(|v| !v.raw && (v.codec.starts_with("prores") || matches!(v.codec.as_str(), "cineform" | "jpeg2000"))) || self.is_raw_movie()
     }
     /// A movie of what a sensor saw, which the renderer develops.
     pub fn is_raw_movie(&self) -> bool {
@@ -404,6 +449,31 @@ impl MediaItem {
 mod tests {
     use super::*;
     use crate::model::VideoStream;
+    /// What playback decodes smaller: ProRes, CineForm and JPEG 2000 movies, RAW movies; not ProRes RAW as ProRes, not other codecs, not stills (a J2C is a
+    /// still).
+    #[test]
+    fn what_decodes_smaller() {
+        let of = |codec: &str, raw: bool| {
+            let mut m = MediaItem::default();
+            m.info.video.push(VideoStream { codec: codec.into(), raw, ..Default::default() });
+            m.decodes_smaller()
+        };
+        for (codec, raw, smaller) in [
+            ("prores_422_hq", false, true),
+            ("cineform", false, true),
+            ("jpeg2000", false, true),
+            ("prores_raw", true, true),
+            ("cinemadng", true, true),
+            ("h264", false, false),
+            ("hevc", false, false),
+            ("dnxhd", false, false),
+            ("image", false, false),
+            ("image", true, false),
+        ] {
+            assert_eq!(of(codec, raw), smaller, "{codec}, raw {raw}");
+        }
+        assert!(!MediaItem::default().decodes_smaller());
+    }
     #[test]
     fn aspect_is_set_and_taken_back() {
         let mut m = MediaItem::default();

@@ -63,7 +63,13 @@ impl Rig {
         let mut r = Rig::new(scale);
         r.run("click secondary/tabs/hue");
         r.at = "secondary/hue/hue";
-        let n = r.h.tree().nodes.iter().find(|n| n.path.contains("hue_type") && n.path.ends_with(&format!("/{k}"))).map(|n| n.path.clone());
+        let find = |r: &Rig, of: &str| r.h.tree().nodes.iter().find(|n| n.path.contains(of) && n.path.ends_with(&format!("/{k}"))).map(|n| n.path.clone());
+        let mut n = find(&r, "hue_type");
+        // (a menu, where the words of some language are too long for a row)
+        if n.is_none() && k != "hue_hue" {
+            r.run("click secondary/hue/desk.hue_type");
+            n = find(&r, "popup")
+        }
         match n {
             Some(p) => r.run(&format!("click {p}")),
             None if k == "hue_hue" => {}

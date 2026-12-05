@@ -173,9 +173,14 @@ define_class!(
         }
         #[unsafe(method(application:openURLs:))]
         fn open_urls(&self, _a: &NSApplication, urls: &NSArray<NSURL>) {
-            let files: Vec<PathBuf> = urls.iter().filter_map(|u| u.path()).map(|p| PathBuf::from(p.to_string())).collect();
+            let (files, links): (Vec<_>, Vec<_>) = urls.iter().partition(|u| u.isFileURL());
+            let files: Vec<PathBuf> = files.iter().filter_map(|u| u.path()).map(|p| PathBuf::from(p.to_string())).collect();
             if !files.is_empty() {
                 push_app(AppEvent::OpenFiles(files));
+            }
+            let links: Vec<String> = links.iter().filter_map(|u| u.absoluteString()).map(|s| s.to_string()).collect();
+            if !links.is_empty() {
+                push_app(AppEvent::OpenLinks(links));
             }
         }
         #[unsafe(method(applicationSupportsSecureRestorableState:))]
@@ -185,6 +190,11 @@ define_class!(
     }
 
     impl Delegate {
+        #[unsafe(method(pounceEvent:reply:))]
+        fn apple_event(&self, event: &AnyObject, reply: &AnyObject) {
+            // SAFETY: the system calls this with an event and its reply, on the main thread.
+            unsafe { super::apple::event(event, reply) }
+        }
         #[unsafe(method(pounceTick:))]
         fn tick(&self, link: &AnyObject) {
             frame::tick(window::of_link(link).unwrap_or_default());
@@ -309,6 +319,7 @@ fn single_instance(o: &RunOpts) -> bool {
 fn start(mtm: MainThreadMarker) {
     let opts = g(|s| s.opts.borrow().clone());
     let Some(d) = delegate() else { return };
+    super::apple::install(&d);
     let app = NSApplication::sharedApplication(mtm);
     app.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
     // Files of later starts, and system display options (reduced motion, contrast).

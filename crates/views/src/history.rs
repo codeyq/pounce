@@ -274,10 +274,11 @@ const WORDS: &[(&str, &str)] = &[
 ];
 /// A name of the command layer in the language of the interface.
 pub fn localise(l: &str) -> String {
-    if pn_ui::i18n::lang() != Lang::Zh || !l.is_ascii() {
+    let lang = pn_ui::i18n::lang();
+    if lang == Lang::En || !l.is_ascii() {
         return l.into();
     }
-    let word = |w: &str| WORDS.iter().find(|x| x.0 == w).or_else(|| WORDS.iter().find(|x| x.0.eq_ignore_ascii_case(w))).map(|x| x.1);
+    let word = |w: &str| WORDS.iter().find(|x| x.0 == w).or_else(|| WORDS.iter().find(|x| x.0.eq_ignore_ascii_case(w))).map(|x| pn_ui::i18n::pick(x.0, x.1));
     if let Some(z) = word(l) {
         return z.into();
     }
@@ -296,10 +297,10 @@ pub fn localise(l: &str) -> String {
             pn_model::schemas::output_sizing(),
         ];
         let d = tables.iter().find_map(|t| t.defs.iter().find(|d| d.id.replace('_', " ") == id || d.id == id));
-        d.map_or(id.to_string(), |d| d.zh.to_string())
+        d.map_or(id.to_string(), |d| crate::params::param_name(d).to_string())
     };
     let r = if head == "Set" {
-        rest.split(',').map(param).collect::<Vec<_>>().join("、")
+        rest.split(',').map(param).collect::<Vec<_>>().join(if matches!(lang, Lang::Zh | Lang::Ja) { "、" } else { ", " })
     } else {
         word(&rest).map_or(rest.clone(), str::to_string)
     };
@@ -436,7 +437,7 @@ impl History {
                 Align::Left,
                 Elide::End,
             );
-            let n = format!("{by} · {}", pn_base::sys::local_time(e.at as i64));
+            let n = format!("{by} · {}", pn_ui::i18n::local_time(e.at as i64));
             ui.tooltip(&o, &name, None, Some(&n));
             ui.node(id, ("step", i), r, Role::Row, &name, |nd| {
                 nd.value(format!("{by}, {time}")).flag(Flags::SELECTED, on).flag(Flags::OFF, later).addr = format!("step:{i}");
@@ -514,7 +515,7 @@ impl History {
             let o = ui.interact(r, id, Sense::CLICK);
             let lit = ui.row_fill(r, false, o.hovered, false);
             ui.draw.icon(rect(r.x + 10.0, r.y, 14.0, r.h), "versions", 14.0, t.promote_if(t.text_3, lit));
-            let name = pn_base::sys::local_time(p.at as i64);
+            let name = pn_ui::i18n::local_time(p.at as i64);
             let size = bytes(p.bytes);
             let w = ui.draw.text.width(&size, N10).ceil();
             let label = tr("history.restore");

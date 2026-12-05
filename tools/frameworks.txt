@@ -11,6 +11,7 @@ CoreFoundation          everywhere
 CoreGraphics            colour spaces, bitmaps, glyphs
 CoreImage               raw pictures: its develop of DNG and raw files (media imp/raw)
 CoreMedia               sample buffers (media)
+CoreMotion              where the head is turned, from headphones that report it, when a sound field is to follow it (audio device/head)
 CoreText                text (ui, titles)
 CoreVideo               pixel buffers (gpu, media, vision)
 Foundation              everywhere

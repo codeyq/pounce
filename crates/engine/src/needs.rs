@@ -47,6 +47,13 @@ pub fn findings(p: &Project, s: &Sequence, a: Time, b: Time, pictures: bool, out
         f
     }).rev().collect()
 }
+/// Pictures that are made to be kept have their plug-ins, or are not made: refused with their names before anything is.
+pub fn plug_ins(p: &Project, s: &Sequence, a: Time, b: Time) -> Result<()> {
+    match findings(p, s, a, b, true, true).into_iter().find(|f| f.kind == "plug_in" && f.level == Level::Error) {
+        Some(f) => bail!("{}", f.message),
+        None => Ok(()),
+    }
+}
 /// What stands in for something in a picture that is rendered: the fonts and colour spaces. The renderer itself says what it misses (LUTs,
 /// masks, effects).
 pub fn stand_ins(p: &Project, s: &Sequence, a: Time, b: Time, output: bool) -> Vec<String> {
@@ -153,6 +160,10 @@ impl Walk<'_> {
     /// A plug-in of pictures, and whether it is one: one that is not drawn is told of.
     fn plug(&mut self, kind: &str, who: &str, at: Time) -> bool {
         let kind = kind.strip_prefix("fx.").or(kind.strip_prefix("gen.")).unwrap_or(kind);
+        if let Some(name) = kind.strip_prefix(plugins::OFX) {
+            self.openfx(kind, name, who, at);
+            return true;
+        }
         let Some(name) = kind.strip_prefix(plug::PLUG) else { return false };
         let why = match plug::find(kind) {
             None => "is not on this Mac".to_string(),
@@ -164,6 +175,19 @@ impl Walk<'_> {
         let help = if why.contains("not on this Mac") { "fx(op=install, path) brings it" } else { "Pounce > Plug-ins, or fx(op=review), is where the person reviews it" };
         self.say("plug_in", Level::Error, kind, format!("the plug-in {name} {why}, {{n}} pictures are shown without it: {{names}}; {help}"), who.into(), at);
         true
+    }
+    /// An OpenFX plug-in that is blocked, cannot be used or is not here: nothing is rendered without it.
+    fn openfx(&mut self, kind: &str, name: &str, who: &str, at: Time) {
+        use pn_media::ofx::{Not, known, looked_at, seen};
+        let (why, help) = match seen(kind, known(kind).map_or(plug::Kind::Effect, |p| p.kind)).not {
+            None => return,
+            Some(Not::Allowed(w)) => (format!("is blocked: {w}"), format!("openfx(op=allow, id={name}) tries it again")),
+            Some(Not::Usable(w)) => (format!("cannot be used: {w}"), "replace or disable what uses it".into()),
+            Some(Not::Here) if looked_at() => ("is not on this Mac".into(), "install it, replace it or disable what uses it".to_string()),
+            // (it may lie in a bundle that nobody has looked at)
+            Some(Not::Here) => ("was not looked at yet".into(), "openfx(op=list) looks at the folders".into()),
+        };
+        self.say("plug_in", Level::Error, kind, format!("the plug-in {name} {why}; {{n}} pictures are not rendered without it: {{names}}; {help}"), who.into(), at)
     }
     fn timeline(&mut self, s: &Sequence, a: Time, b: Time) {
         self.ducking(s, a);
@@ -269,7 +293,7 @@ impl Walk<'_> {
         self.lut(&g.pipeline.lut, &who, at);
         self.lut(&g.pipeline.look, &who, at);
         colour_ids::grade(g, &mut |what, id, shown| self.space(what, id, shown, &who, at));
-        for n in g.nodes.iter().filter(|n| n.enabled) {
+        for n in pn_model::edit::compound::on(g) {
             self.lut(&n.lut, &who, at);
             if n.fx == "lut" {
                 self.lut(n.params.text("path"), &who, at)
@@ -366,7 +390,7 @@ impl Walk<'_> {
             for g in grades {
                 self.grade(g, who.clone(), at);
                 let Some(m) = m else { continue };
-                for w in g.nodes.iter().filter(|n| n.enabled).flat_map(|n| &n.windows).filter(|w| w.kind == WindowType::Matte && !w.disabled) {
+                for w in pn_model::edit::compound::on(g).flat_map(|n| &n.windows).filter(|w| w.kind == WindowType::Matte && !w.disabled) {
                     let Some(o) = &w.outline else { continue };
                     if masks(m, c, o).iter().any(|f| !f.is_file()) {
                         self.say("mask", Level::Error, "", "the masks of {n} windows are not on this Mac, the windows cover nothing: {names}; mask(op=make, clip=...) makes them again".into(), format!("window:{} of {who}", w.id), at)
@@ -425,7 +449,7 @@ impl Walk<'_> {
                 self.plug(&x.kind, &format!("transition of {who}"), at);
             }
         }
-        for e in c.fx.iter().filter(|e| e.enabled && (!picture || e.kind != "comp" && !e.kind.starts_with(plug::PLUG) && schemas::video_fx(&e.kind).is_none())) {
+        for e in c.fx.iter().filter(|e| e.enabled && (!picture || e.kind != "comp" && !e.kind.starts_with(plug::PLUG) && !e.kind.starts_with(plugins::OFX) && schemas::video_fx(&e.kind).is_none())) {
             self.say("effect", Level::Warning, "clip", "{n} effects do not apply to what they are on: {names}; fx(op=remove)".into(), format!("fx:{} {} on {who}", e.id, e.kind), at)
         }
         for e in c.afx.iter().filter(|e| e.enabled && (picture || schemas::audio_fx(&e.kind).is_none())) {

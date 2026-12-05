@@ -213,6 +213,18 @@ pub fn find(g: &Gray) -> Option<Lens> {
     let mean = |f: &dyn Fn(&(f64, f64, f64)) -> f64| fit.iter().map(|x| f(x) * x.0).sum::<f64>() / length * share;
     Some(Lens { distort: param(k).clamp(-1.0, 1.0), lines: fit.len(), length: length / 2.0, before: mean(&|x| x.1), after: mean(&|x| x.2) })
 }
+/// Edges that are straight and at least so long (a share of the diagonal), in pixels.
+pub fn lines(g: &Gray, least: f64) -> Vec<[P2; 2]> {
+    let diagonal = (g.w as f64).hypot(g.h as f64);
+    chains(g)
+        .into_iter()
+        .filter_map(|c| {
+            let (a, b) = (*c.first()?, *c.last()?);
+            let long = (a[0] - b[0]).hypot(a[1] - b[1]);
+            (long > least * diagonal && bend(&c) < 0.006 * long).then_some([a, b])
+        })
+        .collect()
+}
 
 #[cfg(test)]
 mod tests {

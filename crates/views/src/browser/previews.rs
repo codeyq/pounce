@@ -107,7 +107,7 @@ impl Previews {
         if let Obj::Preset(p) = o {
             // one's own transition, title or generator looks like what it is made from
             let (base, own) = if p.starts_with("own:") { apply::resolve(p) } else { (p.to_string(), Default::default()) };
-            if crate::plugs::blocked(&base).is_some() {
+            if crate::plugs::blocked(&base).is_some() || of_openfx(&base) {
                 return None;
             }
             // (another version of a template is another picture, and a plug-in that was changed)
@@ -166,7 +166,7 @@ impl Previews {
     pub fn moment(&self, s: &Session, o: &Obj, h: u32, tau: f64, course: &crate::moving::Course) -> Option<(u32, Make)> {
         let Obj::Preset(p) = o else { return None };
         let (base, own) = apply::resolve(p);
-        let (kind, id) = base.split_once(':')?;
+        let (kind, id) = base.split_once(':').filter(|_| !of_openfx(&base))?;
         let alone = |h: u32, c: Clip| -> Option<(u32, Make)> {
             let p = stage(s, vec![c])?;
             Some((h, Box::new(move || Ok((p.clone(), p.active().cloned().context("no timeline")?, Time::from_secs(tau), None)))))
@@ -290,6 +290,10 @@ impl Previews {
             Ok((q, seq, at, None))
         })
     }
+}
+/// Of an OpenFX plug-in there is no small picture: each would start a process with code of another maker in it (the viewer shows the one that is pointed at).
+fn of_openfx(preset: &str) -> bool {
+    preset.split_once(':').is_some_and(|p| p.1.starts_with(pn_model::plugins::OFX))
 }
 fn mix(key: u64, name: &str) -> u64 {
     hash64(name.as_bytes(), key)

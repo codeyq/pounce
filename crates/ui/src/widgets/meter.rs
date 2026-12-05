@@ -166,8 +166,11 @@ impl<'a> Meter<'a> {
                 ui.draw.rect(rect(c.r() - 3.0, ui.draw.snap(ly(g)), 3.0, 1.0), t.ok);
             }
         }
-        let val: Vec<String> =
-            self.levels.iter().map(|l| if l.peak <= -70.0 { "−∞".into() } else { format!("{:.1}", l.peak).replace('-', "−") }).collect();
+        let val: Vec<String> = self
+            .levels
+            .iter()
+            .map(|l| if l.peak <= -70.0 { "−∞".into() } else { crate::num!("{:.1}", l.peak).replace('-', "−") })
+            .collect();
         let over = self.levels.iter().any(|l| l.over);
         ui.tooltip(&o, self.cap.text, None, Some(&val.join("  ")));
         ui.node(id, self.cap.key, r, Role::Meter, self.cap.text, |n| {

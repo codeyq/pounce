@@ -211,7 +211,7 @@ fn kept(w: &Work) -> bool {
         Work::Fx(f) => {
             let Some(s) = schemas::video_fx(&f.kind) else { return false };
             let files = s.defs.iter().any(|d| d.ty == ParamType::Str && !f.params.text(d.id).is_empty());
-            f.comp == 0 && f.masks.is_empty() && !files && s.flags & schemas::fx_flags::TEMPORAL == 0 && f.kind != "chroma_key" && !f.kind.starts_with(pn_model::plug::PLUG)
+            f.comp == 0 && f.masks.is_empty() && !files && s.flags & schemas::fx_flags::TEMPORAL == 0 && f.kind != "chroma_key" && !f.kind.starts_with(pn_model::plug::PLUG) && !f.kind.starts_with(pn_model::plugins::OFX)
         }
     }
 }

@@ -341,6 +341,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         return default(a, seq.as_ref().map_or(FrameRate::new(25, 1), |s| s.rate));
     }
     let seq = seq?;
+    if a.op() != "find" {
+        super::openfx::prepare(a.str("type").unwrap_or(""), pn_model::plug::Kind::Transition)?
+    }
     let (sid, rate) = (seq.id, seq.rate);
     let track = a.track("track", &seq)?;
     let tracks: Vec<Id> = track.into_iter().collect();

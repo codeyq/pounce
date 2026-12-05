@@ -14,6 +14,32 @@ impl Looker for Eyes {
         let (path, was) = (Path::new(&m.path), m.imported());
         let run = matches!(was.pictures(), Pictures::Run { .. });
         let new = || if run { names(&pn_media::new_beside(path, was)).join("/") } else { String::new() };
+        let grew = m.replaced.as_ref().is_some_and(|r| r.grew().is_some());
+        if (m.growing || grew) && !run {
+            // a file that is still being written (media-growing), or was: as long as it is the same recording, what it holds now is taken up as it is, and is no
+            // news; what cannot be read yet stays as it was. Once it is not written any more, what it grew into is read whole. Another recording under its name,
+            // and one of which something is gone, are told as of every other item
+            let last = m.recording();
+            match pn_media::there(path, was, &m.source(), false, &|f| crate::import::facts(m, f)) {
+                There::Imported if !grew => return Lies::Imported,
+                There::Imported => return Lies::Replaced(Change::Other, was.clone(), String::new()),
+                // (of the size and the ends that it had: what lies between may be more)
+                x @ (There::Touched(_) | There::Other(_)) => {
+                    let mut i = match x {
+                        There::Touched(i) => pn_media::filled(path, &m.source(), &|f| crate::import::facts(m, f)).unwrap_or(i),
+                        There::Other(i) => i,
+                        _ => return Lies::Unknown,
+                    };
+                    if !pn_media::went_on(path, last, &i) {
+                        return Lies::Replaced(Change::Other, i, String::new());
+                    }
+                    pn_media::mark_growing(path, &mut i);
+                    return Lies::Replaced(Change::Grown, if m.growing { written(i) } else { i }, String::new());
+                }
+                There::Unknown | There::Broken(..) if m.growing => return Lies::Unknown,
+                _ => {}
+            }
+        }
         match pn_media::there(path, was, &m.source(), how == Looked::Closely, &|f| crate::import::facts(m, f)) {
             There::Unknown => Lies::Unknown,
             There::Imported if new().is_empty() => Lies::Imported,
@@ -25,6 +51,19 @@ impl Looker for Eyes {
             There::Broken(i, why) => Lies::Replaced(Change::Broken, i, why),
         }
     }
+}
+/// What a file that is still being written holds for certain: the last picture of a transport stream is ended by the end of the file, not
+/// by the next one, and may not be whole yet.
+fn written(mut i: MediaInfo) -> MediaInfo {
+    if matches!(i.container.as_str(), "ts" | "mts") {
+        if let Some(v) = i.video.first_mut().filter(|v| v.frames > 1) {
+            v.frames -= 1;
+            let d = v.rate.frame_dur();
+            v.duration = (v.duration - d).max(Time::ZERO);
+            i.duration = (i.duration - d).max(Time::ZERO);
+        }
+    }
+    i
 }
 fn names(files: &[std::path::PathBuf]) -> Vec<&str> {
     files.iter().filter_map(|f| f.file_name()?.to_str()).collect()
@@ -122,7 +161,7 @@ pub fn as_it_is(p: &ProjectRef, s: &Sequence, a: Time, b: Time) -> ProjectRef {
         let now = match Eyes.look(m, Looked::Glance) {
             Lies::Unknown => continue,
             Lies::Imported => None,
-            Lies::Replaced(change, now, why) => Some(Replaced { change, now, imported: m.imported().clone(), why }),
+            Lies::Replaced(change, now, why) => Some(Replaced::found(m.replaced.as_deref(), change, now, m.imported(), why)),
         };
         // (that it was written to while it was open is known better by the document)
         let same = match (&now, &m.replaced) {

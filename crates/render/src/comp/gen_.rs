@@ -1,5 +1,5 @@
 //! Kernels of compositions: pixel operations that follow each other become one compute kernel (generated source that calls the functions of
-//! `comp.metal`). While it is compiled, the same functions run one after the other.
+//! `comp.metal`). While it is compiled, the same functions run one after the other and draw the same picture, to the bit.
 use super::ir::*;
 use crate::*;
 
@@ -10,7 +10,7 @@ pub(crate) const MAX_LEAVES: usize = 14;
 pub(crate) const MAX_OPS: usize = 48;
 
 /// name, inputs, numbers, position, constants
-type Def = (&'static str, usize, bool, bool, usize);
+pub(super) type Def = (&'static str, usize, bool, bool, usize);
 pub(crate) const OPS: &[Def] = &[
     ("px_decode", 1, true, false, 1),
     ("px_encode", 1, true, false, 1),
@@ -63,6 +63,8 @@ pub(crate) const OPS: &[Def] = &[
     ("px_depth", 1, true, false, 1),
     ("px_relight", 2, true, false, 3),
     ("px_weave", 2, false, true, 1),
+    ("px_fog", 2, true, false, 1),
+    ("px_position", 1, true, false, 2),
 ];
 pub(crate) fn def(name: &str) -> Option<&'static Def> {
     OPS.iter().find(|d| d.0 == name)
@@ -82,6 +84,9 @@ fn call(d: &Def, ins: &[String], u: &str, lit: impl Fn(usize) -> String) -> Stri
 fn head() -> String {
     format!("{}\n{}\n{LIB}\n", pn_color::MSL, compose::BOUND)
 }
+/// Before what is drawn at one time by a kernel and at another one operation after the other: each operation gives the same bits, whatever stands around it.
+/// (Otherwise the compiler joins operations that follow each other in a kernel, and they round elsewhere.)
+const SAME: &str = "#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(on)\n";
 /// What one kernel does, without its numbers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Step {
@@ -104,7 +109,7 @@ impl Program {
         hash64(format!("{:?} {} {:?}", self.steps, self.leaves, self.rows).as_bytes(), 0x6b65_726e)
     }
     pub fn source(&self) -> String {
-        let mut s = head();
+        let mut s = format!("{SAME}{}", head());
         s.push_str("kernel void cp_main(texture2d<float, access::write> o [[texture(0)]], ");
         for i in 0..self.leaves {
             s.push_str(&format!("texture2d<float> t{i} [[texture({})]], ", 4 + i))
@@ -128,9 +133,10 @@ impl Program {
         s
     }
 }
-/// Every operation as a kernel of its own, constants in buffer 2.
+/// Every operation as a kernel of its own, constants in buffer 2. The last of them says whether what it gives is read on as it is (`Program::source` has
+/// finite numbers only at its end).
 fn single_source() -> String {
-    let mut s = head();
+    let mut s = format!("{SAME}{}inline float4 ended(float4 c, constant int* l) {{ return l[7] ? c : finite4(c); }}\n", head());
     for d in OPS {
         s.push_str(&format!("kernel void one_{}(texture2d<float, access::write> o [[texture(0)]], ", d.0));
         for i in 0..d.1 {
@@ -138,9 +144,9 @@ fn single_source() -> String {
         }
         s.push_str("constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 g [[thread_position_in_grid]]) { float2 p = float2(g) + 0.5f + u[0].xy; (void)p; (void)l; ");
         let ins: Vec<String> = (0..d.1).map(|i| format!("rd(t{i}, g, u + {})", 1 + i)).collect();
-        s.push_str(&format!("o.write(finite4({}), g); }}\n", call(d, &ins, &format!("u + {}", 1 + d.1), |k| format!("l[{k}]"))))
+        s.push_str(&format!("o.write(ended({}, l), g); }}\n", call(d, &ins, &format!("u + {}", 1 + d.1), |k| format!("l[{k}]"))))
     }
-    s.push_str("kernel void one_xf(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 g [[thread_position_in_grid]]) { o.write(finite4(xf(t, u + 1, float2(g) + 0.5f + u[0].xy, l[0], l[1], l[2], l[3])), g); }\n");
+    s.push_str("kernel void one_xf(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 g [[thread_position_in_grid]]) { o.write(ended(xf(t, u + 1, float2(g) + 0.5f + u[0].xy, l[0], l[1], l[2], l[3]), l), g); }\n");
     s.push_str("kernel void one_copy(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4* u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) { o.write(rd(t, g, u + 1), g); }\n");
     s.push_str("kernel void one_tile(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4* u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) { int2 q = int2(g) + int2(u[1].xy); if (all(q >= int2(u[2].xy)) && all(q < int2(u[2].zw))) o.write(t.read(uint2(q)), g); }\n");
     s

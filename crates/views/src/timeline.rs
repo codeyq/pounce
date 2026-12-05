@@ -39,6 +39,7 @@ mod text;
 mod tracks;
 mod trans;
 mod spectra;
+mod storyline;
 mod wave;
 
 mod prelude {
@@ -56,6 +57,7 @@ mod prelude {
     pub use std::sync::Arc;
 }
 pub use clip::continuous;
+pub use storyline::STRINGS as STORYLINE;
 pub use drag::{delta_text, in_sync, linked, mods};
 pub use ripple::{count, covers, kept, moves};
 pub use solo::Soloed;
@@ -698,7 +700,8 @@ impl Timeline {
         for part in [g.video, g.audio] {
             ui.draw.push_clip(part);
             for l in g.lanes.iter().filter(|l| g.part(l.kind) == part) {
-                ui.draw.rect(l.r, t.bg_lane);
+                // the primary storyline is a band of its own
+                ui.draw.rect(l.r, if storyline::is(seq, l.id) { t.bg_stripe } else { t.bg_lane });
                 ui.draw.rect(rect(l.r.x, l.r.b(), l.r.w, geom::GAP), t.bg_app);
                 if l.track.locked {
                     batch.hatch(&ui.draw, l.r.intersect(&part), l.r.x, t.bg_stripe, 8.0, 1.0);
@@ -804,6 +807,7 @@ impl Timeline {
             batch.flush(&mut ui.draw, part, None);
             ui.draw.pop_clip();
         }
+        storyline::connections(ui, &cx, vis);
         self::gaps(ui, &cx, hover, menu.as_ref());
         // drags
         if let Some(d) = drag.as_ref() {
@@ -1060,7 +1064,7 @@ impl Typing {
         Typing { clip: c.id, name: false, text: t.clone(), was: t, opened: false }
     }
     fn name(c: &Clip) -> Typing {
-        Typing { clip: c.id, name: true, text: c.name.clone(), was: c.name.clone(), opened: false }
+        Typing { clip: c.id, name: true, text: crate::objects::clip_name(c).to_string(), was: crate::objects::clip_name(c).to_string(), opened: false }
     }
 }
 /// The gap under the pointer says how long it is; chosen ones are outlined, the lane whose menu is open marks its own (6.6).

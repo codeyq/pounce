@@ -26,6 +26,7 @@ fn film(name: &str) -> Film {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
+    pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
     let app = App::new(Engine::new());
     // what a render would begin waits
     app.engine.exporter.close();
@@ -237,7 +238,13 @@ fn every_right_is_asked_about() {
     s.allow("ask").unwrap();
     ok(&s, "project", json!({"op": "new", "name": "secret", "rate": "25", "size": [64, 36], "path": secret}));
     ok(&s, "project", json!({"op": "seal"}));
+    // (what Cargo starts gives its agents the folder that it builds in: not here)
+    let h = film("asked-place");
+    h.app.allow("ask").unwrap();
+    h.app.with_cargo.store(false, std::sync::atomic::Ordering::Relaxed);
+    let away = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch").canonicalize().unwrap().to_string_lossy().into_owned();
     let on_app = |r: Right| match r {
+        Right::Place => &h.app,
         Right::TakeOver => &g,
         Right::Unlock => &s,
         _ => &f.app,
@@ -250,6 +257,8 @@ fn every_right_is_asked_about() {
         (Right::TakeOver, "project", json!({"op": "take_over"}), "held.pounce"),
         (Right::Eject, "media_release", json!({"eject": true, "volume": "/Volumes/No Such Disk"}), "No Such Disk"),
         (Right::Unlock, "project", json!({"op": "seal", "on": false}), "secret.pounce"),
+        (Right::Place, "frame_save", json!({"op": "frame", "at": ["0"], "path": format!("{away}/elsewhere.png")}), &away),
+        (Right::Record, "audio_record", json!({"op": "start", "track": "A1"}), "the microphone"),
     ];
     let seen: BTreeSet<&str> = calls.iter().map(|c| c.0.id()).collect();
     assert!(ALL.iter().all(|r| seen.contains(r.id())), "a right that is not asked about here: {seen:?}");

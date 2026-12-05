@@ -20,6 +20,8 @@ pub enum Kind {
     Masks { bytes: usize, masks: [u32; 3], below: bool },
     /// Numbers of 1, 2, 4 or 8 bits in a palette (blue, green, red, something that is not looked at).
     Numbers { bits: usize, palette: Arc<[[u8; 4]; 256]>, below: bool },
+    /// DNxUncompressed (SMPTE RDD 50) of this packing (`dnxuc`).
+    DnxUc([u8; 4]),
 }
 impl Kind {
     /// What the atom says of it. (`kind` reads it.)
@@ -29,6 +31,7 @@ impl Kind {
             Kind::Bgr { bytes, below } => match (bytes, below) { (3, true) => b"BGR3", (3, false) => b"bgr3", (_, true) => b"BGR4", _ => b"bgr4" }.to_vec(),
             Kind::Masks { bytes, masks, below } => [b"MASK".as_slice(), &[*bytes as u8, *below as u8], &masks.map(u32::to_le_bytes).concat()].concat(),
             Kind::Numbers { bits, palette, below } => [b"NUMB".as_slice(), &[*bits as u8, *below as u8], palette.as_flattened()].concat(),
+            Kind::DnxUc(k) => k.to_vec(),
             _ => vec![],
         };
         (ATOM.to_string(), said)
@@ -44,6 +47,7 @@ pub fn kind(codec: &str, atoms: &[(String, Vec<u8>)]) -> Option<Kind> {
     let said = atoms.iter().find(|a| a.0 == ATOM).map(|a| a.1.as_slice());
     Some(match (codec, said) {
         ("v210", _) => Kind::V210,
+        ("dnxuc", Some(k)) => Kind::DnxUc(k.try_into().ok().filter(|k| super::dnxuc::form(k).is_some())?),
         ("uyvy", _) => Kind::Uyvy,
         ("yuyv", _) => Kind::Yuyv,
         ("raw_video", Some(b"I420")) => Kind::Planes { v_first: false },
@@ -73,6 +77,7 @@ impl Kind {
             Kind::Planes { .. } => w,
             Kind::Bgr { bytes, .. } | Kind::Masks { bytes, .. } => (w * bytes).next_multiple_of(4),
             Kind::Numbers { bits, .. } => (w * bits).div_ceil(32) * 4,
+            Kind::DnxUc(_) => w,
         }
     }
     pub fn format(&self) -> &'static [u8; 4] {
@@ -81,12 +86,16 @@ impl Kind {
             Kind::Uyvy | Kind::Yuyv => b"422v",
             Kind::Planes { .. } => b"420v",
             Kind::Bgr { .. } | Kind::Masks { .. } | Kind::Numbers { .. } => b"BGRA",
+            Kind::DnxUc(k) => super::dnxuc::form(k).map_or(b"BGRA", |f| f.0),
         }
     }
     /// A picture of `w` by `h` from its bytes.
     pub fn picture(&self, d: &[u8], w: u32, h: u32) -> Result<NewPixelBuffer> {
         // (a container says what it likes)
         ensure!((1..=1 << 16).contains(&w) && (1..=1 << 16).contains(&h), "a picture of {w} by {h}");
+        if let Kind::DnxUc(_) = self {
+            return super::dnxuc::picture(d, w, h);
+        }
         let (wu, hu) = (w as usize, h as usize);
         let mut row = self.line(wu);
         let all = match self {
@@ -103,6 +112,7 @@ impl Kind {
         ensure!(d.len() >= all, "{} bytes instead of {all}", d.len());
         let mut pb = PixelBuffer::new(w, h, pn_gpu::fourcc(self.format()))?;
         pb.map_write_all(|planes| match *self {
+            Kind::DnxUc(_) => bail!("DNxUncompressed is read by its own"),
             Kind::Masks { bytes, masks, below } => {
                 let [p] = planes else { bail!("the buffer has other planes") };
                 // (the highest code is white, the others lie evenly)

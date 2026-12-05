@@ -122,7 +122,8 @@ fn asks(r: &Rig) -> Vec<Ask> {
     for x in schemas::TITLE_PRESETS {
         add(format!("title:{}", x.id), pick(x.en, x.zh), x.en, x.zh);
     }
-    for d in pn_views::prefs::DEFS {
+    // (what this version does not have is not to be found)
+    for d in pn_views::prefs::DEFS.iter().filter(|d| !pn_commands::doors::held_setting(d.id)) {
         add(format!("app.{}", d.id), d.name(), d.en, d.zh);
     }
     let p = r.sh.s.app.project();

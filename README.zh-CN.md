@@ -2,7 +2,7 @@
 
 # Pounce
 
-Pounce 是 macOS 上的专业视频剪辑、调色和音频软件，用 Rust 和 Metal 写成，不依赖任何界面框架。每个功能都是一条命令，人（窗口）、脚本（命令行）和 AI（MCP）调用的是同一条。
+Pounce 是 macOS 上的专业视频剪辑、调色、音频和照片软件，用 Rust 和 Metal 写成，不依赖任何界面框架。每个功能都是一条命令，人（窗口）、脚本（命令行）和 AI（MCP）调用的是同一条。界面有英语、中文、日语、韩语、西班牙语、法语和德语。
 
 ## 安装
 
@@ -18,18 +18,20 @@ Pounce 是 macOS 上的专业视频剪辑、调色和音频软件，用 Rust 和
 
 ![剪辑页：素材池、查看器、检查器和时间线](docs/images/edit-zh.jpg)
 
-**状态：开发中，还没到 1.0。** 计划里有 707 项功能，按剪辑师的使用频率排序，分 12 个里程碑。534 项完成（按使用频率加权 84.3%），87 项做了一部分。“完成”是说定义里的每一句都有一条测试，它不成立时测试会失败；做了一部分的功能可能可用，但不作保证。发布的都是预览版，没有整体过项目的发布检查。按版本的更新见 [CHANGELOG.md](CHANGELOG.md)。
+**状态：开发中，还没到 1.0。** 计划里有 707 项功能，按剪辑师的使用频率排序。566 项完成（按使用频率加权 89.2%），90 项做了一部分。“完成”是说定义里的每一句都有一条测试，它不成立时测试会失败；做了一部分的功能可能可用，但不作保证。发布的都是预览版，没有整体过项目的发布检查。按版本的更新见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 能做什么
 
 | 方面 | 内容 |
 |---|---|
-| 媒体 | 存储卡拷贝与校验（xxHash、MHL）及拷贝预设、识别相机与 Log、规则智能素材箱、共享素材箱、自定义字段、检测镜头、按文字、画面和人物查找、按声音和时间码同步、多机位 |
-| 剪辑 | 插入、覆盖、波纹、卷动、滑移、滑动、J/L 切、修剪编辑器、按数值修剪、变速曲线、比较时间线、角色、画面批注、转场、标题（中文和日文排版）与模板、字幕、转写文本、各轴独立曲线的关键帧、复合片段、稳定、自动重构图 |
-| 特效与合成 | 约八十种特效、手绘遮罩、按估算深度的合成焦点与雾气、艺术风格、人脸车牌屏幕打码；由约 180 种节点组成的合成：抠像、绘制、形状、变形、渲染通道、Cryptomatte，以及自己编写的节点 |
-| 调色 | 相机 Log 的色彩管理、ACES 2.0，或自选 LUT，或都不用；节点图、共享节点；一级、对数色轮、HDR 分区、曲线、色彩切片与扭曲、限定器、窗口、人物与物体轮廓、跟踪、镜头匹配、色卡、静帧、调色收藏、尺寸、CDL、示波 |
-| 音频 | 混音台和总线，编组与联动，轨道文件夹与叠层，单声道、立体声、5.1、7.1 主输出，监听控制，自动化，均衡、动态、混响、修复、录音匹配、变形标记、自动闪避，响度测量与规整，Audio Unit，静音切除 |
-| 交付 | 队列；H.264、HEVC、AV1、VP9、ProRes，MP4、MOV、WebM、MKV、HLS，图像序列（PNG、TIFF、EXR、DPX、Cineon）、动图和声音文件（WAV、AIFF、M4A、FLAC、MP3）；SDR、PQ、HLG；直通未改动的画面、局部替换成片；EDL、FCPXML、OTIO、XML、套底、视觉特效抽片；写完后核对文件，并检查闪烁 |
+| 媒体 | 存储卡拷贝与校验（xxHash、MHL）及拷贝预设、识别相机与 Log、规则智能素材箱、共享素材箱、自定义字段、检测镜头、按文字、画面和人物查找、按声音和时间码同步、多机位（包括切换台录制）；仍在写入的文件；录制屏幕和摄像头 |
+| 剪辑 | 插入、覆盖、波纹、卷动、滑移、滑动、J/L 切、修剪编辑器、按数值修剪、变速曲线、比较时间线、无间隙主线、角色、画面批注、转场、标题（中文和日文排版）与模板、字幕、转写文本、按剧本生成时间线、各轴独立曲线的关键帧、复合片段、稳定、自动重构图 |
+| 特效与合成 | 约九十种特效、手绘遮罩、按估算深度的合成焦点与雾气、艺术风格、人脸车牌屏幕打码；由约 230 种节点组成的合成：抠像、绘制、形状、变形、渲染通道、深度图像、光流、Cryptomatte，以及自己编写的节点；OpenFX 插件 |
+| 调色 | 相机 Log 的色彩管理、ACES 2.0，或自选 LUT，或都不用；节点图、共享节点与复合节点、节点层；一级、对数色轮、HDR 分区、曲线、色彩切片与扭曲、限定器、窗口、人物与物体轮廓、跟踪、镜头匹配、色卡、静帧、调色收藏、尺寸、CDL、示波、广播安全色 |
+| 音频 | 混音台和总线，编组与联动，轨道文件夹与叠层，单声道、立体声、5.1、7.1 主输出，监听控制，自动化，均衡、动态、混响、修复、录音匹配、变形标记、自动闪避，响度测量与规整，声场，补录对白，时间码收发，Audio Unit 与 VST3 插件，静音切除 |
+| 照片 | 相册与智能相册、星级与标签、相机 RAW 和其他照片的调整、连拍一起调整、蒙版、修复、多张合成 HDR 和全景、降噪、按预设导出 |
+| 交付 | 队列；H.264、HEVC、AV1、VP9、ProRes、VC-3、JPEG 2000，MP4、MOV、MXF、WebM、MKV、HLS，DCP 与 IMF 封装包，图像序列（PNG、TIFF、EXR、DPX、Cineon）、动图和声音文件（WAV、AIFF、M4A、FLAC、MP3）；SDR、PQ、HLG；直通未改动的画面、局部替换成片；EDL、FCPXML、OTIO、XML、套底、视觉特效抽片；写完后核对文件，并检查闪烁 |
+| 连接 | 控制设备（MIDI、转轮、控制器、OSC）、链接与 AppleScript；默认全部关闭，由你开启 |
 
 | 调色 | 音频 |
 |---|---|
@@ -76,7 +78,7 @@ flowchart LR
 flowchart LR
   base --> model & color & gpu
   model --> demux & interchange
-  demux & avc & dnx & mp3 & image --> media
+  demux & image & formats[avc、dnx、j2k、mxf、dcp 等] --> media
   model & color & gpu --> media
   media --> audio & vision
   vision --> render
@@ -89,7 +91,7 @@ flowchart LR
   commands & mcp & views --> pounce
 ```
 
-`unsafe` 只出现在系统的边界（Metal、VideoToolbox、CoreAudio、AppKit、文字排版）。读取外部文件的代码全部禁用 `unsafe`。
+`unsafe` 只出现在系统的边界（Metal、VideoToolbox、CoreAudio、AppKit、文字排版、插件），以及调用 AV1 和 VP9 的库。Pounce 自己读取外部文件的代码全部禁用 `unsafe`。
 
 ## 相机和格式
 
@@ -99,11 +101,11 @@ flowchart LR
 
 ## 使用手册
 
-[docs/manual/zh-CN](docs/manual/zh-CN/index.md)（简体中文）和 [docs/manual](docs/manual/index.md)（English）：系统要求和安装、十分钟一部片子、五个页面、媒体、剪辑、特效、合成、调色、声音、交付、AI、命令行、[全部按键](docs/manual/zh-CN/keys.md)、格式和相机、排障和已知限制。没法试的部分（影片编码、录音、插件窗口）依据程序的规格写。
+[docs/manual/zh-CN](docs/manual/zh-CN/index.md)（简体中文）和 [docs/manual](docs/manual/index.md)（English）：系统要求和安装、十分钟一部片子、六个页面、媒体、剪辑、特效、合成、调色、声音、照片、交付、连接、AI、命令行、[全部按键](docs/manual/zh-CN/keys.md)、格式和相机、排障和已知限制。没法试的部分（影片编码、录音、设备、插件窗口）依据程序的规格写。
 
 ## 给 AI 用
 
-Pounce 自带 [MCP](https://modelcontextprotocol.io) 服务，列出 25 个工具，全部共 127 个。
+Pounce 自带 [MCP](https://modelcontextprotocol.io) 服务，列出 25 个工具，全部共 135 个。
 
 ```sh
 claude mcp add pounce -- /Applications/Pounce.app/Contents/MacOS/pounce mcp

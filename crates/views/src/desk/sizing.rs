@@ -5,7 +5,6 @@ use crate::params::{Params, Table};
 use crate::session::Session;
 use crate::viewer::state::Reference;
 use pn_commands::tools::sizing::{PLACES, SizingPreset, presets};
-use pn_ui::i18n::Lang;
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
 
@@ -36,8 +35,7 @@ pub fn target(s: &Session, place: usize, nodes: &[Obj]) -> Result<(Vec<Obj>, Tab
 }
 /// Its name in the language of the interface.
 pub fn preset_name(p: &SizingPreset) -> String {
-    let zh = pn_ui::i18n::lang() == Lang::Zh;
-    p.delivered.filter(|_| zh).map_or(p.name.clone(), |d| d.into())
+    p.delivered.map_or(p.name.clone(), |d| pn_ui::i18n::pick(&p.name, d).into())
 }
 /// Presets that fit a place; one that is looked at is seen (G-81).
 pub fn chooser(ui: &mut Ui, s: &mut Session, r: Rect, place: usize, objs: &[Obj]) {

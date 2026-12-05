@@ -280,6 +280,7 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     case!("clip.markers", "time was", |v, x| x.clip(v, 0)["markers"][0]["t"] = json!(i64::MAX), |p, x| clip(p, x.a).unwrap().markers[0].t.0 == i64::MAX / 4);
     case!("marker.shapes", "shapes that cannot be drawn", |v, x| x.at(v, x.s)["markers"][0]["shapes"] = json!([{"kind": "line", "points": [[0.1, 0.1], [0.2, 0.2]]}, {"kind": "line", "points": [[0.5, 0.5]]}]), |p, x| p.sequences[&x.s].markers[0].shapes.len() == 1);
     case!("clip.chapters", "it was a chapter", |v, x| x.clip(v, 0)["markers"][0]["chapter"] = json!({"title": "x"}), |p, x| clip(p, x.a).unwrap().markers[0].chapter.is_none());
+    case!("clip.cues", "it was a cue of ADR", |v, x| x.clip(v, 0)["markers"][0]["cue"] = json!({"character": "Anna"}), |p, x| clip(p, x.a).unwrap().markers[0].cue.is_none());
     case!("timeline.markers", "picture was", |v, x| x.at(v, x.s)["markers"][0]["chapter"] = json!({"thumb": i64::MIN}), |p, x| p.sequences[&x.s].markers[0].chapter.as_ref().unwrap().thumb.0 == -(i64::MAX / 4));
     case!("clip.media", "media 555 is not in the file", |v, x| x.clip(v, 0)["media"] = json!(555), |p, x| { let c = clip(p, x.a).unwrap(); p.media[&c.media].offline && p.media[&c.media].name == "clip1.mov" });
     case!("clip.timeline", "timeline 555 is not in the file", |v, x| x.at(v, x.comp)["sequence"] = json!(555), |p, x| p.sequences[&clip(p, x.comp).unwrap().sequence].name == "Missing: nested");
@@ -306,6 +307,7 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     // grades
     case!("grade.wires", "was connected to node 999", |v, x| x.at(v, x.node)["inputs"] = json!([999]), |p, x| clip(p, x.a).unwrap().grade.as_ref().unwrap().node(x.node).unwrap().inputs == [0]);
     case!("grade.wires", "had 5 inputs, it has 1", |v, x| x.at(v, x.node)["inputs"] = json!([0, 0, 0, 0, 0]), |p, x| clip(p, x.a).unwrap().grade.as_ref().unwrap().node(x.node).unwrap().inputs.len() == 1);
+    case!("grade.compound", "which is no compound node", |v, x| x.at(v, x.node)["inside"] = json!(x.node), |p, x| clip(p, x.a).unwrap().grade.as_ref().unwrap().node(x.node).unwrap().inside == 0);
     case!("grade.circle", "read itself", |v, x| x.at(v, x.node)["inputs"] = json!([x.node]), |p, x| clip(p, x.a).unwrap().grade.as_ref().unwrap().node(x.node).unwrap().inputs == [0]);
     case!("grade.values", "place in the graph was", |v, x| x.at(v, x.node)["pos"] = json!([1e20, 0.0]), |p, x| clip(p, x.a).unwrap().grade.as_ref().unwrap().node(x.node).unwrap().pos[0] == 1e6);
     case!("grade.values", "points of a curve were not in order", |v, x| x.at(v, x.node)["curves"]["y"].as_array_mut().unwrap().reverse(), |p, x| clip(p, x.a).unwrap().grade.as_ref().unwrap().node(x.node).unwrap().curves.y[0][0] == 0.0);

@@ -56,18 +56,72 @@ pub fn on_grey(f: fn(&std::path::Path) -> bool) {
 fn grey(p: &Project, minor: u32) -> Option<String> {
     let by_profile = GREY.get().filter(|_| minor < GREY_BY_PROFILE)?;
     let document = |m: &MediaItem| m.path.rsplit_once('.').is_some_and(|(_, x)| x.eq_ignore_ascii_case("psd") || x.eq_ignore_ascii_case("psb"));
-    let ids: Vec<String> = p.media.values().filter(|m| document(m) && by_profile(std::path::Path::new(&m.path))).map(|m| format!("media:{}", m.id)).collect();
+    let ids: Vec<Id> = p.media.values().filter(|m| document(m) && by_profile(std::path::Path::new(&m.path))).map(|m| m.id).collect();
     if ids.is_empty() {
         return None;
     }
-    let more = if ids.len() > 8 { format!(" and {} more", ids.len() - 8) } else { String::new() };
-    Some(format!("{} document(s) in grey with a colour profile are drawn by the tone curve of their profile now, and look a little otherwise than when the project was saved: {}", ids.len(), ids[..ids.len().min(8)].join(", ") + &more))
+    Some(format!("{} document(s) in grey with a colour profile are drawn by the tone curve of their profile now, and look a little otherwise than when the project was saved: {}", ids.len(), named(&ids)))
+}
+/// Files before minor version 7 had recordings of a sound field (orders 1 to 3) folded down to stereo: that they sound otherwise now is said when such a file
+/// is opened, until it is saved.
+const FIELDS_DECODED: u32 = 7;
+fn fields(p: &Project, minor: u32) -> Option<String> {
+    if minor >= FIELDS_DECODED {
+        return None;
+    }
+    let of = |m: &MediaItem, i: u32| m.info.audio.get(i as usize).is_some_and(|a| ["ambisonic 1", "ambisonic 2", "ambisonic 3"].iter().any(|o| a.layout.starts_with(o)));
+    let has: std::collections::HashSet<Id> = p.media.values().filter(|m| (0..m.info.audio.len() as u32).any(|i| of(m, i))).map(|m| m.id).collect();
+    if has.is_empty() {
+        return None;
+    }
+    let heard = |c: &Clip| has.contains(&c.media) && p.media.get(&c.media).is_some_and(|m| m.info.streams(c.stream).into_iter().any(|i| of(m, i)));
+    let ids: std::collections::BTreeSet<Id> = p.sequences.values().flat_map(|q| &q.audio).flat_map(|t| &t.clips).filter(|c| heard(c)).map(|c| c.media).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    Some(format!("{} recording(s) of a sound field are decoded for the loudspeakers of their track now, and sound a little otherwise than when the project was saved: {}", ids.len(), named(&ids.into_iter().collect::<Vec<_>>())))
+}
+/// Photographs that were developed before the correction of fringes had its two ways look as they did: they were made with the one that is `precise` now. (A
+/// film that does not say it is `classic`; photographs of minor version 6 have no such effect but one that was put there by hand.)
+const PHOTO_FRINGES: u32 = 7;
+fn fringes(p: &mut Project, minor: u32) {
+    if minor < PHOTO_FRINGES || !p.sequences.values().any(|q| q.album) {
+        return;
+    }
+    fn says_nothing(e: &Effect) -> bool {
+        e.kind == "chromatic_correction" && e.params.is_default("method")
+    }
+    let mut groups: std::collections::HashSet<Id> = Default::default();
+    for q in p.sequences.values_mut().filter(|q| q.album) {
+        groups.extend(q.video.iter().flat_map(|t| &t.clips).map(|c| c.group));
+        if !q.video.iter().flat_map(|t| &t.clips).any(|c| c.fx.iter().any(says_nothing)) {
+            continue;
+        }
+        for c in Arc::make_mut(q).video.iter_mut().flat_map(|t| &mut Arc::make_mut(t).clips).filter(|c| c.fx.iter().any(says_nothing)) {
+            Arc::make_mut(c).fx.iter_mut().filter(|e| says_nothing(e)).for_each(|e| schemas::begin(&e.kind, &mut e.params))
+        }
+    }
+    for e in p.groups.iter_mut().filter(|g| groups.contains(&g.id)).flat_map(|g| &mut g.fx).filter(|e| says_nothing(e)) {
+        schemas::begin(&e.kind, &mut e.params)
+    }
+}
+/// The first of them, and how many more there are.
+fn named(media: &[Id]) -> String {
+    let more = if media.len() > 8 { format!(" and {} more", media.len() - 8) } else { String::new() };
+    media[..media.len().min(8)].iter().map(|m| format!("media:{m}")).collect::<Vec<_>>().join(", ") + &more
 }
 /// Called with the minor version the file was written by. What is said of it.
 pub(crate) fn bring_up(p: &mut Project, minor: u32) -> Vec<String> {
     looks(p, minor);
+    fringes(p, minor);
+    let photos = photos(p);
     let queue = if minor < OWN_RANGE { crate::queue::opened(p) } else { None };
-    queue.into_iter().chain(grey(p, minor)).collect()
+    queue.into_iter().chain(photos).chain(grey(p, minor)).chain(fields(p, minor)).collect()
+}
+/// A photo was developed for each album by itself once (until 0.4.0; whoever has none of these finds nothing).
+fn photos(p: &mut Project) -> Option<String> {
+    let n = crate::edit::photos_apart(p);
+    (n > 0).then(|| format!("{n} photo(s) that looked otherwise than in another album, or were in one album twice, are second copies now: they look as they did"))
 }
 fn looks(p: &mut Project, minor: u32) {
     if minor >= DUCK_BY_ID {

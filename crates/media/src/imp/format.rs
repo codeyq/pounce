@@ -110,6 +110,14 @@ pub fn track_format(t: &Track, first: &[u8]) -> Result<(FormatDesc, Bits)> {
     let v = t.video.as_ref().context("not a video track")?;
     let codec = nal_codec(&t.codec);
     let mut b = Bits { codec, framing: t.framing, nal_len: 4, max_tid: 0, sets: vec![] };
+    // FFV1 of version 3: its configuration record (RFC 9043 4.3), for the decoder
+    if let Some(r) = t.atom("glbl").filter(|_| t.codec == "ffv1") {
+        b.sets = vec![r.to_vec()];
+    }
+    // QuickTime Animation: depth and colours of its sample description
+    if let Some(r) = t.atom(pn_demux::ANIMATION) {
+        b.sets = vec![r.to_vec()];
+    }
     if codec != Codec::Other {
         let cfg = match codec {
             Codec::H264 => t.atom("avcC").and_then(nal::parse_avcc),

@@ -516,6 +516,7 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
         let Frame::At { t, .. } = list[0].0.frame else { bail!("a frame of the timeline") };
         let pic: Pic = view::shot_for_file(app, &seq, t, &RenderOpts { quality: Quality::High, ..opts(a, seq.width, seq.height) })?.into();
         pic.whole()?;
+        pic.drawn()?;
         crate::files::put(app, a, path, &pn_media::encode_image(&pic.image, file_format(path), 0.95)?)?;
         let mut v = json!({"path": path, "size": [pic.image.w, pic.image.h], "at": time_json(&seq, t), "timeline": format!("timeline:{}", seq.id)});
         pic.told(&mut v);
@@ -599,6 +600,9 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
         };
         warnings.append(&mut pic.warnings);
         warnings.extend(pic.whole().err().map(|e| e.to_string()));
+        if path.is_some() {
+            pic.drawn()?
+        }
         let (x, y) = lay.place(i);
         let whole = [x, y, cell.0, cell.1];
         let own = [x + (cell.0 - pic.image.w) / 2, y + (cell.1 - pic.image.h) / 2, pic.image.w, pic.image.h];

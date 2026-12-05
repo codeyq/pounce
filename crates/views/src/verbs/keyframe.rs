@@ -427,7 +427,7 @@ fn add_point(s: &mut Session, ui: &mut Ui, c: &pn_model::Clip, at: Time) -> bool
     let interp = if i == 0 { Interp::Linear } else { pts[i - 1].interp };
     pts.insert(i, RemapPoint { t, src: c.source_time(at), interp, ..Default::default() });
     let v: Vec<Value> = pts.iter().map(crate::keyframes::point).collect();
-    let label = format!("{} · {}", tr("keys.add_point"), c.name);
+    let label = format!("{} · {}", tr("keys.add_point"), crate::objects::clip_name(c));
     if s.run(ui, "speed", json!({"op": "points", "clip": format!("clip:{}", c.id), "points": v, "ripple": false, "label": label})).is_some() {
         select(s, vec![Obj::Key(format!("clip:{}.remap", c.id).as_str().into(), t)]);
     }

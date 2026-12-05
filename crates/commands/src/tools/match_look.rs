@@ -66,11 +66,20 @@ fn picture(app: &App, p: Project, seq: Id, t: Time, o: &RenderOpts) -> Result<Im
 }
 /// Exposure, temperature, tint, contrast and saturation with which a picture has these numbers; what it had, and has then.
 pub(super) fn solve(app: &App, seq: &SequenceRef, c: &ClipRef, space: &str, want: &Numbers, k: f64, neutral: bool) -> Result<([f32; 5], Numbers, Numbers)> {
-    let (t, o, base) = (c.start + c.dur / 2, opts(seq, space, c.id, 480), app.begun());
+    solve_in(app, &app.begun(), seq, c, space, want, k, neutral, &LIMITS)
+}
+/// The same in another state of the project, each value within limits; one that has no room stays as it is. Without room for temperature and tint the white
+/// of the picture is none of what is compared.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn solve_in(app: &App, base: &Project, seq: &SequenceRef, c: &ClipRef, space: &str, want: &Numbers, k: f64, neutral: bool, limits: &[[f32; 2]; 5]) -> Result<([f32; 5], Numbers, Numbers)> {
+    let fixed = |i: usize| limits[i][0] == limits[i][1];
+    let seen = |n: Numbers| if fixed(1) && fixed(2) { Numbers { cb: 0.0, cr: 0.0, ..n } } else { n };
+    let want = &seen(*want);
+    let (t, o) = (c.start + c.dur / 2, opts(seq, space, c.id, 480));
     let at = |v: &[f32; 5]| -> Result<Numbers> {
-        let mut p = (*base).clone();
+        let mut p = base.clone();
         super::view::apply_basic(&mut p, seq.id, c.id, v)?;
-        Numbers::of(&picture(app, p, seq.id, t, &o)?, neutral.then(|| pn_color::space(space)))
+        Ok(seen(Numbers::of(&picture(app, p, seq.id, t, &o)?, neutral.then(|| pn_color::space(space)))?))
     };
     let mut v = NEUTRAL;
     let before = at(&v)?;
@@ -83,9 +92,9 @@ pub(super) fn solve(app: &App, seq: &SequenceRef, c: &ClipRef, space: &str, want
         // how the numbers follow each value, here
         let step = [0.12f32, 6.0, 6.0, 0.04, 0.04];
         let mut j = [[0f64; 5]; 5];
-        for i in 0..5 {
+        for i in (0..5).filter(|i| !fixed(*i)) {
             let mut x = v;
-            x[i] += if x[i] + step[i] > LIMITS[i][1] { -step[i] } else { step[i] };
+            x[i] += if x[i] + step[i] > limits[i][1] { -step[i] } else { step[i] };
             let n = at(&x)?;
             let d = (x[i] - v[i]) as f64 / step[i] as f64;
             for r in 0..5 {
@@ -96,7 +105,7 @@ pub(super) fn solve(app: &App, seq: &SequenceRef, c: &ClipRef, space: &str, want
         let mut better = false;
         for _ in 0..4 {
             let d = damped(&j, &e, damp);
-            let x: [f32; 5] = std::array::from_fn(|i| (v[i] + (d[i].clamp(-12.0, 12.0) as f32) * step[i]).clamp(LIMITS[i][0], LIMITS[i][1]));
+            let x: [f32; 5] = std::array::from_fn(|i| (v[i] + (d[i].clamp(-12.0, 12.0) as f32) * step[i]).clamp(limits[i][0], limits[i][1]));
             let n = at(&x)?;
             if n.apart(want) < now.apart(want) {
                 (v, now, better) = (x, n, true);

@@ -3,6 +3,7 @@
 pub mod dynamics;
 pub mod eq;
 pub mod field;
+pub mod foley;
 pub mod eq_line;
 pub mod lanes;
 pub mod loud;
@@ -41,6 +42,17 @@ pub const STRINGS: &[Entry] = &[
     ("audio.speakers", "Speakers", "音箱"),
     ("audio.speakers_settings", "As in the settings", "按设置"),
     ("audio.reference", "Reference level", "参考电平"),
+    ("audio.binaural", "Sound fields binaural", "声场双耳监听"),
+    ("audio.follow_head", "Turn with the head", "随头部转动"),
+    ("audio.head", "Head", "头部方向"),
+    ("audio.head_front", "To the front", "朝前"),
+    ("audio.head_left", "Turned 90° left", "向左转 90°"),
+    ("audio.head_right", "Turned 90° right", "向右转 90°"),
+    ("audio.head_back", "Turned around", "向后"),
+    ("audio.binaural_first", "Only while sound fields are heard binaurally", "仅在声场双耳监听时可用"),
+    ("audio.head_not_app", "Only the application may ask for the motion of headphones", "只有应用程序可以获取耳机的运动"),
+    ("audio.head_denied", "macOS refuses motion data: System Settings › Privacy & Security", "macOS 拒绝提供运动数据：系统设置 › 隐私与安全性"),
+    ("audio.head_none", "No headphones that report their motion are connected", "未连接能报告运动的耳机"),
     ("audio.signal", "Test signal", "测试信号"),
     ("audio.signal_off", "Off", "关"),
     ("audio.signal_tone", "Tone", "正弦音"),
@@ -53,6 +65,12 @@ pub const STRINGS: &[Entry] = &[
     ("audio.units", "Audio Units", "音频单元"),
     ("audio.units_say", "Programs of other makers: may connect to the network", "其他厂商的程序：可能自行联网"),
     ("audio.missing_unit", "Plug-in is not here", "插件不可用"),
+    ("audio.vst3", "VST3 plug-ins", "VST3 插件"),
+    ("audio.vst3_instruments", "Instruments", "乐器"),
+    ("audio.vst3_empty", "No VST3 plug-ins", "没有 VST3 插件"),
+    ("audio.vst3_none", "None found: Look for plug-ins searches the VST3 folders", "未找到：“查找插件”会搜索 VST3 文件夹"),
+    ("audio.vst3_scan", "Look for plug-ins", "查找插件"),
+    ("audio.blocked_unit", "Blocked: it crashed or failed", "已屏蔽：曾崩溃或出错"),
     ("audio.mode", "Automation", "自动化"),
     ("audio.stereo", "Stereo", "立体声"),
     ("audio.left", "Left", "左"),
@@ -64,6 +82,7 @@ pub const STRINGS: &[Entry] = &[
     ("audio.no_record", "Recording is not available: the audio engine has no input yet", "无法录音：音频引擎还没有输入"),
     ("audio.no_bus", "Buses are not available: the project has tracks and one main output", "无法添加总线：项目只有轨道和一个主输出"),
     ("audio.no_audio_track", "There is no audio track", "没有音频轨道"),
+    ("audio.no_field", "No recording of a sound field is on the timeline; the Inspector of a medium says what it is (Audio › Sound field)", "时间线上没有声场录音；可在素材检查器中说明它是什么（音频 › 声场）"),
     ("audio.no_timeline", "Open a timeline first", "先打开一条时间线"),
     ("audio.eq", "Equaliser", "均衡器"),
     ("audio.compressor", "Compressor", "压缩器"),
@@ -177,7 +196,7 @@ pub fn db_text(v: f32, digits: usize) -> String {
     if v <= -70.0 {
         return "−∞".into();
     }
-    format!("{v:.digits$}").replace('-', "−")
+    pn_ui::num!("{v:.digits$}").replace('-', "−")
 }
 /// Shared by the mixer, the loudness panel, the meters and the sections of the Inspector.
 #[derive(Default)]
@@ -201,8 +220,13 @@ pub struct State {
     /// Monitoring (never part of the mix), as the player has it.
     pub monitor: Monitor,
     pub voice: voice::Voice,
+    pub foley: foley::Foley,
     pub spectrum: eq::Spectrum,
     pub field: field::Field,
+    /// A field mix that waits for the file it is written into: as what (ambix, 5.1.4, 7.1.4), and the answer of the save panel.
+    pub field_mix: Option<(&'static str, pn_ui::prelude::Ticket<Option<std::path::PathBuf>>)>,
+    /// Whether the open timeline has a recording of a sound field, of the project that it was looked for in.
+    pub field_seen: Option<(std::sync::Weak<pn_model::Project>, pn_base::Id, bool)>,
     /// Band that is auditioned: (strip address, band).
     pub audition: Option<(String, usize)>,
 }
@@ -323,6 +347,16 @@ pub fn room_menu(s: &Session, m: Menu) -> Menu {
         m = m.sub(format!("{}##room.speakers", tr("audio.speakers").text), choices(&v, room.sets.iter().position(|x| x.name == room.used).map_or(0, |i| i + 1)));
     }
     m = m.item("reference", tr("audio.reference").text).checked(l.is_some_and(|l| l.at_reference()));
+    // sound fields on headphones, turned with the head where headphones say where it is
+    let f = pn_audio::sound_field::monitor();
+    m = m.item("binaural", tr("audio.binaural").text).checked(f.binaural);
+    m = m.item("follow_head", tr("audio.follow_head").text).checked(f.follow).unavailable((!f.binaural).then(|| tr("audio.binaural_first").text));
+    // where the head points when it is not followed
+    if f.binaural {
+        let turns: Vec<(String, String)> = [(0, "audio.head_front"), (90, "audio.head_left"), (-90, "audio.head_right"), (180, "audio.head_back")].iter().map(|(d, k)| (format!("head:{d}"), tr(k).text.to_string())).collect();
+        let cur = [0.0, 90.0, -90.0, 180.0].iter().position(|d: &f64| (d - f.turn[0]).abs() < 0.5 || (d.abs() == 180.0 && f.turn[0].abs() > 179.5));
+        m = m.sub(format!("{}##room.head", tr("audio.head").text), Menu::choices(&turns.iter().map(|x| Choice::new(&x.0, &x.1)).collect::<Vec<_>>(), cur));
+    }
     let signals: Vec<(String, String)> = pn_audio::listen::SIGNALS.map(|x| (format!("signal:{}", x.id()), signal_name(x).to_string())).into();
     m.sub(format!("{}##room.signal", tr("audio.signal").text), choices(&signals, l.map_or(0, |l| l.generator().signal as usize)))
 }
@@ -338,6 +372,25 @@ pub fn room_run(s: &mut Session, ui: &mut Ui, x: &str) -> bool {
         json!({"op": "set", "at_reference": !on})
     } else if let Some(v) = x.strip_prefix("signal:") {
         json!({"op": "signal", "signal": v})
+    } else if let Some(d) = x.strip_prefix("head:").and_then(|d| d.parse::<f64>().ok()) {
+        json!({"op": "set", "head": [d, 0.0, 0.0]})
+    } else if x == "binaural" {
+        json!({"op": "set", "binaural": !pn_audio::sound_field::monitor().binaural})
+    } else if x == "follow_head" {
+        let on = !pn_audio::sound_field::monitor().follow;
+        s.run(ui, "audio_monitor", json!({"op": "set", "follow_head": on}));
+        // where the head cannot be followed, why; the turn that is set stays
+        use pn_audio::device::head::Tracking::*;
+        let why = match pn_audio::sound_field::monitor().tracking {
+            NotTheApp => Some("audio.head_not_app"),
+            Denied => Some("audio.head_denied"),
+            NoHeadphones => Some("audio.head_none"),
+            _ => None,
+        };
+        if let Some(w) = why.filter(|_| on) {
+            s.toast(ui, pn_ui::prelude::Toast::new(pn_ui::prelude::ToastKind::Warn, tr(w).text));
+        }
+        return true;
     } else {
         return false;
     };
@@ -465,7 +518,7 @@ pub fn main_meter(ui: &mut Ui, s: &mut Session, r: pn_base::Rect) {
     ui.draw.vline(mid, c.y, c.h, t.grat_1);
     let cid = ui.make_id("correlation");
     ui.node(cid, "correlation", c, pn_ui::prelude::Role::Meter, tr("audio.phase").text, |n| {
-        n.value(format!("{x:.2}"));
+        n.value(pn_ui::num!("{x:.2}"));
         n.min_hit = 4.0;
     });
 }

@@ -2,9 +2,10 @@
 //!
 //! Blocks of `HOP` frames, on a fixed grid of the timeline, go to the helper and come back; `HOP` frames and what the plug-in itself is late
 //! are the latency, which the mixer compensates by reading ahead. While the helper is opening, and after it crashed or hung, the sound passes
-//! unchanged (equally late), and `faults` says so. A render (any thread that is not the mix thread of the player) waits for the plug-in and
-//! fails when it does.
-use super::link::Link;
+//! unchanged (equally late), and `faults` says so. So it does for a block that is no sound (the plug-in said an error, or gave numbers that are
+//! none or louder than any sound): that block is left out, and the plug-in goes on. A render (any thread that is not the mix thread of the player)
+//! waits for the plug-in and fails when it does.
+use super::link::{Link, Trouble};
 use super::wire::{EVENTS, Event, HOP};
 use super::{OPEN, learn, learnt, probe};
 use crate::dsp::delay::Smooth;
@@ -17,7 +18,7 @@ use pn_base::{Context, Result, logw};
 use pn_model::{ParamSchema, ParamSet};
 use std::cell::Cell;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 thread_local! { static REALTIME: Cell<bool> = const { Cell::new(false) }; }
 /// This thread makes sound for a device: plug-ins are opened elsewhere and not waited for.
@@ -45,8 +46,12 @@ pub fn faults(clear: bool) -> Vec<PluginFault> {
     let mut l = log().lock();
     if clear { std::mem::take(&mut *l) } else { l.clone() }
 }
-fn report(effect: &str, problem: String) {
+fn report(effect: &str, problem: String, block: bool) {
     logw!("audio", "{effect}: {problem}");
+    // a VST3 plug-in that crashed or hung is kept out until it is looked at again
+    if block && effect.starts_with(pn_model::plugins::VST3) {
+        crate::vst3::block(effect, &problem);
+    }
     let mut l = log().lock();
     if !l.iter().any(|f| f.effect == effect && f.problem == problem) {
         l.push(PluginFault { effect: effect.into(), problem });
@@ -54,18 +59,40 @@ fn report(effect: &str, problem: String) {
         l.drain(..n.saturating_sub(64));
     }
 }
+/// What went wrong while somebody listens.
+#[derive(Copy, Clone)]
+enum Live {
+    Crashed,
+    Slow,
+    /// One block was no sound.
+    Block,
+    /// Blocks are no sound, one after the other.
+    Blocks,
+    Other,
+}
 /// Reports of the mix thread, which must not wait for a lock.
-fn mailbox() -> &'static Sender<(&'static str, bool)> {
-    static S: OnceLock<Sender<(&'static str, bool)>> = OnceLock::new();
+fn mailbox() -> &'static Sender<(&'static str, Live)> {
+    static S: OnceLock<Sender<(&'static str, Live)>> = OnceLock::new();
     S.get_or_init(|| {
-        let (tx, rx) = bounded::<(&'static str, bool)>(64);
+        let (tx, rx) = bounded::<(&'static str, Live)>(64);
         let _ = std::thread::Builder::new().name("au-reports".into()).spawn(move || {
-            while let Ok((id, crashed)) = rx.recv() {
-                report(id, if crashed { "the plug-in crashed; its effect is off until it is open again" } else { "the plug-in does not keep up; its effect is off until it is open again" }.into());
+            while let Ok((id, what)) = rx.recv() {
+                let says = match what {
+                    Live::Crashed => "the plug-in crashed; its effect is off until it is open again",
+                    Live::Slow => "the plug-in does not keep up; its effect is off until it is open again",
+                    Live::Block => "the plug-in gave a block that is no sound; it was left out",
+                    Live::Blocks => "the plug-in gives what is no sound; its effect is off until it is open again",
+                    Live::Other => "the plug-in failed; its effect is off until it is open again",
+                };
+                report(id, says.into(), matches!(what, Live::Crashed));
             }
         });
         tx
     })
+}
+/// One that was too slow was crashing (found out when its process had ended).
+pub(super) fn crashed(kind: &'static str) {
+    let _ = mailbox().try_send((kind, Live::Crashed));
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
@@ -94,12 +121,16 @@ impl Plan {
     }
 }
 fn open(p: &Plan) -> Result<(Box<Link>, f64)> {
-    let mut l = Link::start_for(OPEN, p.effect, p.kind)?;
-    l.open(&p.id, p.rate, p.state.as_deref())?;
+    let mut l = Link::start_for(OPEN, p.effect, if p.kind.is_empty() { &p.id } else { p.kind })?;
+    l.open(&super::address(&p.id)?, p.rate, p.state.as_deref())?;
     // buffers grow here and not in the mix thread
     let (x, mut y, mut z) = ([0.0f32; HOP], [0.0f32; HOP], [0.0f32; HOP]);
     let ev: Vec<Event> = p.values.iter().map(|v| Event { frame: 0, id: v.0, value: v.1 }).take(EVENTS).collect();
-    l.process(&x, &x, &ev, &mut y, &mut z, OPEN)?;
+    match l.process(&x, &x, &ev, &mut y, &mut z, OPEN) {
+        // (one that has no sound for its first block has not failed)
+        Ok(()) | Err(Trouble::Block(_)) => {}
+        Err(e) => return Err(e.into()),
+    }
     // with these values it may be another one than when it was opened
     let latency = l.info()?.latency;
     l.reset()?;
@@ -137,8 +168,26 @@ pub struct PluginFx {
     wet: Smooth,
     /// Blocks until the output of the plug-in is complete after it (re)started.
     warm: usize,
+    /// Quanta for which it gave no sound; blocks without one in a row.
+    none: usize,
+    bad: usize,
     latency: usize,
     tail: usize,
+    /// An instrument: what it plays is added to what passes.
+    instrument: bool,
+    /// Notes it plays, at samples of the timeline: start, end, channel, pitch, velocity; by their start.
+    notes: Vec<(i64, i64, u8, u8, f32)>,
+    /// The next note to begin; notes that sound, by their end.
+    next: usize,
+    sounding: std::collections::BinaryHeap<std::cmp::Reverse<(i64, u8, u8)>>,
+}
+/// The notes of an effect (`notes`: what its score held when it was chosen), at a rate.
+fn notes(text: &str, rate: f64) -> Vec<(i64, i64, u8, u8, f32)> {
+    let Ok(v) = serde_json::from_str::<Vec<pn_model::score::Note>>(text) else { return vec![] };
+    let r = rate as i64;
+    let mut n: Vec<(i64, i64, u8, u8, f32)> = v.iter().map(|n| (n.t.to_scale(r), (n.t + n.dur).to_scale(r), n.channel & 0xF, n.note & 0x7F, n.velocity.min(127) as f32 / 127.0)).collect();
+    n.sort_by_key(|x| (x.0, x.3));
+    n
 }
 impl PluginFx {
     pub fn create(rate: f64, s: &'static ParamSchema, v: &ParamSet) -> Box<dyn Fx> {
@@ -178,8 +227,14 @@ impl PluginFx {
             dry_at: 0,
             wet: Smooth::new(rate, 0.02),
             warm: 0,
+            none: 0,
+            bad: 0,
             latency: 0,
             tail: known.as_ref().map_or(0, |k| frames(k.tail)),
+            instrument: known.as_ref().is_some_and(|k| k.instrument),
+            notes: notes(v.text("notes"), rate),
+            next: 0,
+            sounding: std::collections::BinaryHeap::with_capacity(512),
             par,
             plan,
         };
@@ -213,8 +268,9 @@ impl PluginFx {
                     self.link = Some(l);
                 }
                 Err(e) => {
-                    report(self.kind, format!("{e:#}"));
-                    self.failed = Some(format!("{e:#}"));
+                    let e = format!("{e:#}");
+                    report(self.kind, e.clone(), hung_or_crashed(&e));
+                    self.failed = Some(e);
                 }
             }
             return;
@@ -226,7 +282,9 @@ impl PluginFx {
         let _ = std::thread::Builder::new().name("au-open".into()).spawn(move || {
             let r = open(&plan);
             if let Err(e) = &r {
-                report(kind, format!("{e:#}"));
+                let e = format!("{e:#}");
+                let block = hung_or_crashed(&e);
+                report(kind, e, block);
             }
             let _ = tx.try_send(r);
         });
@@ -249,24 +307,80 @@ impl PluginFx {
             Err(_) => self.failed = Some("the plug-in does not open".into()),
         }
     }
+    /// The notes that begin and end in the quantum whose input begins at timeline sample `t`.
+    fn play(&mut self, t: i64) {
+        let end = t + Q as i64;
+        while let Some(std::cmp::Reverse((e, ch, pitch))) = self.sounding.peek().copied() {
+            if e >= end || self.events.len() >= EVENTS {
+                break;
+            }
+            self.sounding.pop();
+            self.events.push(Event { frame: super::wire::NOTE | (self.fill + (e - t).max(0) as usize) as u32, id: (ch as u32) << 8 | pitch as u32, value: 0.0 });
+        }
+        while let Some(&(s, e, ch, pitch, vel)) = self.notes.get(self.next) {
+            if s >= end || self.events.len() >= EVENTS {
+                break;
+            }
+            self.next += 1;
+            if s < t {
+                continue;
+            }
+            self.events.push(Event { frame: super::wire::NOTE | (self.fill + (s - t) as usize) as u32, id: (ch as u32) << 8 | pitch as u32, value: vel.max(1.0 / 127.0) });
+            if self.sounding.len() < self.sounding.capacity() {
+                self.sounding.push(std::cmp::Reverse((e.max(s + 1), ch, pitch)));
+            }
+        }
+    }
     fn exchange(&mut self) {
         let Some(l) = &mut self.link else { return };
         let [xl, xr] = &self.x;
         let [yl, yr] = &mut self.y;
-        let t = Instant::now();
-        if let Err(e) = l.process(xl, xr, &self.events, yl, yr, if self.wait { OPEN } else { PATIENCE }) {
-            self.link = None;
-            let slow = t.elapsed() >= PATIENCE;
-            if self.wait {
-                report(self.kind, format!("{e:#}"));
-                self.failed = Some(format!("{e:#}"));
-            } else {
-                let _ = mailbox().try_send((self.kind, !slow));
-                self.failed = Some(String::new());
-            }
-        }
+        let e = l.process(xl, xr, &self.events, yl, yr, if self.wait { OPEN } else { PATIENCE });
         self.events.clear();
+        let Err(e) = e else {
+            self.bad = 0;
+            return;
+        };
+        // what it gave is heard in the next quanta (and in one more, where its latency is no whole number of them): they are the dry sound
+        self.none = HOP / Q + !self.pad[0].is_empty() as usize;
+        self.bad += 1;
+        if self.wait {
+            // a render does not deliver what is another sound than it should be
+            let hung = matches!(e, Trouble::Crashed(_) | Trouble::Slow(_));
+            if !matches!(e, Trouble::Block(_)) {
+                self.link = None;
+            }
+            let e = format!("{:#}", pn_base::AnyError::from(e));
+            if self.failed.is_none() {
+                report(self.kind, e.clone(), hung);
+                self.failed = Some(e);
+            }
+            return;
+        }
+        let what = match e {
+            Trouble::Block(_) if self.bad * HOP < self.plan.rate as usize => {
+                if self.bad == 1 {
+                    let _ = mailbox().try_send((self.kind, Live::Block));
+                }
+                return;
+            }
+            Trouble::Block(_) => Live::Blocks,
+            Trouble::Crashed(_) => Live::Crashed,
+            Trouble::Slow(_) => {
+                l.too_slow(self.kind);
+                Live::Slow
+            }
+            Trouble::Other(_) => Live::Other,
+        };
+        self.link = None;
+        self.bad = 0;
+        self.failed = Some(String::new());
+        let _ = mailbox().try_send((self.kind, what));
     }
+}
+/// What `link` says of a plug-in that is to be kept out (its opening has words alone).
+fn hung_or_crashed(e: &str) -> bool {
+    e.contains("crashed") || e.contains("does not answer")
 }
 impl Fx for PluginFx {
     fn belongs(&mut self, effect: pn_base::Id) {
@@ -299,6 +413,10 @@ impl Fx for PluginFx {
         self.fill = (c.sample + self.latency as i64).rem_euclid(HOP as i64) as usize;
         self.wet.reset();
         self.warm = 0;
+        (self.none, self.bad) = (0, 0);
+        let t = c.sample + self.latency as i64;
+        self.next = self.notes.partition_point(|n| n.0 < t);
+        self.sounding.clear();
         if let Some(l) = &mut self.link
             && let Err(e) = l.reset()
         {
@@ -315,6 +433,9 @@ impl Fx for PluginFx {
                 self.events.push(Event { frame: self.fill as u32, id: p.id, value: v });
             }
         }
+        if !self.notes.is_empty() {
+            self.play(c.sample + self.latency as i64);
+        }
         let dry = std::mem::replace(&mut self.dry[self.dry_at], *b);
         let mix = self.mix_slot.map_or(1.0, |i| c.p.f(i) * 0.01).clamp(0.0, 1.0);
         let mix = std::mem::replace(&mut self.mixes[self.dry_at], mix);
@@ -325,6 +446,9 @@ impl Fx for PluginFx {
             self.x[ch][at..at + Q].copy_from_slice(&b.ch[ch]);
             wet.ch[ch].copy_from_slice(&self.y[ch][at..at + Q]);
         }
+        // (before the next block comes)
+        let none = self.none > 0;
+        self.none -= none as usize;
         self.fill += Q;
         if self.fill == HOP {
             self.fill = 0;
@@ -341,14 +465,29 @@ impl Fx for PluginFx {
             }
         }
         let on = self.link.is_some() && self.warm == 0;
-        // a plug-in that is gone has left no sound: its part falls at once, the dry part comes in quickly
-        let (a, z) = if self.failed.is_some() && self.link.is_none() { (0.0, 0.0) } else { self.wet.step(if on { mix } else { 0.0 }) };
-        if a == 1.0 && z == 1.0 {
+        // a plug-in that is gone has left no sound: its part falls at once, the dry part comes in quickly. One that left a block out comes back as it began
+        let (a, z) = if none {
+            self.wet.set(0.0)
+        } else if self.failed.is_some() && self.link.is_none() {
+            (0.0, 0.0)
+        } else {
+            self.wet.step(if on { mix } else { 0.0 })
+        };
+        if self.instrument {
+            // (what it plays beside what passes, at the level of its mix)
+            *b = dry;
+            for ch in 0..CH {
+                for i in 0..Q {
+                    b.ch[ch][i] += wet.ch[ch][i] * (a + (z - a) * i as f32 / Q as f32);
+                }
+            }
+        } else if a == 1.0 && z == 1.0 {
             *b = wet;
             return;
+        } else {
+            *b = dry;
+            b.crossfade(&wet, a, z);
         }
-        *b = dry;
-        b.crossfade(&wet, a, z);
         if self.failed.is_some() && self.link.is_none() && !self.wait && self.coming.is_none() && self.tries < 3 {
             self.failed = None;
             self.wet.reset();
@@ -372,7 +511,7 @@ pub fn process_whole(id: &str, rate: u32, state: Option<&[u8]>, values: &[(u32, 
         let a: Vec<f32> = (0..HOP).map(|i| at(n + i, 0)).collect();
         let b: Vec<f32> = (0..HOP).map(|i| at(n + i, 1)).collect();
         let (mut y, mut z) = ([0.0f32; HOP], [0.0f32; HOP]);
-        l.process(&a, &b, if n == 0 { &ev } else { &[] }, &mut y, &mut z, OPEN).context("plug-in")?;
+        l.process(&a, &b, if n == 0 { &ev } else { &[] }, &mut y, &mut z, OPEN)?;
         out.extend(y.iter().zip(&z).flat_map(|p| [*p.0, *p.1]));
         n += HOP;
     }

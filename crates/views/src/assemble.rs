@@ -320,7 +320,7 @@ impl Assemble {
         let cuts = full["cuts"].as_array().cloned().unwrap_or_default();
         let mut r = r;
         let head = r.cut_t(20.0).inset2(10.0, 0.0);
-        let n = trf("assemble.cuts", &[("n", &cuts.len().to_string()), ("s", &format!("{:.1}", o["secs"].as_f64().unwrap_or(0.0)))]);
+        let n = trf("assemble.cuts", &[("n", &cuts.len().to_string()), ("s", &num!("{:.1}", o["secs"].as_f64().unwrap_or(0.0)))]);
         ui.draw.text_in(head, &n, T11, t.text_2, Align::Left);
         let score = trf("assemble.score", &[("n", &format!("{:.0}", o["score"].as_f64().unwrap_or(0.0)))]);
         ui.draw.text_in(head, &score, N11, t.text_1, Align::Right);
@@ -344,8 +344,8 @@ impl Assemble {
                 }
             }
             let name = x["name"].as_str().unwrap_or("").to_string();
-            let time = format!("{:.1} s", c["start"].as_f64().unwrap_or(0.0) / fps);
-            let len = format!("{:.2} s", c["frames"].as_f64().unwrap_or(0.0) / fps);
+            let time = num!("{:.1} s", c["start"].as_f64().unwrap_or(0.0) / fps);
+            let len = num!("{:.2} s", c["frames"].as_f64().unwrap_or(0.0) / fps);
             let b = rect(r.x + 76.0, r.y + 4.0, r.w - 84.0, 16.0);
             let w = ui.draw.text.width(&len, N10).ceil();
             ui.draw.text_in(b, &len, N10, t.promote_if(t.text_3, lit), Align::Right);

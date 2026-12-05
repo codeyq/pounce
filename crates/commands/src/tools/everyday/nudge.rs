@@ -48,7 +48,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 Ok(p.seq(sid).map(|s| first(s)).unwrap_or_default() - first(&seq))
             })?;
             let mut o = info;
-            applied(&seq, &mut o, d, got, "the timeline starts there");
+            applied(&seq, &mut o, d, got, super::super::edit::stays(&seq, &clips));
             o
         }
         "cuts" => {

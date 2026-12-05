@@ -390,6 +390,9 @@ pub fn detect(c: &Container, path: &Path) -> Detected {
     let src = if t.atom("colr").is_some() { "container" } else if prores { "frame header" } else { "stream" };
     let why = format!("{src} colour tags {}", cicp(tags));
     match (tags.primaries, tags.transfer) {
+        // X'Y'Z' (H.273 Table 2 value 10, Table 3 value 17); Pounce has no other curve on XYZ
+        (10, 17) => f.add("dcdm", 0.95, "DCDM", format!("{why}: X'Y'Z' of digital cinema (SMPTE ST 428-1)")),
+        (10, t) => f.add("dcdm", 0.5, "DCDM", format!("{why}: XYZ with transfer {t}, which Pounce does not have: read as X'Y'Z' of SMPTE ST 428-1")),
         (12, 16) => f.add("p3d65-pq", 0.9, "PQ P3-D65", why.clone()),
         (_, 16) => f.add("pq", 0.9, "PQ", why.clone()),
         (_, 18) => f.add("hlg", 0.9, "HLG", why.clone()),

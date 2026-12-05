@@ -546,6 +546,30 @@ fn colour_fringes_are_taken_back() {
     assert!(spread(only.at(441, 250)) > 0.9 * spread(a.at(441, 250)) && spread(only.at(198, 250)) < 0.3 * spread(a.at(198, 250)));
 }
 
+/// Only fringes lose their colour: a red beam before a blue sky stays red and as bright as it was, its purple rim keeps its light, and nothing is changed further from
+/// an edge than a fringe is wide.
+#[test]
+fn defringing_leaves_a_red_beam() {
+    let sky = [0.62, 0.72, 0.85, 1.0];
+    let f = paint(move |x, _| match x {
+        x if (300.0..312.0).contains(&x) => [0.55, 0.12, 0.10, 1.0],
+        x if (312.0..314.0).contains(&x) => [0.60, 0.42, 0.78, 1.0],
+        _ => sky,
+    });
+    let (a, p) = (plain(&f), run(&f, "chromatic_correction", json!({"method": "precise", "purple": 100, "green": 100})));
+    let luma = |c: V4| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let apart = |x: usize| (0..3).map(|c| (p.at(x, 100)[c] - a.at(x, 100)[c]).abs()).fold(0f32, f32::max);
+    for x in [302usize, 306, 310] {
+        assert!(apart(x) < 0.02, "the beam at {x}: {:?} of {:?}", p.at(x, 100), a.at(x, 100));
+    }
+    for x in (200..292).chain(322..420) {
+        assert!(apart(x) < 4e-3, "the sky at {x}: {:?} of {:?}", p.at(x, 100), a.at(x, 100));
+    }
+    let (was, now) = (a.at(313, 100), p.at(313, 100));
+    let purple = |c: V4| c[2].min(c[0] + 0.2) - c[1];
+    assert!(purple(now) < 0.6 * purple(was) && (luma(now) - luma(was)).abs() < 0.05, "the rim: {now:?} of {was:?}");
+}
+
 // ------------------------------------------------------------------ fx-deband
 /// Steps of a gradient lose at least 60 % of what makes them visible, edges at most 2 % of their detail, and the grain that is added is what it says.
 #[test]

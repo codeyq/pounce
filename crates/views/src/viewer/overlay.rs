@@ -109,7 +109,7 @@ pub fn guides(ui: &mut Ui, s: &Session, p: &Pic) {
         let f = aspect_rect(p.size.x / p.size.y.max(1.0), a);
         inner = part(ui, p, f);
         frame_line(ui, inner, t.osc_guide);
-        let name = rv::ASPECTS.iter().find(|x| (x.1 - a).abs() < 0.004).map(|x| x.0.to_string()).unwrap_or_else(|| format!("{a:.2}"));
+        let name = rv::ASPECTS.iter().find(|x| (x.1 - a).abs() < 0.004).map(|x| x.0.to_string()).unwrap_or_else(|| num!("{a:.2}"));
         ui.draw.text(inner.x + 6.0, ui.draw.snap(inner.y + 14.0), &name, T10, t.osc_line);
     }
     let lines = |ui: &mut Ui, n: i32| {
@@ -153,7 +153,7 @@ pub fn timecode(ui: &mut Ui, s: &Session) {
     let font = pn_ui::text::Font::ui(N28.size * k, 500).tabular();
     ui.draw.text_in(rect(r.x, r.y, r.w, r.h * 0.74), &text, font, t.text_1, Align::Center);
     let c = q.video.iter().rev().filter(|x| !x.muted).find_map(|x| x.at(at).map(|y| y.1.clone()).filter(|c| c.enabled));
-    let name = c.as_ref().map_or(String::new(), |c| c.name.clone());
+    let name = c.as_ref().map_or(String::new(), |c| crate::objects::clip_name(c).to_string());
     ui.draw.text_in(rect(r.x + 8.0, r.y + r.h * 0.74, r.w - 16.0, r.h * 0.22), &name, T11, t.text_2, Align::Center);
     ui.node(Wid::NONE, "timecode", r, Role::Text, &text, |n| {
         n.value(name);
@@ -182,7 +182,7 @@ pub fn data(ui: &mut Ui, s: &Session, axis: Axis, q: &Sequence, at: Time, p: &Pi
                 let f = v.rate.to_frame(c.source_time(at)) + v.rate.to_frame(start);
                 rows.push(("viewer.data_src", v.rate.timecode(f, m.info.drop_frame).replace('-', "−")));
             }
-            rows.push(("viewer.data_clip", c.name.clone()));
+            rows.push(("viewer.data_clip", crate::objects::clip_name(&c).to_string()));
             rows.extend(m.map(|m| file_rows(m)).into_iter().flatten());
             if let Some(r) = m.map(|m| m.info.reel.clone()).filter(|r| !r.is_empty()) {
                 rows.push(("viewer.data_reel", r));
@@ -219,10 +219,9 @@ pub fn legend(ui: &mut Ui, s: &Session, p: &Pic, camera: Option<pn_color::Transf
     let t = ui.theme;
     let shot = shot_of(f, &s.f.p.color);
     let (zones, _) = s.viewer.false_color.zones_of(shot.space, &shot.rendering, camera);
-    let zh = pn_ui::i18n::lang() == pn_ui::i18n::Lang::Zh;
     let vis = p.visible();
     let h = (vis.h * 0.6).max(zones.len() as f32 * 14.0).min(vis.h - 8.0);
-    let w = zones.iter().map(|z| ui.draw.text.width(if zh { z.zh } else { z.en }, T10) + ui.draw.text.width(&z.range, N10) + 8.0).fold(0.0, f32::max).ceil();
+    let w = zones.iter().map(|z| ui.draw.text.width(pn_ui::i18n::pick(z.en, z.zh), T10) + ui.draw.text.width(&z.range, N10) + 8.0).fold(0.0, f32::max).ceil();
     let full = 14.0 + 6.0 + w;
     let free = p.area.r() - p.rect.r();
     let outside = free >= (full + 16.0).min(14.0 + 6.0 + 48.0);
@@ -247,7 +246,7 @@ pub fn legend(ui: &mut Ui, s: &Session, p: &Pic, camera: Option<pn_color::Transf
         ui.draw.rect(r, c);
         let mut tx = r.r() + 6.0;
         if names {
-            tx += ui.draw.text(tx, ui.draw.snap(r.cy() + 3.5), if zh { z.zh } else { z.en }, T10, t.text_1) + 8.0;
+            tx += ui.draw.text(tx, ui.draw.snap(r.cy() + 3.5), pn_ui::i18n::pick(z.en, z.zh), T10, t.text_1) + 8.0;
         }
         ui.draw.text(tx, ui.draw.snap(r.cy() + 3.5), &z.range, N10, if names { t.text_2 } else { t.text_1 });
     }
@@ -310,7 +309,7 @@ pub fn readout(ui: &mut Ui, p: &Pic, v: Option<&Probe>, m: Vec2, more: &crate::v
         ui.draw.rect(r.inset(-h), t.osc_casing);
         ui.draw.rect(r, c);
     }
-    let n = |x: f32, d: usize| format!("{x:.d$}").replace('-', "−");
+    let n = |x: f32, d: usize| num!("{x:.d$}").replace('-', "−");
     let f = p.frac(m);
     let area = if more.radius > 0 { format!(" · {0} × {0}", 2 * more.radius + 1) } else { String::new() };
     let mut rows = vec![(tr("viewer.px").text, format!("{}, {}{area}", (f.x * p.size.x).floor(), (f.y * p.size.y).floor()), None)];
@@ -325,7 +324,7 @@ pub fn readout(ui: &mut Ui, p: &Pic, v: Option<&Probe>, m: Vec2, more: &crate::v
             ("Y′CbCr", format!("{} {} {}", n(v.ycbcr[0] * 100.0, 1), n(v.ycbcr[1] * 100.0, 1), n(v.ycbcr[2] * 100.0, 1)), None),
         ]);
         if more.scene {
-            let st = v.linear.map(|x| pn_commands::tools::pixel::stops(x).map_or("—".into(), |s| format!("{s:+.2}").replace('-', "−")));
+            let st = v.linear.map(|x| pn_commands::tools::pixel::stops(x).map_or("—".into(), |s| num!("{s:+.2}").replace('-', "−")));
             rows.push((tr("viewer.linear").text, format!("{} {} {}", n(v.linear[0], 4), n(v.linear[1], 4), n(v.linear[2], 4)), None));
             rows.push((tr("viewer.stops").text, st.join(" "), None));
         } else {
@@ -334,7 +333,7 @@ pub fn readout(ui: &mut Ui, p: &Pic, v: Option<&Probe>, m: Vec2, more: &crate::v
         rows.push(("HSV", format!("{}° {} {}", n(v.hue, 0), n(v.saturation * 100.0, 1), n(v.rgb[0].max(v.rgb[1]).max(v.rgb[2]) * 100.0, 1)), None));
         rows.push(("HSL", format!("{}° {} {}", n(v.hsl[0], 0), n(v.hsl[1] * 100.0, 1), n(v.hsl[2] * 100.0, 1)), None));
         if let (Some(c), false) = (v.xy, more.scene) {
-            rows.push(("xy", format!("{:.4} {:.4}", c[0], c[1]), None));
+            rows.push(("xy", num!("{:.4} {:.4}", c[0], c[1]), None));
         }
     }
     let lw = rows.iter().map(|r| ui.draw.text.width(r.0, T10)).fold(0.0, f32::max).ceil();
@@ -371,17 +370,25 @@ pub fn navigator(ui: &mut Ui, s: &Session, painter: &Painter, p: &Pic) -> Option
         return None;
     }
     let t = ui.theme;
-    let a = p.size.x / p.size.y.max(1.0);
+    // (of an album the photo is the picture, not the frame that it lies in)
+    let part = s.seq().filter(|q| q.album && s.page == crate::session::Page::Photo).and_then(|q| {
+        let c = s.clip_under_playhead()?;
+        Some(pn_commands::tools::photo_part(q, &c, s.f.p.media.get(&c.media)?))
+    });
+    let [px, py, pw, ph] = part.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let a = p.size.x * pw / (p.size.y * ph).max(1.0);
     let (w, h) = if a >= 96.0 / 54.0 { (96.0, (96.0 / a).round()) } else { ((54.0 * a).round(), 54.0) };
     let b = ui.draw.snap_rect(rect(p.area.r() - 12.0 - w, p.area.b() - 12.0 - h, w, h));
     ui.draw.rect(b.inset(-1.0), t.osc_casing);
     ui.draw.rect(b, t.bg_black);
+    // where the whole frame lies
+    let frame = rect(b.x - px / pw * b.w, b.y - py / ph * b.h, b.w / pw, b.h / ph);
     if let Some(f) = &p.frame {
         let plain = ViewerParams { lut: super::monitor_lut(ui, s, "viewer"), ..ViewerParams::new([0.0; 4], [0.0; 4]) };
-        painter.draw(ui, &shot_of(f, &s.f.p.color), None, &plain, b, b);
+        painter.draw(ui, &shot_of(f, &s.f.p.color), None, &plain, frame, b);
     }
     let (f0, f1) = (p.frac(vec2(vis.x, vis.y)), p.frac(vec2(vis.r(), vis.b())));
-    let r = rect(b.x + f0.x * b.w, b.y + f0.y * b.h, (f1.x - f0.x) * b.w, (f1.y - f0.y) * b.h);
+    let r = rect(frame.x + f0.x * frame.w, frame.y + f0.y * frame.h, (f1.x - f0.x) * frame.w, (f1.y - f0.y) * frame.h).intersect(&b);
     let hair = ui.draw.hair();
     ui.draw.stroke(r.inset(-hair), 0.0, hair, t.osc_casing);
     ui.draw.stroke(r, 0.0, 1.0, t.osc_line);
@@ -392,7 +399,7 @@ pub fn navigator(ui: &mut Ui, s: &Session, painter: &Painter, p: &Pic) -> Option
     let mut out = None;
     if o.dragging || o.pressed {
         let m = ui.input.mouse;
-        out = Some(vec2(((m.x - b.x) / b.w).clamp(0.0, 1.0) * p.size.x, ((m.y - b.y) / b.h).clamp(0.0, 1.0) * p.size.y));
+        out = Some(vec2(((m.x - frame.x) / frame.w).clamp(0.0, 1.0) * p.size.x, ((m.y - frame.y) / frame.h).clamp(0.0, 1.0) * p.size.y));
     }
     out
 }

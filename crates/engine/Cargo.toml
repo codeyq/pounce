@@ -12,6 +12,7 @@ pn-color.workspace = true
 pn-gpu.workspace = true
 pn-media.workspace = true
 pn-demux.workspace = true
+pn-vision.workspace = true
 pn-audio.workspace = true
 pn-render.workspace = true
 pn-interchange.workspace = true

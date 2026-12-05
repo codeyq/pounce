@@ -43,6 +43,8 @@ pub(crate) struct TexInner {
     /// A plane of a picture under construction.
     pub(crate) writers: Option<Arc<Writers>>,
     _keep: Option<Box<dyn Any + Send + Sync>>,
+    /// What lies below black and above white in the picture in it is meant to be there.
+    beyond: AtomicBool,
 }
 // SAFETY: MTLTexture/MTLBuffer are thread-safe objects (Metal documents resource creation/use from any thread); CPU access to contents is
 // only exposed through &self methods that copy, and GPU/CPU races are excluded by the pool discipline documented in lib.rs.
@@ -88,12 +90,20 @@ impl Tex {
     pub fn failure(&self) -> Option<&str> {
         self.0.failed.as_deref()
     }
+    /// Says whether what lies below black and above white in the picture that is drawn into it is meant to be there.
+    pub fn set_beyond(&self, on: bool) {
+        self.0.beyond.store(on, Ordering::Relaxed)
+    }
+    /// What lies beyond black and white is meant: whoever writes the picture keeps it.
+    pub fn beyond(&self) -> bool {
+        self.0.beyond.load(Ordering::Relaxed)
+    }
     pub(crate) fn raw(&self) -> &ProtocolObject<dyn MTLTexture> {
         &self.0.t
     }
     pub(crate) fn external(t: RawTex, writable: bool, writers: Option<Arc<Writers>>, keep: Option<Box<dyn Any + Send + Sync>>) -> Tex {
-        let desc = TexDesc { w: t.width() as u32, h: t.height() as u32, fmt: t.pixelFormat(), ..Default::default() };
-        Tex(Arc::new(TexInner { t, desc, home: Weak::new(), writable, failed: None, writers, _keep: keep }))
+        let desc = TexDesc { w: t.width() as u32, h: t.height() as u32, fmt: t.pixelFormat(), shared: t.storageMode() == MTLStorageMode::Shared, ..Default::default() };
+        Tex(Arc::new(TexInner { t, desc, home: Weak::new(), writable, failed: None, writers, _keep: keep, beyond: AtomicBool::new(false) }))
     }
     /// Shared textures only.
     pub fn upload(&self, x: u32, y: u32, w: u32, h: u32, data: &[u8]) {
@@ -199,6 +209,18 @@ impl Buf {
             v.set_len(count);
         }
         v
+    }
+    /// The same without a copy, for what is large and read once: what is in the buffer while `f` runs. GPU must be done writing.
+    pub fn view<T: bytemuck::Pod, R>(&self, byte_off: usize, count: usize, f: impl FnOnce(&[T]) -> R) -> R {
+        let n = count.checked_mul(std::mem::size_of::<T>()).expect("buffer read out of range");
+        assert!(byte_off.checked_add(n).is_some_and(|e| e <= self.len), "buffer read out of range");
+        assert!(byte_off.is_multiple_of(std::mem::align_of::<T>()), "buffer read at an odd place");
+        if self.i.failed.is_some() {
+            return f(&vec![T::zeroed(); count]);
+        }
+        let _cpu = self.i.cpu.read();
+        // SAFETY: bounds and alignment checked (shared buffers begin on a page); no CPU write runs while the lock is held; any bytes are a T: Pod.
+        f(unsafe { std::slice::from_raw_parts(self.bytes().add(byte_off) as *const T, count) })
     }
     pub fn fill_zero(&self) {
         if self.i.failed.is_some() {
@@ -310,7 +332,16 @@ impl Pool {
             Ok(t) => (t, None),
             Err(e) => (this.none.0.clone(), Some(e)),
         };
-        Tex(Arc::new(TexInner { t, desc: d, home: Arc::downgrade(this), writable: true, failed, writers: None, _keep: None }))
+        Tex(Arc::new(TexInner {
+            t,
+            desc: d,
+            home: Arc::downgrade(this),
+            writable: true,
+            failed,
+            writers: None,
+            _keep: None,
+            beyond: AtomicBool::new(false),
+        }))
     }
     fn take_tex(&self, d: &TexDesc) -> Option<RawTex> {
         let mut s = self.store.lock();
@@ -352,7 +383,16 @@ impl Pool {
                 )
             };
         }
-        Tex(Arc::new(TexInner { t, desc, home: Weak::new(), writable: false, failed, writers: None, _keep: None }))
+        Tex(Arc::new(TexInner {
+            t,
+            desc,
+            home: Weak::new(),
+            writable: false,
+            failed,
+            writers: None,
+            _keep: None,
+            beyond: AtomicBool::new(false),
+        }))
     }
     pub(crate) fn buffer(this: &Arc<Pool>, len: usize) -> Buf {
         let cap = len.max(256).next_power_of_two();
@@ -405,6 +445,11 @@ impl Pool {
     }
     pub(crate) fn bytes(&self) -> u64 {
         self.store.lock().bytes
+    }
+    /// Gives idle resources back until no more than so many bytes are left.
+    pub(crate) fn shrink(&self, to: u64) {
+        let gone = self.store.lock().shrink(to);
+        drop(gone)
     }
     pub(crate) fn set_cap(&self, bytes: u64) {
         self.cap.store(bytes, Ordering::Relaxed);

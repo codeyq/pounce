@@ -45,6 +45,7 @@ pub const STRINGS: &[Entry] = &[
     ("comp.version_new", "New version", "新建版本"),
     ("comp.version_remove", "Remove this version", "移除此版本"),
     ("comp.keep", "Keep on disk", "保留到磁盘"),
+    ("comp.write", "Write files", "写出文件"),
     ("comp.view1", "Show in viewer 1", "在查看器 1 中显示"),
     ("comp.view2", "Show in viewer 2", "在查看器 2 中显示"),
     ("comp.save_macro", "Save as macro", "存为宏"),
@@ -301,11 +302,11 @@ impl CompGraph {
             let Some(c) = s.target_clip().filter(|c| s.is_video(c.id)) else { return };
             let r = rect(area.cx() - 100.0, area.cy() + 50.0, 200.0, 22.0);
             if Button::new(tr("comp.make")).at(r).show(ui).clicked {
-                let label = format!("{} · {}", tr("comp.make"), c.name);
+                let label = format!("{} · {}", tr("comp.make"), crate::objects::clip_name(&c));
                 s.run(ui, "comp", json!({"op": "create", "clips": [format!("clip:{}", c.id)], "label": label}));
             }
             if Button::new(tr("comp.as_fx")).at(rect(r.x, r.b() + 6.0, r.w, r.h)).show(ui).clicked {
-                let label = format!("{} · {}", tr("comp.as_fx"), c.name);
+                let label = format!("{} · {}", tr("comp.as_fx"), crate::objects::clip_name(&c));
                 s.run(ui, "comp", json!({"op": "effect", "clip": format!("clip:{}", c.id), "label": label}));
             }
             return;
@@ -637,6 +638,10 @@ impl CompGraph {
                     }
                 }
                 extra = crate::comp_space::items(n, extra);
+                // (a saver writes every frame of the clip that shows it)
+                if n.kind == "saver" {
+                    extra = extra.sep().item("write", tr("comp.write").text)
+                }
                 if n.kind == "custom" {
                     extra = extra.item("save_script", tr("comp.save_script").text)
                 }
@@ -880,6 +885,9 @@ fn node_choice(ui: &mut Ui, s: &mut Session, comp: &Comp, n: &CompNode, chosen: 
         "view.1" | "view.2" => s.viewer.show_node(if x == "view.1" { 0 } else { 1 }, (c, n.id)),
         "keep" => {
             s.run(ui, "comp", json!({"op": "cache", "comp": c, "nodes": chosen, "on": !n.keep, "label": label(tr("comp.keep").text)}));
+        }
+        "write" => {
+            s.run(ui, "comp", json!({"op": "write", "comp": c, "node": n.id}));
         }
         "instance" => {
             let o = s.run(ui, "comp", json!({"op": "instance", "comp": c, "node": n.id, "label": label(tr("comp.instance").text)}));

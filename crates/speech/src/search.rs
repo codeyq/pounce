@@ -71,6 +71,10 @@ impl Index {
     }
     /// Sellers: edit distance of the query to any stretch that begins where a word does; from[j] is where the stretch that ends here began.
     fn near(&self, q: &[char], most: usize) -> Vec<(Range<usize>, usize)> {
+        self.near_ending(q, most, &|_| true)
+    }
+    /// The same of stretches that end where `ends` lets them: what may end there is chosen before the nearest of those that overlap is.
+    fn near_ending(&self, q: &[char], most: usize, ends: &dyn Fn(usize) -> bool) -> Vec<(Range<usize>, usize)> {
         const FAR: usize = usize::MAX / 2;
         let m = q.len();
         // (a stretch that begins in the middle of a word is no beginning, however near it is)
@@ -89,7 +93,7 @@ impl Index {
                 diag = up
             }
             let (d, from) = row[m];
-            if d <= most && from < j + 1 {
+            if d <= most && from < j + 1 && ends(j + 1) {
                 found.push((from..j + 1, d));
             }
         }
@@ -103,6 +107,24 @@ impl Index {
             }
         }
         out.into_iter().map(|(a, (b, d))| (a..b, d)).collect()
+    }
+    /// Letters that are looked at.
+    pub fn len(&self) -> usize {
+        self.letters.iter().filter(|c| **c != ' ').count()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Everywhere a text is said with at most `share` of its letters otherwise, in order, the nearest of those that overlap.
+    pub fn within(&self, text: &str, share: f32) -> Vec<Hit> {
+        let q = Index::new(crate::text::tokens(text).iter().map(|s| s.as_str())).letters;
+        if q.is_empty() || self.letters.is_empty() {
+            return vec![];
+        }
+        let most = (q.len() as f32 * share) as usize;
+        // whole words: a stretch ends where a word does (looked at before the nearest is chosen: one that ends inside a word would hide a whole one)
+        let ends = |e: usize| e == self.letters.len() || self.letters[e] == ' ' || solid(self.letters[e]) || solid(self.letters[e - 1]);
+        self.near_ending(&q, most, &ends).into_iter().map(|(r, d)| Hit { words: self.word[r.start] as usize..self.word[r.end - 1] as usize + 1, score: 1.0 - d as f32 / q.len() as f32 }).collect()
     }
     /// The stretch of words that is closest to a longer text, and how close: 1 = the same.
     pub fn closest(&self, text: &str) -> Option<Hit> {

@@ -20,6 +20,8 @@ pub enum PortType {
     Material,
     /// A value: a number, a point, a colour, a switch. Controls give it, parameters take it (`data_outs`, `data_ins`).
     Data,
+    /// Samples at their depths in every pixel: `deep.to_image` makes a picture of them.
+    Deep,
 }
 impl PortType {
     pub fn word(self) -> &'static str {
@@ -31,6 +33,7 @@ impl PortType {
             PortType::Scene => "scene",
             PortType::Material => "material",
             PortType::Data => "data",
+            PortType::Deep => "deep",
         }
     }
     /// What comes out of a node goes into this port: a picture or a shape is also a mask.
@@ -672,7 +675,7 @@ static GROUP_P: [PortDef; 1] = [img("in1", "Input", "输入")];
 
 /// The kind of a node by its type; None: not known to this version.
 pub fn kind(id: &str) -> Option<Kind> {
-    if let Some(k) = KINDS.iter().chain(crate::comp_more::KINDS).chain(crate::comp_particles::KINDS).chain(crate::comp_space::KINDS).find(|k| k.id == id) {
+    if let Some(k) = KINDS.iter().chain(crate::comp_more::KINDS).chain(crate::comp_particles::KINDS).chain(crate::comp_space::KINDS).chain(crate::comp_flow::KINDS).chain(crate::comp_io::KINDS).chain(crate::comp_deep::KINDS).find(|k| k.id == id) {
         return Some(*k);
     }
     Some(match id {
@@ -690,11 +693,11 @@ pub fn kind(id: &str) -> Option<Kind> {
 }
 /// Effects that go by what is found in a recording (how near things are, the sky, faces, a surface, its dead pixels) and by nothing else: a composition has none of its own (`channel.depth` makes a matte of one that is loaded).
 pub fn by_depth(fx: &str) -> bool {
-    matches!(fx, "depth" | "focus" | "haze" | "sky" | "face" | "relight" | "surface" | "dead_pixels" | "patch")
+    matches!(fx, "depth" | "focus" | "haze" | "sky" | "face" | "relight" | "surface" | "dead_pixels" | "patch" | "retouch")
 }
 /// Every type a node can have, in the order of menus.
 pub fn all() -> Vec<String> {
-    let mut v: Vec<String> = KINDS.iter().chain(crate::comp_more::KINDS).chain(crate::comp_particles::KINDS).chain(crate::comp_space::KINDS).map(|k| k.id.to_string()).collect();
+    let mut v: Vec<String> = KINDS.iter().chain(crate::comp_more::KINDS).chain(crate::comp_particles::KINDS).chain(crate::comp_space::KINDS).chain(crate::comp_flow::KINDS).chain(crate::comp_io::KINDS).chain(crate::comp_deep::KINDS).map(|k| k.id.to_string()).collect();
     v.push("text".into());
     v.push("grade".into());
     v.push("3d.text".into());

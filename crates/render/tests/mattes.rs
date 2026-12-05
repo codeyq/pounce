@@ -260,7 +260,7 @@ fn a_mask_that_is_not_there_covers_nothing_and_says_so() {
         many = many.add(&g, json!({}));
     }
     let (p, info) = many.at(5);
-    assert!(info.warnings.iter().any(|w| w.contains("4 masks")), "{:?}", info.warnings);
+    assert!(info.warnings.iter().any(|w| w.contains(&format!("{} masks", pn_render::mattes::MAX))), "{:?}", info.warnings);
     near(&p, center(5), AREA, "the first ones");
     let _ = (std::fs::remove_file(place(&f)), std::fs::remove_file(place(&g)), std::fs::remove_file(place(&gone)));
 }
@@ -368,7 +368,7 @@ fn finesse_of_an_outline() {
 #[test]
 fn strokes_over_a_mask() {
     let f = disc("strokes", MEDIA);
-    let stroke = |erase: bool, frame: i64, span: [i64; 2], p: Vec<[f64; 2]>, radius: f32| MaskStroke { erase, radius, soft: 0.0, frame, first: span[0], last: span[1], points: p.iter().map(|p| p.map(|v| v as f32)).collect() };
+    let stroke = |erase: bool, frame: i64, span: [i64; 2], p: Vec<[f64; 2]>, radius: f32| MaskStroke { erase, radius, soft: 0.0, frame, first: span[0], last: span[1], points: p.iter().map(|p| p.map(|v| v as f32)).collect(), ..Default::default() };
     let at = |s: Vec<MaskStroke>, i: i64| Shot::new(&f).window(|w| w.paint = s.into_iter().map(Arc::new).collect()).at(i).0;
     let px = |p: &Pic, c: [f64; 2]| p.px[(c[1] * H as f64) as usize * W as usize + (c[0] * W as f64) as usize][0];
     // a dot beside it, in one frame alone

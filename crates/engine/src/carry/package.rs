@@ -194,23 +194,13 @@ fn name_only(p: &mut Project) {
             Place::Picture => format!("Stills/{}", file_name(s)),
             Place::Response => format!("Rooms/{}", file_name(s)),
             Place::Model => format!("Models/{}", file_name(s)),
+            Place::Config => format!("OCIO/{}", file_name(s)),
+            Place::Deep => format!("Deep/{}", file_name(s)),
+            // (tables that titles are filled from do not come along: their names do)
+            Place::Data => file_name(s).to_string(),
             Place::LutFolder | Place::Render => String::new(),
         })
     });
-    // (tables that titles are filled from do not come along: their names do)
-    let ids: Vec<Id> = p.sequences.keys().copied().collect();
-    for s in ids {
-        if !p.seq(s).is_some_and(|s| s.tracks().any(|t| t.clips.iter().any(|c| c.data.is_some()))) {
-            continue;
-        }
-        let Ok(s) = p.seq_mut(s) else { continue };
-        for c in s.tracks_mut().flat_map(|t| Arc::make_mut(t).clips.iter_mut()).filter(|c| c.data.is_some()) {
-            if let Some(d) = &mut Arc::make_mut(c).data {
-                let d = Arc::make_mut(d);
-                d.path = file_name(&d.path).to_string()
-            }
-        }
-    }
 }
 /// Timelines that stay, what they need, and nothing else. The named states are of the whole project: they go when timelines are chosen.
 pub fn only(p: &Project, timelines: &[Id], used_only: bool) -> Project {
@@ -297,7 +287,13 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
             let files = needs::files_of(x);
             let shared = q.media.values().filter(|y| y.path == x.path).count() > 1;
             let part = match (o.handles, uses.get(&x.id)) {
-                (Some(h), Some(u)) if files.len() == 1 && !shared && x.limit.is_none() && !x.info.is_still() => cut(x, &u.with_handles(x, h)),
+                (Some(h), Some(u)) if files.len() == 1 && !shared && x.limit.is_none() && !x.info.is_still() => {
+                    let mut r = u.with_handles(x, h);
+                    if let Some(f) = r.first_mut() {
+                        f.0 = super::tied::from(&q, x.id, f.0)
+                    }
+                    cut(x, &r).filter(|c| super::tied::from(&q, x.id, c.from) == c.from)
+                }
                 _ => None,
             };
             if files.len() > 1 {
@@ -386,19 +382,34 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
             Place::Lut => ("LUTs", Kind::Lut, o.luts),
             Place::Picture => ("Stills", Kind::Picture, o.stills),
             Place::Response => ("Rooms", Kind::Response, true),
-            Place::Model => {
-                // with what lies beside it, as it lies there: a folder of its own
-                let dir = names.give("Models", file_stem(&s));
+            // with what lies beside it, as it lies there: a folder of its own
+            Place::Model | Place::Config | Place::Deep => {
+                let (dir, kind, wanted) = match k {
+                    Place::Model => ("Models", Kind::Model, true),
+                    Place::Config => ("OCIO", Kind::Lut, o.luts),
+                    _ => ("Deep", Kind::Picture, matches!(o.media, With::Originals | With::Both)),
+                };
+                if !wanted {
+                    left.push(LeftOut { what: file_name(&s).into(), why: "it was not asked for".into() });
+                    continue;
+                }
                 let at = Path::new(&s);
+                let dir = names.give(dir, &clean(file_stem(&s).trim_end_matches(['#', '.', '_', '-'])));
                 let home = at.parent().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
-                match add(&mut copies, &mut names, at, &dir, Kind::Model, None, None, None) {
+                let (first, beside) = match k {
+                    Place::Model => (Some(at), pn_render::three::assets::load(at).map(|l| l.asset.files()).unwrap_or_default()),
+                    Place::Config => (Some(at), pn_color::ocio::Config::open(&s).map(|c| c.files()).unwrap_or_default().into_iter().filter(|f| f != at).collect()),
+                    _ => (Some(at).filter(|_| !s.contains('#')), pn_model::places::frames(&s)),
+                };
+                let first = first.map(|at| add(&mut copies, &mut names, at, &dir, kind, None, None, None)).transpose();
+                match first {
                     Ok(r) => {
-                        given.insert((k, s.clone()), r);
-                        let beside = pn_render::three::assets::load(at).map(|l| l.asset.files()).unwrap_or_default();
+                        // (a run of pictures is called by its pattern)
+                        given.insert((k, s.clone()), r.unwrap_or_else(|| format!("{dir}/{}", file_name(&s))));
                         for f in beside {
-                            let sub = f.parent().and_then(|p| p.strip_prefix(&home).ok()).map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.is_empty());
+                            let sub = f.parent().and_then(|p| p.canonicalize().ok()).and_then(|p| p.strip_prefix(&home).ok().map(|p| p.to_string_lossy().into_owned())).filter(|p| !p.is_empty());
                             let to = sub.map_or(dir.clone(), |x| format!("{dir}/{x}"));
-                            if let Err(e) = add(&mut copies, &mut names, &f, &to, Kind::Model, None, None, None) {
+                            if let Err(e) = add(&mut copies, &mut names, &f, &to, kind, None, None, None) {
                                 left.push(LeftOut { what: f.to_string_lossy().into_owned(), why: format!("{e:#}") })
                             }
                         }
@@ -443,6 +454,7 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
 /// A media item that begins `c.from` later and ends at `c.to`: everything that names a place in its source follows.
 pub fn shift(p: &mut Project, id: Id, c: &Cut) {
     let d = c.from;
+    let was = p.clone();
     if let Ok(m) = p.media_mut(id) {
         let len = c.to - c.from;
         if m.original.is_some() {
@@ -462,8 +474,12 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
         if let (Some(tc), Some(r)) = (m.info.start_tc, m.info.tc_rate) {
             m.info.start_tc = Some(tc + r.to_frame_round(d));
         }
-        for t in [&mut m.mark_in, &mut m.mark_out] {
+        for t in [&mut m.mark_in, &mut m.mark_out, &mut m.sound_in, &mut m.sound_out] {
             *t = t.map(|x| (x - d).clamp(Time::ZERO, len));
+        }
+        // (places that an analysis has written down)
+        if let Some(t) = m.info.meta.get_mut("quality.best_frames") {
+            *t = t.split(' ').filter_map(|s| s.parse::<f64>().ok()).map(|s| s - d.secs()).filter(|s| (0.0..len.secs()).contains(s)).map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(" ")
         }
         for t in &mut m.transcripts {
             Arc::make_mut(t).part(d, c.to);
@@ -529,6 +545,7 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
         let n = r.to_frame_round(d);
         source_frames(p, id, -n);
     }
+    super::tied::keep(&was, p, id, d)
 }
 /// Whether variants keep clips of it as they were made.
 fn made(p: &Project, id: Id) -> bool {
@@ -544,6 +561,10 @@ fn originals(p: &mut Project, id: Id, f: &dyn Fn(&mut ClipRef)) {
 fn source_frames(p: &mut Project, id: Id, by: i64) {
     let ids: Vec<Id> = p.sequences.keys().copied().collect();
     let grade = |g: &mut Arc<Grade>| {
+        super::tied::strokes(g, by, |m| m == 0 || m == id);
+        if g.nodes.iter().any(|n| matches!(&*n.fx, "surface" | "dust")) {
+            Arc::make_mut(g).nodes.iter_mut().for_each(|n| super::tied::effect(&n.fx, &mut n.params, by))
+        }
         if g.nodes.iter().any(|n| n.windows.iter().any(|w| w.outline.is_some())) {
             for w in Arc::make_mut(g).nodes.iter_mut().flat_map(|n| &mut n.windows) {
                 if let Some(o) = &mut w.outline {
@@ -557,6 +578,8 @@ fn source_frames(p: &mut Project, id: Id, by: i64) {
     if let Some(m) = p.media.get_mut(&id).filter(|m| !m.grades.is_empty()) {
         Arc::make_mut(m).grades.iter_mut().for_each(grade)
     }
+    // (what was mended by hand in the window of a group is of one recording)
+    p.groups.iter_mut().flat_map(|g| g.graphs_mut()).for_each(|g| super::tied::strokes(g, by, |m| m == id));
     let clip = |c: &mut ClipRef| {
         let move_ = |st: &mut Stabilize| {
             st.first = (st.first + by).max(0);
@@ -571,6 +594,7 @@ fn source_frames(p: &mut Project, id: Id, by: i64) {
         }
         let c = Arc::make_mut(c);
         c.stabilization.iter_mut().for_each(move_);
+        c.fx.iter_mut().for_each(|f| super::tied::effect(&f.kind, &mut f.params, by));
         c.grade.iter_mut().chain(&mut c.versions).for_each(grade);
     };
     if made(p, id) {
@@ -578,7 +602,7 @@ fn source_frames(p: &mut Project, id: Id, by: i64) {
     }
     originals(p, id, &clip);
     for s in ids {
-        let touched = |c: &ClipRef| c.media == id && (c.stabilization.is_some() || c.grade.is_some() || !c.versions.is_empty()) || c.takes.iter().any(|t| t.media == id && t.stabilization.is_some());
+        let touched = |c: &ClipRef| c.media == id && (c.stabilization.is_some() || c.grade.is_some() || !c.versions.is_empty() || !c.fx.is_empty()) || c.takes.iter().any(|t| t.media == id && t.stabilization.is_some());
         let Some(hit) = p.seq(s).map(|s| s.tracks().any(|t| t.clips.iter().any(touched))) else { continue };
         if !hit {
             continue;
@@ -724,12 +748,12 @@ impl Stage {
     pub fn new(to: &Path) -> Result<Stage> {
         fresh_folder(to)?;
         let parent = to.parent().context("choose a folder in a folder")?;
-        std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+        pn_base::ground::folder(parent)?;
         sweep(parent);
         let name = to.file_name().context("choose a folder in a folder")?.to_string_lossy().into_owned();
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = parent.join(format!(".{name}.staging-{}-{}-{n}", host(), std::process::id()));
+        let dir = parent.join(format!(".{name}.staging-{}-{n}", pn_base::output::maker()));
         std::fs::create_dir(&dir).with_context(|| format!("cannot write into {}", parent.display()))?;
         Ok(Stage { dir, to: to.into(), done: false })
     }
@@ -762,19 +786,18 @@ impl Drop for Stage {
         }
     }
 }
-fn host() -> String {
-    format!("{:08x}", sys::this_computer())
+/// When something in a folder was last written.
+fn written(d: &Path) -> Option<SystemTime> {
+    let all = std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| if e.file_type().ok()?.is_dir() { written(&e.path()) } else { pn_base::output::touched(&e.metadata().ok()?) });
+    all.max().max(std::fs::metadata(d).ok().and_then(|m| pn_base::output::touched(&m)))
 }
 /// Unfinished folders of processes of this Mac that are gone.
 fn sweep(parent: &Path) {
     for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let Some((_, tail)) = n.strip_prefix('.').and_then(|n| n.rsplit_once(".staging-")) else { continue };
-        let v: Vec<&str> = tail.split('-').collect();
-        if let [h, pid, _] = v[..] {
-            if h == host() && pid.parse::<i32>().is_ok_and(|p| !sys::process_alive(p)) {
-                let _ = std::fs::remove_dir_all(e.path());
-            }
+        if tail.rsplit_once('-').is_some_and(|w| pn_base::output::ended(w.0, written(&e.path()))) {
+            let _ = std::fs::remove_dir_all(e.path());
         }
     }
 }
@@ -804,7 +827,7 @@ pub fn unpack(path: &Path, to: &Path, w: &Watch) -> Result<Restored> {
         w.go()?;
         let at = inside(&stage.dir, &f.path)?;
         let d = at.parent().context("no folder")?;
-        std::fs::create_dir_all(d).with_context(|| format!("cannot create {}", d.display()))?;
+        pn_base::ground::folder(d)?;
         let mut out = Output::create(&at, Taken::Fail)?;
         let name = file_name(&f.path).to_string();
         let sum = r.read(&f.path, &mut out, &mut |n| {

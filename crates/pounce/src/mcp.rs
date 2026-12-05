@@ -151,7 +151,7 @@ impl Untold {
 }
 
 fn actor(c: &Client) -> String {
-    format!("agent:{}", if c.name.is_empty() { "mcp" } else { &c.name })
+    format!("agent:{}", if c.name.trim().is_empty() { "mcp".into() } else { pn_commands::doors::agent_name(&c.name) })
 }
 fn output(o: Out) -> ToolOutput {
     let mut r = if o.json.is_null() { ToolOutput::default() } else { ToolOutput::json(o.json) };
@@ -220,8 +220,15 @@ fn run(app: &Arc<App>, untold: &Arc<Untold>, d: &'static ToolDef, c: &CallCtx, a
     }
     // a job of the protocol layer (analysis and the like); render jobs belong to the engine and are handled by the command itself
     if let (true, Some(id)) = (d.name == "job" || d.name == "render" && a["op"] == "cancel", a["job"].as_str().filter(|s| c.jobs().get(s).is_some())) {
+        pn_commands::scopes::allowed(app, &who, d.name, &a)?;
         let o = match a["op"].as_str() {
-            Some("cancel") => c.job_cancel(id),
+            Some("cancel") => {
+                // (the work of somebody else: what it takes to stop a render)
+                if c.jobs().get(id).is_none_or(|i| i.by != c.client().name) {
+                    pn_commands::scopes::allowed(app, &who, "render", &json!({"op": "cancel", "job": id}))?
+                }
+                c.job_cancel(id)
+            }
             Some("wait") => {
                 let asked = a["timeout"].as_f64().unwrap_or(20.0);
                 let most = pn_commands::value::WAIT;
@@ -256,7 +263,11 @@ fn run(app: &Arc<App>, untold: &Arc<Untold>, d: &'static ToolDef, c: &CallCtx, a
     // nobody at this Mac can be asked: the person is, through the program that calls, where the session was started so (--allow ask)
     let agreed = match pn_commands::rights::question(app, &who, d.name, &a) {
         Some((needs, q)) => {
-            c.confirm("right", &q, "This program cannot show the question. A session that may is started with pounce mcp --allow replace,move,take_over,eject,unlock. Nothing was done.")?;
+            let mut ids: Vec<&str> = needs.iter().map(|n| n.0.id()).collect();
+            ids.dedup();
+            // (an answer that comes with the next round of the call is for what was asked about, and not for what the same call would do by then)
+            let key = format!("right_{}", pn_commands::question::Question::of(app, who.strip_prefix("agent:").unwrap_or(&who), d.name, &a).mark());
+            c.confirm(&key, &q, &format!("This program cannot show the question. A session that may is started with pounce mcp --allow {}. Nothing was done.", ids.join(",")))?;
             needs
         }
         None => vec![],
@@ -292,8 +303,9 @@ fn like_renders(mut o: ToolOutput) -> ToolOutput {
     o.structured = o.structured.map(words);
     o
 }
-fn read(app: &Arc<App>, uri: &str, tool: &str, args: Value) -> Result<Vec<ResourceBody>> {
-    let o = pn_gpu::autorelease(|| app.call(&Ctx::none(), tool, args))?;
+/// What a resource says is what its command answers to whoever reads it: with their scopes and folders.
+fn read(app: &Arc<App>, c: &CallCtx, uri: &str, tool: &str, args: Value) -> Result<Vec<ResourceBody>> {
+    let o = pn_gpu::autorelease(|| app.call(&Ctx { actor: &actor(c.client()), ..Ctx::none() }, tool, args)).map_err(|e| anyhow!("{e:#}"))?;
     Ok(vec![ResourceBody::json(uri, &o.json)])
 }
 fn resources(app: &Arc<App>, reg: &Registry) {
@@ -302,23 +314,24 @@ fn resources(app: &Arc<App>, reg: &Registry) {
         Resource::new("pounce://project", "project", "application/json")
             .title("Project")
             .describe("Settings, media, bins and timelines of the open project.")
-            .read(move |_| read(&a, "pounce://project", "project_get", json!({}))),
+            .read(move |c| read(&a, c, "pounce://project", "project_get", json!({}))),
     );
     let ev = app.clone();
     reg.resource(
         Resource::new("pounce://events", "events", "application/json")
             .title("Events")
             .describe("What happened lately: edits, selection, playhead, renders, each with its number and who did it; the rest is read with collab op=follow.")
-            .read(move |_| read(&ev, "pounce://events", "collab", json!({"op": "follow", "after": ev.events.last().saturating_sub(50)}))),
+            .read(move |c| read(&ev, c, "pounce://events", "collab", json!({"op": "follow", "after": ev.events.last().saturating_sub(50)}))),
     );
     reg.resource(
         Resource::new("pounce://guide", "guide", "application/json")
             .title("How to work in Pounce")
             .describe("Workflow, times, selectors and performance hints.")
-            .read(move |_| {
+            .read(move |c| {
                 let mut all = serde_json::Map::new();
+                let who = actor(c.client());
                 for t in ["overview", "workflow", "time", "selectors", "performance"] {
-                    all.insert(t.into(), b.call(&Ctx::none(), "app_info", json!({"topic": t}))?.json);
+                    all.insert(t.into(), b.call(&Ctx { actor: &who, ..Ctx::none() }, "app_info", json!({"topic": t})).map_err(|e| anyhow!("{e:#}"))?.json);
                 }
                 Ok(vec![ResourceBody::json("pounce://guide", &Value::Object(all))])
             }),
@@ -328,8 +341,12 @@ fn resources(app: &Arc<App>, reg: &Registry) {
         Template::new("pounce://timeline/{id}", "timeline", "application/json")
             .title("Timeline")
             .describe("Tracks, clips, transitions and markers of one timeline.")
-            .read(move |_, uri, v| read(&d, uri, "timeline_get", json!({"timeline": format!("timeline:{}", v.get("id").map_or("", |s| s))})))
-            .list(move |_| {
+            .read(move |c, uri, v| read(&d, c, uri, "timeline_get", json!({"timeline": format!("timeline:{}", v.get("id").map_or("", |s| s))})))
+            .list(move |c| {
+                // (their names are a part of the project)
+                if pn_commands::scopes::allowed(&e, &actor(c.client()), "project_get", &json!({})).is_err() {
+                    return Ok(vec![]);
+                }
                 let p = e.engine.doc.snapshot();
                 Ok(p.sequences.values().map(|s| Resource::new(format!("pounce://timeline/{}", s.id), s.name.to_string(), "application/json")).collect())
             }),
@@ -569,9 +586,10 @@ mod tests {
         assert_eq!(mine(&with.id).unwrap().2, "My own");
         recipe(json!({"op": "remove", "id": with.id}));
         assert_eq!(mine(&with.id).unwrap(), was);
-        // gone (a client may take one out of the library, and is told), and that of the film with the film
+        // gone (a client may take one out of the library where the session lets it, and is told), and that of the film with the film
         assert!(mine(&mark_it).is_some());
         quiet();
+        app.allow("move").unwrap();
         client(json!({"op": "remove", "id": mark_it})).unwrap();
         assert!(told(), "one of the library went, and nobody asked for the list");
         assert!(mine(&mark_it).is_none());
@@ -632,6 +650,55 @@ mod tests {
             let r = call(tool, json!({"op": op, "job": "job_00"}));
             assert!(r.is_error && r.text().contains("job(op=list)"), "{}", r.text());
         }
+    }
+    /// A device of another machine that may look does not stop the work of somebody else.
+    #[test]
+    fn who_may_only_look_stops_no_job() {
+        use pn_commands::remote::{Paired, RemoteHost, Waiting};
+        struct Pad;
+        impl RemoteHost for Pad {
+            fn place(&self) -> Option<(String, String, String)> {
+                None
+            }
+            fn devices(&self) -> Vec<Paired> {
+                vec![Paired { id: "1".into(), name: "remote Pad".into(), scopes: vec!["read".into()], ..Default::default() }]
+            }
+            fn waiting(&self) -> Vec<Waiting> {
+                vec![]
+            }
+            fn approve(&self, _: &str, _: &[String]) -> Result<String> {
+                bail!("no")
+            }
+            fn refuse(&self, _: &str) -> bool {
+                false
+            }
+            fn forget(&self, _: &str) -> bool {
+                false
+            }
+        }
+        let app = App::new(pn_engine::Engine::new());
+        app.set_remote(Some(Arc::new(Pad)));
+        app.call(&Ctx::none(), "timeline", json!({"op": "create", "name": "t", "rate": "25"})).unwrap();
+        let srv = server(&app);
+        let s = pn_mcp::testing::Setup { name: "remote Pad".into(), ..pn_mcp::testing::Setup::legacy() };
+        let c = TestClient::with(&srv, s);
+        let r = c.call("command_run", json!({"id": "marker", "args": {"op": "add", "at": 0}})).unwrap();
+        assert!(r.is_error && r.text().contains("needs the scope"), "it may only look: {}", r.text());
+        let id = srv.jobs().start("media_analyze", "Analyse media", |j| {
+            loop {
+                j.check()?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        for (tool, a) in [("job", json!({"op": "cancel", "job": id})), ("render", json!({"op": "cancel", "job": id})), ("command_run", json!({"id": "render", "args": {"op": "cancel", "job": id}}))] {
+            let _ = c.call(tool, a);
+            std::thread::sleep(Duration::from_millis(300));
+            let there = srv.jobs().get(&id).is_some_and(|i| !i.state.done());
+            if !there {
+                panic!("{tool}: a device that may only look has stopped a job of somebody else")
+            }
+        }
+        srv.jobs().cancel(&id);
     }
     /// V-6, Z1: a long tool is about the project that was open when it was asked for, also when it begins later (a person was asked, and opened a copy
     /// with the same ids meanwhile): the job fails with the reason, the copy stays as it is.
@@ -1019,6 +1086,37 @@ mod tests {
                     assert_eq!(r.structured.unwrap()["error"]["code"], "not_allowed", "{what}");
                 }
             }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// The answer is for what was asked about: a file that is another one by the time it comes is asked about again, and is not replaced by that answer.
+    #[test]
+    fn an_answer_through_the_program_is_for_what_was_asked() {
+        pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
+        use pn_mcp::testing::Setup;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("pn-mcp-answer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("notes.js");
+        for modern in [true, false] {
+            std::fs::write(&f, "somebody's").unwrap();
+            let app = App::new(pn_engine::Engine::new());
+            app.allow("ask").unwrap();
+            let srv = server(&app);
+            let c = TestClient::with(&srv, if modern { Setup::modern() } else { Setup::legacy() }.forms());
+            let asked: Arc<AtomicUsize> = Default::default();
+            let (n, f2) = (asked.clone(), f.clone());
+            c.on_ask(move |_, _| {
+                // (while the first question stands, the person goes on writing)
+                let first = n.fetch_add(1, Ordering::AcqRel) == 0;
+                if first {
+                    std::fs::write(&f2, "somebody's, and more").unwrap()
+                }
+                Ok(if first { json!({"action": "accept", "content": {"confirm": true}}) } else { json!({"action": "decline"}) })
+            });
+            let r = c.call("command_run", json!({"id": "script", "args": {"op": "client", "lang": "javascript", "path": f, "overwrite": true}})).unwrap_or_else(|e| panic!("{}", e.message));
+            assert!(r.is_error && std::fs::read_to_string(&f).unwrap() == "somebody's, and more", "{}", r.text());
+            assert_eq!(asked.load(Ordering::Acquire), if modern { 2 } else { 1 });
         }
         let _ = std::fs::remove_dir_all(dir);
     }

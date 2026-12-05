@@ -506,7 +506,7 @@ fn evidence(ui: &mut Ui, r: &mut Rect, m: &Model, w: f32) {
     let mut h = c.cut_t(14.0);
     let i = h.cut_l(14.0);
     ui.draw.icon(i, icon, 12.0, ink);
-    let text = trf("colour.sure", &[("v", &format!("{conf:.2}"))]);
+    let text = trf("colour.sure", &[("v", &num!("{conf:.2}"))]);
     ui.draw.text_in(h, &text, N10, ink, Align::Left);
     let reason = if first.info.color_reason.is_empty() { tr("colour.no_evidence").text.to_string() } else { crate::said::evidence(&first.info.color_reason) };
     ui.draw.text_wrapped(c, &reason, T10, t.text_3, Align::Left, lines - 1);
@@ -515,7 +515,7 @@ fn evidence(ui: &mut Ui, r: &mut Rect, m: &Model, w: f32) {
     let o = ui.interact(full, id, Sense::HOVER);
     ui.tooltip(&o, tr("colour.evidence").text, None, Some(&reason));
     ui.node(id, "evidence", full, Role::Text, &reason, |n| {
-        n.value(format!("{conf:.2}"));
+        n.value(num!("{conf:.2}"));
     });
 }
 /// The only place that opens pages of the web: those of the one list that Settings shows (`looks::hosts`).
@@ -582,7 +582,7 @@ pub fn strip(ui: &mut Ui, s: &mut Session, r: Rect, key: &CameraKey, count: usiz
     let i = e.cut_l(13.0);
     ui.draw.icon(i, icon, 10.0, ink);
     let reason = if first.info.color_reason.is_empty() { tr("colour.no_evidence").text.to_string() } else { crate::said::evidence(&first.info.color_reason) };
-    let line = format!("{conf:.2} · {reason}");
+    let line = format!("{} · {reason}", num!("{conf:.2}"));
     ui.draw.text_elided(e, &line, T10, ink, Align::Left, Elide::End);
     let eid = ui.make_id("evidence");
     let o = ui.interact(rect(name.x, r.y + 6.0 + 31.0, name.w, 14.0), eid, Sense::HOVER);

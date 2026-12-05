@@ -97,7 +97,7 @@ pub fn length(m: &MediaItem) -> String {
 }
 /// "23.976"
 pub fn rate_text(m: &MediaItem) -> String {
-    m.info.video.first().filter(|v| v.codec != "image").map_or(String::new(), |v| v.rate.to_string())
+    m.info.video.first().filter(|v| v.codec != "image").map_or(String::new(), |v| pn_ui::i18n::digits(v.rate.to_string()))
 }
 /// "00:00:12:08 · 23.976 · 4444"
 pub fn meta_line(m: &MediaItem) -> String {

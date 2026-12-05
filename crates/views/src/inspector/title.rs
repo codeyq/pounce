@@ -179,7 +179,7 @@ fn roll(g: &mut Grid, ui: &mut Ui, s: &Session, clip: Id) {
     let Some(c) = q.clip(clip).cloned() else { return };
     let p = pn_render::titles::params(&q, &c);
     if let Some(r) = pn_render::titles::roll_speed(&p, c.dur, q.rate.frame_dur(), q.width, q.height) {
-        let text = format!(
+        let text = num!(
             "{:.1} {} · {} {:.1} s",
             r.pixels_per_frame,
             tr("title.roll_unit").text,

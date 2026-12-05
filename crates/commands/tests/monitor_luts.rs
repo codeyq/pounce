@@ -33,8 +33,10 @@ fn rendered(k: &Kit, n: usize) -> Vec<(String, Vec<u8>)> {
 fn others(k: &Kit, n: usize) -> Vec<Value> {
     let f = k.dir.join(format!("frame{n}.png"));
     k.ok("frame_save", json!({"op": "frame", "path": f, "at": "0.04s"}));
-    let o = k.ok("scope_read", json!({"at": "0.04s"}));
-    vec![json!(std::fs::read(&f).unwrap()), o["stats"].clone(), k.ok("frame_get", json!({"op": "pixel", "at": "0.04s", "xy": [0.5, 0.5]}))["value"].clone()]
+    let o = k.ok("scope_read", json!({"at": "0.04s"}))["frames"][0].clone();
+    let pixels = k.ok("frame_get", json!({"op": "pixel", "at": "0.04s", "xy": [32, 18]}))["pixels"].clone();
+    assert!(o["stats"].is_object() && pixels[0]["rgb"].is_array(), "nothing to compare: {o} {pixels}");
+    vec![json!(std::fs::read(&f).unwrap()), o["stats"].clone(), pixels]
 }
 #[test]
 fn nothing_that_is_rendered_is_another() {

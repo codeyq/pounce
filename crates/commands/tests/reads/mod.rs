@@ -131,6 +131,8 @@ pub fn film(n: &str) -> Film {
     let dir = dir(n);
     let (tone, still) = (wav(&dir, "in/tone.wav", 4), png(&dir, "in/still.png"));
     let app = App::new(Engine::new());
+    // (what is asked here is not whether the person lets an agent record: b_listen)
+    app.allow("record").unwrap();
     ok(&app, "project", json!({"op": "new", "name": "film", "rate": "25", "discard": true}));
     ok(&app, "timeline", json!({"op": "create", "name": "one", "rate": "25", "size": [128, 72], "video_tracks": 3, "audio_tracks": 2}));
     let m = ok(&app, "media_import", json!({"paths": [tone, still]}));

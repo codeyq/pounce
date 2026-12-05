@@ -6,26 +6,8 @@ use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-/// A path as the file system sees it: links resolved as far as the path exists, upper and lower case alike.
-pub fn plain(p: &Path) -> PathBuf {
-    let p = abs_path(&p.to_string_lossy());
-    let mut rest = vec![];
-    let mut at = p.as_path();
-    let real = loop {
-        match std::fs::canonicalize(at) {
-            Ok(r) => break r,
-            Err(_) => match (at.parent(), at.file_name()) {
-                (Some(up), Some(n)) => {
-                    rest.push(n.to_os_string());
-                    at = up
-                }
-                _ => break at.to_path_buf(),
-            },
-        }
-    };
-    let whole = rest.into_iter().rev().fold(real, |d, n| d.join(n));
-    PathBuf::from(sys::nfc(&whole.to_string_lossy()).to_lowercase())
-}
+pub use pn_base::ground::{plain, plug_ins_lie_in};
+
 /// The file that a path names: where it is a link, what the link points to (and so on). A link to nothing and a circle of links name no file.
 pub fn real(p: &Path) -> Result<PathBuf> {
     let mut at = p.to_path_buf();
@@ -103,7 +85,7 @@ pub fn never(p: &Project, path: &Path) -> Option<String> {
     if let Some(b) = path.parent().into_iter().flat_map(|d| d.components()).find(|c| BUNDLES.iter().any(|b| name(c).ends_with(&format!(".{b}")))) {
         return Some(format!("it is inside {}, which belongs to another application", b.as_os_str().to_string_lossy()));
     }
-    if let Some(why) = own_folder(&me) {
+    if let Some(why) = own_folder(&me).or_else(|| ground::why_not(path)) {
         return Some(why);
     }
     // a name that is also written in the project: a LUT, a mask, a still (files that are there, so that a folder to render into is none)
@@ -112,6 +94,10 @@ pub fn never(p: &Project, path: &Path) -> Option<String> {
         return Some("this project uses it (a LUT, a mask, a still or another source)".into());
     }
     None
+}
+/// Why a command writes nothing into a folder: it is Pounce's own, or a place for nobody's files (`ground`).
+pub fn closed(dir: &Path) -> Option<String> {
+    reserved(dir).or_else(|| ground::closed(dir))
 }
 /// Why nothing may go into a folder: it is Pounce's own.
 pub fn reserved(dir: &Path) -> Option<String> {
@@ -127,7 +113,7 @@ fn own_folder(me: &Path) -> Option<String> {
     let first = rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
     // what a person makes may lie in two of them: renders of a sandbox, and baked LUTs
     let open = first == "movies" || first == "luts" && rest.components().count() > 1 && !rest.starts_with("luts/.removed") && matches!(file_ext(&rest.to_string_lossy()).as_str(), "cube" | "clf") && !me.exists();
-    (!open).then(|| "it is in the folder that Pounce keeps for itself (library, versions, autosaves)".into())
+    (!open).then(|| ground::OF_POUNCE.into())
 }
 /// Why what is at `path` may not be replaced although somebody agreed: it lies among recordings, and Pounce did not make it. `made`: files that
 /// Pounce wrote itself.

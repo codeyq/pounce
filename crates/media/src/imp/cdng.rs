@@ -9,6 +9,8 @@ use pn_color::{Mat3, Xy};
 /// What a film of a sensor is called: its codec, and the kind of its files.
 pub const CODEC: &str = "cinemadng";
 pub const KIND: &str = "CinemaDNG";
+pub mod sony;
+
 // ------------------------------------------------------------------ TIFF
 const MOST_DIRS: usize = 32;
 const MOST_ENTRIES: usize = 1024;

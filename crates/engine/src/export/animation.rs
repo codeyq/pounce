@@ -144,6 +144,7 @@ impl Exporter {
                 let lookup = frames.lookup(&set);
                 let (img, info) = render_image(&gpu().background, &plan, &lookup)?;
                 rep.warn(&info.warnings);
+                super::all_drawn(&info, seq.rate.to_frame(t))?;
                 whole(p, &set, info.complete, seq.rate.to_frame(t), step, s.damaged, rep)?;
                 w.add(&bytes(&img, alpha))
             })?;

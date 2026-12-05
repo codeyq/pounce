@@ -135,7 +135,8 @@ impl Recipe {
     /// The text without its review: what a review is about.
     pub fn hash(&self) -> String {
         let r = Recipe { review: None, ..self.clone() };
-        format!("{:016x}", hash64(serde_json::to_string(&r).unwrap_or_default().as_bytes(), FORMAT as u64))
+        // (a mark that no other text can be made to have: what somebody has read is known by it)
+        plain::mark(format!("{FORMAT}{}", serde_json::to_string(&r).unwrap_or_default()).as_bytes())
     }
     /// What is wrong with it, as far as that can be seen without the commands.
     pub fn problems(&self) -> Vec<String> {

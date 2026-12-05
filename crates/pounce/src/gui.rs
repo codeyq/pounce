@@ -2,7 +2,8 @@
 use crate::mcp;
 use pn_base::*;
 use pn_commands::App;
-use pn_mcp::{HttpConfig, HttpServer, Server, UnixServer, load_token};
+use pn_commands::remote::{Paired, RemoteHost, Waiting};
+use pn_mcp::{HttpConfig, HttpServer, Remote, RemoteConfig, Server, UnixServer, load_token};
 use pn_ui::i18n::Lang;
 use pn_ui::prelude::{Headless, Ui};
 use pn_ui::shell::RunOpts;
@@ -15,11 +16,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 struct Mcp {
     srv: Server,
     state: Mutex<State>,
+    app: std::sync::Weak<App>,
 }
 #[derive(Default)]
 struct State {
     unix: Option<UnixServer>,
     http: Option<HttpServer>,
+    remote: Option<(u16, Remote)>,
+}
+fn remote_dir() -> PathBuf {
+    support_dir().join("Remote")
 }
 impl Mcp {
     fn state(&self) -> MutexGuard<'_, State> {
@@ -39,12 +45,69 @@ impl Service for Mcp {
     fn set(&self, on: bool, port: Option<u16>) -> std::result::Result<(), String> {
         self.listen(on, port).map_err(|e| format!("{e:#}"))
     }
+    fn set_remote(&self, port: Option<u16>) -> std::result::Result<(), String> {
+        self.remote(port).map_err(|e| format!("{e:#}"))
+    }
+}
+/// What the commands and the window see of the endpoint for agents of other machines.
+impl RemoteHost for Mcp {
+    fn place(&self) -> Option<(String, String, String)> {
+        self.state().remote.as_ref().map(|r| (r.1.url().to_string(), r.1.fingerprint().to_string(), remote_dir().join("certificate.pem").display().to_string()))
+    }
+    fn devices(&self) -> Vec<Paired> {
+        let s = self.state();
+        s.remote.as_ref().map(|r| r.1.devices()).unwrap_or_default().into_iter().map(|d| Paired { id: d.id, name: d.name, from: d.from, scopes: d.scopes, paired: d.paired, used: d.used }).collect()
+    }
+    fn waiting(&self) -> Vec<Waiting> {
+        let s = self.state();
+        s.remote.as_ref().map(|r| r.1.requests()).unwrap_or_default().into_iter().map(|d| Waiting { id: d.id, name: d.name, from: d.from, scopes: d.scopes, seconds_left: d.seconds_left }).collect()
+    }
+    fn approve(&self, code: &str, scopes: &[String]) -> Result<String> {
+        self.state().remote.as_ref().context("it does not listen")?.1.approve(code, scopes)
+    }
+    fn refuse(&self, id: &str) -> bool {
+        self.state().remote.as_ref().is_some_and(|r| r.1.refuse(id))
+    }
+    fn forget(&self, id: &str) -> bool {
+        self.state().remote.as_ref().is_some_and(|r| r.1.forget(id))
+    }
 }
 impl Mcp {
+    /// Listens on the network, or does not.
+    fn remote(&self, port: Option<u16>) -> Result<()> {
+        use pn_commands::doors::Door;
+        let mut s = self.state();
+        let app = self.app.upgrade();
+        match port {
+            None => s.remote = None,
+            Some(p) if s.remote.as_ref().is_some_and(|r| r.0 == p) => {}
+            Some(p) => {
+                s.remote = None;
+                let mut name = sys::host_name();
+                if !name.contains('.') {
+                    name += ".local"
+                }
+                let r = Remote::start(&self.srv, RemoteConfig { host: "0.0.0.0".into(), port: p, names: vec![name], dir: remote_dir(), http: HttpConfig::default() })?;
+                let (url, w) = (r.url().to_string(), self.app.clone());
+                r.listen(move || {
+                    // (whoever waits is seen: the light says so)
+                    if let Some(app) = w.upgrade() {
+                        app.doors.tell(Door::Remote, &url);
+                        app.doors.told()
+                    }
+                });
+                if let Some(a) = &app {
+                    a.doors.tell(Door::Remote, r.url())
+                }
+                s.remote = Some((p, r))
+            }
+        }
+        Ok(())
+    }
     fn listen(&self, on: bool, port: Option<u16>) -> Result<()> {
         let mut s = self.state();
         if !on {
-            *s = State::default();
+            (s.unix, s.http) = (None, None);
             return Ok(());
         }
         if s.unix.is_none() {
@@ -68,13 +131,20 @@ impl Mcp {
 /// The interface of a running application with its server.
 fn shell(app: &Arc<App>) -> Shell {
     let sh = pn_views::app::launch(app.clone());
-    sh.s.agent.set_service(Some(Arc::new(Mcp { srv: mcp::server(app), state: Mutex::default() })));
+    let m = Arc::new(Mcp { srv: mcp::server(app), state: Mutex::default(), app: Arc::downgrade(app) });
+    app.set_remote(Some(m.clone()));
+    sh.s.agent.set_service(Some(m));
     sh
 }
 /// `pounce [files]`: the window. Returns when the application quits.
 pub fn run(opts: RunOpts) -> Result<()> {
+    // (macOS reads which language it speaks before anything of it is used)
+    let system = pn_views::prefs::system_language();
+    pn_ui::shell::speak(pn_views::prefs::Prefs::load().lang().unwrap_or(system));
     pn_ui::shell::run(opts, |_| {
         let app = App::new(pn_engine::Engine::new());
+        let a = app.clone();
+        pn_ui::shell::answer_apple_events(move |program, what, name, args| a.apple_event_of(program, what, name, args).map_err(|e| format!("{e:#}")));
         Box::new(shell(&app))
     })
 }

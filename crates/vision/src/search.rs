@@ -86,7 +86,11 @@ fn scale(cos: f32) -> f32 {
 }
 /// 0..1
 pub fn similarity(a: &Entry, b: &Entry) -> f32 {
-    if a.print.len() != b.print.len() { 0.0 } else { scale(dot(&a.print, &b.print)) }
+    alike(&a.print, &b.print)
+}
+/// `similarity` of two prints of unit length.
+pub fn alike(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() { 0.0 } else { scale(dot(a, b)) }
 }
 /// The `n` entries most like `q`, best first; `skip` leaves entries out (e.g. the query's own media).
 pub fn find(entries: &[Entry], q: &Entry, n: usize, skip: impl Fn(&Entry) -> bool + Sync) -> Vec<Hit> {

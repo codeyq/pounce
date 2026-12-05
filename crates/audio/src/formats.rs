@@ -17,7 +17,7 @@ pub(crate) fn map(channels: usize, mode: u8, file: &str, f: ChannelFormat) -> Ch
         return channel_map(channels, mode, file);
     }
     match f {
-        ChannelFormat::Stereo => channel_map(channels, 0, file),
+        ChannelFormat::Stereo | ChannelFormat::Ambisonic => channel_map(channels, 0, file),
         ChannelFormat::Mono => channel_map(channels, 3, file),
         ChannelFormat::Adaptive if channels > 2 => ChannelMap::Matrix((0..channels).map(|c| if c % 2 == 0 { [1.0, 0.0] } else { [0.0, 1.0] }).collect()),
         ChannelFormat::Adaptive => channel_map(channels, 0, ""),
@@ -46,13 +46,17 @@ pub fn of_clip(p: &pn_model::Project, c: &pn_model::Clip, f: ChannelFormat) -> O
     let n = crate::recorded::count(m, c.stream);
     let mode = if c.channel_mode == 0 { m.channel_mode } else { c.channel_mode };
     let order = if c.channel_order.is_empty() { &m.channel_order } else { &c.channel_order };
-    let layout = m.info.audio.get(c.stream as usize).map_or("", |s| s.layout.as_str());
-    Some(gains(&ordered(n, mode, layout, f, order), n))
+    let layout = m.sound_layout(c.stream);
+    Some(gains(&ordered(n, mode, &layout, f, order), n))
 }
 /// Whether a file with that many channels has something on a pair (from 0) of a track that keeps its channels. What a clip chose for itself, and what is
 /// stereo or mono, is L and R.
 pub(crate) fn on_pair(channels: usize, mode: u8, f: ChannelFormat, pair: usize) -> bool {
     pair == 0 || mode == 0 && channels > 2 && 2 * pair < channels.min(f.channels())
+}
+/// The same of a source that may be a sound field, which is decoded for every pair of its track.
+pub(crate) fn on_pair_of(channels: usize, mode: u8, layout: &str, f: ChannelFormat, pair: usize) -> bool {
+    on_pair(channels, mode, f, pair) || mode == 0 && crate::sound_field::of(layout, channels).is_some() && 2 * pair < f.channels()
 }
 /// The same for one pair (from 0) of a track that keeps its channels: nothing is folded into it.
 pub(crate) fn of_pair(channels: usize, mode: u8, file: &str, f: ChannelFormat, order: &[u8], pair: usize) -> ChannelMap {

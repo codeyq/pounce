@@ -25,14 +25,15 @@ fn numbers(g: &mut Grade, node: &dyn Fn(&mut Id), window: &dyn Fn(&mut Id)) {
     for n in &mut g.nodes {
         node(&mut n.id);
         n.inputs.iter_mut().filter(|i| **i != 0).for_each(node);
-        if n.key_in != 0 {
-            node(&mut n.key_in)
+        for i in [&mut n.key_in, &mut n.inside, &mut n.output].into_iter().filter(|i| **i != 0) {
+            node(i)
         }
         n.windows.iter_mut().for_each(|w| window(&mut w.id));
     }
     if g.output != 0 {
         node(&mut g.output)
     }
+    g.layers.iter_mut().for_each(node);
 }
 enum Side {
     Project(Box<Project>),

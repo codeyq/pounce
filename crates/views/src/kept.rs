@@ -45,7 +45,7 @@ pub const STRINGS: &[Entry] = &[
     ("kept.clear", "Clear pictures", "清除画面"),
     ("kept.cleared", "{n} pictures removed, {b}", "已清除 {n} 帧画面，{b}"),
     ("kept.reached", "At full size {n} of {of} frames per second", "全尺寸时每秒 {n} / {of} 帧"),
-    ("kept.decode", "Decode while playing (ProRes, RAW)", "播放时解码（ProRes、RAW）"),
+    ("kept.decode", "Decode while playing (ProRes, CineForm, JPEG 2000, RAW)", "播放时解码（ProRes、CineForm、JPEG 2000、RAW）"),
     ("kept.decode_badge", "Decoded at 1/{n}", "解码 1/{n}"),
     ("kept.line", "Cached frames", "已缓存的帧"),
     ("kept.badge", "Cache", "缓存"),
@@ -112,7 +112,7 @@ const FORMATS: [(Format, &str, &str, &str); 3] = [
 /// A part by its address and by the name that a person knows it by.
 fn named(s: &Session, of: PartOf) -> (String, String) {
     let q = s.seq();
-    let clip = |c: pn_base::Id| q.as_ref().and_then(|q| q.clip(c).map(|c| c.name.clone())).unwrap_or_default();
+    let clip = |c: pn_base::Id| q.as_ref().and_then(|q| q.clip(c).map(|c| crate::objects::clip_name(c).to_string())).unwrap_or_default();
     match of {
         PartOf::Track(t) => {
             let l = q.as_ref().map_or_else(String::new, |q| q.track_label(t));
@@ -120,9 +120,9 @@ fn named(s: &Session, of: PartOf) -> (String, String) {
         }
         PartOf::Clip(c) => (format!("clip:{c}"), clip(c)),
         PartOf::Fx(f) => {
-            let of = q.as_ref().and_then(|q| q.video.iter().flat_map(|t| &t.clips).find_map(|c| Some((c.name.clone(), c.fx.iter().find(|x| x.id == f)?.kind.clone()))));
+            let of = q.as_ref().and_then(|q| q.video.iter().flat_map(|t| &t.clips).find_map(|c| Some((crate::objects::clip_name(c).to_string(), c.fx.iter().find(|x| x.id == f)?.kind.clone()))));
             let (name, kind) = of.unwrap_or_default();
-            let kind = pn_model::schemas::video_fx(&kind).map_or(kind.as_str(), |s| if pn_ui::i18n::lang() == pn_ui::i18n::Lang::Zh { s.zh } else { s.en });
+            let kind = pn_model::schemas::video_fx(&kind).map_or(kind.as_str(), |s| pn_ui::i18n::pick(s.en, s.zh));
             (format!("fx:{f}"), format!("{name} · {kind}"))
         }
         PartOf::Node(c, n) => {
@@ -211,7 +211,7 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
 const DECODE: [(u8, &str, &str); 3] = [(1, "full", "1/1"), (2, "half", "1/2"), (4, "quarter", "1/4")];
 /// It can be decoded smaller than it is (`playback`, media_that_can).
 pub fn smaller(m: &pn_model::MediaItem) -> bool {
-    m.info.video.first().is_some_and(|v| v.codec.starts_with("prores") && !v.raw) || m.is_raw_movie()
+    m.decodes_smaller()
 }
 /// How large playback decodes, when there is media that can be decoded smaller.
 pub fn decode(s: &mut Session, ui: &mut Ui) {

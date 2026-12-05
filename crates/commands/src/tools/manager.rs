@@ -135,7 +135,8 @@ fn closed(app: &App, p: &Path, what: &str) -> Result<()> {
 fn going(app: &App, p: &Path) -> Result<()> {
     match crate::files::fixed(app, p) {
         Some(why) => bail!("cannot move, rename or remove {}: {why}. Nothing was done", p.display()),
-        None => Ok(()),
+        None if DRY.get() => Ok(()),
+        None => crate::rights::may_go(app, p),
     }
 }
 /// The states beside a project go where it goes, never over anything, and know it there (`saves::Moving`, from before it was moved). The folder of earlier
@@ -144,7 +145,7 @@ fn states_along(m: Option<Moving>, from: &Path, to: &Path) {
     use pn_model::serialize::shared_saves_of;
     let copy = |a: &Path, b: &Path, which: &dyn Fn(&Path) -> bool| {
         for f in std::fs::read_dir(a).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|e| e == "pounce") && which(f)) {
-            let r = std::fs::create_dir_all(b).map_err(AnyError::from).and_then(|_| Ok(write_output(&b.join(f.file_name().context("no name")?), &pn_base::bounded::read(&f, pn_base::bounded::PROJECT)?, Taken::Fail)?));
+            let r = pn_base::ground::folder(b).map_err(AnyError::from).and_then(|_| Ok(write_output(&b.join(f.file_name().context("no name")?), &pn_base::bounded::read(&f, pn_base::bounded::PROJECT)?, Taken::Fail)?));
             if let Err(e) = r {
                 logw!("project", "{}: {e:#}", f.display())
             }
@@ -168,6 +169,12 @@ fn project_file(a: &Args) -> Result<PathBuf> {
 fn free(dir: &Path, stem: &str) -> Result<PathBuf> {
     let f = dir.join(format!("{stem}.pounce"));
     (1..10_000).map(|n| if n == 1 { f.clone() } else { output::numbered(&f, n) }).find(|f| std::fs::symlink_metadata(f).is_err()).context("no free name")
+}
+/// Where a project goes that is removed: into the trash of the library it is in, else of its folder.
+fn removed_at(p: &Path) -> Result<PathBuf> {
+    let root = libraries()?.into_iter().map(|l| l.path).filter(|l| p.starts_with(l)).max_by_key(|l| l.components().count()).or_else(|| p.parent().map(Path::to_path_buf)).context("no folder")?;
+    let rel = p.strip_prefix(&root)?.parent().map(Path::to_path_buf).unwrap_or_default();
+    free(&root.join(TRASH).join(rel), file_stem(&p.to_string_lossy()))
 }
 /// Writes a project to a new place; media are named relative to it there. The checksum of what was written is read back.
 fn put(app: &App, q: &Project, to: &Path) -> Result<String> {
@@ -255,19 +262,26 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if to != p {
                 sys::rename_new(&p, &to).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { anyhow!("{} is there already", to.display()) } else { anyhow!("{}: {}", p.display(), pn_engine::walk::why(&e)) })?;
             }
-            let named = || -> Result<()> {
+            let named = || -> Result<bool> {
+                let there = Seen::of(&to);
                 let mut q = pn_model::serialize::load_project(&to)?;
-                if q.name != name && q.name != "Untitled" && !q.name.is_empty() {
+                // (what was repaired when it was read is nobody's word to write: a damaged file stays as it is, byte for byte)
+                let whole = q.foreign.repairs().is_empty();
+                if whole && q.name != name && q.name != "Untitled" && !q.name.is_empty() {
                     q.name = name.clone();
-                    write_atomic(&to, pn_model::serialize::project_bytes(&q, to.parent())?.as_bytes())?;
+                    write_output(&to, pn_model::serialize::project_bytes(&q, to.parent())?.as_bytes(), Taken::OnlyOrFail(there))?;
                 }
-                Ok(())
+                Ok(whole)
             };
             let r = named();
             states_along(along, &p, &to);
-            r?;
+            let whole = r?;
             app.recent.moved(&p.to_string_lossy(), &to.to_string_lossy());
-            json!({"renamed": to, "from": p, "name": name})
+            let mut o = json!({"renamed": to, "from": p, "name": name});
+            if !whole {
+                o["note"] = json!("the project is damaged: only its file has the new name, nothing in it was changed. Opening it repairs it");
+            }
+            o
         }
         "duplicate" => {
             let p = project_file(a)?;
@@ -299,6 +313,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 crate::files::allowed(app, &to, false)?;
                 return Ok(json!({"would_move": p, "to": to}).into());
             }
+            let there = Seen::of(&p);
             let before = pn_base::bounded::read(&p, pn_base::bounded::PROJECT)?;
             let mut q = pn_model::serialize::load_project(&p)?;
             if !moving {
@@ -306,21 +321,38 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             put(app, &q, &to)?;
             let back = pn_model::serialize::load_project(&to)?;
+            // (what was written is whole, and says nothing of what was repaired)
+            let whole = q.foreign.repairs().is_empty();
+            if !whole {
+                q.foreign = back.foreign.clone()
+            }
             if !same(&q, &back) {
-                let _ = std::fs::remove_file(&to);
+                output::unmake(&to);
                 bail!("the project in {} is not the same; nothing was changed", dir.display());
             }
+            let mut o = json!({(if moving { "moved" } else { "copied" }): to, "from": p, "offline_media": back.media.values().filter(|m| m.offline).count(), "was_offline": q.media.values().filter(|m| m.offline).count()});
             if moving {
                 ensure!(pn_base::bounded::read(&p, pn_base::bounded::PROJECT)? == before, "{} changed meanwhile; it was copied, not moved", p.display());
                 let along = Moving::of(&p);
-                std::fs::remove_file(&p).with_context(|| format!("it was copied to {}, but {} cannot be removed", to.display(), p.display()))?;
+                let stays = || format!("it was copied to {}, but {} cannot be removed", to.display(), p.display());
+                if whole {
+                    let gone = there.map_or(Ok(false), |t| t.remove_exactly(&p)).with_context(stays)?;
+                    ensure!(gone, "{} changed meanwhile; it was copied, not moved", p.display());
+                } else {
+                    // (what was written there is the repaired project: what the damaged file holds is nowhere else)
+                    let kept = removed_at(&p)?;
+                    pn_base::ground::folder(kept.parent().context("no folder")?)?;
+                    sys::rename_new(&p, &kept).with_context(stays)?;
+                    (o["damaged"], o["note"]) = (json!(kept), json!("the project was damaged and is repaired where it is now; the file as it was is kept"));
+                }
                 states_along(along, &p, &to);
                 app.recent.moved(&p.to_string_lossy(), &to.to_string_lossy());
             }
-            json!({(if moving { "moved" } else { "copied" }): to, "from": p, "offline_media": back.media.values().filter(|m| m.offline).count(), "was_offline": q.media.values().filter(|m| m.offline).count()})
+            o
         }
         "folder" => {
             let d = place(a.need("to")?)?.join(clean(a.need("name")?));
+            pn_base::ground::file(&d)?;
             std::fs::create_dir(&d).map_err(|e| anyhow!("{}: {}", d.display(), if e.kind() == std::io::ErrorKind::AlreadyExists { "it is there already".into() } else { pn_engine::walk::why(&e) }))?;
             json!({"folder": d})
         }
@@ -328,15 +360,12 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let p = project_file(a)?;
             closed(app, &p, "remove")?;
             going(app, &p)?;
-            // into the trash of the library it is in, else of its folder
-            let root = libraries()?.into_iter().map(|l| l.path).filter(|l| p.starts_with(l)).max_by_key(|l| l.components().count()).or_else(|| p.parent().map(Path::to_path_buf)).context("no folder")?;
-            let rel = p.strip_prefix(&root)?.parent().map(Path::to_path_buf).unwrap_or_default();
-            let dir = root.join(TRASH).join(rel);
-            let to = free(&dir, file_stem(&p.to_string_lossy()))?;
+            let to = removed_at(&p)?;
+            let dir = to.parent().context("no folder")?.to_path_buf();
             if DRY.get() {
                 return Ok(json!({"would_remove": p, "kept": to}).into());
             }
-            std::fs::create_dir_all(&dir)?;
+            pn_base::ground::folder(&dir)?;
             let along = Moving::of(&p);
             sys::rename_new(&p, &to)?;
             states_along(along, &p, &to);
@@ -351,7 +380,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if DRY.get() {
                 return Ok(json!({"would_restore": p, "to": to}).into());
             }
-            std::fs::create_dir_all(&dir)?;
+            pn_base::ground::folder(&dir)?;
             let along = Moving::of(&p);
             sys::rename_new(&p, &to)?;
             states_along(along, &p, &to);
@@ -465,7 +494,7 @@ fn copy_all(from: &Path, to: &Path, items: Vec<(PathBuf, String)>, name: &str, m
         let s = sum(&data);
         ensure!(want.is_empty() || *want == s, "{} is damaged: its checksum is another one; nothing was restored", src.display());
         let dst = made.dir.join(rel);
-        std::fs::create_dir_all(dst.parent().context("no folder")?)?;
+        pn_base::ground::folder(dst.parent().context("no folder")?)?;
         write_output(&dst, &data, Taken::Fail)?;
         ensure!(sum(&std::fs::read(&dst)?) == s, "{} is not what was written", dst.display());
         sums.insert(rel.to_string_lossy().into_owned(), s);

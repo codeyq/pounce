@@ -396,16 +396,37 @@ fn put_all_aside(w: &Work) -> Result<Option<PathBuf>> {
     }
     put_aside(&w.file)
 }
+/// What was put aside, a line for each file: its number, its length, its name there. What is not in it somebody else put there, and it stays.
+const ASIDE: &str = "put-aside";
+fn aside_line(p: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(p).ok().filter(std::fs::Metadata::is_file)?;
+    Some(format!("{} {} {}", m.ino(), m.len(), p.file_name()?.to_str()?))
+}
+/// Whatever has been there for a month goes.
+fn month_is_over(dir: &Path) {
+    let list = support_dir().join(ASIDE);
+    let text = pn_base::bounded::text(&list, pn_base::bounded::DOCUMENT).unwrap_or_default();
+    let mut lines: Vec<&str> = text.lines().collect();
+    let n = lines.len();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > MONTH * 86_400);
+        let Some(me) = aside_line(&e.path()).filter(|_| old) else { continue };
+        if let Some(i) = lines.iter().position(|l| *l == me)
+            && std::fs::remove_file(e.path()).is_ok()
+        {
+            lines.remove(i);
+        }
+    }
+    if lines.len() < n {
+        let _ = write_atomic(&list, lines.iter().map(|l| format!("{l}\n")).collect::<String>().as_bytes());
+    }
+}
 /// Out of sight, but kept for a month in a folder of its own. Returns where; None: it was not there.
 pub fn put_aside(p: &Path) -> Result<Option<PathBuf>> {
     let dir = support_dir().join("Removed");
     std::fs::create_dir_all(&dir)?;
-    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > MONTH * 86_400);
-        if old && e.path().extension().is_some_and(|x| x == "pounce") {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
+    month_is_over(&dir);
     // a journal is called like its project's folder
     let journal = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal"));
     let n = if journal { p.parent().and_then(|d| d.file_name()) } else { p.file_stem() };
@@ -421,7 +442,11 @@ pub fn put_aside(p: &Path) -> Result<Option<PathBuf>> {
         match aside(p, &to) {
             Ok(()) => {
                 fault::step("aside");
-                let _ = std::fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                // (the month begins before it is said that it ends)
+                let begun = std::fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                if let Some(l) = aside_line(&to).filter(|_| begun.is_ok()) {
+                    let _ = std::fs::File::options().append(true).create(true).open(support_dir().join(ASIDE)).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{l}\n").as_bytes()));
+                }
                 return Ok(Some(to));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

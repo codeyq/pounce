@@ -25,6 +25,10 @@ pub const MAX_PICTURES: usize = 4;
 const MAX_CHOICES: usize = 64;
 /// What every transition has.
 const OF_TRANSITIONS: [&str; 4] = ["ease", "ease_from", "ease_to", "missing"];
+/// The parameters that every transition ends with.
+pub(crate) fn of_transitions() -> Vec<ParamDef> {
+    OF_TRANSITIONS.iter().filter_map(|id| crate::schemas::transition("cross_dissolve")?.def(id).cloned()).collect()
+}
 /// How many pixels one of a 1080-line frame can be (`Pixel::px`): what loops are measured by.
 pub const PIXEL_PX: [f32; 2] = [kernel::PIXEL[3].3[0] as f32, kernel::PIXEL[3].3[1] as f32];
 /// Schemas stay for the life of the process: so many are made at most.
@@ -797,7 +801,7 @@ fn made(p: &Package, key: &str, t: &mut Table) -> &'static ParamSchema {
     }
     if m.kind == Kind::Transition {
         // its course, and what stands in for media that is not there, as of every transition
-        defs.extend(OF_TRANSITIONS.iter().filter_map(|id| crate::schemas::transition("cross_dissolve")?.def(id).cloned()))
+        defs.extend(of_transitions())
     }
     let on = |b: bool, f: u32| if b { f } else { 0 };
     let flags = on(m.alpha, fx_flags::ALPHA) | on(m.animates, fx_flags::ANIMATES) | on(p.pixelwise, fx_flags::PIXELWISE) | on(m.kind == Kind::Generator, fx_flags::GENERATIVE);

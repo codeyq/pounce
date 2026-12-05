@@ -162,6 +162,8 @@ fn active(id: &str) -> Value {
         "pin_warp" => json!({"to1": [0.3, 0.22], "to4": [0.7, 0.8]}),
         "curve_warp" => json!({"top_a": [0.33, 0.1], "top_b": [0.66, 0.1]}),
         "focus" => json!({"by": "distance", "distance": 0.1}),
+        // (what footage for a display holds of light is near white)
+        "optics_diffraction" | "optics_reflections" => json!({"threshold": 0.3, "amount": 400}),
         _ => found_active(id).unwrap_or(json!({})),
     }
 }
@@ -262,7 +264,7 @@ fn every_effect_is_limited_by_a_mask_and_by_a_key() {
     }
     println!("{seen} effects do something; these not: {still:?}");
     // nothing moves that could be blurred along its way, no pixel is named, and a mask without outlines takes nothing away (b_vector_blur.rs, b_clip_masks.rs)
-    still.retain(|x| !["vector_blur", "motion_deblur", "mask", "patch", "dead_pixels"].contains(x));
+    still.retain(|x| !["vector_blur", "motion_deblur", "mask", "patch", "dead_pixels", "retouch"].contains(x));
     assert!(still.len() <= 3, "{still:?}");
     let _ = std::fs::remove_file(mask::file(MEDIA, 0, &o));
 }

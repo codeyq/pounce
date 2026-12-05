@@ -10,7 +10,7 @@ impl Stems {
         let (says, _) = languages(&s.audio_languages);
         let of = |name: &str, own: &str| says.iter().find(|l| l.0.eq_ignore_ascii_case(name)).map_or(own.to_string(), |l| l.1.clone());
         if s.audio_tracks.main() {
-            v.push((StreamLabel { name: String::new(), language: of("", "") }, p.clone(), seq.clone()));
+            v.push((StreamLabel { name: String::new(), language: of("", ""), ..Default::default() }, p.clone(), seq.clone()));
         }
         for (name, own, what) in parts(seq, s.audio_tracks) {
             // everything of the mix but the others: the main fader and its effects belong to the mix. (Others are soloed away, not muted: a
@@ -29,7 +29,7 @@ impl Stems {
             let mut proj = (**p).clone();
             proj.sequences.insert(one.id, one.clone());
             let language = of(&name, &own);
-            v.push((StreamLabel { name, language }, Arc::new(proj), one));
+            v.push((StreamLabel { name, language, ..Default::default() }, Arc::new(proj), one));
         }
         Stems(v)
     }
@@ -46,11 +46,61 @@ impl Stems {
         self.0.iter().map(|(l, p, q)| mix(p, q, if l.name.is_empty() { s } else { &plain })).collect()
     }
 }
+/// A stream of a recording as it was recorded.
+struct Recorded {
+    a: Arc<dyn pn_media::AudioAsset>,
+    /// The sample of it that is heard at the beginning.
+    from: i64,
+    stop: Arc<AtomicBool>,
+}
+impl MixSource for Recorded {
+    /// (left and right, as a list of channels begins; one is both)
+    fn render(&mut self, start: i64, out: &mut [f32]) -> Result<()> {
+        let n = self.bed_channels();
+        let mut all = vec![0f32; out.len() / 2 * n];
+        self.render_bed(start, &mut all)?;
+        out.chunks_mut(2).zip(all.chunks(n)).for_each(|(o, x)| o.copy_from_slice(&[x[0], x[1.min(n - 1)]]));
+        Ok(())
+    }
+    fn render_bed(&mut self, start: i64, out: &mut [f32]) -> Result<()> {
+        let (a, n) = (self.from + start, (out.len() / self.bed_channels()) as i64);
+        let end = (a + n).min(self.a.frames());
+        if end > a.max(0) {
+            self.a.wait_until(end, &|| self.stop.load(Relaxed))?
+        }
+        self.a.read(a, out);
+        Ok(())
+    }
+    fn bed_channels(&self) -> usize {
+        self.a.channels().max(1) as usize
+    }
+}
+/// The sound of the recording that a timeline shows, stream by stream (`ExportSettings::recorded`), with what is said of each.
+pub(super) fn recorded(p: &ProjectRef, seq: &Sequence, s: &ExportSettings, assets: &dyn pn_audio::Assets, stop: &Arc<AtomicBool>) -> Result<(Vec<StreamLabel>, Vec<Box<dyn MixSource>>)> {
+    let c = seq.video.iter().chain(&seq.audio).flat_map(|t| &t.clips).next().context("there is no recording")?;
+    let m = p.media.get(&c.media).context("there is no recording")?;
+    let from = (c.src_in - c.start).to_scale(s.sample_rate as i64);
+    let (mut labels, mut v) = (vec![], vec![]);
+    for i in &s.recorded {
+        let x = m.info.audio.get(*i as usize).with_context(|| format!("{} has no audio stream {}", m.name, i + 1))?;
+        let a = assets.get(m, *i, s.sample_rate).with_context(|| format!("the sound stream {} of {} cannot be read", i + 1, m.name))?;
+        // (what opens last is opened now: how many channels it has is said before the first sample)
+        a.wait_until(1, &|| stop.load(Relaxed)).with_context(|| format!("the sound stream {} of {} cannot be read", i + 1, m.name))?;
+        let channels = a.channels().max(1);
+        labels.push(StreamLabel { name: String::new(), language: x.language.clone(), channels, layout: pn_demux::layout_of(&x.layout, channels) });
+        v.push(Box::new(Recorded { a, from, stop: stop.clone() }) as Box<dyn MixSource>)
+    }
+    Ok((labels, v))
+}
 enum What {
     Tracks(Vec<Id>),
     Bus(Id),
     /// What its clips are for; `roles::OTHER`: for nothing that is said.
     Role(String),
+}
+/// How many streams of sound a movie of these settings has.
+pub fn count(seq: &Sequence, s: &ExportSettings) -> usize {
+    s.audio_tracks.main() as usize + parts(seq, s.audio_tracks).len()
 }
 /// The streams beside the mix: name, language of its own, what is in it. Names are given once.
 fn parts(seq: &Sequence, how: Streams) -> Vec<(String, String, What)> {

@@ -28,6 +28,50 @@ pub struct State {
     pub hue: usize,
     /// Points a pick added, so that a drag of the pick moves them instead of adding more.
     picked: Option<Curve>,
+    /// Of a photo: how bright the codes of its node are seen, and of what that was found.
+    seen: Option<(Of, Arc<Seen>)>,
+}
+/// The clip, its medium, how colours are shown.
+type Of = (ObjId, Option<Arc<pn_model::MediaItem>>, pn_model::ColorSettings);
+/// How bright a code of a node is seen: 0 is black, 1 is white. The curve of a photo has this scale, that of the histogram above it.
+pub struct Seen(Vec<f32>);
+impl Seen {
+    const N: usize = 2048;
+    /// `f`: of a code. (What is brighter than white goes on a little, so that every place of the scale is one code.)
+    pub fn new(f: impl Fn(f32) -> f32) -> Seen {
+        let mut top = f32::MIN;
+        Seen((0..=Seen::N).map(|i| {
+            let v = f(i as f32 / Seen::N as f32).clamp(0.0, 1.0);
+            top = if v > top + 1e-6 { v } else { top + 1e-6 };
+            top
+        }).collect())
+    }
+    pub fn of(&self, code: f32) -> f32 {
+        let p = code.clamp(0.0, 1.0) * Seen::N as f32;
+        let i = (p as usize).min(Seen::N - 1);
+        self.0[i] + (self.0[i + 1] - self.0[i]) * (p - i as f32)
+    }
+    pub fn code(&self, seen: f32) -> f32 {
+        let i = self.0.partition_point(|v| *v <= seen).clamp(1, Seen::N) - 1;
+        let k = (seen - self.0[i]) / (self.0[i + 1] - self.0[i]);
+        (i as f32 + k.clamp(0.0, 1.0)) / Seen::N as f32
+    }
+    /// Heights of a histogram of codes (roots of what is there) on this scale.
+    pub fn histogram(&self, h: &[f32]) -> Vec<f32> {
+        let n = h.len();
+        let mut v = vec![0f32; n];
+        for (i, x) in h.iter().enumerate() {
+            let at = |i: usize| self.of(i as f32 / n as f32).min(1.0) * n as f32;
+            let (a, b) = (at(i), at(i + 1).max(at(i) + 1e-3));
+            for k in a as usize..(b.ceil() as usize).min(n) {
+                v[k] += x * x * ((b.min(k as f32 + 1.0) - a.max(k as f32)) / (b - a)).max(0.0)
+            }
+        }
+        let mut inner: Vec<f32> = v[1..n - 1].to_vec();
+        inner.sort_unstable_by(f32::total_cmp);
+        let top = inner[inner.len() * 99 / 100].max(1e-9);
+        v.iter().map(|x| (x / top).min(1.0).sqrt()).collect()
+    }
 }
 /// Everything an editor of the target node's curves needs.
 struct Target {
@@ -162,6 +206,79 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, p: &mut Params, input: 
     side.cut_t(6.0);
     Desk::pick_button(ui, s, side.cut_t(22.0));
 }
+/// The tone curves of a photo: a square with the histogram behind it, the four channels once above it. Both sides are the brightness that is seen.
+#[allow(clippy::too_many_arguments)]
+pub fn square(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, d: &mut State, p: &Params, input: Option<&NodeInput>, nodes: &[Obj], area: Rect) {
+    let Some(t) = target(s, nodes) else { return };
+    let th = ui.theme;
+    let mut r = area;
+    let row = r.cut_t(22.0);
+    r.cut_t(6.0);
+    let side = r.w.min(r.h);
+    let canvas = rect((r.cx() - side * 0.5).round(), r.y, side, side);
+    let colors = [th.ch_y, th.ch_r, th.ch_g, th.ch_b];
+    let letters = ["Y", "R", "G", "B"];
+    let seen = seen(s, c, d);
+    let addr: Vec<String> = TONE.iter().map(|(_, k)| format!("{}.curves.{k}", t.addrs[0])).collect();
+    let keys: Vec<Arc<str>> = addr.iter().map(|a| a.as_str().into()).collect();
+    let pts: Vec<Vec<CurvePoint>> = TONE.iter().map(|(k, _)| points(t.curves.get(*k)).into_iter().map(|q| CurvePoint { x: seen.of(q.x), y: seen.of(q.y), ..q }).collect()).collect();
+    // (the letters stand above it once)
+    let lines: Vec<CurveLine> = (0..4).map(|i| CurveLine { key: TONE[i].1, name: letters[i], letter: "", color: colors[i], pts: &pts[i], addr: &addr[i] }).collect();
+    let code = |l: usize, x: f32| -> f32 { pn_color::eval_curve(t.curves.get(TONE[l].0), x, false, x) };
+    let eval = |l: usize, x: f32| -> f32 { if t.curves.get(TONE[l].0).is_empty() { x } else { seen.of(code(l, seen.code(x))) } };
+    let ch = d.channel.min(3);
+    let share = p.index("curve_mix").map_or([100.0; 4], |i| p.value(i).v).map(|v| (v / 100.0).clamp(0.0, 1.0));
+    let done = |l: usize, x: f32| -> f32 {
+        let a = seen.code(x);
+        seen.of(a + (code(l, a) - a) * share[l])
+    };
+    let mut ed = CurveEditor::new("curves", &lines, ch).eval(&eval).done((share[ch] < 1.0).then_some(&done as &dyn Fn(usize, f32) -> f32));
+    let hist = input.map(|i| seen.histogram(&i.hist.curve[ch]));
+    if let Some(h) = &hist {
+        ed = ed.histogram(h)
+    }
+    let had = !s.sub.is_empty();
+    let acts = ed.show(ui, canvas, &mut s.sub, &|l, i| Obj::Point(keys[l].clone(), i as u32));
+    for a in acts {
+        match a {
+            CurveAct::Set { line, pts: new, phase } => {
+                // (a side that nobody moved keeps its code to the last digit)
+                let was = t.curves.get(TONE[line].0);
+                let back = |v: f32, k: usize| was.iter().map(|q| q[k]).find(|q| (seen.of(*q) - v).abs() < 1e-6).unwrap_or_else(|| round4(seen.code(v)));
+                let new: Vec<CurvePoint> = new.iter().map(|q| CurvePoint { x: back(q.x, 0), y: back(q.y, 1), ..*q }).collect();
+                set(ui, s, &t, TONE[line].1, &format!("{} {}", tr("desk.curves"), letters[line]), stored(&new, true), phase)
+            }
+            CurveAct::Activate(l) => d.channel = l,
+            CurveAct::Reset(l) => set(ui, s, &t, TONE[l].1, &format!("{} {}", tr("desk.curves"), letters[l]), vec![], EditPhase::Once),
+        }
+    }
+    keep_node(s, &t, had);
+    ui.scope("channels", |ui| {
+        for (i, l) in letters.iter().enumerate() {
+            let b = rect(canvas.x + i as f32 * 27.0, row.y, 22.0, 22.0);
+            let cap = format!("{} {l}##{}", tr("desk.curve"), TONE[i].1);
+            if IconButton::letter(l, cap.as_str()).on(d.channel == i).tint(colors[i]).at(b).show(ui).clicked {
+                d.channel = i;
+            }
+        }
+    });
+}
+/// How bright the codes of the node of a photo are seen; found again when its file or the colours of the project change.
+fn seen(s: &Session, c: &pn_model::Clip, d: &mut State) -> Arc<Seen> {
+    let q = s.seq().cloned();
+    let of: Of = (c.id, s.f.p.media.get(&c.media).cloned(), q.as_ref().map(|q| s.f.p.color_of(q).into_owned()).unwrap_or_default());
+    if let Some((k, v)) = &d.seen
+        && k.0 == of.0
+        && k.2 == of.2
+        && k.1.as_ref().map(Arc::as_ptr) == of.1.as_ref().map(Arc::as_ptr)
+    {
+        return v.clone();
+    }
+    let shown = q.and_then(|q| pn_commands::tools::photo_shown(&s.f.p, &q, c));
+    let v = Arc::new(Seen::new(|x| shown.as_ref().map_or(x, |d| d.tone(x))));
+    d.seen = Some((of, v.clone()));
+    v
+}
 /// A colour was picked for the active tone curve.
 pub fn take(ui: &mut Ui, s: &mut Session, d: &mut State, input: &NodeInput, nodes: &[Obj], phase: EditPhase) {
     let Some(t) = target(s, nodes) else { return };
@@ -227,7 +344,9 @@ pub fn hue_body(ui: &mut Ui, s: &mut Session, d: &mut State, input: Option<&Node
     r.cut_t(6.0);
     let names: Vec<&str> = HUE.iter().map(|h| tr(h.2).text).collect();
     let choices: Vec<Choice> = HUE.iter().zip(&names).map(|(h, n)| Choice::new(h.1, n)).collect();
-    let wide = Segmented::width(ui, &choices);
+    // (a row or a menu by the widest words of all languages: the same in every language)
+    let widest: Vec<&str> = HUE.iter().map(|h| pn_ui::i18n::widest(h.2, |w| ui.draw.text.width(w, T11))).collect();
+    let wide = Segmented::width(ui, &HUE.iter().zip(&widest).map(|(h, n)| Choice::new(h.1, n)).collect::<Vec<_>>()).max(Segmented::width(ui, &choices));
     let pick_w = 96.0;
     if head.w >= wide + pick_w + 8.0 {
         Segmented::new(cap("desk.hue_type"), &choices).at(head.cut_l(wide)).show(ui, &mut d.hue);
@@ -287,7 +406,9 @@ pub fn hue_body(ui: &mut Ui, s: &mut Session, d: &mut State, input: Option<&Node
             }
         }
         let reason = pts.is_empty().then(|| tr("ui.is_default").text);
-        if Button::new(tr("desk.reset_curve")).icon("reset").small().unavailable(reason).at(foot.cut_r(96.0)).show(ui).clicked {
+        let reset = Button::new(tr("desk.reset_curve")).icon("reset").small();
+        let w = reset.wide(ui).max(96.0).min(foot.w);
+        if reset.unavailable(reason).at(foot.cut_r(w)).show(ui).clicked {
             set(ui, s, &t, key, name, vec![], EditPhase::Once);
         }
     });

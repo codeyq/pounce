@@ -194,7 +194,7 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
     if o.open {
         g.undrawn(ui, &e.kind);
         match &mut p {
-            None if e.kind.starts_with(pn_model::plug::PLUG) => {}
+            None if e.kind.starts_with(pn_model::plug::PLUG) || e.kind.starts_with(pn_model::plugins::OFX) => {}
             None => g.hint(ui, tr("fx.unknown").text, ui.theme.err),
             Some(p) if e.kind == "eq" && g.find.is_empty() && !g.modified => {
                 // the curve is the editor of its bands (C-48)
@@ -229,6 +229,8 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
                     g.hint(ui, &t, ui.theme.text_2)
                 }
                 found(g, ui, s, list, n, clips, &name);
+                let of: Vec<String> = same(s, list, n, clips).iter().map(|o| s.addr(o)).collect();
+                presses(g, ui, s, (&e.kind, pn_model::plug::Kind::Effect), &of, &name);
                 limited(g, ui, s, &e);
                 super::outline::rows(g, ui, s, &e, list.owner);
                 ui.space(6.0);
@@ -238,6 +240,40 @@ fn one(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips:
     ui.pop_scope();
     if let Some(p) = p {
         p.apply(ui, s);
+    }
+}
+/// The buttons of an OpenFX plug-in: what it sets when one is pressed is one step, of everything that is chosen (`of`: addresses).
+pub(super) fn presses(g: &Grid, ui: &mut Ui, s: &mut Session, (kind, what): (&str, pn_model::plug::Kind), of: &[String], name: &str) {
+    if !kind.starts_with(pn_model::plugins::OFX) || g.modified {
+        return;
+    }
+    let seen = pn_media::ofx::seen(kind, what);
+    let Some(plugin) = seen.plugin.filter(|_| seen.not.is_none()) else { return };
+    for b in plugin.buttons() {
+        let words = if b.label.is_empty() { &b.name } else { &b.label };
+        if !g.find.is_empty() && !g.hit(words) && !g.hit(name) {
+            continue;
+        }
+        ui.push_scope(b.pid.as_str());
+        let r = ui.alloc_fill(28.0).inset2(dim::PAD, 2.0);
+        let w = (ui.draw.text.width(words, T11.weight(500)).ceil() + 24.0).clamp(96.0, r.w.max(96.0));
+        let x = Button::new(words.as_str()).at(r.left_strip(w)).show(ui);
+        if !b.hint.is_empty() {
+            ui.tooltip(&x, &b.hint, None, None)
+        }
+        if x.clicked {
+            let label = format!("{words} · {name}");
+            let ops: Vec<serde_json::Value> = of.iter().map(|o| json!({"tool": "openfx", "args": {"op": "press", "fx": o, "param": b.pid}})).collect();
+            let (tool, args) = match &ops[..] {
+                [one] => ("openfx", one["args"].clone()),
+                _ => ("batch", json!({"ops": ops})),
+            };
+            let mut args = args;
+            args["label"] = json!(label);
+            // (it may work for a while)
+            crate::verbs::media::background(s, ui, &label, "fx", tool, args);
+        }
+        ui.pop_scope()
     }
 }
 /// What is found in the clip where the effect stands: what is bright there (glow, halation, light rays), the colour of the screen (chroma key).
@@ -455,13 +491,17 @@ fn add_row(g: &mut Grid, ui: &mut Ui, s: &mut Session, list: &List, clips: &[Obj
     let r = ui.alloc_fill(30.0);
     let mut b = r.inset2(dim::PAD, 4.0);
     let key = if list.sound { "add_sound_fx" } else { "add_fx" };
-    let o = Button::new(Caption::keyed(key, tr("fx.add").text)).icon("plus").at(b.cut_l(104.0)).show(ui);
+    let button = Button::new(Caption::keyed(key, tr("fx.add").text)).icon("plus");
+    let w = button.wide(ui).max(104.0);
+    let o = button.at(b.cut_l(w)).show(ui);
     let dragging = ui.dragging_any();
     b.cut_l(8.0);
     // what is there as one preset of one's own
     if !list.fx.is_empty() {
         let name = if list.fx.len() > 1 { tr("fx.keep_all").text } else { tr("fx.keep").text };
-        if Button::new(Caption::keyed("keep_fx", name)).icon("save").at(b.cut_l(132.0)).show(ui).clicked {
+        let keep = Button::new(Caption::keyed("keep_fx", name)).icon("save");
+        let w = keep.wide(ui).max(132.0).min(b.w);
+        if keep.at(b.cut_l(w)).show(ui).clicked {
             let kind = if list.sound { "afx" } else { "fx" };
             let from = if list.target.starts_with("clip:") { json!({"op": "save", "from": list.target, "kind": kind}) } else { json!({"op": "save", "from": list.target}) };
             if let Some(o) = crate::verbs::media::library(s, ui, from) {

@@ -16,6 +16,8 @@ pub(crate) struct PopupRec {
     /// Menus swallow the press that closes them and own the keyboard.
     pub menu: bool,
     pub seen: u64,
+    /// The request of an agent that has opened it; 0: none.
+    pub by: u32,
 }
 #[derive(Default)]
 struct PopState {
@@ -117,7 +119,7 @@ impl Ui {
         let parent = self.m.layers[self.cur_layer() as usize].popup;
         let keep = self.m.popups.iter().position(|p| p.id == parent).map_or(0, |i| i + 1);
         self.m.popups.truncate(keep);
-        self.m.popups.push(PopupRec { id, owner, menu, seen: self.pass_no });
+        self.m.popups.push(PopupRec { id, owner, menu, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()) });
         self.m.opened_in = self.pass_no;
         self.m.tip.hide();
         self.remove_state::<PopState>(id);
@@ -132,7 +134,7 @@ impl Ui {
     pub(crate) fn open_popup_over(&mut self, id: Id, of: Id) {
         let keep = self.m.popups.iter().position(|p| p.id == of).map_or(0, |i| i + 1);
         self.m.popups.truncate(keep);
-        self.m.popups.push(PopupRec { id, owner: Id::NONE, menu: true, seen: self.pass_no });
+        self.m.popups.push(PopupRec { id, owner: Id::NONE, menu: true, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()) });
         self.m.opened_in = self.pass_no;
         self.m.tip.hide();
         self.remove_state::<PopState>(id);
@@ -470,7 +472,7 @@ impl Ui {
                     ui.repaint();
                 }
                 ui.node(q.id.child("demo"), "demo", area, Role::Image, &q.text, |n| {
-                    n.value(format!("{k:.2}"));
+                    n.value(crate::num!("{k:.2}"));
                 });
             }
             ui.node(q.id.child("tip"), "tooltip", r, Role::Tooltip, &q.text, |_| {});

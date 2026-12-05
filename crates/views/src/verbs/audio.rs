@@ -10,6 +10,8 @@ use pn_ui::i18n::trf;
 use pn_ui::prelude::{CmdPhase, Ui, tr};
 use serde_json::json;
 
+/// The commands that write a field mix, and what they write it as.
+const FIELD_MIX: [(&str, &str, &str); 3] = [("audio.fieldAmbix", "ambix", "caf"), ("audio.field514", "5.1.4", "wav"), ("audio.field714", "7.1.4", "wav")];
 pub fn update(s: &mut Session, ui: &mut Ui) {
     audio::frame(s, ui);
     queue::frame(s, ui);
@@ -22,6 +24,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     };
     let running = audio::voice::busy(s);
     ui.cmds.enable("audio.record", if running { Ok(()) } else { audio::voice::problem(s).map_or(Ok(()), Err) });
+    let cue = audio::voice::cue_here(s);
+    ui.cmds.enable("audio.recordCue", if running { Err(tr("voice.running").text) } else if cue.is_none() { Err(tr("voice.no_cue").text) } else { audio::voice::problem(s).map_or(Ok(()), Err) });
     ui.cmds.set_on("audio.record", running);
     let arm = armable(s);
     ui.cmds.enable("audio.arm", if arm.is_some() { Ok(()) } else { Err(tr("audio.no_audio_track").text) });
@@ -33,6 +37,30 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("audio.analyse", tracks);
     let heard = s.audio.loud.done.is_some() || !s.audio.loud.heard.is_empty() || s.audio.loudness.integrated > -70.0;
     ui.cmds.enable("audio.loudnessReset", if heard { Ok(()) } else { Err(tr("loud.none").text) });
+    // the sound fields of the timeline, mixed into one and written (looked for again only when the project is another one: not every frame)
+    let open = seq.as_ref().map_or(0, |q| q.id);
+    let seen = s.audio.field_seen.as_ref().filter(|x| x.1 == open && std::ptr::eq(x.0.as_ptr(), std::sync::Arc::as_ptr(&s.f.p))).map(|x| x.2);
+    let fields = match seen {
+        Some(f) => f,
+        None => {
+            let f = seq.as_ref().is_some_and(|q| pn_audio::field_mix::heard(&s.f.p, q).0 > 0);
+            s.audio.field_seen = Some((std::sync::Arc::downgrade(&s.f.p), open, f));
+            f
+        }
+    };
+    for id in FIELD_MIX.map(|x| x.0) {
+        ui.cmds.enable(id, if seq.is_none() { timeline } else if fields { Ok(()) } else { Err(tr("audio.no_field").text) });
+    }
+    if let Some((what, t)) = s.audio.field_mix.take() {
+        match t.poll() {
+            Some(Some(path)) => {
+                let label = ui.cmds.label(FIELD_MIX.iter().find(|x| x.1 == what).map_or("audio.fieldAmbix", |x| x.0));
+                crate::verbs::media::background(s, ui, &label, "waveform", "audio_process", json!({"op": "field_mix", "as": what, "path": path, "overwrite": true}));
+            }
+            Some(None) => {}
+            None => s.audio.field_mix = Some((what, t)),
+        }
+    }
     // jobs
     let jobs = s.selected_jobs();
     let real: Vec<Id> = jobs.iter().copied().filter(|i| *i != 0).collect();
@@ -98,6 +126,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             s.say(ui, trf(if s.audio.monitor.mute { "said.on" } else { "said.off" }, &[("what", &what)]));
         }
         "audio.record" => audio::voice::toggle(s, ui),
+        "audio.recordCue" => audio::voice::record_cue(s, ui),
+        "audio.fieldAmbix" | "audio.field514" | "audio.field714" => {
+            let Some(&(_, what, ext)) = FIELD_MIX.iter().find(|x| x.0 == id) else { return true };
+            let name = format!("{} {}.{ext}", s.seq().map_or("", |q| q.name.as_str()), if what == "ambix" { "AmbiX" } else { what });
+            let panel = pn_ui::prelude::SavePanel { title: ui.cmds.label(id), name, extensions: vec![ext.into()], ..Default::default() };
+            s.audio.field_mix = Some((what, ui.plat.save_panel(panel)));
+        }
         "audio.unitWindow" => audio::units::toggle(s, ui),
         "audio.arm" => {
             if let Some(id) = armable(s) {
@@ -130,6 +165,8 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             s.audio.loudness = Default::default();
             ui.repaint();
         }
+        // (an album is written as photos, never as a film)
+        "job.quick" | "job.add" if crate::photo_out::again(s, ui) => {}
         "job.quick" => {
             if let Some(id) = queue::add(s, ui) {
                 queue::start(s, ui, vec![id]);

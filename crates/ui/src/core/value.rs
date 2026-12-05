@@ -14,30 +14,7 @@ pub enum Scale {
     /// Decibels with the fader law (C-37).
     Fader,
 }
-/// dB → fader position (C-37).
-pub const FADER: [(f32, f32); 12] = [
-    (12.0, 1.0),
-    (6.0, 0.875),
-    (0.0, 0.75),
-    (-5.0, 0.64),
-    (-10.0, 0.53),
-    (-15.0, 0.43),
-    (-20.0, 0.34),
-    (-30.0, 0.215),
-    (-40.0, 0.13),
-    (-50.0, 0.07),
-    (-60.0, 0.03),
-    (-70.0, 0.0),
-];
-/// Silence of the fader law.
-pub const FADER_MIN: f32 = -70.0;
-pub fn fader_pos(db: f32) -> f32 {
-    table(&FADER, db)
-}
-pub fn fader_db(pos: f32) -> f32 {
-    let rev: Vec<(f32, f32)> = FADER.iter().map(|(d, p)| (*p, *d)).collect();
-    table(&rev, pos)
-}
+pub use pn_base::fader::{FADER, FADER_MIN, fader_db, fader_pos};
 /// dBFS → meter height (C-39).
 pub const METER: [(f32, f32); 12] = [
     (0.0, 1.0),
@@ -56,17 +33,7 @@ pub const METER: [(f32, f32); 12] = [
 pub fn meter_pos(db: f32) -> f32 {
     table(&METER, db)
 }
-fn table(t: &[(f32, f32)], x: f32) -> f32 {
-    if x >= t[0].0 {
-        return t[0].1;
-    }
-    for w in t.windows(2) {
-        if x >= w[1].0 {
-            return w[1].1 + (w[0].1 - w[1].1) * (x - w[1].0) / (w[0].0 - w[1].0);
-        }
-    }
-    t[t.len() - 1].1
-}
+use pn_base::fader::table;
 impl Scale {
     /// Value → 0..1 along the control.
     pub fn to_unit(self, v: f32, lo: f32, hi: f32) -> f32 {
@@ -110,6 +77,7 @@ impl NumFmt<'_> {
         }
         let s = format!("{:.*}", self.decimals as usize, v.abs());
         let zero = s.bytes().all(|b| b == b'0' || b == b'.');
+        let s = crate::i18n::digits(s);
         if v < 0.0 && !zero {
             format!("−{s}")
         } else if self.signed && !zero {

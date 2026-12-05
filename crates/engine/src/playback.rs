@@ -4,6 +4,7 @@ use crate::export::{ExportSettings, Exporter};
 use crate::frames::{FrameServer, Reader};
 use crate::framing::Framing;
 use crate::kept_ahead::{KeptAhead, WINDOW};
+use crate::photos;
 use crate::rank::{self, Held, Ranked};
 use crate::review::Review;
 use crate::shown::Tally;
@@ -98,7 +99,7 @@ impl ViewSettings {
         self.bypass || self.no_grades || self.no_fx || self.no_comps || self.look.is_some() || self.eye > 0 || self.whole.is_some() || self.without.is_some() || self.upto.is_some()
     }
 }
-/// The timeline with a clip as it lies before it is moved and scaled.
+/// The timeline with a clip as it lies before it is moved and scaled; a photo of an album with what was cut off.
 fn unmoved(seq: &SequenceRef, id: Id) -> Option<SequenceRef> {
     let mut s = Sequence::clone(seq);
     let t = s.video.iter_mut().find(|t| t.clips.iter().any(|c| c.id == id))?;
@@ -106,6 +107,9 @@ fn unmoved(seq: &SequenceRef, id: Id) -> Option<SequenceRef> {
     let c = Arc::make_mut(c);
     c.video.reset("position");
     c.video.reset("zoom");
+    if s.album {
+        c.video.reset("crop")
+    }
     Some(Arc::new(s))
 }
 /// The timeline and its project with a node off.
@@ -118,7 +122,7 @@ fn lacking(p: &ProjectRef, seq: &SequenceRef, (owner, node): (Id, Id)) -> Option
 /// The timeline and its project with a grade that ends at one of its nodes.
 fn ending(p: &ProjectRef, seq: &SequenceRef, (owner, node): (Id, Id)) -> Option<(ProjectRef, SequenceRef)> {
     regraded(p, seq, owner, &|g| {
-        g.nodes.iter().any(|n| n.id == node).then(|| g.output = node)
+        g.nodes.iter().any(|n| n.id == node).then(|| *g = pn_model::edit::compound::ending(g, node))
     })
 }
 /// The timeline and its project with another grade of a clip, a group or the timeline. None: there is nothing to change.
@@ -347,6 +351,8 @@ pub struct Playback {
     program: Ranked<{ rank::PROGRAM }, Option<Program>>,
     cache: ArcSwapOption<crate::cache::Cache>,
     reader: Reader,
+    /// Of albums: the photos beside the one that is looked at.
+    pub(crate) beside: Arc<photos::Ahead>,
     m: Ranked<{ rank::TRANSPORT }, Inner>,
     live: ArcSwap<Live>,
     /// Wakes the render thread; changed with `m` held, read without.
@@ -498,6 +504,7 @@ impl Playback {
             program: Ranked::new(None),
             cache: ArcSwapOption::empty(),
             reader: frames.reader(pn_media::Priority::Interactive),
+            beside: photos::Ahead::new(&frames),
             m: Ranked::new(Inner {
                 st,
                 view: ViewSettings::default(),
@@ -1423,6 +1430,21 @@ impl Playback {
         rev: u64,
         stale: &dyn Fn() -> bool,
     ) -> Option<Made> {
+        self.render_as(p, seq, frame, view, playing, rev, stale, true)
+    }
+    /// `whole`: it is what it is; else something in it stands in for a photo that is still being developed.
+    #[allow(clippy::too_many_arguments)]
+    fn render_as(
+        self: &Arc<Self>,
+        p: &ProjectRef,
+        seq: &SequenceRef,
+        frame: i64,
+        view: &ViewSettings,
+        playing: bool,
+        rev: u64,
+        stale: &dyn Fn() -> bool,
+        whole: bool,
+    ) -> Option<Made> {
         let t = seq.rate.from_frame(frame);
         let epoch = self.epoch.load(Acquire);
         // smaller after errors of the GPU
@@ -1439,7 +1461,7 @@ impl Playback {
                 seq: seq.id,
                 frame,
                 t,
-                complete: true,
+                complete: whole,
                 faults: vec![],
                 peak: o.peak_nits.unwrap_or(p.color_of(&seq).peak_nits),
                 out_space: p.color_of(&seq).output.clone(),
@@ -1457,6 +1479,9 @@ impl Playback {
         let set = self.reader.collect_until(&plan, Some(stale));
         if self.over.load(Acquire) || set.faults.iter().any(|f| f.fault == pn_media::Fault::Cancelled) {
             // nobody wants it any more
+            return None;
+        }
+        if !whole && !set.faults.is_empty() {
             return None;
         }
         // what is only late has no picture of its own yet: the last one stays
@@ -1499,7 +1524,7 @@ impl Playback {
             seq: seq.id,
             frame,
             t,
-            complete: info.complete,
+            complete: info.complete && whole,
             faults: set.faults.clone(),
             peak: o.peak_nits.unwrap_or(p.color_of(&seq).peak_nits),
             out_space: o.output.unwrap_or_else(|| p.color_of(&seq).output.clone()),
@@ -1513,7 +1538,8 @@ impl Playback {
         let room = |c: &crate::cache::Cache| {
             !playing || self.m.lock().st.looping || c.has_room(self.gpu_us.load(Relaxed), (1e6 / seq.rate.fps().max(1.0)) as u32)
         };
-        if let Some(c) = cache.filter(|c| !on_parts && set.faults.is_empty() && room(c)) {
+        // (a photo is drawn again in no time, and at 100 % each step of a slider would be half a gigabyte of it)
+        if let Some(c) = cache.filter(|c| whole && !seq.album && !on_parts && set.faults.is_empty() && room(c)) {
             c.keep(&plan, view, frame, &info, &v.tex, fence)
         }
         Some(Made::Drawing(v))
@@ -1735,7 +1761,17 @@ impl Playback {
             let mut pause = 60_000;
             let (began, shown) = (Instant::now(), *self.still.lock());
             let stale = || self.over.load(Acquire) || superseded(self.dirty.load(Acquire) != dirty, shown.map(|t| t.elapsed()), began.elapsed());
+            let stood = if seq.album { self.stand_in(&p, &seq, f, &view, rev, &stale) } else { None };
+            if stood == Some(true) && !self.still_after(dirty, photos::STAYS) {
+                return true;
+            }
+            let stood = stood.is_some();
+            // (what a photo shows is seen already: nobody who goes on waits until it is sharp)
+            let stale = || stale() || stood && self.dirty.load(Acquire) != dirty;
             let made = self.render(&p, &seq, f, &view, false, rev, &stale);
+            if seq.album && made.is_some() && peek.is_none() {
+                self.read_beside(&p, &seq, f, &view)
+            }
             if let Some(v) = made.as_ref().map(Made::frame) {
                 self.rested.store(dirty, Release);
                 if v.faults.iter().any(|f| f.passing()) {
@@ -1764,6 +1800,31 @@ impl Playback {
             self.idle(dirty, pause);
             true
         }
+    }
+    /// A photo that has to be developed first is seen at once, as it is there. Some: something of it is drawn, and whether somebody only goes past it.
+    fn stand_in(self: &Arc<Self>, p: &ProjectRef, seq: &SequenceRef, f: i64, view: &ViewSettings, rev: u64, stale: &dyn Fn() -> bool) -> Option<bool> {
+        let t = seq.rate.from_frame(f);
+        let plan = self.plan(p, seq, t, view, view.quality).0;
+        let missing = photos::missing(&self.beside.fs, &plan);
+        if missing.is_empty() || self.cache.load().as_ref().is_some_and(|c| c.will_show(&plan, view)) {
+            return None;
+        }
+        let past = self.beside.past(t);
+        // (it is developed when it is seen: both at once take as long as one after the other, and what is seen comes later)
+        self.beside.leave();
+        let (p, seq) = photos::stand_in(p, seq, &missing)?;
+        self.render_as(&p, &seq, f, view, false, rev, stale, false)?;
+        Some(past)
+    }
+    /// The photos beside this one are developed, at the size that it is seen at.
+    fn read_beside(&self, p: &ProjectRef, seq: &SequenceRef, f: i64, view: &ViewSettings) {
+        let t = seq.rate.from_frame(f);
+        let Some(forward) = self.beside.went(seq.id, t, (view.w, view.h)) else { return };
+        let on = self.reader.resting().is_some();
+        // (whole photos, to see whether they are sharp, take long and much memory: only the next one)
+        let n = if view.w.max(view.h) > 4096 { 1 } else { usize::MAX };
+        let plans = photos::beside(seq, t, forward).into_iter().take(n).filter(|_| on).map(|t| self.plan(p, seq, t, view, view.quality).0);
+        self.beside.want(plans.collect())
     }
     /// The playhead rests at frame `f`: what the first pictures and the first sound of playing need is made, so that the second picture is on
     /// time. Not while it is dragged, and dropped when it moves.
@@ -1829,6 +1890,7 @@ impl Playback {
     }
     pub fn shutdown(&self) {
         self.over.store(true, Release);
+        self.beside.end();
         self.m.lock().quit = true;
         self.cv.notify_all();
     }

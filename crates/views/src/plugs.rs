@@ -1,6 +1,6 @@
 //! Plug-ins of pictures in the application's Inspector (fx-plugin): which there are, where they are read from, whether a person has reviewed them on this Mac, and
-//! what is wrong with them. One is read here with its kernels and found good with a button: that is the person's word, for exactly this. The section calls the
-//! command `fx`, on another thread.
+//! what is wrong with them. One is read here with its kernels and found good with a button: that is the person's word, for exactly this. Under them are the folders of
+//! OpenFX plug-ins, which nobody but the person adds to. The section calls the commands `fx` and `openfx`, on another thread.
 use crate::session::Session;
 use parking_lot::Mutex;
 use pn_base::*;
@@ -40,9 +40,17 @@ pub const STRINGS: &[Entry] = &[
     ("plugs.password", "Password", "密码"),
     ("plugs.open", "Open it", "解密"),
     ("plugs.unreviewed", "This plug-in was not reviewed on this Mac", "此插件尚未在本机审核"),
+    ("plugs.unusable", "Not drawn: {why}", "未绘制：{why}"),
+    ("plugs.blocked", "Blocked, not drawn: {why}", "已阻止，未绘制：{why}"),
     ("plugs.missing", "The plug-in {name} is not on this Mac; what uses it is kept", "本机没有插件 {name}，相关内容会保留"),
     ("plugs.review", "Review it", "前往审核"),
     ("plugs.sealed", "Its kernels are sealed: nobody reads them here", "内核已加密，无法在此查看"),
+    ("plugs.ofx", "OpenFX plug-ins", "OpenFX 插件"),
+    ("plugs.ofx_why", "OpenFX plug-ins are programs of other makers. Pounce runs those in the folder of this Mac and in folders that you add. Add only folders you trust: whatever is in them may run, also what comes there later", "OpenFX 插件是其他厂商编写的程序。Pounce 会运行本机插件文件夹及你所添加文件夹中的插件。请只添加可信的文件夹：其中的内容（包括日后放入的）都可能运行"),
+    ("plugs.ofx_add", "Add folder…", "添加文件夹…"),
+    ("plugs.ofx_remove", "Do not use plug-ins in {path} any more", "不再使用 {path} 中的插件"),
+    ("plugs.ofx_new", "{n} bundles are new: nobody has looked at them yet", "{n} 个新的插件包尚未查看"),
+    ("plugs.ofx_hand", "Only the person at this Mac adds folders of plug-ins", "只有使用本机的人可以添加插件文件夹"),
     ("plugs.kind.effect", "Effect", "特效"),
     ("plugs.kind.transition", "Transition", "转场"),
     ("plugs.kind.generator", "Generator", "生成器"),
@@ -90,7 +98,16 @@ struct Told {
     /// Of exactly this.
     hash: String,
 }
-type Answer = (Value, std::result::Result<Value, String>);
+type Answer = (&'static str, Value, std::result::Result<Value, String>);
+/// The folders of OpenFX plug-ins, as they were said last.
+#[derive(Default)]
+struct Folders {
+    all: Vec<String>,
+    added: Vec<String>,
+    /// Bundles that nobody has looked at.
+    new: usize,
+    panel: Option<Ticket<Vec<PathBuf>>>,
+}
 #[derive(Default)]
 pub struct Plugs {
     rows: Vec<Row>,
@@ -105,18 +122,35 @@ pub struct Plugs {
     focus: bool,
     /// One that is being compiled because it was found good.
     compiling: Option<String>,
+    openfx: Folders,
 }
 fn ask(s: &Session, ui: &Ui, args: Value) {
+    ask_of(s, ui, "fx", args)
+}
+fn ask_of(s: &Session, ui: &Ui, tool: &'static str, args: Value) {
     let (app, here, wake, done) = (s.app.clone(), s.app.here(), ui.waker(), s.win.plugs.done.clone());
+    // (whoever operates the window does so on the other thread too)
+    let who = app.activity.operated_by();
     sys::spawn("pounce.plugs.ask", sys::Qos::UserInitiated, move || {
         let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
-        let r = app.for_project(&here, || app.call(&c, "fx", args.clone())).map(|o| o.json).map_err(|e| format!("{e:#}"));
-        done.lock().push((args, r));
+        let r = app.activity.for_driver(who, || app.for_project(&here, || app.call(&c, tool, args.clone()))).map(|o| o.json).map_err(|e| format!("{e:#}"));
+        done.lock().push((tool, args, r));
         wake.wake()
     });
 }
 /// Why an effect, transition or generator of a plug-in cannot be chosen; None: it can, or it is none.
 pub fn why_not(kind: &str) -> Option<String> {
+    if let Some(name) = kind.strip_prefix(pn_model::plugins::OFX) {
+        use pn_media::ofx::Not;
+        let said = |w: &str| crate::said::error(w).unwrap_or_else(|| w.to_string());
+        // (as what it is asked about it is known by: what is none of it has no row)
+        let of = [plug::Kind::Effect, plug::Kind::Transition, plug::Kind::Generator].into_iter().find(|k| pn_media::ofx::seen(kind, *k).plugin.is_some()).unwrap_or_default();
+        return Some(match pn_media::ofx::seen(kind, of).not? {
+            Not::Here => trf("plugs.missing", &[("name", name)]),
+            Not::Usable(w) => trf("plugs.unusable", &[("why", &said(&w))]),
+            Not::Allowed(w) => trf("plugs.blocked", &[("why", &said(&w))]),
+        });
+    }
     if !kind.starts_with(plug::PLUG) {
         return None;
     }
@@ -175,8 +209,96 @@ fn row(v: &Value) -> Row {
         problem: text(&v["problem"]),
     }
 }
+/// What the command says of OpenFX.
+fn heard(s: &mut Session, ui: &mut Ui, a: &Value, r: std::result::Result<Value, String>) {
+    let o = match r {
+        Ok(o) => o,
+        Err(e) if a["folders"].is_null() && a["op"] == "folders" => return logw!("plugs", "{e}"),
+        Err(e) => return s.refused(ui, "openfx", None, &e),
+    };
+    let list = |v: &Value| v.as_array().into_iter().flatten().map(text).collect::<Vec<_>>();
+    let f = &mut s.win.plugs.openfx;
+    let was = (std::mem::take(&mut f.all), std::mem::take(&mut f.added), f.new);
+    (f.all, f.added, f.new) = (list(&o["folders"]), list(&o["added"]), o["new"].as_array().map_or(0, Vec::len));
+    if was != (f.all.clone(), f.added.clone(), f.new) {
+        ui.relayout()
+    }
+    // (who adds a folder wants what is in it)
+    if !a["folders"].is_null() && s.win.plugs.openfx.new > 0 {
+        look(s, ui)
+    }
+}
+fn look(s: &mut Session, ui: &mut Ui) {
+    let label = tr("audio.vst3_scan").text.to_string();
+    crate::verbs::media::background(s, ui, &label, "plugin", "openfx", json!({"op": "list"}));
+}
+/// The folders of OpenFX plug-ins: what it means to add one, those there are, and a look at what is new in them.
+fn openfx(ui: &mut Ui, s: &mut Session) {
+    let t = ui.theme;
+    let line = |ui: &mut Ui, key: &str, l: &str, ink: Color| {
+        let w = ui.avail().w - 20.0;
+        let h = ui.draw.text.wrap(l, T11, w).height;
+        let a = ui.alloc_fill(h + 6.0);
+        Label::new(l).wrap(0).color(ink).at(rect(a.x + 10.0, a.y + 3.0, w, h)).show(ui);
+        let id = ui.make_id(key);
+        ui.node(id, key, a, Role::Text, l, |_| {});
+    };
+    ui.space(6.0);
+    line(ui, "openfx", tr("plugs.ofx").text, t.text_1);
+    line(ui, "openfx_why", tr("plugs.ofx_why").text, t.text_2);
+    let (all, added, new) = (s.win.plugs.openfx.all.clone(), s.win.plugs.openfx.added.clone(), s.win.plugs.openfx.new);
+    let mut gone = None;
+    for (i, f) in all.iter().enumerate() {
+        ui.scope(("openfx", i), |ui| {
+            let a = ui.alloc_fill(ROW);
+            let mut b = rect(a.x + 10.0, a.y, a.w - 16.0, a.h);
+            let x = b.cut_r(26.0);
+            if added.contains(f) && IconButton::new("trash", Caption::keyed("remove", &trf("plugs.ofx_remove", &[("path", f)]))).small().at(x.inset2(1.0, 2.0)).show(ui).clicked {
+                gone = Some(f.clone())
+            }
+            ui.draw.text_elided(b, f, T11, t.text_1, Align::Left, Elide::Middle);
+            let id = ui.make_id("row");
+            ui.node(id, "row", a, Role::Row, f, |_| {});
+        });
+    }
+    if new > 0 {
+        line(ui, "openfx_new", &trf("plugs.ofx_new", &[("n", &new.to_string())]), t.warn)
+    }
+    let a = ui.alloc_fill(ROW + 8.0);
+    let mut b = rect(a.x + 10.0, a.y + 5.0, a.w - 20.0, 22.0);
+    for (key, id) in [("plugs.ofx_add", "openfx_add"), ("audio.vst3_scan", "openfx_look")] {
+        let w = ui.draw.text.width(tr(key).text, T11).ceil() + 24.0;
+        let o = Button::new(Caption::keyed(id, tr(key).text)).small().at(b.cut_l(w)).show(ui);
+        b.cut_l(6.0);
+        if !o.clicked {
+            continue;
+        }
+        if id == "openfx_look" {
+            look(s, ui)
+        } else if s.driven {
+            s.toast(ui, Toast::new(ToastKind::Warn, tr("plugs.ofx_hand").text));
+            s.undone = Some("only the person at this Mac adds folders of OpenFX plug-ins".into())
+        } else {
+            let title = tr("plugs.ofx_add").text.trim_end_matches('…').to_string();
+            let o = OpenPanel { title: title.clone(), prompt: title, extensions: vec![], directories: true, files: false, multiple: false, dir: None, choice: None };
+            s.win.plugs.openfx.panel = Some(ui.plat.open_panel(o))
+        }
+    }
+    if let Some(f) = gone {
+        let left: Vec<String> = added.into_iter().filter(|x| *x != f).collect();
+        ask_of(s, ui, "openfx", json!({"op": "folders", "folders": left}))
+    }
+}
 /// Once per pass: answers of the panel and of the command.
 pub fn frame(s: &mut Session, ui: &mut Ui) {
+    if let Some(v) = s.win.plugs.openfx.panel.as_ref().and_then(|t| t.poll()) {
+        s.win.plugs.openfx.panel = None;
+        if let Some(f) = v.first() {
+            let mut l = s.win.plugs.openfx.added.clone();
+            l.push(f.to_string_lossy().into_owned());
+            ask_of(s, ui, "openfx", json!({"op": "folders", "folders": l}))
+        }
+    }
     if let Some((follow, v)) = s.win.plugs.panel.as_ref().and_then(|t| t.1.poll().map(|v| (t.0, v))) {
         s.win.plugs.panel = None;
         if let Some(f) = v.first() {
@@ -184,7 +306,11 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         }
     }
     let done = std::mem::take(&mut *s.win.plugs.done.lock());
-    for (a, r) in done {
+    for (tool, a, r) in done {
+        if tool == "openfx" {
+            heard(s, ui, &a, r);
+            continue;
+        }
         let op = a["op"].as_str().unwrap_or("").to_string();
         if op == "review" {
             s.win.plugs.compiling = None;
@@ -287,6 +413,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
     if s.win.plugs.asked.is_none_or(|a| a.0 != now || a.1.elapsed().as_secs() >= 2) {
         s.win.plugs.asked = Some((now, Instant::now()));
         ask(s, ui, json!({"op": "list", "text": ""}));
+        ask_of(s, ui, "openfx", json!({"op": "folders"}));
         if let Some(k) = s.win.plugs.open.clone() {
             ask(s, ui, json!({"op": "list", "type": k}));
         }
@@ -449,6 +576,9 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
     }
     if let Some(k) = gone {
         ask(s, ui, json!({"op": "uninstall", "type": k}))
+    }
+    if pn_media::ofx::available() {
+        openfx(ui, s)
     }
     ui.space(6.0);
 }

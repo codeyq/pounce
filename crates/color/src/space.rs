@@ -33,6 +33,9 @@ pub enum Gamut {
     Rec709D60,
     P3D60,
     Rec2020D60,
+    /// CIE 1931 XYZ itself (ITU-T H.273 (07/2024) Table 2, value 10: SMPTE ST 428-1): converted without adaptation of a white, its colours
+    /// are absolute.
+    Xyz,
     /// Of a space of one's own (`own`): its place.
     Own(u16),
 }
@@ -68,6 +71,7 @@ impl Gamut {
             AppleWide => ((0.725, 0.301), (0.221, 0.814), (0.068, -0.076), D65),
             Protune => ((0.69848046, 0.19302645), (0.32955538, 1.02459662), (0.10844263, -0.03467857), D65),
             AdobeRgb => ((0.640, 0.330), (0.210, 0.710), (0.150, 0.060), D65),
+            Xyz => ((1.0, 0.0), (0.0, 1.0), (0.0, 0.0), (1.0 / 3.0, 1.0 / 3.0)),
             Own(i) => crate::own::primaries(i),
         }
     }
@@ -79,14 +83,18 @@ impl Gamut {
         }
     }
     /// Those that Pounce has, in the order in which they are numbered.
-    const ORDER: [Gamut; 26] = [
+    const ORDER: [Gamut; 27] = [
         Gamut::Rec709, Gamut::Rec2020, Gamut::P3D65, Gamut::P3Dci, Gamut::Ap0, Gamut::Ap1, Gamut::SGamut3, Gamut::SGamut3Cine, Gamut::DGamut, Gamut::DGamut2, Gamut::DLogM, Gamut::VGamut,
         Gamut::CinemaGamut, Gamut::Awg3, Gamut::Awg4, Gamut::FGamutC, Gamut::BmdWide5, Gamut::DavinciWide, Gamut::RedWide, Gamut::AppleWide, Gamut::Protune, Gamut::KineWide, Gamut::AdobeRgb, Gamut::Rec709D60, Gamut::P3D60, Gamut::Rec2020D60,
+        Gamut::Xyz,
     ];
     pub fn white(self) -> Xy {
         self.primaries().3
     }
     pub fn to_xyz(self) -> Mat3 {
+        if self == Gamut::Xyz {
+            return Mat3::ID;
+        }
         if self == Gamut::DLogM {
             let to_709 = Mat3([
                 1.216169727040,
@@ -109,6 +117,10 @@ impl Gamut {
     pub fn to(self, o: Gamut) -> Mat3 {
         if self == o {
             return Mat3::ID;
+        }
+        if self == Gamut::Xyz || o == Gamut::Xyz {
+            // (XYZ says its colours as they are: what is white in it is no white of a gamut that is adapted)
+            return o.to_xyz().inverse().mul(&self.to_xyz());
         }
         let aces = |g: Gamut| matches!(g, Gamut::Ap0 | Gamut::Ap1);
         let cat = if (aces(self) && o.cat02()) || (aces(o) && self.cat02()) { cat02 } else { bradford };
@@ -223,6 +235,7 @@ pub const SPACES: &[SpaceDef] = &[
     d("pq", "Rec.2100 PQ", Gamut::Rec2020, Transfer::Pq, Display, "BT.2100"),
     d("p3d65-pq", "P3-D65 PQ", Gamut::P3D65, Transfer::Pq, Display, ""),
     d("adobe-rgb", "Adobe RGB (1998)", Gamut::AdobeRgb, Transfer::Gamma22, Display, ""),
+    d("dcdm", "DCDM X'Y'Z' (SMPTE ST 428-1)", Gamut::Xyz, Transfer::Dcdm, Display, "SMPTE"),
     d("linear-rec709", "Linear Rec.709", Gamut::Rec709, Transfer::Linear, Linear, ""),
     d("linear-rec2020", "Linear Rec.2020", Gamut::Rec2020, Transfer::Linear, Linear, ""),
     d("linear-p3d65", "Linear P3-D65", Gamut::P3D65, Transfer::Linear, Linear, ""),
@@ -258,6 +271,8 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("p3", "display-p3"),
     ("di", "davinci-intermediate"),
     ("linear-ap1", "acescg"),
+    ("xyz", "dcdm"),
+    ("dci-xyz", "dcdm"),
 ];
 /// Every space that there is: those that Pounce has, and those of one's own.
 pub fn spaces() -> Vec<&'static SpaceDef> {
@@ -344,6 +359,26 @@ mod tests {
         }
         // they are no entries of the list that is chosen from
         assert!(spaces().iter().all(|s| !s.id.contains('+')));
+    }
+    /// XYZ (ITU-T H.273 Table 2, value 10) is converted as its colours are: the matrix is that of the primaries alone (RP 177), the white of D65 in
+    /// it is the white of Rec.709 and of P3-D65, the white of DCI (x 0.314, y 0.351) that of P3-DCI, and no white is adapted on the way, also not to
+    /// ACES; there and back is the same.
+    #[test]
+    fn xyz_is_absolute() {
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-9);
+        assert!(near(Gamut::Xyz.to_xyz().apply([0.3, 0.5, 0.7]), [0.3, 0.5, 0.7]));
+        for (g, w) in [(Gamut::Rec709, D65), (Gamut::P3D65, D65), (Gamut::Rec2020, D65), (Gamut::P3Dci, DCI), (Gamut::Ap0, D60), (Gamut::Ap1, D60)] {
+            assert!(near(Gamut::Xyz.to(g).apply(white_xyz(w)), [1.0; 3]), "{g:?}");
+            assert!(near(Gamut::Xyz.to(g).mul(&g.to(Gamut::Xyz)).apply([0.2, 0.9, 0.4]), [0.2, 0.9, 0.4]), "{g:?}");
+            assert!(near(g.to(Gamut::Xyz).apply([0.25, 0.5, 0.75]), g.to_xyz().apply([0.25, 0.5, 0.75])), "{g:?}");
+        }
+        // the white of D65 is no white in ACES: it is not adapted
+        let w = Gamut::Xyz.to(Gamut::Ap0).apply(white_xyz(D65));
+        assert!((w[0] - w[2]).abs() > 0.02, "{w:?}");
+        // the space of it: X'Y'Z' of ST 428-1, read as a display's encoding
+        let d = find_space("dcdm").unwrap();
+        assert_eq!((d.space.gamut, d.space.tf, d.cat), (Gamut::Xyz, Transfer::Dcdm, Category::Display));
+        assert_eq!(find_space("XYZ").unwrap().id, "dcdm");
     }
     #[test]
     fn registry() {

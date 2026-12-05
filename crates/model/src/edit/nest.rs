@@ -107,7 +107,12 @@ pub fn duplicate_sequence(p: &mut Project, seq: Id, name: &str) -> Result<Id> {
     let before: Vec<ClipRef> = s.tracks().flat_map(|t| &t.clips).cloned().collect();
     s.id = 0;
     s.name = if name.is_empty() { format!("{} copy", s.name) } else { name.into() };
-    s.markers.iter_mut().for_each(|m| m.id = p.new_id());
+    for m in &mut s.markers {
+        let was = std::mem::replace(&mut m.id, p.new_id());
+        if let Some(c) = m.cue.as_mut().filter(|c| c.of == 0) {
+            c.of = was
+        }
+    }
     s.master_fx.iter_mut().for_each(|e| e.id = p.new_id());
     s.picture_fx_mut().for_each(|e| fresh_fx(p, e));
     crate::mixing::fresh(p, &mut s);

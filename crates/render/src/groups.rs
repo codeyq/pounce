@@ -12,7 +12,8 @@ const KEEP: usize = 64;
 pub(crate) fn grade_of(p: &Project, c: &Clip, target: &str) -> Option<Arc<Grade>> {
     let trim = pn_model::trims::of(&c.trims, target).filter(|t| !t.params.is_empty());
     let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group && (g.pre.is_some() || g.post.is_some()));
-    if group.is_none() && trim.is_none() {
+    // (compound nodes and layers are drawn as one graph, made once for each grade)
+    if group.is_none() && trim.is_none() && c.own_grade().is_none_or(|g| g.is_flat()) {
         return c.own_grade().cloned();
     }
     let parts: Parts = ([group.and_then(|g| g.pre.clone()), c.own_grade().cloned(), group.and_then(|g| g.post.clone())], trim.cloned());
@@ -36,9 +37,32 @@ pub(crate) fn grade_of(p: &Project, c: &Clip, target: &str) -> Option<Arc<Grade>
         Some(t) => Arc::new(pn_model::trims::graded(all.as_deref(), t)),
         None => all?,
     };
+    let all = flat_arc(all);
     s.push((parts, all.clone()));
     if s.len() > KEEP {
         s.remove(0);
     }
     Some(all)
+}
+/// The graph that is drawn of a grade (`pn_model::edit::compound::flat`): the same Arc when it is one.
+pub(crate) fn flat_arc(g: Arc<Grade>) -> Arc<Grade> {
+    match pn_model::edit::compound::flat(&g) {
+        std::borrow::Cow::Borrowed(_) => g,
+        std::borrow::Cow::Owned(f) => Arc::new(f),
+    }
+}
+/// The grade of a timeline as it is drawn; the same Arc as long as the grade is.
+pub(crate) fn of_timeline(g: &Arc<Grade>) -> Arc<Grade> {
+    static LAST: Mutex<Option<(Arc<Grade>, Arc<Grade>)>> = Mutex::new(None);
+    if g.is_flat() {
+        return g.clone();
+    }
+    let mut last = LAST.lock();
+    if let Some((k, v)) = last.as_ref().filter(|(k, _)| Arc::ptr_eq(k, g)) {
+        let _ = k;
+        return v.clone();
+    }
+    let f = flat_arc(g.clone());
+    *last = Some((g.clone(), f.clone()));
+    f
 }

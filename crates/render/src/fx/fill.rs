@@ -93,6 +93,36 @@ fn lies(plan: &Plan, l: &Layer, w: u32, h: u32) -> (crate::plan::Geometry, [f64;
     }
     (g, seen)
 }
+/// The part of the frame that a picture takes (0 to 1): where it lies, without what is cropped off and what is outside. What masks and keys leave of it is not asked.
+pub fn covered(plan: &Plan, l: &Layer) -> f64 {
+    let (w, h) = (plan.opts.w as f64, plan.opts.h as f64);
+    let (g, seen) = lies(plan, l, plan.opts.w, plan.opts.h);
+    if seen[0] >= seen[2] || seen[1] >= seen[3] {
+        return 0.0;
+    }
+    let m = g.inv.inverse();
+    let at = |u: f64, v: f64| Some(m.apply([u, v, 1.0])).filter(|p| p[2] > 1e-6).map(|p| [p[0] / p[2], p[1] / p[2]]);
+    let corners: Option<Vec<[f64; 2]>> = [(seen[0], seen[1]), (seen[2], seen[1]), (seen[2], seen[3]), (seen[0], seen[3])].into_iter().map(|(u, v)| at(u, v)).collect();
+    // (a picture that goes past the camera: the box that it is seen in)
+    let mut part = corners.unwrap_or_else(|| vec![[g.bounds[0], g.bounds[1]], [g.bounds[2], g.bounds[1]], [g.bounds[2], g.bounds[3]], [g.bounds[0], g.bounds[3]]]);
+    for (axis, edge, side) in [(0, 0.0, 1.0), (0, w, -1.0), (1, 0.0, 1.0), (1, h, -1.0)] {
+        let d = |p: &[f64; 2]| (p[axis] - edge) * side;
+        let all = std::mem::take(&mut part);
+        for (i, a) in all.iter().enumerate() {
+            let b = &all[(i + 1) % all.len()];
+            if d(a) >= 0.0 {
+                part.push(*a)
+            }
+            if (d(a) < 0.0) != (d(b) < 0.0) {
+                let k = d(a) / (d(a) - d(b));
+                part.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k])
+            }
+        }
+    }
+    let n = part.len();
+    let twice: f64 = (0..n).map(|i| part[i][0] * part[(i + 1) % n][1] - part[(i + 1) % n][0] * part[i][1]).sum();
+    (twice.abs() / 2.0 / (w * h)).min(1.0)
+}
 pub(crate) fn background(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
     let (w, h) = (t.width(), t.height());
     let mode = p.i("mode");

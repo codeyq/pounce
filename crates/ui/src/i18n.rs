@@ -1,31 +1,64 @@
 //! String table with run-time language switching. `tr("file.save")` returns the text for the current language; tables are registered
-//! once at startup by the toolkit and every page crate.
+//! once at startup by the toolkit and every page crate. Every table has its English and its Chinese; the other languages are word lists of
+//! their own (`words/*.tsv`), read by the English of a text, so that every table of English and Chinese gives them too.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{OnceLock, RwLock};
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Lang {
+    #[default]
     En,
     Zh,
+    Ja,
+    Ko,
+    Es,
+    Fr,
+    De,
 }
 impl Lang {
+    /// Every language of the interface, in the order that Settings lists them.
+    pub const ALL: [Lang; 7] = [Lang::En, Lang::Zh, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De];
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
             Lang::Zh => "zh-CN",
+            Lang::Ja => "ja",
+            Lang::Ko => "ko",
+            Lang::Es => "es",
+            Lang::Fr => "fr",
+            Lang::De => "de",
         }
     }
-    /// "en", "en-US", "zh", "zh-CN", "zh-Hans", ...
-    pub fn parse(s: &str) -> Option<Lang> {
-        let s = s.to_lowercase();
-        if s.starts_with("zh") {
-            Some(Lang::Zh)
-        } else if s.starts_with("en") {
-            Some(Lang::En)
-        } else {
-            None
+    /// Its name in itself, as Settings lists it.
+    pub fn own_name(self) -> &'static str {
+        match self {
+            Lang::En => "English",
+            Lang::Zh => "简体中文",
+            Lang::Ja => "日本語",
+            Lang::Ko => "한국어",
+            Lang::Es => "Español",
+            Lang::Fr => "Français",
+            Lang::De => "Deutsch",
         }
+    }
+    /// "en", "en-US", "zh", "zh-CN", "zh-Hans", "ja-JP", "fr_CA", ...
+    pub fn parse(s: &str) -> Option<Lang> {
+        let s = s.trim().to_lowercase();
+        let first = s.split(['-', '_']).next().unwrap_or("");
+        Some(match first {
+            "zh" => Lang::Zh,
+            "en" => Lang::En,
+            "ja" => Lang::Ja,
+            "ko" => Lang::Ko,
+            "es" => Lang::Es,
+            "fr" => Lang::Fr,
+            "de" => Lang::De,
+            _ => return None,
+        })
+    }
+    fn of(n: u8) -> Lang {
+        Lang::ALL.get(n as usize).copied().unwrap_or(Lang::En)
     }
 }
 static LANG: AtomicU8 = AtomicU8::new(0);
@@ -39,7 +72,7 @@ pub fn set_thread_lang(l: Option<Lang>) {
     OVERRIDE.set(l)
 }
 pub fn lang() -> Lang {
-    OVERRIDE.get().unwrap_or(if LANG.load(Ordering::Relaxed) == 1 { Lang::Zh } else { Lang::En })
+    OVERRIDE.get().unwrap_or_else(|| Lang::of(LANG.load(Ordering::Relaxed)))
 }
 
 /// (key, English, Chinese)
@@ -80,34 +113,231 @@ impl AsRef<str> for Tr {
 /// Look up a key; unknown keys are shown as they are.
 pub fn tr(key: &'static str) -> Tr {
     let t = table().read().unwrap_or_else(|e| e.into_inner());
-    let text = match t.get(key) {
-        Some((en, zh)) => {
-            if lang() == Lang::Zh {
-                zh
-            } else {
-                en
-            }
-        }
-        None => key,
-    };
-    Tr { key, text }
+    Tr { key, text: t.get(key).map_or(key, |(en, zh)| keyed(lang(), key, en, zh)) }
 }
-/// The same in the language that is not shown.
+/// A text that has a key, in a given language: its list may have a word for this one place.
+fn keyed<'a>(l: Lang, key: &str, en: &'a str, zh: &'a str) -> &'a str {
+    match l {
+        Lang::En | Lang::Zh => in_lang(l, en, zh),
+        l => words(l).by_key.get(key).copied().unwrap_or_else(|| in_lang(l, en, zh)),
+    }
+}
+/// The name of a command in the language that is shown, by its id: where one English is a thing here and a verb there ("Split").
+pub fn command<'a>(id: &str, en: &'a str, zh: &'a str) -> &'a str {
+    keyed(lang(), id, en, zh)
+}
+/// The same in another language: Chinese beside English, English beside every other.
 pub fn other(key: &'static str) -> &'static str {
     let t = table().read().unwrap_or_else(|e| e.into_inner());
-    t.get(key).map_or(key, |(en, zh)| if lang() == Lang::Zh { en } else { zh })
+    t.get(key).map_or(key, |(en, zh)| if lang() == Lang::En { zh } else { en })
 }
-/// Translation with `{name}` placeholders.
-pub fn trf(key: &'static str, args: &[(&str, &str)]) -> String {
-    let mut s = tr(key).text.to_string();
-    for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
+/// Of the words of a key in every language, the one that `width` finds widest: a place that is as wide as it is the same in every language
+/// (which tabs stand in a row, whether a choice is a row or a menu), so that paths do not depend on the language. Found once per key.
+pub fn widest(key: &'static str, mut width: impl FnMut(&str) -> f32) -> &'static str {
+    thread_local! { static FOUND: std::cell::RefCell<HashMap<&'static str, &'static str>> = std::cell::RefCell::new(HashMap::new()); }
+    if let Some(w) = FOUND.with_borrow(|f| f.get(key).copied()) {
+        return w;
     }
-    s
+    let t = table().read().unwrap_or_else(|e| e.into_inner());
+    let Some((en, zh)) = t.get(key).copied() else { return key };
+    drop(t);
+    let (mut w, mut most) = (en, f32::MIN);
+    for l in Lang::ALL {
+        let x = keyed(l, key, en, zh);
+        let n = width(x);
+        if n > most {
+            (w, most) = (x, n);
+        }
+    }
+    FOUND.with_borrow_mut(|f| f.insert(key, w));
+    w
 }
-/// Choose between two inline strings.
+/// Translation with `{name}` placeholders. What is filled in stays as it is, in every language: whoever makes a number a text writes it for the
+/// language (`num!`, `NumFmt`), because a text does not say that it is one ("5.1" and "24.12 Christmas" are names).
+pub fn trf(key: &'static str, args: &[(&str, &str)]) -> String {
+    fill(tr(key).text, |k| args.iter().find(|a| a.0 == k).map(|a| a.1))
+}
+/// `text` with what `part` has for its `{…}`; what is filled in is not looked at again.
+pub fn fill<'a>(text: &str, part: impl Fn(&str) -> Option<&'a str>) -> String {
+    let (mut o, mut rest) = (String::with_capacity(text.len() + 16), text);
+    while let Some(i) = rest.find('{') {
+        o += &rest[..i];
+        let hole = rest[i + 1..].find('}').and_then(|j| Some((part(&rest[i + 1..i + 1 + j])?, i + j + 2)));
+        let (own, next) = hole.unwrap_or((&rest[i..i + 1], i + 1));
+        o += own;
+        rest = &rest[next..];
+    }
+    o + rest
+}
+/// A number in a message of the command layer, which says it in English ("1.5", "−0.25 dB", "0.5 to 2", "2.39:1"), as the language writes it.
+/// What is not a number from its first to its last word is a name and stays ("1.5 kick.wav", "0.2.0", "Rec.709").
+pub fn number(v: &str) -> std::borrow::Cow<'_, str> {
+    const UNITS: [&str; 33] = [
+        "%", "×", "x", "°", ":1", "dB", "dBFS", "dBTP", "LUFS", "LU", "Hz", "kHz", "s", "ms", "min", "h", "f", "fps", "px", "pt", "EV",
+        "stops", "nits", "K", "KB", "MB", "GB", "TB", "Mbps", "Mbit/s", "seconds", "frames", "to",
+    ];
+    if !decimal_comma() || !v.contains('.') {
+        return v.into();
+    }
+    let number = |w: &str| {
+        let w = w.trim_start_matches(['+', '-', '−']);
+        let whole = w.trim_start_matches(|c: char| c.is_ascii_digit());
+        let part = whole.strip_prefix('.').map(|p| p.trim_start_matches(|c: char| c.is_ascii_digit()));
+        // (no digits before the point or behind it: no number)
+        let short = whole.len() == w.len() || part.is_some_and(|p| p.len() + 1 == whole.len());
+        let unit = part.unwrap_or(whole);
+        !short && (unit.is_empty() || UNITS.contains(&unit))
+    };
+    let words = || v.split(' ');
+    if words().any(number) && words().all(|w| number(w) || UNITS.contains(&w)) { v.replace('.', ",").into() } else { v.into() }
+}
+/// A text of the interface in the language that is shown, from its English and its Chinese.
 pub fn pick<'a>(en: &'a str, zh: &'a str) -> &'a str {
-    if lang() == Lang::Zh { zh } else { en }
+    in_lang(lang(), en, zh)
+}
+/// A text in a given language, from its English and its Chinese: the other languages find it by its English (and, where one English has
+/// two meanings, by its Chinese too). What a list does not have is shown in English.
+pub fn in_lang<'a>(l: Lang, en: &'a str, zh: &'a str) -> &'a str {
+    match l {
+        Lang::En => en,
+        Lang::Zh => zh,
+        // what Chinese writes as English does is a name that stays (a language by its own name, a codec, a product)
+        _ if en == zh => en,
+        l => words(l).find(en, zh).unwrap_or(en),
+    }
+}
+/// What the list of a language says for an English text (None: it says nothing, or the language is English or Chinese).
+pub fn listed(l: Lang, en: &str, zh: &str) -> Option<&'static str> {
+    match l {
+        Lang::En | Lang::Zh => None,
+        l => words(l).find(en, zh),
+    }
+}
+
+/// The words of one language: English → its own, some of them told apart by their Chinese.
+pub struct Words {
+    by_en: HashMap<&'static str, Vec<(Option<&'static str>, &'static str)>>,
+    /// `§key<TAB>own`: what one place says where the word of its English is too long for it (a short name of 9.3).
+    by_key: HashMap<&'static str, &'static str>,
+}
+impl Words {
+    fn find(&self, en: &str, zh: &str) -> Option<&'static str> {
+        let v = self.by_en.get(en)?;
+        v.iter().find(|x| x.0 == Some(zh)).or_else(|| v.iter().find(|x| x.0.is_none())).or(v.first()).map(|x| x.1)
+    }
+    /// Every English text that the list has.
+    pub fn english(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.by_en.keys().copied()
+    }
+    pub fn len(&self) -> usize {
+        self.by_en.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.by_en.is_empty()
+    }
+    /// Lines `English<TAB>own` or `English<TAB>Chinese<TAB>own`; `\n`, `\t` and `\\` stand for themselves.
+    pub fn parse(text: &'static str) -> Words {
+        fn un(s: &'static str) -> &'static str {
+            if !s.contains('\\') {
+                return s;
+            }
+            let mut o = String::with_capacity(s.len());
+            let mut c = s.chars();
+            while let Some(x) = c.next() {
+                if x != '\\' {
+                    o.push(x);
+                    continue;
+                }
+                match c.next() {
+                    Some('n') => o.push('\n'),
+                    Some('t') => o.push('\t'),
+                    Some(y) => o.push(y),
+                    None => o.push('\\'),
+                }
+            }
+            // a handful of texts with breaks in them, made once for the life of the program
+            Box::leak(o.into_boxed_str())
+        }
+        let mut by_en: HashMap<&'static str, Vec<(Option<&'static str>, &'static str)>> = HashMap::new();
+        let mut by_key = HashMap::new();
+        for line in text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let f: Vec<&'static str> = line.split('\t').collect();
+            let (en, zh, own) = match f[..] {
+                [en, own] => (en, None, own),
+                [en, zh, own] => (en, Some(un(zh)), own),
+                _ => continue,
+            };
+            match en.strip_prefix('§') {
+                Some(key) => _ = by_key.insert(key, un(own)),
+                None => by_en.entry(un(en)).or_default().push((zh, un(own))),
+            }
+        }
+        Words { by_en, by_key }
+    }
+}
+/// The list of a language other than English and Chinese, read when it is first asked for.
+pub fn words(l: Lang) -> &'static Words {
+    static W: [OnceLock<Words>; 5] = [const { OnceLock::new() }; 5];
+    let (i, text) = match l {
+        Lang::Ja => (0, include_str!("words/ja.tsv")),
+        Lang::Ko => (1, include_str!("words/ko.tsv")),
+        Lang::Es => (2, include_str!("words/es.tsv")),
+        Lang::Fr => (3, include_str!("words/fr.tsv")),
+        _ => (4, include_str!("words/de.tsv")),
+    };
+    W[i].get_or_init(|| Words::parse(text))
+}
+
+/// Numbers of the languages that write a decimal comma: "0,5" in Spanish, French and German.
+pub fn decimal_comma() -> bool {
+    matches!(lang(), Lang::Es | Lang::Fr | Lang::De)
+}
+/// Digits as the language writes them: the decimal point of "0.5" becomes a comma where the language has one. Only for what a person reads;
+/// files and agents keep the point.
+pub fn digits(s: String) -> String {
+    if !decimal_comma() || !s.contains('.') {
+        return s;
+    }
+    let b = s.as_bytes();
+    let point = |i: usize| i > 0 && b[i - 1].is_ascii_digit() && b.get(i + 1).is_some_and(u8::is_ascii_digit);
+    s.char_indices().map(|(i, c)| if c == '.' && point(i) { ',' } else { c }).collect()
+}
+/// `format!` for numbers that a person reads, with their units: the decimal point is that of the language. Names are not put into it (they would be
+/// read as numbers): `format!("{name}  {}", num!("{x:.1} dB"))`.
+#[macro_export]
+macro_rules! num {
+    ($($t:tt)*) => { $crate::i18n::digits(format!($($t)*)) };
+}
+/// A moment of the local clock as the language writes it (English and Chinese: "2026-11-24 22:31:00").
+pub fn local_time(unix: i64) -> String {
+    written(&pn_base::sys::local_time(unix))
+}
+/// A moment written "2026-11-24 22:31:00", "2026-11-24 22:31", "2026-11-24" or "11-24 22:31", as the language writes it: Japanese
+/// "2026/11/24 22:31:00", Korean "2026. 11. 24. 22:31:00", Spanish and French "24/11/2026 22:31:00", German "24.11.2026 22:31:00".
+pub fn written(iso: &str) -> String {
+    let l = lang();
+    if matches!(l, Lang::En | Lang::Zh) {
+        return iso.to_string();
+    }
+    let (date, clock) = iso.split_once(' ').map_or((iso, ""), |(d, c)| (d, c));
+    let n: Vec<&str> = date.split('-').collect();
+    let ok = n.iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()));
+    let (y, m, d) = match n[..] {
+        [y, m, d] if ok => (Some(y), m, d),
+        [m, d] if ok => (None, m, d),
+        _ => return iso.to_string(),
+    };
+    let day = match (l, y) {
+        (Lang::Ja, Some(y)) => format!("{y}/{m}/{d}"),
+        (Lang::Ja, None) => format!("{m}/{d}"),
+        (Lang::Ko, Some(y)) => format!("{y}. {m}. {d}."),
+        (Lang::Ko, None) => format!("{m}. {d}."),
+        (Lang::De, Some(y)) => format!("{d}.{m}.{y}"),
+        (Lang::De, None) => format!("{d}.{m}."),
+        (_, Some(y)) => format!("{d}/{m}/{y}"),
+        (_, None) => format!("{d}/{m}"),
+    };
+    if clock.is_empty() { day } else { format!("{day} {clock}") }
 }
 
 /// Strings of the toolkit itself.
@@ -149,7 +379,11 @@ const TOOLKIT: &[Entry] = &[
     ("ui.arm", "Handle", "手柄"),
     ("ui.keep_time", "Only time", "只改时间"),
     ("ui.keep_value", "Only the value", "只改数值"),
-    ("ui.curve_hint", "Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is", "拖动线条拉出一个点 · ⌥ 点按在指针处设定一个点"),
+    (
+        "ui.curve_hint",
+        "Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is",
+        "拖动线条拉出一个点 · ⌥ 点按在指针处设定一个点",
+    ),
     ("ui.curve_other", "press to work on this curve", "按下即编辑这条曲线"),
     ("ui.line_hint", "drag the line to pull a keyframe out of it, ⌥-click sets one", "拖动线条拉出关键帧，⌥ 点按设定关键帧"),
     ("ui.corner", "Corner", "角点"),
@@ -278,5 +512,73 @@ mod tests {
         assert_eq!(tr("nope").text, "nope");
         set_thread_lang(None);
         assert_eq!(Lang::parse("zh-Hans-US"), Some(Lang::Zh));
+        assert_eq!(Lang::parse("fr_CA"), Some(Lang::Fr));
+        assert_eq!(Lang::parse("it"), None);
+        assert!(Lang::ALL.iter().all(|l| Lang::parse(l.code()) == Some(*l)));
+    }
+    #[test]
+    fn numbers_and_dates_follow_the_language() {
+        let want = [
+            (Lang::En, "0.5", "2026-11-24 22:31:00", "11-24 22:31"),
+            (Lang::Zh, "0.5", "2026-11-24 22:31:00", "11-24 22:31"),
+            (Lang::Ja, "0.5", "2026/11/24 22:31:00", "11/24 22:31"),
+            (Lang::Ko, "0.5", "2026. 11. 24. 22:31:00", "11. 24. 22:31"),
+            (Lang::Es, "0,5", "24/11/2026 22:31:00", "24/11 22:31"),
+            (Lang::Fr, "0,5", "24/11/2026 22:31:00", "24/11 22:31"),
+            (Lang::De, "0,5", "24.11.2026 22:31:00", "24.11. 22:31"),
+        ];
+        set_thread_lang(Some(Lang::De));
+        let n: Vec<String> =
+            ["1.5", "−0.25 dB", "2.39:1", "0.5 to 2.5 s", "1.5×", "-8 to 8.5 stops"].iter().map(|v| number(v).into_owned()).collect();
+        assert_eq!(n, ["1,5", "−0,25 dB", "2,39:1", "0,5 to 2,5 s", "1,5×", "-8 to 8,5 stops"]);
+        // names, versions and sentences
+        for v in [
+            "0.2.0",
+            "Rec.709",
+            "12",
+            "a 1.5",
+            "1.5 kick.wav",
+            "24.12 Weihnachten",
+            "2.39 crop",
+            "1.",
+            ".5",
+            "12.mov",
+            "192.168.1.20",
+            "s 1.5.",
+            "to",
+        ] {
+            assert_eq!(number(v), v);
+        }
+        let name = "24.12 Christmas";
+        assert_eq!(
+            (crate::num!("{:.1} dB · {}", -1.5, 2.25), digits("Nr. 5.".into())),
+            ("-1,5 dB · 2,25".to_string(), "Nr. 5.".to_string())
+        );
+        set_thread_lang(Some(Lang::Fr));
+        register(&[("test.db", "{name}: {v} dB {none}", "{name}：{v} dB {none}")]);
+        // a number is written by whoever makes it a text; what is filled in is not looked at again
+        assert_eq!(trf("test.db", &[("v", &crate::num!("{:.1}", 3.5)), ("name", name)]), "24.12 Christmas: 3,5 dB {none}");
+        assert_eq!(trf("test.db", &[("v", "5.1"), ("name", "{v} {")]), "{v} {: 5.1 dB {none}");
+        for (l, num, full, short) in want {
+            set_thread_lang(Some(l));
+            assert_eq!(
+                (digits("0.5".into()).as_str(), written("2026-11-24 22:31:00").as_str(), written("11-24 22:31").as_str()),
+                (num, full, short),
+                "{l:?}"
+            );
+        }
+        set_thread_lang(None);
+    }
+    #[test]
+    fn lists_are_read_by_english_and_chinese() {
+        let w = Words::parse("Clip\tクリップ\nClip\t名称\t名前\nTwo\\nlines\t二\\n行\n§short.clip\tク\n@comp\tx\n");
+        assert_eq!((w.by_key.get("short.clip"), w.find("§short.clip", ""), w.find("@comp", "")), (Some(&"ク"), None, Some("x")));
+        assert_eq!(w.find("Clip", "片段"), Some("クリップ"));
+        assert_eq!(w.find("Clip", "名称"), Some("名前"));
+        assert_eq!(w.find("Two\nlines", ""), Some("二\n行"));
+        assert_eq!(w.find("None", ""), None);
+        set_thread_lang(Some(Lang::Ja));
+        assert_eq!(pick("Nothing listed", "无"), "Nothing listed");
+        set_thread_lang(None);
     }
 }

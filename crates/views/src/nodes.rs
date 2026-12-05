@@ -71,6 +71,18 @@ pub const STRINGS: &[Entry] = &[
     ("nodes.fit", "Fit", "适合"),
     ("nodes.apply_here", "Apply to this node", "应用到此节点"),
     ("nodes.add_after", "Add after this node", "加在此节点之后"),
+    ("nodes.compound", "Compound node", "复合节点"),
+    ("nodes.first_graph", "Graph 1", "节点图 1"),
+    ("nodes.graph", "Graph {n}", "节点图 {n}"),
+    ("nodes.graph_off", "Graph {n} (off)", "节点图 {n}（已关闭）"),
+    ("nodes.layer_down", "Move layer down", "节点层下移"),
+    ("nodes.layer_up", "Move layer up", "节点层上移"),
+    ("nodes.layer_source", "Layer takes the source", "节点层使用源画面"),
+    ("nodes.graph_source", "{name} (source)", "{name}（源）"),
+    ("nodes.layer_remove", "Remove layer", "移除节点层"),
+    ("nodes.layer_switch", "Switch layer on or off", "开关节点层"),
+    ("nodes.up", "Up one level (Esc)", "上一级（Esc）"),
+    ("nodes.graphs", "Graphs", "节点图"),
 ];
 /// Card sizes of C-36 that the layout needs.
 const CARD: Vec2 = Vec2 { x: 104.0, y: 88.0 };
@@ -104,10 +116,16 @@ pub struct Nodes {
     comp: crate::comp::CompGraph,
     /// The graph of the composition is shown.
     composing: bool,
+    /// The graph that is shown of each owner: inside a compound node or of a layer (0: the first one).
+    inside: HashMap<(Id, bool), Id>,
+    /// That graph as the editor draws it, of a grade.
+    scoped: Option<(Arc<Grade>, Id, Arc<Grade>)>,
+    /// The one of this pass.
+    at: Id,
 }
 impl Default for Nodes {
     fn default() -> Self {
-        Nodes { level: Level::Clip, after: false, views: HashMap::new(), thumbs: HashMap::new(), rename: None, place: None, missing: Bg::new("pounce.luts", 1, 256), laid: None, comp: Default::default(), composing: false }
+        Nodes { level: Level::Clip, after: false, views: HashMap::new(), thumbs: HashMap::new(), rename: None, place: None, missing: Bg::new("pounce.luts", 1, 256), laid: None, comp: Default::default(), composing: false, inside: HashMap::new(), scoped: None, at: 0 }
     }
 }
 /// One card of the graph that is shown.
@@ -267,8 +285,11 @@ pub fn glyphs(n: &Node) -> Vec<(&'static str, bool)> {
     let group = |g: &[&str]| s.defs.iter().any(|d| g.contains(&d.group) && set(d.id));
     let c = &n.curves;
     let mut v = vec![];
+    if n.kind == NodeType::Compound {
+        v.push(("compound", false));
+    }
     if n.kind == NodeType::Corrector {
-        if group(&["primary", "wheels", "log", "hdr", "mixer"]) {
+        if group(&["primary", "wheels", "log", "hdr", "mixer", "slice"]) {
             v.push(("wheel", false));
         }
         if [CurveKind::Y, CurveKind::R, CurveKind::G, CurveKind::B].iter().any(|k| !c.get(*k).is_empty()) || group(&["softclip"]) {
@@ -352,6 +373,7 @@ fn build(s: &Session, owner: Id, g: Option<&Grade>, places: &(Laid, bool), missi
             text: match n.kind {
                 NodeType::Transform => transform_text(n),
                 NodeType::Fx => fx_schema(&n.fx).map(schema_name).unwrap_or_default().to_string(),
+                NodeType::Compound => tr("nodes.compound").text.to_string(),
                 _ => String::new(),
             },
             error: lost.then(|| trf("nodes.lut_missing", &[("file", file_name(&n.lut))])),
@@ -469,9 +491,8 @@ fn shared_menu(p: &Project, reason: Option<&str>) -> Menu {
 }
 /// Presets of parts of a node: put onto it, and its own parts kept as one.
 fn preset_menu(windows: bool) -> Menu {
-    let zh = pn_ui::i18n::lang() == pn_ui::i18n::Lang::Zh;
     let all = pn_commands::tools::node_presets::node_presets();
-    let m = all.iter().fold(Menu::new(), |m, p| m.item(&format!("preset:{}", p.name), p.delivered.filter(|_| zh).map_or(p.name.clone(), |d| d.1.into())));
+    let m = all.iter().fold(Menu::new(), |m, p| m.item(&format!("preset:{}", p.name), p.delivered.map_or(p.name.clone(), |d| pn_ui::i18n::pick(d.0, d.1).into())));
     let own: Vec<_> = all.iter().filter(|p| p.delivered.is_none()).collect();
     let m = m.sep().item("presetSave:windows", tr("nodes.keep_windows").text).unavailable((!windows).then(|| tr("nodes.no_windows").text)).item("presetSave:hdr", tr("nodes.keep_zones").text);
     if own.is_empty() { m } else { m.sub(tr("nodes.drop_preset").text, own.iter().fold(Menu::new(), |m, p| m.item(&format!("presetDrop:{}", p.name), p.name.clone()))) }
@@ -500,6 +521,7 @@ fn add_menu(p: &Project, reason: Option<&str>) -> Menu {
     // pictures of the pool: one is the key of a node of its own
     let pics = crate::params::look::pictures_of(p).into_iter().take(40).fold(Menu::new(), |m, (k, n)| m.item(&format!("matte:{k}"), n).unavailable(reason));
     let m = if pics.items.is_empty() { m } else { m.sub(tr("nodes.matte").text, pics) };
+    let m = m.sep().cmd("node.layerAdd");
     if shared.items.is_empty() { m } else { m.sub(tr("nodes.shared").text, shared) }
 }
 impl Nodes {
@@ -512,6 +534,9 @@ impl Nodes {
                 self.after = self.level == Level::GroupAfter;
             }
             self.composing = false;
+        } else if self.level == Level::Clip && s.sub.is_empty() && s.level() == Level::GroupAfter {
+            // photos of a set: what the desk changes is what is shown
+            (self.level, self.after) = (Level::GroupAfter, true);
         }
         if s.sub.iter().last().is_some_and(|o| s.comp_of(o).is_some()) {
             self.composing = true;
@@ -575,7 +600,9 @@ impl Nodes {
                     self.body(ui, s, body, zoomed.take());
                 }
             });
-        let after = side.into_inner() == 1;
+        // (what photos of a set share comes after them)
+        let shared = tab == 2 && before != 2 && s.target_clip().is_some_and(|c| s.set_node(&c).is_some());
+        let after = side.into_inner() == 1 || shared;
         if tab == 3 || before == 3 {
             if tab != before {
                 self.composing = tab == 3;
@@ -608,7 +635,11 @@ impl Nodes {
                         s.set_sub(Obj::Node(o, n));
                     }
                 }
-                _ => s.sub.clear(),
+                // a photo of a set alone: without a node of its own the desk would go on with the set
+                _ => match s.target_clip().filter(|c| s.set_node(c).is_some()) {
+                    Some(c) => s.set_sub(Obj::Node(c.id, c.grade.as_ref().and_then(|g| g.nodes.first()).map_or(0, |n| n.id))),
+                    None => s.sub.clear(),
+                },
             }
         }
         if let Some(c) = chosen.into_inner() {
@@ -617,6 +648,109 @@ impl Nodes {
     }
     fn owner(&self, s: &Session) -> Option<Id> {
         s.level_grade(self.level).map(|x| x.0)
+    }
+    /// The graph of `g` that is drawn: of a layer, or inside a compound node (0: the first one). Where it has more than one graph, a bar of them is drawn
+    /// on top of `area`, which keeps the rest.
+    fn graph_at(&mut self, ui: &mut Ui, s: &mut Session, owner: Id, g: &Arc<Grade>, area: &mut Rect) -> Id {
+        use pn_model::edit::compound as cn;
+        let key = (owner, self.after);
+        let mut at = self.inside.get(&key).copied().filter(|c| g.node(*c).is_some_and(|n| n.kind == NodeType::Compound)).unwrap_or(0);
+        // a node that is chosen is shown where it stands
+        let chosen = s.sub.iter().last().and_then(|o| s.node_of(o)).filter(|(k, n)| *k == owner && *n != 0 && *n != at).map(|x| x.1);
+        if let Some(sc) = chosen.filter(|n| !cn::is_layer(g, *n)).and_then(|n| cn::scope_of(g, n)) {
+            at = sc;
+        }
+        let inner = |s: &Session, at: Id| s.sub.iter().any(|o| s.node_of(o).is_some_and(|(k, n)| k == owner && n != at && cn::scope_of(g, n) == Some(at)));
+        let clip = owner_address(s, owner);
+        let mut up = false;
+        if !g.layers.is_empty() || at != 0 {
+            let bar = area.cut_t(28.0);
+            // the graphs: the first one and the layers over it; the one that holds what is shown is lit
+            let top = std::iter::successors(Some(at), |c| g.node(*c).map(|n| n.inside).filter(|i| *i != 0)).last().unwrap_or(0);
+            let names: Vec<String> = std::iter::once(tr("nodes.first_graph").text.to_string())
+                .chain(g.layers.iter().enumerate().map(|(i, l)| {
+                    let n = (i + 2).to_string();
+                    let name = match g.node(*l) {
+                        Some(x) if !x.enabled => trf("nodes.graph_off", &[("n", &n)]),
+                        Some(x) if !x.label.is_empty() => x.label.clone(),
+                        _ => trf("nodes.graph", &[("n", &n)]),
+                    };
+                    if g.node(*l).is_some_and(cn::takes_source) { trf("nodes.graph_source", &[("name", &name)]) } else { name }
+                }))
+                .collect();
+            let keys: Vec<String> = (0..names.len()).map(|i| format!("graph{i}")).collect();
+            let seg: Vec<Choice> = names.iter().zip(&keys).map(|(n, k)| Choice::new(k, n)).collect();
+            let was = g.layers.iter().position(|l| *l == top).map_or(0, |i| i + 1);
+            let mut i = was;
+            let w = Segmented::width(ui, &seg).min(bar.w - 120.0).max(60.0);
+            Segmented::new(crate::desk::cap("nodes.graphs"), &seg).at(rect(bar.x + 8.0, bar.y + 4.0, w, bar.h - 8.0)).show(ui, &mut i);
+            if i != was {
+                at = if i == 0 { 0 } else { g.layers[i - 1] };
+                // (the layer is the subject: its blend and opacity are in the inspector)
+                match at {
+                    0 => s.sub.clear(),
+                    l => s.set_sub(Obj::Node(owner, l)),
+                }
+            }
+            let mut x = bar.x + 16.0 + w;
+            let add = Button::cmd("node.layerAdd").icon("plus").small().ghost().at(rect(x, bar.y + 4.0, 24.0, bar.h - 8.0)).show(ui);
+            x += 28.0;
+            if add.clicked {
+                ui.run("node.layerAdd");
+            }
+            if let Some(l) = g.layers.get(i.wrapping_sub(1)).copied().filter(|_| i > 0) {
+                let b = Button::new("···##layer").small().ghost().at(rect(x, bar.y + 4.0, 28.0, bar.h - 8.0)).show(ui);
+                x += 32.0;
+                let source = g.node(l).is_some_and(cn::takes_source);
+                let m = Menu::new().item("down", tr("nodes.layer_down").text).item("up", tr("nodes.layer_up").text).item("switch", tr("nodes.layer_switch").text).item("source", tr("nodes.layer_source").text).checked(source).sep().item("remove", tr("nodes.layer_remove").text);
+                if let Some(c) = ui.menu_button(&b, move || m) {
+                    let place = |d: i64| json!({"op": "layer", "clip": clip, "node": l, "index": (i as i64 + 1 + d).clamp(2, g.layers.len() as i64 + 1)});
+                    let on = g.node(l).is_some_and(|n| n.enabled);
+                    let (args, name) = match c.as_str() {
+                        "down" => (place(-1), tr("nodes.layer_down").text),
+                        "up" => (place(1), tr("nodes.layer_up").text),
+                        "source" => (json!({"op": "set", "clip": clip, "node": l, "values": {"source": !source}}), tr("nodes.layer_source").text),
+                        "switch" => (json!({"op": "set", "clip": clip, "node": l, "values": {"enabled": !on}}), tr("nodes.layer_switch").text),
+                        _ => (json!({"op": "remove", "clip": clip, "node": l}), tr("nodes.layer_remove").text),
+                    };
+                    let mut args = args;
+                    args["label"] = json!(format!("{name} · {}", s.name(&s.settle(Obj::Clip(owner)))));
+                    s.run(ui, "grade_node", args);
+                }
+            }
+            // inside a compound node: the way back
+            if g.node(at).is_some_and(|n| !cn::is_layer(g, n.id)) {
+                let name = g.node(at).map(|n| if n.label.is_empty() { format!("{} {at}", tr("nodes.compound").text) } else { n.label.clone() }).unwrap_or_default();
+                let text = format!("‹ {name}##up");
+                let b = Button::new(text.as_str()).small().ghost().at(rect(x, bar.y + 4.0, (bar.x + bar.w - x - 8.0).max(40.0), bar.h - 8.0)).show(ui);
+                ui.tooltip(&b, tr("nodes.up").text, None, None);
+                up = b.clicked;
+            }
+        }
+        // Esc: one level up, to the compound node that was open (a node of its graph that is chosen is let go first)
+        if up || at != 0 && !cn::is_layer(g, at) && !inner(s, at) && ui.command("selection.up") {
+            let c = at;
+            at = g.node(c).map_or(0, |n| n.inside);
+            s.set_sub(Obj::Node(owner, c));
+            ui.relayout();
+        }
+        self.inside.insert(key, at);
+        self.at = at;
+        at
+    }
+    /// The graph of `at` as the editor draws it: the grade itself where that is all of it.
+    fn scope(&mut self, g: &Arc<Grade>, at: Id) -> Arc<Grade> {
+        if at == 0 && g.is_flat() {
+            return g.clone();
+        }
+        if let Some((k, a, x)) = &self.scoped {
+            if Arc::ptr_eq(k, g) && *a == at {
+                return x.clone();
+            }
+        }
+        let x = Arc::new(pn_model::edit::compound::part(g, at));
+        self.scoped = Some((g.clone(), at, x.clone()));
+        x
     }
     fn body(&mut self, ui: &mut Ui, s: &mut Session, area: Rect, zoom: Option<f64>) {
         let Some((owner, grade)) = s.level_grade(self.level) else {
@@ -637,7 +771,10 @@ impl Nodes {
             }
             return;
         }
-        let g: Arc<Grade> = grade.unwrap_or_default();
+        let full: Arc<Grade> = grade.unwrap_or_default();
+        let mut area = area;
+        let at = self.graph_at(ui, s, owner, &full, &mut area);
+        let g: Arc<Grade> = self.scope(&full, at);
         let now = (ui.time() / 5.0) as u64;
         let waker = ui.waker();
         let shown = {
@@ -663,7 +800,7 @@ impl Nodes {
             .cards
             .iter()
             .map(|c| {
-                let n = c.node.as_ref().filter(|n| matches!(n.kind, NodeType::Corrector | NodeType::Fx))?;
+                let n = c.node.as_ref().filter(|n| matches!(n.kind, NodeType::Corrector | NodeType::Fx | NodeType::Compound))?;
                 if let Some(v) = seen {
                     let r = v.view.rect(area, rect(c.pos.x, c.pos.y, CARD.x, CARD.y));
                     if !r.overlaps(&area) {
@@ -687,7 +824,7 @@ impl Nodes {
                     None if i == 0 => CardKind::Source,
                     None => CardKind::Output,
                     Some(n) => match n.kind {
-                        NodeType::Corrector | NodeType::Fx => CardKind::Full { thumb: pic.as_ref(), glyphs: &c.glyphs },
+                        NodeType::Corrector | NodeType::Fx | NodeType::Compound => CardKind::Full { thumb: pic.as_ref(), glyphs: &c.glyphs },
                         NodeType::Parallel => CardKind::Mixer { icon: "node_parallel", inputs: n.inputs.len() + 1, numbered: false },
                         NodeType::Layer => CardKind::Mixer { icon: "node_layer", inputs: n.inputs.len() + 1, numbered: true },
                         NodeType::Splitter => CardKind::Splitter,
@@ -791,6 +928,13 @@ impl Nodes {
                     let l = g.node(n).map(|n| n.label.clone()).unwrap_or_default();
                     self.rename = Some((n, l, true));
                 }
+                // a compound node opens: its graph is shown, one level down
+                ItemEvent::Open(Obj::Node(k, n)) if g.node(n).is_some_and(|x| x.kind == NodeType::Compound) => {
+                    self.inside.insert((owner, self.after), n);
+                    let inner = full.node(n).map_or(0, |x| x.output);
+                    s.set_sub(Obj::Node(k, if inner != 0 { inner } else { n }));
+                    ui.relayout();
+                }
                 ItemEvent::Open(Obj::Node(k, n)) => {
                     let first = s.node(k, n).map(|n| n.schema()).unwrap_or(schemas::node()).defs.first();
                     if let Some(d) = first {
@@ -842,7 +986,11 @@ impl Nodes {
                     if let Some(w) = replaces.map(|w| &shown.wires[w]).filter(|w| w.1 != to) {
                         ops.push(json!({"tool": "grade_node", "args": self.cut(&shown, &clip, w)}));
                     }
-                    ops.push(json!({"tool": "grade_node", "args": {"op": "connect", "clip": clip, "from": id_at(from.0), "to": id_at(to.0), "input": if to.1 == KEY_PORT { 0 } else { to.1 }, "key": to.1 == KEY_PORT}}));
+                    let mut c = json!({"op": "connect", "clip": clip, "from": id_at(from.0), "to": id_at(to.0), "input": if to.1 == KEY_PORT { 0 } else { to.1 }, "key": to.1 == KEY_PORT});
+                    if self.at != 0 {
+                        c["graph"] = json!(self.at);
+                    }
+                    ops.push(json!({"tool": "grade_node", "args": c}));
                     s.run(ui, "batch", json!({"ops": ops, "label": format!("{} · {who}", tr("nodes.connect"))}));
                 }
                 GraphAct::Disconnect(w) if real => {
@@ -861,7 +1009,10 @@ impl Nodes {
                 }
                 GraphAct::Insert { node, wire } if real => {
                     let w = &shown.wires[wire];
-                    let a = json!({"op": "insert", "clip": clip, "node": id_at(node), "from": id_at(w.0.0), "to": id_at(w.1.0), "input": w.1.1, "label": format!("{} · {who}", tr("nodes.insert"))});
+                    let mut a = json!({"op": "insert", "clip": clip, "node": id_at(node), "from": id_at(w.0.0), "to": id_at(w.1.0), "input": w.1.1, "label": format!("{} · {who}", tr("nodes.insert"))});
+                    if self.at != 0 {
+                        a["graph"] = json!(self.at);
+                    }
                     s.run(ui, "grade_node", a);
                 }
                 _ => {}
@@ -887,6 +1038,8 @@ impl Nodes {
                     .sub(tr("nodes.presets").text, preset_menu(s.node_of(&o).and_then(|(k, n)| s.node(k, n)).is_some_and(|n| !n.windows.is_empty())))
                     .sep()
                     .cmds(&["node.extract", "node.swap", "node.compare", "node.key", "curve.key"])
+                    .sep()
+                    .cmds(&["node.compound", "node.decompose"])
                     .sep()
                     .cmds(&["node.share", "node.unlink", "node.lock", "node.uses"])
                     .sep()
@@ -965,6 +1118,9 @@ impl Nodes {
     /// The command that takes a wire away.
     fn cut(&self, shown: &Shown, clip: &str, w: &(Port2, Port2, String)) -> Value {
         let mut a = json!({"op": "disconnect", "clip": clip, "to": shown.cards[w.1.0].id, "input": if w.1.1 == KEY_PORT { 0 } else { w.1.1 }, "key": w.1.1 == KEY_PORT});
+        if self.at != 0 {
+            a["graph"] = json!(self.at);
+        }
         // the output is of a graph, and a group has two
         if let Some(n) = shown.cards.iter().map(|c| c.id).find(|i| *i != 0) {
             a["node"] = json!(n);
@@ -1089,7 +1245,9 @@ impl Nodes {
     fn add(&mut self, ui: &mut Ui, s: &mut Session, what: &str, place: Option<Place>) {
         let Some((owner, g)) = s.level_grade(self.level) else { return };
         let clip = owner_address(s, owner);
-        let after = s.target_node().filter(|t| t.0 == owner).map(|t| t.1).filter(|n| *n != 0).or_else(|| g.as_ref().map(|g| g.output)).unwrap_or(0);
+        let at = self.at;
+        let here = |n: &Id| g.as_ref().is_some_and(|g| pn_model::edit::compound::scope_of(g, *n) == Some(at) && !pn_model::edit::compound::is_layer(g, *n));
+        let after = s.target_node().filter(|t| t.0 == owner).map(|t| t.1).filter(|n| *n != 0 && here(n)).or_else(|| g.as_ref().map(|g| pn_model::edit::compound::output_of(g, at))).unwrap_or(0);
         let label = |ui: &Ui, id: &str| ui.cmds.label(id);
         let (kind, fx, how, name) = match what {
             "node.add" => ("corrector", None, "serial", label(ui, "node.add")),
@@ -1102,6 +1260,9 @@ impl Nodes {
                 let mut ops = vec![json!({"tool": "grade_node", "args": {"op": "add", "clip": clip, "kind": "splitter", "after": after}})];
                 if after == 0 {
                     ops[0]["args"].as_object_mut().map(|o| o.remove("after"));
+                }
+                if at != 0 {
+                    ops[0]["args"]["graph"] = json!(at);
                 }
                 ops.push(json!({"tool": "grade_node", "args": {"op": "add", "clip": clip, "kind": "combiner", "after": "$0.node"}}));
                 let at = g.as_ref().and_then(|g| g.node(after)).map_or(vec2(0.0, 0.0), |n| vec2(n.pos[0], n.pos[1]));
@@ -1162,6 +1323,9 @@ impl Nodes {
         // (behind the source there is nothing that says which graph of a group is meant)
         if after != 0 {
             a["node"] = json!(after);
+        }
+        if self.at != 0 {
+            a["graph"] = json!(self.at);
         }
         if let Some(f) = fx {
             a["fx"] = json!(f);

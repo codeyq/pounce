@@ -89,22 +89,25 @@ pub fn save(p: &Preset, replace: bool) -> Result<PathBuf> {
     let f = file_of(&p.name)?;
     ensure!(replace || !f.exists(), "a preset of an ingest is called '{}' already; overwrite=true replaces it", p.name.trim());
     std::fs::create_dir_all(folder())?;
-    write_atomic(&f, &serde_json::to_vec_pretty(&json!({MARK: 1, "values": p.values}))?)?;
+    write_own(&f, &serde_json::to_vec_pretty(&json!({MARK: 1, "values": p.values}))?, Taken::said(replace))?;
     Ok(f)
 }
-/// It is taken off the list and kept, until another one of its name is removed.
+/// It is taken off the list and kept; what was removed before under its name stays beside it.
 pub fn remove(name: &str) -> Result<()> {
     get(name)?;
     let to = removed(name)?;
     std::fs::create_dir_all(to.parent().context("no folder")?)?;
-    std::fs::rename(file_of(name)?, to)?;
+    if std::fs::symlink_metadata(&to).is_ok() {
+        sys::rename_new(&to, &crate::job::free_path(&to))?
+    }
+    sys::rename_new(&file_of(name)?, &to)?;
     Ok(())
 }
 pub fn restore(name: &str) -> Result<Preset> {
     let (from, to) = (removed(name)?, file_of(name)?);
     ensure!(from.is_file(), "no preset of an ingest that was removed is called '{name}'");
     ensure!(!to.exists(), "a preset of an ingest is called '{name}' again");
-    std::fs::rename(from, &to)?;
+    sys::rename_new(&from, &to)?;
     read(&to)
 }
 /// Every word that a pattern has is one that there is.

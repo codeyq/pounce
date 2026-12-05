@@ -155,6 +155,10 @@ pub fn nodes(g: &Arc<Grade>) -> Nodes {
         if c.nodes.len() > 64 {
             c.nodes.clear();
         }
+        // (of the graph that is drawn: a compound node is what comes out of it)
+        let whole = g;
+        let f = pn_model::edit::compound::flat(whole);
+        let g: &Grade = &f;
         let own: HashMap<Id, u64> = g
             .nodes
             .iter()
@@ -174,8 +178,12 @@ pub fn nodes(g: &Arc<Grade>) -> Nodes {
             }
             out.insert(id, h);
         }
+        for n in whole.nodes.iter().filter(|n| n.kind == NodeType::Compound) {
+            let h = out.get(&pn_model::edit::compound::comes_out(whole, n.id)).copied().unwrap_or(0);
+            out.insert(n.id, h);
+        }
         let out = Arc::new(out);
-        c.nodes.insert(key, (g.clone(), out.clone()));
+        c.nodes.insert(key, (whole.clone(), out.clone()));
         out
     })
 }

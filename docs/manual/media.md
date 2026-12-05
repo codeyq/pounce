@@ -7,6 +7,7 @@
 - `⌘I` (Import media), or drop files and folders on the window. Files stay where they are; folders become bins. What is refused is named with its reason.
 - Numbered pictures are stills. Import as sequence makes one clip of them, and Stills as one clip of those that are in the Pool already. OpenEXR and DPX in numbers, CinemaDNG that says its rate or timecode, and photographs taken at equal intervals, are one clip by themselves.
 - Recordings that a camera wrote in several files are one item ([Formats and cameras](formats.md)).
+- **Still being written** (Inspector, Files): a transport stream, an MXF file or a fragmented MP4 that a recorder or a copy is still writing. Its length and pictures follow what is written, every second, without being told as another file; a picture at the end of a transport stream that may not be whole yet waits for the next one. Switch it off when the file is complete, and all of it is read.
 - **Watch folder** (File, Import): what is written into this folder from now on is imported, each file once, when it has not changed for two seconds and is there to its end. Files that do not say how long they are are waited for longer (transport streams and AAC five seconds, others half a minute), and what is written into them later comes to the same item. `pounce call media_import` with `watch` lists what waits and why. The same command ends it.
 
 ## Copying cards
@@ -23,6 +24,16 @@ pounce call media_manage '{"op":"ingest","preset":"Two disks","paths":["/Volumes
 
 Picking from the photo library of the system is not there.
 
+## Recording the screen and cameras
+
+Record screen and camera (menu Pounce) records screens, windows, cameras, a microphone and the sound of the Mac at the same time, up to four pictures, each into a file of its own. It is off until you switch it on in Settings, Connections, Screen and camera recording.
+
+1. In the section Screen and camera recording of the settings, tick what is recorded. macOS asks for its permissions: Ask macOS for the screen, Ask macOS for cameras.
+2. Press Record, or use the command. The bottom bar says that a recording is running.
+3. Stop puts the files into the bin Recordings, or with Onto the timeline at the playhead on the timeline as well. They lie in the folder `Recordings` beside the project. Discard keeps nothing.
+
+Pictures are H.265 of 25 to 60 frames a second. Only you can begin a recording: agents and control surfaces cannot.
+
 ## What is known of a recording
 
 ![The Pool as a table, and what the camera wrote](images/metadata.jpg)
@@ -30,6 +41,7 @@ Picking from the photo library of the system is not there.
 - The Inspector, tab Metadata, shows what the camera wrote: camera, lens, recording format, shutter, white balance, ISO and so on, as far as the file has it.
 - A recording that the camera made upright or upside down is shown as it was meant. Rotation turns it further. Stabilising, tracking, masks and faces look at the picture as it is shown; what an earlier version measured of a turned recording has to be measured again.
 - **Fields of one's own** (Inspector of the project): text, number, date, choice or checkbox. They are filled in for one or several items in the Inspector, and are found (`field:mood=calm`), burned in and used in names (`{mood}`) like the others.
+- **Timecode from LTC** (Media, Analyse): where a channel of the sound carries LTC (a timecode box on the microphone input of a camera, or a channel of a recorder), it becomes the start timecode of the item, at every rate from 23.976 to 60 and drop frame. Places where the code could not be read or jumps are named. Code of another rate than the pictures is not taken; the message says why.
 - **Export metadata** (File, Save) writes a list (CSV), **Import metadata** (File, Import) reads one: its rows are matched by file, name, timecode or reel, and what would change is shown before anything is written. Rows that fit nothing are named.
 
 ## Bins
@@ -49,7 +61,7 @@ pounce call shared_bin '{"op":"use","bin":"Music"}' -p other.pounce
 
 ## Finding
 
-The search of the Pool takes words, and fields such as `cam:zf`, `space:nlog`, `used:0`, `rating`, `date`, `take:3`, `person:Anna`. What Pounce finds in the pictures is written there when you ask for it; everything is measured on this Mac.
+The search of the Pool takes words, and fields such as `cam:zf`, `space:nlog`, `used:0`, `rating`, `date`, `take:3`, `person:Anna`. With items chosen, `1` to `5` give stars and `6` to `9` a label. What Pounce finds in the pictures is written there when you ask for it; everything is measured on this Mac.
 
 | What | How |
 |---|---|
@@ -74,17 +86,11 @@ pounce call media_analyze '{"op":"faces","ids":["media:1","media:2"],"names":{"1
 
 Detect scenes finds the cuts and dissolves of a movie and shows them in a list, with a sensitivity; every one can be left out. Subclips of scenes makes an item of each scene, Timeline of scenes a timeline that is cut there. Split at scenes does the same to a clip on the timeline.
 
-## Photographs
+## Photos and layered pictures
 
-- **New album of photos** (menu of media items) makes an album: a timeline in which every photo is a clip of its own size. Grades, versions, comparing and the lightbox work on it as on film.
-- Crop, straighten and the shapes of a crop, ratings, labels and keywords of many at a time, and the export of many files with their sizes, formats and what they say are commands:
+Photos have a page of their own: [Photos](photos.md).
 
-```sh
-pounce call photo '{"op":"edit","ids":["media:3"],"values":{"aspect":"4:5","straighten":1.5,"exposure":0.4}}' -p set.pounce
-pounce call photo '{"op":"export","album":"Wedding","folder":"~/Out","format":"jpeg","within":{"long":3000}}' -p set.pounce
-```
-
-- Photos are developed at the size of their files. An export has the pixels of the file and what its album shows over them (effects of the album and its track, adjustment clips, titles). A TIFF or PSD with layers becomes a stack of clips with **Split layers** (menu Clip); what a layer cannot keep is named, and how far the stack is from the flattened picture; where the stack looks different, the layers that show there are named. Documents in CMYK or Lab, and documents whose flattened picture differs from the stack mostly where no layer is, are not split. A PSD saved without its flattened picture is drawn from its layers. A grey document is shown by the tone curve of its profile.
+A TIFF or PSD with layers becomes a stack of clips with **Split layers** (menu Clip); what a layer cannot keep is named, and how far the stack is from the flattened picture; where the stack looks different, the layers that show there are named. Documents in CMYK or Lab, and documents whose flattened picture differs from the stack mostly where no layer is, are not split. A PSD saved without its flattened picture is drawn from its layers. A grey document is shown by the tone curve of its profile.
 
 ## 360 video, both eyes, depth
 
@@ -95,7 +101,7 @@ pounce call photo '{"op":"export","album":"Wedding","folder":"~/Out","format":"j
 ## Proxies and copies
 
 - Create proxies, Attach proxies, Remove proxies; Use proxies (`⌥⌘P`) switches them on and off. Copies that the camera made are used when they hold the same frames.
-- Transcode makes ProRes copies, for example of recordings of variable rate.
+- Transcode makes ProRes copies with every sound track of the recording, for example of recordings of variable rate.
 - **Optimised media** are copies of full size in ProRes that are used while playing only, with proxies switched off too. They lie in the cache, and are not used any more when the recording changes; recordings with transparency have none. Without `ids` they are made of what is hard to play on this Mac:
 
 ```sh

@@ -106,11 +106,11 @@ pub fn render_volume(s: &Session) -> PathBuf {
 pub fn bytes(n: u64) -> String {
     let g = n as f64 / 1e9;
     if g >= 1000.0 {
-        format!("{:.1} TB", g / 1000.0)
+        pn_ui::num!("{:.1} TB", g / 1000.0)
     } else if g >= 10.0 {
         format!("{g:.0} GB")
     } else if g >= 1.0 {
-        format!("{g:.1} GB")
+        pn_ui::num!("{g:.1} GB")
     } else if n >= 1_000_000 {
         format!("{:.0} MB", n as f64 / 1e6)
     } else {

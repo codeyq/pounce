@@ -73,7 +73,7 @@ pub fn paint(ui: &mut Ui, s: &Session, axis: Axis, q: &Sequence, pic: &Pic) {
 }
 fn words(g: &Guide, size: Vec2) -> String {
     let l = if g.upright { size.x } else { size.y };
-    format!("{:.1} px {:.2} %", g.at * l, g.at * 100.0)
+    num!("{:.1} px {:.2} %", g.at * l, g.at * 100.0)
 }
 fn place(ui: &Ui, pic: &Pic, upright: bool, at: f32, h: f32) -> Rect {
     if upright {
@@ -194,7 +194,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, axis: Axis, q: &Sequence, pic: &Pic) -
         if !gone {
             ui.draw.rect(r, t.accent);
             let l = if d.upright { pic.size.x } else { pic.size.y };
-            let say = if pct { format!("{:.2} %", d.at * 100.0) } else { format!("{:.0}", d.at * l) };
+            let say = if pct { num!("{:.2} %", d.at * 100.0) } else { format!("{:.0}", d.at * l) };
             ui.plate(m.x + 12.0, m.y + 12.0, &say, N11);
         }
         s.viewer.guide = Some(d);

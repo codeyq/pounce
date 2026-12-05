@@ -9,10 +9,14 @@ const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 fn every_field_is_documented() {
     let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/PROJECT_FORMAT.md")).unwrap();
     // what stands in backticks, taken apart into words
-    let words: std::collections::HashSet<&str> = doc.split('`').skip(1).step_by(2).flat_map(|s| s.split(|c: char| !(c.is_alphanumeric() || c == '_'))).collect();
+    let words: std::collections::HashSet<&str> =
+        doc.split('`').skip(1).step_by(2).flat_map(|s| s.split(|c: char| !(c.is_alphanumeric() || c == '_'))).collect();
     let missing: Vec<&str> = pn_model::foreign::field_names().into_iter().filter(|n| !words.contains(n)).collect();
     assert!(missing.is_empty(), "docs/PROJECT_FORMAT.md does not mention {missing:?}");
-    assert!(doc.contains(&format!("| `version`, `minor` | {}, {} |", pn_model::FORMAT, pn_model::FORMAT_MINOR)), "the version in the document");
+    assert!(
+        doc.contains(&format!("| `version`, `minor` | {}, {} |", pn_model::FORMAT, pn_model::FORMAT_MINOR)),
+        "the version in the document"
+    );
 }
 /// Timelines are written beside a tree of values of the rest: byte for byte what the whole tree is.
 #[test]
@@ -69,4 +73,86 @@ fn earlier_files_open_and_settle() {
         n += 1;
     }
     assert!(n >= 2, "{n} fixtures");
+}
+/// Every field has the minor version that it came with: what the types have and the published version before had not stands in the row of that version in
+/// the table of earlier forms. (`fields-1.6.txt`: `foreign::field_names` of the version that wrote 1.6.)
+#[test]
+fn every_new_field_has_its_version() {
+    let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/PROJECT_FORMAT.md")).unwrap();
+    let row = doc.lines().find(|l| l.starts_with("| 1.6 |")).expect("a row of 1.6");
+    let said: std::collections::BTreeSet<&str> = row.split('|').nth(2).unwrap().split('`').skip(1).step_by(2).collect();
+    let before = std::fs::read_to_string(Path::new(DIR).join("fields-1.6.txt")).unwrap();
+    let before: std::collections::BTreeSet<&str> = before.lines().collect();
+    let now = pn_model::foreign::field_names();
+    let new: Vec<&str> = now.iter().filter(|n| !before.contains(*n)).copied().collect();
+    assert!(new.len() > 5 && new.iter().all(|n| said.contains(n)), "the row of 1.6 says {said:?}, new are {new:?}");
+    let none: Vec<&&str> = said.iter().filter(|n| !now.contains(*n)).collect();
+    assert!(none.is_empty(), "fields that are not there: {none:?}");
+    assert_eq!(pn_model::FORMAT_MINOR, 7, "a list and a row of the version that was published");
+}
+/// Files before minor version 7 had recordings of a sound field folded down: those that clips use are named once, when the file is opened, until it is saved.
+#[test]
+fn sound_fields_of_before_are_named() {
+    use pn_model::*;
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fields-of-before");
+    std::fs::create_dir_all(&d).unwrap();
+    let mut p = Project::default();
+    // a sound field beside stereo, of which the stereo is heard; the field of another one; a field of a recording that no clip uses
+    let mut add = |n: &str, layouts: &[&str]| {
+        let audio = layouts
+            .iter()
+            .map(|l| AudioStream {
+                layout: (*l).into(),
+                channels: if *l == "stereo" { 2 } else { 4 },
+                sample_rate: 48000,
+                ..Default::default()
+            })
+            .collect();
+        p.add_media(MediaItem {
+            name: n.into(),
+            path: d.join(n).to_string_lossy().into(),
+            offline: true,
+            info: MediaInfo { audio, ..Default::default() },
+            ..Default::default()
+        })
+    };
+    let (phone, field, _) =
+        (add("phone.mov", &["stereo", "ambisonic 1"]), add("field.wav", &["ambisonic 1 b-format"]), add("unused.wav", &["ambisonic 1"]));
+    let clip = |p: &mut Project, media, stream, start: i64| {
+        std::sync::Arc::new(Clip {
+            id: p.new_id(),
+            media,
+            stream,
+            start: pn_base::Time::SECOND * start,
+            dur: pn_base::Time::SECOND,
+            ..Default::default()
+        })
+    };
+    let clips = vec![clip(&mut p, phone, 0, 0), clip(&mut p, field, 0, 1)];
+    let id = p.new_id();
+    let s = p.add_sequence(Sequence {
+        audio: vec![std::sync::Arc::new(Track { id, kind: TrackKind::Audio, clips, ..Default::default() })],
+        ..Default::default()
+    });
+    let said = |p: &Project, minor: u32| {
+        let mut v: serde_json::Value = serde_json::from_str(&project_bytes(p, None).unwrap()).unwrap();
+        v["minor"] = serde_json::json!(minor);
+        project_from_str(&v.to_string(), None)
+            .unwrap()
+            .foreign
+            .notes
+            .iter()
+            .filter(|n| n.contains("sound field"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(said(&p, 7).is_empty(), "a file of now");
+    let n = said(&p, 6);
+    assert!(n.len() == 1 && n[0].starts_with("1 recording(s) of a sound field") && n[0].ends_with(&format!(": media:{field}")), "{n:?}");
+    // the field of the phone is chosen
+    let q = p.seq_mut(s).unwrap();
+    let t = std::sync::Arc::make_mut(&mut q.audio[0]);
+    std::sync::Arc::make_mut(&mut t.clips[0]).stream = 1;
+    let n = said(&p, 3);
+    assert!(n.len() == 1 && n[0].starts_with("2 recording(s)"), "{n:?}");
 }

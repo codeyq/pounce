@@ -1,0 +1,8 @@
+"NSSpeechRecognitionUsageDescription" = "在本机把录音转写为文字，用于字幕和文本剪辑";
+"NSCameraUsageDescription" = "录制摄像头到素材箱";
+"NSScreenCaptureUsageDescription" = "录制屏幕到素材箱";
+"NSLocalNetworkUsageDescription" = "连接已允许的 OSC 设备与远程智能体";
+"NSMicrophoneUsageDescription" = "录制旁白和声音到时间线";
+"NSMotionUsageDescription" = "用耳机听声场时，随头部转动声音";
+"Pounce Project" = "Pounce 项目";
+"Media" = "媒体";

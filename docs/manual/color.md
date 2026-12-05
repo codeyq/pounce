@@ -35,6 +35,8 @@ Pounce reads the recording format from what the camera wrote into the file and s
 
 There are also Canon, Panasonic, Fujifilm, ARRI, Blackmagic, RED, Leica, GoPro, Insta360, Samsung, Xiaomi, OPPO and Kinefinity spaces; `pounce call color_manage '{"op":"spaces"}'` lists all. A space of your own is made from primaries and a curve, or from a 1D LUT, with Import colour space.
 
+Pictures of digital cinema (JPEG 2000 of DCP, X'Y'Z' of SMPTE ST 428-1) are in the space DCDM X'Y'Z': CIE XYZ with gamma 2.6, white at 48 cd/m². They are converted like any other display picture, with their colours as they are (no white is adapted). DCDM X'Y'Z' is also an output.
+
 Exposure in the pipeline is exposure of the camera, before everything else: a stop there is a stop of light.
 
 ### Logs without a published formula
@@ -71,6 +73,8 @@ A grade is a graph of nodes; each takes the picture of the one before it. `⌥N`
 - In the tab Key: Node space makes a node work on the numbers of another space or of Lab, Channel 1 to 3 choose which channels it changes, Key is transparency shows the picture below wherever the key of the node is not.
 - The tab Timeline is a grade over everything, the tab Group one before and after the clips of a group, the tab Composition the graph of a [composition](compositions.md).
 - **Shared nodes**: Share node makes one node of several clips, in any timeline: a change in one is a change in all; on or off, the place in the graph and the wires are each clip's own. Lock shared node holds it, Unlink shared node makes it the clip's own again, Select clips with this node shows where it stands. Nodes of groups and timelines are shared already.
+- **Compound nodes**: Make compound node puts the chosen nodes into one with a graph of its own; the picture stays. A double press opens it, `⎋` goes back up, Decompose compound node puts its nodes back.
+- **Node layers**: Add node layer gives a clip further graphs, up to eight, in the bar over the graph. They work one after the other: a new layer goes on from what is below it and changes nothing until you grade in it. Its key, blend and opacity say how much of it is seen; `···` moves it, switches it off or lets it begin with the source instead.
 - **Node presets** keep windows or HDR zones for all projects (menu of a node); some come with Pounce.
 - `⌘C` `⌘V` copy a node; `⌥⌘V` (Paste onto) asks which of the copied things are wanted. `;` takes over the grade of the clip before, `⇧;` the one of two clips back.
 - A middle press on a shot gives its grade to the selected clips. Ripple change gives the last change of a grade to other clips, as the same values, as an offset or as a percentage.
@@ -87,7 +91,7 @@ A grade is a graph of nodes; each takes the picture of the one before it. `⌥N`
 
 - **Sizing**: position, zoom, rotation, pitch, yaw and flips in five places. Input sizes the picture inside its own frame, Edit is the transform of the clip, Node works in one node (Key moves too takes its key with it), Output sizes the finished picture and can blank its edges, Reference sizes the still that you compare with. They apply in this order; subtitles lie on the blanked picture. Presets fit every place, Keep as preset makes one of your own.
 - **Warper**: a plane of hue and saturation, or of chroma and lightness. Pull takes a colour elsewhere and what is near goes along, a press makes a pin that stays, `⌫` removes the chosen point. What would fold over is held back, and the panel says how far it goes.
-- **Color slice**: seven hues (red, skin, yellow, green, cyan, blue, magenta), each with density, saturation, hue, centre and softness. More saturation makes a colour darker, as dyes do; greys stay.
+- **Color slice**: eight hues (red, skin, yellow, green, cyan, blue, purple, magenta), each with density, saturation, hue, centre and softness. More saturation makes a colour darker, as dyes do; greys stay.
 - **Keyframes**: every parameter has them. Keyframe the curves and Keyframe the outline hold the shape of that moment, Keyframe the node holds everything that the node has set. While curves or an outline have keyframes, a pull makes one at the playhead.
 
 ## Qualifier
@@ -196,7 +200,8 @@ Thumbnails of clips and the handles in the viewer show a clip without its trim.
 - Gamut limit keeps the colours of a wider output inside P3 or Rec.709. White of the picture shows it with the white D60 or DCI.
 - The badge HDR also says the peak of the display and whether it is in a reference mode. Without one the brightness of the display decides how bright white is. Reference modes have not been looked at on an HDR display.
 - MaxCLL and MaxFALL are measured while rendering, or beforehand: `pounce call light_report '{}' -p film.pounce`.
-- HDR10+ and Dolby Vision mastering are not there.
+- Dynamic HDR metadata (SMPTE ST 2094-40, HDR Vivid) is taken from the recordings or from a file, see [Deliver](deliver.md). It is not made from pictures. Dolby Vision mastering is not there.
+- Broadcast safe (colour of the project) keeps the picture that is written inside of a range: nominal, 0 to 100 %, or preferred, -5 to 105 %. What is outside keeps its hue and loses colour only as far as needed; everything else stays as it is. Show what is made safe marks it in the viewer.
 
 Check colour that matters on a calibrated display. Whether the picture of the window is the same as that of the file on your display has been checked by calculation, not with a measuring device.
 

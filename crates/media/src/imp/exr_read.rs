@@ -4,6 +4,16 @@ use super::layers::inflate;
 use crate::*;
 use pn_image::exr::{Exr, Layer};
 
+/// The first deep part of a file (comp-deep).
+pub fn deep(path: &Path) -> Result<pn_image::exr::Deep> {
+    let d = read(path)?;
+    let x = parse(path, &d)?;
+    let pi = x.parts.iter().position(|p| p.deep).with_context(|| format!("{} has no deep part", path.display()))?;
+    let mut deep = x.deep(pi, &inflate).map_err(|e| damaged(path, e))?;
+    // the light that it names, as of a flat file
+    deep.space = super::image::exr_space(&super::exr::header(&d).unwrap_or_default());
+    Ok(deep)
+}
 pub fn is_file(p: &Path) -> bool {
     file_ext(&p.to_string_lossy()) == "exr"
 }

@@ -22,7 +22,7 @@ Effects of sound are in [Audio](audio.md), transitions in [Editing in depth](edi
 | Sharpen | Sharpen, unsharp mask, detail recovery, motion deblur |
 | Stylize | Mosaic, chromatic aberration, edge detect, posterize, mirror, invert, glitch, scanlines, kaleidoscope, threshold, JPEG damage, emboss, prism, surface graphic |
 | Artistic | Pencil, watercolor, abstraction, halftone, dither |
-| Light | Glow, light rays, sky gradient, diffusion filter, lens flare, atmospheric haze, sky replacement, relight |
+| Light | Glow, light rays, sky gradient, diffusion filter, lens flare, aperture diffraction, lens reflections, atmospheric haze, sky replacement, relight |
 | Film | Halation, film grain, vignette, film look, old film, VHS tape |
 | Time | Echo, smear, stop motion, time displacement |
 | Distort | Lens distortion, corner pin, camera shake, warp (ripple, wave, pinch, twirl, fisheye, dent, vortex, ball), pin warp, curve warp |
@@ -62,6 +62,8 @@ The depth is a **guess from the pictures**: what moves more when the camera move
 ## Light
 
 Glow, Halation and Light Rays find their threshold from the light of the clip. The number is in the Inspector and is measured again after a regrade; set it yourself and it stays. Light rays come from a point or a direction, from what is bright, from the coverage or from outlines.
+
+**Aperture Diffraction** draws the star of a bright light after the blades of the aperture, **Lens Reflections** what a lens reflects of it (round, anamorphic or uncoated). In log and RAW recordings lamps are much brighter than white and the star is large; in footage made for a display it is faint.
 
 ## Moments
 
@@ -116,6 +118,26 @@ pounce call fx '{"op":"seal","path":"Mine.pounceplug","to":"Mine sealed.pouncepl
 ```
 
 `new` makes a folder to begin with, `seal` a copy whose kernels are encrypted. A single `.metal` file can be added in one step: `fx` with `add`, `type` `shader` and `path`.
+
+### OpenFX plug-ins
+
+Image effects in the OpenFX format (versions 1.4 and 1.5) from `/Library/OFX/Plugins` and from folders you add under Settings, Plug-ins. A plug-in is a program of another maker: add only folders you trust, because whatever is in them may run. Only you can add a folder, agents and scripts cannot. Look for plug-ins (or `openfx` with `list`) looks at what is new in the folders; then the plug-ins are in the list of effects as `ofx:` and their name.
+
+- Each effect runs in a process of its own. Pictures are handed over in shared memory; a plug-in that renders with Metal gets them as Metal buffers.
+- A plug-in is an effect, a transition or a generator, as it says itself, and some are several of these: transitions are put on cuts and generators on tracks as those of Pounce are, with the type `ofx:` and the name.
+- Its parameters are rows of the inspector like any other: keyframes, undo, commands. Its buttons are under them (or `openfx` with `press`). What a plug-in changes when you change a parameter is part of the same step of undo.
+- An effect that takes a second picture has the row *Second Picture*: an item of the pool, shown frame by frame beside the clip and where the clip lies. Effects of tracks, groups and timelines have no second picture.
+- While the effect is chosen, what the plug-in draws over the picture is shown in the viewer, and the pointer in the picture is the plug-in's; what it changes is one step of undo. Overlays that draw with OpenGL are not shown.
+- A plug-in that asks for a colour space (OpenFX 1.5) gets its pictures in it, and Pounce converts what comes back.
+- Pictures are handed over in 32 or 16 bit float; a plug-in that works on whole numbers gets 16 or 8 bit: what is brighter than 1 is cut off there.
+- When a plug-in crashes or stands still for 20 seconds, the viewer shows the picture without its effect, the effect says why in the Inspector, and the plug-in is blocked until it changes or you allow it again (`openfx` with `allow`). Nothing is delivered without the effect: the check before a render names the plug-in, a render fails and names it, and a still is not saved.
+- Not offered: plug-ins that need a third picture, that work without RGBA, and those for painting or retiming only. The list says why.
+- Plug-ins of other makers have not been tried yet; the examples of the OpenFX project have.
+
+```sh
+pounce call openfx '{"op":"list"}'
+pounce call fx '{"op":"add","target":"clip:8","type":"ofx:com.example.blur"}' -p film.pounce
+```
 
 ## Known
 

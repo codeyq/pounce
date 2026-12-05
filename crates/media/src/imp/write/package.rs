@@ -3,7 +3,7 @@
 //! into the container that was asked for when it is complete.
 use super::mux::{self, Out, bx, full};
 use crate::*;
-use pn_base::Output;
+use pn_base::{Output, Seen, sys};
 use pn_demux::{Container, Kind, Track};
 use std::collections::VecDeque;
 use std::io::Write;
@@ -19,6 +19,9 @@ enum Form {
 pub fn problem(ext: &str, s: &WriterSettings) -> Option<String> {
     use VideoCodec::*;
     let sound = |list: &[AudioCodec]| s.audio == AudioCodec::None || list.contains(&s.audio);
+    if let Some(p) = super::mxf::problem(ext, s) {
+        return Some(p);
+    }
     match ext {
         "webm" if !s.codec.is_soft() => Some("WebM holds AV1 and VP9; choose one of them, or .mkv".into()),
         "webm" if !sound(&[AudioCodec::Opus]) => Some("WebM holds Opus; choose it, or .mkv".into()),
@@ -474,21 +477,21 @@ fn hls(part: &Path, movie: &Container, mut out: Output, s: &WriterSettings) -> R
         let stem = out.path().file_stem().context("no file name")?.to_string_lossy().into_owned();
         format!("{stem}.hls")
     };
-    let mut dir = out.path().with_file_name(&name);
+    let dir = out.path().with_file_name(&name);
     // (what is there of an earlier one is replaced only where its list is, and is that list: the segments of one that has another name by now stay)
-    let ours = |d: &Path| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()) && d.join("init.mp4").is_file() && d.join("playlist.m3u8").is_file() && listed(out.path()).as_deref() == d.file_name().and_then(|n| n.to_str());
-    if std::fs::symlink_metadata(&dir).is_ok() && !(s.replace && ours(&dir)) {
-        let mut k = 2;
-        while std::fs::symlink_metadata(&dir).is_ok() {
-            dir = out.path().with_file_name(format!("{} {k}.hls", out.path().file_stem().unwrap_or_default().to_string_lossy()));
-            k += 1;
-        }
-    }
+    let earlier = |list: &Path| -> Option<PathBuf> {
+        let n = listed(list)?;
+        // its own one, perhaps with a number
+        let rest = n.strip_prefix(name.strip_suffix(".hls")?)?.strip_suffix(".hls")?;
+        let own = rest.is_empty() || rest.strip_prefix(' ').is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+        let d = list.with_file_name(&n);
+        (own && std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) && d.join("init.mp4").is_file() && d.join("playlist.m3u8").is_file()).then_some(d)
+    };
     // made beside it, and put in its place when all of it is there
-    let mut name = out.temporary().as_os_str().to_owned();
-    name.push(".hls");
-    let made = Folder(name.into());
-    std::fs::create_dir_all(&made.0).with_context(|| format!("cannot make {}", made.0.display()))?;
+    let mut aside = out.temporary().as_os_str().to_owned();
+    aside.push(".hls");
+    let made = Folder(aside.into());
+    pn_base::ground::folder(&made.0)?;
     let write = |f: &str, d: &[u8]| -> Result<u64> {
         pn_base::write_output(&made.0.join(f), d, pn_base::Taken::Replace)?;
         Ok(d.len() as u64)
@@ -530,26 +533,96 @@ fn hls(part: &Path, movie: &Container, mut out: Output, s: &WriterSettings) -> R
         18 => "HLG",
         _ => "SDR",
     };
-    let folder: String = dir.file_name().unwrap_or_default().to_string_lossy().bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
-    let master = format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={},CODECS=\"{}\",RESOLUTION={}x{},FRAME-RATE={:.3},VIDEO-RANGE={range}\n{folder}/playlist.m3u8\n",
+    let folder = |dir: &Path| -> String { dir.file_name().unwrap_or_default().to_string_lossy().bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() };
+    let master = |dir: &Path| format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={},CODECS=\"{}\",RESOLUTION={}x{},FRAME-RATE={:.3},VIDEO-RANGE={range}\n{}/playlist.m3u8\n",
         peak.ceil() as u64,
         (all as f64 * 8.0 / secs(total).max(1e-6)).ceil() as u64,
         codecs.join(","),
         v.coded_w,
         v.coded_h,
-        s.rate.fps()
+        s.rate.fps(),
+        folder(dir)
     );
-    out.write_all(master.as_bytes())?;
-    if dir.exists() {
-        Folder::clear(&dir)?;
-        for e in std::fs::read_dir(&made.0)?.flatten() {
-            std::fs::rename(e.path(), dir.join(e.file_name()))?;
+    // an earlier one, whose list is the one that may be replaced: new segments for old ones in its folder, and the old ones go when its list is the new one
+    let there = Seen::of(out.path()).filter(|t| s.replace && s.only.is_none_or(|o| o == Some(*t)));
+    if let Some((there, old)) = there.zip(earlier(out.path())) {
+        let to = out.path().to_path_buf();
+        if let Ok(turn) = Turn::of(&old, &made.0) {
+            let text = master(&old);
+            out.write_all(text.as_bytes())?;
+            match out.commit_over(there) {
+                Ok(true) => {
+                    turn.keep();
+                    return Ok((all + text.len() as u64, to));
+                }
+                Ok(false) => {}
+                Err(e) => logw!("media", "{e:#}"),
+            }
+            // (its list is another one by now, or may not be changed: what it plays is in its place again, and this one gets names of its own)
+            drop(turn);
+            out = Output::create(&to, pn_base::Taken::Number)?;
         }
-    } else {
-        std::fs::rename(&made.0, &dir)?;
     }
-    Ok((all + master.len() as u64, out.commit()?))
+    let mut k = 1;
+    let mut to = dir.clone();
+    while let Err(e) = sys::rename_new(&made.0, &to) {
+        ensure!(e.kind() == std::io::ErrorKind::AlreadyExists && k < 10_000, "cannot make {}: {e}", to.display());
+        k += 1;
+        to = dir.with_file_name(format!("{} {k}.hls", dir.file_stem().unwrap_or_default().to_string_lossy()));
+    }
+    let placed = Folder(to);
+    let text = master(&placed.0);
+    out.write_all(text.as_bytes())?;
+    let at = out.commit()?;
+    std::mem::forget(placed);
+    Ok((all + text.len() as u64, at))
+}
+/// The files of a new film in the folder of an earlier one, whose own ones lie aside until it is sure that they may go. Dropped before that, everything is where
+/// it was.
+struct Turn {
+    dir: PathBuf,
+    new: PathBuf,
+    aside: PathBuf,
+    out: Vec<std::ffi::OsString>,
+    came: Vec<std::ffi::OsString>,
+}
+impl Turn {
+    fn of(dir: &Path, new: &Path) -> Result<Turn> {
+        let mut aside = new.as_os_str().to_owned();
+        aside.push(".old");
+        std::fs::create_dir(&aside)?;
+        let mut t = Turn { dir: dir.into(), new: new.into(), aside: aside.into(), out: vec![], came: vec![] };
+        for f in Folder::files(dir)? {
+            sys::rename_new(&dir.join(&f), &t.aside.join(&f))?;
+            t.out.push(f)
+        }
+        for f in Folder::files(new)? {
+            // (over nothing that somebody put there)
+            sys::rename_new(&new.join(&f), &dir.join(&f))?;
+            t.came.push(f)
+        }
+        Ok(t)
+    }
+    fn keep(mut self) {
+        for f in self.out.drain(..) {
+            let _ = std::fs::remove_file(self.aside.join(f));
+        }
+        self.came.clear()
+    }
+}
+impl Drop for Turn {
+    fn drop(&mut self) {
+        for (v, from, to) in [(&self.came, &self.dir, &self.new), (&self.out, &self.aside, &self.dir)] {
+            for f in v {
+                if let Err(e) = sys::rename_new(&from.join(f), &to.join(f)) {
+                    logw!("media", "{}: {e}", from.join(f).display())
+                }
+            }
+        }
+        // (only when nothing is left in it)
+        let _ = std::fs::remove_dir(&self.aside);
+    }
 }
 /// The folder of segments that a list of Pounce's plays.
 fn listed(list: &Path) -> Option<String> {
@@ -578,23 +651,26 @@ fn plain(n: &str) -> Result<String> {
 /// A folder of segments that is gone when it is not put in its place.
 struct Folder(PathBuf);
 impl Folder {
-    /// What Pounce writes into one, and nothing else.
-    fn clear(d: &Path) -> Result<()> {
-        for e in std::fs::read_dir(d)?.flatten() {
-            let f = e.file_name().to_string_lossy().into_owned();
-            if f == "init.mp4" || f == "playlist.m3u8" || f.starts_with("segment") && f.ends_with(".m4s") {
-                std::fs::remove_file(e.path())?;
-            }
-        }
-        Ok(())
+    /// "segment00012.m4s"
+    fn segment(f: &str) -> bool {
+        f.strip_prefix("segment").and_then(|f| f.strip_suffix(".m4s")).is_some_and(|n| n.len() >= 5 && n.bytes().all(|b| b.is_ascii_digit()))
+    }
+    /// What Pounce writes into one, and nothing else: of the segments those that its list names.
+    fn files(d: &Path) -> Result<Vec<std::ffi::OsString>> {
+        let list = pn_base::bounded::text(&d.join("playlist.m3u8"), 1 << 24).unwrap_or_default();
+        let named: Vec<&str> = list.lines().filter(|l| Folder::segment(l)).chain(["init.mp4", "playlist.m3u8"]).collect();
+        Ok(named.into_iter().filter(|f| std::fs::symlink_metadata(d.join(f)).is_ok_and(|m| m.is_file())).map(Into::into).collect())
     }
 }
 impl Drop for Folder {
     fn drop(&mut self) {
-        if self.0.is_dir() {
-            let _ = Folder::clear(&self.0);
-            let _ = std::fs::remove_dir(&self.0);
+        for e in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
+            // (it was made here; whatever somebody else put there stays, and the folder with it)
+            if e.file_name().to_str().is_some_and(|f| f == "init.mp4" || f == "playlist.m3u8" || Folder::segment(f)) {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
+        let _ = std::fs::remove_dir(&self.0);
     }
 }
 /// The movie that an HLS of Pounce's is: its header and its segments in one file of the cache, which is gone with this.

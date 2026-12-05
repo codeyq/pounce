@@ -233,6 +233,7 @@ impl Pass<'_, '_, '_> {
     }
     /// Runs into a new texture.
     pub fn at(self, w: u32, h: u32, f: Fmt) -> Result<Tex> {
+        self.c.cmd.room();
         let out = self.c.tex(w, h, f);
         self.into(&[&out])?;
         Ok(out)

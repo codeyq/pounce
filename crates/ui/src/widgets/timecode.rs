@@ -38,7 +38,7 @@ impl TimeFormat {
             TimeFormat::Timecode => b.timecode(frame),
             TimeFormat::Frames => f.to_string().replace('-', "−"),
             TimeFormat::FeetFrames => format!("{}{}+{:02}", if f < 0 { "−" } else { "" }, f.abs() / 16, f.abs() % 16),
-            TimeFormat::Seconds => format!("{:.3}", b.rate.from_frame(f).0 as f64 / FLICKS as f64).replace('-', "−"),
+            TimeFormat::Seconds => crate::i18n::digits(format!("{:.3}", b.rate.from_frame(f).0 as f64 / FLICKS as f64)).replace('-', "−"),
             TimeFormat::Clock => b.rate.from_frame(f).clock().replace('-', "−"),
         }
     }
@@ -116,8 +116,13 @@ pub fn read_time(b: &TimeBase, fmt: TimeFormat, text: &str, cur: i64) -> Option<
     };
     let unit = |names: &[&str]| names.iter().find_map(|n| body.strip_suffix(n)).map(str::to_string);
     let frames = |n: i64| if rel != 0 { cur + rel * n } else { n - b.start };
-    let seconds =
-        |x: &str| x.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| frames(b.rate.to_frame_round(pn_base::Time::from_secs(v))));
+    let seconds = |x: &str| {
+        x.replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(|v| frames(b.rate.to_frame_round(pn_base::Time::from_secs(v))))
+    };
     if let Some(x) = unit(&["frames", "fr", "f", "帧"]) {
         return x.parse::<i64>().ok().map(frames);
     }
@@ -431,7 +436,7 @@ impl<'a> Shuttle<'a> {
         let p = vec2(r.cx() + x * half, r.cy());
         ui.draw.slit(p, 5.0, 13.0, if out.is_some() { t.accent } else { t.text_1 }, None);
         if let Some((s, EditPhase::Begin | EditPhase::Change)) = out {
-            let s = format!("{}{:.1}×", if s < 0.0 { "−" } else { "" }, s.abs());
+            let s = crate::num!("{}{:.1}×", if s < 0.0 { "−" } else { "" }, s.abs());
             ui.drag_plate(&s, false);
         }
         ui.end_ctl(&self.a, &o, self.cap.key, self.cap.text, Role::Custom, false, |n| {

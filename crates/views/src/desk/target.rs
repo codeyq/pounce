@@ -195,6 +195,9 @@ impl Session {
         if !held.is_empty() {
             return held;
         }
+        if self.seq().is_some_and(|q| q.album) {
+            return crate::photo_parts::changed(self, owner, n);
+        }
         let mut v = vec![Obj::Node(owner, n)];
         let lead = self.clip_ref(owner).cloned();
         let Some(lead) = lead else { return v };

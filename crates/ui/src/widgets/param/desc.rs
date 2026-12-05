@@ -67,6 +67,8 @@ pub struct ParamDesc<'a> {
     pub auto: Option<f32>,
     /// Shown as stars (a rating from 0 to the maximum; below 0 is rejected).
     pub stars: bool,
+    /// An angle that grows to the left (directions of sound, seen from above): its dial is turned that way.
+    pub left: bool,
     /// Prefixes of vector components.
     pub comp_names: &'a [&'a str],
     /// Choices: resting on an entry shows it (G-81). Then `Begin` and `Change` arrive before anything was chosen and `Cancel` takes them
@@ -98,6 +100,7 @@ impl<'a> ParamDesc<'a> {
             def_text: "",
             auto: None,
             stars: false,
+            left: false,
             comp_names: &["X", "Y", "Z", "W"],
             preview: false,
         }

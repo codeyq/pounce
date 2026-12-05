@@ -190,14 +190,19 @@ fn bars_are_identical_on_all_pages() {
         for p in PAGES {
             r.page(p);
             let now = r.bars();
-            let d: Vec<_> = now.symmetric_difference(&first).collect();
+            let mut d: Vec<_> = now.symmetric_difference(&first).collect();
+            // photos have ways of their own to look at them, and nothing of film; what is there on both is at one place
+            if p == Page::Photo {
+                let both = ["viewer.compare", "viewer.bypass", "viewer.key"];
+                d.retain(|x| !["toggle.", "play.", "object.", "viewer."].iter().any(|k| x.starts_with(&format!("bottom/{k}"))) || both.iter().any(|k| x.starts_with(&format!("bottom/{k} "))));
+            }
             assert!(d.is_empty(), "{w}x{h} {}: {d:#?}", p.id());
         }
     }
 }
 #[test]
 fn bars_fit_and_do_not_overlap() {
-    for lang in [Lang::Zh, Lang::En] {
+    for lang in Lang::ALL {
         for (w, h) in [(1180.0, 720.0), SIZES[0], SIZES[1], SIZES[2], (1180.0, 1900.0)] {
             let mut r = Rig::new(w, h);
             set_thread_lang(Some(lang));
@@ -941,6 +946,12 @@ fn gestures_of_agents_do_not_change_the_persons_settings() {
         r.h.tree().nodes.iter().find(|n| n.path.ends_with(end)).unwrap_or_else(|| panic!("no {end}")).path.clone()
     };
     let (allow, refuse, size) = (button(&r, "agent_rights/value/allow"), button(&r, "agent_rights/value/refuse"), button(&r, "contrast/value/on"));
+    // how far above the end of the Inspector these buttons are: in the middle of what is seen
+    let back = {
+        let of = |p: &str| r.h.tree().nodes.iter().find(|n| n.path == p).map(|n| n.rect).unwrap();
+        let end = r.h.tree().nodes.iter().filter(|n| n.path.starts_with("edit/inspector/body/scroll/")).map(|n| n.rect.y + n.rect.h).fold(0.0, f32::max);
+        (end - of(&allow).y - of("edit/inspector/body/scroll").h * 0.5).max(0.0).round()
+    };
     let mut paint = pn_ui::render::Renderer::new().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let (a, pressed) = (app.clone(), [allow.clone(), refuse.clone()]);
@@ -952,7 +963,7 @@ fn gestures_of_agents_do_not_change_the_persons_settings() {
         assert_eq!(value("contrast"), "system");
         press(&size);
         assert_eq!(value("contrast"), "on", "the gestures of this test change nothing at all");
-        a.call(&ctx, "ui_control", json!({"op": "script", "value": "scroll edit/inspector/body/scroll 0 -4000\nwait 0.3"})).unwrap();
+        a.call(&ctx, "ui_control", json!({"op": "script", "value": "scroll edit/inspector/body/scroll 0 -9000\nwait 0.3\n".to_string() + &format!("scroll edit/inspector/body/scroll 0 {back}\nwait 0.3")})).unwrap();
         // the person's own: the gesture is answered by what it did not do (V-6)
         let told = |v: Value| format!("{:#}", a.call(&ctx, "ui_control", v).err().expect("an answer like a success"));
         // (down the list to it)
@@ -1022,7 +1033,8 @@ fn the_offset_of_the_output_device_is_a_setting() {
     }
     assert!(!r.h.dump().lines().any(|l| l.starts_with(&row) && l.contains("offscreen")), "{}", r.h.dump());
     // while the hand is down only the number moves; the sound starts again once
-    let at = r.h.tree().find(&row).unwrap().rect.center();
+    // (a part of it that is seen)
+    let at = r.h.tree().find(&row).unwrap().visible.center();
     let n = |r: &Rig| r.sh.s.prefs.offset("");
     r.run(&format!("mouse {0} {1}\ndown {0} {1}\nmouse {2} {1}\nmouse {3} {1}", at.x, at.y, at.x + 8.0, at.x + 30.0));
     assert!(n(&r) != 120.0 && p.offset() == 120.0, "{} {}", n(&r), p.offset());

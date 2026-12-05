@@ -22,6 +22,9 @@ pub const STRINGS: &[Entry] = &[
     ("macros.remove", "Remove {name}", "移除 {name}"),
     ("macros.steps", "{n} steps", "{n} 步"),
     ("macros.broken", "Cannot be read", "无法读取"),
+    ("macros.whose", "Is the macro {name} yours?", "宏“{name}”是你的吗？"),
+    ("macros.whose_why", "Nobody knows who made it: it is from before this version, or whoever made it was removed. It does:", "制作者未知：它来自此版本之前，或其制作者已被移除。它会执行："),
+    ("macros.mine", "It is mine", "是我的"),
     ("reason.no_macro", "No macro has this command", "此命令没有对应的宏"),
 ];
 pub const SLOTS: [&str; 9] = ["macro.run1", "macro.run2", "macro.run3", "macro.run4", "macro.run5", "macro.run6", "macro.run7", "macro.run8", "macro.run9"];
@@ -71,6 +74,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 logw!("macros", "{e}");
                 continue;
             }
+            Err(e) if op == "run" && pn_commands::scopes::nobody_knows(&e) && whose(s, ui, a["name"].as_str().unwrap_or("")) => continue,
             Err(e) => {
                 s.refused(ui, "macro", None, &e);
                 continue;
@@ -126,6 +130,35 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         ui.cmds.enable(id, if name.is_some() { Ok(()) } else { Err(tr("reason.no_macro").text) });
         ui.cmds.set_label(id, name.map(|x| trf("macros.run", &[("name", &x)])).as_deref())
     }
+}
+/// A macro that nobody knows who has made does little; the person reads it, and says once that it is theirs.
+fn whose(s: &mut Session, ui: &mut Ui, name: &str) -> bool {
+    let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+    let Ok(m) = s.app.call(&c, "macro", json!({"op": "get", "name": name})) else { return false };
+    let (steps, params) = (m.json["steps"].clone(), if m.json["params"].is_null() { json!([]) } else { m.json["params"].clone() });
+    let text: Vec<String> = steps.as_array().into_iter().flatten().map(|x| crate::asked::call(x["tool"].as_str().unwrap_or(""), &x["args"])).collect();
+    let name = name.to_string();
+    s.win.ask.push_back(crate::win::Ask {
+        key: "macro",
+        title: trf("macros.whose", &[("name", &name)]),
+        body: format!("{}\n{}", tr("macros.whose_why").text, text.join("\n")),
+        safe: tr("ui.cancel").text.into(),
+        proceed: tr("macros.mine").text.into(),
+        then: Box::new(move |s, ui| {
+            // (the person's word, and for what they have read)
+            if s.app.activity.operated_by().is_empty() {
+                let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+                match s.app.call(&c, "macro", json!({"op": "set", "name": name, "steps": steps, "params": params})) {
+                    Ok(_) => ask(s, ui, json!({"op": "run", "name": name})),
+                    Err(e) => s.refused(ui, "macro", None, &format!("{e:#}")),
+                }
+            }
+        }),
+        otherwise: None,
+        cancel: None,
+    });
+    ui.relayout();
+    true
 }
 /// The commands; false when it is none of them.
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
@@ -209,7 +242,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
             let mut i = was;
             let x = b.cut_r(112.0);
             let cap = trf("macros.slot", &[("name", &p.name)]);
-            if Dropdown::new(Caption::keyed(&format!("slot.{}", p.name), &cap), &items).bare().at(x).show(ui, &mut i).changed {
+            if Dropdown::new(Caption::keyed(&format!("slot.{}", p.name), &cap), &items).bare().at(x).show(ui, &mut i).changed && crate::agent::hand(s, ui) {
                 if was > 0 {
                     put(ui, was - 1, "")
                 }

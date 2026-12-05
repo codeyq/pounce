@@ -307,6 +307,11 @@ impl Smooth {
     pub fn reset(&mut self) {
         self.fresh = true
     }
+    /// Stands at a value at once: (start, end) of this quantum.
+    pub fn set(&mut self, to: f32) -> (f32, f32) {
+        (self.v, self.fresh) = (to, false);
+        (to, to)
+    }
     /// (start, end) of this quantum.
     pub fn step(&mut self, to: f32) -> (f32, f32) {
         if self.fresh {

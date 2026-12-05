@@ -366,7 +366,7 @@ impl<'a> CurveEditor<'a> {
             } else {
                 self.point(ui, c, i, pts.len(), p, &o);
             }
-            let val = format!("{:.3} {:.3}", p.x, p.y);
+            let val = crate::num!("{:.3} {:.3}", p.x, p.y);
             let addr = format!("{}[{i}]", self.lines[line].addr);
             let seg = format!("{}.{i}", self.lines[line].key);
             ui.node(o.resp.id, seg.as_str(), rect(c.x - 7.0, c.y - 7.0, 14.0, 14.0), Role::Key, tr("ui.point").text, |n| {
@@ -385,7 +385,7 @@ impl<'a> CurveEditor<'a> {
             if let Some((c, i, o)) = late {
                 self.point(ui, c, i, pts.len(), &pts[i], &o);
             }
-            let s = format!("{} {:.3} → {} {:.3}", tr("ui.input").text, p.x, tr("ui.output").text, p.y);
+            let s = crate::num!("{} {:.3} → {} {:.3}", tr("ui.input").text, p.x, tr("ui.output").text, p.y);
             if drag {
                 // on the side with more room, off the line and off the letters
                 let w = ui.draw.text.width(&s, N11).ceil() + 12.0;
@@ -489,7 +489,7 @@ impl<'a> CurveEditor<'a> {
         }
         let lead = is(sel).first().copied();
         if let Some(i) = lead {
-            let (name, addr) = (format!("{:.3}, {:.3}", pts[i].x, pts[i].y), format!("{}[{i}]", self.lines[line].addr));
+            let (name, addr) = (crate::num!("{:.3}, {:.3}", pts[i].x, pts[i].y), format!("{}[{i}]", self.lines[line].addr));
             let off = pts[i].off;
             let avail = |c: &str| match c {
                 "object.removeClose" => Err(tr("ui.not_for_point").text.to_string()),

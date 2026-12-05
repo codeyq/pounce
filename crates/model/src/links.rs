@@ -911,6 +911,7 @@ pub(crate) fn follow_copy(old: &Clip, c: &mut Clip) {
 /// Clips that were copied together (a timeline, a selection): what their links say about each other now means the copies. What was copied more
 /// than once means its first copy.
 pub fn follow_copies(mut pairs: Vec<(&Clip, &mut Clip)>) {
+    crate::edit::gapless::follow_copies(&mut pairs);
     if !pairs.iter().any(|(_, c)| linked(c)) {
         return;
     }
@@ -964,7 +965,7 @@ pub(crate) fn follow_tracks(s: &mut Sequence, now: &HashMap<Id, Id>) {
 }
 /// The same for a whole timeline that was copied; `before`: its clips as they were, in the order of `tracks`.
 pub(crate) fn follow_timeline(before: &[ClipRef], s: &mut Sequence) {
-    if !before.iter().any(|c| linked(c)) {
+    if !before.iter().any(|c| linked(c) || c.connected.to != 0) {
         return;
     }
     let clips = s.tracks_mut().flat_map(|t| &mut Arc::make_mut(t).clips).map(Arc::make_mut);

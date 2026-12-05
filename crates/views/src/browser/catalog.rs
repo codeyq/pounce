@@ -216,6 +216,7 @@ impl Catalog {
             let queries: Vec<(Id, Query)> = p.bins.iter().filter(|b| !b.query.is_empty()).map(|b| (b.id, Query::parse(&b.query))).collect();
             let mut n: HashMap<Id, usize> = queries.iter().map(|q| (q.0, 0)).collect();
             let all: Vec<&Arc<MediaItem>> = p.media.values().filter(|m| !quiet.contains(&m.bin)).collect();
+            let photos = pn_commands::tools::PhotoFacts::of(&p, queries.iter().map(|q| &q.1));
             for part in all.chunks(500) {
                 let t = texts.lock();
                 for m in part {
@@ -225,7 +226,7 @@ impl Catalog {
                         offline: offline.contains(&m.id) || m.offline,
                         text: t.get(&m.id).map(|x| &*x.1),
                         more: "",
-                flags: None,
+                        ..photos.around(m.id)
                     };
                     for (id, q) in &queries {
                         if q.matches(m, &a) {
@@ -300,6 +301,7 @@ impl Catalog {
         let camera: Option<BTreeSet<Id>> = self.cameras.iter().find(|c| c.bin == bin).map(|c| c.ids.iter().copied().collect());
         let texts = self.texts.lock();
         let names = query::bin_paths(p);
+        let photos = pn_commands::tools::PhotoFacts::of(p, user.iter().chain([&q]));
         let hit = |q: &Query, m: &MediaItem| {
             let a = Around {
                 used: self.used(m.id) as usize,
@@ -307,7 +309,7 @@ impl Catalog {
                 offline: self.is_offline(m),
                 text: texts.get(&m.id).map(|x| &*x.1),
                 more: "",
-                flags: None,
+                ..photos.around(m.id)
             };
             q.matches(m, &a)
         };

@@ -214,9 +214,12 @@ fn a_question_comes_first() {
     refused(&r.script("wait 0.05\ndown 400 700\nup 400 700"), &["step 2 of 3", "question"]);
     refused(&r.agent(json!({"op": "act", "gesture": "key", "value": "cmd+d"})), &["did nothing", "question"]);
     assert_eq!((r.sh.s.page, r.h.ui.input.down), (Page::Edit, [false; 3]));
-    // its own buttons act
+    // its own buttons are the person's
     let cancel = r.h.tree().nodes.iter().find(|n| n.role == Role::Button && n.label == "Cancel").expect("Cancel").path.clone();
-    assert!(r.act(&cancel).is_ok());
+    refused(&r.act(&cancel), &["did nothing", "question"]);
+    let Rig { sh, h, .. } = &mut r;
+    h.run(&format!("click {cancel}"), &mut |ui: &mut Ui| sh.ui(ui)).unwrap();
+    r.frames(2);
     assert!(r.sh.s.win.ask.is_empty() && r.act("bottom/page.color").is_ok());
 }
 #[test]

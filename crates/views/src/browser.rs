@@ -40,6 +40,8 @@ pub enum View {
     Pool,
     /// All views as tabs.
     All,
+    /// Albums of photos, and looks.
+    Photos,
 }
 /// Posted by a panel that deals with dragged Finder files itself, so that the window does not import them too.
 pub struct FilesTaken;
@@ -115,6 +117,30 @@ impl Browser {
                 library::find_command(ui, area, self.pool.field);
             }
             View::All => self.all(ui, s, area),
+            View::Photos => {
+                const KEPT: &str = "browser/photos";
+                let items = [Choice::new("albums", tr("photo.albums").text).icon("gallery"), Choice::new("looks", tr("browser.looks").text).icon("lut")];
+                let was = (ui.persist.get(KEPT) == Some("looks")) as usize;
+                let mut tab = was;
+                let Browser { looks, previews, go, .. } = self;
+                let mut card = None;
+                Panel::new("browser", tr("photo.albums")).tabs(&items, &mut tab).show(ui, area, |ui| {
+                    let r = ui.area();
+                    match was {
+                        0 => card = ui.scope("albums", |ui| crate::photo_albums::ui(ui, s, r)),
+                        _ => ui.scope("looks", |ui| looks.ui(ui, s, previews, r)),
+                    }
+                });
+                // what is on a card is seen, left out and copied where all footage is
+                if let Some(c) = card {
+                    *go = Some(c);
+                    crate::verbs::view::go_page(s, ui, crate::session::Page::Media)
+                }
+                if tab != was {
+                    ui.persist.set(KEPT, items[tab].key);
+                    ui.relayout()
+                }
+            }
         }
     }
     fn all(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {

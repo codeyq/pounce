@@ -333,6 +333,9 @@ fn reaches(i: Ids) -> Vec<Reach> {
     never!("project.fields", "a field without a name is refused, one of a name that is there takes its place, see b_edit.rs");
     never!("marker.shapes", "a shape that cannot be drawn is refused by the edit, see b_edit.rs");
     never!("clip.chapters", "a chapter on a clip is refused by the edit, see chapters.rs");
+    reach!("clip.cues", in [("marker", json!({"op": "add", "at": "1s", "dur": "1s", "role": "cue", "character": "ANNA"}))], out [
+        (("marker", json!({"op": "add", "clip": v, "at": "1s", "role": "cue"})), "a cue is a marker of the timeline, not of a clip"),
+    ]);
     never!("color.own", "what a project carries is what it names; no command writes that list");
     reach!("clip.media", in [("media_set", json!({"op": "remove", "ids": [m], "force": true}))], out []);
     reach!("clip.timeline", in [], out [(("timeline", json!({"op": "delete", "timeline": "cam"})), "nested")]);
@@ -388,6 +391,15 @@ fn reaches(i: Ids) -> Vec<Reach> {
         (("grade_node", json!({"op": "connect", "clip": v, "from": 999999, "to": i.node})), ""),
     ]);
     reach!("grade.circle", in [], out [(("grade_node", json!({"op": "connect", "clip": v, "from": i.node, "to": i.node})), "")]);
+    reach!("grade.compound", in [
+        ("grade_node", json!({"op": "compound", "clip": v, "nodes": [i.node], "label": "c"})),
+        ("grade_node", json!({"op": "layer", "clip": v, "index": 2})),
+    ], out [
+        (("grade_node", json!({"op": "compound", "clip": v, "nodes": [i.node, 999999]})), ""),
+        (("grade_node", json!({"op": "decompose", "clip": v, "node": i.node})), ""),
+        (("grade_node", json!({"op": "layer", "clip": v, "index": 99})), ""),
+        (("grade_node", json!({"op": "add", "clip": v, "graph": i.node, "kind": "corrector"})), "there is no compound node or layer"),
+    ]);
     reach!("grade.values", in [
         ("grade", json!({"op": "set_curve", "clip": v, "curve": "y", "points": [[0, 0], [0.5, 0.6], [1, 1]]})),
         ("grade_node", json!({"op": "set", "clip": v, "node": i.node, "values": {"lut_mix": 1}})),

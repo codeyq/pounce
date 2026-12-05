@@ -100,8 +100,10 @@ fn lay_out(p: &mut Project, rate: FrameRate, kind: TrackKind, name: &str, record
         ended = src.end.map(|end| *at + unscale(end, *speed));
         if let Some(l) = out.last_mut() {
             let over = l.end() - c.start;
+            // recorders write files one after the other whose ends run on a little over the beginning of the next one
+            let runs_on = over < Time::SECOND && over * 2 < l.dur;
             ensure!(
-                over < fd || goes_on,
+                over < fd || goes_on || runs_on,
                 "'{}' and '{}' of angle '{name}' were recorded at the same time ({} together): they need angles of their own",
                 l.name,
                 c.name,

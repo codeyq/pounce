@@ -177,6 +177,53 @@ fn crashes_hangs_and_nonsense_stay_outside() {
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert!(au::fx::faults(false).iter().any(|f| f.effect == "au:test:crash" && f.problem.contains("crash")), "{:?}", au::fx::faults(false));
 }
+/// One error of a plug-in, one number that is none, one block as loud as nothing is: that block is the dry sound, the plug-in goes on and is named. A render
+/// fails and says so. One that goes on so is off.
+#[test]
+fn a_block_that_is_no_sound_is_left_out() {
+    setup();
+    let n = 48000 * 3;
+    let x = stereo_noise(17, 0.1, n);
+    let loudest = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    for (id, words) in [("test:error_once", "-50"), ("test:nan_once", "numbers that are none"), ("test:loud_once", "no sound"), ("test:loud", "no sound")] {
+        let name = format!("au:{id}");
+        let once = id.ends_with("_once");
+        let r = rig(x.clone(), vec![effect(id, &[])]);
+        let (p, s) = r.snap();
+        let mut m = Mixer::new(SR);
+        let mut out = vec![0.0f32; n * 2];
+        m.render(&p, &s, 0, &mut out, &r.assets, &RenderOpts::offline());
+        let e = m.take_fault().unwrap_or_else(|| panic!("{id}: a render delivers it"));
+        assert!(e.contains(words), "{id}: {e}");
+        au::fx::faults(true);
+        let y = std::thread::spawn(move || {
+            au::fx::realtime_thread();
+            let mut m = Mixer::new(SR);
+            let o = RenderOpts::default();
+            let mut out = vec![0.0f32; n * 2];
+            for (k, c) in out.chunks_mut(1024).enumerate() {
+                m.render(&p, &s, k as i64 * 512, c, &r.assets, &o);
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+            out
+        })
+        .join()
+        .unwrap();
+        assert!(y.iter().all(|v| v.abs() <= loudest * 1.0001), "{id}: {} of {loudest}", y.iter().fold(0.0f32, |m, v| m.max(v.abs())));
+        // half as loud while it works, dry where it gave nothing
+        let part = |a: usize, b: usize| rms(&y[a * 2..b * 2]) / rms(&x[a * 2..b * 2]);
+        let dry = y.chunks(512).zip(x.chunks(512)).skip(60).filter(|(a, b)| max_diff(a, b) == 0.0).count();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let said: Vec<String> = au::fx::faults(false).into_iter().filter(|f| f.effect == name).map(|f| f.problem).collect();
+        let end = part(n - 24000, n);
+        if once {
+            assert!((end - 0.5).abs() < 0.01 && dry >= 2, "{id}: {end} at the end, {dry} blocks dry");
+            assert!(said.len() == 1 && said[0].contains("left out"), "{id}: {said:?}");
+        } else {
+            assert!(said.iter().any(|s| s.contains("is off")) && !said.iter().any(|s| s.contains("crash")), "{id}: {said:?}");
+        }
+    }
+}
 #[test]
 fn a_plug_in_that_hangs_does_not_hold_playback_up() {
     setup();

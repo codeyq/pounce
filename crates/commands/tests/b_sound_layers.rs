@@ -53,7 +53,10 @@ fn rig(name: &str, sounds: &[Vec<f32>]) -> Rig {
     p.active_sequence = p.add_sequence(Sequence { name: "T".into(), rate: FrameRate::new(25, 1), width: 1920, height: 1080, video: vec![v], audio, ..Default::default() });
     let e = Engine::with(Document::new(p));
     e.sound.set_silent();
-    Rig { app: App::new(e), dir }
+    let app = App::new(e);
+    // (what is asked here is not whether the person lets an agent record: b_listen)
+    app.allow("record").unwrap();
+    Rig { app, dir }
 }
 impl Rig {
     fn call(&self, tool: &str, v: Value) -> std::result::Result<Value, String> {

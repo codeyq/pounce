@@ -214,6 +214,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let chosen = chosen_nodes(s).map_or(0, |v| v.1.len());
     let on_wires = |n: usize| graph.and(if some && chosen >= n { Ok(()) } else { Err(tr("grade.choose_nodes").text) });
     ui.cmds.enable("node.extract", on_wires(1));
+    ui.cmds.enable("node.compound", on_wires(1));
+    let compound = target.and_then(|(k, n)| s.grade_with(k, n).filter(|g| g.node(n).is_some_and(|x| x.kind == NodeType::Compound) && !g.layers.contains(&n)));
+    ui.cmds.enable("node.decompose", graph.and(if compound.is_some() { Ok(()) } else { Err(tr("grade.no_compound").text) }));
+    let graphs = target.and_then(|(k, n)| s.grade_with(k, n)).map_or(1, |g| g.layers.len() + 1);
+    ui.cmds.enable("node.layerAdd", graph.and(if graphs < pn_model::edit::compound::MAX_GRAPHS { Ok(()) } else { Err(tr("grade.graphs_full").text) }));
     ui.cmds.enable("node.swap", graph.and(if some && chosen == 2 { Ok(()) } else { Err(tr("grade.choose_two").text) }));
     // a node that clips share
     let one = target.filter(|t| s.clip_ref(t.0).is_some()).and_then(|(k, n)| of(k, n));
@@ -445,6 +450,16 @@ fn pickers(s: &mut Session, ui: &mut Ui, can: Result<(), String>) {
     }
     let Some(p) = s.pick.take(&Aim::PICKERS.map(|x| x.0)).filter(|_| can.is_ok()) else { return };
     let Some((owner, node)) = target else { return };
+    // the white balance of a photo: camera RAW is developed for the light of that place, and a set has one
+    let part = s.node(owner, node).is_some_and(|n| !n.windows.is_empty());
+    if let (Aim::Grey, false, Some(q), Some(c)) = (p.aim, part, s.seq().filter(|q| q.album).cloned(), s.target_clip()) {
+        let Some(m) = s.f.p.media.get(&c.media) else { return };
+        let [x, y, w, h] = pn_commands::tools::photo_part(&q, &c, m);
+        let at = [(p.at.x - x) / w, (p.at.y - y) / h].map(|v| v.clamp(0.0, 1.0));
+        let name = ui.cmds.label("pick.grey").to_string();
+        let a = json!({"op": "edit", "ids": [format!("clip:{}", c.id)], "alone": crate::photo_desk::alone(s), "values": {"white_balance": at}, "label": format!("{name} · {}", c.name)});
+        return background(s, ui, &name, "eyedropper", "photo", a, |_| None);
+    }
     let id = Aim::PICKERS.iter().find(|x| x.0 == p.aim).map_or("", |x| x.1);
     let (name, who) = (ui.cmds.label(id), subject_name(s));
     let t = s.seq().map_or(s.f.t, |q| q.rate.snap_down(s.f.t));
@@ -486,12 +501,12 @@ fn picked(v: &Value) -> String {
     let mut out = vec![];
     for id in ["temp", "tint"] {
         if let Some(x) = set[id].as_f64() {
-            out.push(format!("{} {x:+.1}", name(id)).replace('-', "\u{2212}"));
+            out.push(format!("{} {}", name(id), pn_ui::num!("{x:+.1}")).replace('-', "\u{2212}"));
         }
     }
     for id in ["gain", "lift"] {
         if let Some(x) = set[id].as_array() {
-            let x: Vec<String> = x.iter().filter_map(|x| x.as_f64()).map(|x| format!("{x:.3}").replace('-', "\u{2212}")).collect();
+            let x: Vec<String> = x.iter().filter_map(|x| x.as_f64()).map(|x| pn_ui::num!("{x:.3}").replace('-', "\u{2212}")).collect();
             out.push(format!("{} {}", name(id), x.join("  ")));
         }
     }
@@ -503,8 +518,14 @@ fn picked(v: &Value) -> String {
 /// The object part of undo labels: the clip, or how many there are.
 pub fn subject_name(s: &Session) -> String {
     let v = clips(s);
+    if let (true, Some((k, _))) = (s.seq().is_some_and(|q| q.album), s.target_node())
+        && s.f.p.groups.iter().any(|g| g.id == k)
+    {
+        return crate::photo_parts::set_name(&s.f.p, k);
+    }
     match v.len() {
         0 => String::new(),
+        n if n > 1 && s.seq().is_some_and(|q| q.album) => crate::photo_parts::photos(n),
         1 => v[0].name.clone(),
         n => format!("{n} {}", Kind::Clip.name()),
     }
@@ -604,7 +625,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             if let Some(c) = s.target_clip().filter(|c| c.contains(s.f.t) && s.is_video(c.id)) {
                 a["clip"] = json!(format!("clip:{}", c.id));
             }
-            let of = s.target_clip().filter(|c| c.contains(s.f.t)).or_else(|| s.clip_under_playhead()).map(|c| c.name.clone()).unwrap_or_default();
+            let of = s.target_clip().filter(|c| c.contains(s.f.t)).or_else(|| s.clip_under_playhead()).map(|c| crate::objects::clip_name(&c).to_string()).unwrap_or_default();
             a["label"] = json!(format!("{name} · {of}"));
             // the answer comes at once: the card in the gallery, or a toast that gets the picture
             if !crate::gallery::stills_on_screen(ui) {
@@ -746,6 +767,35 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             s.run(ui, "grade_node", json!({"op": "swap_channels", "targets": targets, "channels": c, "label": label}));
         }
         "node.arrange" => arrange(s, ui, &name),
+        "node.compound" | "node.decompose" => {
+            let Some((owner, v)) = chosen_nodes(s) else { return true };
+            let label = format!("{name} · {}", s.name(&s.settle(Obj::Clip(owner))));
+            let args = if id == "node.compound" {
+                json!({"op": "compound", "clip": owner_address(s, owner), "nodes": v})
+            } else {
+                json!({"op": "decompose", "clip": owner_address(s, owner), "node": v[0]})
+            };
+            if let Some(o) = run_step(s, ui, "grade_node", args, &label) {
+                // what was made is chosen; of what was put back the one that came out of it
+                let pick = o.json.get("node").and_then(|v| v.as_u64()).or_else(|| o.json.get("nodes").and_then(|v| v.as_array()).and_then(|v| v.last()).and_then(|v| v.as_u64()));
+                if let Some(n) = pick {
+                    s.set_sub(Obj::Node(owner, n));
+                }
+            }
+        }
+        "node.layerAdd" => {
+            let Some((owner, n)) = s.target_node() else { return true };
+            let label = format!("{name} · {}", s.name(&s.settle(Obj::Clip(owner))));
+            let mut args = json!({"op": "layer", "clip": owner_address(s, owner)});
+            if n != 0 {
+                args["graph"] = json!(n);
+            }
+            if let Some(o) = run_step(s, ui, "grade_node", args, &label) {
+                if let Some(l) = o.json.get("node").and_then(|v| v.as_u64()) {
+                    s.set_sub(Obj::Node(owner, l));
+                }
+            }
+        }
         "node.extract" | "node.swap" => {
             let Some((owner, v)) = chosen_nodes(s) else { return true };
             let op = if id == "node.extract" { "extract" } else { "swap" };
@@ -779,12 +829,21 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "grade.fromPrev" | "grade.fromPrev2" => {
             let n = if id == "grade.fromPrev" { 1 } else { 2 };
+            if crate::photo_copy::from_before(s, ui, n) {
+                return true;
+            }
             let Some(from) = first(s).and_then(|c| before(s, &c, n)) else { return true };
             let c = clip_args(s);
             s.run(ui, "grade", json!({"op": "apply", "from": format!("clip:{}", from.id), "clips": c, "label": label}));
         }
         "grade.auto" => {
             let c = clip_args(s);
+            // photos have a light of their own kind, and a set has one
+            if s.seq().is_some_and(|q| q.album) {
+                let alone = crate::photo_desk::alone(s);
+                background(s, ui, &name, "wheel", "photo", json!({"op": "tone", "ids": c, "alone": alone, "label": label}), |_| None);
+                return true;
+            }
             background(s, ui, &name, "wheel", "grade", json!({"op": "auto", "clips": c, "label": label}), |_| None);
         }
         "grade.suggested" | "suggestion.take" => suggest::run(s, ui, id),
@@ -808,7 +867,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             if (c.start..c.end()).contains(&s.f.t) {
                 a["at"] = json!("playhead")
             }
-            background(s, ui, &name, "wheel", "grade", a, |o| Some(trf("grade.chart_done", &[("d", &format!("{:.1}", o["delta_e"]["mean"].as_f64().unwrap_or(0.0)))])));
+            background(s, ui, &name, "wheel", "grade", a, |o| Some(trf("grade.chart_done", &[("d", &pn_ui::num!("{:.1}", o["delta_e"]["mean"].as_f64().unwrap_or(0.0)))])));
         }
         "grade.ripple" | "grade.rippleOffset" | "grade.ripplePercent" | "grade.appendNode" => ripple(s, ui, id, &label),
         "grade.save" => {
@@ -921,7 +980,7 @@ fn evidence(v: &Value) -> Option<String> {
         let x = num(id);
         if x.abs() > least {
             let name = schemas::node().def(id).map(crate::params::param_name).unwrap_or(id);
-            out.push(format!("{name} {x:+.dec$}"));
+            out.push(format!("{name} {}", pn_ui::num!("{x:+.dec$}")));
         }
         // beside the number it is about: the end of a long message is cut
         if let ("exposure", Some(w)) = (id, &more) {
@@ -929,7 +988,7 @@ fn evidence(v: &Value) -> Option<String> {
         }
     }
     if let Some(x) = r.get("contrast").and_then(|x| x.as_f64()).filter(|x| (x - 1.0).abs() > 0.004) {
-        out.push(format!("{} {x:.2}", schemas::node().def("contrast").map(crate::params::param_name).unwrap_or("")));
+        out.push(format!("{} {}", schemas::node().def("contrast").map(crate::params::param_name).unwrap_or(""), pn_ui::num!("{x:.2}")));
     }
     let says = |k: &str| r.get("evidence").and_then(|e| e.get(k)).and_then(|x| x.as_bool()) == Some(true);
     if out.is_empty() {

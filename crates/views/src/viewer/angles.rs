@@ -255,7 +255,7 @@ impl Angles {
             IconButton::cmd("multicam.previousPage").small().at(row.cut_r(22.0).mid_strip(dim::CTL_S)).show(ui);
             row.cut_r(6.0);
         }
-        ui.draw.text_elided(row, &c.name, T11, t.text_2, Align::Left, Elide::Middle);
+        ui.draw.text_elided(row, crate::objects::clip_name(c), T11, t.text_2, Align::Left, Elide::Middle);
     }
     pub fn forget(&mut self, r: &Renders) {
         for i in 0..std::mem::take(&mut self.used) {

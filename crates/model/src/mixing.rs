@@ -20,9 +20,11 @@ pub enum ChannelFormat {
     Surround71,
     /// Discrete channels without positions: odd ones left, even ones right.
     Adaptive,
+    /// Of a bus: a sound field. It is decoded for the loudspeakers of what it goes into (`pn_audio::field_bus`).
+    Ambisonic,
 }
-pub const CHANNEL_FORMATS: [ChannelFormat; 5] =
-    [ChannelFormat::Stereo, ChannelFormat::Mono, ChannelFormat::Surround51, ChannelFormat::Surround71, ChannelFormat::Adaptive];
+pub const CHANNEL_FORMATS: [ChannelFormat; 6] =
+    [ChannelFormat::Stereo, ChannelFormat::Mono, ChannelFormat::Surround51, ChannelFormat::Surround71, ChannelFormat::Adaptive, ChannelFormat::Ambisonic];
 impl ChannelFormat {
     pub fn id(self) -> &'static str {
         match self {
@@ -31,6 +33,7 @@ impl ChannelFormat {
             ChannelFormat::Surround51 => "5.1",
             ChannelFormat::Surround71 => "7.1",
             ChannelFormat::Adaptive => "adaptive",
+            ChannelFormat::Ambisonic => "ambisonic",
         }
     }
     /// Channels of a main output or a bus of this format (one that has no loudspeakers of its own is stereo).
@@ -48,7 +51,7 @@ impl ChannelFormat {
     }
     /// What a main output can be.
     pub fn of_main(self) -> bool {
-        self != ChannelFormat::Adaptive
+        !matches!(self, ChannelFormat::Adaptive | ChannelFormat::Ambisonic)
     }
     pub fn parse(s: &str) -> Option<ChannelFormat> {
         CHANNEL_FORMATS.into_iter().find(|f| f.id() == s || s == "surround51" && *f == ChannelFormat::Surround51 || s == "surround71" && *f == ChannelFormat::Surround71)
@@ -139,7 +142,7 @@ pub struct Feed {
     #[serde(skip_serializing_if = "dflt")] pub sends: Vec<SendTo>,
     /// Fader group, 0 = none.
     #[serde(skip_serializing_if = "dflt")] pub vca: Id,
-    /// Of a track how the channels of its clips are read, of a bus what it is: stereo, mono, 5.1 or 7.1.
+    /// Of a track how the channels of its clips are read, of a bus what it is: stereo, mono, 5.1, 7.1 or a sound field.
     #[serde(skip_serializing_if = "dflt")] pub format: ChannelFormat,
     /// Where it goes in a main output or bus of more than two channels.
     #[serde(skip_serializing_if = "dflt")] pub channels: BedChannels,

@@ -316,6 +316,29 @@ fn records_survive() {
         assert_eq!(facts(&p, a), facts(&q, b), "seed {seed}");
     }
 }
+/// A cue of ADR, what is drawn on a marker and the gapless storyline are in the document, and it is said that only Pounce reads them there; a cut list has
+/// none of them and says so.
+#[test]
+fn cues_drawings_and_the_storyline_survive() {
+    let mut p = Project::default();
+    let mark = Marker {
+        id: 7,
+        dur: Time::SECOND,
+        name: "1".into(),
+        cue: Some(Cue { character: "ANNA".into(), ..Default::default() }),
+        shapes: vec![Drawing { points: vec![[0.1, 0.2], [0.3, 0.4]], ..Default::default() }],
+        ..Default::default()
+    };
+    let id = p.add_sequence(Sequence { name: "T".into(), gapless: true, markers: vec![mark.clone()], ..Default::default() });
+    let (q, back, notes, _) = round_trip(&p, id, Format::Otio);
+    let (a, b) = (q.seq(back).unwrap(), &mark);
+    assert_eq!((a.gapless, &a.markers[0].cue, &a.markers[0].shapes), (true, &b.cue, &b.shapes));
+    let (_, edl) = export(&p, id, Format::Edl, &ExportOptions::default()).unwrap();
+    for what in ["cues of ADR", "drawings on markers", "gapless storyline"] {
+        assert!(notes.iter().any(|w| w.what == what && w.outcome == Outcome::Private), "{what}: {notes:?}");
+        assert!(edl.iter().any(|w| w.what == what && w.outcome == Outcome::Dropped), "{what}: {edl:?}");
+    }
+}
 /// Takes what only Pounce reads out of a document; what is left is what every other reader sees.
 fn bare(v: &mut Value) {
     match v {

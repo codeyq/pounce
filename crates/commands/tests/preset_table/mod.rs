@@ -54,5 +54,14 @@ pub const MOVIES: &[Row] = &[
     ("review_720", "mp4", "h264", 8, 420, 1280, 720, 6.0, None, SDR, "aac", 0),
     ("dailies", "mp4", "h264", 8, 420, 1920, 1080, 10.0, None, SDR, "aac", 0),
 ];
+/// Packages for cinemas and masters are folders, not movies: (id, package, how the picture is written, width, height, frames a second, 0: those of the timeline).
+/// The sizes of cinemas are those of SMPTE ST 428-1 for flat and scope.
+pub const PACKAGES: &[(&str, &str, &str, u32, u32, u32)] = &[
+    ("dcp_2k_flat", "dcp", "jpeg2000", 1998, 1080, 24),
+    ("dcp_2k_scope", "dcp", "jpeg2000", 2048, 858, 24),
+    ("dcp_4k_flat", "dcp", "jpeg2000", 3996, 2160, 24),
+    ("imf_j2k", "imf", "jpeg2000", 3840, 2160, 0),
+    ("imf_prores", "imf", "prores_422_hq", 3840, 2160, 0),
+];
 /// A file for every clip, in the kind of its source: (id, codec, sound, frames before and behind).
 pub const CLIPS: (&str, &str, &str, u32) = ("source_clips", "prores_422_hq", "pcm24", 12);

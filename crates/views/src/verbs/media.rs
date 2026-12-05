@@ -41,11 +41,19 @@ enum Ask {
     Sounds,
     CopyTo,
     Ingest,
+    /// A screenplay whose lines are looked for in the takes.
+    Script,
+    /// The folder that a live switcher recorded.
+    Switcher,
+    /// Folders of the cameras' own recordings, for a multicam timeline.
+    Originals(Id),
 }
 /// What happens when background work is done.
 #[derive(Clone, Debug)]
 pub enum After {
     Nothing,
+    /// Say what was assumed, or left out.
+    Told,
     /// Say how many words of a transcript were corrected.
     Corrected,
     /// Select what was imported.
@@ -54,6 +62,8 @@ pub enum After {
     Bins(String),
     /// Say how many clips a timeline got at its cuts.
     Scenes,
+    /// Say the start timecode that the sound gave each item, what was not read, and why one was not kept.
+    Timecode,
     Proxies,
     Transcodes,
     /// LUTs are out of the library: their keys, for taking it back.
@@ -215,7 +225,9 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         ui.cmds.enable(id, some(any, "reason.no_source"));
     }
     ui.cmds.enable("media.rate", some(any, "reason.no_source"));
-    ui.cmds.enable("media.renewSound", some(media.iter().any(|i| sounds(s, *i)), "reason.no_media_sound"));
+    for id in ["media.renewSound", "media.ltc"] {
+        ui.cmds.enable(id, some(media.iter().any(|i| sounds(s, *i)), "reason.no_media_sound"));
+    }
     ui.cmds.enable("media.conform", some(!conformable(s).is_empty(), if any { "reason.no_other_rate" } else { "reason.no_source" }));
     let marked = media.iter().any(|i| s.f.p.media.get(i).is_some_and(|m| m.mark_in.is_some() || m.mark_out.is_some()));
     let shots = subclip_clips(s);
@@ -251,6 +263,22 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     }
     let heard = s.seq().is_some_and(|q| q.audio.iter().any(|t| !t.muted && t.clips.iter().any(|c| c.enabled)));
     ui.cmds.enable("timeline.turnover", if s.seq().is_none() { tl } else { some(heard, "reason.no_sound_heard") });
+    // a shot folder holds every shot of the timeline, each by a name of its own (vfx op=name); looked at when the project changes
+    thread_local! { static NAMED: std::cell::Cell<(u64, Id, bool)> = const { std::cell::Cell::new((u64::MAX, 0, false)) } }
+    let at = (s.f.rev, s.seq().map_or(0, |q| q.id));
+    let named = match NAMED.get() {
+        (r, q, n) if (r, q) == at => n,
+        _ => {
+            let n = s.seq().is_some_and(|q| {
+                let shots = q.video.iter().flat_map(|t| &t.clips).filter(|c| c.kind == ClipKind::Media && s.f.p.media.get(&c.media).is_some_and(|m| !m.info.is_still()));
+                let names: Vec<String> = shots.map(|c| c.name.trim().to_lowercase()).collect();
+                !names.is_empty() && names.iter().all(|n| !n.is_empty()) && names.iter().collect::<std::collections::HashSet<_>>().len() == names.len()
+            });
+            NAMED.set((at.0, at.1, n));
+            n
+        }
+    };
+    ui.cmds.enable("timeline.shotFolder", if s.seq().is_none() { tl } else { some(named, "reason.shots_unnamed") });
     // the object verbs know more than "nothing selected" here
     let v = s.subjects();
     if v.first().is_some_and(|o| matches!(o.kind(), Kind::File | Kind::Bin | Kind::Media | Kind::Lut | Kind::Preset | Kind::Timeline)) {
@@ -416,10 +444,11 @@ pub fn background(s: &mut Session, ui: &mut Ui, label: &str, icon: &'static str,
 }
 pub fn background_then(s: &mut Session, ui: &mut Ui, label: &str, icon: &'static str, tool: &'static str, args: Value, after: After) -> Task {
     let (app, done, here) = (s.app.clone(), s.media.done.clone(), s.app.here());
+    let who = app.activity.operated_by();
     s.tasks.spawn(label, icon, ui.waker(), move |t| {
         let progress = |p: f64, note: &str| t.progress(p as f32, note);
         let cancelled = || t.cancelled();
-        let r = app.for_project(&here, || app.call(&Ctx { progress: &progress, cancelled: &cancelled, actor: "person" }, tool, args));
+        let r = app.activity.for_driver(who, || app.for_project(&here, || app.call(&Ctx { progress: &progress, cancelled: &cancelled, actor: "person" }, tool, args)));
         let out = r.as_ref().map(|o| o.json.clone()).map_err(|e| format!("{e:#}"));
         if !t.cancelled() {
             done.lock().push(Done { after, out, here });
@@ -465,6 +494,7 @@ fn finished(s: &mut Session, ui: &mut Ui) {
                 let n = out["results"].as_array().and_then(|r| r.last()).map_or(&out, |x| x)["cuts"].as_u64().or(out["cuts"].as_u64()).unwrap_or(0);
                 s.toast(ui, Toast::new(ToastKind::Ok, trf("browser.n_scenes", &[("n", &(n + 1).to_string())])));
             }
+            After::Timecode => timecode_read(s, ui, &out),
             After::Proxies => s.media.poll = Some((Instant::now(), true, false, d.here)),
             After::Transcodes => s.media.poll = Some((Instant::now(), false, true, d.here)),
             After::Relinked(id) => {
@@ -501,9 +531,34 @@ fn finished(s: &mut Session, ui: &mut Ui) {
                     s.toast(ui, t.action(undo, "library.undo"));
                 }
             }
+            After::Told => told(s, ui, &out),
             After::Nothing | After::Ejected(_) => {}
         }
         s.app.engine.looks.refresh(&s.f.p);
+    }
+}
+/// What a command assumed or left out, a message for each.
+pub fn told(s: &mut Session, ui: &mut Ui, out: &Value) {
+    let of = |v: &Value| v["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    for w in of(out).into_iter().chain(of(&out["originals"])).take(5) {
+        s.toast(ui, Toast::new(ToastKind::Warn, crate::said::why(&w)))
+    }
+}
+/// What `media_analyze op=ltc` read, item by item.
+fn timecode_read(s: &mut Session, ui: &mut Ui, out: &Value) {
+    for r in out["results"].as_array().into_iter().flatten() {
+        let (name, n) = (r["name"].as_str().unwrap_or(""), r["channel"].to_string());
+        let Some(tc) = r["start_timecode"].as_str().filter(|_| r["applied"] == true) else {
+            let why = r["not_applied"].as_str().unwrap_or("");
+            s.toast(ui, Toast::new(ToastKind::Warn, trf("media.ltc_not_kept", &[("name", name), ("n", &n), ("why", why)])));
+            continue;
+        };
+        let gaps = r["dropouts"].as_array().map_or(0, Vec::len) + r["jumps"].as_array().map_or(0, Vec::len);
+        let text = trf("media.ltc_kept", &[("name", name), ("n", &n), ("tc", tc)]);
+        s.toast(ui, match gaps {
+            0 => Toast::new(ToastKind::Ok, text),
+            g => Toast::new(ToastKind::Warn, format!("{text} · {}", trf("media.ltc_gaps", &[("n", &g.to_string())]))),
+        });
     }
 }
 fn imported(s: &mut Session, ui: &mut Ui, out: &Value, before: &[Obj]) {
@@ -624,6 +679,18 @@ fn asks(s: &mut Session, ui: &mut Ui) {
                 background(s, ui, &label, "lut", "lut", json!({"op": "import", "paths": v}));
             }
             Ask::Interchange | Ask::Subtitles => interchange(s, ui, first),
+            Ask::Script => {
+                let label = format!("{} · {}", ui.cmds.label("transcript.alignScript"), pn_base::file_name(&first));
+                background(s, ui, &label, "subtitle", "transcript", json!({"op": "align_script", "script": first, "label": label}));
+            }
+            Ask::Originals(m) => {
+                let label = format!("{} · {}", ui.cmds.label("multicam.linkOriginals"), pn_base::file_name(&first));
+                background_then(s, ui, &label, "link", "multicam", json!({"op": "originals", "timeline": format!("timeline:{m}"), "paths": v, "label": label}), After::Told);
+            }
+            Ask::Switcher => {
+                let label = format!("{} · {}", ui.cmds.label("media.importSwitcher"), pn_base::file_name(&first));
+                background_then(s, ui, &label, "import", "interchange", json!({"op": "import", "kind": "switcher", "path": first, "label": label}), After::Told);
+            }
             Ask::Transcript(m) => {
                 let label = format!("{} · {}", ui.cmds.label("transcript.load"), pn_base::file_name(&first));
                 let a = json!({"op": "import", "id": format!("media:{m}"), "path": first, "corrected": true, "label": label});
@@ -679,6 +746,11 @@ fn asks(s: &mut Session, ui: &mut Ui) {
                 p = PathBuf::from(format!("{}.aaf", p.to_string_lossy()))
             }
             background(s, ui, &label, "save", "interchange", json!({"op": "export", "format": "daw", "path": p, "reference": "queue", "overwrite": true}));
+            continue;
+        }
+        if id == "timeline.shotFolder" {
+            // (the panel asked whether what has the name may be replaced)
+            background(s, ui, &label, "save", "interchange", json!({"op": "export", "format": "vfx", "path": p, "overwrite": true}));
             continue;
         }
         if id == "media.exportList" {
@@ -745,6 +817,27 @@ pub fn save_transcript(s: &mut Session, ui: &mut Ui, media: Id) {
     let name = format!("{}.txt", pn_base::file_stem(&of));
     let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label("transcript.save"), name, extensions: ["txt", "csv", "srt"].map(String::from).to_vec(), ..Default::default() });
     s.media.saves.push(("transcript.save", media, t, s.app.here()));
+}
+/// `transcript.alignScript`: a Fountain, Final Draft or text file.
+pub fn ask_script(s: &mut Session, ui: &mut Ui) {
+    let mut o = OpenPanel::file().types(&["fountain", "fdx", "txt", "spmd"]).title(ui.cmds.label("transcript.alignScript"));
+    o.multiple = false;
+    let t = ui.plat.open_panel(o);
+    s.media.asks.push((Ask::Script, t, s.app.here()));
+}
+/// `media.importSwitcher`: the folder of a switcher's recording.
+pub fn ask_switcher(s: &mut Session, ui: &mut Ui) {
+    let mut o = OpenPanel::folder().title(ui.cmds.label("media.importSwitcher"));
+    o.multiple = false;
+    let t = ui.plat.open_panel(o);
+    s.media.asks.push((Ask::Switcher, t, s.app.here()));
+}
+/// `multicam.linkOriginals`: folders (or files) of what the cameras recorded on their own cards.
+pub fn ask_originals(s: &mut Session, ui: &mut Ui, multicam: Id) {
+    let mut o = OpenPanel::folder().title(ui.cmds.label("multicam.linkOriginals"));
+    o.multiple = true;
+    let t = ui.plat.open_panel(o);
+    s.media.asks.push((Ask::Originals(multicam), t, s.app.here()));
 }
 /// `transcript.load`: a document of what is said in a recording, corrected.
 pub fn load_transcript(s: &mut Session, ui: &mut Ui, media: Id) {
@@ -958,6 +1051,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let v: Vec<String> = ids.iter().filter(|i| sounds(s, **i)).map(|i| format!("media:{i}")).collect();
             background(s, ui, &label, "waveform", "audio_process", json!({"op": "renew", "ids": v}));
         }
+        "media.ltc" => {
+            let v: Vec<String> = ids.iter().filter(|i| sounds(s, **i)).map(|i| format!("media:{i}")).collect();
+            background_then(s, ui, &label, "waveform", "media_analyze", json!({"op": "ltc", "ids": v, "write": true, "label": label}), After::Timecode);
+        }
         "media.scenes" => {
             let Some(m) = ids.iter().copied().find(|i| s.f.p.media.get(i).is_some_and(|m| m.info.has_video() && !m.info.is_still())) else {
                 ui.set_hint(tr("reason.no_source").text);
@@ -1030,6 +1127,11 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let name = format!("{}.{}", s.seq().map(|q| q.name.clone()).unwrap_or_default(), if subs { "srt" } else { "fcpxml" });
             let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name, extensions: ext, ..Default::default() });
             s.media.saves.push((if subs { "subtitle.save" } else { "timeline.save" }, 0, t, s.app.here()));
+        }
+        "timeline.shotFolder" => {
+            let name = format!("{} VFX", s.seq().map(|q| q.name.clone()).unwrap_or_default());
+            let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name, ..Default::default() });
+            s.media.saves.push(("timeline.shotFolder", 0, t, s.app.here()));
         }
         "timeline.turnover" => {
             let name = format!("{}.aaf", s.seq().map(|q| q.name.clone()).unwrap_or_default());
@@ -1160,6 +1262,21 @@ pub fn rate(s: &mut Session, ui: &mut Ui, n: i32) {
     }
     let label = format!("{} {}", ui.cmds.label("media.rate"), if n < 0 { tr("browser.rejected").text.to_string() } else { "★".repeat(n as usize) });
     s.run(ui, "media_set", json!({"op": "set", "ids": v, "values": {"rating": n}, "label": label}));
+}
+/// A number on chosen items of the pool: 1 to 5 stars, 6 to 9 a label colour; the same again takes it away. False: none is chosen.
+pub fn number(s: &mut Session, ui: &mut Ui, n: usize) -> bool {
+    let v: Vec<_> = s.ids(Kind::Media).iter().filter_map(|i| s.f.p.media.get(i).cloned()).collect();
+    if v.is_empty() {
+        return false;
+    }
+    match n {
+        1..=5 => rate(s, ui, if v.iter().all(|m| m.rating == n as i8) { 0 } else { n as i32 }),
+        _ => {
+            let Some(c) = crate::photo_grid::COLOURS.get(n.wrapping_sub(6)) else { return false };
+            label(s, ui, if v.iter().all(|m| crate::photo_grid::label_id(m.label) == *c) { "none" } else { c })
+        }
+    }
+    true
 }
 /// Label colour of the selected media, bins or timelines.
 pub fn label(s: &mut Session, ui: &mut Ui, id: &str) {

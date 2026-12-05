@@ -67,7 +67,7 @@ pub fn samples(p: &Path) -> (String, (u32, u32), Vec<Vec<u8>>) {
 }
 /// Every picture in order, as a player asks for them. (Pictures that a decoder in the program gives.)
 pub fn pictures(codec: &str, size: (u32, u32), samples: &[Vec<u8>], threads: usize) -> Vec<(u32, Picture)> {
-    let mut s = Stream::new(codec, size, threads).unwrap();
+    let mut s = Stream::new(codec, size, threads, None).unwrap();
     let mut o = vec![];
     for (n, d) in samples.iter().enumerate() {
         let _ = s.feed(n as u32, d);
@@ -238,7 +238,7 @@ fn sizes_and_numbers_of_pictures_are_read() {
     };
     assert_eq!(vp9_pixels(&key(352, 288)), Some(352 * 288));
     assert_eq!(vp9_pixels(&key(16384, 16384)), Some(1 << 28));
-    let mut s = Stream::new("vp9", (352, 288), 1).unwrap();
+    let mut s = Stream::new("vp9", (352, 288), 1, None).unwrap();
     assert!(s.feed(0, &key(16384, 16384)).unwrap_err().to_string().contains("larger"));
     for n in 0..9 {
         assert_eq!(vp9_pixels(&key(352, 288)[..n]), None, "{n}");

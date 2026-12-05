@@ -26,10 +26,10 @@ pub const STRINGS: &[Entry] = &[
     ("vision.nothing_there", "Nothing was recognised there", "此处没有识别到主体"),
     ("vision.by_name", "Outline by name", "按名称查找轮廓"),
     ("vision.name_hint", "Outline by name: person, dog, car", "按名称查找轮廓：人、狗、汽车"),
-    ("vision.paint_here", "Drag over what belongs to the mask · Esc ends", "拖过应属于遮罩的部分 · Esc 结束"),
-    ("vision.erase_here", "Drag over what does not belong to the mask · Esc ends", "拖过不属于遮罩的部分 · Esc 结束"),
+    ("vision.paint_here", "Drag over what belongs to the mask · Esc ends", "拖过应属于蒙版的部分 · Esc 结束"),
+    ("vision.erase_here", "Drag over what does not belong to the mask · Esc ends", "拖过不属于蒙版的部分 · Esc 结束"),
     ("vision.no_outline_chosen", "Choose an outline window", "请选择轮廓窗口"),
-    ("vision.no_strokes", "Nothing was painted over this mask", "此遮罩没有笔触"),
+    ("vision.no_strokes", "Nothing was painted over this mask", "此蒙版没有笔触"),
     ("vision.brush", "Brush", "笔刷"),
     ("vision.brush_for", "A stroke is for", "笔触用于"),
     ("vision.click_subject", "Click the person or thing · Esc cancels", "点按画面中的人或物 · Esc 取消"),
@@ -122,7 +122,7 @@ pub fn steady(s: &Session, c: &Clip) -> Option<bool> {
 fn of_group(s: &Session, owner: Id) -> Option<Vec<ClipRef>> {
     s.f.p.groups.iter().find(|g| g.id == owner)?;
     let all = s.seq().into_iter().flat_map(|q| &q.video).flat_map(|t| &t.clips);
-    Some(all.filter(|c| c.group == owner && c.kind == ClipKind::Media && without_footage(s, c.id).is_none()).cloned().collect())
+    Some(all.filter(|c| c.group == owner && c.kind == ClipKind::Media && no_picture(s, c.id).is_none()).cloned().collect())
 }
 /// Whether the mask of an outline window is on this Mac: for a group, what the clip under the playhead shows.
 pub fn mask_there(s: &Session, owner: Id, w: &Window) -> bool {
@@ -274,8 +274,13 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
 fn nothing_to_outline(s: &Session, owner: Id) -> Option<&'static str> {
     match of_group(s, owner) {
         Some(v) => v.is_empty().then(|| tr("vision.no_footage").text),
-        None => without_footage(s, owner),
+        None => no_picture(s, owner),
     }
+}
+/// Why nothing can be found in the picture of a clip. (A photo does not move, so nothing is followed in it; it shows things all the same.)
+fn no_picture(s: &Session, clip: Id) -> Option<&'static str> {
+    let photo = s.clip_ref(clip).and_then(|c| s.f.p.media.get(&c.media)).is_some_and(|m| m.info.is_still() && !m.offline);
+    if photo { None } else { without_footage(s, clip) }
 }
 /// Node 0 is the first one, made when there is none.
 fn target_address(s: &Session, owner: Id, node: Id) -> String {
@@ -317,6 +322,8 @@ fn paint(ui: &mut Ui, s: &mut Session) {
     let w = crate::desk::tracker::window(s);
     let e: Result<(), &'static str> = match &w {
         Some((k, _, w)) if w.kind == WindowType::Matte => match s.clip_ref(*k) {
+            // (over the mask of a set of photos a stroke is in the one that is shown)
+            None if s.seq().is_some_and(|q| q.album) && s.viewer.text.is_none() => Ok(()),
             None => Err(tr("vision.one_clip").text),
             Some(c) if !c.contains(s.f.t) => Err(tr("vision.not_shown").text),
             Some(_) if s.viewer.text.is_some() => Err(tr("vision.typing").text),
@@ -435,7 +442,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 let c = &o["clips"];
                 match c.as_array().map(Vec::as_slice) {
                     Some([one]) => {
-                        let f = |k: &str| format!("{:.1}", one["shake_px"][k].as_f64().unwrap_or(0.0));
+                        let f = |k: &str| pn_ui::num!("{:.1}", one["shake_px"][k].as_f64().unwrap_or(0.0));
                         ok(trf("vision.shake", &[("a", &f("before")), ("b", &f("after"))]))
                     }
                     _ => Said { toast: None, window: None },
@@ -459,7 +466,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let v: Vec<Id> = footage(s).iter().map(|c| c.id).collect();
             let a = json!({"op": "analyze", "clips": addresses(&v), "label": format!("{name} · {}", super::grade::subject_name(s))});
             work(s, ui, &name, "guides", About::Clips(v), "lens", a, |o| {
-                let f = |k: &str| format!("{:.2}", o["clips"][0][k].as_f64().unwrap_or(0.0) * 100.0);
+                let f = |k: &str| pn_ui::num!("{:.2}", o["clips"][0][k].as_f64().unwrap_or(0.0) * 100.0);
                 ok(trf("vision.straight", &[("a", &f("bend_before")), ("b", &f("bend_after"))]))
             });
         }

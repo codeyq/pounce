@@ -212,7 +212,7 @@ impl Sounds {
             ui.repaint()
         }
         ui.node(id, "wave", r, Role::Slider, tr("sounds.wave").text, |n| {
-            n.value(if playing { format!("{:.2} / {:.2}", s.app.engine.source.position().secs(), x.seconds) } else { format!("{:.2}", x.seconds) });
+            n.value(if playing { num!("{:.2} / {:.2}", s.app.engine.source.position().secs(), x.seconds) } else { num!("{:.2}", x.seconds) });
         });
     }
     fn rows(&mut self, l: &Arc<Library>) -> (Arc<Vec<Obj>>, Arc<Vec<SoundFile>>) {
@@ -244,5 +244,5 @@ impl Sounds {
     }
 }
 fn seconds(s: f64) -> String {
-    if s < 60.0 { format!("{s:.1}") } else { format!("{}:{:02}", (s / 60.0) as u64, s as u64 % 60) }
+    if s < 60.0 { num!("{s:.1}") } else { format!("{}:{:02}", (s / 60.0) as u64, s as u64 % 60) }
 }

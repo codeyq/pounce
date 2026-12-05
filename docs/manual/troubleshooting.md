@@ -16,7 +16,7 @@
 
 **The picture is flat or the colours are wrong.** Look at the pipeline chip in the top bar: is the Input right, is the way Managed, LUT or Bypass? A movie that has only an ICC profile is taken for Rec.709; set its input.
 
-**Playback drops frames.** The count is at the bottom right. Lower the playback resolution (the chip `1/1`), create proxies, cache a range, keep a slow clip, effect, node or track in the cache alone, or render a clip in place ([Editing in depth](editing.md#playing-what-is-slow)). Decode while playing (the cache at the lower right) decodes ProRes and RAW smaller in this project; files are never made so. Noise reduction, optical flow and large blurs cost most.
+**Playback drops frames.** The count is at the bottom right. Lower the playback resolution (the chip `1/1`), create proxies, cache a range, keep a slow clip, effect, node or track in the cache alone, or render a clip in place ([Editing in depth](editing.md#playing-what-is-slow)). Decode while playing (the cache at the lower right) decodes ProRes, CineForm, JPEG 2000 and RAW smaller in this project (CineForm and JPEG 2000 at most at half size); files are never made so. Noise reduction, optical flow and large blurs cost most.
 
 **An effect, transition or generator does nothing.** Its plug-in is not on this Mac, or nobody has reviewed it here: Settings, Plug-ins ([Effects](effects.md#plug-ins)). The section of the effect says which.
 
@@ -25,6 +25,8 @@
 **The sound comes before or after the picture.** Settings, Playback, Picture after sound.
 
 **A render fails.** The card says where and why; Copy log takes the whole text. Damaged media stop a render unless Damaged pictures is set to conceal, and then every place is listed.
+
+**A device or a link does nothing.** It is off until you switch it on: Settings, [Connections](connections.md). The sign in the bottom bar says what is on.
 
 **A disk cannot be ejected.** Pounce says what uses it. Stop playing and cancel renders from it, or use Eject on the Media page. Files of cards and other disks are let go about two seconds after the last picture.
 
@@ -42,43 +44,43 @@
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 3 December 2026: 534 done, 87 partly, 86 not. Weighted by how often an item is used, the done ones are 84.3 %.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 4 December 2026: 566 done, 90 partly, 51 not. Weighted by how often an item is used, the done ones are 89.2 %.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 
 | Area | Done | Partly | Not |
 |---|---|---|---|
-| Project | 19 | 4 | 2 |
-| Media | 33 | 5 | 4 |
-| Formats | 22 | 7 | 14 |
-| Viewer and playback | 17 | 13 | 2 |
-| Editing | 64 | 4 | 2 |
-| Fast cutting | 6 | 1 | 2 |
-| Clips | 19 | 1 | 4 |
-| Multicam and nesting | 9 | 1 | 1 |
+| Project | 23 | 2 | 0 |
+| Media | 39 | 3 | 0 |
+| Formats | 26 | 7 | 10 |
+| Viewer and playback | 23 | 7 | 2 |
+| Editing | 68 | 2 | 0 |
+| Fast cutting | 6 | 2 | 1 |
+| Clips | 21 | 3 | 0 |
+| Multicam and nesting | 11 | 0 | 0 |
 | Transitions | 13 | 0 | 0 |
-| Titles | 16 | 2 | 2 |
-| Subtitles and transcripts | 18 | 4 | 1 |
-| Keyframes | 9 | 1 | 0 |
-| Grading | 46 | 5 | 4 |
-| Colour management | 21 | 7 | 3 |
+| Titles | 18 | 1 | 1 |
+| Subtitles and transcripts | 18 | 5 | 0 |
+| Keyframes | 10 | 0 | 0 |
+| Grading | 49 | 5 | 1 |
+| Colour management | 23 | 7 | 1 |
 | Scopes | 9 | 1 | 0 |
-| Effects | 38 | 5 | 9 |
-| Compositing | 21 | 3 | 8 |
-| Audio | 35 | 4 | 8 |
+| Effects | 46 | 5 | 1 |
+| Compositing | 26 | 5 | 1 |
+| Audio | 39 | 4 | 4 |
 | Audio effects | 5 | 1 | 0 |
 | Analysis and assembling | 5 | 5 | 5 |
-| Deliver | 29 | 6 | 8 |
-| Exchange with other programs | 8 | 2 | 2 |
-| Working together | 3 | 0 | 5 |
-| Interface | 8 | 6 | 2 |
-| Agents | 30 | 0 | 4 |
-| Control surfaces and video hardware | 0 | 0 | 11 |
-| Photographs | 0 | 0 | 4 |
-| 360 and immersive video | 0 | 0 | 5 |
+| Deliver | 32 | 7 | 4 |
+| Exchange with other programs | 9 | 1 | 2 |
+| Working together | 4 | 1 | 3 |
+| Interface | 9 | 6 | 1 |
+| Agents | 30 | 3 | 1 |
+| Control surfaces and video hardware | 1 | 3 | 7 |
+| Photographs | 0 | 2 | 2 |
+| 360 and immersive video | 2 | 0 | 3 |
 | Platform | 1 | 2 | 1 |
 
-Not there at all: control panels, video output cards, object-based sound, Dolby Vision and HDR10+ mastering, DCP and IMF, render nodes, upload, VST3.
+Not there at all: grading panels and audio consoles that speak neither Mackie Control nor HUI, cards for video output and capture, object-based sound, Dolby Vision mastering, encrypted DCPs, render nodes, upload, catalogues of other photo programs, shooting into Pounce.
 
 ## Known limits
 
@@ -127,8 +129,22 @@ Those that a film can meet.
 - **Render in place** is a picture of the output: light above 109 % of the video range is cut off, and later changes of the output do not reach it.
 - **Cache alone**: not for nodes of groups and of the timeline, nodes of a clip that has effects (cache the effect or the clip), adjustment clips, and effects that look behind themselves or at other times.
 
+- **Gapless storyline**: a timeline whose first track got gaps in another program can be changed to the storyline only when they are closed.
+- **Align script** was tried with generated transcripts, **Import switcher recording** with generated recordings. The project file of a switcher is not read. Originals are found by their pictures: those in log are less alike to what the switcher recorded.
+
+### Photos
+
+- **Masks**: in crowds some people are not told apart. A blue wall can be taken for the sky, and between leaves holes stay in a burnt-out one. Near and far is a guess. Parts of a face may be some pixels off.
+- **Remove** is best at small and thin things: large ones on a patterned ground leave traces, and what a stroke covers only in part leaves its rest.
+- **Merging**: HDR needs camera RAW. A panorama has at most 16,384 pixels a side and 220 megapixels; photos of different sizes, or some of them upright, are refused. Series of a camera with different exposures or focus have not been tried; generated ones have.
+- **AI noise reduction** is for camera RAW alone, and leaves some noise at high sensitivities.
+- **Sets** of people who move have not been tried.
+- **Camera RAW** is developed by macOS. Files of the DJI Mini 4 Pro and the Osmo Pocket 4 have not been examined. RAW of telephones is furthest from what the telephone shows, because that lightens single places.
+- Not there: a preview of print colours, development settings of other programs (a sidecar brings stars, label and words only), and the photo library of the system.
+
 ### Media
 
+- **Still being written** was tried with files that a program wrote piece by piece, not with a recorder.
 - AV1 and VP9 were read from generated files and the published test streams; recordings of drones, phones and screens have not been examined. 4K60 of VP9 does not play in real time where the chip does not decode it. A Mac whose chip has no AV1 was tried by leaving the chip out, not on one.
 - CinemaDNG was read from generated files. Sensors of another mosaic, three samples a place and lossy JPEG are developed by macOS picture by picture. Tables of hue and saturation and corrections of the lens in the file are not applied; the sound beside a film is imported by itself; CinemaDNG in MXF is not read.
 - Ogg files that were joined are played one part after the other; a part of another form (other channels, another rate) is not, and the Inspector says how much that is. E-AC-3 of 7.1 and Atmos are heard as macOS decodes them; no such recording has been examined.
@@ -148,6 +164,9 @@ Those that a film can meet.
 - 5.1 and 7.1 are written as WAV files of the main output alone, without a loudness target. With a divergence between 0 and 100 % the stereo made of them is up to 3 dB louder than the stereo of the same sound would be. Effects on such an output work pair by pair.
 - A clip that has repaired samples and is a compound or multicam clip loses the repair where something inside it is moved.
 - In Japanese titles a Latin word with digits may break in its middle.
+- VST3 was tried with the sample plug-ins of its makers, not with plug-ins that are sold.
+- MIDI time code has no code for 23.976 and for 29.97 without drop frame: they are sent as 24 and 30.
+- Headphones that report their motion, devices of MIDI and sources of LTC have not been tried; stand-ins have.
 
 ### Delivery
 
@@ -161,8 +180,16 @@ Those that a film can meet.
 - `vfx`, `qc` with `flash`, the report and the EDLs of a conform, and patching by a range of time have no place of their own in the window; use the command line or an agent. Plates have no CDL beside them.
 - Copy what is untouched takes only what it can prove to be the same, in whole groups of pictures. Where groups need the ones before them, as H.265 of many cameras has it, only what lies behind the first picture of the recording is copied, up to the first change.
 
+### Connections
+
+- Scripts, hooks and agents of other machines are planned and not in this version.
+- Control surfaces, screens and cameras were tried with stand-ins, not with real devices. The actions of Pounce have not been tried in Shortcuts.
+- Pictures on the keys of a device are not shown.
+- A recording of the screen is lost when Pounce or the Mac stops before it was ended.
+
 ### Interface
 
+- The interface in Japanese, Korean, Spanish, French and German has not been read by anybody whose language it is.
 - VoiceOver itself was not tried; what it is told (names, roles, values, actions) was checked.
 - Handles of the ease of a transition in its graph, and new points of a curve at any place, need a pointer.
 

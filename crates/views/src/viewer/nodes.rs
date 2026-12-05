@@ -227,7 +227,7 @@ impl Views {
                 s.viewer.nodes.views[i].line.x = ((ui.input.mouse.x - cell.x) / cell.w).clamp(0.0, 1.0)
             }
             ui.node(id, "nview.line", grab, Role::Slider, tr("nview.split").text, |n| {
-                n.value(format!("{:.2}", v.line.x));
+                n.value(pn_ui::num!("{:.2}", v.line.x));
             });
         }
         self.part(ui, s, cell, &v, i);

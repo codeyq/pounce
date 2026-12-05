@@ -335,6 +335,7 @@ impl Mixer {
         for a in acts {
             match a {
                 Act::Run("fx", v) if v["op"] == "add" => strip::add_effect(s, ui, v),
+                Act::Run("audio_units", v) if v["op"] == "scan" => strip::scan(s, ui),
                 Act::Run(tool, v) => {
                     s.run(ui, tool, v);
                 }
@@ -562,6 +563,8 @@ impl Mixer {
             } else if !track && !bus && audio::room_run(s, ui, &x) {
             } else if let Some(k) = x.strip_prefix("fx:") {
                 strip::add_effect(s, ui, json!({"op": "add", "target": addr, "type": k}));
+            } else if x == "vst3:scan" {
+                strip::scan(s, ui);
             } else if x == "lane" {
                 let on = !s.audio.shown.get(&id).is_some_and(|v| v.contains(&"volume"));
                 audio::lanes::show(s, id, "volume", on);

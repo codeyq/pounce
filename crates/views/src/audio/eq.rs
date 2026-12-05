@@ -174,7 +174,7 @@ pub fn canvas(ui: &mut Ui, s: &mut Session, r: Rect, addr: &str, p: &mut Params,
                 let path = format!("{name}.{}", i + 1);
                 ui.node(aid, &path, hit, Role::Custom, "Q", |n| {
                     n.addr = format!("{addr}.{}", ids(i)[3]);
-                    n.value(format!("{:.2}", x.q));
+                    n.value(num!("{:.2}", x.q));
                     n.min_hit = 8.0;
                 });
             }
@@ -357,11 +357,11 @@ pub fn canvas(ui: &mut Ui, s: &mut Session, r: Rect, addr: &str, p: &mut Params,
     ui.pop_scope();
 }
 pub(super) fn plate(b: &Band) -> String {
-    let f = if b.freq >= 1000.0 { format!("{:.2} kHz", b.freq / 1000.0) } else { format!("{:.0} Hz", b.freq) };
+    let f = if b.freq >= 1000.0 { num!("{:.2} kHz", b.freq / 1000.0) } else { format!("{:.0} Hz", b.freq) };
     if is_cut(b.kind) {
-        return format!("{f}  {} dB/oct", slope(b.gain));
+        return format!("{f}  {} dB/{}", slope(b.gain), pick("oct", "倍频程"));
     }
-    if has_gain(b.kind) { format!("{f}  {} dB  Q {:.2}", db_text(b.gain, 1), b.q) } else { format!("{f}  Q {:.2}", b.q) }
+    if has_gain(b.kind) { num!("{f}  {} dB  Q {:.2}", db_text(b.gain, 1), b.q) } else { num!("{f}  Q {:.2}", b.q) }
 }
 /// A point of a strip was chosen: the strip is the target.
 pub fn select_owner(s: &mut Session, id: Id) {
@@ -559,6 +559,15 @@ mod tests {
         }
         assert!((octaves(std::f32::consts::SQRT_2) - 1.0).abs() < 0.01, "Q 1.41 is one octave");
         assert!((third(1030.0) - 1000.0).abs() < 0.5 && (third(1200.0) - 1259.9).abs() < 1.0);
+    }
+    #[test]
+    fn a_slope_is_said_in_the_language() {
+        let b = Band { kind: BandKind::LowCut, freq: 1250.0, gain: 12.0, q: 0.71 };
+        for (l, want) in [(Lang::En, "1.25 kHz  12 dB/oct"), (Lang::Zh, "1.25 kHz  12 dB/倍频程"), (Lang::De, "1,25 kHz  12 dB/Okt.")] {
+            pn_ui::i18n::set_thread_lang(Some(l));
+            assert_eq!(plate(&b), want);
+        }
+        pn_ui::i18n::set_thread_lang(None);
     }
     #[test]
     fn audition_leaves_one_band() {

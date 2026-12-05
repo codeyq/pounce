@@ -13,7 +13,7 @@ const READS: &[&str] = &[
 /// Methods of `Document` that change the project, its history, its file or who has it.
 const CHANGES: &[&str] = &[
     "activate", "close_beside", "guard_shared", "keep_state", "keep_undone", "open_beside", "refresh", "revert_to_saved", "set_sealed", "share", "stop_sharing", "watch_shared", "adopt", "amend", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
-    "look_soon", "redo", "refresh_media", "refresh_offline", "refresh_soon", "reset", "save", "save_by_itself", "save_over", "set_looker", "set_undo_limits", "end_undo", "step_if", "superseded", "switch", "switch_from", "take_over", "undo", "unlock",
+    "look", "look_soon", "redo", "refresh_media", "refresh_offline", "refresh_soon", "reset", "save", "save_by_itself", "save_over", "set_looker", "set_undo_limits", "end_undo", "step_if", "superseded", "switch", "switch_from", "take_over", "undo", "unlock",
     "watch_media",
 ];
 /// Ways of `App` that are the inside of a command.
@@ -27,6 +27,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("views/src/app.rs", "watch_media", 1, "looks whether media are there; no step"),
     ("views/src/audio/lanes.rs", "undo", 1, "its own last step, which the next command makes again with the end of the pass"),
     ("views/src/desk/tracker.rs", "undo", 1, "the step of the very command that the person took back while it ran"),
+    ("views/src/session.rs", "look", 1, "another timeline is looked at (photos, film); no step, nothing to save"),
     ("views/src/files.rs", "beat", 3, "says that the project is still open here; no change"),
     ("views/src/files.rs", "keep_behind", 1, "what somebody edited while something else was opened is kept on disk; no change"),
     ("views/src/files.rs", "kept_to", 1, "says what a person does not want, so that it is not kept; no change"),

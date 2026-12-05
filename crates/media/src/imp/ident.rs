@@ -204,6 +204,51 @@ pub fn there(path: &Path, was: &MediaInfo, d: &Decode, closely: bool, read: &dyn
         Err(why) => There::Broken(MediaInfo { mtime_ns: s.mtime_ns, fingerprint: s.ends, file_size: s.size, others: rest, ..was.clone() }, why.clone()),
     }
 }
+/// Where something of a file that grows is remembered: "offset:length:hash".
+const MARK: &str = "growing.mark";
+/// What stands at a place of a file. Bytes that are all alike say nothing (room that a writer took before it needs it).
+fn stands(path: &Path, at: u64, n: usize) -> Option<u64> {
+    let d = pn_demux::Reader::open(path).ok()?.read_some(at, n);
+    (d.len() == n && d.iter().any(|b| *b != d[0])).then(|| hash64(&d, at))
+}
+/// All that was there is there: the file is as long as it was, or longer, and has the same ends up to there.
+fn begins(path: &Path, was: &MediaInfo) -> bool {
+    let same = |r: pn_demux::Reader| r.len >= was.file_size && pn_base::content_id(was.file_size, |at, n| r.read_some(at, n)) == was.fingerprint;
+    pn_demux::Reader::open(path).is_ok_and(same)
+}
+/// The middle of what is there: writers come back to the beginning (sizes, times), and what is at the end may not be whole. (Where there is room for more, farther
+/// to the front: something has to stand there.)
+pub fn mark_growing(path: &Path, i: &mut MediaInfo) {
+    let n = (i.file_size / 4).min(1 << 16) as usize;
+    let some = || (1..12).map(|k| i.file_size >> k).take_while(|at| *at >= n as u64).find_map(|at| stands(path, at, n).map(|h| (at, h)));
+    match Some(()).filter(|_| begins(path, i)).and_then(|_| some()) {
+        Some((at, h)) => drop(i.meta.insert(MARK.into(), format!("{at}:{n}:{h:x}"))),
+        None => drop(i.meta.remove(MARK)),
+    }
+}
+/// What a file holds by now that is written to and is no longer for it: the room was taken before. Read once for every time that the folder says something else.
+pub fn filled(path: &Path, d: &Decode, read: &dyn Fn(&Path) -> Result<MediaInfo>) -> Option<MediaInfo> {
+    let (s, rest) = (alone(path).ok()?, rest(path));
+    let i = found(path, d, (s, rest), read);
+    let i = i.as_ref().as_ref().ok()?;
+    Some(MediaInfo { mtime_ns: s.mtime_ns, fingerprint: s.ends, file_size: s.size, others: rest, ..i.clone() })
+}
+pub fn went_on(path: &Path, was: &MediaInfo, now: &MediaInfo) -> bool {
+    let kind = |i: &MediaInfo| (i.container.clone(), i.video.first().map(|v| (v.codec.clone(), v.coded_w, v.coded_h)));
+    let frame = was.video.first().filter(|v| v.rate.fps() > 0.0).map_or(Time(FLICKS / 20), |v| v.rate.frame_dur());
+    let other_time = was.start_tc.zip(now.start_tc).is_some_and(|(a, b)| a != b);
+    if kind(was) != kind(now) || other_time || now.duration + frame < was.duration {
+        return false;
+    }
+    if was.file_size == 0 || was.fingerprint == 0 || begins(path, was) {
+        return true;
+    }
+    let said = was.meta.get(MARK).and_then(|m| {
+        let mut p = m.split(':');
+        Some((p.next()?.parse::<u64>().ok()?, p.next()?.parse::<usize>().ok()?, u64::from_str_radix(p.next()?, 16).ok()?))
+    });
+    said.is_some_and(|(at, n, h)| n <= 1 << 16 && stands(path, at, n) == Some(h))
+}
 /// The facts of what lies there now, read once for what the folder says of it.
 fn found(path: &Path, d: &Decode, s: (Stamp, u64), read: &dyn Fn(&Path) -> Result<MediaInfo>) -> Probed {
     let key = (path.to_path_buf(), *d);

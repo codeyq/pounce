@@ -55,6 +55,10 @@ pub enum Compare {
     Matte {
         outside: f32,
     },
+    /// The second picture is a key: where it is lies a film of colour over the first, so thick.
+    Film {
+        amount: f32,
+    },
 }
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Peaking {
@@ -563,6 +567,10 @@ impl Viewer {
             Compare::Matte { outside } => {
                 u.sel[1] = 6;
                 u.cmp[2] = outside.clamp(0.0, 1.0);
+            }
+            Compare::Film { amount } => {
+                u.sel[1] = 6;
+                u.cmp[2] = -amount.clamp(0.01, 1.0);
             }
         }
         if let Some(fc) = p.false_color {

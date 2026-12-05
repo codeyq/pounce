@@ -178,8 +178,19 @@ impl Shell {
             self.first(ui);
         }
         self.host.enter();
-        self.s.driven = self.host.driven();
-        self.s.app.activity.set_driver(&self.host.driver());
+        // what a control was set to do is not the person's hand, nor an agent's
+        let by = ui.done_for();
+        let control = by == crate::surfaces::BY;
+        // (however long a frame takes: what is done for a request is that of its agent)
+        let hand = self.host.driven() || by != 0 && !control;
+        self.s.driven = hand || control;
+        self.s.app.activity.set_driver(&if control { "by:control".to_string() } else if hand { self.host.last() } else { String::new() });
+        self.s.win.outside.by_hand(hand, ui.hand_gone());
+        if ui.hand_gone() {
+            // (the person's next key is no shortcut that an agent has asked for)
+            self.s.win.record = None
+        }
+        self.s.win.asked = false;
         let want = (self.s.prefs.clone(), self.s.page);
         if self.applied.as_ref() != Some(&want) {
             self.s.prefs.apply(ui, self.s.page, self.s.real);
@@ -260,6 +271,7 @@ impl Shell {
         }
         ui.set_run(self.s.moving.run());
         self.s.end_frame();
+        self.host.set_asks(self.s.win.asked);
         self.tell_events();
         if std::mem::take(&mut self.s.relook) {
             ui.repaint();
@@ -284,6 +296,7 @@ impl Shell {
         ui.node(Id::new("top.bar"), "top", top, Role::Group, tr("bar.top").text, |_| {});
         leave::banner(&mut self.s, ui, &mut r);
         let page = self.s.page;
+        crate::params::of_photos(page == Page::Photo);
         layout::set_tall(full.w >= full.h && r.w >= 1000.0 && layout::vertical(ui, &self.s));
         // ids do not depend on the page: a panel keeps its scroll, zoom and tabs wherever it appears (G-13); paths name the page
         ui.push_scope_id(Id::new("page"), page.id());
@@ -296,6 +309,7 @@ impl Shell {
                 Page::Color => self.color(ui, r),
                 Page::Audio => self.audio(ui, r),
                 Page::Deliver => self.deliver(ui, r),
+                Page::Photo => self.photo(ui, r),
             },
         }
         ui.pop_scope();
@@ -456,6 +470,7 @@ impl Shell {
                     "ME1" => View::Locations,
                     "ME2" => View::Files,
                     "ME4" => View::Pool,
+                    "PH1" => View::Photos,
                     _ => View::All,
                 };
                 browser.ui(ui, s, r, v)
@@ -468,6 +483,7 @@ impl Shell {
                 overview.ui(ui, s, over);
             }
             PanelId::Viewer => viewer.ui(ui, s, r),
+            PanelId::Inspector if d == "PH3" => crate::photo_desk::ui(ui, s, scopes, r),
             PanelId::Inspector => inspector.ui(ui, s, r, if d == "CO5" { Width::Wide } else { Width::Narrow }),
             PanelId::Timeline => timeline.ui(ui, s, r),
             PanelId::Shots => shots.ui(ui, s, r),
@@ -828,6 +844,10 @@ impl Shell {
             self.dock(ui, d, r);
         }
     }
+    fn photo(&mut self, ui: &mut Ui, r: Rect) {
+        let d = crate::photo_desk::docks(ui, r);
+        d.into_iter().for_each(|(d, r)| self.dock(ui, d, r));
+    }
     /// Level meters as a guest at the right edge of a timeline.
     fn beside_meters(&mut self, ui: &mut Ui, page: Page, r: Rect) -> Rect {
         if r.is_empty() || layout::guests(ui, page, "MG").is_empty() {
@@ -841,7 +861,12 @@ impl Shell {
     fn portrait(&mut self, ui: &mut Ui, r: Rect) {
         let top = (r.w * 9.0 / 16.0 + 80.0).round().min(r.h * 0.6);
         let rows = Split::y("portrait.rows").pane(Pane::fixed(top, 240.0, 0.75 * r.h)).pane(Pane::flex(240.0)).show(ui, r);
-        self.dock(ui, if self.s.page == Page::Color { "CO2" } else { "ED2" }, rows[0]);
+        let viewer = match self.s.page {
+            Page::Color => "CO2",
+            Page::Photo => "PH2",
+            _ => "ED2",
+        };
+        self.dock(ui, viewer, rows[0]);
         let mut low = rows[1];
         match self.s.page {
             Page::Media => self.dock(ui, "ME4", low),
@@ -872,9 +897,14 @@ impl Shell {
                     self.dock(ui, d, r);
                 }
             }
+            Page::Photo => {
+                let v = Split::y("portrait.photo").pane(Pane::fixed(132.0, 104.0, 320.0)).pane(Pane::flex(240.0)).show(ui, low);
+                self.dock(ui, "PH4", v[0]);
+                self.dock(ui, "PH3", v[1]);
+            }
         }
         // drawers, 320 wide, above everything
-        let has_inspector = matches!(self.s.page, Page::Color | Page::Deliver);
+        let has_inspector = matches!(self.s.page, Page::Color | Page::Deliver | Page::Photo);
         for (i, p, d) in [(0, PanelId::Browser, "ED1"), (1, PanelId::Inspector, "ED4")] {
             if !self.s.win.drawer[i] || (i == 1 && has_inspector) {
                 continue;
@@ -1140,7 +1170,7 @@ fn max_dock(page: Page, p: PanelId) -> Dock {
     }
 }
 /// All pages in order, for tests and screenshots.
-pub fn pages() -> [Page; 5] {
+pub fn pages() -> [Page; 6] {
     PAGES
 }
 /// The toggles of the state cluster.

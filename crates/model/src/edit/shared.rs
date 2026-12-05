@@ -19,21 +19,17 @@ fn later(g: &Grade, by: Time) -> Grade {
     g
 }
 /// Nodes and windows numbered in their order: what ids they have says nothing.
-fn numbered(g: &Grade) -> Grade {
+pub(super) fn numbered(g: &Grade) -> Grade {
     let mut g = g.clone();
     let ids: BTreeMap<Id, Id> = g.nodes.iter().enumerate().map(|(i, n)| (n.id, i as Id + 1)).collect();
-    let to = |i: Id| ids.get(&i).copied().unwrap_or(0);
+    g.map_ids(|i: Id| ids.get(&i).copied().unwrap_or(0));
     let mut w = g.nodes.len() as Id;
     for n in &mut g.nodes {
-        n.id = to(n.id);
-        n.inputs.iter_mut().for_each(|i| *i = to(*i));
-        n.key_in = to(n.key_in);
         for x in &mut n.windows {
             w += 1;
             x.id = w
         }
     }
-    g.output = to(g.output);
     g
 }
 /// A grade of a clip as a version of its source.

@@ -92,7 +92,7 @@ pub fn picture(s: &mut Session, ui: &mut Ui) {
         {"tool": "param_set", "args": {"target": format!("title:{}", c.id), "values": {"text": with}}},
         {"tool": "title", "args": {"op": "style", "clips": [addr], "chars": [from, from + 1], "values": {"image": path}}},
     ]);
-    let label = format!("{} · {}", ui.cmds.label("title.picture"), c.name);
+    let label = format!("{} · {}", ui.cmds.label("title.picture"), crate::objects::clip_name(&c));
     if s.run(ui, "batch", json!({"ops": ops, "label": label})).is_some() {
         // the next one stands behind it
         s.viewer.caret = Some(Caret { clip: c.id, from: from + 1, to: from + 1, text: with })
@@ -242,7 +242,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     match id {
         "title.attach" | "title.attachUpright" | "title.attachHidden" => {
             let Ok((c, film)) = pair(s, &v) else { return true };
-            let label = format!("{name} · {}", c.name);
+            let label = format!("{name} · {}", crate::objects::clip_name(&c));
             let keep = id == "title.attachUpright";
             let args = json!({"op": "attach", "clip": format!("clip:{}", film.id), "follower": format!("clip:{}", c.id), "at": "playhead", "points": region(s, &c), "scale": !keep, "rotate": !keep, "occlude": id == "title.attachHidden", "label": label});
             grade::background(s, ui, &name, "loop", "motion_track", args, |_| None);
@@ -359,7 +359,7 @@ pub fn said(s: &mut Session, ui: &mut Ui, key: &'static str, o: &Value) {
         let id = x["name"].as_str().unwrap_or("");
         // (a parameter by its name)
         let def = [pn_model::schemas::clip_video(), pn_model::schemas::title(), pn_model::schemas::node()].iter().find_map(|s| s.def(id)).filter(|_| x["what"] == "expression");
-        let t = pn_ui::i18n::trf(key, &[("name", def.map_or(id, |d| pn_ui::i18n::pick(d.en, d.zh)))]);
+        let t = pn_ui::i18n::trf(key, &[("name", def.map_or(id, |d| crate::params::param_name(d)))]);
         if !left.contains(&t) {
             left.push(t)
         }

@@ -4,13 +4,16 @@
 pub mod bounded;
 pub mod cache;
 pub mod diag;
+pub mod fader;
 pub mod fault;
+pub mod ground;
 pub mod life;
 pub mod numbered;
 pub mod output;
 pub mod pace;
 pub mod perf;
 pub mod person;
+pub mod plain;
 pub mod skips;
 pub mod sys;
 pub mod time;
@@ -18,7 +21,7 @@ pub mod zip;
 
 pub use anyhow::{Context, Error as AnyError, Result, anyhow, bail, ensure};
 pub use cache::{cache_dir, set_cache_dir};
-pub use output::{Output, Seen, Taken, write_output};
+pub use output::{Output, Seen, Taken, write_output, write_own};
 pub use time::*;
 
 /// Unique inside a project, 0 = none.
@@ -332,6 +335,10 @@ fn tilde_for(home: &str, p: &str) -> String {
         _ => p.to_string(),
     }
 }
+/// A path that is there by its one name (`sys::full_path`): whatever is compared with a folder is compared by that.
+pub fn real_path(p: &std::path::Path) -> Option<std::path::PathBuf> {
+    sys::full_path(p).or_else(|| std::fs::canonicalize(p).ok())
+}
 /// Expands ~, makes absolute, normalizes . and .. without touching the filesystem.
 pub fn abs_path(p: &str) -> std::path::PathBuf {
     let p = if p == "~" {
@@ -382,7 +389,7 @@ pub fn part_of(text: &str, or: &str) -> String {
 }
 /// Temp file in the same directory + fsync + rename.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> Result<()> {
-    write_output(path, data, Taken::Replace).map(drop)
+    write_own(path, data, Taken::Replace).map(drop)
 }
 /// File name and extension helpers on &str paths.
 pub fn file_name(p: &str) -> &str {

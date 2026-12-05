@@ -1,0 +1,8 @@
+"NSSpeechRecognitionUsageDescription" = "자막과 텍스트 기반 편집을 위해 이 Mac에서 녹음을 받아쓰기합니다";
+"NSCameraUsageDescription" = "카메라를 빈에 녹화합니다";
+"NSScreenCaptureUsageDescription" = "화면을 빈에 녹화합니다";
+"NSLocalNetworkUsageDescription" = "허용된 OSC 기기와 원격 에이전트를 연결합니다";
+"NSMicrophoneUsageDescription" = "내레이션과 소리를 타임라인에 녹음합니다";
+"NSMotionUsageDescription" = "헤드폰으로 음장을 들을 때 머리 움직임에 맞춰 소리를 회전합니다";
+"Pounce Project" = "Pounce 프로젝트";
+"Media" = "미디어";

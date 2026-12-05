@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Pounce Terminology">
+  <suite name="Pounce Suite" code="PNCE" description="What Pounce can be asked for. Switched on in Settings, Connections, Links and AppleScript.">
+    <command name="do intent" code="PNCEIntn" description="Does one of the intents: play, stop, go_to, open_project, save_project, import_media, add_marker, render, run_macro, run_recipe, state.">
+      <direct-parameter type="text" description="Name of the intent."/>
+      <parameter name="with arguments" code="Args" type="text" optional="yes" description="Its arguments as JSON, for example {&quot;time&quot;: &quot;01:00:05:00&quot;}.">
+        <cocoa key="arguments"/>
+      </parameter>
+      <result type="text" description="The answer, as JSON."/>
+    </command>
+    <command name="run command" code="PNCEExec" description="Runs a command of Pounce by its name. What needs the person's word is asked for in the window.">
+      <direct-parameter type="text" description="Name of the command."/>
+      <parameter name="with arguments" code="Args" type="text" optional="yes" description="Its arguments as JSON.">
+        <cocoa key="arguments"/>
+      </parameter>
+      <result type="text" description="The answer, as JSON."/>
+    </command>
+  </suite>
+</dictionary>

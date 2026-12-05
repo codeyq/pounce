@@ -112,7 +112,7 @@ fn change<R>(f: impl FnOnce(&mut Shelf) -> Result<R>) -> Result<R> {
     Ok(r)
 }
 fn preset_of(p: &Project) -> Preset {
-    Preset { rate: p.default_rate, size: [p.default_w, p.default_h], pixels: p.default_pixels, sample_rate: p.default_sample_rate, scaling: p.default_scaling, color: p.color.clone(), camera_rules: p.camera_rules.clone(), lut_dirs: p.lut_dirs.clone(), folders: p.folders.clone(), vars: p.vars.clone(), monitoring: Some(super::audio::project_target(p).into()) }
+    Preset { rate: p.default_rate, size: [p.default_w, p.default_h], pixels: p.default_pixels, sample_rate: p.default_sample_rate, scaling: p.default_scaling, color: p.color.clone(), camera_rules: p.camera_rules.clone(), lut_dirs: p.lut_dirs.clone(), folders: Folders { shots: vec![], ..p.folders.clone() }, vars: p.vars.clone(), monitoring: Some(super::audio::project_target(p).into()) }
 }
 fn apply(p: &mut Project, x: &Preset) {
     p.default_rate = x.rate;
@@ -193,7 +193,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let problems = pn_model::validate::validate(&q);
             ensure!(problems.is_empty(), "the project cannot be a template: {}", problems.join("; "));
             std::fs::create_dir_all(folder())?;
-            write_output(&f, pn_model::serialize::project_bytes(&q, None)?.as_bytes(), Taken::Fail)?;
+            write_own(&f, pn_model::serialize::project_bytes(&q, None)?.as_bytes(), Taken::Fail)?;
             json!({"saved": n, "timelines": q.sequences.len(), "bins": q.bins.len()})
         }
         "list" => {
@@ -269,7 +269,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             // any project may become one; media do not come along
             let q = template_of(&q, &n, a.bool("clips").unwrap_or(true));
             std::fs::create_dir_all(folder())?;
-            write_output(&f, pn_model::serialize::project_bytes(&q, None)?.as_bytes(), Taken::Fail)?;
+            write_own(&f, pn_model::serialize::project_bytes(&q, None)?.as_bytes(), Taken::Fail)?;
             json!({"imported": n})
         }
         "preset_save" => {

@@ -25,23 +25,43 @@ pub struct Fence {
     own: Vec<PathBuf>,
     /// Who decides about it, behind a refusal.
     whose: String,
+    /// Another one that holds as well: that of whoever has set up what runs.
+    also: Option<Arc<Fence>>,
 }
 impl Fence {
     pub fn new(folders: &[PathBuf], own: &[PathBuf], whose: &str) -> Fence {
         let plain = |v: &[PathBuf]| v.iter().map(|d| guard::plain(d)).collect();
-        Fence { folders: plain(folders), own: plain(own), whose: whose.into() }
+        Fence { folders: plain(folders), own: plain(own), whose: whose.into(), also: None }
+    }
+    /// Both hold.
+    pub fn and(self, also: Option<Arc<Fence>>) -> Fence {
+        match &self.also {
+            None => Fence { also, ..self },
+            Some(a) => Fence { also: Some(Arc::new(Fence::clone(a).and(also))), ..self },
+        }
     }
     /// What a call says: in the folders, links followed.
     pub fn may_name(&self, s: &str) -> bool {
         let f = guard::plain(&leads(s));
-        self.folders.iter().any(|d| f.starts_with(d)) && !turns(s)
+        self.folders.iter().any(|d| f.starts_with(d)) && !turns(s) && self.also.as_ref().is_none_or(|a| a.may_name(s))
+    }
+    /// One of the folders is on this disk.
+    pub fn is_on(&self, disk: &str) -> bool {
+        let d = guard::plain(Path::new(disk));
+        // (the disk of the system holds the others' places as well)
+        let here = if d == Path::new("/") { self.folders.iter().any(|f| !f.starts_with("/volumes")) } else { self.folders.iter().any(|f| f.starts_with(&d)) };
+        here && self.also.as_ref().is_none_or(|a| a.is_on(disk))
     }
     fn holds(&self, s: &str) -> bool {
         let f = guard::plain(&leads(s));
-        self.folders.iter().chain(&self.own).any(|d| f.starts_with(d)) && !turns(s)
+        self.folders.iter().chain(&self.own).any(|d| f.starts_with(d)) && !turns(s) && self.also.as_ref().is_none_or(|a| a.holds(s))
     }
     /// The words of a refusal: the name as it was given, and nothing of what is there.
     pub fn refused(&self, s: &str) -> AnyError {
+        // (by the one that does not let it in)
+        if let Some(a) = self.also.as_ref().filter(|a| !a.may_name(s)) {
+            return a.refused(s);
+        }
         let list = self.folders.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ");
         anyhow!("not allowed: {s} is in none of the folders that agents may use ({list}). {}", self.whose)
     }
@@ -91,12 +111,12 @@ pub fn back_to<R>(states: Vec<ProjectRef>, f: impl FnOnce() -> R) -> R {
 // ------------------------------------------------------------------ what is a file
 /// Parameters and fields whose text is a file or a folder, also when it does not look like one. (The test `every_text_is_a_file_or_words` fails when a
 /// text of the model is neither here nor below.)
-pub const FILES: &[&str] = &["path", "lut", "look", "ir", "cover", "location", "proxy", "proxy_path", "image_path", "image", "lut_dirs", "viewer_lut", "feed_lut", "scopes_lut", "ocio"];
+pub const FILES: &[&str] = &["path", "lut", "look", "ir", "cover", "location", "proxy", "proxy_path", "image_path", "image", "lut_dirs", "viewer_lut", "feed_lut", "scopes_lut", "ocio", "dynamic_hdr_file", "subtitle_font", "base_package", "master_package"];
 /// Where people write, or a list of words is chosen from: nothing there is opened. (`file_name` and the words of a name never leave their folder.)
 pub const WORDS: &[&str] = &[
     "text", "texts", "name", "name_zh", "names", "title", "label", "labels", "note", "notes", "keywords", "author", "by", "resolved_by", "language", "languages", "script", "ruby", "features", "axes", "metadata", "comment", "message", "description",
     "lines", "words", "query", "glossary", "prompt", "brief", "with", "find", "about", "file_name", "prefix", "suffix", "burn_top_left", "burn_top", "burn_top_right", "burn_bottom_left", "burn_bottom", "burn_bottom_right", "burn_track", "matte", "matte_of",
-    "fill_stops", "renamed", "why", "album", "reason", "page", "code", "matrix", "pick", "over",
+    "fill_stops", "renamed", "why", "album", "reason", "page", "code", "matrix", "pick", "over", "character", "store_provider", "store_title",
 ];
 /// Parts of a project that hold words alone, whatever they are called; what a window keeps for itself; and states that were let in when they were made.
 const APART: &[&str] = &["meta", "fields", "vars", "ui", "snapshots", "luts", "transcript"];
@@ -183,7 +203,7 @@ pub fn spelled(list: &[u8]) -> Result<()> {
 /// The places of a project, and the folders that it works in.
 fn places_of(p: &Project) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = places::list(p).into_keys().map(|x| x.1).collect();
-    for f in [&p.folders.media, &p.folders.proxies, &p.folders.stills, &p.folders.renders, &p.folders.cache] {
+    for f in [&p.folders.media, &p.folders.proxies, &p.folders.stills, &p.folders.renders, &p.folders.cache].into_iter().chain(&p.folders.shots) {
         out.extend(places::folder(p, f).map(|d| d.to_string_lossy().into_owned()))
     }
     out

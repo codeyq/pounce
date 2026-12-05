@@ -61,7 +61,9 @@ impl Renderer {
             info.warn("grade", format!("node graph is too complex ({} values)", graph.vals.len()));
             return Ok(None);
         };
-        let memo = Memo::of(env, l, p, &set, &comp);
+        // (of a photo for a file nothing is kept: neither for the next time, nor what no later stage needs)
+        let thrifty = cmd.is_thrifty();
+        let memo = if thrifty { None } else { Memo::of(env, l, p, &set, &comp) };
         // pictures of nodes that did not change; what only led to them is not made
         let all: Vec<&Stage> = stages.iter().collect();
         let mut found = memo.as_ref().map(|m| m.found(&comp, graph, &all)).unwrap_or_default();
@@ -82,6 +84,10 @@ impl Renderer {
             if run[i] || works.is_none() {
                 self.program_pass(cmd, &mut ev, s, i == 0, info)?;
             }
+            if thrifty {
+                let later = graph.read_by(stages[i + 1..].iter().chain([&last]), alpha);
+                ev.imgs.retain(|v, _| later.contains(v))
+            }
         }
         self.works(cmd, &mut ev, &last, info)?;
         // source alpha travels with the source image
@@ -95,6 +101,8 @@ impl Renderer {
             alpha_slot = i as u32 + 1;
         }
         let imgs = ev.loads(&last)?;
+        drop(ev);
+        cmd.room();
         Ok(Some(Staged { comp, stage: last, imgs, alpha_slot }))
     }
     /// The picture of a node alone, in the light of the node space, as the programs behind it load it. None: nothing visible.
@@ -103,7 +111,7 @@ impl Renderer {
         let Some(g) = l.grade.as_ref() else { bail!("no grade") };
         let (plan, o) = (env.plan, &env.plan.opts);
         let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
-        let ge = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key: None, keep: Some(node) };
+        let ge = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key: None, keep: Some(node), picture: plan.under(l) };
         let mut comp = grade::compile_env(g, l.graded.1, &ge, luts::LutStore::global());
         info.warnings.append(&mut comp.warnings);
         self.mattes(cmd, env, l, &p, &mut comp, info)?;
@@ -123,6 +131,7 @@ impl Renderer {
         if s.stores.is_empty() {
             return Ok(());
         }
+        cmd.room();
         let o = &ev.env.plan.opts;
         // log code values near white keep only 11 bits in half floats; final renders do not accept that
         let rgba = if o.quality == Quality::High { fmt::RGBA32F } else { fmt::RGBA16F };

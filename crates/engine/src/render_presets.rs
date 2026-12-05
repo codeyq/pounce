@@ -155,9 +155,9 @@ pub fn get(id: &str) -> Option<UserPreset> {
     }
     shelf().presets.iter().find(|p| p.id == id).cloned()
 }
-fn write(p: &UserPreset, to: &Path) -> Result<()> {
+fn write(p: &UserPreset, to: &Path, taken: Taken) -> Result<()> {
     std::fs::create_dir_all(folder()).with_context(|| format!("cannot create {}", folder().display()))?;
-    write_atomic(to, &p.bytes()?)?;
+    write_own(to, &p.bytes()?, taken)?;
     forget();
     Ok(())
 }
@@ -191,7 +191,7 @@ pub fn save_of(name: &str, params: &ParamSet, icon: &str, note: &str, replace: b
     let old = get(&id);
     ensure!(replace || !to.exists(), "there is a preset '{name}' already; pass replace=true or choose another name");
     let p = UserPreset { id, name: name.trim().into(), icon: icon.into(), note: note.into(), only: only.into(), params: kept(params), file: old.map(|o| o.file).unwrap_or_default(), unknown: vec![] };
-    write(&p, &to)?;
+    write(&p, &to, Taken::said(replace))?;
     get(&p.id).context("the preset could not be read back")
 }
 /// What a preset keeps of the settings of a job: file name and place belong to the job, a track or bus is one of a timeline.
@@ -215,7 +215,7 @@ pub fn update(id: &str, name: Option<&str>, icon: Option<&str>, note: Option<&st
     if let Some(v) = params {
         p.params = kept(v);
     }
-    write(&p, &file_of(id)?)?;
+    write(&p, &file_of(id)?, Taken::Replace)?;
     get(id).context("the preset could not be read back")
 }
 /// Takes a preset off the list; it stays in the folder "Removed" until `restore`.
@@ -264,7 +264,7 @@ pub fn import(from: &Path) -> Result<UserPreset> {
             continue;
         }
         (p.id, p.name) = (id, name);
-        write(&p, &to)?;
+        write(&p, &to, Taken::Fail)?;
         return get(&p.id).context("the preset could not be read back");
     }
     bail!("there are too many presets called '{base}'")

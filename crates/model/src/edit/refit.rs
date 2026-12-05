@@ -392,6 +392,10 @@ impl Work<'_> {
     }
     fn window(&mut self, w: &mut Window, at: Time, onto: &dyn Fn(Time) -> Onto) {
         let (s, o) = (schemas::window(), onto(at));
+        // (what lies on the picture goes with it)
+        if w.on_picture != 0.0 {
+            return;
+        }
         // an outline is of the source
         if w.kind != WindowType::Matte {
             self.places |= o.along;

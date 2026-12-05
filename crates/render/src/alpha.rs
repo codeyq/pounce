@@ -39,6 +39,7 @@ fn pass(cmd: &mut Cmd, name: &'static str, src: &Tex, dst: &Tex) -> Result<()> {
 pub fn straighten(cmd: &mut Cmd, q: &Queue, src: &Tex) -> Result<Tex> {
     let t = q.texture(src.width(), src.height(), fmt::RGBA16F);
     pass(cmd, "straighten", src, &t)?;
+    t.set_beyond(src.beyond());
     Ok(t)
 }
 /// The alpha of a picture as a plane of an encoder buffer ('s4as', 'v0a8').

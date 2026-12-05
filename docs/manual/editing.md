@@ -88,6 +88,17 @@ A clip never passes one that it lies over or under; locked tracks and tracks wit
 
 **Roles** say what clips are for: dialogue, music, effects, ambience, B-roll, titles, or a name of your own (by command). Without one a clip has that of its track's name. Set them in the menu Edit, Roles, or in the menu of a clip under Flags and roles; Select clips of this role and Solo role use them. Clips can be coloured by role (Settings, Appearance), a render can hold only some roles (Only roles), and sound streams can be one for each role.
 
+## Gapless storyline
+
+Gapless storyline (menu of the timeline, or View, Toggles) makes the first video track a storyline without gaps. The other mode, Tracks, is as described above; nothing moves when you change between them.
+
+- What you remove or trim closes by itself. A clip that is pulled along the storyline goes between two others.
+- Clips on other tracks are connected to the picture below them, with a line, and go where it goes. Markers, subtitles and levels go along too.
+- What would cover another clip goes to the next free track.
+- Connect to storyline (menu Clip) connects the chosen clips to the picture below them anew.
+
+A timeline whose first track has gaps is changed after they are closed (Close all gaps); the message names them. Lifting a clip out of the storyline is refused, because it would leave a gap.
+
 ## Multicam and sync
 
 - **External sound**: select pictures and sound files in the Pool, then Sync external sound. Pounce compares the sound and, where that says nothing, the timecode. A list says for each what was found, how far it lies off, and how sure that is; another way (timecode, in points, out points, markers, beginnings, by hand) can be chosen there.
@@ -96,6 +107,8 @@ A clip never passes one that it lies over or under; locked tracks and tracks wit
 - **What is heard** is in the Inspector: one angle, the angle that is seen, all of them mixed, every track that an angle recorded on a track of its own, or all its channels as one sound.
 - Sound follows angle, Grade replaces the angle's, Cut by voice (shows who speaks, by the levels and by the mouths in the pictures; of a picture with no face or several the sound alone decides, and that is said), Synchronise angles again, Flatten multicam (the recordings instead of the multicam clip) are in the clip's menu.
 - Align clips brings clips that are already on the timeline into sync.
+- **Split multicam at gaps** makes a multicam timeline of every stretch of a day that was recorded without a pause; the first one stays. **Make multicam of timeline** makes one of a timeline or of compound clips: every video track becomes an angle.
+- **Import switcher recording…** (menu File) takes the folder that a live switcher recorded: its inputs become the angles of a multicam clip, cut as a list in the folder says (EDL, OpenTimelineIO, FCPXML or XML). Without a list the first input is shown. **Link camera originals…** finds the recordings of the cameras' own cards for each angle by timecode and picture; Show camera originals changes between them and those of the switcher.
 
 Cut by voice is a first version: look at its cuts.
 
@@ -119,6 +132,10 @@ A take is another source for the same place: select media in the Pool and a clip
 - Recordings of a high frame rate: Play frame by frame plays every recorded frame of the media item as one frame of the timeline.
 
 Jump cut leaves out frames at the markers of a clip, Rewind plays it back and on again. In the Keyframes panel the curve of a ramp has handles, Free curve smooths a point, and a second lane shows the speed in per cent.
+
+## Aligning pictures
+
+Align (menu Clip, or the menu of a clip) puts pictures, titles and shapes at the left, right, upper or lower edge or in the middle, by what is seen of them. One goes to the frame, or to the safe area while the viewer shows it; of several, the one that was pressed last stays. Distribute across and Distribute up and down make equal gaps between three or more.
 
 ## Transitions and fades
 
@@ -191,6 +208,7 @@ Expressions, effects, layer styles, animated letters, texts on a path, merged pa
 4. Correct words in place, or Save transcript, correct the text file (TXT, CSV or SRT) and Import corrected transcript: what stayed keeps its times.
 5. Edit by words: select words and remove them, and the picture and sound go too. Remove fillers (um, uh, 嗯), Shorten pauses, Mark found words, Build rough cut.
 6. Subtitles from speech makes subtitles of what the timeline says.
+7. **Align script…** (menu File, Media items) reads a script (Fountain, Final Draft or text) and looks for its lines in the transcripts. It makes a timeline in the order of the script, with the take that fits each line best; the other takes lie above it, switched off.
 
 **Translating** writes a second track with the same times. The texts come from an agent, from you, or on macOS 26 from macOS itself, on this Mac and for languages that are installed there (System Settings, Language & Region, Translation Languages); Pounce downloads none. The language of the subtitles has to be set. Terms of a glossary have to be translated as it says. Read the result: Pounce does not judge it.
 
@@ -307,7 +325,7 @@ A movie of a render in place is a picture of the output of the timeline: light a
 
 ## Macros
 
-Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 to 9 run them again and can be given keys. `macro` lists, edits, exports and imports them and gives them parameters.
+Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 to 9 run them again and can be given keys. `macro` lists, edits, exports and imports them and gives them parameters. When nobody knows who made a macro (it is from an older version, or the agent that made it was removed) and it does more than edit, you are shown what it does and asked once whether it is yours.
 
 ## Assembling by machine
 

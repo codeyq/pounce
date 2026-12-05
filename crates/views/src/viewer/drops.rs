@@ -112,7 +112,7 @@ pub fn program(ui: &mut Ui, s: &mut Session, area: Rect, picture: Rect) {
         let key = format!("drop.{name}");
         s.hover_preview(ui, &name, &key, tool, args);
         outline(ui, picture);
-        let on = s.target_clips().first().map(|c| c.name.clone()).unwrap_or_default();
+        let on = s.target_clips().first().map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
         ui.drag_plate(&format!("{name} → {on}"), false);
     }
 }

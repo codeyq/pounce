@@ -16,8 +16,8 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 /// Signed stops as words: a real minus, no sign on zero.
 fn stops(s: f32, decimals: usize) -> String {
-    let t = format!("{:.decimals$}", s.abs());
-    if t.trim_matches(['0', '.']).is_empty() {
+    let t = pn_ui::num!("{:.decimals$}", s.abs());
+    if t.trim_matches(['0', '.', ',']).is_empty() {
         "0".into()
     } else if s < 0.0 {
         format!("\u{2212}{t}")

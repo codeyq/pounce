@@ -30,6 +30,7 @@ fn word(k: NodeType) -> &'static str {
         NodeType::Combiner => "combiner",
         NodeType::Fx => "effect node",
         NodeType::Transform => "color space transform",
+        NodeType::Compound => "compound node",
     }
 }
 /// Every node after all of its inputs (nodes that do not reach the output included); None when the graph has a cycle.
@@ -82,6 +83,8 @@ pub enum GraphOf {
     Node(Id),
     /// The one after the clips, whatever it holds.
     After,
+    /// The graph inside of this compound node or layer (0: the first graph) where no node that is named tells it (`compound::in_graph`).
+    In(Id),
 }
 impl From<Id> for GraphOf {
     fn from(n: Id) -> GraphOf {
@@ -98,10 +101,19 @@ fn slot(p: &Project, seq: Id, owner: Id, of: GraphOf) -> Result<Slot> {
     }
     let i = p.groups.iter().position(|g| g.id == owner).with_context(|| format!("no clip, timeline or group with id {owner}"))?;
     let after = match of {
-        GraphOf::Node(n) => n != 0 && p.groups[i].post.as_ref().is_some_and(|g| g.node(n).is_some()),
+        GraphOf::Node(n) | GraphOf::In(n) => n != 0 && p.groups[i].post.as_ref().is_some_and(|g| g.node(n).is_some()),
         GraphOf::After => true,
     };
     Ok(if after { Slot::After(i) } else { Slot::Before(i) })
+}
+/// The graph of `owner` that is meant, as it is.
+pub fn graph_of(p: &Project, seq: Id, owner: Id, of: GraphOf) -> Option<Arc<Grade>> {
+    match slot(p, seq, owner, of).ok()? {
+        Slot::Clip => p.seq(seq)?.clip(owner)?.grade.clone(),
+        Slot::Timeline => p.seq(owner)?.grade.clone(),
+        Slot::Before(i) => p.groups[i].pre.clone(),
+        Slot::After(i) => p.groups[i].post.clone(),
+    }
 }
 /// Runs f on the grade of a clip, a timeline or a group, creating a default one-corrector grade when missing.
 pub fn mutate_grade<R>(p: &mut Project, seq: Id, owner: Id, f: impl FnOnce(&mut Grade) -> Result<R>) -> Result<R> {
@@ -188,12 +200,14 @@ pub fn at_node(p: &Project, seq: Id, owner: Id, node: Id) -> Result<Project> {
         Slot::After(i) => &mut q.groups[i].post,
     };
     let g = g.as_mut().filter(|g| node != 0 && g.nodes.iter().any(|n| n.id == node)).with_context(|| format!("no node with id {node} in this grade"))?;
-    Arc::make_mut(g).output = node;
+    *g = Arc::new(super::compound::ending(g, node));
     Ok(q)
 }
 /// One graph after the other: what reads the source of `b` reads the output of `a`.
 pub fn chain(a: &Grade, b: &Grade) -> Grade {
-    let mut g = b.clone();
+    // (one graph each: what reads 0 inside a compound node reads what goes into that)
+    let a = &*super::compound::flat(a);
+    let mut g = super::compound::flat(b).into_owned();
     if a.output == 0 {
         return g;
     }
@@ -250,7 +264,7 @@ pub fn group_clips(p: &mut Project, seq: Id, clips: &[Id], group: Option<Id>, na
             p.clip_mut(seq, *c)?.group = id;
         }
         // a group that lost its last clip disappears, as it does when its clips are taken out
-        let used: std::collections::HashSet<Id> = p.sequences.values().flat_map(|s| s.tracks().flat_map(|t| t.clips.iter().map(|c| c.group))).collect();
+        let used = in_use(p);
         p.groups.retain(|g| !left.contains(&g.id) || used.contains(&g.id));
         Ok(id)
     })
@@ -266,8 +280,13 @@ pub fn ungroup_clips(p: &mut Project, seq: Id, clips: &[Id]) -> Result<()> {
         Ok(())
     })
 }
+/// Groups of clips, and of photos that are in no album now.
+pub(super) fn in_use(p: &Project) -> std::collections::HashSet<Id> {
+    let kept = p.media.values().filter_map(|m| m.photo.as_ref()).map(|c| c.group);
+    p.sequences.values().flat_map(|s| s.tracks().flat_map(|t| t.clips.iter().map(|c| c.group))).chain(kept).collect()
+}
 fn drop_empty_groups(p: &mut Project) {
-    let used: std::collections::HashSet<Id> = p.sequences.values().flat_map(|s| s.tracks().flat_map(|t| t.clips.iter().map(|c| c.group))).collect();
+    let used = in_use(p);
     p.groups.retain(|g| used.contains(&g.id));
 }
 /// What the group of each clip does becomes a part of its own grade (of every version of it), and the clip leaves the group: it is seen as it was. Returns
@@ -347,7 +366,7 @@ pub fn split_groups(p: &mut Project, seq: Id, clips: &[Id], name: &str) -> Resul
             let versions = old.versions.iter().map(|v| GroupVersion { name: v.name.clone(), pre: copy(p, &v.pre), post: copy(p, &v.post) }).collect();
             let mut fx = old.fx.clone();
             fx.iter_mut().for_each(|e| super::primitives::fresh_fx(p, e));
-            p.groups.push(GradeGroup { id, name, pre, post, versions, version: old.version.clone(), fx });
+            p.groups.push(GradeGroup { id, name, pre, post, versions, version: old.version.clone(), fx, white: old.white });
             for c in &own {
                 p.clip_mut(seq, *c)?.group = id
             }
@@ -465,7 +484,7 @@ pub fn add_node_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, kind: NodeTy
         ensure!(!(parallel && layer), "choose parallel or layer, not both");
         let (id, mixer_id) = (p.new_id(), p.new_id());
         let mixer = if parallel { Some(NodeType::Parallel) } else { layer.then_some(NodeType::Layer) };
-        mutate_graph(p, seq, clip, of, |g| insert(g, Node { id, kind, ..Default::default() }, after, mixer, mixer_id))?;
+        super::compound::in_graph(p, seq, clip, of, &[after], |g| insert(g, Node { id, kind, ..Default::default() }, after, mixer, mixer_id))?;
         Ok(id)
     })
 }
@@ -473,7 +492,7 @@ pub fn add_node_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, kind: NodeTy
 pub fn add_free_node(p: &mut Project, seq: Id, clip: Id, of: GraphOf, kind: NodeType, input: Id, pos: [f32; 2]) -> Result<Id> {
     all_or_nothing(p, |p| {
         let id = p.new_id();
-        mutate_graph(p, seq, clip, of, |g| {
+        super::compound::in_graph(p, seq, clip, of, &[input], |g| {
             check_node(g, input)?;
             let inputs = vec![input; if kind == NodeType::Combiner { 3 } else { 1 }];
             g.nodes.push(Node { id, kind, inputs, pos, ..Default::default() });
@@ -485,7 +504,15 @@ pub fn add_free_node(p: &mut Project, seq: Id, clip: Id, of: GraphOf, kind: Node
 /// Removes a node and reconnects its readers to its input. Removing the only node of a mixer branch removes the branch; a mixer left
 /// with one input disappears.
 pub fn remove_node(p: &mut Project, seq: Id, clip: Id, node: Id) -> Result<()> {
-    mutate_graph(p, seq, clip, node, |g| {
+    if graph_of(p, seq, clip, node.into()).is_some_and(|g| super::compound::is_layer(&g, node)) {
+        // a layer goes with its graph
+        return mutate_graph(p, seq, clip, node, |g| {
+            g.nodes.retain(|n| n.id != node);
+            super::compound::put(g, node, Grade::default());
+            Ok(())
+        });
+    }
+    super::compound::in_graph(p, seq, clip, node.into(), &[node], |g| {
         let n = g.node(node).filter(|_| node != 0).with_context(|| format!("no node with id {node} in this grade"))?.clone();
         let up = n.inputs.first().copied().unwrap_or(0);
         let forks = up == 0 || g.nodes.iter().any(|x| x.id != node && x.inputs.contains(&up));
@@ -518,7 +545,7 @@ pub fn connect_node(p: &mut Project, seq: Id, clip: Id, from: Id, to: Id, input_
 /// The same in a graph that is said: between its source and its output there may be nothing that tells it.
 #[allow(clippy::too_many_arguments)]
 pub fn connect_node_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, from: Id, to: Id, input_index: usize, key: bool) -> Result<()> {
-    mutate_graph(p, seq, clip, of, |g| connect(g, from, to, input_index, key))
+    super::compound::in_graph(p, seq, clip, of, &[from, to], |g| connect(g, from, to, input_index, key))
 }
 fn connect(g: &mut Grade, from: Id, to: Id, input_index: usize, key: bool) -> Result<()> {
     check_node(g, from)?;
@@ -550,7 +577,7 @@ pub fn disconnect_node(p: &mut Project, seq: Id, clip: Id, to: Id, input_index: 
 }
 /// The same in a graph that is said.
 pub fn disconnect_node_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, to: Id, input_index: usize, key: bool) -> Result<()> {
-    mutate_graph(p, seq, clip, of, |g| {
+    super::compound::in_graph(p, seq, clip, of, &[to], |g| {
         check_node(g, to)?;
         if to == 0 {
             g.output = 0;
@@ -650,7 +677,8 @@ fn comes_through(g: &Grade, id: Id, node: Id) -> bool {
 }
 /// Moves a node onto a wire: what read it reads its input instead, then it stands on the wire that is meant, which is returned.
 pub fn insert_on(p: &mut Project, seq: Id, clip: Id, node: Id, on: On) -> Result<Wire> {
-    mutate_graph(p, seq, clip, node, |g| {
+    let named = [node, on.from.unwrap_or(0), on.to.unwrap_or(0)];
+    super::compound::in_graph(p, seq, clip, node.into(), &named, |g| {
         for id in [node, on.from.unwrap_or(0), on.to.unwrap_or(0)] {
             check_node(g, id)?;
         }
@@ -702,7 +730,7 @@ pub fn cut(before: &Grade, after: &Grade, moved: &[Id]) -> Vec<Wire> {
 /// keys), until they are put onto a wire again (`insert_node`).
 pub fn extract_nodes(p: &mut Project, seq: Id, clip: Id, nodes: &[Id]) -> Result<()> {
     ensure!(!nodes.is_empty(), "no nodes to take out");
-    mutate_graph(p, seq, clip, nodes[0], |g| {
+    super::compound::in_graph(p, seq, clip, nodes[0].into(), nodes, |g| {
         for node in nodes {
             check_node(g, *node)?;
             let n = g.node(*node).context("the graph itself is no node")?;
@@ -715,7 +743,7 @@ pub fn extract_nodes(p: &mut Project, seq: Id, clip: Id, nodes: &[Id]) -> Result
 }
 /// Two nodes change places: each reads what the other read, and is read by whoever read the other. What they do, and their keys, go with them.
 pub fn swap_nodes(p: &mut Project, seq: Id, clip: Id, a: Id, b: Id) -> Result<()> {
-    mutate_graph(p, seq, clip, a, |g| {
+    super::compound::in_graph(p, seq, clip, a.into(), &[a, b], |g| {
         ensure!(a != b, "a node cannot change places with itself");
         for id in [a, b] {
             check_node(g, id)?;
@@ -820,7 +848,22 @@ pub fn paste_nodes_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, nodes: &[
         for n in &mut copies {
             n.windows.iter_mut().for_each(|w| w.id = p.new_id());
         }
-        mutate_graph(p, seq, clip, of, |g| {
+        // what stands inside a copied compound node goes into the copy of it, with its wires; the rest into the graph that is meant
+        let (deep, mut copies): (Vec<Node>, Vec<Node>) = copies.into_iter().partition(|n| map.contains_key(&n.inside));
+        ensure!(!copies.is_empty(), "no nodes to paste");
+        let deep: Vec<Node> = deep
+            .into_iter()
+            .map(|mut n| {
+                let to = |i: Id| map.get(&i).copied().unwrap_or(0);
+                (n.id, n.inside, n.output, n.key_in) = (to(n.id), to(n.inside), to(n.output), to(n.key_in));
+                n.inputs.iter_mut().for_each(|i| *i = to(*i));
+                n
+            })
+            .collect();
+        for n in copies.iter_mut() {
+            n.output = map.get(&n.output).copied().unwrap_or(0);
+        }
+        let ids = super::compound::in_graph(p, seq, clip, of, &[after.unwrap_or(0)], |g| {
             let to = |g: &Grade, id: Id| map.get(&id).copied().unwrap_or(if g.node(id).is_some() { id } else { 0 });
             let ids: Vec<Id> = copies.iter().map(|n| map[&n.id]).collect();
             let at = after.and_then(|a| g.node(a)).map(|n| n.pos);
@@ -851,6 +894,13 @@ pub fn paste_nodes_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, nodes: &[
             g.nodes.extend(copies);
             ensure!(topo_order(g).is_some(), "this would make a cycle");
             Ok(ids)
-        })
+        })?;
+        if !deep.is_empty() {
+            mutate_graph(p, seq, clip, GraphOf::Node(ids[0]), |g| {
+                g.nodes.extend(deep);
+                Ok(())
+            })?;
+        }
+        Ok(ids)
     })
 }

@@ -416,6 +416,21 @@ impl<'a> Build<'a, '_> {
                 };
                 thing(got, Thing { mesh, place: m.mul(&place(&p)), mats: vec![mat], casts: p.on("casts"), seen: true, object: n.id as u32, cut: None })
             }
+            "deep.to_points" => {
+                // the samples of the deep picture as marks, where a camera of that field of view saw them
+                let Some(d) = self.deep_at(scope, n.input(0), base) else { return };
+                let (unit, r) = (p.f("unit") as f64, p.f("dots") as f64 * 0.5);
+                let at = crate::comp::deep::points(&d, crate::comp::deep::fit(&d, self.w, self.h).k / self.px, p.f("fov") as f64, unit, p.on("every"), p.i("most").max(1) as usize);
+                let key = hash64(bytemuck::cast_slice(&at.iter().flatten().copied().collect::<Vec<f64>>()), r.to_bits());
+                let mesh = three::bodies::kept(key, || {
+                    let mut s = pn_three::Soup::default();
+                    at.iter().for_each(|q| s.ball(*q, r, u32::MAX));
+                    pn_three::Mesh::new(s)
+                });
+                let c = self.shown_color(p.v("color"));
+                let mat = made.mat(Mat::new(kind::PLAIN, [c[0], c[1], c[2], p.v("color")[3]]));
+                thing(got, Thing { mesh, place: *m, mats: vec![mat], casts: false, seen: true, object: n.id as u32, cut: None })
+            }
             "3d.camera" if got.cam.is_none() => got.cam = Some(camera(&p, m)),
             "3d.camera" => {}
             "3d.light" => {

@@ -324,6 +324,24 @@ impl Thumbs {
         });
         None
     }
+    /// What a photo shows by the preview that its camera stored, `h` pixels high: nothing is developed for it.
+    pub fn camera(self: &Arc<Self>, m: &Arc<MediaItem>, h: u32, prio: Prio) -> Option<Tex> {
+        let mut k = StableHasher::default();
+        (m.path.as_str(), m.info.stamp(), h, "camera").hash(&mut k);
+        let key = k.finish();
+        if let Some(x) = self.have(key) {
+            return Some(x);
+        }
+        let v = m.info.video.first()?;
+        let side = h as f64 * (v.width as f64 / v.height.max(1) as f64).max(1.0);
+        let path = m.path.clone();
+        self.ask(key, prio, false, key, 0, move |_| {
+            let i = pn_media::preview(Path::new(&path), side.ceil() as u32)?;
+            let bgra: Vec<u8> = i.px.iter().flat_map(|p| [p[2], p[1], p[0], p[3]].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect();
+            Ok(Made::Picture(gpu().background.texture_from(i.w, i.h, fmt::BGRA8, &bgra)))
+        });
+        None
+    }
     /// Envelope of the first sound of a file.
     pub fn wave(self: &Arc<Self>, m: &Arc<MediaItem>, bins: usize, prio: Prio) -> Option<Wave> {
         let mut k = StableHasher::default();

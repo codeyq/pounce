@@ -28,14 +28,8 @@ pub(crate) fn renumber_markers(p: &mut Project, markers: &mut [Marker]) {
 }
 pub(crate) fn renumber_grade(p: &mut Project, g: &mut Grade) {
     let map: HashMap<Id, Id> = g.nodes.iter().map(|n| (n.id, p.new_id())).collect();
-    let to = |id: Id| map.get(&id).copied().unwrap_or(0);
-    g.output = to(g.output);
+    g.map_ids(|id: Id| map.get(&id).copied().unwrap_or(0));
     for n in &mut g.nodes {
-        n.id = to(n.id);
-        n.key_in = to(n.key_in);
-        for i in &mut n.inputs {
-            *i = to(*i);
-        }
         for w in &mut n.windows {
             w.id = p.new_id();
         }

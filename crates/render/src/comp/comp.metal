@@ -3,18 +3,18 @@
 constexpr sampler cLin(filter::linear, address::clamp_to_edge, coord::normalized);
 constexpr sampler cZero(filter::linear, address::clamp_to_zero, coord::normalized);
 inline float cstep(float a, float b, float x) { float t = saturate((x - a) / (b - a)); return t * t * (3 - 2 * t); }
-inline float3 straight(float4 c) { return c.a > 1e-5f ? c.rgb / c.a : float3(0); }
+inline float3 straight(float4 c) { return c.a > 1e-5f ? c.rgb * (1.0f / c.a) : float3(0); }
 inline float4 finite4(float4 c) { c = select(c, float4(0), isnan(c)); return clamp(c, -65504.0f, 65504.0f); }
 inline float4 rd(texture2d<float> t, uint2 g, constant float4* u) { int2 q = int2(g) + int2(u[0].xy); if (any(q < 0) || q.x >= int(t.get_width()) || q.y >= int(t.get_height())) return float4(0); return t.read(uint2(q)); }
 
 // ---- colour spaces
 inline float4 px_decode(float4 a, constant float4* u, int kind) {
     a = finite4(a); if (a.a <= 1e-5f) return float4(0); constant TF& tf = *reinterpret_cast<constant TF*>(u);
-    float3 c = a.a >= 0.9999f ? a.rgb : a.rgb / a.a; c = tf_decode(uint(kind), tf.k, c); c = float3(dot(u[3].xyz, c), dot(u[4].xyz, c), dot(u[5].xyz, c));
+    float3 c = a.a >= 0.9999f ? a.rgb : a.rgb * (1.0f / a.a); c = tf_decode(uint(kind), tf.k, c); c = float3(dot(u[3].xyz, c), dot(u[4].xyz, c), dot(u[5].xyz, c));
     return finite4(float4(a.a >= 0.9999f ? c : c * a.a, a.a));
 }
 inline float4 px_encode(float4 a, constant float4* u, int kind) {
-    if (a.a <= 1e-5f) return float4(0); constant TF& tf = *reinterpret_cast<constant TF*>(u); float3 c = a.a >= 0.9999f ? a.rgb : a.rgb / a.a; c = tf_encode(uint(kind), tf.k, c);
+    if (a.a <= 1e-5f) return float4(0); constant TF& tf = *reinterpret_cast<constant TF*>(u); float3 c = a.a >= 0.9999f ? a.rgb : a.rgb * (1.0f / a.a); c = tf_encode(uint(kind), tf.k, c);
     return finite4(float4(a.a >= 0.9999f ? c : c * a.a, a.a));
 }
 inline float4 px_opaque(float4 a) { return float4(a.a > 1e-5f ? a.rgb / a.a : a.rgb, 1); }
@@ -133,7 +133,7 @@ inline float4 px_letterbox(float4 a, constant float4* u, float2 p) { float2 d = 
 // ---- colour
 inline float4 px_gain(float4 a, constant float4* u, int divide, int alpha) { // u0 gain, u1 lift, u2 1/gamma, u3 offset, u4: contrast, pivot, saturation, -; u5 luma
     float3 c = divide ? straight(a) : a.rgb; c = c * u[0].rgb; c = c + u[1].rgb * (1 - c); c = sign(c) * pow(abs(c), u[2].rgb); c += u[3].rgb;
-    if (u[4].x != 1) c = sign(c) * u[4].y * pow(abs(c) / u[4].y, u[4].x);
+    if (u[4].x != 1) c = sign(c) * u[4].y * pow(abs(c) * (1.0f / u[4].y), u[4].x);
     if (u[4].z != 1) { float y = dot(c, u[5].xyz); c = y + (c - y) * u[4].z; }
     float al = a.a; if (alpha) { al = saturate(pow(max(al * u[0].w + u[1].w * (1 - al * u[0].w), 0.0f), u[2].w) + u[3].w); }
     if (divide) c = a.a > 1e-5f ? c * al : a.rgb;
@@ -209,7 +209,7 @@ inline float4 xf(texture2d<float> t, constant float4* u, float2 p, int edge, int
         constant float4* h = u + 2 + m * 3;
         for (int j = 0; j < taps; j++) for (int i = 0; i < taps; i++) {
             float2 o = p + (float2(i, j) + 0.5f) / float(taps) - 0.5f; float3 q = float3(dot(h[0].xyz, float3(o, 1)), dot(h[1].xyz, float3(o, 1)), dot(h[2].xyz, float3(o, 1)));
-            if (q.z <= 1e-6f) continue; float2 x = edge_of(q.xy / q.z, u[1], edge) - u[0].xy;
+            if (q.z <= 1e-6f) continue; float2 x = edge_of(q.xy * (1.0f / q.z), u[1], edge) - u[0].xy;
             if (filt == 3) { int2 k = int2(floor(x)); if (all(k >= 0) && all(k < int2(u[0].zw))) sum += t.read(uint2(k)); }
             else if (filt == 1 || taps > 1) sum += t.sample(cZero, x * isz, level(0));
             else sum += bicubic_zero(t, x, isz);

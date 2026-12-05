@@ -61,9 +61,12 @@ fn map_links(s: &mut ParamSet, up: Up) {
 fn map_grade(g: &mut Arc<Grade>, up: Up) {
     changed(g, |g| {
         up(&mut g.output);
+        g.layers.iter_mut().for_each(up);
         for n in &mut g.nodes {
             up(&mut n.id);
             up(&mut n.key_in);
+            up(&mut n.inside);
+            up(&mut n.output);
             n.inputs.iter_mut().for_each(up);
             map_links(&mut n.params, up);
             n.windows.iter_mut().for_each(|w| up(&mut w.id));
@@ -136,7 +139,7 @@ pub fn comps_of(c: &Clip) -> impl Iterator<Item = Id> {
 /// The same with what can stand in their place: takes have none, the clips that media were rendered from may.
 fn comps_kept(p: &Project) -> std::collections::BTreeSet<Id> {
     let clips = p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips);
-    let before = p.media.values().filter_map(|m| m.original.as_ref());
+    let before = p.media.values().flat_map(|m| m.original.iter().chain(&m.photo));
     clips.chain(before).chain(p.story.variants.values().flat_map(|v| v.made.values())).flat_map(|c| comps_of(c)).collect()
 }
 fn map_effect(e: &mut Effect, up: Up) {
@@ -147,7 +150,7 @@ fn map_effect(e: &mut Effect, up: Up) {
 }
 pub(crate) fn map_clip(c: &mut ClipRef, up: Up) {
     changed(c, |c| {
-        for id in [&mut c.id, &mut c.link, &mut c.media, &mut c.sequence, &mut c.group, &mut c.comp, &mut c.off_with] {
+        for id in [&mut c.id, &mut c.link, &mut c.media, &mut c.sequence, &mut c.group, &mut c.comp, &mut c.off_with, &mut c.connected.to] {
             up(id);
         }
         for t in &mut c.takes {
@@ -198,7 +201,7 @@ pub(crate) fn map_ids(p: &mut Project, up: Up) {
         changed(&mut m, |m| {
             up(&mut m.id);
             up(&mut m.bin);
-            m.original.iter_mut().for_each(|c| map_clip(c, up));
+            m.original.iter_mut().chain(&mut m.photo).for_each(|c| map_clip(c, up));
             m.synced.iter_mut().for_each(|s| up(&mut s.media));
             m.mattes.iter_mut().for_each(|s| up(&mut s.media));
         });
@@ -255,7 +258,7 @@ pub fn redirect_media(p: &mut Project, to: &BTreeMap<Id, Id>) {
     };
     for m in p.media.values_mut() {
         changed(m, |m| {
-            m.original.iter_mut().for_each(|c| map_clip(c, &up));
+            m.original.iter_mut().chain(&mut m.photo).for_each(|c| map_clip(c, &up));
             m.synced.iter_mut().for_each(|s| up(&mut s.media));
             m.mattes.iter_mut().for_each(|s| up(&mut s.media));
         });

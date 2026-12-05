@@ -182,12 +182,12 @@ pub(crate) fn left_behind(before: &Project, after: &Project) -> Vec<String> {
     }
     out
 }
-/// Windows that act on a clip and stand in the frame: "Face (window:5, tracked, mosaic)". Outlines follow the picture by themselves.
+/// Windows that act on a clip and stand in the frame: "Face (window:5, tracked, mosaic)". Outlines, and what lies on a photo, follow the picture by themselves.
 fn windows<'a>(p: &'a Project, c: &'a Clip) -> Vec<(&'a Window, String)> {
     let groups = p.groups.iter().filter(|g| c.group != 0 && g.id == c.group).flat_map(|g| g.pre.iter().chain(&g.post));
     let mut out = vec![];
     for n in c.grade.iter().chain(groups).flat_map(|g| &g.nodes).filter(|n| n.enabled) {
-        for w in n.windows.iter().filter(|w| !w.disabled && w.kind != WindowType::Matte) {
+        for w in n.windows.iter().filter(|w| !w.disabled && w.kind != WindowType::Matte && w.on_picture == 0.0) {
             let kind = serde_json::to_value(w.kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             let mut about = vec![format!("window:{}", w.id)];
             if w.params.any_animated() {

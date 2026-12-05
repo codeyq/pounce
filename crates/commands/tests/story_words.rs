@@ -288,8 +288,10 @@ fn a_run_stands_until_it_is_put_right() {
     ok("recipe", json!({"op": "stop", "run": s["run"]}));
     assert!(format!("{:#}", next(&s["run"]).unwrap_err()).contains("there is no"));
     // edited by hand in the library: another text, to be read first
-    let o = person(&app, "recipe", json!({"op": "save", "to": "library", "recipe": recipe("3.0", "w")}));
     ok("recipe", json!({"op": "remove", "id": id}));
+    let o = person(&app, "recipe", json!({"op": "save", "to": "library", "recipe": recipe("3.0", "w")}));
+    // (a name that the person wrote is theirs)
+    assert!(no(&app, "recipe", json!({"op": "remove", "id": id})).contains("a name that the person wrote is theirs"));
     let f = std::path::PathBuf::from(o["path"].as_str().unwrap());
     let g = ok("recipe", json!({"op": "get", "id": id}));
     assert!(g["in"] == "library" && g["reviewed"] == true, "{g}");

@@ -129,10 +129,15 @@ fn what_is_taken_has_an_effect() {
         }
         let k = app.project().sequences.values().find_map(|s| s.clip(c[5..].parse().unwrap()).cloned()).unwrap();
         let (from, to) = (k.start.secs(), k.end().secs());
-        let base = seen(app, from, to);
+        let mut base = seen(app, from, to);
         let mut done = std::collections::HashSet::new();
         for s in [schemas::clip_video(), schemas::clip_audio(), pn_commands::tools::objects::clip()] {
             for d in s.defs.iter().filter(|d| done.insert(d.id)) {
+                // (where a sound is in a field has an effect once it is in one, and its pan has none then)
+                if d.id == "field_azimuth" && kind.contains("sound") {
+                    ok(app, "param_set", json!({"target": c, "values": {"field_on": true}}));
+                    base = seen(app, from, to);
+                }
                 // (of a sound the height, of a picture the tilt)
                 let (s, d) = if d.id == "pitch" && kind.contains("sound") { (schemas::clip_audio(), schemas::clip_audio().def("pitch").unwrap()) } else { (s, d) };
                 n += 1;

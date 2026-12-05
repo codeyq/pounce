@@ -488,7 +488,7 @@ impl Reader<'_, '_> {
             .find(|s| !s.is_empty())
             .unwrap_or("");
         let others = self.others(&[("item", v)], str(v, "name"));
-        Some(Marker { others, t: at(t), dur, name: str(v, "name").into(), note: note.into(), color, keywords: own_as(v, "keywords").unwrap_or_default(), chapter: own_as(v, "chapter"), ..Default::default() })
+        Some(Marker { others, t: at(t), dur, name: str(v, "name").into(), note: note.into(), color, keywords: own_as(v, "keywords").unwrap_or_default(), chapter: own_as(v, "chapter"), cue: own_as(v, "cue"), shapes: own_as(v, "shapes").unwrap_or_default(), ..Default::default() })
     }
     /// Stack markers count from the start of the timeline; some writers use its timecode instead.
     fn timeline_markers(&mut self, seq: &mut Sequence, stack: &Value, end: Time) {

@@ -120,12 +120,20 @@ impl Input {
             self.stamp += 1;
             self.key = Some((s.f.p.clone(), owner, node, t));
         }
-        if s.level() != Level::Clip && s.level() != Level::Timeline {
+        // the graph of a set is seen in the photo that is chosen
+        let photo = s.target_clip().filter(|c| seq.album && c.group == owner).map(|c| c.id);
+        if s.level() != Level::Clip && s.level() != Level::Timeline && photo.is_none() {
             return None;
         }
         let (engine, p) = (s.app.engine.clone(), s.f.p.clone());
-        let (v, _) = self.bg.get(&0, self.stamp, &ui.waker(), move || {
-            node_input(&engine, &p, &seq, owner, node, t).map(Arc::new)
+        let (v, _) = self.bg.get(&0, self.stamp, &ui.waker(), move || match photo {
+            Some(c) => {
+                let p = of_one(&p, seq.id, c)?;
+                let seq = p.seq(seq.id).context("album")?.clone();
+                let t = seq.clip(c).map_or(t, |c| c.start + c.dur / 2);
+                node_input(&engine, &p, &seq, c, node, t).map(Arc::new)
+            }
+            None => node_input(&engine, &p, &seq, owner, node, t).map(Arc::new),
         });
         match v {
             Some(v) => {
@@ -140,6 +148,15 @@ impl Input {
     }
 }
 /// Blocking version, for background threads, tests and tools.
+/// A photo of a set with all that is done to it as its own grade.
+fn of_one(p: &ProjectRef, seq: Id, clip: Id) -> Result<ProjectRef> {
+    let c = p.seq(seq).and_then(|s| s.clip(clip)).context("photo")?.clone();
+    let g = pn_model::edit::effective_grade(p, &c);
+    let mut q = Project::clone(p);
+    let c = q.clip_mut(seq, clip)?;
+    (c.group, c.grade) = (0, g);
+    Ok(Arc::new(q))
+}
 pub fn node_input(e: &Engine, p: &ProjectRef, seq: &SequenceRef, owner: Id, node: Id, t: Time) -> Result<NodeInput> {
     let (w, h) = fit(seq, SIDE, SIDE);
     // (a pick from this picture finds it made)
@@ -164,7 +181,9 @@ mod tests {
     #[test]
     fn neutral_keeps_no_saturation_in_every_space() {
         for d in SPACES {
-            let k = key_color(d.space, &d.space.gamut.to(Gamut::Rec709), [0.45; 3]);
+            // (equal values are the white of every space but that of a cinema's X'Y'Z': there it is D65 as well, and D65 is not equal)
+            let grey = if d.id == "dcdm" { [0.95046f32, 1.0, 1.08906].map(|c| 0.45 * c.powf(1.0 / 2.6)) } else { [0.45; 3] };
+            let k = key_color(d.space, &d.space.gamut.to(Gamut::Rec709), grey);
             assert!(k.s < 0.02, "{} {k:?}", d.id);
         }
     }

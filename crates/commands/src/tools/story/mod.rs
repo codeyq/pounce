@@ -39,6 +39,22 @@ pub fn unread_recipes(app: &App, tool: &str, args: &Value) -> Vec<reviews::Unrea
     recipe::unread(app, tool, args)
 }
 /// Workflows of the person's library and of a project that are sound and were reviewed on this Mac as they are; a project's before the library's of the same id.
+/// What a recipe does, a step in a line, and its mark: read once, so that the two are of one text.
+pub(crate) fn recipe_shown(app: &App, id: &str) -> Option<(String, String)> {
+    recipe::shown(&app.project(), id)
+}
+/// Runs and reviews of workflows of an agent that is gone.
+pub(crate) fn recipes_forgotten(its: &dyn Fn(&str) -> bool) -> Result<()> {
+    recipe::forgotten(its)
+}
+/// The mark of the workflow of this name, as it is now.
+pub(crate) fn recipe_hash(app: &App, id: &str) -> Option<String> {
+    recipe::mark(&app.project(), id)
+}
+/// The library has a workflow of the person under this name, or under that of the one in a file.
+pub(crate) fn recipe_of_the_person(id: &str, file: Option<&str>) -> bool {
+    recipe::of_the_person(id, file)
+}
 pub fn own_recipes(p: &Project) -> Vec<pn_story::recipe::Recipe> {
     recipe::own(p)
 }

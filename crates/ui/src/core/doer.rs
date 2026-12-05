@@ -3,6 +3,8 @@
 use super::input::{Event, Key, Mods, MouseButton, Shortcut};
 use super::{Id, Sense, Ui, grammar};
 
+/// What a control of a device does (a fader, a pedal): not the person's hand at the window, nor the request of an agent.
+pub const CONTROL: u32 = u32::MAX;
 /// What is told to a request whose gesture cannot be carried out now.
 pub const HOLDING: &str = "the person holds a mouse button, a modifier or a key down";
 
@@ -23,6 +25,12 @@ pub(crate) struct Doer {
     person: u64,
     /// The last request that did something.
     last: u32,
+    /// The same, since the person last pressed a key or a button: what it has left at the keyboard is not theirs.
+    left: u32,
+    /// The frame in which they did.
+    pressed: u64,
+    /// The pass in which that ends.
+    ends: bool,
     /// Why gestures and commands of requests did nothing.
     why: Vec<(u32, String)>,
     /// A scroll or a pinch moved something in this pass.
@@ -30,7 +38,70 @@ pub(crate) struct Doer {
     /// What the last press of a request took hold of, and whether that can be dragged.
     hold: Option<(Id, bool)>,
 }
+impl Doer {
+    fn leaves(&mut self, by: u32) {
+        if by != 0 && by != CONTROL {
+            self.left = by
+        }
+    }
+    /// Who gives the keyboard to something now. What comes of a request a few passes later is that request's, as long as the person has pressed nothing since.
+    pub fn whose(&self, frame: u64) -> u32 {
+        match self.by {
+            0 if self.pressed != frame => self.left,
+            CONTROL => 0,
+            n => n,
+        }
+    }
+}
 impl Ui {
+    /// **What somebody else puts into the window, focuses or types ends with the person's hand.** At their next key or press the keyboard is on nothing that a request has
+    /// put it onto, what was typed by it and not taken over is what was there before, and a menu that it has opened is closed: then their key or press means what it
+    /// means without all that. (Where something else lies under the pointer by then, the press only ends it: nobody presses what they have not seen.)
+    pub(crate) fn hand_ends(&mut self, events: &mut [Event], f: &mut dyn FnMut(&mut Ui)) {
+        let presses = |e: &Event| matches!(e, Event::MouseDown { .. } | Event::Key { .. } | Event::Text(_) | Event::Ime(_) | Event::Edit(_) | Event::Command(_));
+        if !events.iter().any(presses) {
+            return;
+        }
+        self.m.doer.pressed = self.frame_no();
+        let left = std::mem::take(&mut self.m.doer.left);
+        if left == 0 {
+            return;
+        }
+        let press = events.iter().find_map(|e| if let Event::MouseDown { pos, .. } = e { Some(*pos) } else { None });
+        let under = press.map(|p| self.drawn_at(p).1);
+        if let Some(i) = self.m.popups.iter().position(|p| p.menu && p.by != 0) {
+            self.m.popups.truncate(i);
+        }
+        self.m.ask = Default::default();
+        self.forget_typed_by_others();
+        let by = std::mem::replace(&mut self.m.doer.by, left);
+        self.m.doer.ends = true;
+        self.settle_pass(f);
+        self.m.doer.ends = false;
+        self.m.doer.by = by;
+        // (what the pass has asked for is not asked for by the person)
+        if self.m.doer.keys != 0 && !self.m.focus.is_none() {
+            self.m.focus_pending = None;
+            self.set_focus(Id::NONE, false);
+        }
+        self.m.doer.left = 0;
+        if under.is_some() && under != press.map(|p| self.drawn_at(p).1) {
+            for e in events.iter_mut() {
+                if let Event::MouseDown { pos, button, .. } = *e {
+                    self.m.unpressed[button as usize] = true;
+                    *e = Event::MouseMove { pos, delta: pn_base::vec2(0.0, 0.0) };
+                }
+            }
+        }
+    }
+    /// In this pass it ends, for the widget that has the keyboard.
+    pub fn keys_end(&self, id: Id) -> bool {
+        self.m.doer.ends && self.m.doer.keys != 0 && self.has_focus(id)
+    }
+    /// What a request has left in the window ends in this pass: whoever keeps something of it takes it back.
+    pub fn hand_gone(&self) -> bool {
+        self.m.doer.ends
+    }
     /// There is one pointer: while somebody holds a button down it is theirs. What others do with it then does not happen; a press of the
     /// person takes it: the gesture of the request is taken back, and then the press means what it means.
     pub(crate) fn one_pointer(&mut self, events: Vec<Event>) -> Vec<Event> {
@@ -134,6 +205,7 @@ impl Ui {
             }
         } else {
             d.last = by;
+            d.leaves(by);
         }
         if events.iter().any(|e| matches!(e, Event::MouseDown { .. })) {
             (d.down, d.hold) = (by, None);
@@ -145,6 +217,7 @@ impl Ui {
     }
     /// What `f` does is done for a request of an agent.
     pub fn doing<R>(&mut self, by: u32, f: impl FnOnce(&mut Ui) -> R) -> R {
+        self.m.doer.leaves(by);
         let old = std::mem::replace(&mut self.m.doer.by, by);
         let r = f(self);
         self.m.doer.by = old;
@@ -224,7 +297,7 @@ impl Ui {
         }
         if let Some(k) = self.input.peek_key() {
             let key = Shortcut { mods: k.mods, key: k.key };
-            self.held_back(format!("{} means nothing here", key.label()));
+            self.held_back(format!("{} means nothing here", key.label_in(crate::i18n::Lang::En)));
         }
         let scrolls = self.input.scroll.is_some_and(|s| s.delta.len() > 0.0);
         if (scrolls || self.input.magnify != 0.0) && !moved {

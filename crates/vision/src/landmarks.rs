@@ -411,7 +411,8 @@ pub fn maps(pictures: &[Picture]) -> Result<Vec<Mask>> {
     }
     Ok(f.settled(0, pictures.len() as i64 - 1))
 }
-fn look(p: &Picture) -> Result<Vec<Vec<[f32; 2]>>> {
+/// The points of the faces of one picture, the largest first.
+pub(crate) fn look(p: &Picture) -> Result<Vec<Vec<[f32; 2]>>> {
     let mut v: Vec<(f32, Vec<[f32; 2]>)> = apple::faces(p, true, false)?
         .iter()
         .filter(|f: &&Face| f.confidence > 0.4 && f.bounds.h * p.h as f32 > 40.0)

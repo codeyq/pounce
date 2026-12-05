@@ -22,7 +22,12 @@ fn parse<T: serde::de::DeserializeOwned>(p: &ParamSet, id: &str) -> Result<T> {
 /// Extension of the file that parameters describe.
 pub fn extension(p: &ParamSet) -> &'static str {
     match choice(p, "kind") {
+        "movie" if choice(p, "package") == "dcp" => "dcp",
+        "movie" if choice(p, "package") == "imf" => "imf",
+        "movie" if choice(p, "package") == "film5" => "itmsp",
+        "movie" if choice(p, "package") == "mmc" => "mmc",
         "movie" if choice(p, "codec").starts_with("prores") => "mov",
+        "movie" if choice(p, "codec").starts_with("dnxhr") || matches!(choice(p, "codec"), "jpeg2000" | "htj2k") => "mxf",
         "movie" => choice(p, "container"),
         "audio_only" => choice(p, "audio_file"),
         "animation" => match choice(p, "animation") {
@@ -36,6 +41,7 @@ pub fn extension(p: &ParamSet) -> &'static str {
             "exr" => "exr",
             "dpx10" | "dpx12" | "dpx16" => "dpx",
             "cineon" => "cin",
+            "j2c" | "htj2k" => "j2c",
             _ => "png",
         },
     }
@@ -61,6 +67,7 @@ impl ExportSettings {
             width: size[0] as u32,
             height: size[1] as u32,
             fit: parse(p, "fit")?,
+            rate_change: parse(p, "rate_change")?,
             rate: if rate == "timeline" { None } else { Some(FrameRate::parse(rate).with_context(|| format!("frame rate '{rate}'"))?) },
             bitrate_mbps: num(p, "bitrate_mbps") as f64,
             quality: num(p, "quality") / 100.0,
@@ -76,13 +83,31 @@ impl ExportSettings {
             exr_float: on("exr_float"),
             parallel: choice(p, "parallel").into(),
             two_passes: on("two_passes"),
+            mxf_pattern: parse(p, "mxf_pattern")?,
+            j2k_bits: choice(p, "j2k_bits").parse().unwrap_or(0),
+            dcp: crate::export::DcpJob {
+                package: parse(p, "package")?,
+                dcp_standard: parse(p, "dcp_standard")?,
+                dcp_format: choice(p, "dcp_format").into(),
+                content_kind: choice(p, "content_kind").into(),
+                reel_minutes: num(p, "reel_minutes").round() as i64,
+                subtitle_font: p.text("subtitle_font").into(),
+                base_package: p.text("base_package").into(),
+                master_package: p.text("master_package").into(),
+                store_provider: p.text("store_provider").into(),
+                store_title: p.text("store_title").into(),
+                store_textless: on("store_textless"),
+            },
             color_space: p.text("color_space").into(),
             target: p.text("target").into(),
             full_range: on("full_range"),
             excursions: on("excursions"),
             audio: parse(p, "audio")?,
             audio_bitrate_kbps: num(p, "audio_bitrate_kbps") as u32,
-            audio_channels: ChannelFormat::parse(choice(p, "audio_channels")).unwrap_or_default().channels() as u32,
+            audio_channels: match choice(p, "audio_channels") {
+                "timeline" => 0,
+                f => ChannelFormat::parse(f).unwrap_or_default().channels() as u32,
+            },
             sample_rate: choice(p, "sample_rate").parse().unwrap_or(48000),
             image_format: parse(p, "image_format")?,
             burn_timecode: on("burn_timecode"),
@@ -95,6 +120,7 @@ impl ExportSettings {
             grade_version: p.text("grade_version").into(),
             roles: p.text("roles").into(),
             matte_of: p.text("matte_of").into(),
+            hooks: p.text("hooks").into(),
             sidecar: match choice(p, "sidecar") { "none" => String::new(), x => x.into() },
             bypass_grades: on("bypass_grades"),
             loudness_lufs: on("loudness_on").then(|| num(p, "loudness_lufs") as f64),
@@ -136,6 +162,8 @@ impl ExportSettings {
             patch: on("patch"),
             patch_at: num(p, "patch_at") as i64,
             passthrough: on("passthrough"),
+            dynamic_hdr: parse(p, "dynamic_hdr")?,
+            dynamic_hdr_file: p.text("dynamic_hdr_file").into(),
             max_cll: num(p, "max_cll"),
             max_fall: num(p, "max_fall"),
             master_max: num(p, "master_max"),
@@ -163,6 +191,7 @@ impl ExportSettings {
         if let Some(r) = self.rate {
             set("rate", json!(r.to_string()));
         }
+        set("rate_change", json!(self.rate_change));
         set("bitrate_mbps", json!(self.bitrate_mbps));
         set("quality", json!(self.quality as f64 * 100.0));
         set("all_intra", json!(self.all_intra));
@@ -177,13 +206,26 @@ impl ExportSettings {
         set("exr_float", json!(self.exr_float));
         set("parallel", json!(self.parallel));
         set("two_passes", json!(self.two_passes));
+        set("mxf_pattern", json!(self.mxf_pattern));
+        set("j2k_bits", json!(if self.j2k_bits == 0 { "auto".to_string() } else { self.j2k_bits.to_string() }));
+        set("package", json!(self.dcp.package));
+        set("dcp_standard", json!(self.dcp.dcp_standard));
+        set("dcp_format", json!(self.dcp.dcp_format));
+        set("content_kind", json!(self.dcp.content_kind));
+        set("reel_minutes", json!(self.dcp.reel_minutes));
+        set("subtitle_font", json!(self.dcp.subtitle_font));
+        set("base_package", json!(self.dcp.base_package));
+        set("master_package", json!(self.dcp.master_package));
+        set("store_provider", json!(self.dcp.store_provider));
+        set("store_title", json!(self.dcp.store_title));
+        set("store_textless", json!(self.dcp.store_textless));
         set("color_space", json!(self.color_space));
         set("target", json!(self.target));
         set("full_range", json!(self.full_range));
         set("excursions", json!(self.excursions));
         set("audio", json!(self.audio));
         set("audio_bitrate_kbps", json!(self.audio_bitrate_kbps));
-        set("audio_channels", json!(self.sound_format().id()));
+        set("audio_channels", json!(if self.audio_channels == 0 { "timeline" } else { self.sound_format().id() }));
         set("sample_rate", json!(self.sample_rate.to_string()));
         set("image_format", json!(self.image_format));
         set("burn_timecode", json!(self.burn_timecode));
@@ -196,6 +238,7 @@ impl ExportSettings {
         set("grade_version", json!(self.grade_version));
         set("roles", json!(self.roles));
         set("matte_of", json!(self.matte_of));
+        set("hooks", json!(self.hooks));
         set("sidecar", json!(if self.sidecar.is_empty() { "none" } else { self.sidecar.as_str() }));
         set("bypass_grades", json!(self.bypass_grades));
         set("loudness_on", json!(self.loudness_lufs.is_some()));
@@ -239,6 +282,8 @@ impl ExportSettings {
             ("patch", json!(self.patch)),
             ("patch_at", json!(self.patch_at)),
             ("passthrough", json!(self.passthrough)),
+            ("dynamic_hdr", json!(self.dynamic_hdr)),
+            ("dynamic_hdr_file", json!(self.dynamic_hdr_file)),
             ("max_cll", json!(self.max_cll)),
             ("max_fall", json!(self.max_fall)),
             ("master_max", json!(self.master_max)),
@@ -281,7 +326,7 @@ impl ExportSettings {
                 _ if k == "quality" => "from 0 to 1".into(),
                 Some(d) if d.ty == ParamType::Choice && k != "audio_channels" => format!("choose {}", d.choices.join(", ")),
                 Some(d) if d.ty != ParamType::Choice => format!("from {} to {}", d.min, d.max),
-                Some(_) => "1, 2, 6 or 8".into(),
+                Some(_) => "1, 2, 6, 8 or \"timeline\"".into(),
                 None => "jobs of the queue have no such setting".into(),
             };
             bail!("{k} {v} cannot be kept in a job: {what}");
@@ -306,10 +351,18 @@ impl ExportSettings {
     }
     /// Colour space the pictures of a timeline are written in: the job's, else the timeline's.
     pub fn space(&self, p: &Project, seq: &Sequence) -> String {
+        // (a DCP is of X'Y'Z': ST 428-1, ST 429-2 8.3)
+        if self.dcp.on() && self.kind == Kind::Movie {
+            return "dcdm".into();
+        }
         if self.color_space.is_empty() { self.color(p, seq).output.clone() } else { self.color_space.clone() }
     }
     /// Size of the written picture for a timeline.
     pub fn frame_size(&self, seq: &Sequence) -> (u32, u32) {
+        // (a DCP is of its container: ST 429-2 Table 1; the picture is fitted into it)
+        if self.dcp.on() && self.kind == Kind::Movie {
+            return self.dcp.size();
+        }
         let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(16);
         // movies have pairs of columns and rows (4:2:0, 4:2:2); images have every size
         let pair = |v: u32| if self.kind == Kind::Movie { v & !1 } else { v };
@@ -331,7 +384,7 @@ impl ExportSettings {
             (w, h) => (pair(w), pair(h)),
         }
     }
-    /// The loudspeakers that its sound is for.
+    /// The loudspeakers that its sound is for (those of the timeline: `heard` first).
     pub fn sound_format(&self) -> ChannelFormat {
         match self.audio_channels {
             1 => ChannelFormat::Mono,
@@ -347,17 +400,91 @@ impl ExportSettings {
             return None;
         }
         let name = f.id();
-        if self.kind != Kind::AudioOnly || self.audio_file != pn_media::SoundFormat::Wav || self.audio_tracks != Streams::Main {
-            return Some(format!("{name} is written as a WAV file with the sound of the main output alone; choose that, or stereo, which is made of it"));
+        let holds = match self.kind {
+            Kind::AudioOnly => self.audio_file == pn_media::SoundFormat::Wav,
+            Kind::Movie => self.dcp.on() || self.dcp.imf(),
+            _ => false,
+        };
+        if !holds || self.audio_tracks != Streams::Main {
+            return Some(format!("{name} is written as a WAV file, a DCP or an IMF master with the sound of the main output alone; choose one of them, or stereo, which is made of it"));
         }
         if seq.main_format != f {
             return Some(format!("the main output of '{}' is {}: {name} is written of one that is {name}; set its format (track op=set, track=master, values format={name}), or choose stereo", seq.name, seq.main_format.id()));
         }
         (self.loudness_lufs.is_some()).then(|| format!("loudness is not yet brought to a target in {name}; switch it off, or choose stereo"))
     }
+    /// What is wrong with a movie of which every frame is shown once at another rate.
+    fn pace_problem(&self, seq: &Sequence) -> Option<String> {
+        let to = self.rate.filter(|r| self.rate_change == RateChange::Frames && *r != seq.rate)?;
+        if self.kind != Kind::Movie || self.mode == Mode::Individual || self.patch || self.passthrough {
+            return Some("every frame once (rate_change=frames) is of one movie that is encoded; choose that, or rate_change=time".into());
+        }
+        faster(seq.rate, to).is_none().then(|| format!("every frame once (rate_change=frames) is for rates 0.1 % apart, 23.976 and 24, 29.97 and 30, 59.94 and 60, not for {} of a timeline of {}; choose one of them, or rate_change=time", to, seq.rate))
+    }
+    /// What an interoperable master of this job cannot be, in words.
+    fn imf_problems(&self, seq: &Sequence) -> Vec<String> {
+        let mut out = vec![];
+        let rate = self.rate.unwrap_or(seq.rate);
+        let (w, h) = self.frame_size(seq);
+        let subtitles = if self.embed_subtitles { crate::subtitles::tracks(seq, (0, seq.rate.to_frame(seq.duration()))) } else { vec![] };
+        let ws = pn_media::WriterSettings { width: w, height: h, rate, audio_channels: self.sound_format().channels() as u32, subtitles, ..self.coding() };
+        out.extend(pn_media::imf_problem(&ws, false));
+        if self.alpha != Alpha::None {
+            out.push("an IMF master has no alpha channel; switch alpha off".into());
+        }
+        if self.mode == Mode::Individual {
+            out.push("an IMF master is of the timeline: choose one file".into());
+        }
+        if self.audio_tracks != Streams::Main {
+            out.push("an IMF master has the sound of the main output alone: choose audio_tracks main".into());
+        }
+        if self.passthrough {
+            out.push("an IMF master is encoded: switch Copy what is untouched off".into());
+        }
+        out
+    }
+    /// What a DCP of this job cannot be, in words.
+    fn dcp_problems(&self, seq: &Sequence) -> Vec<String> {
+        let mut out = vec![];
+        let rate = self.rate.unwrap_or(seq.rate);
+        let (w, h) = self.frame_size(seq);
+        let subtitles = if self.embed_subtitles { crate::subtitles::tracks(seq, (0, seq.rate.to_frame(seq.duration()))) } else { vec![] };
+        let ws = pn_media::WriterSettings { width: w, height: h, rate, audio_channels: self.sound_format().channels() as u32, subtitles, ..self.coding() };
+        // (where the job names none, the font is the timeline's: `captions::font`)
+        let dcp = ws.dcp.clone().map(|d| pn_media::DcpPackage { font_data: Some(Default::default()), ..d });
+        let ws = pn_media::WriterSettings { dcp, ..ws };
+        out.extend(pn_media::dcp_problem(&ws));
+        if self.sample_rate != 48000 {
+            out.push(format!("a DCP has sound of 48 kHz here, not {} Hz: choose 48000", self.sample_rate));
+        }
+        if self.alpha != Alpha::None {
+            out.push("a DCP has no alpha channel; switch alpha off".into());
+        }
+        if !self.dcp.subtitle_font.is_empty() && !abs_path(&self.dcp.subtitle_font).is_file() {
+            out.push(format!("no subtitle font at {}", self.dcp.subtitle_font));
+        }
+        if self.mode == Mode::Individual {
+            out.push("a DCP is of the timeline: choose one file".into());
+        }
+        if self.audio_tracks != Streams::Main {
+            out.push("a DCP has the sound of the main output alone: choose audio_tracks main".into());
+        }
+        if self.passthrough {
+            out.push("a DCP is encoded: switch Copy what is untouched off".into());
+        }
+        out
+    }
     /// What can not work, in words that say what would: object, cause, next step.
     pub fn problems(&self, seq: &Sequence, ext: &str) -> Vec<String> {
+        if self.audio_channels == 0 {
+            return self.heard(seq).problems(seq, ext);
+        }
+        // (nothing of the timeline is in it)
+        if self.kind == Kind::Movie && self.dcp.store() {
+            return self.store_problems();
+        }
         let mut out: Vec<String> = self.bed_problem(seq).into_iter().collect();
+        out.extend(self.pace_problem(seq));
         let (w, h) = self.frame_size(seq);
         if self.kind != Kind::AudioOnly && !((16..=16384).contains(&w) && (16..=16384).contains(&h)) {
             out.push(format!("frame size {w} × {h} is outside 16 to 16384"));
@@ -368,7 +495,11 @@ impl ExportSettings {
         if self.passthrough && (self.kind != Kind::Movie || self.mode == Mode::Individual || self.patch || self.alpha != Alpha::None) {
             out.push("passthrough copies the pictures of one movie without alpha: choose kind movie, one file, and no patch".into());
         }
-        if self.kind == Kind::Movie {
+        if self.kind == Kind::Movie && self.dcp.on() {
+            out.extend(self.dcp_problems(seq));
+        } else if self.kind == Kind::Movie && self.dcp.imf() {
+            out.extend(self.imf_problems(seq));
+        } else if self.kind == Kind::Movie {
             if self.width % 2 == 1 || self.height % 2 == 1 {
                 out.push(format!("frame size {} × {} is odd; movies need even sizes", self.width, self.height));
             }
@@ -377,7 +508,7 @@ impl ExportSettings {
                 out.push(format!("there is no timecode at {rate} fps; switch the timecode track off or choose another rate"));
             }
             if ext != "m4v" && !pn_model::schemas_job::CONTAINERS.contains(&ext) {
-                out.push("movies need a .mov, .mp4, .webm, .mkv or .m3u8 file".into());
+                out.push("movies need a .mov, .mp4, .webm, .mkv, .m3u8 or .mxf file".into());
             }
             out.extend(pn_media::container_problem(ext, &pn_media::WriterSettings { width: w, height: h, rate, audio_channels: self.sound_format().channels() as u32, alpha: None, ..self.coding() }));
             if self.rate_control == crate::export::RateMode::Constant && (self.codec.is_prores() || self.bitrate_mbps <= 0.0) {
@@ -390,7 +521,7 @@ impl ExportSettings {
             if self.codec.is_prores() && ext != "mov" {
                 out.push("ProRes needs a .mov file".into());
             }
-            if !matches!(ext, "mov" | "mkv" | "webm" | "m3u8") && matches!(self.audio, AudioCodec::Pcm16 | AudioCodec::Pcm24 | AudioCodec::Pcm32f) {
+            if !matches!(ext, "mov" | "mkv" | "webm" | "m3u8" | "mxf") && matches!(self.audio, AudioCodec::Pcm16 | AudioCodec::Pcm24 | AudioCodec::Pcm32f) {
                 out.push("MP4 holds AAC or Apple Lossless; use a .mov file for PCM sound".into());
             }
             let (lw, lh) = (w.max(h), w.min(h));
@@ -453,6 +584,7 @@ impl ExportSettings {
         if (self.max_cll > 0.0 && self.max_fall > self.max_cll) || (self.master_max > 0.0 && self.master_min >= self.master_max) {
             out.push("HDR10: MaxFALL cannot be above MaxCLL, nor the black of the mastering display above its peak".into());
         }
+        out.extend(self.dynamic_problem(ext));
         if !self.cover.is_empty() && !abs_path(&self.cover).is_file() {
             out.push(format!("the cover {} is not there", self.cover));
         }
@@ -489,7 +621,7 @@ impl ExportSettings {
             }
         } else if !self.audio_of.is_empty() {
             out.push("the sound of one track or bus is written as audio only; choose that format, or the sound of the main output".into());        }
-        if matches!(self.kind, Kind::ImageSequence | Kind::Still) && !["png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "cin", "heic"].contains(&ext) {
+        if matches!(self.kind, Kind::ImageSequence | Kind::Still) && !["png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "cin", "heic", "j2c", "j2k"].contains(&ext) {
             out.push("image renders need an image extension".into());
         }
         if matches!(self.kind, Kind::ImageSequence | Kind::Still) && self.image_format == pn_media::ImageFormat::Cineon && self.color_space != "cineon" {
@@ -505,7 +637,9 @@ impl ExportSettings {
         let (w, h) = self.frame_size(seq);
         let px = w as f64 * h as f64;
         let fps = self.rate.unwrap_or(seq.rate).fps();
-        let ch = self.sound_format().channels() as f64;
+        let ch = self.heard(seq).sound_format().channels() as f64;
+        // (a DCP has 5.1 at least, and 7.1 in twelve channels)
+        let ch = if self.kind == Kind::Movie && self.dcp.on() { if ch > 6.0 { 12.0 } else { 6.0 } } else { ch };
         let audio = match if self.kind == Kind::AudioOnly { alone::codec(self) } else { self.audio } {
             AudioCodec::None => 0.0,
             AudioCodec::Aac | AudioCodec::Opus => self.audio_bitrate_kbps as f64 * 125.0,
@@ -521,10 +655,22 @@ impl ExportSettings {
                 pn_media::SoundFormat::Mp3 => self.audio_bitrate_kbps as f64 * 125.0 * secs,
                 _ => audio * secs,
             },
+            // (a package for a store is made of a master: as large as that)
+            Kind::Movie if self.dcp.store() => folder_bytes(&abs_path(&self.dcp.master_package)) as f64,
             Kind::Movie => {
                 let video = match prores_mbps(self.codec) {
+                    // (its pictures are those of another package)
+                    _ if self.supplements() => 0.0,
+                    // ST 429-4 and DCI: 250 Mbit/s, which pictures of cameras fill
+                    _ if self.dcp.on() => 31_250_000.0,
                     // Apple's target rates are for 1920 × 1080 at 29.97
                     Some(m) => m * 125_000.0 * (px / (1920.0 * 1080.0)) * (fps / 29.97),
+                    None if self.codec.is_vc3() => pn_media::vc3_frame_bytes(self.codec, w, h).unwrap_or(0) as f64 * fps,
+                    None if self.codec.is_j2k() && self.bitrate_mbps == 0.0 => {
+                        // R'G'B' of 12 bits in a master, Y'CbCr 4:2:2 in MXF
+                        let (samples, bits) = if self.dcp.imf() { (3.0, 12) } else { (2.0, if self.j2k_bits == 0 { 10 } else { self.j2k_bits }) };
+                        px * fps * lossless(samples, bits)
+                    }
                     None if self.bitrate_mbps > 0.0 => self.bitrate_mbps * 125_000.0,
                     None => {
                         let k = match self.codec {
@@ -561,11 +707,29 @@ impl ExportSettings {
                     Exr => 5.5,
                     Dpx10 | Cineon => 4.0,
                     Dpx12 | Dpx16 => 6.0,
+                    J2c | Htj2k => lossless(3.0, if self.j2k_bits == 0 { 12 } else { self.j2k_bits }),
                 };
                 px * per * if self.kind == Kind::Still { 1.0 } else { (secs * fps).ceil().max(1.0) }
             }
         };
         bytes.max(0.0) as u64
+    }
+    /// What the pictures of a movie or a package are coded as: "ProRes 422 HQ", "JPEG 2000 4:2:2 10 bit", "DCP, JPEG 2000 X'Y'Z' 12 bit".
+    fn coded_as(&self) -> String {
+        let name = codec_name(self.codec);
+        let what = match () {
+            // (as the master has it)
+            _ if self.dcp.store() => return "ProRes".into(),
+            _ if self.dcp.on() => "JPEG 2000 X'Y'Z' 12 bit".into(),
+            _ if self.dcp.imf() && self.codec.is_j2k() => format!("{name} RGB 12 bit"),
+            _ if self.codec.is_j2k() => format!("{name} 4:2:2 {} bit", if self.j2k_bits == 0 { 10 } else { self.j2k_bits }),
+            _ => name.to_string(),
+        };
+        match () {
+            _ if self.dcp.on() => format!("DCP, {what}"),
+            _ if self.dcp.imf() => format!("IMF, {what}"),
+            _ => what,
+        }
     }
     /// "ProRes 422 HQ · 3840 × 2160 · 23.976 · Rec.709"
     pub fn summary(&self, seq: &Sequence, project_output: &str) -> String {
@@ -582,8 +746,9 @@ impl ExportSettings {
                     _ => audio_name(alone::codec(self)).into(),
                 });
             }
-            Kind::Movie => v.push(codec_name(self.codec).into()),
+            Kind::Movie => v.push(self.coded_as()),
             Kind::Animation => v.push(animation_name(self.animation).into()),
+            _ if self.image_format.is_j2k() => v.push(format!("{} {} bit", image_name(self.image_format), if self.j2k_bits == 0 { 12 } else { self.j2k_bits })),
             _ => v.push(image_name(self.image_format).into()),
         }
         if self.kind == Kind::AudioOnly {
@@ -594,10 +759,22 @@ impl ExportSettings {
             v.push(format!("{w} × {h}"));
             v.push(self.rate.unwrap_or(seq.rate).to_string());
             let out = if self.color_space.is_empty() { project_output } else { &self.color_space };
+            // (a DCP is X'Y'Z' whatever the timeline is shown in)
+            let out = if self.kind == Kind::Movie && self.dcp.on() { "dcdm" } else { out };
             v.push(pn_color::find_space(out).map_or(out, |s| s.name).to_string());
         }
         v.join(" · ")
     }
+}
+/// Bytes of a pixel that has so many samples of so many bits, without loss, as pictures of cameras have them with the dither of the renderer: what is finer than
+/// 10 bits is noise, which nothing makes smaller. (Measured: 
+fn lossless(samples: f64, bits: u8) -> f64 {
+    let each = if bits < 10 { 2.5 } else { 3.3 + (bits as f64 - 10.0) };
+    samples * each / 8.0
+}
+/// What the files of a folder have.
+fn folder_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 /// Equal up to what a 32-bit number holds.
 fn same(a: &Value, b: &Value) -> bool {
@@ -623,6 +800,16 @@ fn unescape(s: &str) -> String {
         }
     }
     out
+}
+/// How much faster `to` is than `from`, where they are 0.1 % apart: 1001/1000 or 1000/1001.
+pub fn faster(from: FrameRate, to: FrameRate) -> Option<(i64, i64)> {
+    let (n, d) = (to.num as i64 * from.den as i64, to.den as i64 * from.num as i64);
+    [(1001, 1000), (1000, 1001)].into_iter().find(|(a, b)| n * b == d * a)
+}
+/// What a movie of which every frame is shown once at another rate is, for people and agents.
+pub fn every_frame(from: FrameRate, to: FrameRate) -> String {
+    let more = faster(from, to).is_some_and(|x| x.0 > x.1);
+    format!("the timeline of {from} is delivered at {to}: every frame once, the sound resampled by {}, so that both are 0.1 % {}", if more { "1001/1000" } else { "1000/1001" }, if more { "faster" } else { "slower" })
 }
 /// Timecode of a timeline frame counted at another rate: the same hours, minutes and seconds, the place inside the second in proportion. Drop
 /// frame only where it exists. (frame number at `rate`, drop frame)
@@ -661,6 +848,13 @@ pub fn codec_name(c: VideoCodec) -> &'static str {
         Av1Ten => "AV1 10 bit",
         Vp9 => "VP9 8 bit",
         Vp9Ten => "VP9 10 bit",
+        DnxhrLb => "VC-3 LB",
+        DnxhrSq => "VC-3 SQ",
+        DnxhrHq => "VC-3 HQ",
+        DnxhrHqx => "VC-3 HQX",
+        Dnxhr444 => "VC-3 444",
+        Jpeg2000 => "JPEG 2000",
+        Htj2k => "HTJ2K",
     }
 }
 pub fn animation_name(f: AnimationFormat) -> &'static str {
@@ -696,6 +890,8 @@ pub fn image_name(f: pn_media::ImageFormat) -> &'static str {
         Dpx12 => "DPX 12 bit",
         Dpx16 => "DPX 16 bit",
         Cineon => "Cineon",
+        J2c => "JPEG 2000",
+        Htj2k => "HTJ2K",
     }
 }
 /// Apple's target data rates at 1920 × 1080, 29.97 fps.
@@ -873,6 +1069,43 @@ pub fn output_path(j: &RenderJob, p: &Project, s: &Sequence) -> PathBuf {
     let own = || pn_model::places::folder(p, &p.folders.renders).filter(|_| j.params.text("location").is_empty());
     own().unwrap_or_else(|| location(j)).join(format!("{}.{}", file_stem_of(j, p, s), extension(&j.params)))
 }
+/// The files that a job writes under a path: of OP-Atom the sound that lies beside the pictures too.
+pub fn files_at(path: &Path, set: &ExportSettings, seq: &Sequence) -> Vec<PathBuf> {
+    let atom = set.kind == Kind::Movie && set.mxf_pattern == crate::export::MxfPattern::OpAtom && set.codec.is_mxf();
+    let streams = if atom && set.audio != AudioCodec::None { crate::export::streams::count(seq, set) } else { 0 };
+    std::iter::once(path.to_path_buf()).chain((1..=streams).map(|n| pn_media::atom_sound(path, n))).collect()
+}
+/// Every file that is there and that a job takes the place of when it writes to `path`, as it is now: the movie, every picture of a sequence, every clip of its own,
+/// the sound and the subtitles beside it. Whoever is asked whether they may go is told of them, and nothing else is replaced (`Exporter::start_over`).
+pub fn replaces(path: &Path, j: &RenderJob, p: &ProjectRef, s: &SequenceRef) -> Vec<(PathBuf, Seen)> {
+    let (Ok(set), Ok(range)) = (ExportSettings::from_params(&j.params), range(j, s)) else { return vec![] };
+    let one = |to: &Path, range: (i64, i64), seq: &Sequence| -> Vec<PathBuf> {
+        let mut v = match set.kind {
+            Kind::ImageSequence => {
+                let mut v = crate::export::frames_there(to, range);
+                v.sort();
+                v.into_iter().map(|x| x.1).collect()
+            }
+            _ => files_at(to, &set, seq),
+        };
+        v.extend(crate::subtitles::names(seq, &set, to).into_iter().map(|x| x.1));
+        v
+    };
+    let mut all = match set.mode {
+        Mode::Individual => {
+            let (ext, dir) = (file_ext(&path.to_string_lossy()), path.parent().unwrap_or(Path::new("/")));
+            individual::parts(p, s, range, &set, file_stem(&path.to_string_lossy())).iter().flat_map(|q| one(&dir.join(format!("{}.{ext}", q.name)), (0, q.seq.frame_count()), &q.seq)).collect()
+        }
+        Mode::Single => one(path, range, s),
+    };
+    if set.kind == Kind::AudioOnly && set.audio_tracks != crate::export::Streams::Main {
+        all.extend(crate::export::streams::sounds(p, s, &set).iter().map(|x| crate::export::streams::stem_path(path, &x.0)))
+    }
+    // (what the project uses nobody can agree to: it is not replaced, and not named)
+    let used: std::collections::HashSet<Seen> = p.media.values().flat_map(|m| [&m.path[..], &m.proxy_path]).filter(|f| !f.is_empty()).filter_map(|f| Seen::of(Path::new(f))).collect();
+    let mut seen = std::collections::HashSet::new();
+    all.into_iter().filter_map(|f| Seen::of(&f).map(|s| (f, s))).filter(|f| !used.contains(&f.1) && seen.insert(f.1)).collect()
+}
 /// A file that a job would replace: the file itself, or of an image sequence its first, middle or last frame.
 pub fn existing(j: &RenderJob, p: &Project, s: &Sequence) -> Option<PathBuf> {
     let path = output_path(j, p, s);
@@ -883,7 +1116,7 @@ pub fn existing(j: &RenderJob, p: &Project, s: &Sequence) -> Option<PathBuf> {
         return names.map(|f| if set.kind == Kind::ImageSequence { frame_path(&f, 0) } else { f }).find(|f| f.exists());
     }
     if set.kind != Kind::ImageSequence {
-        return path.exists().then_some(path);
+        return files_at(&path, &set, s).into_iter().find(|f| f.exists());
     }
     let (a, b) = range(j, s).ok()?;
     [a, (a + b) / 2, b - 1].into_iter().map(|n| frame_path(&path, n)).find(|f| f.exists())
@@ -967,7 +1200,7 @@ pub enum Level {
 #[derive(Clone, Debug, Serialize)]
 pub struct Finding {
     /// settings, offline, forbidden, replaced, short, broken, missing, grown, gaps, gamut, loudness, true_peak, space, exists, same, shape, proxies, empty, range, place, stabilisation, mask, lut,
-    /// font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, ocio, size (of an animation, measured); verify, verified: of the file that was written.
+    /// font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, ocio, rate, size (of an animation, measured); verify, verified: of the file that was written.
     pub kind: &'static str,
     pub level: Level,
     /// For people and agents: what, why, next step.
@@ -1066,6 +1299,22 @@ pub fn passes(s: &Sequence, set: &ExportSettings, wait: bool) -> Option<Finding>
         TwoPasses::NotAsked(_) => None,
     }
 }
+/// A movie at a rate 0.1 % beside that of its timeline: how it is made, and the other way.
+fn rates(s: &Sequence, set: &ExportSettings) -> Option<Finding> {
+    let to = set.rate.filter(|_| set.kind == Kind::Movie)?;
+    let (n, d) = faster(s.rate, to)?;
+    let frames = set.pace(s).is_some();
+    let said = if frames {
+        every_frame(s.rate, to)
+    } else {
+        format!("the timeline has {} frames a second and this job {to}: one of a thousand frames {}; values={{rate_change: frames}} shows every frame once, with the sound 0.1 % {}", s.rate, if n > d { "comes twice" } else { "is left out" }, if n > d { "faster" } else { "slower" })
+    };
+    let mut f = Finding::new("rate", if frames { Level::Info } else { Level::Warning }, said);
+    f.names = vec![s.rate.to_string(), to.to_string()];
+    // (the length of the movie against that of the timeline)
+    f.value = Some(if frames { d as f64 / n as f64 } else { 1.0 });
+    Some(f)
+}
 pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
     let mut out = vec![];
     let Some(s) = sequence(p, j) else {
@@ -1079,6 +1328,7 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
         out.push(Finding::new("settings", Level::Error, m));
     }
     out.extend(passes(s, &set, false));
+    out.extend(rates(s, &set));
     if set.capped() {
         let mut f = Finding::new("constant_rate", Level::Info, constant_rate(set.bitrate_mbps));
         f.names = vec![format!("{} Mb/s", set.bitrate_mbps)];
@@ -1392,7 +1642,7 @@ pub fn deep_check(
             out.push(f);
         }
     }
-    let units = if sound { crate::plugins::missing(p, &s) } else { vec![] };
+    let units = if sound { crate::plugins::missing(p, &s, set.audio_tracks != crate::export::Streams::Main) } else { vec![] };
     if !units.is_empty() {
         let mut f = Finding::new("plugin", Level::Error, crate::plugins::words(&units));
         f.count = units.len();
@@ -1407,7 +1657,7 @@ pub fn deep_check(
         out.push(f);
     } else if sound {
         let r = (s.rate.from_frame(fa), s.rate.from_frame(fb));
-        let rep = match crate::loudness::measure_as(&e.sound.assets, p, &s, r, set.sound_format() == ChannelFormat::Mono, &|x| progress(1.0 - share + x * share, "listening to the mix"), cancelled) {
+        let rep = match crate::loudness::measure_as(&e.sound.assets, p, &s, r, set.heard(&s).sound_format() == ChannelFormat::Mono, &|x| progress(1.0 - share + x * share, "listening to the mix"), cancelled) {
             Ok(r) => r,
             Err(e) if cancelled() => return Err(e),
             Err(e) => {
@@ -1417,7 +1667,7 @@ pub fn deep_check(
         };
         let (mut m, lim) = (rep.measure, set.true_peak);
         // what is delivered with all its channels is measured with all of them
-        if set.sound_format().pairs() > 1
+        if set.heard(&s).sound_format().pairs() > 1
             && let Some(b) = crate::loudness::measure_bed(&e.sound.assets, p, &s, r, &|_| {}, cancelled)?
         {
             m = b.all;
@@ -1672,7 +1922,12 @@ mod tests {
                 let bad = s.problems(&seq, p.ext);
                 // H.264 ends at 4096 × 2304 and says so; everything else takes every family
                 let limit = s.codec == VideoCodec::H264 && s.kind == Kind::Movie && s.height == 0 && s.width == 0 && (w.max(h) > &4096 || w.min(h) > &2304);
-                assert_eq!(bad.is_empty(), !limit, "{} at {w}×{h}: {bad:?}", p.id);
+                // (and an IMF master of ProRes at 4096 × 3112: RDD 45 Table 1)
+                let master = s.dcp.imf() && s.codec.is_prores() && (w > &4096 || h > &3112);
+                assert_eq!(bad.is_empty(), !limit && !master, "{} at {w}×{h}: {bad:?}", p.id);
+                if master {
+                    assert!(bad[0].contains("4096 × 3112"), "{bad:?}");
+                }
                 if limit {
                     assert!(bad[0].contains("H.265"), "{bad:?}");
                 }

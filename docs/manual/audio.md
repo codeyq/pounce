@@ -31,7 +31,19 @@ Each strip has, from the top: the name, how the channels are used (stereo, left,
 
 The main output and buses can be mono, stereo, 5.1 or 7.1 (in the menu of the main strip or the bus). Pan becomes a field: left to right and front to rear; the Inspector has divergence and the level of the LFE, and a track can be routed to single channels. Loudness counts all channels, and the panel says which channels a stereo or mono downmix would lose.
 
-5.1 and 7.1 are delivered as a WAV file with the sound of the main output; everything else is mono or stereo, made of it. A loudness target is refused in such a job: normalise the main output instead. Object based sound (Dolby Atmos) and ambisonics as an output are not there; ambisonic recordings are heard in stereo.
+5.1 and 7.1 are delivered as a WAV file with the sound of the main output; everything else is mono or stereo, made of it. A loudness target is refused in such a job: normalise the main output instead. Object based sound (Dolby Atmos) is not there; sound fields are written as below.
+
+### Sound fields
+
+Ambisonic recordings (first to third order; AmbiX, N3D or FuMa, as the file says) are decoded for the loudspeakers of their track: stereo, 5.1 or 7.1. Turn, Tilt and Roll (Inspector, Sound Field) turn the field, also with keyframes. In the menu of the main strip, **Sound fields binaural** plays them around your head on headphones, and **Turn with the head** follows headphones that report their motion; otherwise Head in the same menu says where your head points. Files keep the decoded sound, never the binaural one.
+
+Any other sound can be put into a sound field: switch **Sound Field** on in the Inspector of its clip and set Direction (0° is ahead, 90° to the left, 180° behind), Height and Spread, also with keyframes. It is heard there, as loud as before, on the loudspeakers of its track, and around your head while sound fields are binaural. Spread makes a mono clip wider; for a stereo clip it is the angle between left and right (60° is a pair of loudspeakers). Effects, volume and fades work as before; Pan does nothing, because Direction says where the clip is.
+
+A bus can be a sound field (Inspector, Channel format, **Sound field**): what goes into it is heard all around on the main output, whatever the format of its track; a clip that was put nowhere is ahead. By command: `audio_bus op=add format=ambisonic`.
+
+A file of 4, 9 or 16 channels that does not say what it is (many WAV files of ambisonic microphones) is made a sound field in the Inspector of the medium, Audio, **Sound field**: AmbiX (ACN, SN3D), FuMa (B-format) or N3D (ACN); "As the file says" undoes it.
+
+Audio › **Write sound fields as AmbiX…** mixes the sound fields of the timeline into one field of third order and writes it as a CAF file whose channel layout says it is AmbiX (ACN, SN3D). **Write sound fields for 5.1.4…** and **…for 7.1.4…** decode that field for loudspeakers with height (ITU-R BS.2051 positions) into a WAV file. Each field is in it as it is heard: its volume, fades and effects, its track's volume, turned as its clip says; tracks are taken without pan, width, gate, compressor and limiter. Clips that were put into the field are in it where they are, and so is everything that goes into a bus that is a sound field. Other sound is not in it, and the answer says how many clips were left out. By command: `audio_process op=field_mix`, with `order` 1 to 3.
 
 ## Effects
 
@@ -39,7 +51,9 @@ Equaliser, filter; compressor, gate, limiter, de-esser, leveler; reverb, delay, 
 
 They go on clips, tracks, buses and the main output: press an empty place of the strip, or drop one from the Browser (Effects). `D` switches one off.
 
-**Audio Units** (versions 2 and 3) of this Mac are in the same list. They run in a process of their own: when one crashes or hangs, it is remembered and the sound goes through unchanged while you play; a render fails instead and says so. Plug-in window opens the plug-in's own window; what you turn there is set in the project. Latency is made up for. VST3 is not there.
+**Audio Units** (versions 2 and 3) of this Mac are in the same list. They run in a process of their own: when one crashes or hangs, it is remembered and the sound goes through unchanged while you play; a render fails instead and says so. Plug-in window opens the plug-in's own window; what you turn there is set in the project. Latency is made up for.
+
+**VST3 plug-ins** (effects and instruments) from the VST3 folders of this Mac (`/Library/Audio/Plug-Ins/VST3` and the one in your Library) are under VST3 plug-ins in the same list; Look for plug-ins there searches the folders, the first time and after you installed one; before that no plug-in is opened. Each runs in a process of its own, as Audio Units do: one that crashes, hangs or returns no numbers is blocked and its slot says so; Look at it again (`audio_units op=look again=true`) to let it in. Their programs and the `.vstpreset` files in `Library/Audio/Presets/<maker>/<plug-in>` are their presets. An instrument plays the notes of a MIDI file of the project at the times of the timeline (`audio_units op=notes`); what it plays is added to what the track has. Its window, parameters, automation and latency work as with Audio Units. VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 ## Dialogue
 
@@ -64,7 +78,19 @@ pounce call audio_process '{"op":"remove_silence","clips":["track:A1"],"action":
 Arm a track with R in its header, set the playhead and press `⌃⌘R`. It counts in, records, and puts the take on the timeline; earlier takes of the same place are kept. macOS asks once for the microphone. A text to read from can be shown (a prompter). Listening to yourself is refused on loudspeakers.
 
 - Several armed tracks are recorded together, each from its own channel of the input (Input channel in the Inspector).
+- **ADR**: a marker can be a cue (Cue of ADR in its popover, with who speaks it; its note is the line). **Record cue** (Audio) records the cue at the playhead, or the next one, on the armed tracks: three beeps a second apart, a streamer across the picture to the line, the line on the prompter. Takes are rated like any media. **Cues from subtitles** (subtitle menu) makes a cue of every subtitle; "ANNA: line" names who speaks. Cue lists go in and out as marker lists (CSV) with a column Character.
+- **Sampler** (Inspector of an armed track) plays sounds from the keys of a MIDI device, for footsteps and other foley. Give a sound of the Pool a key, and a choke group if it should end others of that group; then switch Keys play on. While the timeline plays, every key is laid on the track where it was struck, as loud as it was struck; all of a pass is one step. The device needs Control surfaces ([Connections](connections.md)).
 - **Loop into layers** plays the marked range again and again: every pass becomes a layer of the track, the newest one is on the track. In the menu of a layer: audition it instead of its track, or promote the marked range. Layers go along when their track ripples.
+
+## Timecode
+
+**Timecode sync…** (menu Playback):
+
+- **Chase** makes Pounce play along with timecode that comes in: LTC on a channel of an audio input, or MIDI time code of a device. An offset can be set; Freewheel is how many frames it plays on when the code stops.
+- **Send MIDI time code** sends the timecode of the timeline, at 23.976 to 60 frames a second.
+- The bottom bar says what holds: Held at, Running free, No code. Code of another rate than the timeline is not followed, and that is said.
+
+**LTC Timecode** (Generators) on a sound track sends the timecode of the timeline as LTC wherever the track goes, in playback and in files. MIDI needs Control surfaces ([Connections](connections.md)).
 
 ## Loudness
 
@@ -82,4 +108,4 @@ Known: a programme with much energy above 20 kHz that is limited hard can end up
 
 Settings, Playback: audio device, output channels, buffer, the delay of the picture behind the sound. Dim, mute (`⌃⇧M`), mono and the other ways to listen change nothing in files. The menu of the main strip has what is listened to (a bus instead of the main output), sets of loudspeakers with trim and delay, a reference level, and test signals (tone, pink and white noise, beeps).
 
-Next: [Deliver](deliver.md).
+Next: [Photos](photos.md).

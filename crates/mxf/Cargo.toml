@@ -1,0 +1,12 @@
+[package]
+name = "pn-mxf"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dev-dependencies]
+pn-demux.workspace = true
+pn-vc3.workspace = true
+[lints]
+workspace = true
+[lib]
+doctest = false

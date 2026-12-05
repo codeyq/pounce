@@ -71,11 +71,11 @@ pub fn draw(ui: &mut Ui, s: &mut Session, r: Rect) {
     }
     ui.draw.pop_clip();
     let p = sum.phase();
-    let words = trf("field.correlation", &[("v", &if frames.is_empty() { "—".to_string() } else { format!("{:+.2}", p.correlation).replace('-', "−") })]);
+    let words = trf("field.correlation", &[("v", &if frames.is_empty() { "—".to_string() } else { num!("{:+.2}", p.correlation).replace('-', "−") })]);
     let id = ui.make_id("goniometer");
     let o = ui.interact(g, id, Sense::HOVER);
     ui.tooltip(&o, tr("field.goniometer").text, None, Some(&words));
-    let value = if frames.is_empty() { "—".to_string() } else { format!("{:.2}", p.correlation) };
+    let value = if frames.is_empty() { "—".to_string() } else { num!("{:.2}", p.correlation) };
     ui.node(id, "goniometer", g, Role::Meter, tr("field.goniometer").text, |n| {
         n.value(value);
     });

@@ -152,7 +152,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let k = lib::list().into_iter().find(|k| k.key == key).with_context(|| format!("there is no plug-in {} on this Mac", plain(&key)))?;
             let p = k.plugin.clone().with_context(|| format!("there is nothing sound to review: {}", k.problem))?;
             ensure!(
-                person(app, c) || c.actor == "cli" && app.activity.granted("cli", &lib::token(&p.package)),
+                person(app, c, &lib::token(&p.package)),
                 "only the person at this Mac reviews plug-ins: with the window open they are asked when '{}' is used, by its name and with what it is. Nothing was done",
                 plain(&key)
             );
@@ -194,9 +194,9 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if dry {
                 return Ok(json!({"dry_run": true, "done": false, "undoable": false, "writes": [{"path": to, "there": false}], "would": "a plug-in to begin with is written"}).into());
             }
-            std::fs::create_dir_all(&to).with_context(|| format!("cannot make {}", to.display()))?;
-            write_atomic(&to.join(plug::MANIFEST), &serde_json::to_vec_pretty(&m)?)?;
-            write_atomic(&to.join("kernels.metal"), kernels.as_bytes())?;
+            pn_base::ground::folder(&to)?;
+            write_own(&to.join(plug::MANIFEST), &serde_json::to_vec_pretty(&m)?, Taken::Fail)?;
+            write_own(&to.join("kernels.metal"), kernels.as_bytes(), Taken::Fail)?;
             json!({"path": to, "plugin": m, "kernels": kernels, "note": "change these two files and bring it in with op=install, path, follow=true: what is changed is seen at once"})
         }
     }
@@ -217,8 +217,8 @@ pub(super) fn shader(app: &App, a: &Args) -> Result<String> {
     Ok(key)
 }
 /// The person at this Mac, or the CLI that they allowed to review.
-pub(crate) fn person(app: &App, c: &Ctx) -> bool {
-    c.actor == "person" && app.activity.driver().is_none() || c.actor == "cli" && app.may_review.load(std::sync::atomic::Ordering::Relaxed)
+pub(crate) fn person(app: &App, c: &Ctx, token: &str) -> bool {
+    super::hook::reviewer(app, c, token)
 }
 /// How often each plug-in is used in a project.
 pub fn uses(p: &Project) -> std::collections::BTreeMap<String, usize> {

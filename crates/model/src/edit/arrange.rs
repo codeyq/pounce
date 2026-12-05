@@ -1,5 +1,6 @@
 //! Removing, moving, cutting, joining, ranges and gaps.
 use super::PlaceMode;
+use super::gapless::Dropped;
 use super::primitives::{fresh_ids, fresh_links, trim_head};
 use super::ripple::{Step, Table};
 use super::source::SLOP;
@@ -85,6 +86,15 @@ pub fn move_clips(
 ) -> Result<Vec<Id>> {
     tx(p, seq, |e| {
         ensure!(matches!(mode, PlaceMode::Overwrite | PlaceMode::Insert), "clips can be moved by overwrite or insert only");
+        // (on a storyline without gaps clips change their order: nothing there is covered)
+        let (mut mode, mut dt) = (mode, dt);
+        if e.s.gapless && mode == PlaceMode::Overwrite {
+            match e.dropped(clips, dt, d_track, copy, linked)? {
+                Dropped::Beside => {}
+                Dropped::Between(d) => (mode, dt) = (PlaceMode::Insert, d),
+                Dropped::There(ids) => return Ok(ids),
+            }
+        }
         let sel = e.select(clips, linked)?;
         e.links = linked;
         if mode == PlaceMode::Insert && !copy {
@@ -222,6 +232,7 @@ pub fn move_clips(
             e.ripple_on(&edited, &open)?;
             e.map_markers(|t| if t >= q { t + len } else { t });
         } else {
+            e.beside_connected(&mut moving, dt)?;
             for (tr, c) in &moving {
                 e.carve(*tr, c.start + dt, c.end() + dt);
             }
@@ -296,11 +307,8 @@ fn content(c: &Clip) -> Clip {
     let strip = |g: &Arc<Grade>| {
         let mut g = Grade::clone(g);
         let ids: Vec<Id> = g.nodes.iter().map(|n| n.id).collect();
-        let to = |id: Id| ids.iter().position(|x| *x == id).map_or(0, |i| i as Id + 1);
-        g.output = to(g.output);
+        g.map_ids(|id: Id| ids.iter().position(|x| *x == id).map_or(0, |i| i as Id + 1));
         for n in &mut g.nodes {
-            (n.id, n.key_in) = (to(n.id), to(n.key_in));
-            n.inputs.iter_mut().for_each(|i| *i = to(*i));
             n.windows.iter_mut().for_each(|w| w.id = 0);
         }
         Arc::new(g)
@@ -538,12 +546,38 @@ pub fn close_gap(p: &mut Project, seq: Id, track: Id, t: Time) -> Result<()> {
         e.close_time(a, b, &[tr])
     })
 }
+/// Captions that lie in gaps of the pictures, over nothing: they go to a track beside their own, so that those behind them stay with what is said there (G-97 b).
+fn captions_aside(e: &mut Ed, gaps: &[(Time, Time)]) -> Result<()> {
+    let others: Vec<Tr> = e.all().into_iter().filter(|tr| tr.0 != TrackKind::Subtitle).collect();
+    let free = |e: &Ed, a: Time, b: Time| others.iter().all(|tr| e.t(*tr).clips.iter().all(|c| c.end() <= a || c.start >= b));
+    for tr in e.open_tracks().into_iter().filter(|tr| tr.0 == TrackKind::Subtitle) {
+        let of = |c: &&ClipRef| c.link == 0 && gaps.iter().any(|g| g.0 <= c.start && c.end() <= g.1) && free(e, c.start, c.end());
+        for c in e.t(tr).clips.iter().filter(of).cloned().collect::<Vec<_>>() {
+            // (where nothing lies behind it, it is in nobody's way)
+            if e.t(tr).clips.last().is_some_and(|l| l.id == c.id) {
+                continue;
+            }
+            e.tm(tr).clips.retain(|x| x.id != c.id);
+            let had = e.s.subs.len();
+            let to = e.free_track(TrackKind::Subtitle, 0, c.start, c.end(), &[tr])?;
+            if e.s.subs.len() > had {
+                let (language, style) = (e.t(tr).language.clone(), e.t(tr).style.clone());
+                (e.tm(to).language, e.tm(to).style) = (language, style)
+            }
+            e.put_ref(to, c);
+        }
+    }
+    Ok(())
+}
 /// Closes every gap; returns how many.
 pub fn close_all_gaps(p: &mut Project, seq: Id, track: Id) -> Result<usize> {
     tx(p, seq, |e| {
         let tr = e.track(track)?;
         e.unlocked(tr)?;
         let gaps = e.gaps(tr);
+        if tr == Tr(TrackKind::Video, 0) {
+            captions_aside(e, &gaps)?
+        }
         let gaps: Vec<(Time, Time, Vec<Tr>)> = gaps.into_iter().map(|(a, b)| (a, b, vec![tr])).collect();
         e.close_ranges(&gaps)?;
         Ok(gaps.len())

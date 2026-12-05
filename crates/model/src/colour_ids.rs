@@ -52,6 +52,7 @@ pub const SPACES: &[&str] = &[
     "pq",
     "p3d65-pq",
     "adobe-rgb",
+    "dcdm",
     "linear-rec709",
     "linear-rec2020",
     "linear-p3d65",
@@ -87,6 +88,8 @@ pub const ALIASES: &[&str] = &[
     "p3",
     "di",
     "linear-ap1",
+    "xyz",
+    "dci-xyz",
 ];
 /// Curves without a published formula: what a picture may have been recorded in, and nothing is converted into.
 pub const CLOSED: &[&str] = &["vivolog", "zlog2", "bmdfilm4", "bmdfilm3", "bmdfilm6", "omlog400"];

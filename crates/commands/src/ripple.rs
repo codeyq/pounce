@@ -19,7 +19,7 @@ pub(crate) fn scoped<R>(a: &Args, p: &mut Project, f: impl FnOnce(&mut Project) 
         Some("all") => RippleTracks::All,
         _ => RippleTracks::Locked,
     };
-    rippling(RippleOptions { tracks }, || f(p))
+    rippling(RippleOptions { tracks }, || pn_model::edit::gapless::whole(p, f))
 }
 /// Commands that close or open time; a gap that was asked for is not one that is left behind.
 fn ripples(a: &Args) -> bool {

@@ -186,7 +186,7 @@ fn is_hdr(f: &ViewerFrame) -> bool {
 /// not one where it is only looked at (the output and the picture beside the mixer, 4.8, 4.9).
 pub fn may_be_handled(s: &Session, ui: &Ui) -> bool {
     let clean = s.skim.is_some() || s.preview.is_some() || s.pick.active(ui);
-    let only_looked_at = s.page == Page::Deliver || matches!(s.page, Page::Audio | Page::Media) && s.sub.is_empty();
+    let only_looked_at = s.page == Page::Deliver || s.page == Page::Photo && !crate::photo_parts::has_handles(s) && crate::photo_crop::editing(s).is_none() || matches!(s.page, Page::Audio | Page::Media) && s.sub.is_empty();
     s.overlays.controls && !clean && !only_looked_at
 }
 /// The node whose output is shown instead of the grade's (`viewer.node`): that of the subject, else the target's.
@@ -207,7 +207,8 @@ impl Viewer {
             ui.panel_scope(id, |ui| {
                 ui.draw.push_clip(area);
                 let mut body = out.body;
-                let bar = (area.h >= LOW).then(|| body.cut_b(transport::HEIGHT));
+                // (a photo has no time)
+                let bar = (area.h >= LOW && s.page != Page::Photo).then(|| body.cut_b(transport::HEIGHT));
                 let (pics, split) = self.body(ui, s, axis, body, s.toggles.beside && body.w >= 320.0);
                 let i = axis as usize;
                 let shown = pics[i].as_ref().or(pics[1 - i].as_ref());
@@ -220,7 +221,7 @@ impl Viewer {
                     axis,
                     size: shows.as_ref().map_or((0, 0), |q| job.as_ref().map_or(q.stored(), |j| j.frame_size(q))),
                     pixels: shows.as_ref().map_or((1, 1), |q| job.as_ref().map_or(q.pixel_aspect(), |j| j.par_of(q))),
-                    rate: shows.as_ref().map(|q| crate::bars::rate_text(q)),
+                    rate: shows.as_ref().filter(|_| s.page != Page::Photo).map(|q| crate::bars::rate_text(q)),
                     wanted: shows.as_ref().map_or(0.0, |q| q.rate.fps() as f32),
                     // what is seen of it is counted at its own speed only
                     fps: Some(pb.stats().fps).filter(|f| pb.is_playing() && *f > 0.0),
@@ -298,12 +299,13 @@ impl Viewer {
         let k = ui.draw.scale;
         let f = Side::fit_px(area, size, k, 0.0);
         let r = rect(f[0] / k, f[1] / k, f[2] / k, f[3] / k);
+        let px = if axis == Axis::Timeline && job.is_none() { crate::photo_desk::pixels(s, &q) } else { None }.unwrap_or(size);
         let now = ui.frame_no();
         if self.sides[i].asked_in(now) {
             self.sides[i].also(now, f[2] as u32, f[3] as u32);
         } else {
             let pb = player(s, axis);
-            self.sides[i].update(ui, s, &pb, r, size, None, None, job);
+            self.sides[i].update(ui, s, &pb, r, px, None, None, job);
         }
         if let Some(x) = self.sides[i].frame().filter(|x| fits(x, r)) {
             let p = self.clean.entry(ui.window_id()).or_default().clone();
@@ -345,7 +347,10 @@ impl Viewer {
             }
             ui.repaint();
         }
+        let album = s.seq().is_some_and(|q| q.album);
+        ui.cmds.set_label("viewer.lightbox", album.then(|| tr("tiles.grid").text));
         for (id, t) in [("viewer.tiles", Tiles::Compare), ("viewer.lightbox", Tiles::Lightbox)] {
+            ui.cmds.set_on(id, s.viewer.tiles == t && !s.toggles.compare);
             if ui.command(id) {
                 s.viewer.toggle_tiles(t);
                 if s.viewer.tiles != Tiles::Off {
@@ -400,8 +405,9 @@ impl Viewer {
                 side.set_zoom(ui, area, z.clamp(0.25, 8.0), None)
             }
             Ask::Subject => {
-                if let (Axis::Timeline, Some(r)) = (axis, s.seq().and_then(|q| subject_rect(s, q))) {
-                    side.show_rect(ui, area, r)
+                if let (Axis::Timeline, Some((q, r))) = (axis, s.seq().and_then(|q| Some((q, subject_rect(s, q)?)))) {
+                    let k = crate::photo_desk::pixels(s, q).map_or(1.0, |p| p.x / q.width.max(1) as f32);
+                    side.show_rect(ui, area, rect(r.x * k, r.y * k, r.w * k, r.h * k))
                 }
             }
             Ask::GoToTarget => {}
@@ -575,20 +581,27 @@ impl Viewer {
             vec2(w as f32, h as f32)
         });
         ui.draw.push_clip(p.area);
-        let (r, zoom) = self.sides[i].layout(ui, p.key, p.area, size, p.pad);
+        // (of an album the photo is the picture, not the frame that it lies in)
+        // (and what it has of pixels are those of its file)
+        let px = if timeline && job.is_none() { crate::photo_desk::pixels(s, &q) } else { None }.unwrap_or(size);
+        let photo = if timeline { crate::photo_desk::framed(s, &q, p.area.inset(p.pad), px) } else { None };
+        let (r, zoom) = self.sides[i].layout(ui, p.key, photo.map_or(p.area, |x| x.0), px, if photo.is_some() { 0.0 } else { p.pad });
+        let seen = photo.map_or(p.area, |x| crate::photo_desk::covered(crate::photo_desk::on(r, x.1), ui.draw.scale).intersect(&p.area));
         let id = ui.make_id((p.key, "picture"));
         // a pull that finds nothing is not a click
         let mut body = ui.interact(p.area, id, Sense::CLICK | Sense::DRAG);
         // ---------------------------------------------------------------- the frame
-        let key = (timeline && s.toggles.key && job.is_none()).then(|| compare::key_node(s)).flatten();
+        // (a photo: the mask that the pointer is on, or that was just found)
+        let film = if timeline && job.is_none() { crate::photo_brush::film(ui, s) } else { None };
+        let key = film.or_else(|| (timeline && s.toggles.key && job.is_none()).then(|| compare::key_node(s)).flatten());
         let alone = key.filter(|_| s.viewer.key == KeyStyle::BlackWhite);
         // what this node gives on: for the whole picture, also while it plays
         let upto = (timeline && s.viewer.node && key.is_none() && job.is_none()).then(|| shown_node(s)).flatten();
-        let (frame, late, draft) = self.sides[i].update(ui, s, &pb, r, size, alone, upto, job.clone());
+        let (frame, late, draft) = self.sides[i].update(ui, s, &pb, r, px, alone, upto, job.clone());
         let frame = frame.filter(|f| fits(f, r));
         // what lies in the picture goes where the output sizing takes it (handles, masks, picks)
         let sized = if timeline { pn_render::sizing::seen(&q, frame.as_ref().map_or(s.f.t, |f| f.t)).and_then(Warp::new) } else { None };
-        let mut pic = Pic { area: p.area, rect: r, size, zoom, fit: self.sides[i].fitted(), frame, late, draft, sized };
+        let mut pic = Pic { area: seen, rect: r, size, zoom, fit: self.sides[i].fitted(), frame, late, draft, sized };
         let vis = pic.visible();
         squares(ui, s, p.area);
         ui.draw.rect(vis, t.bg_black);
@@ -611,8 +624,11 @@ impl Viewer {
             ui.draw.pop_clip();
             return Some(pic);
         }
-        if timeline && s.viewer.tiles != Tiles::Off && !s.toggles.compare && key.is_none() && job.is_none() {
-            if let (Some(f), Some(r)) = (pic.frame.clone(), &self.renders) {
+        if timeline && (s.viewer.tiles != Tiles::Off || crate::photo_grid::rejected(s).is_some()) && !s.toggles.compare && key.is_none() && job.is_none() {
+            if q.album && s.viewer.tiles == Tiles::Lightbox {
+                ui.draw.rect(p.area, surround(t, s.viewer.surround));
+                self.tiles.album(ui, s, &q, p.area);
+            } else if let (Some(f), Some(r)) = (pic.frame.clone(), &self.renders) {
                 ui.draw.rect(p.area, surround(t, s.viewer.surround));
                 squares(ui, s, p.area);
                 let order = crate::shots::order(ui);
@@ -634,6 +650,8 @@ impl Viewer {
                 (shown, other) = (pair.frame, pair.other);
                 base.compare = match s.viewer.key {
                     KeyStyle::Split => Mode::Wipe { at: [0.5, 0.5], angle: 180.0, soft: 0.0 },
+                    // (of a photo what is around it is judged with it)
+                    _ if q.album => Mode::Film { amount: 0.6 },
                     _ => Mode::Matte { outside: 0.25 },
                 };
             } else if timeline && s.split && s.preview.is_some() && alone.is_none() && job.is_none() && !playing {
@@ -712,8 +730,9 @@ impl Viewer {
             self.off_screen(ui, s, &q, &pic);
             drops::program(ui, s, p.area, vis);
         }
-        if let Some(at) = overlay::navigator(ui, s, &self.navigators[i], &pic) {
-            self.sides[i].center(ui, p.area, at);
+        let whole = photo.is_some() && pic.fit;
+        if let Some(at) = (!whole).then(|| overlay::navigator(ui, s, &self.navigators[i], &pic)).flatten() {
+            self.sides[i].center(ui, p.area, vec2(at.x * px.x / size.x, at.y * px.y / size.y));
         }
         overlay::waiting(ui, &pic);
         if timeline {
@@ -753,7 +772,9 @@ impl Viewer {
         if s.viewer.wipe.line() {
             let name = tr(s.viewer.wipe.key()).text;
             let g = Gizmos::new(pic.flat(), pic.area);
-            let look = OscLook { snap: s.toggles.snap, ..OscLook::new(name, "viewer.wipe") };
+            // (two states of a photo: where the line is says it all)
+            let album = s.seq().is_some_and(|q| q.album);
+            let look = OscLook { snap: s.toggles.snap, subject: !album, ..OscLook::new(name, "viewer.wipe") };
             let o = g.wipe(ui, "wipe", &s.viewer.line.into(), &look);
             if let Some(e) = &o.edit {
                 s.viewer.line = e.value.into();
@@ -833,6 +854,10 @@ impl Viewer {
         }
         // ---------------------------------------------------------------- readout
         let inside = vis.contains(m) && ui.over(vis) && pic.rect.contains(m);
+        if timeline {
+            crate::photo_repair::in_photo(ui, s, pic);
+            crate::photo_brush::ui(ui, s, pic)
+        }
         let picking = timeline && crate::desk::pick::in_viewer(ui, s, p.area, pic);
         if picking && inside {
             self.magnifier(ui, s, pic, m);
@@ -918,8 +943,8 @@ impl Viewer {
             }
         }
         let nr = rect(plate.x + 6.0, th.b() + 4.0, plate.w - 12.0, 18.0);
-        ui.draw.text_elided(nr, &c.name, T10, t.text_1, Align::Center, Elide::Middle);
-        ui.node(Wid::NONE, "offscreen", plate, Role::Group, &c.name, |_| {});
+        ui.draw.text_elided(nr, crate::objects::clip_name(c), T10, t.text_1, Align::Center, Elide::Middle);
+        ui.node(Wid::NONE, "offscreen", plate, Role::Group, crate::objects::clip_name(c), |_| {});
         if Button::new(Caption::keyed("goToTarget", name)).small().at(rect(plate.cx() - bw * 0.5, nr.b() + 4.0, bw, 18.0)).show(ui).clicked {
             go_to_target(s);
             ui.relayout();
@@ -1060,7 +1085,7 @@ pub fn subject_rect(s: &Session, q: &Sequence) -> Option<Rect> {
         What::Window(o, n, w) => {
             let x = s.node(o, n)?.windows.iter().find(|x| x.id == w)?.clone();
             let t = q.clip(o).map_or(s.f.t, |c| c.local_time(s.f.t));
-            controls::window_rect(&x, t, vec2(q.width as f32, q.height as f32))
+            controls::window_rect(s, q, o, &x, t)
         }
         _ => None,
     }

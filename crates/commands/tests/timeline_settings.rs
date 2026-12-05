@@ -105,7 +105,7 @@ fn settings_are_read_set_and_taken_back() {
     let (k, tall, wide, _) = kit("tl-settings");
     let get = |t: &str| k.ok("timeline", json!({"op": "settings", "timeline": t}));
     let first = get(&tall);
-    assert_eq!(first["settings"], json!({"rate": "25", "size": [72, 128], "pixel_aspect": 1, "scaling": "fit", "sphere": false, "stereo": false, "output": "rec709", "peak_nits": 100, "sample_rate": "48000", "loudness_lufs": -14, "true_peak": -1, "start_timecode": "00:00:00:00", "drop_frame": false, "note": ""}));
+    assert_eq!(first["settings"], json!({"rate": "25", "size": [72, 128], "pixel_aspect": 1, "scaling": "fit", "sphere": false, "stereo": false, "output": "rec709", "peak_nits": 100, "sample_rate": "48000", "loudness_lufs": -14, "true_peak": -1, "start_timecode": "00:00:00:00", "drop_frame": false, "mode": "tracks", "note": ""}));
     let other = get(&wide);
     let steps = k.app.engine.doc.position().0;
     let v = json!({"rate": "50", "size": [90, 160], "pixel_aspect": 1.25, "scaling": "fill", "output": "pq", "sample_rate": "44100", "loudness_lufs": -23, "true_peak": -2, "start_timecode": "01:00:00:00", "note": "for phones"});

@@ -71,7 +71,7 @@ impl Pan {
             let other = part(&geom(&base[1 - k]), q);
             let mine = part(&e.value, q);
             let (x, y) = if k == 0 { (mine, other) } else { (other, mine) };
-            let label = format!("{} · {} · {}", tr("menu.pan").text, names[k], c.name);
+            let label = format!("{} · {} · {}", tr("menu.pan").text, names[k], crate::objects::clip_name(&c));
             s.set(ui, e.phase, &label, "pan_zoom", json!({"op": "set", "clips": [format!("clip:{id}")], "start": x, "end": y}));
             if e.phase.finishes() || e.phase == EditPhase::Cancel {
                 self.from = None;

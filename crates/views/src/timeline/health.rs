@@ -42,7 +42,7 @@ pub fn words(h: &ClipHealth) -> String {
     match h.state {
         ClipState::Offline => tr("tl.offline").text.into(),
         ClipState::Unreadable => tr("tl.unreadable").text.into(),
-        ClipState::Behind => trf("tl.behind", &[("s", &format!("{:.2}", h.by.secs()))]),
+        ClipState::Behind => trf("tl.behind", &[("s", &num!("{:.2}", h.by.secs()))]),
         ClipState::Damaged => trf("tl.damaged", &[("n", &h.ranges.len().to_string())]),
     }
 }

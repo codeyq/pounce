@@ -53,6 +53,13 @@ inline float4 px_grain(float4 a, constant float4* u, float2 p, int mono) { // u0
 inline float4 px_depth(float4 a, constant float4* u, int c) { // u0: near, far, gamma, invert; u1 luma
     float v = chan(a, u[1].xyz, c), d = u[0].y - u[0].x, x = pow(saturate((v - u[0].x) / (abs(d) < 1e-9f ? 1e-9f : d)), u[0].z); return float4(u[0].w > 0.5f ? 1 - x : x, 0, 0, 1);
 }
+inline float4 px_fog(float4 a, float4 d, constant float4* u, int c) { // u0: near, density; u1: fog (light); u2: luma
+    float z = chan(d, u[2].xyz, c), t = exp(-u[0].y * max(z - u[0].x, 0.0f)); return float4(a.rgb * t + u[1].rgb * (1 - t) * a.a, a.a);
+}
+inline float4 px_position(float4 a, constant float4* u, int box, int inv) { // u0: centre; u1: size (of a ball its radius first); u2.x: softness, a share
+    float3 q = (a.rgb - u[0].xyz) / max(u[1].xyz, float3(1e-9f)); float d = box ? max(abs(q.x), max(abs(q.y), abs(q.z))) : length(a.rgb - u[0].xyz) / max(u[1].x, 1e-9f);
+    float s = u[2].x, m = s > 0 ? 1 - smoothstep(1 - s, 1.0f, d) : (d <= 1 ? 1.0f : 0.0f); return float4(inv ? 1 - m : m, 0, 0, 1);
+}
 inline float4 px_relight(float4 a, float4 n, constant float4* u, int halved, int flip, int unit) { // u0: direction of the light, ambient; u1: its colour
     float3 v = halved ? n.rgb * 2 - 1 : n.rgb; if (flip == 0) v.y = -v.y; float l = length(v); if (unit) v = l > 1e-6f ? v / l : float3(0); return float4(a.rgb * (u[0].w + u[1].rgb * max(dot(v, u[0].xyz), 0.0f)), a.a);
 }

@@ -388,7 +388,7 @@ fn fields_and_alpha_are_said() {
     }
     let Some((raw, mov)) = changed("alpha", "yuv444p10le", &["-profile:v", "dnxhr_444"], (640, 360), |f| f[7] |= 1) else { return };
     let m = probe(&mov).unwrap();
-    assert_eq!((m.video[0].profile.as_str(), m.video[0].alpha), ("DNxHR 444", true));
+    assert_eq!((m.video[0].profile.as_str(), m.video[0].alpha), ("VC-3 444", true));
     let f = open_video(&mov, 0, OpenOptions::default()).unwrap().get(1).unwrap();
     assert!(f.concealed && f.pb.format() == pn_gpu::fourcc(b"s4as"));
     assert!(f.pb.map_read(2, |d, row| (0..360).all(|y| d[y * row..][..1280].iter().all(|b| *b == 0xff))).unwrap());

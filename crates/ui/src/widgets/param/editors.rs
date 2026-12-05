@@ -183,6 +183,9 @@ impl Ui {
                 let mut d = now - st.last;
                 d -= (d / 360.0).round() * 360.0;
                 st.last = now;
+                if c.d.left {
+                    d = -d
+                }
                 if d != 0.0 {
                     st.acc += d * if grammar::careful(mods) { grammar::FINE } else { 1.0 };
                     let n = if grammar::stepped(mods) { c.d.targets().land(st.acc) } else { quantize(st.acc, 1) };
@@ -199,7 +202,7 @@ impl Ui {
         let hair = self.draw.hair();
         self.draw.circle_bordered(p, 9.0, t.bg_well, hair, if o.hovered { t.line_strong } else { t.line_firm });
         // 0° points up
-        let (s, cs) = (out.v - 90.0).to_radians().sin_cos();
+        let (s, cs) = (if c.d.left { -out.v } else { out.v } - 90.0).to_radians().sin_cos();
         let ink = if o.unavailable || c.off {
             t.text_4
         } else if drag {

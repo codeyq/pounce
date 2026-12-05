@@ -441,6 +441,18 @@ fn reference(p: &Px, i: &[C], u: &[Row], pos: [f64; 2]) -> Option<C> {
             let x = ((chan(&i[0], &u[1], l[0]) - uf(0, 0)) / d).clamp(0.0, 1.0).powf(uf(0, 2));
             lit(mask(if uf(0, 3) > 0.5 { 1.0 - x } else { x }))
         }
+        "px_fog" => {
+            let z = chan(&i[1], &u[2], l[0]);
+            let t = (-uf(0, 1) * (z - uf(0, 0)).max(0.0)).exp();
+            lit([0, 1, 2].map(|c| i[0][c] * t + uf(1, c) * (1.0 - t) * i[0][3]).into_iter().chain([i[0][3]]).collect::<Vec<_>>().try_into().ok()?)
+        }
+        "px_position" => {
+            let q: Vec<f64> = (0..3).map(|c| (i[0][c] - uf(0, c)) / uf(1, c).max(1e-9)).collect();
+            let d = if l[0] == 1 { q.iter().map(|x| x.abs()).fold(0.0, f64::max) } else { (0..3).map(|c| (i[0][c] - uf(0, c)).powi(2)).sum::<f64>().sqrt() / uf(1, 0).max(1e-9) };
+            let s = uf(2, 0);
+            let m = if s > 0.0 { 1.0 - smooth(1.0 - s, 1.0, d) } else if d <= 1.0 { 1.0 } else { 0.0 };
+            lit(mask(if l[1] == 1 { 1.0 - m } else { m }))
+        }
         "px_relight" => {
             let mut v = [0, 1, 2].map(|c| if l[0] == 1 { i[1][c] * 2.0 - 1.0 } else { i[1][c] });
             if l[1] == 0 {
@@ -480,100 +492,112 @@ fn run(p: &Px, ins: &[Tex], u: &[Row], fused: bool) -> Vec<[f32; 4]> {
     cmd.commit().wait().unwrap();
     read(&out)
 }
+/// An operation with constants that it may have.
+fn op_of(g: &mut Rng, d: &'static Def, round: i32) -> Px {
+    let choices: &[i32] = match d.0 {
+        "px_merge" => &[11, 11, 2],
+        "px_channels" => &[8, 12, 12, 12, 12],
+        "px_combine" => &[5],
+        "px_channel" | "px_range" => &[6],
+        "px_alpha" => &[4],
+        "px_gain" => &[2, 2],
+        "px_despill" => &[4],
+        "px_background" => &[4, 2],
+        "px_gradient" => &[4],
+        "px_pattern" | "px_depth" => &[6],
+        "px_relight" => &[2, 2, 2],
+        "px_fog" => &[6],
+        "px_position" => &[2, 2],
+        "px_matrix" | "px_log" | "px_wrap" | "px_key_luma" | "px_key_chroma" | "px_key_volume" | "px_key_diff" | "px_fractal" | "px_sky" | "px_grain" | "px_weave" => &[2],
+        "px_noise" => &[1],
+        _ => &[],
+    };
+    let mut lits: Vec<i32> = choices.iter().map(|n| g.below(*n as usize) as i32).collect();
+    if d.0 == "px_merge" {
+        (lits[0], lits[1], lits[2]) =
+            (round % 11, if round < 22 { 0 } else { [0, 1, 2, 3, 4, 8, 9, 10][g.below(8)] }, (round / 11) & 1)
+    }
+    Px { name: d.0, nums: d.2, pos: d.3, lits: [0; 5], n: 0 }.lit(&lits)
+}
+/// Numbers for it.
+fn numbers_of(g: &mut Rng, d: &Def, round: i32) -> Vec<Row> {
+    let n = |g: &mut Rng, a: f64, b: f64| (a + (b - a) * g.next()) as f32;
+    let luma = [0.2126f32, 0.7152, 0.0722, 0.0];
+    match d.0 {
+        "px_gain" => {
+            let v = |g: &mut Rng, a, b| [n(g, a, b), n(g, a, b), n(g, a, b), n(g, a, b)];
+            vec![
+                v(g, 0.2, 2.0),
+                v(g, -0.1, 0.1),
+                v(g, 0.5, 2.0),
+                v(g, -0.1, 0.1),
+                [n(g, 0.5, 1.5), 0.18, n(g, 0.0, 2.0), 0.0],
+                luma,
+            ]
+        }
+        "px_rect" | "px_ellipse" => {
+            let a = n(g, 0.0, 6.0);
+            vec![
+                [n(g, 10., 50.), n(g, 5., 25.), n(g, 8., 20.), n(g, 6., 12.)],
+                [a.cos(), a.sin(), [0.0, 6.0][round as usize % 2], if d.0 == "px_rect" { n(g, 0., 5.) } else { 0.0 }],
+            ]
+        }
+        "px_range" | "px_key_luma" => vec![
+            [luma[0], luma[1], luma[2], (round % 2) as f32],
+            [n(g, 0., 0.5), n(g, 0.5, 1.0), n(g, 0.01, 0.2), n(g, 0.01, 0.2)],
+        ],
+        "px_channel" => vec![[luma[0], luma[1], luma[2], (round % 2) as f32]],
+        "px_despill" => {
+            let k = g.below(3);
+            vec![std::array::from_fn(|c| if c == 3 { 0.8 } else { (c == k) as u8 as f32 }), [1.0, 1.0, 1.0, 0.5], luma]
+        }
+        "px_crop" | "px_letterbox" => vec![
+            [n(g, 0., 20.), n(g, 0., 10.), n(g, 30., 64.), n(g, 15., 32.)],
+            if d.0 == "px_crop" { [[0.0, 5.0][round as usize % 2], 0., 0., 0.] } else { [0.1, 0.2, 0.3, 0.5] },
+        ],
+        "px_matrix" => (0..3).map(|_| [n(g, -1., 1.), n(g, -1., 1.), n(g, -1., 1.), n(g, -0.2, 0.2)]).collect(),
+        "px_merge" => vec![[n(g, 0., 1.), n(g, 0., 1.), n(g, 0., 1.), n(g, 0.5, 2.)]],
+        "px_mlevel" => vec![[n(g, 0., 0.3), n(g, 0.5, 1.), n(g, 0.5, 2.), (round % 2) as f32]],
+        "px_mscale" => vec![[n(g, 0., 1.), (round % 2) as f32, 0., 0.]],
+        "px_alpha" => vec![[(round % 2) as f32, (round / 2 % 2) as f32, 0., 0.]],
+        "px_key_diff" => vec![[n(g, 0., 0.1), n(g, 0.1, 0.4), (round % 2) as f32, (round / 2 % 2) as f32]],
+        "px_channels" => vec![luma],
+        "px_background" => (0..4).map(|_| [n(g, 0., 2.), n(g, 0., 2.), n(g, 0., 2.), 1.0]).chain([[W as f32, H as f32, 0., 0.]]).collect(),
+        "px_plasma" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [1., 0.7, 0.2, 1.], [0.02, n(g, 0., 2.), (round % 5) as f32, 0.], [32., 16., 0., 0.]],
+        "px_fractal" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [1., 0., 0., 1.], [-0.5, 0., 0.06, 0.], [-0.8, 0.156, 40., 16.], [32., 16., 0., 0.]],
+        "px_sky" => vec![[0.1, 0.2, 0.5, 1.], [0.6, 0.7, 0.8, 1.], [0.1, 0.1, 0.05, 1.], [1., 0.9, 0.7, 1.], [n(g, -1., 1.), 40., 24., 32.], [0.3, 0.8, 0.2, 0.2], [-1., -0.32, 10., -3.], [0.45, 2., 0., 0.]],
+        "px_pattern" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [32., 16., 0.8, 0.6], [n(g, 6., 14.), n(g, 0.2, 0.8), 0., 0.]],
+        "px_grain" => vec![[0.1, [1.0, 1.7][round as usize % 2], round as f32, 3.], [1., 0.5, 0.8, 0.]],
+        "px_depth" => vec![[n(g, 0., 0.3), n(g, 0.5, 1.2), n(g, 0.5, 2.), (round % 2) as f32], luma],
+        "px_relight" => vec![[0.3, 0.5, 0.8, n(g, 0., 1.)], [n(g, 0., 2.), n(g, 0., 2.), n(g, 0., 2.), 0.]],
+        "px_fog" => vec![[n(g, 0., 0.5), n(g, 0., 3.), 0., 0.], [n(g, 0., 1.), n(g, 0., 1.), n(g, 0., 1.), 1.], luma],
+        "px_position" => vec![[n(g, 0.2, 0.8), n(g, 0.2, 0.8), n(g, 0.2, 0.8), 0.], [n(g, 0.2, 0.6), n(g, 0.2, 0.6), n(g, 0.2, 0.6), 0.], [(round % 3) as f32 * 0.25, 0., 0., 0.]],
+        "px_key_ultra" => {
+            let d = [n(g, -0.4, 0.4), n(g, -0.4, 0.4), n(g, -0.4, 0.4)];
+            let len = d.iter().map(|x| x * x).sum::<f32>();
+            vec![
+                [d[0], d[1], d[2], len],
+                [n(g, 0., 0.3), n(g, 0.5, 1.), n(g, 0., 1.), 0.0],
+                [[0.0, 1.0][round as usize % 2], n(g, 0., 1.), 0., 0.],
+                [luma[0], luma[1], luma[2], n(g, 0.1, 0.6)],
+            ]
+        }
+        "px_solid" | "px_edge" => vec![[n(g, 0., 1.), n(g, 0.5, 1.), 0., 0.]],
+        "px_ramp" => vec![[n(g, 0., 30.), n(g, 0., 30.), n(g, 30., 60.), n(g, 0., 30.)]],
+        _ => vec![[n(g, 0., 1.), n(g, 0., 1.), n(g, 0., 1.), n(g, 0., 1.)]; 8],
+    }
+}
 #[test]
 fn every_operation_is_its_formula() {
     let mut g = Rng(0x1234_5678_9abc_def1);
     let mut known = 0;
     for d in OPS {
-        let choices: &[i32] = match d.0 {
-            "px_merge" => &[11, 11, 2],
-            "px_channels" => &[8, 12, 12, 12, 12],
-            "px_combine" => &[5],
-            "px_channel" | "px_range" => &[6],
-            "px_alpha" => &[4],
-            "px_gain" => &[2, 2],
-            "px_despill" => &[4],
-            "px_background" => &[4, 2],
-            "px_gradient" => &[4],
-            "px_pattern" | "px_depth" => &[6],
-            "px_relight" => &[2, 2, 2],
-            "px_matrix" | "px_log" | "px_wrap" | "px_key_luma" | "px_key_chroma" | "px_key_volume" | "px_key_diff" | "px_fractal" | "px_sky" | "px_grain" | "px_weave" => &[2],
-            "px_noise" => &[1],
-            _ => &[],
-        };
         let rounds = if d.0 == "px_merge" || d.0 == "px_channels" { 44 } else { 8 };
         for round in 0..rounds {
-            let mut lits: Vec<i32> = choices.iter().map(|n| g.below(*n as usize) as i32).collect();
-            if d.0 == "px_merge" {
-                (lits[0], lits[1], lits[2]) =
-                    (round % 11, if round < 22 { 0 } else { [0, 1, 2, 3, 4, 8, 9, 10][g.below(8)] }, (round / 11) & 1)
-            }
-            let p = Px { name: d.0, nums: d.2, pos: d.3, lits: [0; 5], n: 0 }.lit(&lits);
+            let p = op_of(&mut g, d, round);
             let pics: Vec<Vec<[f32; 4]>> = (0..d.1).map(|_| (0..W * H).map(|_| g.pixel()).collect()).collect();
             let ins: Vec<Tex> = pics.iter().map(|x| tex(x)).collect();
-            let n = |g: &mut Rng, a: f64, b: f64| (a + (b - a) * g.next()) as f32;
-            let luma = [0.2126f32, 0.7152, 0.0722, 0.0];
-            let u: Vec<Row> = match d.0 {
-                "px_gain" => {
-                    let v = |g: &mut Rng, a, b| [n(g, a, b), n(g, a, b), n(g, a, b), n(g, a, b)];
-                    vec![
-                        v(&mut g, 0.2, 2.0),
-                        v(&mut g, -0.1, 0.1),
-                        v(&mut g, 0.5, 2.0),
-                        v(&mut g, -0.1, 0.1),
-                        [n(&mut g, 0.5, 1.5), 0.18, n(&mut g, 0.0, 2.0), 0.0],
-                        luma,
-                    ]
-                }
-                "px_rect" | "px_ellipse" => {
-                    let a = n(&mut g, 0.0, 6.0);
-                    vec![
-                        [n(&mut g, 10., 50.), n(&mut g, 5., 25.), n(&mut g, 8., 20.), n(&mut g, 6., 12.)],
-                        [a.cos(), a.sin(), [0.0, 6.0][round as usize % 2], if d.0 == "px_rect" { n(&mut g, 0., 5.) } else { 0.0 }],
-                    ]
-                }
-                "px_range" | "px_key_luma" => vec![
-                    [luma[0], luma[1], luma[2], (round % 2) as f32],
-                    [n(&mut g, 0., 0.5), n(&mut g, 0.5, 1.0), n(&mut g, 0.01, 0.2), n(&mut g, 0.01, 0.2)],
-                ],
-                "px_channel" => vec![[luma[0], luma[1], luma[2], (round % 2) as f32]],
-                "px_despill" => {
-                    let k = g.below(3);
-                    vec![std::array::from_fn(|c| if c == 3 { 0.8 } else { (c == k) as u8 as f32 }), [1.0, 1.0, 1.0, 0.5], luma]
-                }
-                "px_crop" | "px_letterbox" => vec![
-                    [n(&mut g, 0., 20.), n(&mut g, 0., 10.), n(&mut g, 30., 64.), n(&mut g, 15., 32.)],
-                    if d.0 == "px_crop" { [[0.0, 5.0][round as usize % 2], 0., 0., 0.] } else { [0.1, 0.2, 0.3, 0.5] },
-                ],
-                "px_matrix" => (0..3).map(|_| [n(&mut g, -1., 1.), n(&mut g, -1., 1.), n(&mut g, -1., 1.), n(&mut g, -0.2, 0.2)]).collect(),
-                "px_merge" => vec![[n(&mut g, 0., 1.), n(&mut g, 0., 1.), n(&mut g, 0., 1.), n(&mut g, 0.5, 2.)]],
-                "px_mlevel" => vec![[n(&mut g, 0., 0.3), n(&mut g, 0.5, 1.), n(&mut g, 0.5, 2.), (round % 2) as f32]],
-                "px_mscale" => vec![[n(&mut g, 0., 1.), (round % 2) as f32, 0., 0.]],
-                "px_alpha" => vec![[(round % 2) as f32, (round / 2 % 2) as f32, 0., 0.]],
-                "px_key_diff" => vec![[n(&mut g, 0., 0.1), n(&mut g, 0.1, 0.4), (round % 2) as f32, (round / 2 % 2) as f32]],
-                "px_channels" => vec![luma],
-                "px_background" => (0..4).map(|_| [n(&mut g, 0., 2.), n(&mut g, 0., 2.), n(&mut g, 0., 2.), 1.0]).chain([[W as f32, H as f32, 0., 0.]]).collect(),
-                "px_plasma" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [1., 0.7, 0.2, 1.], [0.02, n(&mut g, 0., 2.), (round % 5) as f32, 0.], [32., 16., 0., 0.]],
-                "px_fractal" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [1., 0., 0., 1.], [-0.5, 0., 0.06, 0.], [-0.8, 0.156, 40., 16.], [32., 16., 0., 0.]],
-                "px_sky" => vec![[0.1, 0.2, 0.5, 1.], [0.6, 0.7, 0.8, 1.], [0.1, 0.1, 0.05, 1.], [1., 0.9, 0.7, 1.], [n(&mut g, -1., 1.), 40., 24., 32.], [0.3, 0.8, 0.2, 0.2], [-1., -0.32, 10., -3.], [0.45, 2., 0., 0.]],
-                "px_pattern" => vec![[0.1, 0.2, 0.3, 1.], [0.5, 0.5, 0.1, 1.], [32., 16., 0.8, 0.6], [n(&mut g, 6., 14.), n(&mut g, 0.2, 0.8), 0., 0.]],
-                "px_grain" => vec![[0.1, [1.0, 1.7][round as usize % 2], round as f32, 3.], [1., 0.5, 0.8, 0.]],
-                "px_depth" => vec![[n(&mut g, 0., 0.3), n(&mut g, 0.5, 1.2), n(&mut g, 0.5, 2.), (round % 2) as f32], luma],
-                "px_relight" => vec![[0.3, 0.5, 0.8, n(&mut g, 0., 1.)], [n(&mut g, 0., 2.), n(&mut g, 0., 2.), n(&mut g, 0., 2.), 0.]],
-                "px_key_ultra" => {
-                    let d = [n(&mut g, -0.4, 0.4), n(&mut g, -0.4, 0.4), n(&mut g, -0.4, 0.4)];
-                    let len = d.iter().map(|x| x * x).sum::<f32>();
-                    vec![
-                        [d[0], d[1], d[2], len],
-                        [n(&mut g, 0., 0.3), n(&mut g, 0.5, 1.), n(&mut g, 0., 1.), 0.0],
-                        [[0.0, 1.0][round as usize % 2], n(&mut g, 0., 1.), 0., 0.],
-                        [luma[0], luma[1], luma[2], n(&mut g, 0.1, 0.6)],
-                    ]
-                }
-                "px_solid" | "px_edge" => vec![[n(&mut g, 0., 1.), n(&mut g, 0.5, 1.), 0., 0.]],
-                "px_ramp" => vec![[n(&mut g, 0., 30.), n(&mut g, 0., 30.), n(&mut g, 30., 60.), n(&mut g, 0., 30.)]],
-                _ => vec![[n(&mut g, 0., 1.), n(&mut g, 0., 1.), n(&mut g, 0., 1.), n(&mut g, 0., 1.)]; 8],
-            };
+            let u = numbers_of(&mut g, d, round);
             let (a, b) = (run(&p, &ins, &u, false), run(&p, &ins, &u, true));
             for k in 0..(W * H) as usize {
                 let at: Vec<C> = pics.iter().map(|x| x[k].map(f64::from)).collect();
@@ -581,7 +605,7 @@ fn every_operation_is_its_formula() {
                 // kernels and single operations do the same
                 for c in 0..4 {
                     let (x, y) = (a[k][c], b[k][c]);
-                    assert!((x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1e-2), "{} {lits:?}: single {x} kernel {y}", d.0);
+                    assert!(x.to_bits() == y.to_bits(), "{} {:?} {u:?}: single {x:e} kernel {y:e} (of {:?})", d.0, p.lits, at);
                 }
                 let Some(want) = reference(&p, &at, &u, pos) else { continue };
                 known += 1;
@@ -592,12 +616,84 @@ fn every_operation_is_its_formula() {
                     let rough = if d.0 == "px_ellipse" { 0.06 } else { 0.0 };
                     let big = at.iter().flatten().fold(1.0f64, |m, v| m.max(v.abs()));
                     let tol = 2e-3 * y.abs().max(1e-2) + 3e-5 * big.min(1e3) + rough;
-                    assert!((x - y).abs() <= tol, "{} {lits:?} u {u:?}: {x} want {y} (channel {c}, inputs {at:?})", d.0);
+                    assert!((x - y).abs() <= tol, "{} {:?} u {u:?}: {x} want {y} (channel {c}, inputs {at:?})", d.0, p.lits);
                 }
             }
         }
     }
     assert!(known > 100_000, "{known}");
+}
+/// What a composition is drawn with while its kernel is made gives the same bits as the kernel: operations one after the other, all of them, at random.
+#[test]
+fn a_kernel_and_its_operations_one_by_one_are_the_same() {
+    let mut g = Rng(0x0dd5_eed5_0bad_cafe);
+    let q = &gpu().main;
+    let spaces = ["rec709", "srgb", "slog3-sgamut3cine", "pq", "hlg", "acescct", "davinci-intermediate", "dlogm"].map(space);
+    let mut used = HashSet::new();
+    let mut wrong = vec![];
+    for round in 0..64 {
+        let (mut p, mut u) = (Program::default(), vec![[3.0, 5.0, W as f32, H as f32]]);
+        let leaves: Vec<Tex> = (0..3).map(|_| tex(&(0..W * H).map(|_| g.pixel()).collect::<Vec<_>>())).collect();
+        p.leaves = leaves.len();
+        for l in 0..leaves.len() {
+            p.rows.push(u.len());
+            if l == 1 {
+                // through homographies, with several looks at a pixel
+                let n = 1 + g.below(3);
+                u.extend([[0.0, 0.0, W as f32, H as f32]; 2]);
+                for _ in 0..n {
+                    let r = |g: &mut Rng, a: f64| ((g.next() - 0.5) * a) as f32;
+                    u.extend([[1.0 + r(&mut g, 0.6), r(&mut g, 0.4), r(&mut g, 9.0), 0.0], [r(&mut g, 0.4), 1.0 + r(&mut g, 0.6), r(&mut g, 9.0), 0.0], [r(&mut g, 1e-3), r(&mut g, 1e-3), 1.0, 0.0]])
+                }
+                p.steps.push(Step::Sample(l, g.below(4) as i32, g.below(4) as i32, n, 1 + g.below(6)))
+            } else {
+                u.push([g.below(5) as f32 - 2.0, g.below(5) as f32 - 2.0, 0.0, 0.0]);
+                p.steps.push(Step::Read(l))
+            }
+        }
+        for k in 0..1 + g.below(12) {
+            // (each of them comes first in some program)
+            let d = if k == 0 { &OPS[round as usize % OPS.len()] } else { &OPS[g.below(OPS.len())] };
+            let mut x = op_of(&mut g, d, round);
+            p.rows.push(u.len());
+            if ["px_decode", "px_encode"].contains(&d.0) {
+                let (a, b) = (spaces[g.below(8)], spaces[g.below(8)]);
+                let (rows, kind) = decode_rows(a, b);
+                u.extend(rows);
+                x = x.lit(&[kind])
+            } else {
+                u.extend(numbers_of(&mut g, d, round))
+            }
+            // the last ones first
+            let n = p.steps.len();
+            let ins = (0..d.1).map(|i| if i == 0 { n - 1 } else { g.below(n) }).collect();
+            p.steps.push(Step::Px(x, ins));
+            used.insert(d.0);
+        }
+        u.extend([[0.0; 4]; 8]);
+        // (as it is kept, and all that the numbers are)
+        for f in [fmt::RGBA16F, fmt::RGBA32F] {
+            let (one, all) = (q.texture(W, H, f), q.texture(W, H, f));
+            let mut cmd = q.cmd("same");
+            one_by_one(&mut cmd, q, &p, &leaves, &u, [0, 0, W as i32, H as i32], &one).unwrap();
+            dispatch(&mut cmd, &kernel(&p, true).unwrap(), "same", &all, &leaves, &u, &[]);
+            let n = (W * H) as usize * pn_gpu::bytes_per_pixel(f);
+            let b = [q.buffer(n), q.buffer(n)];
+            cmd.copy_to_buffer(&one, &b[0]);
+            cmd.copy_to_buffer(&all, &b[1]);
+            cmd.commit().wait().unwrap();
+            let (a, b) = (b[0].read::<u8>(0, n), b[1].read::<u8>(0, n));
+            // (zero and minus zero are the same number)
+            let w = n / (W * H) as usize / 4;
+            let zero = |x: &[u8]| x[..w - 1].iter().all(|b| *b == 0) && x[w - 1] & 0x7f == 0;
+            let k = a.chunks(w).zip(b.chunks(w)).filter(|(a, b)| a != b && !(zero(a) && zero(b))).count() * w;
+            if k > 0 {
+                wrong.push(format!("program {round}, {f:?}: {k} of {n} bytes: {:?}", p.steps))
+            }
+        }
+    }
+    assert_eq!(used.len(), OPS.len());
+    assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
 }
 #[test]
 fn coverage_is_the_area_of_the_pixel() {

@@ -192,6 +192,8 @@ pub const STRINGS: &[Entry] = &[
     ("grade.no_log", "The clip is not recorded in log", "片段不是以对数记录的"),
     ("grade.one_row", "Black and white, and nodes without wheels, have no rows to swap", "黑白状态以及没有色轮的节点没有可交换的行"),
     ("grade.no_grade", "The clip has no grade yet", "片段还没有调色"),
+    ("grade.no_compound", "Choose a compound node", "请选择复合节点"),
+    ("grade.graphs_full", "A grade has at most 8 graphs: the first one and 7 layers", "一个调色最多有 8 个节点图：第一个和 7 个节点层"),
     ("grade.no_prev", "There is no clip before it", "前面没有片段"),
     ("grade.no_reference", "Choose a still of this timeline as the reference", "先选本时间线的一张静帧作参考"),
     ("grade.no_group", "It is in no group", "不在任何分组中"),
@@ -240,6 +242,9 @@ pub const STRINGS: &[Entry] = &[
     ("short.lum_mix", "Lum", "亮混"),
     ("short.shadows", "Shad", "恢复暗"),
     ("short.highlights", "High", "恢复亮"),
+    ("short.hue", "Hue", "色相"),
+    ("short.tint", "Tint", "色调"),
+    ("short.pivot", "Pivot", "轴心"),
 ];
 /// A caption whose text comes from the string table, for controls with local choices.
 pub fn cap(key: &'static str) -> Caption<'static> {
@@ -271,6 +276,9 @@ pub fn short(id: &str) -> Option<&'static str> {
             "lum_mix" => tr("short.lum_mix"),
             "shadows" => tr("short.shadows"),
             "highlights" => tr("short.highlights"),
+            "hue" => tr("short.hue"),
+            "tint" => tr("short.tint"),
+            "pivot" => tr("short.pivot"),
             _ => return None,
         }
         .text,
@@ -580,7 +588,7 @@ impl Desk {
                 ("slice", "desk.slice", "wheel"),
             ]
             .iter()
-            .map(|(k, n, i)| Choice { sub: pn_ui::i18n::other(n), ..Choice::new(k, tr(n).text).icon(i) })
+            .map(|(k, n, i)| Choice { sub: pn_ui::i18n::widest(n, |w| ui.draw.text.width(w, T11.weight(500))), ..Choice::new(k, tr(n).text).icon(i) })
             .collect();
             let mut b = self.bays[i];
             let tool = tools[i];
@@ -768,6 +776,7 @@ pub fn kind_name(k: NodeType) -> &'static str {
         NodeType::Combiner => tr("nodes.combiner"),
         NodeType::Fx => tr("nodes.fx"),
         NodeType::Transform => tr("nodes.transform"),
+        NodeType::Compound => tr("nodes.compound"),
     }
     .text
 }
@@ -779,6 +788,7 @@ pub fn kind_icon(k: NodeType) -> &'static str {
         NodeType::Splitter | NodeType::Combiner => "node_splitter",
         NodeType::Fx => "fx",
         NodeType::Transform => "color_pipeline",
+        NodeType::Compound => "compound",
     }
 }
 fn note(ui: &mut Ui, r: Rect, icon: &str, text: &str) {
@@ -792,9 +802,11 @@ fn note(ui: &mut Ui, r: Rect, icon: &str, text: &str) {
 fn empty(ui: &mut Ui, r: Rect, key: &'static str) {
     note(ui, r, "wheel", tr(key).text);
     if key == "desk.no_grade" {
-        let b = rect(r.cx() - 50.0, r.cy() + 38.0, 100.0, 22.0);
+        let none = Button::cmd("selection.none");
+        let w = none.wide(ui).max(100.0).min(r.w);
+        let b = rect(r.cx() - w * 0.5, r.cy() + 38.0, w, 22.0);
         if b.b() < r.b() {
-            Button::cmd("selection.none").at(b).show(ui);
+            none.at(b).show(ui);
         }
     }
 }

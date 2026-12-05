@@ -28,6 +28,8 @@ mod plan;
 mod first;
 #[cfg(feature = "engine")]
 mod multiview;
+#[cfg(feature = "commands")]
+mod photo;
 #[cfg(feature = "engine")]
 mod play;
 mod system;
@@ -58,7 +60,10 @@ pub fn all() -> Suite {
         first::add(&mut s);
     }
     #[cfg(feature = "commands")]
-    command::add(&mut s);
+    {
+        command::add(&mut s);
+        photo::add(&mut s);
+    }
     #[cfg(feature = "mcp")]
     mcp::add(&mut s);
     #[cfg(feature = "ui")]

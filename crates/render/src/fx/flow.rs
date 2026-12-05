@@ -26,7 +26,7 @@ pub(crate) fn base_size(w: u32, h: u32) -> (u32, u32) {
     (((w as f32 / s).round() as u32).max(16), ((h as f32 / s).round() as u32).max(16))
 }
 /// The same for what a person chose: `faster` halves it, `best` doubles it, up to the picture itself.
-fn size_for(w: u32, h: u32, q: pn_model::FlowQuality) -> (u32, u32) {
+pub(crate) fn size_for(w: u32, h: u32, q: pn_model::FlowQuality) -> (u32, u32) {
     let (bw, bh) = base_size(w, h);
     match q {
         pn_model::FlowQuality::Faster => (bw.div_ceil(2).max(16), bh.div_ceil(2).max(16)),
@@ -50,7 +50,7 @@ pub(crate) type Pair<'a> = (&'a [Tex], &'a [Tex], Option<[[f32; 4]; 2]>);
 pub(crate) fn estimate(c: &mut Ctx, pairs: &[Pair]) -> Result<Vec<Tex>> {
     estimate_in(c, pairs, pn_model::FlowRange::Medium)
 }
-fn estimate_in(c: &mut Ctx, pairs: &[Pair], range: pn_model::FlowRange) -> Result<Vec<Tex>> {
+pub(crate) fn estimate_in(c: &mut Ctx, pairs: &[Pair], range: pn_model::FlowRange) -> Result<Vec<Tex>> {
     let mut flows: Vec<Option<Tex>> = vec![None; pairs.len()];
     for (flow, (a, _, known)) in flows.iter_mut().zip(pairs) {
         if let (Some([p, q]), Some(top)) = (known, a.last()) {

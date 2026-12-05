@@ -1,7 +1,7 @@
 //! Files that appear under their name only when they are complete. The work goes on beside the destination (".name.part-…") and is renamed at
 //! the end: over what is there when that was agreed to, else exclusively. What a process that died left behind is removed by the next one.
 use crate::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
@@ -25,8 +25,14 @@ pub enum Taken {
     /// An error; what was made is dropped.
     Fail,
 }
+impl Taken {
+    /// Over what has the name only when that was said (`overwrite`): else something that came since it was looked for stays.
+    pub fn said(overwrite: bool) -> Taken {
+        if overwrite { Taken::Replace } else { Taken::Fail }
+    }
+}
 /// Which file has a name, and its state: what an agreement to replace it is about. A link is itself, not what it points to.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Seen {
     dev: u64,
     ino: u64,
@@ -35,9 +41,32 @@ pub struct Seen {
 }
 impl Seen {
     pub fn of(p: &Path) -> Option<Seen> {
+        std::fs::symlink_metadata(p).ok().map(|m| Seen::by(&m))
+    }
+    pub fn by(m: &std::fs::Metadata) -> Seen {
         use std::os::unix::fs::MetadataExt;
-        let m = std::fs::symlink_metadata(p).ok()?;
-        Some(Seen { dev: m.dev(), ino: m.ino(), len: m.len(), modified: (m.mtime(), m.mtime_nsec()) })
+        Seen { dev: m.dev(), ino: m.ino(), len: m.len(), modified: (m.mtime(), m.mtime_nsec()) }
+    }
+    /// Removes the file of this name when it is still this one, as it was. `false`: it is not, and what has the name stays.
+    pub fn remove_exactly(&self, p: &Path) -> io::Result<bool> {
+        match std::fs::symlink_metadata(p) {
+            Ok(m) if Seen::by(&m) == *self => std::fs::remove_file(p).map(|_| true),
+            Ok(_) => Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+    /// Which file it is, whatever is in it.
+    pub fn alone(self) -> Seen {
+        Seen { len: 0, modified: (0, 0), ..self }
+    }
+    /// The disk that it is on.
+    pub fn disk(self) -> Seen {
+        Seen { ino: 0, ..self.alone() }
+    }
+    /// Its size, and when it was changed (seconds since 1970).
+    pub fn size(&self) -> (u64, i64) {
+        (self.len, self.modified.0)
     }
 }
 pub struct Output {
@@ -51,18 +80,25 @@ pub struct Output {
     /// Nothing was written since it was flushed to the disk.
     settled: AtomicBool,
     done: bool,
+    /// An agent of this session makes it (0: nobody like that).
+    agent: u64,
 }
 impl Output {
     pub fn create(path: &Path, taken: Taken) -> Result<Output> {
-        Output::create_as(path, taken, None)
+        Output::create_as(path, taken, None, false)
+    }
+    /// The same of what Pounce keeps for itself: the only way into its settings and its library (`ground`).
+    pub fn own(path: &Path, taken: Taken) -> Result<Output> {
+        Output::create_as(path, taken, None, true)
     }
     /// The same, made at a place of the caller's on the same volume until it takes its name. Whoever takes that place away keeps it from taking its name.
     pub fn create_at(path: &Path, taken: Taken, tmp: &Path) -> Result<Output> {
-        Output::create_as(path, taken, Some(tmp))
+        Output::create_as(path, taken, Some(tmp), false)
     }
-    fn create_as(path: &Path, taken: Taken, at: Option<&Path>) -> Result<Output> {
+    fn create_as(path: &Path, taken: Taken, at: Option<&Path>, kept: bool) -> Result<Output> {
         static SEQ: AtomicU32 = AtomicU32::new(0);
         let name = path.file_name().context("no file name")?.to_string_lossy().into_owned();
+        let asked = ground::ask(path, kept)?;
         if let Some(d) = path.parent() {
             sweep(d);
         }
@@ -78,9 +114,11 @@ impl Output {
         let mode = was.map_or(0o666, |m| m.permissions().mode() & 0o666 | 0o600);
         let f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(mode).open(&tmp);
         let f = f.with_context(|| format!("cannot write {}", path.display()))?;
+        // (a folder may have given way to a link since)
+        ground::still(&f, path, &asked, kept).inspect_err(|_| _ = std::fs::remove_file(&tmp))?;
         fault::step("part");
         let full = full_for(path);
-        Ok(Output { path: path.into(), tmp, f, taken, pos: 0, full, settled: AtomicBool::new(false), done: false })
+        Ok(Output { path: path.into(), tmp, f, taken, pos: 0, full, settled: AtomicBool::new(false), done: false, agent: ground::for_agent() })
     }
     /// The same, beginning as what `from` holds: a clone where the disk makes one, which copies no byte.
     pub fn clone_of(path: &Path, from: &Path, taken: Taken) -> Result<Output> {
@@ -88,9 +126,15 @@ impl Output {
         // (a clone is made under a name that is free)
         std::fs::remove_file(&o.tmp)?;
         crate::bounded::open(from).with_context(|| format!("cannot read {}", from.display()))?;
-        let n = std::fs::copy(from, &o.tmp).with_context(|| format!("cannot write {}", path.display()))?;
+        let n = std::fs::copy(from, &o.tmp);
+        // (what there is of it is the output now, which goes with it)
+        match std::fs::OpenOptions::new().read(true).write(true).open(&o.tmp) {
+            Ok(f) => o.f = f,
+            Err(e) if n.is_ok() => return Err(AnyError::new(e).context(format!("cannot write {}", path.display()))),
+            Err(_) => {}
+        }
+        let n = n.with_context(|| format!("cannot write {}", path.display()))?;
         o.room(0)?;
-        o.f = std::fs::OpenOptions::new().read(true).write(true).open(&o.tmp).with_context(|| format!("cannot write {}", path.display()))?;
         o.settled.store(false, Relaxed);
         o.pos = n;
         Ok(o)
@@ -154,7 +198,7 @@ impl Output {
         };
         // without any name it still has the one it was made under
         self.done = r.is_ok() || !self.drops();
-        told(&r);
+        self.told(&r);
         r.with_context(|| format!("cannot write {}", self.path.display()))
     }
     /// Without the name it is dropped.
@@ -178,68 +222,96 @@ impl Output {
         life::check()?;
         let r = self.flushed().and_then(|_| self.exactly());
         self.done = r.is_ok();
-        told(&r);
+        self.told(&r);
         r.with_context(|| format!("cannot write {}", self.path.display()))
     }
-    /// Takes the place of the file that was there (`was`) and of no other one. `false`: something else is there, or what was made was taken away; nothing is changed
-    /// then, and what was made is dropped.
-    pub fn commit_over(mut self, was: Seen) -> Result<bool> {
+    /// Takes the place of the file that was there (`was`; None: nothing was) and of no other one. `false`: something else is there, or what was made was taken away;
+    /// nothing is changed then, and what was made is dropped.
+    pub fn commit_over(mut self, was: impl Into<Option<Seen>>) -> Result<bool> {
+        let was = was.into();
         life::check()?;
         let r = self.flushed().and_then(|_| self.over(was));
         self.done = matches!(r, Ok(true));
         if let Ok(true) = r {
-            told(&Ok(self.path.clone()))
+            self.told(&Ok(self.path.clone()))
         }
         r.with_context(|| format!("cannot write {}", self.path.display()))
     }
-    fn over(&self, was: Seen) -> Result<bool> {
+    fn over(&self, was: Option<Seen>) -> Result<bool> {
+        let new = || match sys::rename_new(&self.tmp, &self.path) {
+            Ok(()) => {
+                fault::step("named");
+                Ok(true)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e.into()),
+        };
+        match was.map_or_else(new, |w| self.instead(w)) {
+            Err(e) if e.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::NotFound) && std::fs::symlink_metadata(&self.tmp).is_err() => Ok(false),
+            r => r,
+        }
+    }
+    /// This is the file that is made, whatever it is called.
+    fn is(&self, p: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
-        let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound && std::fs::symlink_metadata(&self.tmp).is_err();
+        std::fs::symlink_metadata(p).ok().zip(self.f.metadata().ok()).is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()))
+    }
+    /// Takes the place of the very file that was there (`was`), with everything that it has besides its bytes. `false`: another one is there, and keeps its name.
+    fn instead(&self, was: Seen) -> Result<bool> {
         if Seen::of(&self.path) != Some(was) {
             return Ok(false);
         }
-        self.wear()?;
-        fault::step("worn");
+        if replaced(&self.path).is_some() {
+            self.wear()?;
+            fault::step("worn");
+        } else if self.path.is_dir() && !self.path.is_symlink() {
+            return Err(io::Error::from(io::ErrorKind::IsADirectory).into());
+        }
         let no_swap = fault::any() && fault::take(&format!("no swap {}", self.path.display()));
         match if no_swap { Err(io::Error::from_raw_os_error(libc::ENOTSUP)) } else { sys::rename_swap(&self.tmp, &self.path) } {
             Ok(()) => {
                 fault::step("named");
-                let mine = |p: &Path| Seen::of(p).zip(self.f.metadata().ok()).is_some_and(|(s, m)| (s.dev, s.ino) == (m.dev(), m.ino()));
-                match Seen::of(&self.tmp) {
-                    Some(out) if out != was => {
-                        // (somebody who has no turn wrote in the moment between: theirs has its name again, and the newest of them)
-                        for _ in 0..2 {
-                            sys::rename_swap(&self.tmp, &self.path)?;
-                            if mine(&self.tmp) {
-                                break;
-                            }
-                        }
-                        Ok(false)
-                    }
-                    // (None: whoever took the turn from here meanwhile took what it was made in away, and reads what has the name now)
-                    _ => {
-                        let _ = std::fs::remove_file(&self.tmp);
-                        Ok(true)
-                    }
-                }
+                self.let_go(was)
             }
-            Err(e) if gone(&e) => Ok(false),
             // a volume that cannot do that (a server): looked at once more, and then at once
             Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL | libc::ENOSYS)) => {
                 if Seen::of(&self.path) != Some(was) {
                     return Ok(false);
                 }
-                match std::fs::rename(&self.tmp, &self.path) {
-                    Ok(()) => {
-                        fault::step("named");
-                        Ok(true)
-                    }
-                    Err(e) if gone(&e) => Ok(false),
-                    Err(e) => Err(e.into()),
-                }
+                std::fs::rename(&self.tmp, &self.path)?;
+                fault::step("named");
+                Ok(true)
             }
             Err(e) => Err(e.into()),
         }
+    }
+    /// They have changed places: what had the name goes, when it is the one that was meant. Somebody who has no turn may have written in the moment between:
+    /// theirs has its name again, and the newest of them; what cannot have it again has one beside it.
+    fn let_go(&self, was: Seen) -> Result<bool> {
+        match std::fs::symlink_metadata(&self.tmp) {
+            Ok(m) if Seen::by(&m) == was => {
+                let _ = std::fs::remove_file(&self.tmp);
+                return Ok(true);
+            }
+            // (whoever took the turn from here meanwhile took what it was made in away, and reads what has the name now)
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Ok(_) => {
+                for _ in 0..2 {
+                    if sys::rename_swap(&self.tmp, &self.path).is_err() || self.is(&self.tmp) {
+                        break;
+                    }
+                }
+            }
+            // nobody knows what it is
+            Err(_) => {}
+        }
+        if !self.is(&self.tmp) && std::fs::symlink_metadata(&self.tmp).is_ok() {
+            match free(&self.tmp, &self.path) {
+                Ok(p) => say(format!("{}: somebody else wrote it in the same moment; theirs is {}", self.path.display(), p.display())),
+                Err(_) => keep(&self.tmp),
+            }
+        }
+        Ok(self.is(&self.path))
     }
     fn exactly(&self) -> Result<PathBuf> {
         let at = self.named()?;
@@ -250,7 +322,7 @@ impl Output {
         match self.taken {
             Taken::Replace => self.replace()?,
             Taken::Only(was) | Taken::OnlyOrFail(was) => match (was, Seen::of(&self.path)) {
-                (Some(was), Some(now)) if was == now => self.replace()?,
+                (Some(was), Some(_)) if self.instead(was)? => {}
                 // nothing is there (any more): only as long as that is so
                 (_, None) => match sys::rename_new(&self.tmp, &self.path) {
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists && matches!(self.taken, Taken::Only(_)) => return free(&self.tmp, &self.path),
@@ -285,23 +357,28 @@ impl Output {
         }
         Ok(())
     }
+    /// A file of somebody has its name now (what Pounce keeps for itself is no news).
+    fn told(&self, r: &Result<PathBuf>) {
+        if let Ok(p) = r {
+            made(p, &self.f);
+            if self.agent != 0 {
+                by_agent(p, &self.f, self.agent)
+            }
+            life::did_file(p)
+        }
+    }
     fn somewhere(&self) -> Result<PathBuf> {
         let first = match self.exactly() {
             Ok(p) => return Ok(p),
             Err(e) => e,
         };
         // the folder was renamed or moved meanwhile: the file went with it
-        let now = sys::path_of(&self.f).filter(|p| p.exists()).unwrap_or_else(|| self.tmp.clone());
+        let now = sys::path_of(&self.f).filter(|p| self.is(p)).unwrap_or_else(|| self.tmp.clone());
         let name = self.path.file_name().unwrap_or_default();
         match free(&now, &now.with_file_name(name)) {
             Ok(p) => Ok(p),
             Err(_) if now.exists() => {
-                // read-only: whoever cleans up here later leaves it alone
-                if let Ok(m) = self.f.metadata() {
-                    let mut m = m.permissions();
-                    m.set_readonly(true);
-                    let _ = self.f.set_permissions(m);
-                }
+                keep(&now);
                 Err(first.context(format!("what was made is in {}", now.display())))
             }
             Err(_) => match self.path.parent().filter(|d| !d.exists()) {
@@ -336,7 +413,7 @@ impl io::Seek for Output {
 }
 impl Drop for Output {
     fn drop(&mut self) {
-        if !self.done {
+        if !self.done && self.is(&self.tmp) {
             let _ = std::fs::remove_file(&self.tmp);
         }
     }
@@ -364,16 +441,56 @@ pub fn say(s: String) {
 pub fn not_kept() -> Vec<String> {
     LEFT.take()
 }
-/// A file of somebody has its name now (what Pounce keeps for itself is no news).
-fn told(r: &Result<PathBuf>) {
-    if let Ok(p) = r {
-        life::did_file(p)
+/// Files that got their names here, and how they were then.
+static MADE: Mutex<VecDeque<(std::ffi::OsString, Seen)>> = Mutex::new(VecDeque::new());
+const MADE_MOST: usize = 4096;
+/// A file that this process made has this name now, and is whole.
+pub fn made(p: &Path, f: &File) {
+    if let Ok(m) = f.metadata() {
+        let mut v = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        if v.len() >= MADE_MOST {
+            v.pop_front();
+        }
+        v.push_back((p.file_name().unwrap_or_default().into(), Seen::by(&m)))
     }
+}
+/// Files that agents have made here: where each lies, in which session, and how it was then. Only what is all of that still is theirs.
+static AGENTS: Mutex<Option<HashMap<PathBuf, (u64, Seen)>>> = Mutex::new(None);
+const AGENTS_MOST: usize = 100_000;
+fn by_agent(p: &Path, f: &File, session: u64) {
+    let Ok(m) = f.metadata() else { return };
+    let mut v = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
+    let v = v.get_or_insert_default();
+    // (what is forgotten is somebody's)
+    if v.len() >= AGENTS_MOST {
+        v.clear()
+    }
+    v.insert(ground::plain(p), (session, Seen::by(&m)));
+}
+/// An agent of this session has made this very file, and nobody has changed it since.
+pub fn is_agents(p: &Path, session: u64) -> bool {
+    let Some(now) = Seen::of(p) else { return false };
+    let v = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
+    v.as_ref().is_some_and(|v| !v.is_empty() && v.get(&ground::plain(p)) == Some(&(session, now)))
+}
+/// Takes back a file that this process made and nobody needs: that very file, as long as it has the name that it got and is as it was made. `false`: whatever
+/// has the name is another one, or somebody has changed it, and stays.
+pub fn unmake(p: &Path) -> bool {
+    let (Some(now), Some(name)) = (Seen::of(p), p.file_name()) else { return false };
+    // (folders have more than one spelling)
+    let mine = MADE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|m| m.1 == now && m.0 == name);
+    mine && now.remove_exactly(p).unwrap_or(false)
 }
 /// A whole file at once.
 pub fn write_output(path: &Path, data: &[u8], taken: Taken) -> Result<PathBuf> {
-    let o = Output::create(path, taken)?;
-    o.write_all_at(data, 0).with_context(|| format!("cannot write {}", path.display()))?;
+    whole(Output::create(path, taken)?, data)
+}
+/// The same of what Pounce keeps for itself (`Output::own`).
+pub fn write_own(path: &Path, data: &[u8], taken: Taken) -> Result<PathBuf> {
+    whole(Output::own(path, taken)?, data)
+}
+fn whole(o: Output, data: &[u8]) -> Result<PathBuf> {
+    o.write_all_at(data, 0).with_context(|| format!("cannot write {}", o.path.display()))?;
     o.commit_exactly()
 }
 /// "name 2.mov"
@@ -397,6 +514,22 @@ fn free(from: &Path, to: &Path) -> Result<PathBuf> {
     bail!("no free name")
 }
 const MARK: &str = ".part-";
+/// What has no name but one that says that it is not finished, and is: whoever cleans up here later leaves it alone. It is read-only, and as there are volumes that
+/// keep no such thing (exFAT), it is also written down on this Mac, the only one that would remove it.
+fn keep(p: &Path) {
+    if let Ok(m) = std::fs::symlink_metadata(p).map(|m| m.permissions()) {
+        let mut m = m;
+        m.set_readonly(true);
+        let _ = std::fs::set_permissions(p, m);
+    }
+    if let Some(n) = p.file_name() {
+        let _ = File::options().append(true).create(true).open(support_dir().join(UNNAMED)).and_then(|mut f| io::Write::write_all(&mut f, format!("{}\n", n.to_string_lossy()).as_bytes()));
+    }
+}
+const UNNAMED: &str = "without-a-name";
+fn is_kept(e: &std::fs::DirEntry) -> bool {
+    e.metadata().is_ok_and(|m| m.permissions().readonly()) || bounded::text(&support_path().join(UNNAMED), bounded::DOCUMENT).is_ok_and(|t| t.lines().any(|l| e.file_name().to_str() == Some(l)))
+}
 /// This computer and this start of it, so that process numbers mean something.
 fn origin() -> &'static str {
     static O: OnceLock<String> = OnceLock::new();
@@ -405,14 +538,39 @@ fn origin() -> &'static str {
         format!("{:08x}-{:08x}", sys::this_computer(), h(&sys::boot_id()))
     })
 }
-/// Is this what an ended process of this computer left behind?
-fn abandoned(name: &str) -> bool {
-    let Some((_, tail)) = name.strip_prefix('.').and_then(|n| n.rsplit_once(MARK)) else { return false };
-    let v: Vec<&str> = tail.split('-').collect();
-    let [host, boot, pid, _] = v[..] else { return false };
+/// Who makes something, for a name or a file beside it: this computer, this start of it, this process.
+pub fn maker() -> String {
+    format!("{}-{}", origin(), std::process::id())
+}
+/// When something was last done to a file. (Its date may be that of the recording that it is a copy of.)
+pub fn touched(m: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    let changed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.ctime().max(0) as u64);
+    Some(m.modified().ok()?.max(changed))
+}
+/// Whoever is called so (`maker`) was a process of this computer and has ended. `written`: when it last wrote there. What says that it is of an earlier start and
+/// was written in this one is of another computer that takes itself for this one: copies of a virtual machine do. (Earlier versions did not say which start it was.)
+pub fn ended(maker: &str, written: Option<std::time::SystemTime>) -> bool {
+    let v: Vec<&str> = maker.split('-').collect();
     let Some((h, b)) = origin().split_once('-') else { return false };
+    let (host, boot, pid) = match v[..] {
+        [host, boot, pid] => (host, boot, pid),
+        [host, pid] => (host, "", pid),
+        _ => return false,
+    };
     let Ok(pid) = pid.parse::<i32>() else { return false };
-    host == h && (boot != b || !sys::process_alive(pid))
+    host == h && if boot == b { !sys::process_alive(pid) } else { written.is_some_and(|w| w < sys::boot_time()) }
+}
+/// A name that only what is not finished has here, or what was replaced by a process that died in that moment: no file of anybody is called so.
+pub(crate) fn is_part(p: &Path) -> bool {
+    let tail = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix('.')).and_then(|n| n.rsplit_once(MARK));
+    tail.is_some_and(|t| t.1.split('-').count() == 4)
+}
+/// Is this what an ended process of this computer left behind?
+fn abandoned(e: &std::fs::DirEntry) -> bool {
+    let name = e.file_name();
+    let tail = name.to_str().and_then(|n| n.strip_prefix('.')).and_then(|n| n.rsplit_once(MARK));
+    tail.and_then(|t| t.1.rsplit_once('-')).is_some_and(|(who, _)| ended(who, e.metadata().ok().and_then(|m| touched(&m))))
 }
 /// Removes what ended processes left in a folder, once per folder.
 fn sweep(dir: &Path) {
@@ -423,8 +581,7 @@ fn sweep(dir: &Path) {
     }
     drop(seen);
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let kept = || e.metadata().is_ok_and(|m| m.permissions().readonly());
-        if e.file_name().to_str().is_some_and(abandoned) && !kept() {
+        if abandoned(&e) && !is_kept(&e) {
             match std::fs::remove_file(e.path()) {
                 Ok(()) => logi!("files", "removed {}, left behind by a process that ended", e.path().display()),
                 Err(x) => logw!("files", "cannot remove {}: {x}", e.path().display()),
@@ -836,15 +993,23 @@ mod tests {
         let mut m = std::fs::metadata(&kept).unwrap().permissions();
         m.set_readonly(true);
         std::fs::set_permissions(&kept, m).unwrap();
-        for n in [format!(".a.mov.part-{h}-{b}-{dead}-1"), format!(".b.mov.part-{h}-{b}-{me}-1"), format!(".c.mov.part-{h}-00000000-{me}-1"), format!(".d.mov.part-00000000-{b}-{dead}-1"), "x.part-1".into(), ".e.part-1".into()] {
-            std::fs::write(d.join(n), b"").unwrap();
+        for n in [format!(".a.mov.part-{h}-{b}-{dead}-1"), format!(".b.mov.part-{h}-{b}-{me}-1"), format!(".c.mov.part-{h}-00000000-{me}-1"), format!(".d.mov.part-00000000-{b}-{dead}-1"), "x.part-1".into(), ".e.part-1".into(), format!(".d.copy.part-{h}-00000000-{dead}-2")] {
+            std::fs::write(d.join(&n), b"").unwrap();
+            // (a copy has the date of its recording)
+            File::options().write(true).open(d.join(n)).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         }
         let _o = Output::create(&d.join("z.mov"), Taken::Fail).unwrap();
         let v = names(&d);
-        assert!(!v.iter().any(|n| n.starts_with(".a.mov") || n.starts_with(".c.mov")), "{v:?}");
+        assert!(!v.iter().any(|n| n.starts_with(".a.mov")), "{v:?}");
+        // another start: what was written since this one began is of a copy of this computer, what was written before it is not
+        let before = sys::boot_time() - std::time::Duration::from_secs(60);
+        let now = std::time::SystemTime::now();
+        for (who, at, gone) in [(format!("{h}-00000000-{me}"), before, true), (format!("{h}-00000000-{dead}"), now, false), (format!("{h}-{dead}"), before, true), (format!("{h}-{dead}"), now, false), (format!("{h}-{b}-{dead}"), now, true), (format!("00000000-{b}-{dead}"), before, false), (maker(), before, false), (dead.to_string(), before, false)] {
+            assert_eq!(ended(&who, Some(at)), gone, "{who}");
+        }
         assert!(kept.exists(), "what could not be renamed was made read-only to be kept");
         std::fs::remove_file(&kept).unwrap();
-        assert_eq!(v.iter().filter(|n| n.starts_with(".b.mov") || n.starts_with(".d.mov") || n.contains("part-1") || n.starts_with(".z.mov")).count(), 5, "{v:?}");
+        assert_eq!(v.iter().filter(|n| n.starts_with(".b.mov") || n.starts_with(".d.mov") || n.contains("part-1") || n.starts_with(".z.mov") || n.starts_with(".d.copy") || n.starts_with(".c.mov")).count(), 7, "{v:?}");
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

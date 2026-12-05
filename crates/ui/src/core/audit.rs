@@ -29,7 +29,7 @@ impl Out {
     }
 }
 impl Headless {
-    /// Build the current state in Chinese and English and report every violation found. The state is left as it was.
+    /// Build the current state in every language and report every violation found. The state is left as it was.
     ///
     /// Checked: names (8.5, G-69, G-70), hit targets (2.18, G-74), reset of parameters (G-31), addresses (G-49), duplicate and reserved
     /// shortcuts (G-14), reasons (G-73), object menus (G-24), submenu depth (G-72), one primary button (1.5), values (G-76), text size
@@ -39,7 +39,7 @@ impl Headless {
         let before = lang();
         commands(&self.ui, &mut out);
         let mut paths: Vec<BTreeMap<String, Rect>> = vec![];
-        for l in [Lang::Zh, Lang::En] {
+        for l in Lang::ALL {
             set_thread_lang(Some(l));
             self.ui.draw.audit = Some(vec![]);
             self.settle(2.0, f);
@@ -63,9 +63,11 @@ impl Headless {
                     .collect(),
             );
         }
-        for (a, b, name) in [(0, 1, "Chinese"), (1, 0, "English")] {
-            for p in paths[a].keys().filter(|p| !paths[b].contains_key(*p)).take(8) {
-                out.add("G-16", p.clone(), format!("exists only in {name}: paths must not depend on the language"));
+        for (i, l) in Lang::ALL.iter().enumerate().skip(1) {
+            for (a, b, name) in [(0, i, "English"), (i, 0, l.code())] {
+                for p in paths[a].keys().filter(|p| !paths[b].contains_key(*p)).take(8) {
+                    out.add("G-16", p.clone(), format!("exists only in {name}: paths must not depend on the language"));
+                }
             }
         }
         self.ui.draw.audit = None;

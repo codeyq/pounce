@@ -42,7 +42,9 @@ pub fn reason(s: &Session, v: &Volume) -> Option<&'static str> {
 }
 /// Once per frame: is there something to eject?
 pub fn update(s: &Session, ui: &mut Ui) {
-    let r = match target(s) {
+    let t = target(s);
+    s.agent.set_disk(t.as_ref().map_or("", |v| &v.path));
+    let r = match t {
         None => Err(tr("eject.none").text),
         Some(v) => reason(s, &v).map_or(Ok(()), Err),
     };
@@ -54,7 +56,7 @@ pub fn run(s: &mut Session, ui: &mut Ui) {
     }
 }
 pub fn eject(s: &mut Session, ui: &mut Ui, v: &Volume) {
-    if reason(s, v).is_some() || !crate::agent::reach(s, ui, crate::agent::Class::Files) {
+    if reason(s, v).is_some() || !crate::agent::reach(s, ui, crate::agent::Class::Files, &format!("eject {}", v.path)) {
         return;
     }
     // what never goes is said at once; what uses it is asked by the command

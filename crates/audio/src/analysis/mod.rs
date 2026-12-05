@@ -10,6 +10,7 @@ pub mod spectrum;
 pub mod tone;
 pub mod switch;
 pub mod sync;
+pub mod timecode;
 
 use pn_base::Time;
 use pn_media::AudioAsset;

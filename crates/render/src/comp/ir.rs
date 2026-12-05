@@ -139,6 +139,10 @@ pub(crate) enum Op {
     Kern(Arc<Kern>),
     /// A mask of what was picked in the Cryptomatte of a file.
     Crypto(Arc<super::crypto::Pick>),
+    /// Of optical flow: motion between its pictures, and what is made along it (whole frames).
+    Flow(Arc<super::flow::Job>),
+    /// The flat picture of a deep one; its inputs are the pictures that colour its samples.
+    Deep(Arc<super::deep::Flat>),
 }
 /// How far a screen key and what fills holes look around themselves (px of a 1080-line frame).
 const KEY_REACH: f64 = 64.0;
@@ -151,7 +155,7 @@ impl Op {
     }
     /// Works on whole frames: only on them, or at least on them (`Ir::reach`).
     pub fn whole(&self) -> bool {
-        matches!(self, Op::Layer(_) | Op::Input(_) | Op::Fx(..) | Op::Grade(..) | Op::Key(_) | Op::Plate(_) | Op::Wand(_) | Op::Fill)
+        matches!(self, Op::Layer(_) | Op::Input(_) | Op::Fx(..) | Op::Grade(..) | Op::Key(_) | Op::Plate(_) | Op::Wand(_) | Op::Fill | Op::Flow(_) | Op::Deep(_))
     }
     /// For the identity of pictures: all of it, or what kind of work it is. Without `..`, so that nothing is forgotten.
     pub fn write(&self, moment: bool, h: &mut Vec<u8>) {
@@ -258,6 +262,16 @@ impl Op {
                     text(h, &p.text())
                 }
             }
+            Op::Flow(j) => {
+                h.push(18);
+                j.write(h)
+            }
+            Op::Deep(f) => {
+                h.push(19);
+                if moment {
+                    h.extend(f.key.to_le_bytes())
+                }
+            }
             Op::Grade(g, t) => {
                 h.push(12);
                 h.extend((g.nodes.len() as u64).to_le_bytes());
@@ -268,12 +282,12 @@ impl Op {
             }
         }
     }
-    /// A file it names can become another one without it saying so: what is made of it is not kept.
+    /// A file it names can become another one without it saying so, and a plug-in of OpenFX goes by the clip that it is in: what is made of it is not kept.
     fn names_files(&self) -> bool {
         let file = |t: &str| !t.is_empty() && !t.starts_with("builtin:");
         match self {
             Op::Grade(g, _) => g.nodes.iter().any(|n| file(&n.lut)),
-            Op::Fx(f, _) => f.kind == "lut" && file(f.params.text("path")),
+            Op::Fx(f, _) => f.kind == "lut" && file(f.params.text("path")) || f.kind.starts_with(pn_model::plugins::OFX),
             _ => false,
         }
     }
@@ -332,6 +346,9 @@ impl Op {
                 if f.kind.starts_with(pn_model::plug::PLUG) {
                     h.extend(pn_model::plug::stamp_of(&f.kind).to_le_bytes())
                 }
+                if f.kind.starts_with(pn_model::plugins::OFX) {
+                    h.extend(pn_media::ofx::stamp_of(&f.kind).to_le_bytes())
+                }
                 h.extend(serde_json::to_string(&f.params).unwrap_or_default().as_bytes());
                 let moves = crate::fx::animates(f) || f.params.any_animated();
                 if moves {
@@ -350,6 +367,14 @@ impl Op {
             Op::Crypto(p) => {
                 h.push(15);
                 h.extend(p.text().as_bytes())
+            }
+            Op::Flow(j) => {
+                h.push(18);
+                j.write(h)
+            }
+            Op::Deep(f) => {
+                h.push(19);
+                h.extend(f.key.to_le_bytes())
             }
             Op::Grade(g, t) => {
                 h.push(12);

@@ -24,10 +24,13 @@ pub struct RenderOpts {
     pub listen: pn_base::Id,
     /// Tracks of sound that a layer of theirs is heard instead of (track, layer), through the strip of the track. For listening only: never offline.
     pub audition: Vec<(pn_base::Id, pn_base::Id)>,
+    /// Of a field mix (`field_mix`): (order, k) every recording of a sound field gives the k-th pair of channels of AmbiX of that order, turned
+    /// as its clip says; what is no sound field is silent. Never live.
+    pub field: Option<(u8, u8)>,
 }
 impl Default for RenderOpts {
     fn default() -> Self {
-        RenderOpts { offline: false, parallel: false, edge_ms: 1.0, max_preroll: 1.0, meters: true, listen: 0, audition: vec![] }
+        RenderOpts { offline: false, parallel: false, edge_ms: 1.0, max_preroll: 1.0, meters: true, listen: 0, audition: vec![], field: None }
     }
 }
 impl RenderOpts {
@@ -105,6 +108,8 @@ impl Mixer {
             depth: 0,
             origin: 0,
             at: 0,
+            field: o.field.filter(|_| o.offline),
+            ears: !o.offline,
         }
     }
     /// Adopts an edited snapshot without disturbing what is playing: parameters glide, changed clips crossfade, untouched DSP state survives.

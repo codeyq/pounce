@@ -9,8 +9,8 @@ use std::path::PathBuf;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "recipe", title: "Recipes", zh: "工作流", core: false, ro: false, destr: false, idem: false, ops: &["list", "get", "check", "run", "start", "next", "stop", "save", "from_log", "review", "import", "export", "remove", "tasks", "eval", "setup", "score"],
-            desc: "Named workflows with parameters, steps that are commands, and checks. op=list ; get(id) everything it does ; check(recipe) what is wrong with one before saving ; run(id, params) all steps as one undoable step: when a step or a check fails nothing is left; with dry_run it runs on a draft and tells the diff ; start(id, params) then next(run) does one step per call, each undoable by itself, with its checks and what comes next; stop(run) ; save(recipe, to: project|library) ; from_log(from, to, id) makes one of what agents did here (history op=log numbers) ; review(id, note): a person has read it and finds it good, on this Mac, as it is now (kept in the library of this Mac; what a recipe says of itself counts for nothing, and one that comes with a project or was written by an agent is new here). Only a person reviews: when an agent runs one that nobody has reviewed, the window asks the person by its name and with what it does, and without a window it is refused (dry_run always works) ; import(path, to) and export(id, path) as a .json file ; remove(id). Format: {\"recipe\": 1, \"id\", \"version\", \"name\": {en, zh}, \"about\": {en, zh}, \"params\": [{id, kind: text|number|integer|boolean|media|media_list|clips|choice|data, about, default, required, min, max, choices}], \"steps\": [{id, about, tool, args with ${param} and ${step.path}, when: \"${x}\" or \"!${x}\", each: \"${list}\" with ${item}, look, expect: [checks]}], \"checks\": [{about, tool, args, path, is: == != < <= > >= contains exists missing, to, soft}]}. Evaluation without network: tasks ; eval(suite?, task?) runs the scripted agent of every task in a project of its own and scores it by what the project is afterwards (score; without_work), whether the texts say all that its calls need (told) and whether the words of the request find its tools (found: the share of them among the first 12); worse_than_before names what has sunk ; setup(task) puts the task's starting project in place of the open one (which is autosaved) for you to solve ; score(task) measures your result.",
-            schema: || obj(json!({"id": st("Recipe."), "params": free("Values of its parameters."), "recipe": free("A recipe (check, save)."), "run": st("run:<n> of start."), "to": en(&["project", "library"], "Where it is kept (default project)."), "from": int("from_log: first call."), "until": int("from_log: last call."), "name": st("from_log: name."), "note": st("review: what you looked at."), "hash": st("review: of what was read (get); another text is not reviewed."), "path": st("File."), "overwrite": boolean("Replace one that is there."), "suite": st("eval: only this suite."), "task": st("Task of the evaluation.")})), run }.into(),
+            desc: "Named workflows with parameters, steps that are commands, and checks. op=list ; get(id) everything it does ; check(recipe) what is wrong with one before saving ; run(id, params) all steps as one undoable step: when a step or a check fails nothing is left; with dry_run it runs on a draft and tells the diff ; start(id, params) then next(run) does one step per call, each undoable by itself, with its checks and what comes next; stop(run) ; save(recipe, to: project|library) ; from_log(from, to, id) makes one of what agents did here (history op=log numbers) ; with the hash of get only as it was read (run, start) ; review(id, note): a person has read it and finds it good, on this Mac, as it is now (kept in the library of this Mac; what a recipe says of itself counts for nothing, and one that comes with a project or was written by an agent is new here). Only a person reviews: when an agent runs one that nobody has reviewed, the window asks the person by its name and with what it does, and without a window it is refused (dry_run always works) ; import(path, to) and export(id, path) as a .json file ; remove(id). Format: {\"recipe\": 1, \"id\", \"version\", \"name\": {en, zh}, \"about\": {en, zh}, \"params\": [{id, kind: text|number|integer|boolean|media|media_list|clips|choice|data, about, default, required, min, max, choices}], \"steps\": [{id, about, tool, args with ${param} and ${step.path}, when: \"${x}\" or \"!${x}\", each: \"${list}\" with ${item}, look, expect: [checks]}], \"checks\": [{about, tool, args, path, is: == != < <= > >= contains exists missing, to, soft}]}. Evaluation without network: tasks ; eval(suite?, task?) runs the scripted agent of every task in a project of its own and scores it by what the project is afterwards (score; without_work), whether the texts say all that its calls need (told) and whether the words of the request find its tools (found: the share of them among the first 12); worse_than_before names what has sunk ; setup(task) puts the task's starting project in place of the open one (which is autosaved) for you to solve ; score(task) measures your result.",
+            schema: || obj(json!({"id": st("Recipe."), "params": free("Values of its parameters."), "recipe": free("A recipe (check, save)."), "run": st("run:<n> of start."), "to": en(&["project", "library"], "Where it is kept (default project)."), "from": int("from_log: first call."), "until": int("from_log: last call."), "name": st("from_log: name."), "note": st("review: what you looked at."), "hash": st("Of what was read (get); another text is not reviewed, and not run."), "path": st("File."), "overwrite": boolean("Replace one that is there."), "suite": st("eval: only this suite."), "task": st("Task of the evaluation.")})), run }.into(),
     ]
 }
 /// What comes with Pounce.
@@ -43,6 +43,13 @@ fn looks(tool: &str, op: &str) -> bool {
     matches!((tool, op), ("assemble", "judge" | "music" | "shots" | "plan") | ("project", "validate" | "versions") | ("media_analyze", "quality" | "shot_type" | "faces" | "objects" | "ocr" | "scene_cuts" | "shots") | ("stabilize", "get") | ("privacy", "find" | "check"))
         || matches!(op, "list" | "get" | "saved" | "presets" | "cameras" | "spaces" | "log" | "check" | "tasks")
 }
+/// A check only looks, whatever it is called and whatever its parameters say: what changes something is a step, which is shown, and what is run later is not run
+/// by one at all.
+fn only_looks(tool: &str, a: &Value) -> bool {
+    let op = a["op"].as_str().unwrap_or("");
+    let runs = matches!((tool, op), ("macro" | "script" | "recipe" | "batch" | "command_run", _)) && !matches!(op, "list" | "get" | "check");
+    !runs && find(tool).is_some_and(|t| t.read_only || looks(tool, op))
+}
 /// Everything that can be seen to be wrong before it runs: the text, the commands, the ops.
 fn problems(r: &Recipe) -> Vec<String> {
     let mut v = r.problems();
@@ -74,11 +81,14 @@ fn problems(r: &Recipe) -> Vec<String> {
         }
         for c in s.expect.iter().filter(|c| !c.tool.is_empty()) {
             tool(&mut v, format!("steps[{i}].expect"), &c.tool, &c.args);
+            if find(&c.tool).is_some() && !only_looks(&c.tool, &c.args) {
+                v.push(format!("steps[{i}].expect: {} changes the project; a check only looks", c.tool));
+            }
         }
     }
     for (i, c) in r.checks.iter().enumerate().filter(|c| !c.1.tool.is_empty()) {
         tool(&mut v, format!("checks[{i}]"), &c.tool, &c.args);
-        if find(&c.tool).is_some_and(|t| !t.read_only) && !looks(&c.tool, c.args["op"].as_str().unwrap_or("")) {
+        if find(&c.tool).is_some() && !only_looks(&c.tool, &c.args) {
             v.push(format!("checks[{i}]: {} changes the project; a check only looks", c.tool));
         }
     }
@@ -111,11 +121,29 @@ pub(super) fn builtin() -> &'static [Recipe] {
     static R: std::sync::OnceLock<Vec<Recipe>> = std::sync::OnceLock::new();
     R.get_or_init(|| BUILTIN.iter().filter_map(|t| Recipe::parse(t).map_err(|e| loge!("recipe", "{e:#}")).ok()).collect())
 }
-/// Every recipe: what a project says wins over the library, the library over what came with Pounce.
+/// The mark of a workflow in a project: who has put it there is another question than who has written it.
+fn put_mark(p: &Project, id: &str, r: &Recipe) -> String {
+    crate::makers::at(&format!("workflow {id} of {}", p.uuid), &reviews::mark(r))
+}
+/// What the person has put into the library under a name, or what came with Pounce, is what that name means to them: to their controls, links and macros.
+fn meant(id: &str) -> Option<&'static str> {
+    if of_the_person(id, None) {
+        return Some("the library has one of this id that the person has put there");
+    }
+    builtin().iter().any(|r| r.id == id).then_some("one of this id came with Pounce")
+}
+/// Every recipe: what a project says wins over the library, the library over what came with Pounce; but nobody puts one before that of the person by putting it into the
+/// project.
 fn all(p: &Project) -> Vec<(Home, Result<Recipe>, String)> {
     let mut v: Vec<(Home, Result<Recipe>, String)> = vec![];
+    let mut behind = vec![];
     for (k, x) in &p.story.recipes {
-        v.push((Home::Project, Recipe::from_value(x.clone()), k.clone()));
+        let r = Recipe::from_value(x.clone());
+        let own = || r.as_ref().is_ok_and(|r| crate::makers::of(&put_mark(p, k, r)).is_some_and(|b| crate::makers::own(&b)));
+        match meant(k).filter(|_| !own()) {
+            Some(why) => behind.push((Home::Project, Err(anyhow!("{why}, which is the one that runs; the person saves this one into the project, or it gets another id")), k.clone())),
+            None => v.push((Home::Project, r, k.clone())),
+        }
     }
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|e| e == "json")).collect();
     files.sort();
@@ -132,6 +160,7 @@ fn all(p: &Project) -> Vec<(Home, Result<Recipe>, String)> {
             v.push((Home::Builtin, Ok(r.clone()), r.id.clone()));
         }
     }
+    v.extend(behind);
     v
 }
 pub(super) fn own(p: &Project) -> Vec<Recipe> {
@@ -150,9 +179,9 @@ impl App {
 fn known(home: Home, r: &Recipe) -> bool {
     home == Home::Builtin || reviews::of(r).is_some() || super::eval::ours(r)
 }
-/// The person at this Mac: in the window, and not an agent that operates it; or the command line of a session that was started with that word.
-fn person(app: &App, c: &Ctx) -> bool {
-    c.actor == "person" && app.activity.driver().is_none() || c.actor == "cli" && app.may_review.load(std::sync::atomic::Ordering::Relaxed)
+/// The person at this Mac, in the window or at the terminal, has read it.
+fn person(app: &App, c: &Ctx, token: &str) -> bool {
+    super::super::hook::reviewer(app, c, token)
 }
 pub(super) fn unread(app: &App, tool: &str, args: &Value) -> Vec<reviews::Unread> {
     let within = |tool: &str, args: &Value| unread(app, tool, args);
@@ -162,10 +191,40 @@ pub(super) fn unread(app: &App, tool: &str, args: &Value) -> Vec<reviews::Unread
         ("macro", "run") => super::super::macro_steps(args).iter().flat_map(|(t, a)| within(t, a)).collect(),
         ("recipe", "run" | "start") if args["dry_run"] != true => {
             let Ok((home, r)) = named(&app.project(), args["id"].as_str().unwrap_or("")) else { return vec![] };
-            if known(home, &r) || !problems(&r).is_empty() { vec![] } else { vec![reviews::Unread::of(&r, home == Home::Project)] }
+            if known(home, &r) || !problems(&r).is_empty() { vec![] } else { vec![reviews::Unread::of(&r, home == Home::Project, args["params"].as_object())] }
         }
         _ => vec![],
     }
+}
+pub(super) fn shown(p: &Project, id: &str) -> Option<(String, String)> {
+    named(p, id).ok().map(|(_, r)| (reviews::Unread::of(&r, false, None).steps.join("\n"), r.hash()))
+}
+pub(super) fn mark(p: &Project, id: &str) -> Option<String> {
+    named(p, id).ok().map(|x| x.1.hash())
+}
+pub(super) fn of_the_person(id: &str, from: Option<&str>) -> bool {
+    let id = from.filter(|_| id.is_empty()).and_then(|f| Recipe::parse(&pn_base::bounded::text(&abs_path(f), 1 << 20).ok()?).ok()).map_or(id.to_string(), |r| r.id);
+    let r = file(&id).ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| Recipe::parse(&t).ok());
+    r.is_some_and(|r| matches!(crate::makers::of(&reviews::mark(&r)).as_deref(), Some("person" | "cli")))
+}
+/// In whose name a workflow runs: what came with Pounce in that of whoever runs it; else whoever wrote it here, known by what it is. What nobody wrote here came
+/// with a project or in a file.
+fn maker(app: &App, home: Home, r: &Recipe) -> String {
+    if home == Home::Builtin || super::eval::ours(r) {
+        return String::new();
+    }
+    let m = reviews::mark(r);
+    // (reviews of before do not say it: what the person has read and found good they have taken in)
+    let kept = || reviews::of(r).map(|e| if !e.maker.is_empty() { e.maker } else if e.note == WRITTEN { "person".into() } else { crate::makers::of_file(&r.id, &m, "person") });
+    let by = crate::makers::of(&m).or_else(kept).unwrap_or_else(|| crate::makers::unknown(&r.id, &m));
+    crate::doors::in_name(app, &by, &r.id)
+}
+/// What a review says of a workflow that the person wrote.
+const WRITTEN: &str = "written here";
+fn same_as_read(r: &Recipe, a: &Args) -> Result<()> {
+    crate::activity::Activity::was_read(&format!("recipe '{}'", r.id), &r.hash())?;
+    ensure!(a.str("hash").is_none_or(|h| h == r.hash()), "recipe '{}' is another one than the one that was read: read it again. Nothing was done", r.id);
+    Ok(())
 }
 fn named(p: &Project, id: &str) -> Result<(Home, Recipe)> {
     let l = all(p);
@@ -182,6 +241,8 @@ struct Run {
     n: u64,
     project: String,
     actor: String,
+    /// Who made it.
+    by: String,
     r: Recipe,
     env: Map<String, Value>,
     at: usize,
@@ -189,6 +250,11 @@ struct Run {
     results: Vec<Value>,
 }
 static RUNS: Mutex<(u64, Vec<Run>)> = Mutex::new((0, vec![]));
+/// What an agent that is gone has begun is over, and what the person found good of its workflows is asked about again.
+pub(super) fn forgotten(its: &dyn Fn(&str) -> bool) -> Result<()> {
+    RUNS.lock().1.retain(|r| !its(&r.actor) && !its(&r.by));
+    reviews::drop_by(its)
+}
 
 /// What a step sends: one call, or one per entry of its list.
 fn calls(s: &recipe::Step, env: &Map<String, Value>) -> Result<Vec<Value>> {
@@ -223,6 +289,7 @@ fn calls(s: &recipe::Step, env: &Map<String, Value>) -> Result<Vec<Value>> {
 fn held(app: &App, c: &Ctx, k: &Check, env: &Map<String, Value>, own: &Value) -> Result<(bool, String)> {
     let v = if !k.tool.is_empty() {
         let a = recipe::fill(&k.args, env)?;
+        ensure!(only_looks(&k.tool, &a), "check '{}': {} changes something; a check only looks", k.about, k.tool);
         app.call(c, &k.tool, if a.is_null() { json!({}) } else { a }).with_context(|| format!("check '{}'", k.about))?.json
     } else if !k.of.is_empty() {
         env.get(&k.of).cloned().unwrap_or(Value::Null)
@@ -278,6 +345,10 @@ fn may_run(app: &App, c: &Ctx, home: Home, r: &Recipe, dry: bool) -> Result<()> 
     // the person was asked about exactly this text, by its name and with what it does (the window, the terminal)
     let client = c.actor.strip_prefix("agent:").or((c.actor == "cli").then_some("cli"));
     if let Some(client) = client.filter(|who| app.activity.granted(who, &reviews::token(r))) {
+        // (an agent was allowed to run it this once; that it is good is said where recipes are reviewed)
+        if c.actor.starts_with("agent:") {
+            return Ok(());
+        }
         reviews::keep(r, "person", &format!("asked when {client} ran it"))?;
         app.recipes_changed();
         return Ok(());
@@ -301,7 +372,11 @@ fn brief(v: &Value) -> Value {
 fn run_all(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let dry = a.bool("dry_run") == Some(true);
     let (home, r) = named(&app.project(), a.need("id")?)?;
+    same_as_read(&r, a)?;
     may_run(app, c, home, &r, dry)?;
+    app.activity.set_up("recipe", &maker(app, home, &r), || run_steps(app, c, a, &r))
+}
+fn run_steps(app: &App, c: &Ctx, a: &Args, r: &Recipe) -> Result<Out> {
     let given = a.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
     let values = r.values(&given)?;
     let mut told = vec![];
@@ -331,18 +406,22 @@ fn run_all(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             steps.push(json!({"step": s.id, "tool": s.tool, "result": brief(&v)}));
             env.insert(s.id.clone(), v);
         }
-        finish(app, c, &r, &env, &mut told)?;
+        finish(app, c, r, &env, &mut told)?;
         Ok(env)
     })?;
     let _ = env;
-    if !dry {
+    if a.bool("dry_run") != Some(true) {
         app.engine.playback.set_sequence(app.project().active_sequence);
     }
     Ok(Out { json: with(info, json!({"recipe": r.id, "version": r.version, "params": values, "steps": steps, "checks": told})), images })
 }
 fn start(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let (home, r) = named(&app.project(), a.need("id")?)?;
+    same_as_read(&r, a)?;
     may_run(app, c, home, &r, false)?;
+    // (whoever begins it says what its parameters are: that is theirs also where another one goes on with it)
+    let who = crate::doors::maker(app, c);
+    let by = if who.starts_with("agent:") { crate::doors::both(&maker(app, home, &r), &who) } else { maker(app, home, &r) };
     let given = a.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
     let env = r.values(&given)?;
     let mut l = RUNS.lock();
@@ -351,7 +430,7 @@ fn start(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let first = preview(&r, 0);
     let steps = r.steps.len();
     let id = r.id.clone();
-    l.1.push(Run { n, project: app.project().uuid.clone(), actor: c.actor.into(), r, env, at: 0, each: 0, results: vec![] });
+    l.1.push(Run { n, project: app.project().uuid.clone(), actor: c.actor.into(), by, r, env, at: 0, each: 0, results: vec![] });
     if l.1.len() > 50 {
         l.1.remove(0);
     }
@@ -372,7 +451,11 @@ fn take_run(app: &App, a: &Args) -> Result<Run> {
     Ok(l.1.remove(i))
 }
 fn next(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
-    let mut run = take_run(app, a)?;
+    let run = take_run(app, a)?;
+    let by = run.by.clone();
+    app.activity.set_up("recipe", &by, || go_on(app, c, a, run))
+}
+fn go_on(app: &App, c: &Ctx, a: &Args, mut run: Run) -> Result<Out> {
     let mut told = vec![];
     let mut images = vec![];
     let r = (|| -> Result<Value> {
@@ -420,8 +503,9 @@ fn next(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     }
 }
 // ------------------------------------------------------------------ keeping
-fn put(app: &App, a: &Args, r: &Recipe, to: &str) -> Result<Value> {
+fn put(app: &App, c: &Ctx, a: &Args, r: &Recipe, to: &str) -> Result<Value> {
     let v = serde_json::to_value(r)?;
+    let by = crate::doors::maker(app, c);
     if to == "library" {
         let f = file(&r.id)?;
         ensure!(a.bool("overwrite") == Some(true) || !f.exists(), "the library has a recipe '{}'; overwrite=true replaces it", r.id);
@@ -429,14 +513,20 @@ fn put(app: &App, a: &Args, r: &Recipe, to: &str) -> Result<Value> {
             return Ok(json!({"dry_run": true, "done": false, "undoable": false, "writes": [{"path": f, "there": f.exists()}], "would": format!("recipe {} is saved in the library", r.id)}));
         }
         std::fs::create_dir_all(folder())?;
-        write_atomic(&f, serde_json::to_string_pretty(&v)?.as_bytes())?;
+        write_own(&f, serde_json::to_string_pretty(&v)?.as_bytes(), Taken::said(a.bool("overwrite") == Some(true)))?;
         return Ok(json!({"saved": r.id, "in": "library", "path": f}));
     }
     ensure!(a.bool("overwrite") == Some(true) || !app.project().story.recipes.contains_key(&r.id), "the project has a recipe '{}'; overwrite=true replaces it", r.id);
+    if let Some(why) = meant(&r.id).filter(|_| !crate::makers::own(&by)) {
+        bail!("'{}' is taken: {why}, and what they have on a control or in a link means that one. Choose another id; nothing was saved", r.id)
+    }
     let (_, info) = app.mutate(a, &format!("Recipe {}", r.id), |p| {
         Arc::make_mut(&mut p.story).recipes.insert(r.id.clone(), v.clone());
         Ok(())
     })?;
+    if a.bool("dry_run") != Some(true) {
+        crate::makers::put(&put_mark(&app.project(), &r.id, r), &by)?
+    }
     Ok(with(info, json!({"saved": r.id, "in": "project"})))
 }
 fn save(app: &App, c: &Ctx, a: &Args, r: Recipe, trusted: bool) -> Result<Out> {
@@ -448,10 +538,14 @@ fn save(app: &App, c: &Ctx, a: &Args, r: Recipe, trusted: bool) -> Result<Out> {
     }
     // (what it says of itself is not kept)
     r.review = None;
-    let o = put(app, a, &r, a.str("to").unwrap_or("project"))?;
+    let o = put(app, c, a, &r, a.str("to").unwrap_or("project"))?;
     // a person who writes one knows it; what an agent writes, and what comes from a file, is read by a person first
-    if trusted && person(app, c) && a.bool("dry_run") != Some(true) {
-        reviews::keep(&r, "person", "written here")?;
+    if a.bool("dry_run") != Some(true) {
+        let m = reviews::mark(&r);
+        crate::makers::made(&m, &if trusted { crate::doors::maker(app, c) } else { crate::makers::of_file(&r.id, &m, &crate::doors::maker(app, c)) })?;
+        if trusted && person(app, c, "") {
+            reviews::keep(&r, "person", WRITTEN)?;
+        }
     }
     app.recipes_changed();
     Ok(with(o, json!({"reviewed": reviews::of(&r).is_some(), "hash": r.hash()})).into())
@@ -485,6 +579,10 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "next" => return next(app, c, a),
         "stop" => {
             let r = take_run(app, a)?;
+            if let Err(e) = crate::doors::ends(app, c, "this run", if r.actor == "cli" { "" } else { &r.actor }) {
+                RUNS.lock().1.push(r);
+                return Err(e);
+            }
             json!({"stopped": format!("run:{}", r.n), "recipe": r.r.id, "steps_done": r.at, "by": r.actor, "note": "what its steps did stays; history undoes it step by step"})
         }
         "save" => return save(app, c, a, Recipe::from_value(a.get("recipe").cloned().context("'recipe' is required")?)?, true),
@@ -513,7 +611,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let bad = problems(&r);
             ensure!(bad.is_empty(), "'{}' is not sound, there is nothing to approve: {}", r.id, bad.join("; "));
             ensure!(
-                person(app, c) || c.actor == "cli" && app.activity.granted("cli", &reviews::token(&r)),
+                person(app, c, &reviews::token(&r)),
                 "only the person at this Mac reviews recipes: with the window open they are asked when '{}' is run, by its name and with what it does. Nothing was done",
                 r.id
             );

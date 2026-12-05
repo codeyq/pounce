@@ -31,6 +31,7 @@ pub mod search;
 pub mod speakers;
 pub mod spell;
 pub mod store;
+pub mod takes;
 pub mod text;
 pub mod timeline;
 

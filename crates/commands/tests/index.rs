@@ -145,6 +145,8 @@ fn lists_as_files() {
     assert!(k.no("report", json!({"op": "write", "list": "events", "path": k.dir.join("e.csv")})).contains("overwrite=true"));
     w(json!({"op": "write", "list": "events", "path": k.dir.join("e.csv"), "overwrite": true}));
     assert!(k.no("report", json!({"op": "write", "list": "events", "path": k.dir.join("e.doc")})).contains(".csv or .tsv"));
+    // (whether the place may be written into is not asked here)
+    k.app.allow("place").unwrap();
     assert!(k.no("report", json!({"op": "write", "list": "events", "path": "/nowhere/at/all/e.csv"})).contains("there is no folder /nowhere/at/all"));
 }
 /// Lists and, when it is asked for, timelines for other applications name no folder of this Mac; where they do it is said.

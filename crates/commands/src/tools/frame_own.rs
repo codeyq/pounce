@@ -234,7 +234,8 @@ pub(super) fn run(app: &App, a: &Args, path: Option<std::path::PathBuf>) -> Resu
     let o = RenderOpts { transparent: o.transparent || channel == Some("alpha"), ..o };
     let pic = Pic::of(app, &shown.0, &shown.1, t, &o)?;
     if path.is_some() {
-        pic.whole()?
+        pic.whole()?;
+        pic.drawn()?
     }
     let mut v = json!({"at": time_json(&seq, t), "timeline": format!("timeline:{}", seq.id)});
     pic.told(&mut v);

@@ -19,7 +19,7 @@ pub enum Lang {
 }
 /// What can be asked about: (id, English, Chinese).
 pub fn topics() -> Vec<(String, String, String)> {
-    let mut v: Vec<(String, String, String)> = tools::all().iter().map(|t| (format!("command:{}", t.name), t.title.to_string(), t.title_zh.to_string())).collect();
+    let mut v: Vec<(String, String, String)> = tools::there().map(|t| (format!("command:{}", t.name), t.title.to_string(), t.title_zh.to_string())).collect();
     let lists: [(&str, Vec<&ParamSchema>); 4] = [("effect", schemas::all_video_fx().collect()), ("sound", schemas::AUDIO_FX.iter().collect()), ("transition", schemas::all_transitions().collect()), ("generator", schemas::all_generators().collect())];
     for (k, l) in lists {
         v.extend(l.iter().map(|s| (format!("{k}:{}", s.id), s.en.to_string(), s.zh.to_string())));
@@ -46,7 +46,7 @@ fn command(t: &ToolDef, l: Lang) -> Page {
         if !t.ops.is_empty() {
             x += "操作 op：\n";
             for o in t.ops {
-                x += &format!("- {o} {}\n", help_zh::op(o));
+                x += &format!("- {o} {}\n", help_zh::op(t.name, o));
             }
             x.push('\n');
         }
@@ -96,11 +96,15 @@ fn parameters(k: &str, s: &'static ParamSchema, l: Lang) -> Page {
     }
     Page { id: format!("{k}:{}", s.id), title: if zh { format!("{} · {}", s.zh, s.id) } else { format!("{} · {}", s.en, s.id) }, text: x }
 }
+/// What an operation of a command is called, in Chinese.
+pub fn operation(tool: &str, op: &str) -> &'static str {
+    help_zh::op(tool, op)
+}
 /// A page by its id; "trim" alone is the command.
 pub fn page(id: &str, l: Lang) -> Result<Page> {
     let (k, n) = id.split_once(':').unwrap_or(("command", id));
     let found = match k {
-        "command" => crate::find(n).map(|t| command(t, l)),
+        "command" => crate::find(n).filter(|t| !crate::doors::held_tool(t.name)).map(|t| command(t, l)),
         "effect" => schemas::video_fx(n).map(|s| parameters(k, s, l)),
         "sound" => schemas::audio_fx(n).map(|s| parameters(k, s, l)),
         "transition" => schemas::transition(n).map(|s| parameters(k, s, l)),
@@ -193,15 +197,18 @@ mod tests {
         let mut missing = vec![];
         for t in tools::all() {
             for l in [Lang::En, Lang::Zh] {
-                let p = page(t.name, l).unwrap();
+                // (also of those that this version does not have)
+                let p = if crate::doors::held_tool(t.name) { command(t, l) } else { page(t.name, l).unwrap() };
                 assert!(p.text.len() > 40 && !p.title.is_empty(), "{}", t.name);
             }
             if cjk(help_zh::tool(t.name)) < 8 {
                 missing.push(t.name.to_string());
             }
-            missing.extend(t.ops.iter().filter(|o| cjk(help_zh::op(o)) < 1).map(|o| format!("{} {o}", t.name)));
+            missing.extend(t.ops.iter().filter(|o| cjk(help_zh::op(t.name, o)) < 1).map(|o| format!("{} {o}", t.name)));
         }
         assert!(missing.is_empty(), "no Chinese words in help_zh for {missing:?}");
+        // (an operation that means something else in one tool: "tool op")
+        assert_eq!(help_zh::twice(), Vec::<&str>::new(), "two words for one operation: the second is never read");
         for (id, ..) in topics() {
             for l in [Lang::En, Lang::Zh] {
                 assert!(!page(&id, l).unwrap().text.is_empty(), "{id}");

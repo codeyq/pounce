@@ -68,7 +68,7 @@ pub fn token(p: &Package) -> String {
     format!("plug-in {} {}", p.manifest.key(), p.text())
 }
 pub fn hash(p: &Package) -> String {
-    format!("{:016x}", hash64(p.text().as_bytes(), 0x7265_7669))
+    plain::mark(p.text().as_bytes())
 }
 fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -604,7 +604,7 @@ pub fn seal(path: &Path, to: &Path, password: &str) -> Result<Package> {
     let files = p.files.as_ref().filter(|_| p.sealed.is_empty()).context("it is sealed already")?;
     let s = Sealed::close(files, password)?;
     ensure!(!to.exists(), "{} is there already", to.display());
-    std::fs::create_dir_all(to).with_context(|| format!("cannot make {}", to.display()))?;
+    pn_base::ground::folder(to)?;
     write_atomic(&to.join(MANIFEST), &serde_json::to_vec_pretty(&p.manifest)?)?;
     write_atomic(&to.join(SEALED), &serde_json::to_vec_pretty(&s)?)?;
     Ok(p)

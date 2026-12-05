@@ -28,23 +28,30 @@ Agent access in the panel turns all of it off.
 
 ## What it may do
 
-Without being asked, an agent may read the project, edit it (every edit is a step of undo), and write new files. It may not do the following without your word:
+Without being asked, an agent may read the project, edit it (every edit is a step of undo), and write new files into the folder of the project, the temporary folder and folders that you have given it. It may not do the following without your word:
 
+- write into any other folder;
 - replace files that it did not make itself, move, rename or remove files;
 - operate the interface, open or close other projects, take a project away from another process;
 - eject disks;
+- record the microphone;
 - take off the lock of a project;
 - give up what you made and did not save (go back to the file, open or start another project in its place, close it, bring back an older state, a merge or a refresh that takes its place): it is refused and says whose work it is; with your word (`discard`) it is kept among the states of the project first;
 - change the settings that are yours: agent access and rights, HTTP, the cache folder, autosaving, restore points;
-- run a recipe or use a plug-in that you have not reviewed (below).
+- run a recipe, or use a plug-in, that you have not reviewed (below);
+- switch on anything under [Connections](connections.md), record the screen or cameras, or review anything: an agent cannot do this at all, and cannot ask for it.
 
-It never replaces another project, its backups or camera recordings, whoever allows it.
+It never replaces another project, its backups or camera recordings, whoever allows it. It never writes where files run by themselves: the Library, hidden files of your home folder, folders of the system, applications and plug-ins.
 
-With the window open you are asked: Allow once, Allow for session or Deny. The question waits; nothing is blocked meanwhile. Settings, Agent: ask, allow, or refuse. Without a window nobody can be asked, so it is refused, unless the server was started with the right:
+With the window open you are asked: Allow once, Allow for session or Deny. The question names every file and disk and says what will happen to it. Your answer is for exactly that: if one of the files is changed meanwhile, nothing is done and you are asked again. The question waits; nothing is blocked meanwhile. What you refuse twice is not asked again for half an hour; the panel lists it, and May ask again ends that. Settings, Agent: ask, allow, or refuse. Without a window nobody can be asked, so it is refused, unless the server was started with the right:
 
 ```sh
 pounce mcp --allow replace,move
 ```
+
+**In the window** an agent that may operate the interface presses and types as you do, but not where you are asked something, and it answers no question. What it has typed and not entered, a menu that it has opened and the place of the keyboard are gone with your next key or press.
+
+**The microphone** has an answer of its own: when an assistant wants to record for the first time, you allow it or refuse it for this assistant, until Pounce quits. While it records, the agent button at the top of the window says Recording; the panel says which assistant it is, and Stop ends it. There you can also change the answer. Settings, Agent, Recording the microphone refuses it to all of them. Allow in the settings does not include it, and without a window it has to be named: `pounce mcp --allow record`.
 
 ### Rights and folders
 
@@ -60,7 +67,7 @@ Use folders when you let an agent work with material of somebody else. Texts in 
 
 ## How an agent works with it
 
-25 tools are always listed, with the arguments that are used most. The other commands (127 in all) and every argument are described by `schema_get`; `command_run` runs any of them. Things have addresses: `clip:12`, `node:12/1`, `track:V1`, `media:3`, `timeline:1`, `fx:5`, `job:2`. Times are seconds (`"4.5"`), frames (`"120f"`), timecode, or words (`"playhead"`, `"clip:12.end"`, `"+12f"`). Clips can be named by what they are: `camera:sony`, `track:V1`, `selected`, `ungraded`.
+25 tools are always listed, with the arguments that are used most. The other commands (135 in all) and every argument are described by `schema_get`; `command_run` runs any of them. Things have addresses: `clip:12`, `node:12/1`, `track:V1`, `media:3`, `timeline:1`, `fx:5`, `job:2`. Times are seconds (`"4.5"`), frames (`"120f"`), timecode, or words (`"playhead"`, `"clip:12.end"`, `"+12f"`). Clips can be named by what they are: `camera:sony`, `track:V1`, `selected`, `ungraded`.
 
 Resources: `pounce://guide`, `pounce://project`, `pounce://timeline/{id}`, `pounce://events`. Prompts: rough_cut, grade, deliver and one for every reviewed recipe.
 

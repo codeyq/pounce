@@ -88,6 +88,17 @@ pub(crate) fn transition(
         },
         false => None,
     };
+    if tr.kind.starts_with(pn_model::plugins::OFX) {
+        let e = Ease::of(tr).or(own_ease(&tr.kind)).at(p);
+        // (a clip may have one at each end)
+        let at = sides.seed ^ (sides.b.is_none() as u64) << 63;
+        let of = ofx::Of { id: at, kind: pn_model::plug::Kind::Transition, name: &tr.kind, params: &tr.params, t: Time::from_secs(p as f64 * tr.dur.secs()), from: Time::ZERO, dur: tr.dur, progress: e };
+        let out = env.plan.out;
+        return match ofx::drawn(c, &of, &[ofx::In(&a, out, false), ofx::In(&b, out, false)], out, info) {
+            Some(t) => Ok(t),
+            None => mix(c, MIX, &a, &b, [e, 0.0, 0.0], [0.0; 4]),
+        };
+    }
     let Some(s) = schemas::transition(&tr.kind) else {
         info.warn("fx", format!("unknown transition '{}'", tr.kind));
         return mix(c, MIX, &a, &b, [p, 0.0, 0.0], [0.0; 4]);

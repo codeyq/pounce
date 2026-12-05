@@ -1,5 +1,6 @@
 //! Grades as ASC CDL and back: gain, lift, gamma, offset and saturation of one corrector are slope, offset, power and saturation.
 use pn_base::*;
+use pn_model::edit::compound::flat;
 use pn_model::*;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -16,11 +17,20 @@ impl Default for Cdl {
 }
 /// The values of a corrector that a CDL says.
 pub const CARRIED: [&str; 5] = ["lift", "gamma", "gain", "offset", "saturation"];
+/// The first corrector on the way to the output.
 fn corrector(g: &Grade) -> Option<&Node> {
-    g.nodes.iter().find(|n| n.kind == NodeType::Corrector && n.enabled)
+    let (mut on, mut todo) = (std::collections::HashSet::new(), vec![g.output]);
+    while let Some(n) = todo.pop().and_then(|i| g.node(i)) {
+        if on.insert(n.id) {
+            todo.extend(n.inputs.iter().copied().filter(|i| *i != 0))
+        }
+        todo.retain(|i| !on.contains(i))
+    }
+    g.nodes.iter().find(|n| n.kind == NodeType::Corrector && n.enabled && on.contains(&n.id))
 }
-/// What a grade is as a CDL: all of it, or where that is more its first corrector.
+/// What a grade is as a CDL: all of it, or where that is more its first corrector. Compound nodes and layers are what they do.
 pub fn of(g: &Grade) -> Cdl {
+    let g = &*flat(g);
     whole(g, None).unwrap_or_else(|| corrector(g).map_or(Cdl::default(), of_node))
 }
 /// The same of one corrector.
@@ -88,6 +98,7 @@ fn node(n: &Node, grey: Option<f64>) -> Option<Cdl> {
 /// The whole grade as one CDL (color-cdl: "when possible"): correctors one behind the other, with what a slope, an offset, a power and a saturation say of them.
 /// A CDL in front of another is one where it has neither power nor saturation, or where the other has saturation alone.
 pub fn whole(g: &Grade, grey: Option<f64>) -> Option<Cdl> {
+    let g = &*flat(g);
     let neutral = |n: &Node| n.params.iter().all(|v| n.params.is_default(&v.id) && v.keys.is_none()) && n.curves == Curves::default() && n.lut.is_empty() && n.kind == NodeType::Corrector && n.warp.is_empty() && n.strokes.is_empty();
     if g.pipeline != ColorPipeline::default() {
         return None;
@@ -179,5 +190,25 @@ mod tests {
         assert!(!exact(&g));
         assert!(exact(&Grade::default()) && of(&Grade::default()) == Cdl::default());
         assert_eq!((number(1.0), number(0.1), number(-0.0123456789), number(1.0 / 3.0)), ("1.000000".into(), "0.100000".into(), "-0.0123457".into(), "0.3333333".into()));
+    }
+    /// Nodes in a compound node and in layers are the same correction as one behind the other; a layer that lies half over what is below it is none.
+    #[test]
+    fn compound_nodes_and_layers_are_what_they_do() {
+        let n = |id, inside, inputs: Vec<Id>, gain: f32| {
+            let mut n = Node { id, inside, inputs, ..Default::default() };
+            n.params.set(schemas::node(), "gain", [gain, 1.0, 1.0, 1.0], None).unwrap();
+            n
+        };
+        let line = Grade { nodes: vec![n(1, 0, vec![0], 1.5), n(2, 0, vec![1], 1.2), n(3, 0, vec![2], 0.5)], output: 3, ..Default::default() };
+        let c = |id, output, inputs| Node { id, kind: NodeType::Compound, output, inputs, ..Default::default() };
+        let mut g = Grade {
+            nodes: vec![n(1, 0, vec![0], 1.5), c(4, 2, vec![1]), n(2, 4, vec![0], 1.2), c(5, 3, vec![]), n(3, 5, vec![0], 0.5)],
+            output: 4,
+            layers: vec![5],
+            ..Default::default()
+        };
+        assert!(exact(&g) && of(&g) == of(&line) && (of(&g).slope[0] - 0.9).abs() < 1e-6, "{:?}", of(&g));
+        g.nodes[3].params.set_f(schemas::layer(), "opacity", 0.5).unwrap();
+        assert!(!exact(&g) && (of(&g).slope[0] - 1.5).abs() < 1e-6, "the first corrector: {:?}", of(&g));
     }
 }

@@ -152,8 +152,11 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         s.open = true;
     }
     if s.project_changed() {
+        s.app.project_event("project.opened");
         s.tl = Default::default();
         s.restore_view();
+        // (the page that was open may be another one than the timeline of the file is for)
+        crate::photo_desk::turn(s, ui);
         if !p.path.is_empty() && s.real {
             remember(s, &p);
         }
@@ -164,6 +167,8 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     crate::recipes::frame(s, ui);
     crate::plugs::frame(s, ui);
     crate::macros::frame(s, ui);
+    crate::surfaces::frame(s, ui);
+    crate::outside::frame(s, ui);
     crate::render_presets::frame(s, ui);
     crate::browser::preset_files::frame(s, ui);
     crate::posters::frame(s, ui);
@@ -653,7 +658,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "project.save" if s.f.p.path.is_empty() => {
             let t = ui.plat.save_panel(SavePanel {
-                name: format!("{}.pounce", s.f.p.name),
+                name: format!("{}.pounce", s.name(&Obj::Project)),
                 extensions: vec!["pounce".into()],
                 ..Default::default()
             });
@@ -732,6 +737,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "app.guide" => return crate::guide::run(s, ui, id),
         id if id.starts_with("workspace.") => return crate::workspaces::run(s, ui, id),
         id if id.starts_with("macro.") => return crate::macros::run(s, ui, id),
+        "capture.record" => return crate::outside::run(s, ui, id),
+        id if id.starts_with("surface.") || id == "connections.show" => return crate::surfaces::run(s, ui, id),
+        "timecode.show" => {
+            s.win.pop = Some(crate::win::Pop::Timecode);
+            ui.repaint();
+        }
         id if id.starts_with("plugin.") => return crate::plugs::run(s, ui, id),
         id if id.starts_with("settings.") => return crate::settings_presets::run(s, ui, id),
         "app.about" => {
@@ -762,7 +773,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "fx.add" => palette::open(s, Scope::Effects),
         "app.language" => {
             let mut p = s.prefs.clone();
-            p.language = if pn_ui::i18n::lang() == pn_ui::prelude::Lang::Zh { 2 } else { 1 };
+            // between English and the system's language (Chinese where the system speaks English)
+            use pn_ui::prelude::Lang;
+            let back = Some(crate::prefs::system_language()).filter(|l| *l != Lang::En).unwrap_or(Lang::Zh);
+            p.language = crate::prefs::language_value(if pn_ui::i18n::lang() == Lang::En { back } else { Lang::En });
             s.set_prefs(p);
             ui.relayout();
         }

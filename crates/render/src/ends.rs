@@ -1,5 +1,6 @@
 //! What a finished picture ends with (`cm-gamut-tools`): the white that it is shown with, and the part of the gamut of its output that its colours
-//! stay in. One draw over the picture, and none where neither was chosen.
+//! stay in; its code values inside of a legal range (`color-broadcast-safe`, `pn_color::legal`). One draw over the picture, and none where nothing was
+//! chosen.
 use crate::uniforms::{M3, Tf};
 use crate::*;
 use bytemuck::{Pod, Zeroable};
@@ -39,11 +40,30 @@ pub struct Ends {
     /// Colours near the edge make room for those beyond it. Not behind the output transform of ACES, which has brought its colours inside already: there
     /// what is left is cut.
     pub soft: bool,
+    pub legal: Option<Legal>,
+}
+/// Code values inside of a legal range (`pn_color::legal`).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Legal {
+    /// Of the picture: 0 black, 1 nominal peak.
+    pub range: [f64; 2],
+    /// Y' of the matrix that the output is written with.
+    pub luma: [f64; 3],
+    /// For somebody who watches (`RenderOpts::live`): what is brought inside is striped.
+    pub mark: bool,
 }
 impl Ends {
     pub fn of(c: &ColorSettings, out: ColorSpace) -> Option<Ends> {
-        let e = Ends { limit: limit_of(c, out), white: white_of(c).filter(|w| *w != out.gamut.white()), soft: Drt::parse(&c.drt) != Drt::Aces2 };
-        (e.limit.is_some() || e.white.is_some()).then_some(e)
+        let legal = pn_color::legal::range(&c.broadcast_safe).map(|range| Legal { range, luma: pn_color::legal::luma(out.gamut == Gamut::Rec2020), mark: false });
+        let e = Ends { limit: limit_of(c, out), white: white_of(c).filter(|w| *w != out.gamut.white()), soft: Drt::parse(&c.drt) != Drt::Aces2, legal };
+        (e.limit.is_some() || e.white.is_some() || e.legal.is_some()).then_some(e)
+    }
+    /// Stripes where the legal range brought something inside, when somebody watches and asked for them.
+    pub fn marked(mut self, on: bool) -> Ends {
+        if let Some(l) = &mut self.legal {
+            l.mark = on
+        }
+        self
     }
     /// Linear RGB of the output -> the same with the white that was chosen; the white itself is as bright as the display can show it.
     pub fn whitened(&self, out: Gamut) -> Mat3 {
@@ -62,6 +82,8 @@ struct EndU {
     luma: [f32; 4],
     rgc: [f32; 4],
     a: [f32; 4],
+    legal: [f32; 4],
+    k: [f32; 4],
 }
 /// Of the way to the edge of the gamut, where colours begin to be compressed.
 const THRESHOLD: f64 = 0.9;
@@ -97,7 +119,9 @@ pub(crate) fn draw(cmd: &mut Cmd, plan: &Plan, target: &Tex) -> Result<()> {
         tf: out.tf.into(),
         luma: [l[0] as f32, l[1] as f32, l[2] as f32, (1.0 / hlg_gamma((plan.peak as f64).clamp(100.0, 10000.0))) as f32],
         rgc: [s[0] as f32, s[1] as f32, s[2] as f32, if e.soft { THRESHOLD } else { 1e9 } as f32],
-        a: [e.limit.is_some() as u8 as f32, top as f32, 0.0, 0.0],
+        a: [e.limit.is_some() as u8 as f32, top as f32, (e.limit.is_some() || e.white.is_some()) as u8 as f32, 0.0],
+        legal: e.legal.map_or([0.0; 4], |l| [l.range[0] as f32, l.range[1] as f32, 1.0, l.mark as u8 as f32]),
+        k: e.legal.map_or([0.0; 4], |l| [l.luma[0] as f32, l.luma[1] as f32, l.luma[2] as f32, 0.0]),
     };
     let half = [(0, Const::Bool(target.format() == fmt::RGBA16F))];
     let pso = gpu().render_pipeline(&lib()?, &PipelineDesc { vs: "end_vs", fs: "end_fs", color: &[target.format()], blend: Blend::None, constants: &half })?;

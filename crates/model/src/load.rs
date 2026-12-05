@@ -90,6 +90,7 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("clip.markers", Repaired, "markers are at possible times"),
     ("marker.shapes", Repaired, "what is drawn on a marker can be drawn"),
     ("clip.chapters", Repaired, "chapters are markers of timelines"),
+    ("clip.cues", Repaired, "cues of ADR are markers of timelines"),
     ("clip.media", Repaired, "the media of a clip is in the project"),
     ("clip.timeline", Repaired, "the timeline of a compound or multicam clip is in the project"),
     ("clip.loop", Repaired, "no timeline contains itself"),
@@ -103,6 +104,7 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("clip.stabilise", Repaired, "settings of a stabilisation are possible"),
     ("grade.wires", Repaired, "nodes are connected to nodes that are there, with as many inputs as they take"),
     ("grade.circle", Repaired, "nodes do not read themselves"),
+    ("grade.compound", Repaired, "nodes stand inside compound nodes, wires stay in their graph, layers are compound nodes of the first graph"),
     ("grade.values", Repaired, "places, mixes, curves and outlines are possible; curves are in order"),
     ("comp", Repaired, "compositions are filed under their own id; their nodes, wires and published parameters are possible"),
     ("param.form", Repaired, "a parameter holds its kind of value"),
@@ -1332,6 +1334,9 @@ impl<'n> Load<'n> {
         cut(self.n, &mut m.name, NAME, &me, "name");
         cut(self.n, &mut m.note, TEXT, &me, "note");
         m.keywords.iter_mut().for_each(|k| cut(self.n, k, NAME, &me, "keyword"));
+        if let Some(c) = &mut m.cue {
+            cut(self.n, &mut c.character, NAME, &me, "character");
+        }
         if let Some(c) = &mut m.chapter {
             cut(self.n, &mut c.title, NAME, &me, "title");
             clamp_time(self.n, rule, &mut c.thumb, -MAX_T, MAX_T, &me, "picture");
@@ -1342,6 +1347,9 @@ impl<'n> Load<'n> {
         }
         if rule == "clip.markers" && m.chapter.is_some() && self.n.fix("clip.chapters", || format!("{}: it was a chapter, which markers of clips are not", me())) {
             m.chapter = None;
+        }
+        if rule == "clip.markers" && m.cue.is_some() && self.n.fix("clip.cues", || format!("{}: it was a cue of ADR, which markers of clips are not", me())) {
+            m.cue = None;
         }
         self.n.part = None;
     }
@@ -1758,8 +1766,21 @@ impl<'n> Load<'n> {
             let id = n.id;
             n.inputs.iter_mut().for_each(|i| wire(i, &|| format!("node {id}"), self.n));
             wire(&mut n.key_in, &|| format!("the key of node {id}"), self.n);
+            wire(&mut n.inside, &|| format!("node {id} as what it stands inside"), self.n);
+            wire(&mut n.output, &|| format!("what comes out of node {id}"), self.n);
         }
         wire(&mut g.output, &|| "the output".into(), self.n);
+        for l in &mut g.layers {
+            wire(l, &|| "a layer".into(), self.n);
+        }
+        g.layers.retain(|l| *l != 0);
+        if !crate::edit::compound::errors(g).is_empty() {
+            let mut x = g.clone();
+            let lines = crate::edit::compound::mend(&mut x);
+            if self.n.fix("grade.compound", || format!("{}: {}", who(), lines.join("; "))) {
+                *g = x;
+            }
+        }
         self.circles(g, who);
     }
     /// Cuts the wires that close a circle, each once, in the order of the nodes.
@@ -1812,6 +1833,9 @@ impl<'n> Load<'n> {
         let me = || format!("window {id} of {}", who());
         if w.kind == WindowType::Unknown {
             return;
+        }
+        if !(0.0..=1000.0).contains(&w.on_picture) && self.n.fix("grade.values", || format!("{}: its outline was impossible", me())) {
+            w.on_picture = 0.0
         }
         let Window { points, shapes, .. } = &mut *w;
         if points.iter().chain(shapes.iter().flatten()).flatten().any(|x| !POINTS.contains(x))
@@ -1973,11 +1997,11 @@ impl<'n> Load<'n> {
                 }
             }
         }
-        for m in p.media.values_mut().filter(|m| m.original.is_some() || !m.synced.is_empty() || !m.mattes.is_empty()) {
+        for m in p.media.values_mut().filter(|m| m.original.is_some() || m.photo.is_some() || !m.synced.is_empty() || !m.mattes.is_empty()) {
             let m = Arc::make_mut(m);
             m.synced.iter_mut().for_each(|s| to(&self.media, &mut s.media));
             m.mattes.iter_mut().for_each(|s| to(&self.media, &mut s.media));
-            if let Some(c) = &mut m.original {
+            for c in m.original.iter_mut().chain(&mut m.photo) {
                 let c = Arc::make_mut(c);
                 to(&self.media, &mut c.media);
                 to(&self.timelines, &mut c.sequence);

@@ -5,7 +5,9 @@ pub mod angles;
 pub mod background;
 pub mod burnin;
 pub mod drawn;
+pub mod dynamic_hdr;
 pub mod cache;
+pub mod captions;
 pub mod carry;
 pub mod chosen;
 pub mod export;
@@ -38,6 +40,7 @@ pub mod light_report;
 pub mod loudness;
 pub mod naming;
 pub mod overview;
+pub mod photos;
 pub mod playback;
 pub mod plug;
 pub mod plugins;
@@ -54,7 +57,10 @@ mod shown;
 pub mod sound;
 pub mod sounds;
 pub mod speakers;
+pub mod chase;
+pub mod foley;
 pub mod subtitles;
+pub mod capture;
 pub mod takes;
 pub mod thumbs;
 pub mod library;
@@ -81,6 +87,7 @@ pub const LET_GO: Duration = Duration::from_secs(120);
 /// (a command line call that was told to save nothing leaves nothing behind).
 pub fn shutdown_all(keep: bool) {
     let live = LIVE.lock().clone();
+    pn_media::ofx::leave();
     // first every encoder is told, so that a slow disk below does not keep one busy
     let renders: Vec<_> = live.iter().filter_map(|l| l.1.upgrade()).collect();
     renders.iter().for_each(|x| x.close());
@@ -102,6 +109,11 @@ pub struct Engine {
     pub sound: Arc<sound::Sound>,
     /// Recording of voice.
     pub voice: takes::VoiceOver,
+    /// Following time code that comes in.
+    pub chase: chase::Chaser,
+    /// Keys that play sounds of the pool.
+    pub foley: foley::Foley,
+    pub capture: capture::Capture,
     pub thumbs: Arc<thumbs::Thumbs>,
     pub files: files::Files,
     pub looks: looks::Looks,
@@ -134,6 +146,16 @@ impl Picture {
     pub fn whole(&self) -> Result<()> {
         whole(&self.project, &self.lacks, self.info.complete)
     }
+    /// Refuses a picture that is not to be kept as it is: one that lacks something, or an effect.
+    pub fn to_keep(&self) -> Result<()> {
+        self.whole()?;
+        drawn(&self.info)
+    }
+}
+/// Nothing is delivered without an effect that it has.
+pub fn drawn(i: &RenderInfo) -> Result<()> {
+    ensure!(i.undrawn.is_empty(), "an effect is missing from the picture: {}", i.undrawn.join("; "));
+    Ok(())
 }
 /// Whether a picture is there, for who renders it: see `Picture::whole`.
 pub(crate) fn whole(p: &Project, lacks: &[frames::FrameFault], complete: bool) -> Result<()> {
@@ -171,6 +193,8 @@ impl Engine {
     pub fn with(doc: Document) -> Arc<Engine> {
         // plug-ins that were looked at before are effects like any other from the start
         pn_audio::au::load_known();
+        pn_audio::vst3::load_known();
+        pn_media::ofx::load_known();
         // and so are colour spaces of one's own
         spaces::connect();
         // a project that is saved in its archive is the archive's
@@ -194,6 +218,9 @@ impl Engine {
         let playback = player();
         let engine = Arc::new(Engine {
             voice: takes::VoiceOver::new(doc.clone(), sound.clone(), playback.clone()),
+            chase: chase::Chaser::default(),
+            foley: foley::Foley::new(doc.clone(), sound.clone(), playback.clone()),
+            capture: capture::Capture::new(doc.clone(), sound.clone()),
             playback,
             source: player(),
             exporter,
@@ -291,9 +318,36 @@ impl Engine {
     }
     /// The same, worked out in a target of this format (`RGBA32F`: for files).
     pub fn picture_in(&self, plan: &Plan, format: pn_gpu::Fmt) -> Result<Picture> {
+        self.picture_part(plan, format, [0, 0, plan.opts.w, plan.opts.h])
+    }
+    /// The same, of which only a part is wanted (left, top, width, height in pixels of it).
+    pub fn picture_part(&self, plan: &Plan, format: pn_gpu::Fmt, part: [u32; 4]) -> Result<Picture> {
+        let (t, info, lacks) = self.texture(plan, format)?;
+        let image = read_part(&gpu().background, &t, space_of(plan), part)?;
+        Ok(Picture { image, info, lacks, behind: reached::behind_at(&plan.project, &plan.seq, plan.t), shapes: reached::shapes_at(&plan.project, &plan.seq, plan.t), project: plan.project.clone() })
+    }
+    /// The same for who needs some rows at a time: `take` gets the number of the first one, and their pixels.
+    pub fn picture_rows(&self, plan: &Plan, format: pn_gpu::Fmt, part: [u32; 4], take: &mut dyn FnMut(usize, &[[f32; 4]])) -> Result<(RenderInfo, Vec<frames::FrameFault>)> {
+        let (t, info, lacks) = self.texture(plan, format)?;
+        read_rows(&gpu().background, &t, part, take)?;
+        Ok((info, lacks))
+    }
+    fn texture(&self, plan: &Plan, format: pn_gpu::Fmt) -> Result<(pn_gpu::Tex, RenderInfo, Vec<frames::FrameFault>)> {
+        // a photo for a file is developed for this: neither it nor the engine that made it waits to be looked at again
+        let once = plan.seq.album && plan.opts.exact;
+        let new: Vec<&Need> = plan.needs.iter().filter(|n| once && !self.frames.at_hand(n)).collect();
         let set = self.frames.collect(plan);
-        let (image, info) = render_image_in(&gpu().background, plan, &self.frames.lookup(&set), format)?;
-        Ok(Picture { image, info, lacks: self.frames.lacking(plan, &set), behind: reached::behind_at(&plan.project, &plan.seq, plan.t), shapes: reached::shapes_at(&plan.project, &plan.seq, plan.t), project: plan.project.clone() })
+        if once {
+            pn_media::forget_engines()
+        }
+        let (t, info) = render_texture(&gpu().background, plan, &self.frames.lookup(&set), format, once)?;
+        let lacks = self.frames.lacking(plan, &set);
+        drop(set);
+        if once {
+            new.into_iter().for_each(|n| self.frames.forget(n));
+            gpu().flush_surfaces()
+        }
+        Ok((t, info, lacks))
     }
     /// Frame size that fits inside (w, h) with the sequence aspect.
     pub fn fit_size(seq: &Sequence, w: u32, h: u32) -> (u32, u32) {

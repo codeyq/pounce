@@ -49,7 +49,7 @@ struct Built {
     lib: Option<Arc<Library>>,
     key: Option<CameraKey>,
     search: String,
-    zh: bool,
+    zh: pn_ui::i18n::Lang,
     closed: u64,
     starred: Vec<String>,
     recent: Vec<String>,
@@ -169,7 +169,7 @@ impl Looks {
         self.list.viewer(ui, s, pv, hovered);
     }
     fn build(&mut self, ui: &Ui, lib: Option<Arc<Library>>, key: Option<CameraKey>, gone: Arc<Vec<pn_commands::tools::luts::Named>>) {
-        let zh = pn_ui::i18n::lang() == Lang::Zh;
+        let zh = pn_ui::i18n::lang();
         let shelf = pn_engine::library::shelf();
         let (starred, recent) = (apply::starred(ui), self.recent.get(ui));
         if let Some(b) = &self.built {
@@ -263,7 +263,7 @@ impl Looks {
         }
         for g in groups {
             let n = group_name(g);
-            let v = LOOKS.iter().filter(|x| x.group == g && hit(&[x.zh, x.en, x.id, &n])).map(|x| Line::Item(Obj::Lut(format!("builtin:{}", x.id).into()))).collect();
+            let v = LOOKS.iter().filter(|x| x.group == g && hit(&[x.zh, x.en, pn_ui::i18n::pick(x.en, x.zh), x.id, &n])).map(|x| Line::Item(Obj::Lut(format!("builtin:{}", x.id).into()))).collect();
             section(&mut list, format!("looks/group/{g}"), &trf("looks.builtin", &[("group", &n)]), v);
         }
         // folders of looks that are not for one camera

@@ -28,6 +28,8 @@ pub const STRINGS: &[Entry] = &[
     ("scopes.vectorscope", "Vectorscope", "矢量"),
     ("scopes.vectorscope_hls", "Vectorscope HLS", "矢量 HLS"),
     ("scopes.histogram", "Histogram", "直方图"),
+    ("scopes.lamp_black", "Shadows clipped: {n} %", "暗部溢出：{n} %"),
+    ("scopes.lamp_white", "Highlights clipped: {n} %", "高光溢出：{n} %"),
     ("scopes.cie1931", "CIE 1931 xy", "CIE 1931 xy"),
     ("scopes.cie1976", "CIE 1976 u'v'", "CIE 1976 u'v'"),
     ("scopes.intensity", "Intensity", "强度"),
@@ -344,8 +346,24 @@ pub struct Scopes {
     raw: Option<String>,
     set: Setup,
     menu_line: Option<usize>,
+    /// The part of the picture that is measured, in shares of it: a photo without what lies beside it in its album.
+    part: Option<[f32; 4]>,
+    /// By itself in a column: as wide as its place, without numbers.
+    bare: bool,
 }
 impl Scopes {
+    /// One scope outside of its panel, of a part of the picture.
+    pub fn one(&mut self, ui: &mut Ui, s: &mut Session, kind: Scope, part: Option<[f32; 4]>, r: Rect) {
+        (self.part, self.bare) = (part, true);
+        let mut set = setup(ui);
+        set.cells[0] = kind;
+        let frame = Self::frame(s);
+        let src = frame.as_ref().map(|f| crate::viewer::picture::shot_of(f, &s.f.p.color));
+        self.record(ui, s, frame.as_deref(), src.as_ref(), &[kind], &set);
+        ui.draw.rect(r, ui.theme.bg_scope);
+        ui.scope("scope", |ui| self.cell(ui, s, &mut set, 0, r, 1, src.as_ref(), frame.as_ref().map_or(0, |f| f.serial)));
+        (self.part, self.bare) = (None, false)
+    }
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         let _p = perf::scope("ui.scopes");
         if self.raw.as_deref() != ui.persist.get(KEY) {
@@ -435,7 +453,7 @@ impl Scopes {
                 }
             }
         }
-        let opts = AnalyzeOpts { min_luma: set.bright_only.then_some(0.05), ..Default::default() };
+        let opts = AnalyzeOpts { min_luma: set.bright_only.then_some(0.05), roi: self.part, ..Default::default() };
         let lut = crate::viewer::monitor_lut(ui, s, "scopes");
         let key = (f.serial, f.tex.width() as u64 | (f.tex.height() as u64) << 32, key_sets, opts.clone(), lut.as_ref().map(|l| l.0.id()));
         let hover = s.pick.hover.filter(|_| set.focus).map(|h| ((h.x * f.tex.width() as f32) as u32, (h.y * f.tex.height() as f32) as u32));
@@ -496,7 +514,7 @@ impl Scopes {
             kind_menu(ui, head.cut_l(w).mid_strip(20.0), &mut set.cells[i]);
         }
         let kind = set.cells[i];
-        let m = sc::margins(kind);
+        let m = if self.bare { [0.0, 3.0, 0.0, 0.0] } else { sc::margins(kind) };
         let plot = ui.draw.snap_rect(rect(r.x + m[0], r.y + m[1], r.w - m[0] - m[2], r.h - m[1] - m[3]));
         let id = ui.make_id("plot");
         ui.node(id, "plot", r, Role::Canvas, name(kind), |_| {});
@@ -537,7 +555,12 @@ impl Scopes {
                 set.zoom[i] = now;
             }
         }
-        let st = ScopeStyle { gamut: pn_render::ends::reached(&s.f.p.color_shown(), src.space), ..style(set, kind, &cell.view, plot, ui.draw.scale) };
+        let mut st = ScopeStyle { gamut: pn_render::ends::reached(&s.f.p.color_shown(), src.space), ..style(set, kind, &cell.view, plot, ui.draw.scale) };
+        if self.bare {
+            // a photo has nothing below black and above white: they lie at the sides
+            let (a, n) = ((cell.view.x / plot.w as f64) as f32, (1.0 / cell.view.zx) as f32);
+            st.range = [a, a + n]
+        }
         let key = GratKey { kind, style: st, space: src.space, rendering: src.rendering, w: plot.w, h: plot.h, lines: set.graticule };
         let grat = match &cell.grat {
             Some((k, g)) if *k == key => g.clone(),
@@ -555,6 +578,9 @@ impl Scopes {
                     Lines::All => {}
                     Lines::Main => g.paths.retain(|p| p.level != Level::Minor),
                     Lines::None => g = Graticule::default(),
+                }
+                if self.bare {
+                    g.labels.clear()
                 }
                 let g = Rc::new(g);
                 cell.grat = Some((key, g.clone()));
@@ -586,18 +612,20 @@ impl Scopes {
                     ui.draw.circle_bordered(c, 4.5, Color::CLEAR, 2.5, t.bg_black);
                     ui.draw.circle_bordered(c, 3.5, Color::CLEAR, 1.0, t.text_1);
                     ui.node(Id::NONE, "focus", rect(c.x - 4.5, c.y - 4.5, 9.0, 9.0), Role::Badge, tr("scopes.focus").text, |n| {
-                        n.value(format!("{:.4} {:.4}", q[0], q[1]));
+                        n.value(num!("{:.4} {:.4}", q[0], q[1]));
                     });
                 }
             }
         }
-        if matches!(family(kind), "waveform" | "parade" | "histogram") {
+        if matches!(family(kind), "waveform" | "parade" | "histogram") && !self.bare {
             self.lines(ui, set, kind, &st, plot, src);
         }
         if family(kind) == "vector" && plot.w >= 110.0 {
             self.hue(ui, s, kind, &st, plot, r, src, serial);
         }
-        if let Some((_, x)) = self.stats.as_ref().filter(|x| x.0 == serial || s.f.playing) {
+        if self.bare {
+            lamps(ui, s, r, self.stats.as_ref().map(|x| &x.1))
+        } else if let Some((_, x)) = self.stats.as_ref().filter(|x| x.0 == serial || s.f.playing) {
             match kind {
                 Scope::Histogram => clips(ui, plot, x),
                 Scope::Cie1931 | Scope::Cie1976 => out_of_gamut(ui, r, src, x),
@@ -637,7 +665,7 @@ impl Scopes {
             return;
         };
         let text = match sc::vector_hue(c) {
-            Some([h, p]) => format!("{mark} {h:.1}\u{b0}  {p:.1} %"),
+            Some([h, p]) => num!("{mark} {h:.1}\u{b0}  {p:.1} %"),
             None => format!("{mark} \u{2013}"),
         };
         let w = ui.draw.text.width(&text, N10).ceil() + 2.0;
@@ -787,14 +815,14 @@ pub fn value_text(scale: Scale, src: &Source, v: f32) -> String {
         Scale::Full10 => format!("{:.0}", 1023.0 * v),
         Scale::Nits => nits_text(src, v),
         Scale::Auto if nits => nits_text(src, v),
-        _ => format!("{:.1} %", v * 100.0),
+        _ => num!("{:.1} %", v * 100.0),
     }
 }
 fn nits_text(src: &Source, v: f32) -> String {
     let l = pn_render::viewer::display_linear(src.space, src.rendering.peak, [v as f64; 3])[1];
     let white = if matches!(src.space.tf, pn_color::Transfer::Pq | pn_color::Transfer::Hlg) { 203.0 } else { 100.0 };
     let n = l * white;
-    if n < 10.0 { format!("{n:.2}") } else { format!("{n:.0}") }
+    if n < 10.0 { num!("{n:.2}") } else { format!("{n:.0}") }
 }
 fn color(ui: &Ui, l: Level) -> Color {
     let t = ui.theme;
@@ -903,16 +931,46 @@ fn paint_labels(ui: &mut Ui, plot: Rect, r: Rect, g: &Graticule) {
     }
 }
 /// Pixels in the first and last bin.
+/// What of a channel has no drawing any more, in per cent: at black, at white.
+fn ends(x: &ScopeStats) -> [f32; 2] {
+    let most = |f: &dyn Fn(&sc::ChannelStats) -> f32| f(&x.r).max(f(&x.g)).max(f(&x.b));
+    [most(&|c| c.clipped_low_pct), most(&|c| c.clipped_high_pct)]
+}
+/// One lamp at either end: lit when blacks or lights are clipped. A press on it marks them in the picture.
+fn lamps(ui: &mut Ui, s: &mut Session, r: Rect, x: Option<&ScopeStats>) {
+    let t = ui.theme;
+    let on = s.overlays.limits;
+    for (i, (key, v)) in [("scopes.lamp_black", 0), ("scopes.lamp_white", 1)].into_iter().zip(x.map_or([0.0; 2], ends)).map(|((k, i), v)| (i, (k, v))) {
+        let b = rect(if i == 0 { r.x } else { r.r() - 22.0 }, r.y, 22.0, 22.0);
+        let id = ui.make_id(key);
+        let o = ui.interact(b, id, Sense::BUTTON);
+        // (less than a thousandth is a lamp in the picture, a glint)
+        let c = if v > 1.0 { t.err } else if v > 0.1 { t.warn } else { t.text_4 };
+        let (x0, way) = if i == 0 { (b.x + 3.0, 1.0) } else { (b.r() - 3.0, -1.0) };
+        let y0 = b.y + 3.0;
+        if on || o.hovered {
+            ui.draw.rrect(rect(if i == 0 { b.x + 1.0 } else { b.r() - 14.0 }, b.y + 1.0, 13.0, 13.0), R2, t.bg_raised)
+        }
+        ui.draw.triangle(vec2(x0, y0), vec2(x0 + 9.0 * way, y0), vec2(x0, y0 + 9.0), c);
+        let said = trf(key, &[("n", &num!("{v:.1}"))]);
+        ui.tooltip(&o, &said, None, None);
+        ui.node(id, key, b, Role::Toggle, &said, |n| {
+            n.value(num!("{v:.1}")).flag(Flags::SELECTED, on);
+        });
+        if o.clicked {
+            ui.run("viewer.limits")
+        }
+    }
+}
 fn clips(ui: &mut Ui, plot: Rect, x: &ScopeStats) {
     let t = ui.theme;
-    let lo = x.r.clipped_low_pct.max(x.g.clipped_low_pct).max(x.b.clipped_low_pct);
-    let hi = x.r.clipped_high_pct.max(x.g.clipped_high_pct).max(x.b.clipped_high_pct);
+    let [lo, hi] = ends(x);
     for (v, left) in [(lo, true), (hi, false)] {
         if v <= 0.1 {
             continue;
         }
         let c = if v > 1.0 { t.err } else { t.warn };
-        let text = format!("{v:.1} %");
+        let text = num!("{v:.1} %");
         let w = ui.draw.text.width(&text, N10);
         if left {
             ui.draw.rect(rect(plot.x, plot.y, 4.0, 4.0), c);
@@ -930,7 +988,7 @@ fn light(ui: &mut Ui, plot: Rect, st: &ScopeStyle, src: &Source, x: &ScopeStats)
     let over = l.max_nits > src.rendering.peak * 1.005;
     let c = if over { t.err } else { t.text_1 };
     let y = plot.y + sc::waveform_y(st, sc::signal_of_nits(src.space, src.rendering.peak, l.max_nits as f64)) * plot.h;
-    let n = format!("{:.*}", if l.max_nits < 10.0 { 1 } else { 0 }, l.max_nits);
+    let n = num!("{:.*}", if l.max_nits < 10.0 { 1 } else { 0 }, l.max_nits);
     let text = trf("scopes.peak", &[("n", &n)]);
     // (zoomed in, it may lie outside)
     if y >= plot.y - 0.5 && y <= plot.b() + 0.5 {
@@ -943,12 +1001,12 @@ fn light(ui: &mut Ui, plot: Rect, st: &ScopeStyle, src: &Source, x: &ScopeStats)
     if plot.w < 150.0 || plot.h < 60.0 {
         return;
     }
-    let white = trf("scopes.above_white", &[("n", &format!("{:.1}", l.above_reference_pct))]);
+    let white = trf("scopes.above_white", &[("n", &num!("{:.1}", l.above_reference_pct))]);
     let (a, b) = (rect(plot.x + 8.0, plot.y + 2.0, plot.w - 24.0, 12.0), rect(plot.x + 8.0, plot.y + 15.0, plot.w - 24.0, 12.0));
     ui.draw.text_in(a, &text, T10, c, Align::Right);
     ui.draw.text_in(b, &white, T10, t.text_3, Align::Right);
     ui.node(Id::NONE, "above_white", b, Role::Badge, &white, |k| {
-        k.value(format!("{:.1}", l.above_reference_pct));
+        k.value(num!("{:.1}", l.above_reference_pct));
     });
 }
 fn out_of_gamut(ui: &mut Ui, r: Rect, src: &Source, x: &ScopeStats) {
@@ -960,7 +1018,7 @@ fn out_of_gamut(ui: &mut Ui, r: Rect, src: &Source, x: &ScopeStats) {
     } else {
         x.gamut.below_pct
     };
-    let text = trf("scopes.out_of_gamut", &[("n", &format!("{v:.1}"))]);
+    let text = trf("scopes.out_of_gamut", &[("n", &num!("{v:.1}"))]);
     let c = if v > 0.1 { t.warn } else { t.text_3 };
     ui.draw.text_in(rect(r.x + 8.0, r.b() - 18.0, r.w - 16.0, 14.0), &text, T10, c, Align::Right);
 }

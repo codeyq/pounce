@@ -102,7 +102,7 @@ fn plays(s: &RunSource, r: &Recording) -> bool {
             };
             Recording::Inside { timeline: *seq, angle: angle.map(|a| (a, stream)) }
         }
-        RunSource::Tone { .. } => Recording::Tone,
+        RunSource::Tone { .. } | RunSource::Ltc { .. } => Recording::Tone,
     };
     r.is(&here)
 }

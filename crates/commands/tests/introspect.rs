@@ -26,6 +26,7 @@ fn kit() -> Kit {
     p.active_sequence = s;
     let src = edit::SourceSpec { media, src_in: Some(Time::SECOND), src_out: Some(Time::SECOND * 5), ..Default::default() };
     let a = (0..2).map(|_| edit::place(&mut p, s, &src, edit::PlaceMode::Append, Time::ZERO, None, None, None).unwrap().video[0]).collect::<Vec<_>>();
+    pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
     let app = App::new(Engine::new());
     app.engine.doc.reset(p);
     let mut k = Kit { app, clip: format!("clip:{}", a[1]), media: format!("media:{media}"), title: String::new() };

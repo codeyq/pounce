@@ -105,8 +105,8 @@ pub(crate) fn tell(a: &Args, info: &mut Value, before: &Project, after: &Project
     for ((f, t), c) in &moves.0 {
         let (x, y) = (group(before, *f), group(after, *t));
         let (from, to) = (looks(x.as_ref()), looks(y.as_ref()));
-        // the same grade, in a group of its own
-        if from == to {
+        // the same grade, in a group of its own, or (collapse) as its own
+        if from == to || *t == 0 && a.op() == "collapse" {
             continue;
         }
         let who = match c.len() {

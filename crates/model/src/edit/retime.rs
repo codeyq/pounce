@@ -118,6 +118,26 @@ fn hold_params(c: &mut Clip, t: Time) {
     }
 }
 
+/// Where what lay over [a, b) of a clip, or reached past it, lies now that the clip runs otherwise. (In front of the head and behind the tail nothing runs otherwise; what is turned
+/// round has neither.)
+pub(super) fn carried(was: &Clip, now: &Clip, a: Time, b: Time) -> (Time, Time) {
+    let (x, y) = (now_at(was, now, a), now_at(was, now, b));
+    let hang = |d: Time| if turned(was, now) { Time::ZERO } else { d.max(Time::ZERO) };
+    (x.min(y) - hang(was.start - a), x.max(y) + hang(b - was.end()))
+}
+/// Where what was shown at a time of the clip is shown now.
+pub(super) fn now_at(was: &Clip, now: &Clip, t: Time) -> Time {
+    let s = was.source_time(t.clamp(was.start, was.end()));
+    now.moments(s).first().copied().unwrap_or_else(|| {
+        let (a, b) = (now.source_time(now.start), now.source_time(now.end() - Time(1)));
+        if (a - s).abs() <= (b - s).abs() { now.start } else { now.end() }
+    })
+}
+pub(super) fn turned(was: &Clip, now: &Clip) -> bool {
+    let back = |c: &Clip| c.source_time(c.start) > c.source_time(c.end() - Time(1));
+    back(was) != back(now)
+}
+
 impl Ed<'_> {
     /// Clips with a source range of their own: the clip (an error when it has none) and its linked partners.
     fn timed(&self, tr: Tr, i: usize, linked: bool) -> Result<Vec<(Tr, usize)>> {
@@ -172,23 +192,13 @@ impl Ed<'_> {
             return Ok(());
         }
         let fd = self.fd();
-        // where what was shown at a time of the clip is shown now
-        let inside = |t: Time| {
-            let s = was.source_time(t.clamp(was.start, was.end()));
-            now.moments(s).first().copied().unwrap_or_else(|| {
-                let (a, b) = (now.source_time(now.start), now.source_time(now.end() - Time(1)));
-                if (a - s).abs() <= (b - s).abs() { now.start } else { now.end() }
-            })
-        };
-        // (in front of the head and behind the tail nothing runs otherwise; what is turned round has neither)
-        let turned = now.source_time(now.start) > now.source_time(now.end() - Time(1)) && was.source_time(was.start) <= was.source_time(was.end() - Time(1));
+        let turned = turned(was, now);
         for tr in self.all().into_iter().filter(|t| t.0 == TrackKind::Subtitle) {
             let mut set: Vec<(Id, Time, Time)> = vec![];
             for c in self.t(tr).clips.iter().filter_map(|x| them.iter().find(|c| c.id == x.id)) {
-                let (x, y) = (inside(c.start), inside(c.end()));
-                let hang = |d: Time| if turned { Time::ZERO } else { d.max(Time::ZERO) };
                 // (sound may begin and end between two frames, captions do not)
-                let (a, b) = (self.snap(x.min(y) - hang(was.start - c.start)), self.snap(x.max(y) + hang(c.end() - was.end())));
+                let (a, b) = carried(was, now, c.start, c.end());
+                let (a, b) = (self.snap(a), self.snap(b));
                 set.push((c.id, a.max(Time::ZERO), b));
             }
             if set.is_empty() {
@@ -228,7 +238,7 @@ impl Ed<'_> {
                     (c.start, c.dur) = (a, b - a);
                     // (what stands past an end of the clip is said as far behind it as it was)
                     if let Some(o) = old.filter(|o| !o.words.is_empty()) {
-                        words_at(c, &o, |t| inside(t) + if turned { Time::ZERO } else { (t - was.end()).max(Time::ZERO) - (was.start - t).max(Time::ZERO) });
+                        words_at(c, &o, |t| now_at(was, now, t) + if turned { Time::ZERO } else { (t - was.end()).max(Time::ZERO) - (was.start - t).max(Time::ZERO) });
                     }
                 } else if b < at[i].1 {
                     self.end_caption(id, b);
@@ -370,6 +380,8 @@ pub fn set_speed(
                 && (c.media, c.sequence, c.speed, c.reverse) == (first.media, first.sequence, speed, reverse)
                 && c.contains(first.start)
         });
+        // (on the storyline of a gapless timeline what follows always moves)
+        let ripple = ripple || e.s.gapless && all.iter().any(|x| x.0 == Tr(TrackKind::Video, 0));
         let resume = guide.map(|g| g.source_time(first.start) + Time(g.reverse as i64));
         let change = Retime::new(&first, speed, reverse, keep_duration);
         let changed: Vec<Clip> = all.iter().map(|(tr, i)| change.apply(e, *tr, e.c(*tr, *i), resume)).collect::<Result<_>>()?;
@@ -615,7 +627,7 @@ pub fn set_transition(p: &mut Project, seq: Id, clip: Id, head: bool, tr: Option
         let sound = pos.0 == TrackKind::Audio;
         let valid = schemas::TRANSITIONS.iter().filter(|s| (s.category == "audio") == sound);
         // (one of a plug-in stays what it is where that is not; one that is a composition has it)
-        let of_others = !sound && (t.kind.starts_with(crate::plug::PLUG) || t.kind == crate::transition::COMP && e.p.comps.contains_key(&t.comp));
+        let of_others = !sound && (t.kind.starts_with(crate::plug::PLUG) || t.kind.starts_with(crate::plugins::OFX) || t.kind == crate::transition::COMP && e.p.comps.contains_key(&t.comp));
         ensure!(
             of_others || valid.clone().any(|s| s.id == t.kind),
             "'{}' is not {} transition. Valid: {}",

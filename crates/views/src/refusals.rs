@@ -143,6 +143,10 @@ pub(crate) const REFUSED: &[Line] = &[
     ("the picture of a chapter is one of the timeline, which ends at {}", "The timeline ends at {0}", "时间线在 {0} 结束"),
     ("the range is empty, {} to {}", "The range is empty", "范围为空"),
     ("title and thumbnail are those of a chapter, and this marker is none: role=chapter makes it one", "The marker is no chapter", "该标记不是章节"),
+    ("a cue is a marker of the timeline, not of a clip: its time is that of the timeline", "A cue of ADR is a marker of the timeline, not of a clip", "补录提示是时间线标记，不能是片段标记"),
+    ("character is of a cue, and this marker is none: role=cue makes it one", "The marker is no cue of ADR", "该标记不是补录提示"),
+    ("a cue has its own range: marker, or at and until", "A cue has its own range", "补录提示有自己的范围"),
+    ("head: [yaw, pitch, roll] in degrees, yaw and roll -180 to 180, pitch -90 to 90", "The head turns from -180° to 180°, and from -90° to 90° up and down", "头部转向为 -180° 到 180°，俯仰为 -90° 到 90°"),
     ("no marker behind {}", "No marker behind", "后面没有标记"),
     ("no marker before {}", "No marker before", "前面没有标记"),
     // sound of its own recorder
@@ -263,6 +267,28 @@ pub(crate) const REFUSED: &[Line] = &[
     ("the nodes are of different kinds", "The nodes are of different kinds", "节点类型不同"),
     ("node vanished", "The node is gone", "节点已不存在"),
     ("the graph itself is no node", "Choose a node", "请选择节点"),
+    // compound nodes and layers
+    ("no compound node or layer with id {} in this grade", "There is no compound node or layer {0}", "没有复合节点或节点层 {0}"),
+    ("node {} stands in {}, and graph says {}: nodes of one graph", "Node {0} stands in {1}, not in {2}", "节点 {0} 位于 {1}，不在 {2}"),
+    ("node {} is a layer: its nodes are in a graph of their own (graph: {})", "Node {0} is a layer: its nodes are in a graph of their own", "节点 {0} 是节点层：它的节点在自己的节点图中"),
+    ("node {} stands in {} and node {} in {}: these are nodes of one graph", "Nodes {0} and {2} stand in different graphs: choose nodes of one graph", "节点 {0} 和 {2} 位于不同的节点图：请选择同一节点图中的节点"),
+    ("no nodes to make a compound node of: name them with nodes", "Choose nodes first", "请先选择节点"),
+    ("compound nodes stand at most {} deep inside each other: this one would be deeper", "Compound nodes go at most {0} deep inside each other", "复合节点最多嵌套 {0} 层"),
+    ("node {} takes its key from node {}, which stays outside: take that in too, or take the key away", "Node {0} takes its key from node {1}, which stays outside: take that in too, or take the key away", "节点 {0} 的键来自留在外面的节点 {1}：请把它也放进来，或去掉这个键"),
+    ("the nodes read {}: a compound node reads one picture", "The nodes read {0}: a compound node reads one picture", "这些节点读取 {0}：复合节点只读取一个画面"),
+    ("node {} takes its key from node {}: take that out, or the key away", "Node {0} takes its key from node {1}: leave that out, or take the key away", "节点 {0} 的键来自节点 {1}：请不要放入它，或去掉这个键"),
+    ("{} are read outside: a compound node gives one picture", "{0} are read outside: a compound node gives one picture", "{0} 都在外面被读取：复合节点只给出一个画面"),
+    ("nothing outside reads these nodes and they end in {}: a compound node gives one picture", "Nothing outside reads these nodes and they end in {0}: a compound node gives one picture", "外面没有读取这些节点，它们结束于 {0}：复合节点只给出一个画面"),
+    ("node {} is no compound node", "Node {0} is no compound node", "节点 {0} 不是复合节点"),
+    ("node {} is a layer: remove it, or move its nodes into the first graph", "Node {0} is a layer: remove it, or move its nodes into the first graph", "节点 {0} 是节点层：请移除它，或把它的节点移到第一个节点图"),
+    ("compound node {} is off: switch it on first, or remove it", "Compound node {0} is off: switch it on first, or remove it", "复合节点 {0} 已关闭：请先打开，或移除它"),
+    ("a grade has at most {} graphs, the first one and {} layers: this one has them", "A grade has at most {0} graphs: the first one and {1} layers", "一个调色最多有 {0} 个节点图：第一个和 {1} 个节点层"),
+    ("index {}: the first graph stays below the layers, which are 2 to {}", "The first graph stays below the layers: choose a place from 2 to {1}", "第一个节点图始终在节点层之下：请选择 2 到 {1} 之间的位置"),
+    ("node {} is no layer of this grade", "Node {0} is no layer", "节点 {0} 不是节点层"),
+    ("node {} is a layer: copy the nodes of its graph", "Node {0} is a layer: copy the nodes of its graph", "节点 {0} 是节点层：请拷贝它节点图中的节点"),
+    ("graph: a compound node or a layer, by its id, not {}", "Choose a compound node or a layer by its id, not {0}", "请用编号选择复合节点或节点层，而不是 {0}"),
+    ("graph: there is no compound node or layer {} in it", "There is no compound node or layer {0}", "没有复合节点或节点层 {0}"),
+    ("index: the place that the layer goes to, 2 (right over the first graph) to 8", "Choose the place that the layer goes to: 2 to 8", "请指定节点层的位置：2 到 8"),
     ("no clip, timeline or group with id {}", "It is gone", "已不存在"),
     ("the clips are in {} groups: one name is not enough for their copies", "The clips are in several groups: one name is not enough", "这些片段属于多个分组，一个名称不够"),
     ("no clip {}", "The clip is gone", "片段已不存在"),
@@ -327,6 +353,8 @@ pub(crate) mod tests {
         ("clipboard", include_str!("../../model/src/edit/clipboard.rs")),
         ("durations", include_str!("../../model/src/edit/durations.rs")),
         ("gaps", include_str!("../../model/src/edit/gaps.rs")),
+        ("gapless", include_str!("../../model/src/edit/gapless.rs")),
+        ("multicam_gaps", include_str!("../../model/src/edit/multicam_gaps.rs")),
         ("handles", include_str!("../../model/src/edit/handles.rs")),
         ("marks", include_str!("../../model/src/edit/marks.rs")),
         ("place", include_str!("../../model/src/edit/place.rs")),
@@ -367,6 +395,11 @@ pub(crate) mod tests {
         ("tools/takes", include_str!("../../commands/src/tools/takes.rs")),
         ("tools/sync", include_str!("../../commands/src/tools/sync.rs")),
         ("tools/multicam", include_str!("../../commands/src/tools/multicam.rs")),
+        ("tools/multicam/gaps", include_str!("../../commands/src/tools/multicam/gaps.rs")),
+        ("tools/multicam/originals", include_str!("../../commands/src/tools/multicam/originals.rs")),
+        ("tools/switcher", include_str!("../../commands/src/tools/switcher.rs")),
+        ("tools/align_frame", include_str!("../../commands/src/tools/align_frame.rs")),
+        ("tools/speech/cut/script", include_str!("../../commands/src/tools/speech/cut/script.rs")),
         ("tools/packages", include_str!("../../commands/src/tools/packages.rs")),
         ("tools/manage", include_str!("../../commands/src/tools/manage.rs")),
         ("tools/objects", include_str!("../../commands/src/tools/objects.rs")),
@@ -422,14 +455,20 @@ pub(crate) mod tests {
         ("patches are those of", ""), ("patches[", ""), ("chart: ", ""), ("chart=custom", ""), ("white: d65", ""), ("display: ", ""), ("quad: ", ""),
         ("no built-in LUT", ""), ("drt must be", ""), ("X: expected", ""), ("no timeline:X", ""), ("targets is", ""), ("windows is empty", ""), ("nodes is empty", ""), ("positions", ""), ("params is empty", ""),
         ("custom must be an object", ""), ("paths are imported now", ""), ("X is for watch", ""), ("stop is for watch", ""), ("wait is for", ""), ("X is not watched: media_import", ""), ("paths is required: files", ""), ("'X' is a X, not X", ""), ("there is no field 'X' of one's own; there are", ""), ("node X: of which clip?", ""), ("from must be", ""), ("lut is required", ""), ("no media", ""), ("def is required", ""), ("file is a path", ""), ("match is a", ""), ("no corrector", ""), ("windows: not", ""),
-        ("after must be", ""), ("before must be", ""), ("before puts", ""), ("X; nothing was done", ""), ("of takes effects", ""), ("label_color:", ""), ("codec=X is an animation", ""), ("node must be", ""), ("no clip", ""), ("no such media", ""), ("no window:", ""), ("X must be", ""), ("no X", ""), ("enabled: expected", ""), ("label: expected", ""), ("lut: expected", ""), ("'ids' is", ""), ("'ids': X", ""),
+        ("after must be", ""), ("before must be", ""), ("before puts", ""), ("X; nothing was done", ""), ("of takes effects", ""), ("label_color:", ""), ("codec=X is an animation", ""), ("node must be", ""), ("no clip", ""), ("no such media", ""), ("no window:", ""), ("X must be", ""), ("no X", ""), ("enabled: expected", ""), ("source: expected", ""), ("label: expected", ""), ("lut: expected", ""), ("'ids' is", ""), ("'ids': X", ""),
         ("'X': X: names nothing", ""), ("fields: no", ""), ("range must be", ""), ("X is a list of channels", ""), ("a bin of a camera", ""), ("keywords must be", ""), ("exposure in stops", ""), ("meta must be", ""), ("no bin X", ""),
         ("sources is required", ""), ("source is required", ""), ("'to' is required", ""), ("which bus?", ""), ("automation is one of", ""), ("format is one of", ""), ("1 to 200000 points", ""), ("targets is required", ""), ("points is required", ""),
-        ("a point is", ""), ("a point's value", ""), ("mode: touch", ""), ("a time", ""), ("normalize takes", ""), ("name the jobs", ""), ("; ", ""), ("missing 'job'", ""), ("cannot read X as a job", ""),
+        ("a point is", ""), ("a point's value", ""), ("mode: touch", ""), ("a time", ""), ("normalize takes", ""), ("name the jobs", ""), ("hooks: ", ""), ("; ", ""), ("missing 'job'", ""), ("cannot read X as a job", ""),
     ];
     /// What is made of media, and what the calls of all tools share.
     const MADE: &[(&str, &str)] = &[
         ("model/expr", include_str!("../../model/src/expr.rs")),
+        ("tools/dynamic_hdr", include_str!("../../commands/src/tools/dynamic_hdr.rs")),
+        ("engine/dynamic_hdr", include_str!("../../engine/src/dynamic_hdr.rs")),
+        ("model/dynamic_hdr", include_str!("../../model/src/dynamic_hdr.rs")),
+        ("dynamic_hdr/st2094_40", include_str!("../../model/src/dynamic_hdr/st2094_40.rs")),
+        ("dynamic_hdr/vivid", include_str!("../../model/src/dynamic_hdr/vivid.rs")),
+        ("demux/dynamic", include_str!("../../demux/src/dynamic.rs")),
         ("model/links", include_str!("../../model/src/links.rs")),
         ("model/heard", include_str!("../../model/src/heard.rs")),
         ("model/score", include_str!("../../model/src/score.rs")),
@@ -455,6 +494,18 @@ pub(crate) mod tests {
         ("tools/view", include_str!("../../commands/src/tools/view.rs")),
         ("tiles", include_str!("../../commands/src/tiles.rs")),
         ("assistants", include_str!("../../commands/src/assistants.rs")),
+        ("doors", include_str!("../../commands/src/doors.rs")),
+        ("hooks", include_str!("../../commands/src/hooks.rs")),
+        ("scripts", include_str!("../../commands/src/scripts/mod.rs")),
+        ("scripts/intents", include_str!("../../commands/src/scripts/intents.rs")),
+        ("control", include_str!("../../commands/src/control/mod.rs")),
+        ("control/map", include_str!("../../commands/src/control/map.rs")),
+        ("control/osc", include_str!("../../commands/src/control/osc.rs")),
+        ("tools/device", include_str!("../../commands/src/tools/device.rs")),
+        ("tools/hook", include_str!("../../commands/src/tools/hook.rs")),
+        ("tools/script", include_str!("../../commands/src/tools/script.rs")),
+        ("tools/away", include_str!("../../commands/src/tools/away.rs")),
+        ("tools/capture", include_str!("../../commands/src/tools/capture.rs")),
         ("difference", include_str!("../../commands/src/difference.rs")),
         ("strip", include_str!("../../commands/src/strip.rs")),
         ("rights", include_str!("../../commands/src/rights.rs")),
@@ -494,6 +545,7 @@ pub(crate) mod tests {
         ("tools/comp_more", include_str!("../../commands/src/tools/comp_more.rs")),
         ("tools/key_tables", include_str!("../../commands/src/tools/key_tables.rs")),
         ("tools/comp_own", include_str!("../../commands/src/tools/comp_own.rs")),
+        ("tools/comp_io", include_str!("../../commands/src/tools/comp_io.rs")),
         ("tools/graphics", include_str!("../../commands/src/tools/graphics.rs")),
         ("tools/title_templates", include_str!("../../commands/src/tools/title_templates.rs")),
         ("tools/subtitles", include_str!("../../commands/src/tools/subtitles.rs")),
@@ -519,6 +571,7 @@ pub(crate) mod tests {
         ("tools/cache", include_str!("../../commands/src/tools/cache.rs")),
         ("tools/interchange", include_str!("../../commands/src/tools/interchange.rs")),
         ("tools/record", include_str!("../../commands/src/tools/record.rs")),
+        ("tools/foley", include_str!("../../commands/src/tools/foley.rs")),
         ("tools/repair", include_str!("../../commands/src/tools/repair.rs")),
         ("tools/points", include_str!("../../commands/src/tools/points.rs")),
         ("tools/decode", include_str!("../../commands/src/tools/decode.rs")),
@@ -611,6 +664,14 @@ pub(crate) mod tests {
         // values of photographs and of mattes
         ("X X is outside of X..X", ""), ("size: [width, height] of the frame", ""), ("within is empty", ""), ("within: X", ""), ("within.X: X", ""), ("quality X is outside", ""), ("format 'X' is none", ""),
         ("crop: [x, y", ""), ("aspect: ", ""), ("ids: 'X' is no photo", ""),
+        // control surfaces, hooks, scripts: what a call that is written by hand says wrongly, and what is answered to who sends OSC, lines or links
+        ("X is for controls of", ""), ("either control, or learn", ""), ("seconds: ", ""), ("learn: stop", ""), ("an address of OSC", ""), ("control: ", ""), ("either param or command", ""), ("a name of more than 200", ""),
+        ("param is the address of a parameter (", ""), ("args is an object", ""), ("min, max and step", ""), ("min and max are", ""), ("it was made by a newer", ""), ("X has X numbers", ""), ("mode is one of X, not", ""), ("control is like", ""),
+        ("strips count from", ""), ("there is no command 'X'", ""), ("'X' is no parameter", ""), ("X has no parameter 'X'", ""), ("X is before the beginning", ""), ("goto takes", ""), ("protocol: mcu", ""), ("'X' is no word of", ""), ("nothing listens to", ""),
+        ("where to: ", ""), ("a number is expected", ""), ("play takes a speed", ""), ("X is no time of", ""), ("the message is cut", ""), ("too much in one", ""), ("an address begins", ""), ("the types of the arguments", ""), ("a number that is none", ""),
+        ("an argument of type", ""), ("a text without", ""), ("a text that is none", ""), ("name: up to 60 letters, no comma", ""), ("kind: X", ""), ("on: at least", ""), ("there is no event", ""), ("timeout: ", ""), ("retries: ", ""), ("path: the script", ""),
+        ("args: up to", ""), ("sound: X", ""), ("X; a person reviews", ""), ("the arguments are", ""), ("give code", ""), ("XX. X commands", ""), ("'X' is no source: display", ""), ("X: a file from the root", ""), ("X has no 'X'; it takes", ""), ("X: a text", ""),
+        ("X needs X", ""), ("X stands twice", ""), ("the link is no text", ""), ("a link", ""), ("a % in the link", ""), ("lang: python", ""),
         // formulas, tables, animations, fonts (the first is either of two sentences, which have words)
         ("X 'X'", ""), ("remove takes the expression", ""), ("check asks what", ""), ("index is 0 to X", ""), ("index says which", ""), ("file is of", ""), ("params: ", ""), ("X: source is needed", ""), ("target names X", ""),
         ("expr is a text", ""), ("mapping", ""), ("rows: ", ""), ("X; columns", ""), ("X, row X", ""), ("row X: X", ""), ("X, clip:X", ""), ("clip:X: X", ""), ("clip:X has no fields", ""), ("fonts: names", ""), ("say favourite", ""),
@@ -729,7 +790,7 @@ pub(crate) mod tests {
     #[test]
     fn no_words_are_hidden() {
         let mut bad = vec![];
-        for (p, en, zh) in [crate::refusals_photo::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_together::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED].concat() {
+        for (p, en, zh) in [crate::refusals_photo::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_together::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_outside::LAST].concat() {
             let n = p.matches("{}").count();
             let words: Vec<String> = (0..n).map(|i| format!("Q{i}")).collect();
             let s = p.split("{}").enumerate().map(|(i, b)| if i < n { format!("{b}Q{i}") } else { b.to_string() }).collect::<String>();
@@ -761,12 +822,22 @@ pub(crate) mod tests {
                 let zh = said::error(&s);
                 set_thread_lang(Some(Lang::En));
                 let en = said::error(&s);
+                // and in every other language, its own words
+                let others: Vec<(Lang, Option<String>)> = Lang::ALL[2..].iter().map(|l| {
+                    set_thread_lang(Some(*l));
+                    (*l, said::error(&s))
+                }).collect();
                 set_thread_lang(None);
                 match (zh, en) {
                     (Some(z), Some(e)) => {
                         known += 1;
                         let han = z.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
                         assert!(han, "{name}: '{s}' has no Chinese: {z}");
+                        for (l, w) in others {
+                            if w.as_deref().is_none_or(|w| w == e && e.split(' ').count() > 2) {
+                                missing.push(format!("{name}: '{s}' in {}: {w:?}", l.code()))
+                            }
+                        }
                         if e.contains("op=") || e.contains("clip:") {
                             missing.push(format!("{name}: {s} (speaks to an agent: {e})"))
                         }

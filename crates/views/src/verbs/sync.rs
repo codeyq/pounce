@@ -201,7 +201,7 @@ impl Pop {
                 _ => "sync.offset",
             });
             let sure = x["confidence"].as_f64().filter(|c| *c > 0.0 && *c < 1.0).map_or(String::new(), |c| format!(" · {:.0} %", c * 100.0));
-            (text(x), format!("{:+.4} s · {}{sure}", x[at].as_f64().unwrap_or(0.0), how.text))
+            (text(x), pn_ui::num!("{:+.4} s · {}{sure}", x[at].as_f64().unwrap_or(0.0), how.text))
         };
         (found.iter().map(row).collect(), not.iter().map(|x| (text(x), crate::said::why(x["why"].as_str().unwrap_or("")))).collect())
     }

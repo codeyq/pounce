@@ -6,12 +6,22 @@ use crate::params::*;
 use pn_base::*;
 use std::sync::Arc;
 
-/// A part of a new track: [at, to) plays what was at `from` (a hold is a value that stands still there).
+/// A part of a new track: [at, to) plays what was at `from`, so many times as fast (a hold is a value that stands still there).
 struct Part {
     at: Time,
     to: Time,
     from: Time,
+    rate: f64,
     hold: bool,
+}
+impl Part {
+    /// Where the old curve is at a time of the part, and the other way round.
+    fn old(&self, t: Time) -> Time {
+        self.from + if self.rate == 1.0 { t - self.at } else { (t - self.at).mul_f64(self.rate) }
+    }
+    fn new(&self, t: Time) -> Time {
+        self.at + if self.rate == 1.0 { t - self.from } else { (t - self.from).mul_f64(1.0 / self.rate) }
+    }
 }
 fn speed(c: &Clip) -> f64 {
     if c.speed.is_finite() && c.speed > 0.0 { c.speed } else { 1.0 }
@@ -24,8 +34,8 @@ fn origin(c: &Clip) -> Time {
 fn same(a: Time, b: Time) -> bool {
     (a - b).abs() <= Time(32)
 }
-/// How far the content of a clip of the new track has gone from where it was on the old one; None: it was not on it.
-fn gone(n: &Clip, old: &Track) -> Option<Time> {
+/// How far the content of a clip of the new track has gone from where it was on the old one, and how many times as fast it is played now; None: it was not on it.
+fn gone(n: &Clip, old: &Track) -> Option<(Time, f64)> {
     let like = |o: &&ClipRef| o.kind == n.kind && o.media == n.media && o.sequence == n.sequence && o.stream == n.stream && o.reverse == n.reverse && same(Time((speed(o) * 1e6) as i64), Time((speed(n) * 1e6) as i64));
     let plain = |c: &Clip| c.has_source() && !c.freeze && c.remap.len() < 2 && !c.reverse;
     // what it plays, within what another piece played
@@ -33,21 +43,26 @@ fn gone(n: &Clip, old: &Track) -> Option<Time> {
     let by_itself = |o: &ClipRef| o.id == n.id;
     if let Some(o) = old.clips.iter().find(|o| by_itself(o)) {
         if !plain(n) || !plain(o) {
-            return Some(n.start - o.start);
+            return Some((n.start - o.start, 1.0));
         }
-        // (a head that was trimmed stays with its sound; a slip leaves the automation)
+        let rate = speed(n) / speed(o);
+        if (rate - 1.0).abs() > 1e-6 {
+            // it is played faster or slower: from what was heard where its head is
+            return Some((n.start - (o.start + (n.src_in - o.src_in).mul_f64(1.0 / speed(o))), rate));
+        }
+        // (a head that was trimmed stays with its sound, also where the time of it closed; a slip leaves the automation)
         let d = origin(n) - origin(o);
-        return Some(if same(n.start, o.start) { Time::ZERO } else { d });
+        return Some((if same(n.start, o.start) && same(n.dur, o.dur) { Time::ZERO } else { d }, 1.0));
     }
     if !plain(n) {
         return None;
     }
-    old.clips.iter().filter(like).filter(|o| plain(o) && covers(o)).map(|o| origin(n) - origin(o)).min_by_key(|d| d.abs())
+    old.clips.iter().filter(like).filter(|o| plain(o) && covers(o)).map(|o| origin(n) - origin(o)).min_by_key(|d| d.abs()).map(|d| (d, 1.0))
 }
 /// The parts of a new track, in order, from its beginning on; None: nothing has gone anywhere.
 fn parts(old: &Track, new: &Track) -> Option<Vec<Part>> {
-    let moves: Vec<(Time, Time, Time)> = new.clips.iter().filter_map(|n| gone(n, old).map(|d| (n.start, n.end(), if same(d, Time::ZERO) { Time::ZERO } else { d }))).collect();
-    if moves.iter().all(|m| m.2.0 == 0) {
+    let moves: Vec<(Time, Time, Time, f64)> = new.clips.iter().filter_map(|n| gone(n, old).map(|(d, k)| (n.start, n.end(), if same(d, Time::ZERO) { Time::ZERO } else { d }, k))).collect();
+    if moves.iter().all(|m| m.2.0 == 0 && m.3 == 1.0) {
         return None;
     }
     let mut out: Vec<Part> = vec![];
@@ -57,7 +72,7 @@ fn parts(old: &Track, new: &Track) -> Option<Vec<Part>> {
         }
         match out.last_mut() {
             // goes on as before
-            Some(l) if l.to == p.at && !l.hold && !p.hold && same(l.from - l.at, p.from - p.at) => l.to = p.to,
+            Some(l) if l.to == p.at && !l.hold && !p.hold && l.rate == p.rate && l.rate == 1.0 && same(l.from - l.at, p.from - p.at) => l.to = p.to,
             _ => out.push(p),
         }
     };
@@ -66,29 +81,28 @@ fn parts(old: &Track, new: &Track) -> Option<Vec<Part>> {
     let (first, mut shift) = (moves[0], Time::ZERO);
     let mut at = Time::ZERO;
     if first.2.0 > 0 {
-        push(Part { at, to: first.0.min(first.0 - first.2).max(Time::ZERO), from: at, hold: false });
+        push(Part { at, to: first.0.min(first.0 - first.2).max(Time::ZERO), from: at, rate: 1.0, hold: false });
         at = (first.0 - first.2).max(Time::ZERO);
     }
-    for (i, (a, b, d)) in moves.iter().enumerate() {
+    for (i, (a, b, d, rate)) in moves.iter().enumerate() {
         let (a, b) = (*a, *b);
         if i == 0 {
             // (pulled earlier: what was there is gone from the beginning on)
-            push(Part { at, to: a, from: at, hold: first.2.0 > 0 });
-            shift = *d;
+            push(Part { at, to: a, from: at, rate: 1.0, hold: first.2.0 > 0 });
         } else if a > at {
             // the gap between two pieces: what was after the first one, until the second one comes; a hole that was opened stands still at what was at its place
             let was = a - *d;
             let rest = was - (at - shift);
             let len = (a - at).min(rest.max(Time::ZERO));
-            push(Part { at, to: at + len, from: at - shift, hold: false });
-            push(Part { at: at + len, to: a, from: was, hold: true });
-            shift = *d;
+            push(Part { at, to: at + len, from: at - shift, rate: 1.0, hold: false });
+            push(Part { at: at + len, to: a, from: was, rate: 1.0, hold: true });
         }
-        push(Part { at: a, to: b, from: a - *d, hold: false });
+        let part = Part { at: a, to: b, from: a - *d, rate: *rate, hold: false };
         at = b;
-        shift = *d;
+        shift = b - part.old(b);
+        push(part);
     }
-    push(Part { at, to: far, from: at - shift, hold: false });
+    push(Part { at, to: far, from: at - shift, rate: 1.0, hold: false });
     Some(out)
 }
 /// The keys of a curve that plays the parts.
@@ -102,20 +116,23 @@ fn played(old: &[Keyframe], parts: &[Part], discrete: bool) -> Vec<Keyframe> {
     let key = |t: Time, v: f32| Keyframe::new(t, v).with(if discrete { Interp::Hold } else { Interp::Linear });
     let mut out: Vec<Keyframe> = vec![];
     for (i, p) in parts.iter().enumerate() {
-        let by = p.at - p.from;
         let from = value(p.from);
         if p.hold {
             out.push(key(p.at, from).with(Interp::Hold));
             continue;
         }
         // the curve from p.from on, up to where the part ends
-        let upto = if p.to >= far { live.clone() } else { before(&live, p.from + (p.to - p.at), discrete) };
+        let upto = if p.to >= far { live.clone() } else { before(&live, p.old(p.to), discrete) };
         let inner: Vec<Keyframe> = if p.from.0 <= 0 && i == 0 { upto } else { after(&upto, p.from, discrete) };
         if i > 0 || p.from.0 > 0 {
             out.push(key(p.at, from).with(inner.first().filter(|_| !discrete).map_or(if discrete { Interp::Hold } else { Interp::Linear }, |_| Interp::Linear)));
         }
-        out.extend(inner.iter().filter(|k| k.t + by >= p.at && (p.to >= far || k.t + by < p.to)).map(|k| Keyframe { t: k.t + by, ..*k }));
-        // (`before` ends a part at its end: the next one may begin with another value)
+        out.extend(inner.iter().map(|k| Keyframe { t: p.new(k.t), ..*k }).filter(|k| k.t >= p.at && (p.to >= far || k.t < p.to)));
+        // (the next part may begin with another value: what stands still behind the last key does so up to its end)
+        let end = p.to - Time(1);
+        if p.to < far && !discrete && out.last().is_some_and(|k| k.t < end && k.interp != Interp::Hold) {
+            out.push(key(end, value(p.old(end))))
+        }
     }
     out.sort_by_key(|k| k.t);
     out.dedup_by(|y, x| y.t == x.t);
@@ -162,6 +179,34 @@ pub(super) fn apply(old: &Sequence, new: &mut Sequence) {
         carry(&mut x.audio, &p);
         x.afx.iter_mut().for_each(|e| carry(&mut e.params, &p));
         x.feed.sends.iter_mut().for_each(|s| carry(&mut s.params, &p));
+    }
+}
+/// The same at the end of several steps: what followed each of them follows all of them at once, from how it was before the first (`was`), so that what goes there and
+/// back is as it was. Automation that was set meanwhile follows the last one (`old`).
+pub(super) fn apply_since(was: &Sequence, old: &Sequence, new: &mut Sequence) {
+    let same = |a: &Track, b: &Track| a.audio == b.audio && a.afx == b.afx && a.feed.sends == b.feed.sends;
+    if std::ptr::eq(was, old) || !was.automation_follows || !old.automation_follows || !new.automation_follows {
+        return apply(old, new);
+    }
+    let put = |t: &mut TrackRef, from: &Track| {
+        if !same(t, from) {
+            let t = Arc::make_mut(t);
+            (t.audio, t.afx, t.feed.sends) = (from.audio.clone(), from.afx.clone(), from.feed.sends.clone())
+        }
+    };
+    // what it is when it only follows
+    let followed = |s: &Sequence| {
+        let mut x = s.clone();
+        x.audio.iter_mut().for_each(|t| was.track(t.id).into_iter().for_each(|o| put(t, o)));
+        apply(was, &mut x);
+        x
+    };
+    let (only, all) = (followed(old), followed(new));
+    apply(old, new);
+    for (t, a) in new.audio.iter_mut().zip(&all.audio) {
+        if old.track(t.id).zip(only.track(t.id)).is_some_and(|(o, x)| same(o, x)) {
+            put(t, a)
+        }
     }
 }
 #[cfg(test)]
@@ -225,6 +270,18 @@ mod tests {
         same_ride(&p, &n, q, &[14.1, 16.0, 23.9], |t| t - 4.0, "behind it");
         let _ = tr;
     }
+    /// Sound that is played faster or slower is as loud at each moment of it as it was; what follows takes its own along.
+    #[test]
+    fn a_clip_of_another_speed_takes_its_automation() {
+        let (p, q, _) = kit(&[(0.0, 10.0, 4.0), (10.0, 10.0, 50.0)], RIDE);
+        let id = p.seq(q).unwrap().audio[0].clips[0].id;
+        for (k, len) in [(2.0, 5.0), (0.5, 20.0)] {
+            let mut n = p.clone();
+            edit::set_speed(&mut n, q, id, k, false, true, false, false).unwrap();
+            same_ride(&p, &n, q, &[0.1, 0.3, 0.5, 0.7, 0.95].map(|x| x * len), |t| t * k, &format!("speed {k}"));
+            same_ride(&p, &n, q, &[0.5, 4.0, 9.5].map(|x| x + len), |t| t - len + 10.0, &format!("speed {k}: the next clip"));
+        }
+    }
     #[test]
     fn a_clip_that_is_moved_takes_its_automation() {
         let (p, q, _) = kit(&[(0.0, 5.0, 0.0), (10.0, 5.0, 50.0), (20.0, 5.0, 80.0)], RIDE);
@@ -287,7 +344,7 @@ mod tests {
                 // every piece is found in the old timeline by what it plays, where it lies within one clip of it
                 let (o, n) = (before.seq(q).unwrap(), p.seq(q).unwrap());
                 for c in &n.audio[0].clips {
-                    let Some(d) = gone(c, &o.audio[0]) else { continue };
+                    let Some((d, _)) = gone(c, &o.audio[0]) else { continue };
                     for f in [0.1, 0.35, 0.6, 0.9] {
                         let t = c.start + Time((c.dur.0 as f64 * f) as i64);
                         let was = t - d;

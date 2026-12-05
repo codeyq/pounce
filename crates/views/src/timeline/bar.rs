@@ -222,7 +222,7 @@ impl Bar {
         };
         ui.draw.slit(vec2(x, cy), w, h, c, None);
         ui.tooltip(&o, tr("tl.zoom").text, None, None);
-        let val = format!("{:.2}", s.tl.scale / q.rate.fps());
+        let val = num!("{:.2}", s.tl.scale / q.rate.fps());
         ui.node(id, "zoom", r, Role::Slider, tr("tl.zoom").text, |n| {
             n.value(val);
         });

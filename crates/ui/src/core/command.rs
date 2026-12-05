@@ -103,11 +103,11 @@ impl CmdDef {
         CmdDef { hidden: true, ..self }
     }
     pub fn name(&self) -> &'static str {
-        if lang() == Lang::Zh { self.zh } else { self.en }
+        crate::i18n::command(self.id, self.en, self.zh)
     }
     /// Description in the current language.
     pub fn help(&self) -> &'static str {
-        if lang() == Lang::Zh { self.desc_zh } else { self.desc_en }
+        crate::i18n::pick(self.desc_en, self.desc_zh)
     }
 }
 /// Run-time state of a command.
@@ -477,7 +477,11 @@ impl Ui {
                 // Tab belongs to the popover that is open.
                 let walk = matches!(d.id, "param.next" | "param.prev") && self.focus_walks();
                 if !walk && (modal || !self.shortcut_ok(s)) {
-                    self.held_back(format!("{} is the key of {}, which waits while a question or a menu is open", s.label(), d.id));
+                    self.held_back(format!(
+                        "{} is the key of {}, which waits while a question or a menu is open",
+                        s.label_in(Lang::En),
+                        d.id
+                    ));
                 }
                 if self.shortcut_ok(s) && !modal && !walk {
                     self.input.take(k.mods, k.key);
@@ -539,7 +543,7 @@ impl Ui {
             return;
         }
         let (icon, name) = match self.cmds.get(&cmd).map(|d| (d.icon, d.held)) {
-            Some((_, Some((icon, en, zh)))) => (icon, if lang() == Lang::Zh { zh } else { en }.to_string()),
+            Some((_, Some((icon, en, zh)))) => (icon, crate::i18n::pick(en, zh).to_string()),
             Some((icon, None)) => (icon, self.cmds.label(&cmd)),
             None => ("", self.cmds.label(&cmd)),
         };
@@ -620,17 +624,23 @@ impl Ui {
     }
 }
 
-/// "Solo: not for this" in Chinese has a Chinese colon.
+/// "Solo: not for this" in Chinese and Japanese has a wide colon, in French a space before it.
 fn colon(s: &str) -> String {
     let han = |c: char| ('\u{2e80}'..='\u{9fff}').contains(&c) || ('\u{ff00}'..='\u{ffef}').contains(&c);
-    if lang() != Lang::Zh || !s.contains(": ") {
+    let l = lang();
+    if !matches!(l, Lang::Zh | Lang::Ja | Lang::Fr) || !s.contains(": ") {
         return s.into();
     }
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find(": ") {
         out += &rest[..i];
-        out += if rest[..i].chars().next_back().is_some_and(han) { "：" } else { ": " };
+        let last = rest[..i].chars().next_back();
+        out += match l {
+            Lang::Fr if last.is_some_and(char::is_alphabetic) => "\u{a0}: ",
+            Lang::Zh | Lang::Ja if last.is_some_and(han) => "：",
+            _ => ": ",
+        };
         rest = &rest[i + 2..];
     }
     out + rest
@@ -646,6 +656,10 @@ mod tests {
         assert_eq!((colon("速度：慢"), colon("C0001: 2"), colon("10:20: x")), ("速度：慢".into(), "C0001: 2".into(), "10:20: x".into()));
         crate::i18n::set_thread_lang(Some(Lang::En));
         assert_eq!(colon("Solo: 不"), "Solo: 不");
+        crate::i18n::set_thread_lang(Some(Lang::Ja));
+        assert_eq!(colon("ソロ: 使用不可"), "ソロ：使用不可");
+        crate::i18n::set_thread_lang(Some(Lang::Fr));
+        assert_eq!((colon("Solo: indisponible"), colon("10:20: x")), ("Solo\u{a0}: indisponible".into(), "10:20: x".into()));
         crate::i18n::set_thread_lang(None);
     }
     const T: &[CmdDef] = &[

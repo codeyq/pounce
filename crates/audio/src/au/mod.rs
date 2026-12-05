@@ -8,9 +8,9 @@
 //! * `control` opens its own window: in the helper, of the same instance that makes the sound, over a channel of its own.
 pub mod control;
 pub mod fx;
-mod hand;
+pub(crate) mod hand;
 pub mod host;
-mod link;
+pub(crate) mod link;
 pub mod wire;
 
 pub use crate::device::unit::{Component, UnitParam, components as installed, listed};
@@ -40,11 +40,17 @@ pub struct Known {
     pub latency: f64,
     #[serde(default)]
     pub tail: f64,
+    /// The bundle of a VST3 plug-in (`crate::vst3`); "": an Audio Unit.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bundle: String,
+    /// It plays notes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub instrument: bool,
 }
 impl Known {
     /// Effect id in projects.
     pub fn effect(&self) -> String {
-        format!("{}{}", plugins::AU, self.component.id)
+        format!("{}{}", if self.bundle.is_empty() { plugins::AU } else { plugins::VST3 }, self.component.id)
     }
 }
 /// How long opening a plug-in may take.
@@ -52,12 +58,12 @@ pub const OPEN: Duration = Duration::from_secs(30);
 
 // ------------------------------------------------------------------ helper
 static HELPER: OnceLock<(PathBuf, Vec<String>)> = OnceLock::new();
-/// The program that hosts plug-ins (the application says so at its start). `POUNCE_AU_HOST` names another one.
+/// The program that hosts plug-ins (the application says so at its start). `POUNCE_AU_HOST` names another one, for tests.
 pub fn set_helper(program: PathBuf, args: &[&str]) {
     let _ = HELPER.set((program, args.iter().map(|s| s.to_string()).collect()));
 }
 pub(crate) fn helper() -> Result<Command> {
-    if let Some(p) = std::env::var_os("POUNCE_AU_HOST").filter(|p| !p.is_empty()) {
+    if let Some(p) = pn_base::person::stand_in("POUNCE_AU_HOST") {
         return Ok(Command::new(p));
     }
     let (p, a) = HELPER.get().context("no helper for Audio Units here")?;
@@ -100,7 +106,7 @@ impl Book {
         }
     }
 }
-fn table(k: &Known) -> Option<&'static ParamSchema> {
+pub(crate) fn table(k: &Known) -> Option<&'static ParamSchema> {
     if !k.problem.is_empty() {
         return None;
     }
@@ -126,6 +132,9 @@ pub fn fresh(id: &str, p: &mut pn_model::ParamSet) -> Result<()> {
 }
 /// What an earlier look found, for the version that is installed (or, when it is not installed any more, the last one).
 pub fn known(id: &str) -> Option<Arc<Known>> {
+    if id.starts_with(plugins::VST3) {
+        return crate::vst3::known(id);
+    }
     let mut b = book().lock();
     b.load();
     b.known.get(id.strip_prefix(plugins::AU).unwrap_or(id)).cloned()
@@ -133,6 +142,9 @@ pub fn known(id: &str) -> Option<Arc<Known>> {
 /// Looks at a plug-in: opens it in a helper, reads its parameters, lets it process half a second. Kept until its version changes; `again`
 /// looks even so. A plug-in that crashes or hangs here is remembered as unusable.
 pub fn probe(id: &str, again: bool) -> Result<Arc<Known>> {
+    if id.starts_with(plugins::VST3) {
+        return crate::vst3::probe(id, again);
+    }
     let id = id.strip_prefix(plugins::AU).unwrap_or(id);
     let all = installed();
     let c = match all.into_iter().find(|c| c.id == id) {
@@ -156,44 +168,51 @@ pub fn probe(id: &str, again: bool) -> Result<Arc<Known>> {
     Ok(k)
 }
 fn look(component: Component) -> Known {
-    let mut k = Known { component, problem: String::new(), params: vec![], presets: vec![], latency: 0.0, tail: 0.0 };
+    let mut k = Known { component, problem: String::new(), params: vec![], presets: vec![], latency: 0.0, tail: 0.0, bundle: String::new(), instrument: false };
     let mut go = || -> Result<()> {
         let mut l = link::Link::start(OPEN)?;
         let o = l.open(&k.component.id, 48000, None)?;
         (k.params, k.presets, k.latency, k.tail) = (o.params, o.presets, o.latency, o.tail);
-        let mut x = [vec![0f32; wire::HOP], vec![0f32; wire::HOP]];
-        for n in 0..48 {
-            for (i, v) in x[0].iter_mut().enumerate() {
-                *v = if n < 24 { ((n * wire::HOP + i) as f32 * 0.05).sin() * 0.25 } else { 0.0 };
-            }
-            x[1] = x[0].clone();
-            let mut y = [vec![0f32; wire::HOP], vec![0f32; wire::HOP]];
-            let [a, b] = &mut y;
-            l.process(&x[0], &x[1], &[], a, b, OPEN)?;
-            ensure!(y.iter().flatten().all(|v| v.is_finite()), "it produces numbers that are none");
-        }
-        Ok(())
+        listen(&mut l, false)
     };
     if let Err(e) = go() {
         k.problem = format!("{e:#}");
     }
     k
 }
-/// Tables of every plug-in that was looked at, for projects that use them. The unit that voice isolation uses is looked at in the background
-/// when it has not been yet.
-pub fn load_known() {
-    book().lock().load();
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    // (whether it is installed the system says after some milliseconds: whoever starts does not wait for that)
-    if available() {
-        ONCE.call_once(|| {
-            let _ = std::thread::Builder::new().name("au-look".into()).spawn(|| {
-                if crate::fx::voice::installed() && known(crate::fx::voice::APPLE).is_none() {
-                    let _ = probe(crate::fx::voice::APPLE, false);
-                }
-            });
-        });
+/// Half a second of sound goes through a plug-in (an instrument is given a note). One that has no sound for a block or two is as good as any; one that
+/// has none for more than a quarter of them is not.
+pub(crate) fn listen(l: &mut link::Link, instrument: bool) -> Result<()> {
+    const BLOCKS: usize = 48;
+    let mut x = vec![0f32; wire::HOP];
+    let mut none = 0;
+    for n in 0..BLOCKS {
+        for (i, v) in x.iter_mut().enumerate() {
+            *v = if n < BLOCKS / 2 { ((n * wire::HOP + i) as f32 * 0.05).sin() * 0.25 } else { 0.0 };
+        }
+        let (mut a, mut b) = (vec![0f32; wire::HOP], vec![0f32; wire::HOP]);
+        let notes = [wire::Event { frame: wire::NOTE, id: 60, value: 0.8 }];
+        match l.process(&x, &x, if instrument && n == 0 { &notes } else { &[] }, &mut a, &mut b, OPEN) {
+            Ok(()) => {}
+            Err(link::Trouble::Block(e)) => {
+                none += 1;
+                ensure!(none <= BLOCKS / 4, "{e}")
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
+    Ok(())
+}
+/// Tables of every plug-in that was looked at, for projects that use them. Only reads what was kept: nothing is opened because Pounce was started.
+pub fn load_known() {
+    book().lock().load()
+}
+/// Looks at a plug-in beside whoever plays (once while Pounce runs): it is used, and playback does not wait for the answer.
+pub(crate) fn look_beside(id: &'static str) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("au-look".into()).spawn(move || drop(available().then(|| probe(id, false))));
+    });
 }
 pub(crate) fn learnt(effect: &str, state: u64, rate: u32) -> Option<u32> {
     book().lock().late.get(&(effect.into(), state, rate)).copied()
@@ -203,16 +222,25 @@ pub(crate) fn learn(effect: &str, state: u64, rate: u32, frames: u32) {
 }
 /// Opens the plug-in of an effect once so that everything about it is known; returns its state with a factory preset applied.
 pub fn preset_state(id: &str, preset: i32) -> Result<String> {
-    let id = id.strip_prefix(plugins::AU).unwrap_or(id);
-    let mut l = link::Link::start(OPEN)?;
-    l.open(id, 48000, None)?;
+    let mut l = link::Link::start_of(OPEN, id)?;
+    l.open(&address(id)?, 48000, None)?;
     Ok(pn_base::base64_encode(&l.preset(preset)?))
+}
+/// What the helper of an effect's family is told to open.
+pub(crate) fn address(id: &str) -> Result<String> {
+    if id.starts_with(plugins::VST3) {
+        return crate::vst3::address(id);
+    }
+    Ok(id.strip_prefix(plugins::AU).unwrap_or(id).to_string())
+}
+/// It is an effect of a plug-in hosted here (an Audio Unit or a VST3 plug-in).
+pub fn hosted(kind: &str) -> bool {
+    plugins::hosted(kind)
 }
 /// Values of all parameters in a stored state.
 pub fn state_values(id: &str, state: &str) -> Result<Vec<UnitParam>> {
-    let id = id.strip_prefix(plugins::AU).unwrap_or(id);
-    let mut l = link::Link::start(OPEN)?;
-    Ok(l.open(id, 48000, Some(&pn_base::base64_decode(state).context("the stored state is damaged")?))?.params)
+    let mut l = link::Link::start_of(OPEN, id)?;
+    Ok(l.open(&address(id)?, 48000, Some(&pn_base::base64_decode(state).context("the stored state is damaged")?))?.params)
 }
 #[cfg(test)]
 mod tests {

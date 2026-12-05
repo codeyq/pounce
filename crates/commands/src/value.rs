@@ -364,6 +364,10 @@ mod tests {
                 let own = d.unit.split('@').next().unwrap();
                 for u in units {
                     n += 1;
+                    // (the shape of a pixel is said as a ratio: "50 :1" is one, though far too wide)
+                    if d.id == "pixel_aspect" && u == ":1" {
+                        continue;
+                    }
                     let same = u.eq_ignore_ascii_case(own) || (u, own) == ("deg", "°") || (u, own) == ("x", "×") || u == "x" && own.is_empty() && pn_model::params::takes_percent(d) && d.def[0] == 1.0;
                     let want = if same { Some(1.0) } else if u == "%" && pn_model::params::takes_percent(d) { Some(0.01) } else { None };
                     let got = parse_value(d, &vector(s, d, &json!(format!("50 {u}"))).unwrap());

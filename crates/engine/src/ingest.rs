@@ -406,27 +406,19 @@ fn write_list(folder: &Path, list: &[Line], verify: Verify, started: SystemTime)
     write_atomic(&part, mhl(list, verify, started).as_bytes())?;
     give_name(&part, &base)
 }
-/// This Mac in names of unfinished files: a server is shared by several.
-fn host() -> &'static str {
-    static H: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    H.get_or_init(|| format!("{:08x}", sys::this_computer()))
-}
-/// A name for a file that is not finished, never used twice, never mistaken for media.
+/// A name for a file that is not finished, never used twice, never mistaken for media; it says who makes it: a server is shared by several.
 fn part_name(to: &Path) -> PathBuf {
     static N: AtomicU64 = AtomicU64::new(0);
     let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    to.with_file_name(format!(".{name}.{}-{}-{}.part", host(), std::process::id(), N.fetch_add(1, Relaxed)))
+    to.with_file_name(format!(".{name}.{}-{}.part", pn_base::output::maker(), N.fetch_add(1, Relaxed)))
 }
 /// Unfinished files of processes of this Mac that are gone (a crash, a power cut) are removed.
 fn sweep(d: &Path) {
     for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let Some(id) = n.strip_prefix('.').and_then(|n| n.strip_suffix(".part")).and_then(|n| n.rsplit_once('.')) else { continue };
-        let mut w = id.1.split('-');
-        if let (Some(h), Some(Ok(pid)), Some(_), None) = (w.next(), w.next().map(str::parse::<i32>), w.next(), w.next()) {
-            if h == host() && !sys::process_alive(pid) {
-                let _ = std::fs::remove_file(e.path());
-            }
+        if id.1.rsplit_once('-').is_some_and(|w| pn_base::output::ended(w.0, e.metadata().ok().and_then(|m| pn_base::output::touched(&m)))) {
+            let _ = std::fs::remove_file(e.path());
         }
     }
 }
@@ -451,7 +443,7 @@ fn give_name(part: &Path, want: &Path) -> Result<PathBuf> {
 /// A folder with those it lies in; what was not there yet is remembered, in the order in which it was made.
 fn make(dir: &Path, made: &mut Vec<PathBuf>) -> Result<()> {
     let missing: Vec<PathBuf> = dir.ancestors().take_while(|d| !d.exists()).map(Path::to_path_buf).collect();
-    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    pn_base::ground::folder(dir)?;
     made.extend(missing.into_iter().rev());
     Ok(())
 }
@@ -544,6 +536,8 @@ impl There {
     }
 }
 fn one(it: &Item, first: Option<&(PathBuf, String)>, verify: Verify, known: Option<Known>, buf: &mut [u8], made: &mut Vec<PathBuf>, step: &mut dyn FnMut(u64, bool), cancelled: &dyn Fn() -> bool) -> Result<Copied> {
+    // (what came in a folder is asked about by its own name: a program in it does not get past the folder around it)
+    ground::file(&it.to)?;
     make(it.to.parent().context("no folder")?, made)?;
     // what is there already is never replaced; when it is the same, it is the copy
     let how = if verify == Verify::Off { Verify::Xxh64 } else { verify };
@@ -594,6 +588,7 @@ fn copy(it: &Item, first: Option<&(PathBuf, String)>, part: &Path, verify: Verif
     let from = first.map_or(&it.from, |f| &f.0);
     let (mut src, _) = pn_base::bounded::open(from).with_context(|| format!("cannot read {}", from.display()))?;
     let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(part).with_context(|| format!("cannot write {}", part.display()))?;
+    ground::opened(&dst, &it.to)?;
     sys::uncached(&src);
     // what writing leaves in memory would answer the reading below
     let mut direct = sys::uncached(&dst);
@@ -994,8 +989,9 @@ mod tests {
         let d = tmp("ingest-names");
         assert_ne!(part_name(&d.join("A.MOV")), part_name(&d.join("A.MOV")));
         // what a dead process of this Mac left is removed, what another one may be writing stays
-        let mine = format!(".B.MOV.{}-{}-0.part", host(), std::process::id());
-        let dead = format!(".B.MOV.{}-99999999-0.part", host());
+        let me = pn_base::output::maker();
+        let mine = format!(".B.MOV.{me}-0.part");
+        let dead = format!(".B.MOV.{}-99999999-0.part", me.rsplit_once('-').unwrap().0);
         for f in [mine.as_str(), &dead, ".B.MOV.00000000-99999999-0.part", ".B.MOV.part", "C.part"] {
             std::fs::write(d.join(f), b"x").unwrap();
         }

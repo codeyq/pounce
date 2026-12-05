@@ -157,8 +157,8 @@ fn acts(r: Role) -> bool {
 fn every_control_has_a_name() {
     let mut bad: BTreeSet<String> = BTreeSet::new();
     let mut seen: BTreeMap<Role2, usize> = BTreeMap::new();
-    let mut names: BTreeMap<String, [BTreeSet<String>; 2]> = BTreeMap::new();
-    for lang in [Lang::En, Lang::Zh] {
+    let mut names: BTreeMap<String, [BTreeSet<String>; 7]> = BTreeMap::new();
+    for lang in Lang::ALL {
         let mut r = Rig::new(lang);
         for page in PAGES {
             r.page(page);
@@ -175,7 +175,7 @@ fn every_control_has_a_name() {
                     if n.icon_only && name.is_empty() {
                         bad.insert(format!("{at}: a picture without a name"));
                     }
-                    names.entry(n.path.clone()).or_default()[(lang == Lang::Zh) as usize].insert(name.to_string());
+                    names.entry(n.path.clone()).or_default()[lang as usize].insert(name.to_string());
                     // an id is no name
                     if name.contains('_') && name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
                         bad.insert(format!("{at}: '{name}' is an id"));
@@ -189,9 +189,15 @@ fn every_control_has_a_name() {
     }
     // what is said in both languages with the same words: names that somebody gave (disks and folders are the Mac's), the name of a language, its own name
     let word = |x: &str| x.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w.len() > 3 && w.chars().skip(1).all(|c| c.is_ascii_lowercase()));
-    for (path, [en, zh]) in names.iter().filter(|n| !n.0.starts_with("media/locations/") && !n.0.starts_with("media/files/")) {
-        for x in zh.iter().filter(|x| en.contains(*x) && word(x) && !["English", "Pounce", "Main", "Title", "Untitled", "Solid Color"].contains(&x.as_str())) {
-            bad.insert(format!("{path}: '{x}' in Chinese too"));
+    // (in Spanish, French and German a word of one or two may be the same: Timeline, Clip, Audio; a sentence is not)
+    let sentence = |x: &str| x.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| w.len() >= 3 && w.chars().skip(1).all(|c| c.is_ascii_lowercase())).count() >= 3;
+    for (path, all) in names.iter().filter(|n| !n.0.starts_with("media/locations/") && !n.0.starts_with("media/files/")) {
+        let en = &all[Lang::En as usize];
+        for l in Lang::ALL.into_iter().skip(1) {
+            let latin = matches!(l, Lang::Es | Lang::Fr | Lang::De);
+            for x in all[l as usize].iter().filter(|x| en.contains(*x) && word(x) && (!latin || sentence(x)) && !["English", "Pounce", "Main", "Title", "Untitled", "Solid Color"].contains(&x.as_str())) {
+                bad.insert(format!("{path}: '{x}' in {} too", l.code()));
+            }
         }
     }
     assert!(seen.len() >= 12 && seen.values().sum::<usize>() > 5000, "{:?}", seen.iter().map(|(r, n)| format!("{} {n}", r.0)).collect::<Vec<_>>());
@@ -538,6 +544,7 @@ fn every_control_is_reached_by_keys() {
                 Page::Color => &["top", "shots", "viewer", "nodes", "scopes", "inspector", "secondary", "keyframes", "bottom"],
                 Page::Audio => &["top", "editbar", "viewer", "timeline", "inspector", "mixer", "loudness", "bottom"],
                 Page::Deliver => &["top", "queue", "viewer", "inspector", "timeline", "bottom"],
+                Page::Photo => &["top", "browser", "viewer", "inspector", "shots", "bottom"],
             };
             // the edges between the panels come last, one stop
             let edge = r.h.tree().find(&way.last().unwrap()[0]).is_some_and(|n| n.role == Role::Splitter);

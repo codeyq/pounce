@@ -111,7 +111,7 @@ fn picture(path: &Path, stream: u32, t: Time, exact: bool) -> Result<(Arc<Movie>
     if !exact {
         i = key_frame(&m, i);
     }
-    let f = if super::intra::handles(m.track()) { super::open_intra(path, stream)?.get(i)? } else { m.get_at(i, Priority::Background)? };
+    let f = if super::intra::handles(m.track()) { super::open_intra(path, stream, false)?.get(i)? } else { m.get_at(i, Priority::Background)? };
     Ok((m, f))
 }
 /// The nearest key frame on either side.

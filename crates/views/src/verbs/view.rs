@@ -98,6 +98,8 @@ pub const CLUSTER: [&str; 12] = [
     "toggle.automation",
     "object.solo",
 ];
+/// The same on the Photo page: ways to look at photos. What is on the other pages too is at its place there, the others are beside it.
+pub const PHOTO_CLUSTER: [(&str, usize); 6] = [("viewer.lightbox", 5), ("viewer.tiles", 6), ("viewer.compare", 7), ("viewer.bypass", 8), ("viewer.key", 9), ("viewer.limits", 10)];
 pub const OVERLAYS: [&str; 16] = [
     "viewer.synced",
     "toggle.gang",
@@ -116,7 +118,7 @@ pub const OVERLAYS: [&str; 16] = [
     "viewer.controls",
     "viewer.data",
 ];
-const PAGE_IDS: [&str; 6] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.last"];
+const PAGE_IDS: [&str; 7] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.last"];
 
 /// The other playhead goes as far as the one that went (`toggle.gang`): as far apart as they were when they were put together.
 fn gang(s: &mut Session) {
@@ -198,6 +200,7 @@ pub fn go_page(s: &mut Session, ui: &mut Ui, p: Page) {
         s.win.max = None;
         s.keep_view();
     }
+    crate::photo_desk::turn(s, ui);
     if p == Page::Deliver {
         s.win.deliver_dot = None;
     }
@@ -385,7 +388,7 @@ fn may_clear(s: &mut Session, ui: &mut Ui) -> bool {
         s.toast(ui, Toast::new(ToastKind::Warn, text.text));
         return false;
     }
-    crate::agent::reach(s, ui, crate::agent::Class::Files)
+    crate::agent::reach(s, ui, crate::agent::Class::Files, "cache.clear")
 }
 /// What goes and where is found out first, then it is asked (C-15).
 fn clear_cache(s: &mut Session, ui: &mut Ui) {

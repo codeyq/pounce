@@ -1,5 +1,5 @@
 //! How the file of a media item is read, as parameters of the item (`pn_model::Decode`): alpha, pixel aspect, image sequences, parts of a file,
-//! development of camera RAW. The same table serves media_set, param_set and the inspector.
+//! development of camera RAW, what a recording of sound is. The same table serves media_set, param_set and the inspector.
 use super::*;
 use pn_model::around::Around;
 use pn_model::decode::{Deinterlace, Demosaic, Develop, FieldOrder};
@@ -52,7 +52,10 @@ pub const ORDER: ParamDef = ch("field_order", "Field order", "场序", ORDERS, 0
 pub const PULL: ParamDef = ch("pulldown", "3:2 pulldown", "3:2 下拉", PULLS, 0, "decode");
 /// What the picture shows of everything around.
 pub const PROJECTION: ParamDef = ch("projection", "Projection", "投影方式", pn_model::around::Around::NAMES, 0, "decode");
-static ALL: [ParamDef; 24] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, PROJECTION, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
+/// What its sound is, where the file does not say it: a sound field of AmbiX, FuMa or N3D. (Shown with its sound: the section Decode is of
+/// pictures, and a file of sound alone has none.)
+pub const FIELD: ParamDef = ch("sound_field", "Sound field", "声场", pn_model::SoundField::NAMES, 0, "audio");
+static ALL: [ParamDef; 25] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, PROJECTION, FIELD, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
 
 pub fn ids() -> Vec<&'static str> {
     ALL.iter().map(|d| d.id).collect()
@@ -95,6 +98,7 @@ fn lacks(m: &MediaItem, id: &str) -> Option<&'static str> {
         // whether HEVC carries one is known when it is decoded
         "alpha" => (v.is_some_and(|v| v.alpha || v.codec == "hevc" || v.codec.starts_with("prores_4444")), "its pictures have no alpha channel"),
         "pixel_aspect" | "rotation" | "projection" => (v.is_some(), "it has no picture"),
+        "sound_field" => (m.info.audio.iter().any(|a| matches!(a.channels, 4 | 9 | 16)), "it has no sound of 4, 9 or 16 channels, which a sound field of order 1, 2 or 3 has"),
         "start_timecode" => (m.tc_rate().is_some(), "nothing says how many frames its seconds have"),
         "sequence_rate" => (m.info.container == "image_sequence", "it is no image sequence"),
         "conform_rate" => (v.is_some_and(|v| v.rate.num > 0) && !m.info.is_still() && m.info.container != "image_sequence", "it has no rate of its own"),
@@ -147,6 +151,7 @@ pub fn get(m: &MediaItem, id: &str) -> Option<Value> {
         "part" => num(c.part as f32),
         "long_side" => num(c.long_side as f32),
         "projection" => pick(c.around as usize)?,
+        "sound_field" => pick(c.field as usize)?,
         _ => return None,
     })
 }
@@ -259,6 +264,7 @@ pub fn set(m: &mut MediaItem, id: &str, x: [f32; 4], text: &str) -> Result<()> {
             }
         }
         "projection" => m.decode.around = [Around::Auto, Around::Flat, Around::Equirect, Around::HalfEquirect][(n as usize).min(3)],
+        "sound_field" => m.decode.field = pn_model::SoundField::ALL[(n as usize).min(3)],
         _ => bail!("'{id}' cannot be set"),
     }
     Ok(())

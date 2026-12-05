@@ -126,7 +126,7 @@ fn factory(kind: &str) -> Option<Factory> {
         "match_eq" => matching::MatchEqFx::create,
         "room_tone" => matching::RoomToneFx::create,
         "sample_repair" => samples::SamplesFx::create,
-        k if k.starts_with(pn_model::plugins::AU) => crate::au::fx::PluginFx::create,
+        k if pn_model::plugins::hosted(k) => crate::au::fx::PluginFx::create,
         _ => return None,
     })
 }
@@ -193,7 +193,12 @@ fn made(e: &Effect) -> String {
         "convolution" => e.params.text("ir").into(),
         "match_eq" => e.params.text("curve").into(),
         "sample_repair" => e.params.text("edits").into(),
-        k => e.params.text(if k.starts_with(pn_model::plugins::AU) { "state" } else { "profile" }).into(),
+        // (the notes of an instrument by their length and sum: the text may be long)
+        k if pn_model::plugins::hosted(k) => {
+            let n = e.params.text("notes");
+            format!("{}#{}:{}", e.params.text("state"), n.len(), n.bytes().fold(0u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)))
+        }
+        _ => e.params.text("profile").into(),
     }
 }
 /// Serial insert chain of the enabled effects of a clip, track or master bus.

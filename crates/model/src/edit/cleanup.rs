@@ -237,6 +237,8 @@ pub fn clean_up(p: &mut Project, seq: Id, what: &Cleanup) -> Result<CleanedUp> {
     tx(p, seq, |e| {
         let plan = arranged(&s, what.arrange, what.clips);
         let changed: Vec<usize> = (0..plan.len()).filter(|k| plan[*k].iter().any(|u| u.track != *k) || s.video.get(*k).is_some_and(|t| t.clips.len() != plan[*k].iter().map(|u| u.clips.len()).sum::<usize>())).collect();
+        let main = e.t(Tr(TrackKind::Video, 0)).id;
+        ensure!(!e.s.gapless || !changed.contains(&0), "'{}' is gapless: putting its tracks in order would change its primary storyline ({}); clips=[...] names those that may go", e.s.name, e.s.track_label(main));
         for k in &changed {
             while *k >= e.s.video.len() {
                 let tr = e.new_track(TrackKind::Video, None, "")?;

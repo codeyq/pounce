@@ -1106,6 +1106,11 @@ const READ: &[&str] = &[
     "photo",
 ];
 const DO_NOT: &[&str] = &[
+    "device",
+    "hook",
+    "script",
+    "remote",
+    "capture",
     "audio_measure",
     "audio_process",
     "color_manage",
@@ -1177,6 +1182,7 @@ const DO_NOT: &[&str] = &[
     "audio_automation",
     "audio_record",
     "audio_units",
+    "openfx",
     "sound_library",
     "render_preset",
     "media_text",

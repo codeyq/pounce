@@ -106,6 +106,12 @@ fn written(old: &Comp, c: &Comp) -> Result<()> {
                     matrix(&now).map_err(|e| anyhow!("{}: {e}", n.title()))?;
                 }
             }
+            "flow.repair" => {
+                let (now, was) = of("frames");
+                if now != was {
+                    crate::comp_flow::frame_list(&now).map_err(|e| anyhow!("{}: {e}", n.title()))?;
+                }
+            }
             _ => {}
         }
     }
@@ -192,6 +198,9 @@ pub fn add_comp_node(p: &mut Project, comp: Id, n: &NewNode) -> Result<Id> {
             params: n.params.clone(),
             ..CompNode::new(id, &n.kind)
         };
+        if let Some(fx) = n.kind.strip_prefix("fx.") {
+            schemas::begin(fx, &mut node.params)
+        }
         if k.is(flags::GROUP) {
             node.inner = Some(Arc::new(Comp::default()))
         }
@@ -202,7 +211,7 @@ pub fn add_comp_node(p: &mut Project, comp: Id, n: &NewNode) -> Result<Id> {
                 let to = g.node(b).with_context(|| format!("there is no node {b}"))?;
                 ensure!(to.input(port) == a, "there is no wire from node {a} to port {port} of node {b}");
                 let of = g.node(a).map_or(PortType::Image, CompNode::out);
-                let same = k.ports.iter().position(|x| x.ty == of).filter(|_| matches!(of, PortType::Particles | PortType::Scene | PortType::Material));
+                let same = k.ports.iter().position(|x| x.ty == of).filter(|_| matches!(of, PortType::Particles | PortType::Scene | PortType::Material | PortType::Deep));
                 let at = same.or(first).with_context(|| format!("{} has no input: it cannot be put into a wire", k.en))?;
                 node.connect(at, a);
                 g.node_mut(b).context("node")?.connect(port, id);
@@ -213,7 +222,7 @@ pub fn add_comp_node(p: &mut Project, comp: Id, n: &NewNode) -> Result<Id> {
                 let from = g.node(a).map_or(PortType::Image, CompNode::out);
                 let at = match from {
                     PortType::Mask => k.ports.iter().position(|x| x.ty == PortType::Mask),
-                    PortType::Particles | PortType::Scene | PortType::Material => k.ports.iter().position(|x| x.ty == from),
+                    PortType::Particles | PortType::Scene | PortType::Material | PortType::Deep => k.ports.iter().position(|x| x.ty == from),
                     PortType::Shape => k.ports.iter().position(|x| x.ty == PortType::Shape).or_else(|| k.ports.iter().position(|x| x.ty == PortType::Mask)),
                     _ => first,
                 };
@@ -320,6 +329,8 @@ pub fn connect_comp_nodes(p: &mut Project, comp: Id, from: Id, to: Id, port: usi
                 (PortType::Scene, _) => "only nodes of space make one",
                 (PortType::Material, PortType::Image) => "put a material between them",
                 (PortType::Material, _) => "only material nodes make one",
+                (PortType::Image | PortType::Mask, PortType::Deep) => "put a Deep to Image node between them",
+                (PortType::Deep, _) => "only deep nodes make them",
                 (_, PortType::Material) => "a material goes to a thing in space",
                 _ => "only shape nodes make one",
             };

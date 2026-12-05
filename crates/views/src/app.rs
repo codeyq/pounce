@@ -18,6 +18,7 @@ impl App for Shell {
     fn event(&mut self, e: AppEvent, ui: &mut Ui) {
         match e {
             AppEvent::OpenFiles(v) => document::open_files(&mut self.s, ui, v),
+            AppEvent::OpenLinks(v) => v.iter().take(4).for_each(|l| crate::outside::link(&mut self.s, ui, l)),
             AppEvent::WillQuit => self.quit(ui),
             AppEvent::WillUnmount(v) if !pn_commands::tools::release::in_use(&self.s.app, std::slice::from_ref(&v)).is_empty() => {
                 // its files stay open: the system refuses, instead of the volume going away in the middle of it

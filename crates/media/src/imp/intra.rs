@@ -1,5 +1,5 @@
 //! Movies that Pounce decodes itself: DNxHD and DNxHR, where the system has no decoder for them, interlaced H.264 of 10 bits or 4:2:2 (AVC-Intra, XAVC,
-//! AVC-LongG), which it refuses, AV1 and VP9 that it does not decode (`soft`), and uncompressed ones. Pictures that stand alone are decoded several at a time, and each by several threads, as `stills`
+//! AVC-LongG), which it refuses, AV1 and VP9 that it does not decode, FFV1 and QuickTime Animation (`soft`), and uncompressed ones. Pictures that stand alone are decoded several at a time, and each by several threads, as `stills`
 //! does with photographs; those that need others one after the other.
 use super::{dnx_alpha, format::Bits, image, jpegs, plain, soft};
 use super::lines::{self, Counted, Line};
@@ -13,7 +13,14 @@ use std::sync::OnceLock;
 /// Is a track for this decoder? An installed decoder goes first: it may use the hardware.
 pub fn handles(t: &VTrack) -> bool {
     static SYSTEM: OnceLock<bool> = OnceLock::new();
-    t.own || t.paired || t.plain_kind.is_some() || t.runs.iter().all(|r| r.codec == "dnxhd") && (t.desc.alpha || !*SYSTEM.get_or_init(decoders::system_has_dnx))
+    t.own || t.paired || t.plain_kind.is_some() || halves(t) || t.runs.iter().all(|r| r.codec == "dnxhd") && (t.desc.alpha || !*SYSTEM.get_or_init(decoders::system_has_dnx))
+}
+/// CineForm and JPEG 2000, which Pounce decodes, at full or at half size.
+pub fn halves(t: &VTrack) -> bool {
+    t.runs.iter().all(|r| r.codec == "cineform") || j2k(t)
+}
+fn j2k(t: &VTrack) -> bool {
+    t.runs.iter().all(|r| r.codec == "jpeg2000")
 }
 /// The units of a picture as they lie in a file.
 fn units<'a>(b: &Bits, d: &'a [u8]) -> Vec<&'a [u8]> {
@@ -40,12 +47,42 @@ pub struct Intra {
     t: VTrack,
     threads: usize,
     lines: Counted,
+    /// Pictures at half size (CineForm).
+    half: bool,
+    /// The size that the first picture says it has (`sized`).
+    first: OnceLock<Option<(u32, u32)>>,
+    /// The second picture of the CineForm group decoded last, and the sample of that group.
+    second: parking_lot::Mutex<Option<(u32, pn_cineform::Picture)>>,
 }
 impl Intra {
-    pub fn new(t: VTrack) -> Intra {
+    pub fn new(t: VTrack, half: bool) -> Intra {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get());
         // four pictures at a time
-        Intra { t, threads: (n / 3).clamp(1, 8), lines: Counted::new() }
+        Intra { t, threads: (n / 3).clamp(1, 8), lines: Counted::new(), half, first: OnceLock::new(), second: Default::default() }
+    }
+    /// The size that a sample of a coding whose pictures say theirs says.
+    fn says(&self, d: &[u8]) -> Option<(u32, u32)> {
+        match self.t.runs.first()?.codec.as_str() {
+            "jpeg2000" => super::j2c::size(d),
+            "cineform" => pn_demux::cineform_header(d).filter(|c| c.width > 0).map(|c| (c.width as u32, c.height as u32)),
+            _ => pn_dnx::info(d).ok().map(|x| (x.width, x.height)),
+        }
+    }
+    /// A picture is as large as its track, or as the first one (containers say other sizes: fields, lines that are not shown) where that takes no more memory
+    /// than a picture of 8K. Another size is damage, and never taken from memory.
+    fn sized(&self, i: i64, sample: u32, d: &[u8]) -> Result<()> {
+        let coded = self.t.runs[self.t.run_of(sample)].proto.coded;
+        let Some(is) = self.says(d).filter(|s| *s != coded || s.0 as u64 * s.1 as u64 > 1 << 28) else { return Ok(()) };
+        let of = |s: (u32, u32)| s.0 as u64 * s.1 as u64;
+        let first = *self.first.get_or_init(|| {
+            let d = self.t.read(self.t.samples.first()?).ok()?;
+            self.says(d.bytes())
+        });
+        if first == Some(is) && of(is) <= of(coded).clamp(soft::ROOM, 1 << 28) {
+            return Ok(());
+        }
+        let why = format!("frame {i} of {} says that it has {} × {}, its track has {} × {}", self.t.path.display(), is.0, is.1, coded.0, coded.1);
+        bail!(MediaError::new(Fault::Damaged, why))
     }
     /// A picture in RGB (green where luma would be, blue and red where the colours would): what the file calls black and white is 0 and 1. Codes are exact;
     /// those of a file that leaves room beyond black and white keep it, as half floats.
@@ -196,7 +233,7 @@ impl Intra {
         let picture = {
             let mut g = self.lines.lock();
             let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-            let mut line = g.take(start, sample, || Ok(Line::new(lines::Stream::Soft(soft::Stream::new(&run.codec, run.proto.coded, threads)?), start)))?;
+            let mut line = g.take(start, sample, || Ok(Line::new(lines::Stream::Soft(soft::Stream::new(&run.codec, run.proto.coded, threads, run.bits.sets.first().map(Vec::as_slice))?), start)))?;
             let Line { stream: lines::Stream::Soft(stream), next, kept, from: began, .. } = &mut line else { bail!("a line of another codec") };
             // one that is gone on from is being played: what comes next is under way while this one is finished
             let ahead = if *next == *began && stream.drains() { 0 } else { stream.ahead() };
@@ -209,6 +246,12 @@ impl Intra {
                 if *next <= sample || more {
                     let n = *next;
                     *next += 1;
+                    // (QuickTime Animation of several sample descriptions: the colours of each)
+                    if self.t.runs.len() > 1 {
+                        if let Err(e) = stream.describe(self.t.runs[self.t.run_of(n)].bits.sets.first().map(Vec::as_slice)) {
+                            logw!("media", "sample {n} of {}: {e:#}", self.t.path.display());
+                        }
+                    }
                     match self.t.read(&self.t.samples[n as usize]) {
                         Ok(d) => {
                             if let Err(e) = stream.feed(n, d.bytes()) {
@@ -238,9 +281,11 @@ impl Intra {
             self.lines.count(&mut g);
             picture
         };
-        let Some((p, bad)) = picture else {
+        let Some((mut p, bad)) = picture else {
             bail!(MediaError::new(Fault::Damaged, format!("frame {i} of {} is not there", self.t.path.display())))
         };
+        // (luma and colours have the range that the container says)
+        p.full = if p.rgb { p.full } else { self.t.desc.tags.full_range };
         let mut f = run.proto.frame(p.write(self.threads)?, i, self.t.pts(i), self.t.dur(i))?;
         // (an odd size lies in an even one)
         let (w, h) = (p.width as f32, p.height as f32);
@@ -251,6 +296,8 @@ impl Intra {
         }
         f.color.full_range = if p.rgb { true } else { self.t.desc.tags.full_range };
         f.color.siting = p.siting;
+        // (the file says whether colours are multiplied with it: QuickTime's graphics modes)
+        f.color.premultiplied = p.alpha && self.t.desc.premultiplied;
         f.concealed = bad;
         Ok((f, bad.then_some(Fault::Damaged)))
     }
@@ -288,6 +335,40 @@ impl Intra {
             Ok(())
         })??;
         Ok((run.proto.frame(pb.freeze(), i, self.t.pts(i), self.t.dur(i))?, None))
+    }
+    /// A picture of CineForm.
+    fn cineform(&self, i: i64, sample: u32, d: &[u8]) -> Result<(VideoFrame, Option<Fault>)> {
+        let fault = |e: &pn_cineform::Error| if matches!(e, pn_cineform::Error::Unsupported(_)) { Fault::Decoder } else { Fault::Damaged };
+        let wrong = |e: pn_cineform::Error| anyhow!(MediaError::new(fault(&e), format!("frame {i} of {}: {e}", self.t.path.display())));
+        // a group holds two pictures; its second sample only stands for the second one
+        let group = if pn_cineform::is_second(d) { sample.checked_sub(1) } else { Some(sample) };
+        let kept = self.second.lock().take_if(|(g, _)| pn_cineform::is_second(d) && Some(*g) == group);
+        let p = match kept {
+            Some((_, p)) => p,
+            None => {
+                let at = group.context("the second picture of a group is the first sample")?;
+                let g = if at == sample { None } else { Some(self.t.read(&self.t.samples[at as usize])?) };
+                let mut both = pn_cineform::decode_group(g.as_ref().map_or(d, |g| g.bytes()), self.half, self.threads).map_err(wrong)?;
+                let second = (both.len() == 2).then(|| both.pop()).flatten();
+                match (at == sample, second) {
+                    (true, s) => {
+                        if let Some(s) = s {
+                            *self.second.lock() = Some((at, s));
+                        }
+                        both.swap_remove(0)
+                    }
+                    (false, Some(s)) => s,
+                    (false, None) => return Err(wrong(pn_cineform::Error::Damaged("the sample before the second picture of a group is no group"))),
+                }
+            }
+        };
+        let pb = super::cineform::buffer(&p, self.threads)?;
+        let run = &self.t.runs[self.t.run_of(sample)];
+        let mut f = run.proto.frame(pb.freeze(), i, self.t.pts(i), self.t.dur(i))?;
+        if p.kind == pn_cineform::Kind::Yuv422 {
+            f.color.full_range = self.t.desc.tags.full_range;
+        }
+        Ok((f, None))
     }
     /// An uncompressed picture.
     fn plain(&self, kind: &plain::Kind, i: i64, sample: u32, d: &[u8]) -> Result<(VideoFrame, Option<Fault>)> {
@@ -334,6 +415,15 @@ impl Pictures for Intra {
         }
         if self.t.paired {
             return self.paired(i, sample, d.bytes());
+        }
+        if !pn_cineform::is_second(d.bytes()) {
+            self.sized(i, sample, d.bytes())?;
+        }
+        if j2k(&self.t) {
+            return super::j2c::frame(&self.t, i, sample, d.bytes(), self.half as u8);
+        }
+        if halves(&self.t) {
+            return self.cineform(i, sample, d.bytes());
         }
         // (what is not read is whole all the same)
         let fault = |e: &pn_dnx::Error| if matches!(e, pn_dnx::Error::Unsupported(_) | pn_dnx::Error::UnknownCid(_)) { Fault::Decoder } else { Fault::Damaged };

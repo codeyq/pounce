@@ -109,6 +109,12 @@ pub struct Env {
     pub key: Option<Id>,
     /// The picture of this node is one by itself (`parts`).
     pub keep: Option<Id>,
+    /// From places of the frame to places of the picture that lies there (0..1), for windows that lie on it. None: none does, or there is no picture.
+    pub picture: Option<[f64; 9]>,
+}
+/// Some window of a grade lies on the picture.
+pub(crate) fn on_picture(g: &Grade) -> bool {
+    g.nodes.iter().flat_map(|n| &n.windows).any(|w| w.on_picture > 0.0)
 }
 #[derive(Clone, Default)]
 pub struct Compiled {
@@ -201,7 +207,7 @@ pub fn topo(g: &Grade) -> Vec<&Node> {
 }
 /// `t` is clip-local content time. `space` is the node space. `aspect` = frame width / height.
 pub fn compile(g: &Grade, t: Time, space: ColorSpace, aspect: f32, store: &LutStore) -> Compiled {
-    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None, keep: None }, store)
+    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None, keep: None, picture: None }, store)
 }
 /// Cheap test: can this grade contain neighbourhood work at all?
 pub(crate) fn may_be_staged(g: &Grade, t: Time) -> bool {
@@ -244,6 +250,7 @@ fn looks_around(n: &Node, t: Time) -> i32 {
 }
 /// Largest number of neighbour frames (each side) any active node asks for.
 pub(crate) fn temporal_frames(g: &Grade, t: Time) -> i32 {
+    let g = &*pn_model::edit::compound::flat(g);
     let of = |n: &&Node| match n.kind {
         NodeType::Corrector => Some(looks_around(n, t)),
         NodeType::Fx => Some(crate::fx::reach(&effect_of(n), t)),
@@ -252,12 +259,14 @@ pub(crate) fn temporal_frames(g: &Grade, t: Time) -> i32 {
     topo(g).iter().filter(|n| n.enabled).filter_map(of).max().unwrap_or(0)
 }
 pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled {
+    // (what reaches here is flat already, but for a grade given as it is)
+    let g = &*pn_model::edit::compound::flat(g);
     let mut o = Compiled::default();
     let mut vals = vec![Val::Source];
     let mut map: HashMap<Id, Vid> = HashMap::from([(0, SOURCE)]);
     let order = topo(g);
     let channels = splitter_channels(g, &order);
-    let (space, aspect) = (env.space, env.aspect);
+    let (space, aspect, picture) = (env.space, env.aspect, env.picture);
     for n in &order {
         let n: &Node = n;
         let ch = channels.get(&n.id).copied();
@@ -301,7 +310,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
         let out = match n.kind {
             NodeType::Corrector => {
                 let a = src(0, &mut vals);
-                let (mut u, mut f) = corrector(n, t, space, aspect, store, &mut o);
+                let (mut u, mut f) = corrector(n, t, space, aspect, picture, store, &mut o);
                 if n.params.f(schemas::node(), np::MIX, t) <= 0.0 {
                     let r = passed(a, &mut vals, &mut o);
                     map.insert(n.id, r);
@@ -443,6 +452,8 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 let v = *map.get(n.inputs.first().unwrap_or(&0)).unwrap_or(&SOURCE);
                 passed(v, &mut vals, &mut o)
             }
+            // (none in a flat graph)
+            NodeType::Compound => src(0, &mut vals),
             NodeType::Transform => {
                 let mut v = src(0, &mut vals);
                 if let Some((mut x, aces)) = transform_node(n, t, env, &mut o.warnings) {
@@ -456,7 +467,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                     v = push(&mut vals, Val::Op(PixOp { ty, node, src: vec![v], key: None, n: 1, blend: 0, w: 0 }));
                 }
                 if !n.lut.is_empty() {
-                    let (u, f) = corrector(n, t, space, aspect, store, &mut o);
+                    let (u, f) = corrector(n, t, space, aspect, picture, store, &mut o);
                     if f & fl::LUT != 0 {
                         let node = o.nodes.len() as u32;
                         o.put(u);
@@ -481,7 +492,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 let fx = push(&mut vals, Val::Work(Work::Fx(effect_of(n)), a));
                 // windows and a connected key limit the effect
                 let mut u = NodeU::default_();
-                let mut f = windows(n, t, aspect, &mut u, &mut o);
+                let mut f = windows(n, t, aspect, picture, &mut u, &mut o);
                 if key.is_some() {
                     f |= fl::KEYIN
                 }
@@ -872,7 +883,7 @@ fn perceptual_wheels(g: &dyn Fn(usize) -> [f32; 4], space: ColorSpace, u: &mut N
     u.log_range[3] = 1.0;
     at
 }
-fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore, o: &mut Compiled) -> (NodeU, u32) {
+fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, picture: Option<[f64; 9]>, store: &LutStore, o: &mut Compiled) -> (NodeU, u32) {
     let s = schemas::node();
     let mut u = NodeU::default_();
     let mut f = 0u32;
@@ -933,6 +944,22 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore
             tone.add(if i < 3 { r1[i] } else { r2[i - 3] }, r1[3].max(0.05), i >= 3, wheel(z), z[3].max(0.0));
         }
         let (rs, rh) = (v(np::SHADOWS) / 100.0 * 2.0, v(np::HIGHLIGHTS) / 100.0 * 2.0);
+        // whites and blacks are steps of the same curve
+        let ends = [(v(np::WHITES) / 100.0 * 1.5, 1.9, 1.1, true), (v(np::BLACKS) / 100.0 * 2.0, -3.6, 1.6, false)];
+        if perceptual && zone_table >= 0 {
+            // the wheels have a table of their own: what the ends do to exposure goes into it
+            for (stops, at, half, light) in ends.into_iter().filter(|e| e.0 != 0.0) {
+                let s = zones::Step { at, half, amount: [0.0; 3] };
+                for i in 0..zones::N {
+                    let w = s.weight(zones::FIRST + zones::SPAN * i as f32 / (zones::N - 1) as f32);
+                    o.curves[zone_table as usize + i * 4] += stops * if light { w } else { 1.0 - w }
+                }
+            }
+        } else {
+            for (stops, at, half, light) in ends.into_iter().filter(|e| e.0 != 0.0) {
+                tone.add(at, half, light, [stops; 3], 1.0)
+            }
+        }
         if !tone.is_empty() {
             f |= fl::HDR;
             tone.add(2.25, 1.95, true, [rh; 3], 1.0);
@@ -1059,7 +1086,7 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, store: &LutStore
             u.win[2] = n.params.b(s, np::QUAL_INVERT, t) as u32;
         }
         u.key = [v(np::KEY_GAIN), v(np::KEY_OFFSET), n.params.b(s, np::KEY_INVERT, t) as u8 as f32, v(np::MIX)];
-        f |= windows(n, t, aspect, &mut u, o);
+        f |= windows(n, t, aspect, picture, &mut u, o);
     }
     // (a share of the mix, which may have keys)
     let strength = if n.kind == NodeType::Corrector && !n.lut.is_empty() { (n.params.f(s, np::LUT_INTENSITY, t) / 100.0).clamp(0.0, 1.0) } else { 1.0 };
@@ -1087,12 +1114,12 @@ fn lut_slot(luts: &mut Vec<Tex>, t: Tex) -> Result<usize> {
     luts.push(t);
     Ok(luts.len() - 1)
 }
-fn windows(n: &Node, t: Time, aspect: f32, u: &mut NodeU, o: &mut Compiled) -> u32 {
+fn windows(n: &Node, t: Time, aspect: f32, picture: Option<[f64; 9]>, u: &mut NodeU, o: &mut Compiled) -> u32 {
     let first = o.wins.len() as u32;
     for w in n.windows.iter().filter(|w| !w.disabled) {
         if w.kind == WindowType::Matte {
             matte(w, t, aspect, o)
-        } else if let Some(x) = window(w, t, aspect, &mut o.pts) {
+        } else if let Some(x) = window(w, t, aspect, picture, &mut o.pts) {
             o.wins.push(x)
         }
     }
@@ -1122,7 +1149,11 @@ fn matte(w: &Window, t: Time, aspect: f32, o: &mut Compiled) {
     }
     o.wins.push(u)
 }
-fn window(w: &Window, t: Time, aspect: f32, pts: &mut Vec<[f32; 2]>) -> Option<WinU> {
+fn window(w: &Window, t: Time, aspect: f32, picture: Option<[f64; 9]>, pts: &mut Vec<[f32; 2]>) -> Option<WinU> {
+    let picture = picture.filter(|_| w.on_picture > 0.0).map(Mat3);
+    let aspect = if picture.is_some() { w.on_picture } else { aspect };
+    // (where a photo fills the frame there is nothing to be found back)
+    let picture = picture.filter(|m| (0..9).any(|i| (m.0[i] / m.0[8] - Mat3::ID.0[i]).abs() > 1e-6));
     let s = schemas::window();
     let p = &w.params;
     let (c, sz, soft) = (p.v2(s, wp::CENTER, t), p.v2(s, wp::SIZE, t), p.get(s, wp::SOFTNESS, t));
@@ -1164,11 +1195,23 @@ fn window(w: &Window, t: Time, aspect: f32, pts: &mut Vec<[f32; 2]>) -> Option<W
     }
     // tilted by tracking: from where it is seen to where shift, size and angle alone have it
     let tracked = pn_vision::geom::Tracked::of(w, t, aspect as f64);
-    if let Some(m) = tracked.warp(aspect as f64) {
+    let tilted = tracked.warp(aspect as f64).map(|m| {
         let back = m.inverse();
         let c = [(tracked.center[0] + tracked.pose.pos[0]) / aspect as f64, tracked.center[1] + tracked.pose.pos[1], 1.0];
         let k = back.apply(m.apply(c))[2];
-        let v = back.0.map(|x| (x / k) as f32);
+        Mat3(back.0.map(|x| x / k))
+    });
+    // of the picture: from the frame onto it (one before it in front of the camera, where its middle is seen)
+    let back = match (tilted, picture) {
+        (t, Some(p)) => {
+            let k = p.inverse().apply([0.5, 0.5, 1.0])[2];
+            let p = Mat3(p.0.map(|x| x * k));
+            Some(t.map_or(p, |t| t.mul(&p)))
+        }
+        (t, None) => t,
+    };
+    if let Some(back) = back {
+        let v = back.0.map(|x| x as f32);
         if v.iter().all(|x| x.is_finite()) {
             u.a[2] |= (pts.len() as u32 + 1) << 1;
             pts.extend([[v[0], v[1]], [v[2], v[3]], [v[4], v[5]], [v[6], v[7]], [v[8], 0.0]])

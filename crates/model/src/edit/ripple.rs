@@ -113,6 +113,15 @@ pub(crate) fn report(r: RippleReport) {
         }
     })
 }
+/// What was said of the tracks of a timeline does not hold any more (a gapless one, which is settled behind the edit).
+pub(crate) fn forget(s: &Sequence) {
+    SCOPE.with(|x| {
+        if let Some(x) = &mut *x.borrow_mut() {
+            x.1.moved.retain(|m| s.track(m.track).is_none());
+            x.1.stayed.retain(|t| s.track(*t).is_none());
+        }
+    })
+}
 
 /// What begins at or after `at` moves by `d`; the edit's own tracks have points of their own.
 #[derive(Clone)]
@@ -723,6 +732,7 @@ impl Ed<'_> {
     }
     pub(crate) fn shift_clips(&mut self, moves: Vec<(Tr, Moves)>) -> Result<()> {
         self.check_locked_partners(moves.iter().flat_map(|(tr, m)| m.iter().map(|m| (*tr, m.0))))?;
+        super::gapless::rippled();
         for (tr, m) in moves {
             let Some(last) = m.last() else { continue };
             let moved = RippleMoved { track: self.t(tr).id, by: last.1, clips: m.len() };

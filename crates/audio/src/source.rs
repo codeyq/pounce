@@ -160,6 +160,10 @@ pub(crate) fn announce(
         for c in t.clips.iter().filter(|c| c.enabled && c.start < range.1 && c.end() > range.0) {
             let (a, b) = (c.source_time(range.0.max(c.start)), c.source_time(range.1.min(c.end())));
             let (a, b) = (a.min(b), a.max(b));
+            // what is put into the sound field plays through decoders, which are made ahead
+            if crate::plan::put_into_field(p, c) {
+                crate::sound_field::prepare(crate::field::MAX_ORDER, rate)
+            }
             match c.kind {
                 ClipKind::Media => {
                     for m in p.media_item(c.media).into_iter().flat_map(|m| m.info.streams(c.stream).into_iter().filter_map(|s| assets.get(m, s, rate))) {
@@ -189,6 +193,14 @@ pub fn prepare(p: &Project, s: &Sequence, range: (Time, Time), rate: u32, assets
     }
     let mut need = vec![];
     announce(p, s, None, range, rate, &Only(assets, may), 0, &mut need);
+    // decoders of sound fields are made ahead, not by the first block that plays one
+    for m in p.media.values() {
+        for s in 0..m.info.audio.len() as u32 {
+            if let Some((order, _)) = crate::sound_field::field_of(m, s) {
+                crate::sound_field::prepare(order, rate)
+            }
+        }
+    }
     for (a, from, to) in need {
         if a.ready() < to.min(a.frames()) {
             a.read(from.max(0), &mut vec![0.0; a.channels().max(1) as usize])
@@ -505,6 +517,18 @@ pub fn channel_map(channels: usize, mode: u8, layout: &str) -> ChannelMap {
     }
 }
 impl ChannelMap {
+    /// What goes to the left and the right from every channel, of interleaved frames.
+    pub fn apply_matrix(m: &[[f32; 2]], x: &[f32], channels: usize, l: &mut [f32], r: &mut [f32]) {
+        for ((l, r), f) in l.iter_mut().zip(r.iter_mut()).zip(x.chunks_exact(channels)) {
+            let (mut a, mut b) = (0.0, 0.0);
+            for (v, g) in f.iter().zip(m) {
+                a += v * g[0];
+                b += v * g[1];
+            }
+            *l = a;
+            *r = b;
+        }
+    }
     /// Interleaved source frames to planar stereo.
     pub fn apply(&self, x: &[f32], channels: usize, l: &mut [f32], r: &mut [f32]) {
         let n = l.len().min(r.len());
@@ -533,17 +557,7 @@ impl ChannelMap {
                     }
                 }
             }
-            ChannelMap::Matrix(m) => {
-                for ((l, r), f) in l.iter_mut().zip(r.iter_mut()).zip(x.chunks_exact(channels)) {
-                    let (mut a, mut b) = (0.0, 0.0);
-                    for (v, g) in f.iter().zip(m) {
-                        a += v * g[0];
-                        b += v * g[1];
-                    }
-                    *l = a;
-                    *r = b;
-                }
-            }
+            ChannelMap::Matrix(m) => ChannelMap::apply_matrix(m, x, channels, l, r),
         }
     }
 }

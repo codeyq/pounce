@@ -79,7 +79,7 @@ pub(super) fn read(app: &App, a: &Args) -> Result<Out> {
             let path = scripts().join(format!("{name}.pouncenode"));
             ensure!(a.bool("overwrite") == Some(true) || !path.exists(), "the library has a node '{name}'; overwrite=true replaces it");
             std::fs::create_dir_all(scripts())?;
-            write_atomic(&path, text.as_bytes())?;
+            write_own(&path, text.as_bytes(), Taken::said(a.bool("overwrite") == Some(true)))?;
             Ok(json!({"script": name, "path": path}).into())
         }
         "cache" => {

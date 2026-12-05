@@ -11,7 +11,7 @@ pub const VIDEO_EXT: &[&str] = &[
 ];
 pub const AUDIO_EXT: &[&str] = &["wav", "aif", "aiff", "mp3", "m4a", "aac", "flac", "caf", "ogg", "oga", "opus", "ac3", "eac3", "ec3", "au", "m4b", "bwf"];
 pub const IMAGE_EXT: &[&str] =
-    &["png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "exr", "dpx", "cin", "gif", "apng", "webp", "bmp", "psd", "psb", "svg", "lottie", "avif", "jp2", "jxl", "tga", "hif", "dng", "nef", "nrw", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl"];
+    &["png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "exr", "dpx", "cin", "gif", "apng", "webp", "bmp", "psd", "psb", "svg", "lottie", "avif", "jp2", "j2c", "j2k", "jph", "jhc", "jxl", "tga", "hif", "dng", "nef", "nrw", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl"];
 /// Documents that are pictures when somebody asks for them: not everything that lies in a folder of footage.
 pub const PAGE_EXT: &[&str] = &["pdf", "ai"];
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -135,6 +135,10 @@ pub fn facts_as(m: &MediaItem, f: &Path, how: Pictures) -> Result<MediaInfo> {
     x.set_turn(m.decode.turn);
     if let Some(t) = m.decode.start_tc {
         x.set_start_tc(Some((t, m.info.drop_frame)));
+        // at the rate that was set with it where the file says none (time code in the sound, media_analyze op=ltc)
+        if x.info.tc_rate.is_none() {
+            x.info.tc_rate = m.info.tc_rate
+        }
     }
     for w in pn_model::load::settle_media(&mut x) {
         logw!("media", "{}: {w}", f.display())

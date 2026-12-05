@@ -24,8 +24,16 @@ pub enum Method {
 pub fn method(p: &ParamSet) -> Method {
     let s = pn_model::schemas::audio_fx("voice_isolation");
     let want = s.map_or(0.0, |s| p.float(s, "method", pn_base::Time::ZERO)).round() as u32;
-    // playback never waits for a first look at the unit (`au::load_known` sees to it ahead); a render does
-    let known = || crate::au::known(APPLE).or_else(|| if crate::au::fx::is_realtime() { None } else { crate::au::probe(APPLE, false).ok() });
+    // playback never waits for a first look at the unit (whoever adds the effect sees to it ahead; else it is looked at beside what plays); a render does
+    let known = || {
+        crate::au::known(APPLE).or_else(|| {
+            if !crate::au::fx::is_realtime() {
+                return crate::au::probe(APPLE, false).ok();
+            }
+            crate::au::look_beside(APPLE);
+            None
+        })
+    };
     let apple = || crate::au::available() && installed() && known().is_some_and(|k| k.problem.is_empty());
     if want != 2 && apple() { Method::Apple } else { Method::Spectral }
 }

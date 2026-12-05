@@ -6,7 +6,7 @@ use pn_media::{Image, NewPixelBuffer, PixelBuffer};
 /// Which codes a picture is written with.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Levels {
-    /// Black to white in 64..940 (10 bits), nothing beyond.
+    /// Black to white in 64..940 (10 bits), nothing beyond, unless the picture has a legal range that reaches farther (`Tex::beyond`).
     Video,
     /// The same, with what lies below black and above white where there are codes for it (4..1019).
     VideoExtended,
@@ -15,6 +15,7 @@ pub enum Levels {
 /// Convert a display-encoded composite into the Y'CbCr planes of an encoder pixel buffer (8/10-bit 4:2:0 / 4:2:2 / 4:4:4).
 pub fn to_pixel_buffer(cmd: &mut Cmd, src: &Tex, dst: &NewPixelBuffer, matrix: u16, levels: Levels, dither_seed: u32) -> Result<()> {
     let full = levels == Levels::Full;
+    let extended = levels == Levels::VideoExtended || levels == Levels::Video && src.beyond();
     let f = dst.format().to_be_bytes();
     let (cw, ch, bits) = match &f {
         b"420v" | b"420f" | b"v0a8" => (2, 2, 8u32),
@@ -47,7 +48,7 @@ pub fn to_pixel_buffer(cmd: &mut Cmd, src: &Tex, dst: &NewPixelBuffer, matrix: u
     let u = YuvU {
         m: [rows(0), rows(1), rows(2)],
         // the first usable code
-        off: [yo as f32, co as f32, co as f32, if levels == Levels::VideoExtended { s as f32 } else { 0.0 }],
+        off: [yo as f32, co as f32, co as f32, if extended { s as f32 } else { 0.0 }],
         scale: [ys as f32, cs as f32, z as f32, max as f32],
         a: [cw, ch, if cw == 1 { 1 } else { 0 }, dither_seed],
         noise: [lx, ly, qx, qy],
@@ -81,27 +82,74 @@ pub fn warm() -> Result<()> {
 }
 /// Blocking readback of a composite to f32 RGBA.
 pub fn read_image(q: &Queue, src: &Tex, color_space: &str) -> Result<Image> {
-    let (w, h) = (src.width(), src.height());
-    let b = q.buffer(w as usize * h as usize * bytes_per_pixel(src.format()));
-    let mut cmd = q.cmd("readback");
-    cmd.copy_to_buffer(src, &b);
-    cmd.commit().wait()?;
-    let n = w as usize * h as usize;
-    let px = match src.format() {
-        Fmt::RGBA16Float => b.read::<[half::f16; 4]>(0, n).into_iter().map(|p| p.map(|x| x.to_f32())).collect(),
-        Fmt::RGBA32Float => b.read::<[f32; 4]>(0, n),
-        Fmt::RGBA8Unorm => b.read::<[u8; 4]>(0, n).into_iter().map(|p| p.map(|x| x as f32 / 255.0)).collect(),
-        Fmt::BGRA8Unorm => b.read::<[u8; 4]>(0, n).into_iter().map(|p| [p[2], p[1], p[0], p[3]].map(|x| x as f32 / 255.0)).collect(),
-        Fmt::BGR10A2Unorm => b
-            .read::<u32>(0, n)
-            .into_iter()
-            .map(|p| {
-                [(p >> 20 & 1023) as f32 / 1023.0, (p >> 10 & 1023) as f32 / 1023.0, (p & 1023) as f32 / 1023.0, (p >> 30) as f32 / 3.0]
-            })
-            .collect(),
-        f => bail!("cannot read back {f:?}"),
-    };
+    read_part(q, src, color_space, [0, 0, src.width(), src.height()])
+}
+/// Bytes that are held of the way to a photo beside what its next step needs (`Cmd::thrifty`).
+const HELD: u64 = 256 << 20;
+/// What is read at a time: a photo of 60 megapixels would be there three times otherwise, as a texture, on its way, and as it was read.
+const ON_ITS_WAY: usize = 64 << 20;
+/// The same of a part of it (left, top, width, height).
+pub fn read_part(q: &Queue, src: &Tex, color_space: &str, part: [u32; 4]) -> Result<Image> {
+    let [_, _, w, h] = part;
+    let mut px = vec![[0f32; 4]; w as usize * h as usize];
+    rows(q, src, part, &mut |from, n, b| taken(b, src.format(), &mut px[from * w as usize..(from + n) * w as usize]))?;
     Ok(Image { w, h, px, color_space: color_space.into() })
+}
+/// The same for who needs some rows at a time: `take` gets the number of the first one, and their pixels.
+pub fn read_rows(q: &Queue, src: &Tex, part: [u32; 4], take: &mut dyn FnMut(usize, &[[f32; 4]])) -> Result<()> {
+    let mut px = vec![];
+    rows(q, src, part, &mut |from, n, b| {
+        px.resize(n * part[2] as usize, [0f32; 4]);
+        taken(b, src.format(), &mut px)?;
+        take(from, &px);
+        Ok(())
+    })
+}
+/// Rows of a texture on their way out: which is the first, how many, and where they are.
+fn rows(q: &Queue, src: &Tex, [x, y, w, h]: [u32; 4], take: &mut dyn FnMut(usize, usize, &Buf) -> Result<()>) -> Result<()> {
+    let row = w as usize * bytes_per_pixel(src.format());
+    let rows = (ON_ITS_WAY / row.max(1)).clamp(1, h.max(1) as usize);
+    let parts = (h as usize).div_ceil(rows);
+    let n = |k: usize| rows.min(h as usize - k * rows);
+    // (one is on its way while another one is taken over)
+    let bufs: Vec<Buf> = (0..parts.min(2)).map(|_| q.buffer(rows * row)).collect();
+    let copy = |k: usize| {
+        let mut cmd = q.cmd("readback");
+        cmd.copy_part_to_buffer(src, [x, y + (k * rows) as u32, w, n(k) as u32], &bufs[k % 2]);
+        cmd.commit()
+    };
+    let mut next = (parts > 0).then(|| copy(0));
+    for k in 0..parts {
+        let now = next.take();
+        next = (k + 1 < parts).then(|| copy(k + 1));
+        now.map_or(Ok(Default::default()), |f| f.wait())?;
+        take(k * rows, n(k), &bufs[k % 2])?
+    }
+    Ok(())
+}
+/// Pixels of a buffer as floats.
+fn taken(b: &Buf, f: Fmt, out: &mut [[f32; 4]]) -> Result<()> {
+    fn each<T: bytemuck::Pod + Sync>(b: &Buf, out: &mut [[f32; 4]], of: impl Fn(&T) -> [f32; 4] + Sync) {
+        let n = out.len();
+        b.view::<T, _>(0, n, |v| {
+            let threads = if n < 1 << 20 { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()).min(6) };
+            let each = n.div_ceil(threads).max(1);
+            let one = |(v, o): (&[T], &mut [[f32; 4]])| v.iter().zip(o).for_each(|(v, o)| *o = of(v));
+            if threads == 1 {
+                return one((v, out));
+            }
+            std::thread::scope(|s| v.chunks(each).zip(out.chunks_mut(each)).for_each(|x| drop(s.spawn(|| one(x)))))
+        })
+    }
+    match f {
+        Fmt::RGBA16Float => each::<[half::f16; 4]>(b, out, |p| p.map(|x| x.to_f32())),
+        Fmt::RGBA32Float => each::<[f32; 4]>(b, out, |p| *p),
+        Fmt::RGBA8Unorm => each::<[u8; 4]>(b, out, |p| p.map(|x| x as f32 / 255.0)),
+        Fmt::BGRA8Unorm => each::<[u8; 4]>(b, out, |p| [p[2], p[1], p[0], p[3]].map(|x| x as f32 / 255.0)),
+        Fmt::BGR10A2Unorm => each::<u32>(b, out, |p| [(p >> 20 & 1023) as f32 / 1023.0, (p >> 10 & 1023) as f32 / 1023.0, (p & 1023) as f32 / 1023.0, (p >> 30) as f32 / 3.0]),
+        f => bail!("cannot read back {f:?}"),
+    }
+    Ok(())
 }
 /// Render a plan to a CPU image synchronously (stills, MCP frames, tests).
 pub fn render_image(q: &Queue, plan: &Plan, frames: &dyn Frames) -> Result<(Image, RenderInfo)> {
@@ -110,9 +158,29 @@ pub fn render_image(q: &Queue, plan: &Plan, frames: &dyn Frames) -> Result<(Imag
 /// The same in a target of this format. Half floats hold 11 bits: between 0.5 and 1 they are up to a quarter of a step of 10 bits off what was worked out,
 /// and 16 steps of 16 bits; with `RGBA32F` files of 16 bits have the codes that they should.
 pub fn render_image_in(q: &Queue, plan: &Plan, frames: &dyn Frames, format: Fmt) -> Result<(Image, RenderInfo)> {
+    render_part_in(q, plan, frames, format, [0, 0, plan.opts.w, plan.opts.h])
+}
+/// The same, and only a part of it is read (left, top, width, height).
+pub fn render_part_in(q: &Queue, plan: &Plan, frames: &dyn Frames, format: Fmt, part: [u32; 4]) -> Result<(Image, RenderInfo)> {
+    let (t, info) = render_texture(q, plan, frames, format, false)?;
+    Ok((read_part(q, &t, space_of(plan), part)?, info))
+}
+/// The colour space that a picture of this plan is in.
+pub fn space_of(plan: &Plan) -> &str {
+    plan.opts.output.as_deref().unwrap_or(&plan.project.color.output)
+}
+/// Draws a plan and waits for it: for who reads it (`read_part`) when the frames that it is made of are gone. `thrifty`: it is large, and made for a file.
+pub fn render_texture(q: &Queue, plan: &Plan, frames: &dyn Frames, format: Fmt, thrifty: bool) -> Result<(Tex, RenderInfo)> {
     let t = q.texture(plan.opts.w, plan.opts.h, format);
     let mut cmd = q.cmd("render_image");
+    if thrifty {
+        cmd.thrifty(HELD)
+    }
     let info = Renderer::global().render(&mut cmd, plan, frames, &t, q)?;
     cmd.commit().wait()?;
-    Ok((read_image(q, &t, plan.opts.output.as_deref().unwrap_or(&plan.project.color.output))?, info))
+    if thrifty {
+        // (what it went through on its way)
+        q.shrink_pool(HELD)
+    }
+    Ok((t, info))
 }

@@ -244,7 +244,7 @@ pub fn open(s: &mut Session, ui: &mut Ui, o: &Obj) {
 fn bring(s: &mut Session, ui: &mut Ui, o: &Obj, tool: &str, mut a: Value) -> Option<Value> {
     let verb = crate::verbs::object::put(o);
     let what = match s.target_clips().as_slice() {
-        [c] if tool != "place" => format!("{verb} · {} · {}", name(s, o), c.name),
+        [c] if tool != "place" => format!("{verb} · {} · {}", name(s, o), crate::objects::clip_name(c)),
         _ => format!("{verb} · {}", name(s, o)),
     };
     a["label"] = json!(what);

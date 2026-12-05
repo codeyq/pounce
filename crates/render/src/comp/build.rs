@@ -18,6 +18,10 @@ mod more;
 mod stream;
 #[path = "space.rs"]
 mod space;
+#[path = "flow_nodes.rs"]
+mod flow_nodes;
+#[path = "deep_nodes.rs"]
+mod deep_nodes;
 
 /// A node of a graph inside of the composition (0) or of one of its groups, at a time.
 type Key = (usize, Id, Time);
@@ -64,6 +68,11 @@ struct Build<'a, 'p> {
     echo_at: Vec<Time>,
     /// Values of nodes whose pictures are kept on disk.
     disk: HashSet<Vid>,
+    /// What deep nodes make (`deep_nodes`), and the pictures that colour their samples.
+    deeps: HashMap<Key, Arc<super::deep::D>>,
+    deep_colours: Vec<Vid>,
+    /// What there is beside frames that are repaired (`flow_nodes`).
+    repairs: HashMap<Key, Option<[flow_nodes::Side; 2]>>,
 }
 /// The same object for equal grades: what is baked for a grade (curves, LUTs, shaders) is kept by its object.
 fn shared(g: Grade) -> Arc<Grade> {
@@ -137,6 +146,9 @@ impl Plan {
             seed,
             echo_at: vec![],
             disk: HashSet::new(),
+            deeps: HashMap::new(),
+            deep_colours: vec![],
+            repairs: HashMap::new(),
         }
     }
     /// `title`: the title that the graph's only node is.
@@ -194,7 +206,7 @@ impl Plan {
         }
         let ir = std::mem::take(&mut b.ir);
         let disk = std::mem::take(&mut b.disk);
-        CompPlan { name: g.name.clone(), ir, out, space: of.space, warnings, fx: of.fx.map(|f| f.id), disk }
+        CompPlan { name: g.name.clone(), ir, out, space: of.space, warnings, fx: of.fx.map(|f| f.id), disk, made_for: seed }
     }
 }
 impl<'a> Build<'a, '_> {
@@ -307,8 +319,11 @@ impl<'a> Build<'a, '_> {
                 _ => vec![],
             };
         }
-        if n.kind.starts_with("time.") || n.kind == "shape.replicate" {
+        if n.kind.starts_with("time.") || n.kind.starts_with("flow.") || n.kind == "shape.replicate" {
             let p = self.params(n, t).into_owned();
+            if n.kind == "flow.repair" {
+                return self.repair_asked(k, n, p.text("frames")).into_iter().filter(|x| n.input(x.0) != 0).map(|(port, t)| (scope, n.input(port), t)).collect();
+            }
             if let Some(v) = self.asked(n, &p, t) {
                 return v.into_iter().filter(|x| n.input(x.0) != 0).map(|(port, t)| (scope, n.input(port), t)).collect();
             }
@@ -519,17 +534,7 @@ impl<'a> Build<'a, '_> {
         if self.of.fx.is_none() {
             return self.empty();
         }
-        if t == self.user.ct || self.of.echo {
-            return self.ir.push(Op::Input(None), &[], &[], false, self.frame);
-        }
-        let dt = if self.user.speed.abs() < 1e-9 { Time::ZERO } else { (t - self.user.ct).mul_f64(1.0 / self.user.speed) };
-        // whole frames of the timeline
-        let rate = self.plan.seq.rate;
-        let n = rate.to_frame_round(dt);
-        let tl = self.of.seq_t + rate.from_frame(n.abs()) * n.signum();
-        if n == 0 || tl < Time::ZERO {
-            return self.ir.push(Op::Input(None), &[], &[], false, self.frame);
-        }
+        let Some(tl) = self.input_time(t) else { return self.ir.push(Op::Input(None), &[], &[], false, self.frame) };
         let i = match self.echo_at.iter().position(|x| *x == tl) {
             Some(i) => i,
             None => {
@@ -540,6 +545,22 @@ impl<'a> Build<'a, '_> {
             }
         };
         self.ir.push(Op::Input(Some(i)), &[], &[], false, self.frame)
+    }
+    /// The time of the timeline whose picture of the clip a moment of the composition shows; None: that of now.
+    fn input_time(&self, t: Time) -> Option<Time> {
+        if t == self.user.ct || self.of.echo {
+            return None;
+        }
+        let dt = if self.user.speed.abs() < 1e-9 { Time::ZERO } else { (t - self.user.ct).mul_f64(1.0 / self.user.speed) };
+        // whole frames of the timeline
+        let rate = self.plan.seq.rate;
+        let n = rate.to_frame_round(dt);
+        let tl = self.of.seq_t + rate.from_frame(n.abs()) * n.signum();
+        (n != 0 && tl >= Time::ZERO).then_some(tl)
+    }
+    /// Which frame of its source the clip shows then.
+    fn input_frame(&self, t: Time) -> Option<i64> {
+        crate::fx::repair::source_frame(&self.plan.project, &self.plan.seq, self.of.clip, self.input_time(t).unwrap_or(self.of.seq_t))
     }
     /// A swatch as light of the composition, premultiplied.
     fn swatch(&self, c: [f32; 4]) -> Row {
@@ -561,17 +582,7 @@ impl<'a> Build<'a, '_> {
             }
             return self.empty();
         };
-        let end = match m.info.is_still() {
-            true => None,
-            false => m
-                .info
-                .video
-                .get(n.stream as usize)
-                .or(m.info.video.first())
-                .map(|v| if v.duration.0 > 0 { v.duration } else { v.rate.from_frame(v.frames) })
-                .filter(|d| d.0 > 0),
-        };
-        let Some(at) = load_time(n, p, t, end) else { return self.empty() };
+        let Some(at) = load_time(n, p, t, media_end(&m, n.stream)) else { return self.empty() };
         let clip = Clip { kind: ClipKind::Media, media: m.id, stream: n.stream, ..self.still_clip(at) };
         let Some(mut l) = self.plan.layer_at(self.tr, &Arc::new(clip), Time::ZERO, self.of.depth, true, None) else { return self.empty() };
         if matches!(l.content, Content::Offline) {
@@ -1178,6 +1189,16 @@ impl<'a> Build<'a, '_> {
                 self.limited(first, r, mask)
             }
             other => {
+                if let Some(v) = self.flows(k, n, &kind, &p, mask) {
+                    return v;
+                }
+                if let Some(v) = self.deeps_of(k, n, &kind, &p, mask) {
+                    return v;
+                }
+                // (what a saver writes is what comes into it: `comp op=write`)
+                if other == "saver" {
+                    return self.image(k, n, 0);
+                }
                 if let Some(v) = self.more(k, n, &kind, &p, &set, mask) {
                     return v;
                 }
@@ -1811,6 +1832,11 @@ fn corners(w: f64, h: f64, p: &P) -> Option<Mat3> {
     (det.abs() > 1e-9).then_some(m)
 }
 /// Time in a source that a loader shows; None: nothing.
+/// How long a recording is; None: it has no end.
+fn media_end(m: &MediaItem, stream: u32) -> Option<Time> {
+    let v = m.info.video.get(stream as usize).or(m.info.video.first()).filter(|_| !m.info.is_still())?;
+    Some(if v.duration.0 > 0 { v.duration } else { v.rate.from_frame(v.frames) }).filter(|d| d.0 > 0)
+}
 fn load_time(n: &CompNode, p: &P, t: Time, end: Option<Time>) -> Option<Time> {
     let speed = p.f("speed") as f64;
     let mut at = n.src_in + Time::from_secs(p.f("start") as f64) + t.mul_f64(speed);

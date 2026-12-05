@@ -288,6 +288,12 @@ fn marker(m: &Marker, at: Time, rate: FrameRate) -> Value {
     if let Some(c) = &m.chapter {
         own["chapter"] = json!(c)
     }
+    if let Some(c) = &m.cue {
+        own["cue"] = json!(c)
+    }
+    if !m.shapes.is_empty() {
+        own["shapes"] = json!(m.shapes)
+    }
     let mut v = json!({
         "OTIO_SCHEMA": "Marker.2",
         "metadata": {NS: own},

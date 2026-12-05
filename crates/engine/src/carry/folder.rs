@@ -59,7 +59,7 @@ pub fn archive(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written
         w.go()?;
         let at = inside(&stage.dir, &c.item.path)?;
         let dir = at.parent().context("no folder")?;
-        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        pn_base::ground::folder(dir)?;
         let name = file_name(&c.item.path);
         let start = done;
         let mut item = c.item.clone();
@@ -274,7 +274,7 @@ pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Re
         w.go()?;
         let (from, at) = (inside(dir, &f.path)?, inside(&stage.dir, &f.path)?);
         let d = at.parent().context("no folder")?;
-        std::fs::create_dir_all(d).with_context(|| format!("cannot create {}", d.display()))?;
+        pn_base::ground::folder(d)?;
         let x = match std::fs::metadata(&from) {
             Ok(x) => x,
             Err(e) => {

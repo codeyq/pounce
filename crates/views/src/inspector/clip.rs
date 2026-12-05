@@ -135,7 +135,10 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             if p.index("generator").is_some() {
                 g.plain_group(ui, s, p, "generator", Head::new("clip/generator"));
                 if let Some(k) = objs.first().and_then(|o| s.clip_of(o)).map(|c| c.generator.clone()) {
-                    g.undrawn(ui, &k)
+                    g.undrawn(ui, &k);
+                    let same = |o: &&Obj| s.clip_of(o).is_some_and(|c| c.generator == k);
+                    let of: Vec<String> = objs.iter().filter(same).filter_map(|o| Some(format!("generator:{}", s.clip_of(o)?.id))).collect();
+                    fx::presses(g, ui, s, (&k, pn_model::plug::Kind::Generator), &of, schemas::generator(&k).map_or(&k, |s| s.en))
                 }
             }
         }
@@ -297,7 +300,7 @@ fn stretches(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &Clip) {
         let d = ParamDesc { name: &name, unit: "%", decimals: Some(1), min: 1.0, max: 10_000.0, smin: 1.0, smax: 400.0, help: &help, ..ParamDesc::float(&id, "").def(100.0) };
         // (backwards it is as fast: a stretch keeps its direction)
         let v = ParamVal { addr: &addr, reason: reason.as_deref(), ..ParamVal::scalar((speed.abs() * 100.0) as f32) };
-        let label = format!("{name} · {}", c.name);
+        let label = format!("{name} · {}", crate::objects::clip_name(c));
         // its beginning does not move when it is made faster or slower
         let at = on(a.max(from)).secs();
         let args = |x: f32| json!({"op": "stretch", "clip": format!("clip:{}", c.id), "at": at, "percent": (x as f64 * 10.0).round() / 10.0});
@@ -361,7 +364,7 @@ fn stabilisation(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, own
 }
 fn sound_sections(g: &mut Grid, ui: &mut Ui, s: &mut Session, snd: Option<&mut Params>, own: Option<&mut Params>, audio: &[Obj], only: bool) {
     let Some(Obj::Clip(lead)) = audio.first().cloned() else { return };
-    let name = s.seq().and_then(|q| q.find(lead)).map(|(t, _, c)| trf("clip.linked_sound", &[("name", &format!("{} {}", s.seq().map(|q| q.track_label(t.id)).unwrap_or_default(), c.name))])).unwrap_or_default();
+    let name = s.seq().and_then(|q| q.find(lead)).map(|(t, _, c)| trf("clip.linked_sound", &[("name", &format!("{} {}", s.seq().map(|q| q.track_label(t.id)).unwrap_or_default(), crate::objects::clip_name(c)))])).unwrap_or_default();
     let note = if only { "" } else { name.as_str() };
     let clips: Vec<ClipRef> = audio.iter().filter_map(|o| if let Obj::Clip(i) = o { s.clip_ref(*i).cloned() } else { None }).filter(|c| crate::audio::section::audible(&s.f.p, c)).collect();
     let (mut snd, mut own) = (snd, own);
@@ -382,6 +385,11 @@ fn sound_sections(g: &mut Grid, ui: &mut Ui, s: &mut Session, snd: Option<&mut P
                 crate::audio::section::repair(ui, s, &clips, &addrs);
             }
         });
+    }
+    // a recording of a sound field: how it is turned; any other sound: where it is in one
+    if let Some(p) = snd.as_deref_mut().filter(|p| !clips.is_empty() && p.groups().contains(&"field")) {
+        let used = clips.iter().any(|c| pn_audio::recorded_field(&s.f.p, c) || pn_audio::put_into_field(&s.f.p, c));
+        g.plain_group(ui, s, p, "field", Head { closed: !used, ..Head::new("clip/field") });
     }
     if let Some(p) = own {
         let curves = snd;

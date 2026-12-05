@@ -14,6 +14,7 @@ mod lens;
 pub(super) mod lips;
 pub mod live;
 pub(super) mod look;
+pub(super) use mask::in_photos as masks_of_photos;
 mod mask;
 pub(super) mod mend;
 pub(super) mod privacy;
@@ -38,8 +39,13 @@ pub(super) fn tools() -> Vec<ToolDef> {
             schema: || obj(json!({"clip": st("Clip."), "subject": en(&["people", "each_person", "objects", "depth", "sky", "faces"], "Everybody in one mask, one mask per person, one per thing, how near everything is (guessed), the sky, or (make) the points of faces (default people)."), "text": st("object: what is to be found, by its name."), "radius": num("paint: half the width of the brush, heights of the frame (default 0.02)."), "soft": num("paint: soft share of it, 0..1 (default 0.5)."), "erase": boolean("paint: takes away."), "at": time_s(), "point": nums("x, y from 0 to 1 of the frame."), "from": time_s(), "to": time_s(), "handles": dur_s("Analysed before and after (default 0)."), "target": st("Node that gets the window."), "shape": st("Window of a node: outline (default), circle, linear; of an effect: ellipse, rectangle, path, face, or the id of an outline."), "points": json!({"type": "array", "items": {"type": ["array", "object"]}, "description": "Outline: [x, y], or {p, in, out, feather}."}), "smooth": boolean("Smooth handles through the points."), "op_with": en(&["add", "subtract", "intersect", "exclude"], "How an outline joins those before it."), "invert": boolean("Invert."), "opacity": num("0..1"), "feather": nums("Soft band inside, outside (px@1080)."), "expand": num("Wider, below 0 narrower (px@1080)."), "enabled": boolean("The outline has an effect."), "key": boolean("Keep the points as a keyed state at at."), "values": free("op=place."), "size": int("Longest side of the masks, default 960."), "files": strs("Mask files."), "timeline": tl_s()})), run: mask::run }.into(),
     ]
 }
+/// The picture of a photo, upright, as it is seen without its grade.
+pub(super) fn picture_of_photo(m: &Arc<MediaItem>, side: u32) -> Result<pn_vision::frames::Picture> {
+    let f = Footage::seen(m, 0)?;
+    pn_vision::frames::grab(&f.src, 0, &pn_vision::frames::Want::picture(side, f.view()))?.picture.with_context(|| format!("'{}' has no picture", m.name))
+}
 /// Points as [[x, y], …].
-fn pairs(d: &str) -> Value {
+pub(super) fn pairs(d: &str) -> Value {
     json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": d})
 }
 fn points(a: &Args, k: &str) -> Result<Vec<P2>> {
@@ -72,6 +78,11 @@ impl Footage {
     /// Its own decoder: the one of the viewer keeps its place.
     fn open(m: &Arc<MediaItem>, stream: u32) -> Result<Footage> {
         ensure!(m.info.has_video() && !m.info.is_still(), "'{}' has no moving picture", m.name);
+        Footage::seen(m, stream)
+    }
+    /// A photo too: for what is found in every picture by itself.
+    fn seen(m: &Arc<MediaItem>, stream: u32) -> Result<Footage> {
+        ensure!(m.info.has_video(), "'{}' has no picture", m.name);
         ensure!(!m.offline, "'{}' is offline; relink it with media_relink", m.name);
         let o = pn_media::OpenOptions { downscale: 0, decode: m.source(), ..Default::default() };
         let src = pn_media::open_video(std::path::Path::new(&m.path), stream, o).with_context(|| m.path.clone())?;
@@ -147,12 +158,19 @@ struct Shot {
 }
 impl Shot {
     fn open(app: &App, seq: &SequenceRef, id: Id) -> Result<Shot> {
+        Shot::of(app, seq, id, Footage::open)
+    }
+    /// A clip of a photo too.
+    fn seen(app: &App, seq: &SequenceRef, id: Id) -> Result<Shot> {
+        Shot::of(app, seq, id, Footage::seen)
+    }
+    fn of(app: &App, seq: &SequenceRef, id: Id, open: fn(&Arc<MediaItem>, u32) -> Result<Footage>) -> Result<Shot> {
         let clip = seq.clip(id).cloned().with_context(|| format!("no clip:{id} in timeline '{}'", seq.name))?;
         ensure!(clip.kind == ClipKind::Media, "clip:{id} {}", without_footage(clip.kind));
         ensure!(seq.video.iter().any(|t| t.index_of(id).is_some()), "clip:{id} is not on a video track");
         let p = app.begun();
         let m = p.read_by(&clip).with_context(|| format!("media:{} of clip:{id} is missing", clip.media))?;
-        let f = Footage::open(&m, clip.stream)?;
+        let f = open(&m, clip.stream)?;
         let shows: Vec<_> = pn_vision::keys::clip_frames(&clip, seq.rate, f.src.as_ref())
             .into_iter()
             .map(|(key, frame)| (key - clip.key_origin + clip.start, key, frame))

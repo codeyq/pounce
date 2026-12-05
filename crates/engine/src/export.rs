@@ -7,7 +7,9 @@ pub(crate) mod animation;
 mod ahead;
 pub mod alone;
 pub mod individual;
+mod store;
 pub mod streams;
+mod tempo;
 mod through;
 pub use streams::problems as stream_problems;
 use crate::frames::FrameServer;
@@ -99,6 +101,137 @@ pub enum EmbedAs {
     /// wvtt: WebVTT in MP4.
     Webvtt,
 }
+/// How an MXF file is made (`pn_model::schemas_job::MXF_PATTERNS`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MxfPattern {
+    /// Pictures and sound in one file.
+    #[default]
+    Op1a,
+    /// A file for the pictures and one for every stream of sound.
+    OpAtom,
+}
+/// A movie as a file, or as a package of files (`pn_model::schemas_job::PACKAGES`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageKind {
+    #[default]
+    None,
+    /// A D-Cinema Package: a folder `.dcp` of track files and documents.
+    Dcp,
+    /// An interoperable master of IMF: a folder `.imf` of the same kind.
+    Imf,
+    /// What stores take, made of such a master: a film package (`.itmsp`, metadata of film5.3), or one of the Media Manifest Core.
+    Film5,
+    Mmc,
+}
+/// The DCP of SMPTE or of Interop (`DCP_STANDARDS`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DcpStandard {
+    #[default]
+    Smpte,
+    Interop,
+}
+/// A package for cinemas in place of a movie file; its settings have the names of the job's parameters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DcpJob {
+    pub package: PackageKind,
+    pub dcp_standard: DcpStandard,
+    /// One of `DCP_FORMATS`: 2K or 4K, flat, scope or full.
+    pub dcp_format: String,
+    /// One of `DCP_KINDS`.
+    pub content_kind: String,
+    /// Minutes of a reel; 0: one reel.
+    pub reel_minutes: i64,
+    /// The font file of the subtitles.
+    pub subtitle_font: String,
+    /// The folder of the package that this one supplements.
+    pub base_package: String,
+    /// Packages for stores: the folder of the master that they are made of; what a person has from the store: their short name and the film's number;
+    /// whether the picture has no burnt-in text.
+    pub master_package: String,
+    pub store_provider: String,
+    pub store_title: String,
+    pub store_textless: bool,
+}
+impl Default for DcpJob {
+    fn default() -> DcpJob {
+        DcpJob {
+            package: PackageKind::None,
+            dcp_standard: DcpStandard::Smpte,
+            dcp_format: "2k_flat".into(),
+            content_kind: "feature".into(),
+            reel_minutes: 0,
+            subtitle_font: String::new(),
+            base_package: String::new(),
+            master_package: String::new(),
+            store_provider: String::new(),
+            store_title: String::new(),
+            store_textless: true,
+        }
+    }
+}
+impl DcpJob {
+    /// The job writes a DCP.
+    pub fn on(&self) -> bool {
+        self.package == PackageKind::Dcp
+    }
+    /// The job writes an interoperable master.
+    pub fn imf(&self) -> bool {
+        self.package == PackageKind::Imf
+    }
+    /// The job makes a package for a store of a master: nothing is rendered.
+    pub fn store(&self) -> bool {
+        matches!(self.package, PackageKind::Film5 | PackageKind::Mmc)
+    }
+    /// The container of ST 429-2 Table 1.
+    pub fn size(&self) -> (u32, u32) {
+        match self.dcp_format.as_str() {
+            "2k_scope" => (2048, 858),
+            "2k_full" => (2048, 1080),
+            "4k_flat" => (3996, 2160),
+            "4k_scope" => (4096, 1716),
+            "4k_full" => (4096, 2160),
+            _ => (1998, 1080),
+        }
+    }
+}
+/// What a movie at another rate than its timeline keeps (`pn_model::schemas_job::RATE_CHANGES`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateChange {
+    /// The time: frames are dropped or come twice.
+    #[default]
+    Time,
+    /// The frames: each is shown once, the sound is as much faster or slower (`ExportSettings::pace`).
+    Frames,
+}
+/// `ExportSettings::audio_channels`: a number, and "timeline" for 0.
+mod channels {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Said {
+        Number(u32),
+        Text(String),
+    }
+    pub fn serialize<S: Serializer>(v: &u32, s: S) -> Result<S::Ok, S::Error> {
+        if *v == 0 { s.serialize_str("timeline") } else { s.serialize_u32(*v) }
+    }
+    pub fn deserialize<'a, D: Deserializer<'a>>(d: D) -> Result<u32, D::Error> {
+        match Said::deserialize(d)? {
+            Said::Number(n) if n > 0 => Ok(n),
+            Said::Text(t) if t == "timeline" => Ok(0),
+            Said::Number(n) => Err(D::Error::custom(format!("audio_channels {n}: 1, 2, 6, 8 or \"timeline\""))),
+            Said::Text(t) => match pn_model::ChannelFormat::parse(&t).filter(|f| f.of_main()) {
+                Some(f) => Ok(f.channels() as u32),
+                None => Err(D::Error::custom(format!("audio_channels {t}: 1, 2, 6, 8 or \"timeline\""))),
+            },
+        }
+    }
+}
 /// What a bit rate means.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -149,6 +282,8 @@ pub struct ExportSettings {
     pub fit: Fit,
     /// None = timeline rate.
     pub rate: Option<FrameRate>,
+    /// What stays when that is not the timeline's: the time, or every frame.
+    pub rate_change: RateChange,
     /// Mbit/s; 0 = quality.
     pub bitrate_mbps: f64,
     pub quality: f32,
@@ -168,6 +303,13 @@ pub struct ExportSettings {
     pub parallel: String,
     /// Every picture is encoded twice (an average bit rate, one encoder).
     pub two_passes: bool,
+    /// MXF: one file, or a file for each track.
+    pub mxf_pattern: MxfPattern,
+    /// JPEG 2000 and HTJ2K: bits of a sample (8, 10, 12, 16); 0: 10 of films, 12 of pictures.
+    pub j2k_bits: u8,
+    /// A DCP in place of a movie file.
+    #[serde(flatten)]
+    pub dcp: DcpJob,
     pub exr_compression: pn_media::ExrCompression,
     /// 32 bits a value.
     pub exr_float: bool,
@@ -182,6 +324,8 @@ pub struct ExportSettings {
     pub video: bool,
     pub audio: AudioCodec,
     pub audio_bitrate_kbps: u32,
+    /// Of the main output; 0: as many as it has.
+    #[serde(with = "channels")]
     pub audio_channels: u32,
     pub sample_rate: u32,
     pub image_format: ImageFormat,
@@ -202,6 +346,8 @@ pub struct ExportSettings {
     pub roles: String,
     /// The node whose key is rendered instead of the picture: "" = none, "node:12/1".
     pub matte_of: String,
+    /// Hooks of this Mac that run before and after it, by their names between commas.
+    pub hooks: String,
     /// Format of subtitle files beside the result, "" = none.
     pub sidecar: String,
     pub bypass_grades: bool,
@@ -271,9 +417,16 @@ pub struct ExportSettings {
     pub patch_at: i64,
     /// Pictures that nothing has changed are copied from their recording; the others are encoded.
     pub passthrough: bool,
+    /// Dynamic HDR metadata in front of every picture: of the sources, or of `dynamic_hdr_file`.
+    pub dynamic_hdr: crate::dynamic_hdr::Carry,
+    pub dynamic_hdr_file: String,
     /// It goes into a timeline that ends as this one does (`RenderOpts::unfinished`).
     #[serde(skip)]
     pub unfinished: bool,
+    /// Streams of sound of the recording that its timeline shows (`analysis::source_timeline`): they are in the movie as they are, each with all its channels, and
+    /// nothing is mixed. Empty: the mix.
+    #[serde(skip)]
+    pub recorded: Vec<u32>,
 }
 impl Default for ExportSettings {
     fn default() -> Self {
@@ -284,6 +437,7 @@ impl Default for ExportSettings {
             height: 0,
             fit: Fit::Fit,
             rate: None,
+            rate_change: RateChange::Time,
             bitrate_mbps: 0.0,
             quality: 0.75,
             all_intra: false,
@@ -296,6 +450,9 @@ impl Default for ExportSettings {
             best_quality: false,
             parallel: "off".into(),
             two_passes: false,
+            mxf_pattern: MxfPattern::Op1a,
+            j2k_bits: 0,
+            dcp: DcpJob::default(),
             exr_compression: Default::default(),
             exr_float: false,
             color_space: String::new(),
@@ -318,6 +475,7 @@ impl Default for ExportSettings {
             grade_version: String::new(),
             roles: String::new(),
             matte_of: String::new(),
+            hooks: String::new(),
             sidecar: String::new(),
             bypass_grades: false,
             loudness_lufs: None,
@@ -365,7 +523,10 @@ impl Default for ExportSettings {
             patch: false,
             patch_at: 0,
             passthrough: false,
+            dynamic_hdr: Default::default(),
+            dynamic_hdr_file: String::new(),
             unfinished: false,
+            recorded: vec![],
         }
     }
 }
@@ -439,15 +600,41 @@ pub const PRESETS: &[Preset] = &[
     pre("source_clips", "Every clip as ProRes 422 HQ, as it was shot", "逐片段 ProRes 422 HQ（原样）", "mov", "master", r#"{"codec":"prores422_hq","audio":"pcm24","mode":"individual","source_size":true,"bypass_grades":true,"handles":12}"#),
     pre("stems_wav", "Stems, WAV 24 bit", "分轨 WAV 24 bit", "wav", "audio", r#"{"kind":"audio_only","audio":"pcm24","audio_tracks":"main_and_tracks"}"#),
     pre("png16", "PNG 16 bit sequence", "PNG 16 bit 序列", "png", "images", r#"{"kind":"image_sequence","image_format":"png16"}"#),
+    // packages for cinemas (SMPTE ST 429-2): 24 frames, 5.1 of 48 kHz
+    pre("dcp_2k_flat", "DCP 2K flat", "DCP 2K 遮幅", "dcp", "master", r#"{"package":"dcp","dcp_format":"2k_flat","content_kind":"feature","rate":"24","audio":"pcm24","audio_channels":"timeline","sample_rate":48000}"#),
+    pre("dcp_2k_scope", "DCP 2K scope", "DCP 2K 宽银幕", "dcp", "master", r#"{"package":"dcp","dcp_format":"2k_scope","content_kind":"feature","rate":"24","audio":"pcm24","audio_channels":"timeline","sample_rate":48000}"#),
+    pre("dcp_4k_flat", "DCP 4K flat", "DCP 4K 遮幅", "dcp", "master", r#"{"package":"dcp","dcp_format":"4k_flat","content_kind":"feature","rate":"24","audio":"pcm24","audio_channels":"timeline","sample_rate":48000}"#),
+    // interoperable masters (SMPTE ST 2067-21, RDD 45)
+    pre("imf_j2k", "IMF master, JPEG 2000 lossless", "IMF 母版，JPEG 2000 无损", "imf", "master", r#"{"package":"imf","codec":"jpeg2000","content_kind":"feature","audio":"pcm24","audio_channels":"timeline","sample_rate":48000}"#),
+    pre("imf_prores", "IMF master, ProRes 422 HQ", "IMF 母版，ProRes 422 HQ", "imf", "master", r#"{"package":"imf","codec":"prores422_hq","content_kind":"feature","audio":"pcm24","audio_channels":"timeline","sample_rate":48000}"#),
 ];
 pub fn preset(id: &str) -> Option<ExportSettings> {
     PRESETS.iter().find(|p| p.id == id).and_then(|p| serde_json::from_str(p.json).ok())
 }
 
 impl ExportSettings {
+    /// With the channels of the timeline's main output, where the job has as many as that.
+    pub fn heard(&self, seq: &Sequence) -> std::borrow::Cow<'_, ExportSettings> {
+        if self.audio_channels != 0 {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        std::borrow::Cow::Owned(ExportSettings { audio_channels: seq.main_format.channels() as u32, ..self.clone() })
+    }
+    /// A package that plays the pictures of another one: it has none of its own, and none are made.
+    pub fn supplements(&self) -> bool {
+        self.kind == Kind::Movie && (self.dcp.on() || self.dcp.imf()) && !self.dcp.base_package.is_empty()
+    }
+    /// A package that has the subtitles as text has them not in its pictures too (a track that is named for it is burnt in all the same).
+    pub fn carries_subtitles(&self) -> bool {
+        self.kind == Kind::Movie && (self.dcp.on() || self.dcp.imf()) && self.embed_subtitles && self.burn_track.is_empty()
+    }
     /// Ten times the level; 0 = the lowest that fits.
     pub fn level(&self) -> u8 {
         self.level.parse::<f32>().map_or(0, |v| (v * 10.0).round() as u8)
+    }
+    /// The language of a package's sound: the main stream's, where the job names it (else the subtitles').
+    fn package_language(&self) -> String {
+        self.audio_languages.split(',').next().map(str::trim).filter(|l| !l.is_empty() && !l.contains('=')).unwrap_or_default().into()
     }
     /// Encoders that a movie is shared out among.
     pub fn encoders(&self) -> u32 {
@@ -517,6 +704,24 @@ impl ExportSettings {
             audio_bitrate: self.audio_bitrate_kbps * 1000,
             metadata: self.metadata.clone(),
             faststart: self.faststart,
+            op_atom: self.mxf_pattern == MxfPattern::OpAtom,
+            j2k_bits: self.j2k_bits,
+            // (title and frames are known where the movie is written)
+            imf: self.dcp.imf().then(|| pn_media::ImfPackage {
+                kind: if self.dcp.content_kind.is_empty() { "feature".into() } else { self.dcp.content_kind.clone() },
+                language: self.package_language(),
+                base: (!self.dcp.base_package.is_empty()).then(|| pn_base::abs_path(&self.dcp.base_package)),
+                ..Default::default()
+            }),
+            dcp: self.dcp.on().then(|| pn_media::DcpPackage {
+                interop: self.dcp.dcp_standard == DcpStandard::Interop,
+                kind: if self.dcp.content_kind.is_empty() { "feature".into() } else { self.dcp.content_kind.clone() },
+                // (the main stream's language, where the job names it; else the subtitles')
+                language: self.package_language(),
+                font: (!self.dcp.subtitle_font.is_empty()).then(|| pn_base::abs_path(&self.dcp.subtitle_font)),
+                base: (!self.dcp.base_package.is_empty()).then(|| pn_base::abs_path(&self.dcp.base_package)),
+                ..Default::default()
+            }),
             ..Default::default()
         }
     }
@@ -528,6 +733,7 @@ pub fn tags_for(s: ColorSpace) -> (u16, u16, u16) {
         Gamut::Rec2020 => 9,
         Gamut::P3D65 => 12,
         Gamut::P3Dci => 11,
+        Gamut::Xyz => 10,
         _ => 2,
     };
     let t = match s.tf {
@@ -535,7 +741,7 @@ pub fn tags_for(s: ColorSpace) -> (u16, u16, u16) {
         Transfer::Hlg => 18,
         Transfer::Srgb => 13,
         Transfer::Linear => 8,
-        Transfer::Gamma26 => 17,
+        Transfer::Gamma26 | Transfer::Dcdm => 17,
         // what a display makes of a Rec.709 or Rec.2020 picture
         Transfer::Rec709Oetf | Transfer::Gamma24 | Transfer::Gamma22 if p != 2 => 1,
         _ => 2,
@@ -599,6 +805,11 @@ pub fn coding_of(c: VideoCodec) -> (&'static str, u8, u16) {
         Av1Ten => ("av1", 10, 420),
         Vp9 => ("vp9", 8, 420),
         Vp9Ten => ("vp9", 10, 420),
+        DnxhrLb | DnxhrSq | DnxhrHq => ("dnxhd", 8, 422),
+        DnxhrHqx => ("dnxhd", 10, 422),
+        Dnxhr444 => ("dnxhd", 10, 444),
+        // (as many bits as the job asks for)
+        Jpeg2000 | Htj2k => ("jpeg2000", 0, 422),
     }
 }
 /// Codec and bits of the sound of a job's file, as a probe names them (0: none to speak of). None: there is no sound in it.
@@ -632,7 +843,7 @@ pub fn frame_path(path: &std::path::Path, n: i64) -> PathBuf {
     path.with_file_name(format!("{before}{n:06}{after}"))
 }
 /// The frames of a sequence that are there.
-fn frames_there(path: &std::path::Path, range: (i64, i64)) -> Vec<(i64, PathBuf)> {
+pub(crate) fn frames_there(path: &std::path::Path, range: (i64, i64)) -> Vec<(i64, PathBuf)> {
     let (before, after) = frame_name(path);
     let plain = |s: &str| sys::nfc(s).to_lowercase();
     let (before, after) = (plain(&before), plain(&after));
@@ -687,11 +898,23 @@ impl Agreed {
         };
         Agreed(Some(files), Default::default())
     }
-    /// With all files of the folder as they are: for jobs that write several under names of their own (clips, stems, subtitles).
-    fn wide(mut self, path: &std::path::Path) -> Agreed {
+    /// Of that only what was named: a file that nobody was asked about is not replaced, whatever came of the settings since.
+    fn only(mut self, named: &std::collections::HashSet<Seen>) -> Agreed {
+        if let Some(m) = &mut self.0 {
+            m.retain(|_, s| named.contains(s))
+        }
+        Arc::make_mut(&mut self.1).retain(|_, s| named.contains(s));
+        self
+    }
+    /// With all files of the folder as they are: for jobs that write several under names of their own (clips, stems, subtitles). Not with those that the project
+    /// uses: nobody can agree to that.
+    fn wide(mut self, path: &std::path::Path, p: &Project) -> Agreed {
+        use std::os::unix::fs::MetadataExt;
         if self.0.is_some() {
-            let there = path.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
-            self.1 = Arc::new(there.filter_map(|e| Some((e.path(), Seen::of(&e.path())?))).collect());
+            let id = |f: &std::path::Path| std::fs::metadata(f).ok().map(|m| (m.dev(), m.ino()));
+            let used: std::collections::HashSet<(u64, u64)> = p.media.values().flat_map(|m| [&m.path[..], &m.proxy_path]).filter(|f| !f.is_empty()).filter_map(|f| id(std::path::Path::new(f))).collect();
+            let there = path.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.path());
+            self.1 = Arc::new(there.filter(|f| id(f).is_none_or(|i| !used.contains(&i))).filter_map(|f| Some((f.clone(), Seen::of(&f)?))).collect());
         }
         self
     }
@@ -803,6 +1026,10 @@ pub trait MixSource: Send {
     /// All channels of the main output (`Sequence::main_format`), interleaved.
     fn render_bed(&mut self, _start: i64, _out: &mut [f32]) -> Result<()> {
         bail!("this sound has two channels")
+    }
+    /// How many those are.
+    fn bed_channels(&self) -> usize {
+        2
     }
     /// Once this is true, `render` does not wait for media any more and fails.
     fn stop_with(&mut self, _stop: Arc<AtomicBool>) {}
@@ -942,6 +1169,11 @@ impl Cause {
 impl ExportSettings {
     /// Code values of a movie. Camera code values reach beyond white: `raw` keeps them.
     pub fn levels(&self) -> Levels {
+        // (a DCP: X'Y'Z' in codes of 0 to 4095, the renderer's full range turned back exactly)
+        // (and an interoperable master of JPEG 2000, R'G'B' of QE.2)
+        if self.dcp.on() || self.dcp.imf() && self.codec == VideoCodec::Jpeg2000 {
+            return Levels::Full;
+        }
         match (self.full_range, self.excursions || self.raw) {
             (true, _) => Levels::Full,
             (_, true) => Levels::VideoExtended,
@@ -994,6 +1226,10 @@ fn had(frames: &crate::frames::Reader, plan: &Plan, frame: i64, p: &Project, rep
             rep.update(|st| st.waiting.clear())
         }
     })
+}
+/// A film is not delivered without an effect that it has.
+pub(crate) fn all_drawn(info: &pn_render::RenderInfo, frame: i64) -> Result<()> {
+    crate::drawn(info).map_err(|e| anyhow!("frame {frame}: {e:#}"))
 }
 /// Fails with what is missing from a frame, or is not what the files hold there (a picture that stands in for damage is nothing to deliver).
 fn whole(p: &Project, set: &crate::frames::FrameSet, complete: bool, frame: i64, step: i64, how: Damaged, rep: &Report) -> Result<()> {
@@ -1059,6 +1295,9 @@ pub struct JobStatus {
     /// What is not as it was asked for although the job is done.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Clips rendered as files of their own: those that were written.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     /// Done: places where something stands in for damaged media. Failed because of damage: how much of it there is.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub damage: Vec<Concealed>,
@@ -1148,6 +1387,10 @@ struct Job {
     n: u64,
     /// Who brought it into the state that it has; empty: the queue by itself.
     by: String,
+    /// Who asked for it.
+    of: String,
+    /// Who chose where its files go, and whether they are an agent's.
+    hand: (ground::Hand, u64),
 }
 /// Reports of a running job.
 struct Report<'a> {
@@ -1159,6 +1402,10 @@ struct Report<'a> {
     ledger: Mutex<Ledger>,
     /// Frames of the parts before this one, and of all of them (0 = there is one part).
     part: Mutex<(i64, i64)>,
+    /// The other files of the folder that may be replaced, as they were.
+    beside: Arc<std::collections::HashMap<PathBuf, Seen>>,
+    /// What it was asked of is what it is made of: asked before a file gets its name, which may be that of an earlier one.
+    still: &'a (dyn Fn() -> Result<()> + Sync),
 }
 impl Report<'_> {
     /// The next part of a render that writes several files begins.
@@ -1245,6 +1492,15 @@ impl Report<'_> {
     }
 }
 type Listener = Arc<dyn Fn() + Send + Sync>;
+/// Around a job of somebody's queue.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Around {
+    Before,
+    /// Done, failed or cancelled: the status says which.
+    After,
+}
+/// Is called before a job begins (which waits for it) and after it ended; with the names of its hooks, and whether it was cancelled meanwhile.
+pub type AroundJob = Arc<dyn Fn(Around, &JobStatus, &str, &dyn Fn() -> bool) + Send + Sync>;
 pub struct Exporter {
     doc: Arc<Document>,
     frames: Arc<FrameServer>,
@@ -1264,6 +1520,9 @@ pub struct Exporter {
     preview: Mutex<Option<(JobKey, Tex, Instant)>>,
     listeners: Mutex<Vec<Listener>>,
     told: Mutex<Option<Instant>>,
+    around: Mutex<Option<AroundJob>>,
+    /// Jobs that have ended, or run, and whose end nobody was told of yet.
+    untold: AtomicU64,
 }
 /// Work that is not in a project's queue (proxies) is numbered from here.
 const OWN: Id = 1 << 32;
@@ -1285,7 +1544,26 @@ impl Exporter {
             preview: Mutex::new(None),
             listeners: Mutex::default(),
             told: Mutex::new(None),
+            around: Mutex::default(),
+            untold: AtomicU64::new(0),
         })
+    }
+    /// Who is called around jobs.
+    pub fn set_around(&self, f: AroundJob) {
+        *self.around.lock() = Some(f)
+    }
+    /// Everybody who is called around jobs was called.
+    pub fn told_around(&self) -> bool {
+        self.untold.load(Acquire) == 0
+    }
+    /// (copies of media, proxies and the like are nobody's renders)
+    fn around(&self, key: &JobKey, when: Around, hooks: &str, ctl: &Ctl) {
+        let Some(f) = self.around.lock().clone() else { return };
+        let Some(st) = self.jobs.lock().get(key).map(|j| j.st.clone()).filter(|s| !s.background && s.id < OWN) else { return };
+        let cancelled = || ctl.cancelled() || self.closing.load(Acquire);
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(when, &st, hooks, &cancelled))).is_err() {
+            loge!("export", "a hook panicked")
+        }
     }
     pub fn set_mix(&self, f: MixFactory) {
         *self.mix.lock() = Some(f)
@@ -1340,7 +1618,7 @@ impl Exporter {
             None => (seq.mark_in.unwrap_or(Time::ZERO), seq.mark_out.unwrap_or(seq.duration())),
         };
         let (fa, fb) = (seq.rate.to_frame(a.max(Time::ZERO)), seq.rate.to_frame(b - Time(1)) + 1);
-        self.submit(self.own_id(), project, seq, &abs_path(path), set, (fa, fb), false, false)
+        self.submit(self.own_id(), project, seq, &abs_path(path), set, (fa, fb), (false, None), false)
     }
     /// Queue work on an explicit snapshot (proxies, stills of throwaway timelines). `replace`: an older result may go.
     pub fn add_snapshot(
@@ -1352,20 +1630,27 @@ impl Exporter {
         replace: bool,
     ) -> Result<Id> {
         let total = seq.frame_count();
-        self.submit(self.own_id(), project, seq, path, set, (0, total), replace, false)
+        self.submit(self.own_id(), project, seq, path, set, (0, total), (replace, None), false)
     }
     /// The same for frames [from, to) of it. Nothing that lies there is replaced.
     pub fn add_snapshot_range(self: &Arc<Self>, project: ProjectRef, seq: SequenceRef, path: &std::path::Path, set: ExportSettings, range: (i64, i64)) -> Result<Id> {
-        self.submit(self.own_id(), project, seq, path, set, range, false, false)
+        self.submit(self.own_id(), project, seq, path, set, range, (false, None), false)
     }
     /// The same for something nobody waits for (proxies).
     pub fn add_background(self: &Arc<Self>, project: ProjectRef, seq: SequenceRef, path: &std::path::Path, set: ExportSettings, replace: bool) -> Result<Id> {
         let total = seq.frame_count();
-        self.submit(self.own_id(), project, seq, path, set, (0, total), replace, true)
+        self.submit(self.own_id(), project, seq, path, set, (0, total), (replace, None), true)
     }
     /// Render a job of the project's queue (0 = the draft is not a job: queue it first). The project as it is now is rendered. `replace`: it
     /// was agreed that what is at the path goes.
     pub fn start(self: &Arc<Self>, id: Id, path: &std::path::Path, replace: bool) -> Result<()> {
+        self.begin(id, path, replace, None)
+    }
+    /// The same, where these very files were named (`job::replaces`): they go, and no other one.
+    pub fn start_over(self: &Arc<Self>, id: Id, path: &std::path::Path, named: &[(PathBuf, Seen)]) -> Result<()> {
+        self.begin(id, path, true, Some(named.iter().map(|f| f.1).collect()))
+    }
+    fn begin(self: &Arc<Self>, id: Id, path: &std::path::Path, replace: bool, named: Option<std::collections::HashSet<Seen>>) -> Result<()> {
         let project = self.doc.snapshot();
         let j = project.queue.iter().find(|j| j.id == id).cloned().with_context(|| format!("no job:{id}"))?;
         ensure!(!self.status(id).is_some_and(|s| s.live()), "job:{id} is being rendered already");
@@ -1378,7 +1663,7 @@ impl Exporter {
         if let Some(why) = guard::never(&project, path) {
             bail!("cannot write {}: {why}; choose another place", path.display())
         }
-        self.submit(id, project, seq, path, set, range, replace, false).map(drop)
+        self.submit(id, project, seq, path, set, range, (replace, named), false).map(drop)
     }
     /// Who is writing to this place already.
     pub fn claimed(&self, path: &std::path::Path, kind: Kind, range: (i64, i64)) -> Option<JobStatus> {
@@ -1393,13 +1678,14 @@ impl Exporter {
         path: &std::path::Path,
         set: ExportSettings,
         range: (i64, i64),
-        replace: bool,
+        (replace, named): (bool, Option<std::collections::HashSet<Seen>>),
         background: bool,
     ) -> Result<Id> {
         ensure!(range.1 > range.0, "empty render range");
         let (project, seq) = crate::versions::named(&project, &seq, &set.grade_version);
         let (project, seq) = crate::versions::of_roles(&project, &seq, &set.roles)?;
         let seq = crate::job::for_target(&project, &seq, &set.target)?;
+        let set = set.heard(&seq).into_owned();
         // what Pounce keeps for itself (proxies, previews) is its own to write; everywhere else the rule of every file holds, whoever renders
         let own = path.parent().is_some_and(|d| guard::reserved(d).is_some());
         if let Some(why) = guard::never(&project, path).filter(|_| !own || path.is_dir()) {
@@ -1407,14 +1693,27 @@ impl Exporter {
         }
         let agreed = if replace { Agreed::now(path, set.kind, range) } else { Agreed::default() };
         // several files under names of their own: clips, stems, subtitles
-        let many = set.mode == Mode::Individual || set.audio_tracks != Streams::Main || !set.sidecar.is_empty();
-        let agreed = if many { agreed.wide(path) } else { agreed };
+        let many = set.mode == Mode::Individual || set.audio_tracks != Streams::Main || !set.sidecar.is_empty() || set.mxf_pattern == MxfPattern::OpAtom;
+        let agreed = if many { agreed.wide(path, &project) } else { agreed };
+        // (the sound of OP-Atom lies beside its pictures, under their name)
+        for f in crate::job::files_at(path, &set, &seq).into_iter().skip(1).filter(|f| replace && f.exists()) {
+            if let Some(why) = guard::never(&project, &f) {
+                bail!("cannot write {}: {why}; choose another name", f.display())
+            }
+            if let Some(x) = original_at(&f, set.kind, range) {
+                return Err(untouchable(x));
+            }
+        }
+        let agreed = match &named {
+            Some(n) => agreed.only(n),
+            None => agreed,
+        };
         if let Some(x) = original_at(path, set.kind, range).filter(|_| replace) {
             return Err(untouchable(x));
         }
         life::check()?;
         if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d).with_context(|| format!("cannot create {}", d.display()))?
+            pn_base::ground::folder(d)?
         }
         let key = JobKey { project: if id > OWN { "".into() } else { project.uuid.as_str().into() }, id };
         let claim = Claim::of(path, set.kind, range);
@@ -1450,7 +1749,7 @@ impl Exporter {
                 // the one that is being made can only be finished
                 g.values().filter(|j| j.st.background).for_each(|j| j.ctl.hurry.store(true, Release));
             }
-            g.insert(key.clone(), Job { st, seq, project, range, set, agreed, claim, ctl: Arc::new(ctl), n, by: pn_model::actor() })
+            g.insert(key.clone(), Job { st, seq, project, range, set, agreed, claim, ctl: Arc::new(ctl), n, by: pn_model::actor(), of: pn_model::actor(), hand: (ground::now(), ground::for_agent()) })
         })?;
         drop(g);
         self.log(&key, What::Queued, what);
@@ -1516,6 +1815,11 @@ impl Exporter {
         });
     }
     fn run(self: &Arc<Self>, key: &JobKey) {
+        // (its files go where whoever started it may put some)
+        let (hand, agent) = self.jobs.lock().get(key).map(|j| j.hand.clone()).unwrap_or_default();
+        ground::by(hand, || ground::of_agent(agent, || self.run_it(key)))
+    }
+    fn run_it(self: &Arc<Self>, key: &JobKey) {
         let (seq, project, range, set, ctl, path, agreed) = {
             let mut g = self.jobs.lock();
             // (it may have been cancelled or paused since it was picked)
@@ -1525,6 +1829,8 @@ impl Exporter {
             (j.seq.clone(), j.project.clone(), j.range, j.set.clone(), j.ctl.clone(), PathBuf::from(&j.st.path), j.agreed.clone())
         };
         self.tell();
+        self.untold.fetch_add(1, AcqRel);
+        self.around(key, Around::Before, &set.hooks, &ctl);
         let _luts = pn_render::luts::LutStore::global().hold();
         // (one render is of one state of them, whatever is installed, followed or taken out meanwhile)
         let _plugs = pn_model::plug::now().bind();
@@ -1537,7 +1843,9 @@ impl Exporter {
         let moved = |a: &ProjectRef, b: &ProjectRef| if set.raw { crate::reached::another_in(a, b) } else { None };
         let moved_before = moved(&asked, &project);
         let began = crate::reached::files_of(&project, &seq, range);
-        let rep = Report { ex: self, key, t0: Instant::now(), ctl: &ctl, ledger: Default::default(), part: Default::default() };
+        let gone = |n: &str| anyhow!("'{n}' was replaced since a copy of it was asked for; ask again");
+        let still = || moved(&project, &now(&project)).map_or(Ok(()), |n| Err(gone(&n)));
+        let rep = Report { ex: self, key, t0: Instant::now(), ctl: &ctl, ledger: Default::default(), part: Default::default(), beside: agreed.1.clone(), still: &still };
         rep.log(What::Started, "");
         let replace = agreed.0.is_some();
         if set.kind != Kind::AudioOnly {
@@ -1546,7 +1854,6 @@ impl Exporter {
         }
         // a frame that came while the job waited: before anything is written
         let other = if set.kind == Kind::ImageSequence && set.mode == Mode::Single { agreed.other(&path, range) } else { None };
-        let gone = |n: &str| anyhow!("'{n}' was replaced since a copy of it was asked for; ask again");
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match set.mode {
             _ if moved_before.is_some() => Err(gone(&moved_before.unwrap_or_default())),
             _ if other.is_some() => Err(stays(&other.unwrap_or_default())),
@@ -1556,8 +1863,8 @@ impl Exporter {
         .unwrap_or_else(|_| Err(anyhow!("internal error while rendering (see log)")));
         let r = match (r, moved(&project, &now(&project))) {
             (Ok((_, at)), Some(n)) => {
-                // it was made just now, of neither
-                let _ = std::fs::remove_file(&at);
+                // (in the moment in which it got its name) it was made just now, of neither
+                pn_base::output::unmake(&at);
                 Err(gone(&n))
             }
             (r, _) => r,
@@ -1618,7 +1925,10 @@ impl Exporter {
             j.st.damage = damage;
             match r {
                 Ok((size, at)) => {
-                    if at != path {
+                    // (clips by themselves have the names of their clips)
+                    if set.mode == Mode::Individual {
+                        j.st.path = at.to_string_lossy().into_owned();
+                    } else if at != path {
                         // an agreement to replace is about the file that was there when the job was started
                         let now = Seen::of(&path);
                         let other = now.is_some() && agreed.0.as_ref().is_some_and(|m| m.get(&0).copied() != now);
@@ -1660,6 +1970,8 @@ impl Exporter {
         self.remember(&project.uuid);
         self.cv.notify_all();
         self.tell();
+        self.around(key, Around::After, &set.hooks, &ctl);
+        self.untold.fetch_sub(1, AcqRel);
     }
 
     /// Renders one file (a sequence of images is one).
@@ -1675,6 +1987,7 @@ impl Exporter {
         agreed: &Agreed,
     ) -> Result<(u64, PathBuf)> {
         match s.kind {
+            Kind::Movie if s.dcp.store() => self.store(s, path, ctl, rep),
             Kind::Movie if s.patch => self.patched(p, seq, range, s, path, ctl, rep, agreed.whole()),
             Kind::Movie if s.passthrough => self.through(p, seq, range, s, path, ctl, rep, agreed.whole()),
             Kind::Movie => self.movie(p, seq, range, s, path, ctl, rep, agreed.whole(), None),
@@ -1792,6 +2105,11 @@ impl Exporter {
         self.tell();
         hit
     }
+    /// Cancels what somebody has asked for who is not here any more.
+    pub fn cancel_by(&self, its: &dyn Fn(&str) -> bool) -> usize {
+        let keys: Vec<JobKey> = self.jobs.lock().iter().filter(|(_, j)| j.st.live() && its(&j.of)).map(|(k, _)| k.clone()).collect();
+        keys.iter().filter(|k| self.cancel_key(k)).count()
+    }
     /// The process is ending: cancels what runs, and nothing new starts. Returns at once; `shutdown` waits for the end.
     pub fn close(&self) {
         self.closing.store(true, Release);
@@ -1889,11 +2207,11 @@ impl Exporter {
             bypass_grades: s.bypass_grades,
             raw: s.raw,
             proxy: s.use_proxies,
-            hide_subtitles: !s.burn_subtitles || key.is_some(),
+            hide_subtitles: !s.burn_subtitles || key.is_some() || s.carries_subtitles(),
             subtitles_of: crate::subtitles::burnt(seq, &s.burn_track).unwrap_or(Some(0)),
             hide_watermark: s.without_watermark || key.is_some(),
             transparent: s.alpha != Alpha::None,
-            output: (!s.color_space.is_empty() || !seq.output.is_empty()).then(|| s.space(p, seq)),
+            output: (s.dcp.on() || !s.color_space.is_empty() || !seq.output.is_empty()).then(|| s.space(p, seq)),
             peak_nits: Some(s.peak(p, seq)),
             unfinished: s.unfinished,
             ..RenderOpts::new(w, h)
@@ -1904,7 +2222,7 @@ impl Exporter {
         if let Some(e) = s.bed_problem(seq) {
             bail!("{e}")
         }
-        let f = self.mixer(p, seq)?;
+        let f = self.mixer(p, seq, s)?;
         if let Some(a) = self.assets.lock().clone() {
             let v = pn_audio::offline::missing_media_until(p, seq, s.sample_rate, samples(seq, range, s.sample_rate), &*a, &|| ctl.cancelled());
             ctl.check()?;
@@ -1921,15 +2239,14 @@ impl Exporter {
         }
         m.open()
     }
-    fn mixer(&self, p: &ProjectRef, seq: &SequenceRef) -> Result<MixFactory> {
+    fn mixer(&self, p: &ProjectRef, seq: &SequenceRef, s: &ExportSettings) -> Result<MixFactory> {
         let f = self.mix.lock().clone().context("the audio engine is not available")?;
-        let units = crate::plugins::missing(p, seq);
-        ensure!(units.is_empty(), "{}", crate::plugins::words(&units));
+        crate::plugins::needed_in(p, seq, s.audio_tracks != Streams::Main)?;
         Ok(f)
     }
     /// What a render with these settings writes as its sound, for whoever compares a file with it. It is measured first when it has a loudness.
     pub fn sound_as_written(&self, p: &ProjectRef, seq: &SequenceRef, range: (i64, i64), s: &ExportSettings, told: &dyn Fn(f32), go_on: &dyn Fn() -> Result<()>) -> Result<AsWritten> {
-        AsWritten::new(self.mixer(p, seq)?, p, seq, range, s, None, told, go_on)
+        AsWritten::new(self.mixer(p, seq, s)?, p, seq, range, s, None, told, go_on)
     }
     #[allow(clippy::too_many_arguments)]
     fn movie(
@@ -1950,7 +2267,7 @@ impl Exporter {
             // (it ends with the pictures, however they end)
             let place = ahead::Until(&place);
             // (where nothing is rendered there is nothing to get ready for)
-            if coded.is_none() {
+            if coded.is_none() && !s.supplements() {
                 let (plugs, held) = (pn_model::plug::now(), pn_render::held::now());
                 scope.spawn(move || {
                     let _plugs = plugs.bind();
@@ -1988,11 +2305,25 @@ impl Exporter {
         let levels = s.levels();
         let rate = s.rate.unwrap_or(seq.rate);
         let audio_on = s.audio != AudioCodec::None && seq.audio.iter().any(|t| !t.clips.is_empty()) && self.mix.lock().is_some();
-        let channels = s.audio_channels.clamp(1, 2);
+        // (more than two: the main output as it is, `bed_problem`)
+        let bed = Some(s.sound_format()).filter(|f| f.pairs() > 1);
+        let channels = bed.map_or(s.audio_channels.clamp(1, 2), |f| f.channels() as u32);
         let hdr = out.tf == Transfer::Pq;
         // read ahead of the writer: it creates the file
-        let stems = if audio_on { streams::Stems::of(p, seq, s) } else { Default::default() };
+        let recorded = audio_on && !s.recorded.is_empty();
+        let stems = if audio_on && !recorded { streams::Stems::of(p, seq, s) } else { Default::default() };
         let mut mix = stems.open(|p, seq, s| self.mix_of(p, seq, range, s, ctl, rep), s)?;
+        let mut labels = stems.labels();
+        if recorded {
+            let a = self.assets.lock().clone().context("the audio engine is not available")?;
+            (labels, mix) = streams::recorded(p, seq, s, &*a, &ctl.cancel)?
+        }
+        let (t0, pace) = (seq.rate.from_frame(range.0), s.pace(seq));
+        let a0 = t0.to_scale(s.sample_rate as i64);
+        if let Some(x) = pace {
+            mix = mix.into_iter().map(|m| Box::new(tempo::Paced::new(m, a0, x)) as Box<dyn MixSource>).collect();
+            rep.warn(&[crate::job::every_frame(seq.rate, rate)]);
+        }
         rep.stage(Stage::Rendering, 0.0);
         let tc = crate::job::start_timecode(seq, range.0, rate).filter(|_| s.timecode_track);
         let ws = WriterSettings {
@@ -2010,15 +2341,16 @@ impl Exporter {
             max_fall: if hdr { chosen(s.max_fall, s.peak(p, seq) * 0.4) } else { 0.0 },
             audio: if mix.is_empty() { AudioCodec::None } else { s.audio },
             audio_channels: channels,
-            subtitles: if s.embed_subtitles { crate::subtitles::tracks(seq, range) } else { vec![] },
+            subtitles: if s.embed_subtitles { crate::subtitles::tracks_at(seq, range, pace) } else { vec![] },
             webvtt: s.embed_as == EmbedAs::Webvtt,
             start_timecode: tc.map(|t| t.0),
             drop_frame: tc.is_some_and(|t| t.1),
             replace: matches!(taken, Taken::Only(_)),
             only: if let Taken::Only(was) = taken { Some(was) } else { None },
+            beside: rep.beside.clone(),
             alpha: (s.alpha != Alpha::None).then_some(s.alpha == Alpha::Premultiplied),
-            streams: stems.labels(),
-            chapters: if s.chapters { chapters(seq, range) } else { vec![] },
+            streams: labels,
+            chapters: if s.chapters { chapters(seq, range).into_iter().map(|(t, n)| (tempo::then(t, pace), n)).collect() } else { vec![] },
             cover: cover(s)?,
             par: s.par_of(seq),
             // (a frame of another shape is no picture of everything around)
@@ -2026,22 +2358,49 @@ impl Exporter {
             eyes: both_eyes(p, seq, s),
             ..s.coding()
         };
-        let total = if rate == seq.rate {
+        // (frame by frame, or as long as the timeline)
+        let each = rate == seq.rate || pace.is_some();
+        let total = if each {
             range.1 - range.0
         } else {
             rate.to_frame(seq.rate.from_frame(range.1) - seq.rate.from_frame(range.0) - Time(1)) + 1
         };
         // several encoders at once: each has its part of the movie, and whoever reads for it stays there
-        let split = pn_media::Split::of(&ws, s.encoders(), total);
-        let ws = WriterSettings { split, ..ws };
+        // (a DCP: one writer, which knows its frames, reels and title)
+        let split = if ws.dcp.is_some() || ws.imf.is_some() { None } else { pn_media::Split::of(&ws, s.encoders(), total) };
+        // what is said of every picture for displays that map its light
+        let (dynamic, said) = crate::dynamic_hdr::of_render(p, seq, s, range, rate, total, tr, &|| ctl.cancelled())?;
+        rep.warn(&said);
+        let ws = WriterSettings { split, dynamic, ..ws };
+        // (their look, which other movies have no place for)
+        let captions = if s.embed_subtitles && (ws.dcp.is_some() || ws.imf.is_some()) { crate::captions::of(seq, range, s, rate)? } else { Default::default() };
+        rep.warn(&captions.notes);
+        let (cues, font_data) = (captions.cues, captions.font);
+        // (markers of the timeline that have the names of a cinema's)
+        let frame = |t: Time| if each { seq.rate.to_frame_round(t) - range.0 } else { ((t - t0).secs() * rate.fps()).round() as i64 };
+        let markers: Vec<(String, i64)> = seq.markers.iter().filter(|m| !m.off && pn_media::MARKERS.contains(&m.name.trim())).map(|m| (m.name.trim().to_string(), frame(m.t))).collect();
+        let ws = match ws.dcp.clone() {
+            Some(d) => {
+                let title = path.file_stem().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
+                let reel_frames = s.dcp.reel_minutes.max(0) * 60 * rate.nominal();
+                WriterSettings { dcp: Some(pn_media::DcpPackage { frames: total, reel_frames, title, cues: cues.clone(), font_data, markers, ..d }), ..ws }
+            }
+            None => ws,
+        };
+        let ws = match ws.imf.clone() {
+            Some(m) => {
+                let title = path.file_stem().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
+                WriterSettings { imf: Some(pn_media::ImfPackage { frames: total, title, cues, ..m }), ..ws }
+            }
+            None => ws,
+        };
+        rep.warn(&pn_media::dcp_notes(&ws));
         let (ws, split) = if coded.is_some() { (through::settings(ws), None) } else { (ws, split) };
         let frame = Framing::new(p, seq, s, o.w, o.h).whole(range)?;
         let mut w = writer(path, &ws)?;
         let meter = if hdr { Some(crate::light::Meter::new()?) } else { None };
         let r = (|| -> Result<()> {
             rep.total(total);
-            let t0 = seq.rate.from_frame(range.0);
-            let a0 = t0.to_scale(s.sample_rate as i64);
             let mut a_done = 0i64;
             let q = &gpu().background;
             let mut inflight: std::collections::VecDeque<(i64, NewPixelBuffer, Fence, Tex, Option<crate::light::Reading>, Option<(NewPixelBuffer, Fence, Tex)>)> = Default::default();
@@ -2064,17 +2423,24 @@ impl Exporter {
                     return Ok(());
                 }
                 // keep audio slightly ahead of video for interleaving
-                let want = (t0 + rate.from_frame(made)).to_scale(s.sample_rate as i64) - a0;
-                let len = ((want - a_done).max(0) * 2) as usize;
+                let want = if pace.is_some() { rate.from_frame(made).to_scale(s.sample_rate as i64) } else { (t0 + rate.from_frame(made)).to_scale(s.sample_rate as i64) - a0 };
+                let len = (want - a_done).max(0) as usize;
                 if len > 0 {
                     for (k, m) in mix.iter_mut().enumerate() {
-                        let mut buf = vec![0f32; len];
+                        if bed.is_some() || recorded {
+                            let mut buf = vec![0f32; len * if recorded { m.bed_channels() } else { bed.map_or(2, |f| f.channels()) }];
+                            m.render_bed(a0 + a_done, &mut buf)?;
+                            w.append_stream(k, &buf)?;
+                            continue;
+                        }
+                        let mut buf = vec![0f32; len * 2];
                         m.render(a0 + a_done, &mut buf)?;
                         w.append_stream(k, &to_channels(buf, channels))?;
                     }
                     // once a second, and at the end
                     if want / s.sample_rate as i64 != a_done / s.sample_rate as i64 || made == total {
-                        self.sound_whole(p, seq, (a0, a0 + want), s, rep)?
+                        let heard = pace.map_or(want, |(n, d)| mul_div(want, n, d));
+                        self.sound_whole(p, seq, (a0, a0 + heard), s, rep)?
                     }
                     a_done = want
                 }
@@ -2088,8 +2454,17 @@ impl Exporter {
                     sound(w, made)
                 })?;
             }
+            // a package that supplements another one plays its pictures: its sound alone is made, a second at a time
+            let own = !s.supplements();
+            if !own {
+                for made in (0..total).step_by(rate.nominal().max(1) as usize).skip(1).chain([total]) {
+                    ctl.check()?;
+                    sound(&mut w, made)?;
+                    rep.frames(made);
+                }
+            }
             loop {
-                let Some(n) = order.next().filter(|_| coded.is_none()) else {
+                let Some(n) = order.next().filter(|_| coded.is_none() && own) else {
                     let Some(again) = w.next_pass()? else { break };
                     let again: Vec<i64> = again.into_iter().flat_map(|(a, b)| a.max(0)..b.min(total)).collect();
                     (these, made) = (again.len() as i64, 0);
@@ -2102,7 +2477,7 @@ impl Exporter {
                 ctl.check()?;
                 let frames = &readers[split.map_or(0, |x| x.lane(n)) % readers.len()];
                 autorelease(|| -> Result<()> {
-                    let t = if rate == seq.rate { seq.rate.from_frame(range.0 + n) } else { seq.rate.snap_down(t0 + rate.from_frame(n)) };
+                    let t = if each { seq.rate.from_frame(range.0 + n) } else { seq.rate.snap_down(t0 + rate.from_frame(n)) };
                     let (fp, fs) = frame.at(t);
                     let plan = Plan::build(&fp, &fs, t, &o);
                     frames.hint(&plan, 1, 8, seq.rate);
@@ -2127,10 +2502,13 @@ impl Exporter {
                             let tex = plan.target(q, fmt::RGBA16F);
                             let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
                             rep.warn(&info.warnings);
+                            all_drawn(&info, seq.rate.to_frame(t))?;
                             whole(p, &set, info.complete, seq.rate.to_frame(t), step, s.damaged, rep)?;
                             tex
                         }
                     };
+                    // (one that was kept does not know)
+                    tex.set_beyond(plan.reaches_beyond());
                     let seed = (n as u32).wrapping_mul(2654435761) | 1;
                     if s.alpha == Alpha::None {
                         to_pixel_buffer(&mut cmd, &tex, &pb, mx, levels, seed)?;
@@ -2152,6 +2530,7 @@ impl Exporter {
                             let tex = plan.target(q, fmt::RGBA16F);
                             let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
                             rep.warn(&info.warnings);
+                            all_drawn(&info, seq.rate.to_frame(t))?;
                             whole(p, &set, info.complete, seq.rate.to_frame(t), step, s.damaged, rep)?;
                             to_pixel_buffer(&mut cmd, &tex, &pb, mx, levels, seed)?;
                             Some((pb, cmd.commit(), tex))
@@ -2198,19 +2577,25 @@ impl Exporter {
                     rep.warn(&[format!("pictures of the render cache were not used any more: {why}")])
                 }
             }
-            if hdr && coded.is_none() {
+            if hdr && coded.is_none() && own {
                 w.set_light(chosen(s.max_cll, light.max_cll), chosen(s.max_fall, light.max_fall))?;
                 rep.update(|st| st.light = Some(light));
             }
-            Ok(())
+            (rep.still)()
         })();
         match r {
             Ok(()) => {
-                let made = w.finish_named()?;
-                if s.capped() {
-                    rep.held(&made.1, &ws)
+                let (size, at, said) = w.finish_told()?;
+                rep.warn(&said);
+                // (sound of an earlier render that had more streams belongs to pictures that are not there any more)
+                let next = pn_media::atom_sound(&at, if ws.audio == AudioCodec::None { 1 } else { ws.streams.len().max(1) + 1 });
+                if ws.op_atom && ws.replace && next.exists() {
+                    rep.warn(&[format!("{} lies beside the pictures from before and does not belong to them", file_name(&next.to_string_lossy()))]);
                 }
-                Ok(made)
+                if s.capped() {
+                    rep.held(&at, &ws)
+                }
+                Ok((size, at))
             }
             Err(e) => {
                 w.cancel();
@@ -2302,6 +2687,11 @@ impl Exporter {
         let (a, b) = if s.kind == Kind::Still { (range.0, range.0 + 1) } else { range };
         let mut size = 0;
         let frames = self.frames.reader(Priority::Background);
+        let out = o.output.as_deref().unwrap_or(&p.color.output);
+        let (id, out) = pn_color::find_space(out).map_or((out, out), |s| (s.id, s.name));
+        if s.image_format.is_j2k() && id != "srgb" {
+            rep.warn(&[format!("a codestream of JPEG 2000 has no place for its colour space ({out}): Pounce knows it again, other programs take it for sRGB unless they are told")]);
+        }
         for f in a..b {
             ctl.check()?;
             autorelease(|| -> Result<()> {
@@ -2318,6 +2708,7 @@ impl Exporter {
                 let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
                 cmd.commit().wait()?;
                 rep.warn(&info.warnings);
+                all_drawn(&info, f)?;
                 whole(p, &set, info.complete, f, 1, s.damaged, rep)?;
                 let img = read_image(q, &tex, o.output.as_deref().unwrap_or(&p.color.output))?;
                 self.show_small(rep.key, &img);
@@ -2325,6 +2716,10 @@ impl Exporter {
                 // every picture of a sequence is laid out alike, the opaque ones too
                 let d = if s.image_format == ImageFormat::Exr {
                     pn_media::encode_exr(&img, s.alpha != Alpha::None, pn_media::Exr { compression: s.exr_compression, float: s.exr_float })?
+                } else if s.image_format == ImageFormat::Htj2k {
+                    pn_media::encode_htj2k(&img, s.alpha != Alpha::None, s.j2k_bits)?
+                } else if s.image_format == ImageFormat::J2c {
+                    pn_media::encode_j2c(&img, s.alpha != Alpha::None, s.j2k_bits)?
                 } else if s.alpha == Alpha::None { encode_image(&img, s.image_format, 0.95)? } else { pn_media::encode_image_with_alpha(&img, s.image_format, 0.95)? };
                 let mut d = d;
                 if let Some((n, drop)) = crate::job::start_timecode(seq, f, seq.rate).filter(|_| s.timecode_track) {
@@ -2736,6 +3131,8 @@ mod tests {
             ("srgb", (1, 13, 1)),
             ("display-p3", (12, 13, 1)),
             ("p3d65-g26", (12, 17, 1)),
+            // X'Y'Z' of SMPTE ST 428-1: H.273 primaries 10, transfer 17
+            ("dcdm", (10, 17, 1)),
             ("p3d65-pq", (12, 16, 1)),
             ("rec2020", (9, 1, 9)),
             ("pq", (9, 16, 9)),
@@ -2755,16 +3152,16 @@ mod tests {
     fn spaces_without_a_code_point_claim_none() {
         for d in pn_color::SPACES {
             let (p, t, m) = tags_for(d.space);
-            let known = matches!((d.space.gamut, p), (Gamut::Rec709, 1) | (Gamut::Rec2020, 9) | (Gamut::P3D65, 12) | (Gamut::P3Dci, 11));
+            let known = matches!((d.space.gamut, p), (Gamut::Rec709, 1) | (Gamut::Rec2020, 9) | (Gamut::P3D65, 12) | (Gamut::P3Dci, 11) | (Gamut::Xyz, 10));
             assert!(known || p == 2, "{} claims primaries {p}", d.id);
             let curve = match t {
                 1 => matches!(d.space.tf, Transfer::Gamma24 | Transfer::Gamma22 | Transfer::Rec709Oetf) && p != 2,
                 8 => d.space.tf == Transfer::Linear,
                 13 => d.space.tf == Transfer::Srgb,
                 16 => d.space.tf == Transfer::Pq,
-                17 => d.space.tf == Transfer::Gamma26,
+                17 => matches!(d.space.tf, Transfer::Gamma26 | Transfer::Dcdm),
                 18 => d.space.tf == Transfer::Hlg,
-                2 => !matches!(d.space.tf, Transfer::Linear | Transfer::Srgb | Transfer::Pq | Transfer::Gamma26 | Transfer::Hlg),
+                2 => !matches!(d.space.tf, Transfer::Linear | Transfer::Srgb | Transfer::Pq | Transfer::Gamma26 | Transfer::Dcdm | Transfer::Hlg),
                 _ => false,
             };
             assert!(curve, "{} claims transfer {t}", d.id);

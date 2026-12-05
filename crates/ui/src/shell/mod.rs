@@ -3,10 +3,12 @@
 //! Everything runs on the main thread. AppKit callbacks only queue events; a frame takes the queue, runs the passes and presents. Nothing
 //! is drawn while nothing changes: the display link is paused and the process sleeps in the run loop.
 mod app;
+mod apple;
 mod ax;
 mod cursor;
 mod frame;
 mod input;
+mod language;
 mod menu;
 mod plat;
 #[doc(hidden)]
@@ -14,6 +16,8 @@ pub mod probe;
 mod view;
 mod window;
 
+pub use apple::answer_apple_events;
+pub use language::{languages, speak};
 use crate::core::{Event, Ui, Waker};
 use crate::render::Renderer;
 use crate::widgets::Menu;
@@ -58,6 +62,8 @@ impl Default for RunOpts {
 pub enum AppEvent {
     /// Finder, Dock or a second start asks to open files.
     OpenFiles(Vec<PathBuf>),
+    /// Another program opened links of the application (pounce://…).
+    OpenLinks(Vec<String>),
     /// The application became active or inactive.
     Active(bool),
     /// The window became visible or is completely covered.

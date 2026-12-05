@@ -52,9 +52,11 @@ fn look(p: &Project, structure: Vec<String>) -> Vec<Problem> {
             Place::Response => ("impulse_response", "fx(op=list), then param_set(target=fx:…, values={\"ir\": …}) names another one"),
             Place::Model => ("model", "comp(op=get), then param_set(target=comp:…, values={\"path\": …}) names another one"),
             Place::Picture => ("picture", "still(op=grab) again; the grade of the still is there"),
+            Place::Config => ("ocio", "color_manage(op=ocio, config=...) names another one"),
+            Place::Deep => ("deep", "comp(op=get), then param_set(target=comp:…, values={\"path\": …}) names others"),
             _ => continue,
         };
-        if !Path::new(&s).is_file() {
+        if !Path::new(&s).is_file() && !pn_model::places::there(k, &s) {
             v.push(problem(kind, "", format!("{s} is not there ({n} uses)"), help));
         }
     }

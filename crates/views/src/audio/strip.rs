@@ -231,7 +231,10 @@ fn input(ui: &mut Ui, cx: &mut Ctx, r: Rect, t: &Track) {
     }
 }
 pub fn fx_name(e: &Effect) -> &'static str {
-    schemas::audio_fx(&e.kind).map_or_else(|| if e.kind.starts_with(pn_model::plugins::AU) { tr("audio.missing_unit").text } else { "" }, schema_name)
+    if e.kind.starts_with(pn_model::plugins::VST3) && pn_audio::vst3::is_blocked(&e.kind) {
+        return tr("audio.blocked_unit").text;
+    }
+    schemas::audio_fx(&e.kind).map_or_else(|| if pn_model::plugins::hosted(&e.kind) { tr("audio.missing_unit").text } else { "" }, schema_name)
 }
 pub fn fx_icon(kind: &str) -> &'static str {
     match kind {
@@ -302,6 +305,8 @@ pub fn inserts(ui: &mut Ui, cx: &mut Ctx, r: Rect, o: &Obj, addr: &str, fx: &[Ef
                 cx.acts.push(Act::Sub(Obj::Fx(0, f)));
             } else if let Some(k) = x.strip_prefix("fx:") {
                 cx.acts.push(Act::Run("fx", json!({"op": "add", "target": addr, "type": k, "label": format!("{} · {}", tr("audio.add_insert"), addr.trim_start_matches("track:"))})));
+            } else if x == "vst3:scan" {
+                cx.acts.push(Act::Run("audio_units", json!({"op": "scan"})));
             }
         }
     }
@@ -343,7 +348,32 @@ pub fn insert_menu(more: &[Effect]) -> Menu {
     if pn_audio::au::available() {
         m = m.sub(tr("audio.units").text, units_menu());
     }
+    if pn_audio::vst3::available() {
+        m = m.sub(tr("audio.vst3").text, vst3_menu());
+    }
     m
+}
+/// VST3 plug-ins that the scans found, effects by maker, then instruments; and the scan itself.
+fn vst3_menu() -> Menu {
+    let all = pn_audio::vst3::installed();
+    let mut m = Menu::new().section(tr("audio.units_say").text);
+    if all.is_empty() {
+        m = m.item("vst3:none", tr("audio.vst3_empty").text).unavailable(Some(tr("audio.vst3_none").text));
+    }
+    for instruments in [false, true] {
+        let mut maker = String::new();
+        if instruments && all.iter().any(|c| c.instrument()) {
+            m = m.sep().section(tr("audio.vst3_instruments").text);
+        }
+        for c in all.iter().filter(|c| c.instrument() == instruments) {
+            if !instruments && c.vendor != maker {
+                maker = c.vendor.clone();
+                m = m.section(&maker);
+            }
+            m = m.item(&format!("fx:{}", c.effect()), &c.name).icon("plugin");
+        }
+    }
+    m.sep().item("vst3:scan", tr("audio.vst3_scan").text).icon("refresh")
 }
 /// Installed Audio Units by maker.
 fn units_menu() -> Menu {
@@ -360,9 +390,14 @@ fn units_menu() -> Menu {
     }
     m
 }
+/// Looks at the VST3 folders again, in the background (each new bundle opens in a helper of its own).
+pub fn scan(s: &mut Session, ui: &mut Ui) {
+    let label = tr("audio.vst3_scan").text.to_string();
+    crate::verbs::media::background(s, ui, &label, "plugin", "audio_units", serde_json::json!({"op": "scan"}));
+}
 /// Adds an effect; a plug-in that nobody has looked at is opened in its helper first, in the background.
 pub fn add_effect(s: &mut Session, ui: &mut Ui, args: serde_json::Value) {
-    let new = args["type"].as_str().is_some_and(|k| k.starts_with(pn_model::plugins::AU) && pn_model::plugins::find(k).is_none());
+    let new = args["type"].as_str().is_some_and(|k| pn_model::plugins::hosted(k) && pn_model::plugins::find(k).is_none());
     if new {
         let label = tr("audio.add_insert").text.to_string();
         crate::verbs::media::background(s, ui, &label, "plugin", "fx", args);
@@ -426,7 +461,7 @@ pub fn curve(ui: &mut Ui, s: &Session, cx: &mut Ctx, r: Rect, id: Id, addr: &str
         ui.draw.stroke(g, 0.0, hair, if subject { t.sel_edge } else { t.line_strong });
     }
     ui.node(gid, "reduction", g, Role::Meter, tr("audio.gr").text, |x| {
-        x.value(format!("{:.1} dB", l.0));
+        x.value(num!("{:.1} dB", l.0));
         x.addr = cad.clone();
         x.min_hit = 4.0;
     });

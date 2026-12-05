@@ -61,6 +61,8 @@ pub struct JobInfo {
     pub cancel_requested: bool,
     /// Results so far.
     pub partial: Vec<Value>,
+    /// The client whose call it is; empty: no client's.
+    pub by: String,
 }
 impl JobInfo {
     pub fn to_json(&self) -> Value {
@@ -108,6 +110,7 @@ impl JobInfo {
 
 struct Rec {
     id: String,
+    by: String,
     tool: String,
     title: String,
     state: JobState,
@@ -156,6 +159,7 @@ impl Rec {
             eta_low: both.map(|b| time(b.1)),
             cancel_requested: self.cancel.load(Ordering::SeqCst),
             partial: self.partial.clone(),
+            by: self.by.clone(),
         }
     }
 }
@@ -185,11 +189,16 @@ fn stopped(message: &str, did: &[String]) -> String {
 impl Jobs {
     /// Runs `f` on its own thread and returns the job id (`job_` and 128 random bits). Use it directly for work that the GUI starts; tools use `CallCtx::job`.
     pub fn start(&self, tool: &str, title: &str, f: impl FnOnce(&JobCtx) -> Result<ToolOutput> + Send + 'static) -> String {
-        self.launch(tool, title, Value::Null, f)
+        self.launch("", tool, title, Value::Null, f)
     }
-    /// `caps`: capabilities of the client that polls the job as a task, else null.
+    /// May this client stop it, or answer what it asks? A device of another machine has its own jobs and no others.
+    pub(crate) fn may(&self, client: &str, id: &str) -> bool {
+        !client.starts_with(crate::remote::DEVICE_NAME) || self.get(id).is_some_and(|i| i.by == client)
+    }
+    /// `by`: the client whose call it is. `caps`: capabilities of the client that polls the job as a task, else null.
     pub(crate) fn launch(
         &self,
+        by: &str,
         tool: &str,
         title: &str,
         caps: Value,
@@ -199,6 +208,7 @@ impl Jobs {
         let id = format!("job_{}", hex(&random::<16>()));
         let rec = Rec {
             id: id.clone(),
+            by: by.into(),
             tool: tool.into(),
             title: title.into(),
             state: JobState::Queued,
@@ -512,6 +522,7 @@ mod tests {
     #[test]
     fn forecasts_are_honest_and_results_come_early() {
         let mut r = Rec {
+            by: String::new(),
             id: "job_x".into(),
             tool: "t".into(),
             title: "T".into(),
@@ -565,12 +576,21 @@ mod tests {
         // what was found before it was cancelled is not lost
         assert_eq!(jobs.get(&id).unwrap().partial.len(), 1);
     }
+    /// A device of another machine stops its own jobs, and answers what they ask, and no others'.
+    #[test]
+    fn a_device_has_its_own_jobs() {
+        let jobs = Jobs::default();
+        let go = |by: &str| jobs.launch(by, "x", "X", Value::Null, |_| Ok(ToolOutput::default()));
+        let (theirs, mine, own) = (go("remote Pad"), go("cursor"), jobs.start("x", "X", |_| Ok(ToolOutput::default())));
+        assert!(jobs.may("remote Pad", &theirs) && !jobs.may("remote Pad", &mine) && !jobs.may("remote Pad", &own));
+        assert!(!jobs.may("remote Other", &theirs) && jobs.may("cursor", &theirs) && jobs.may("cursor", &own));
+    }
     #[test]
     fn questions() {
         let jobs = Jobs::default();
         let form = || Ask::form("Continue?", crate::s::obj());
         let f = form();
-        let id = jobs.launch("x", "X", json!({"elicitation": {}}), move |j| {
+        let id = jobs.launch("", "x", "X", json!({"elicitation": {}}), move |j| {
             let a = j.ask(&[("q1", f.clone()), ("q2", f.clone())])?;
             Ok(json!(a).into())
         });

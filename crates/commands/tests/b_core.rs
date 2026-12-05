@@ -647,6 +647,8 @@ fn the_kept_pictures_of_a_project_are_where_it_says() {
     k.ok("project", json!({"op": "save_as", "path": k.dir.join("Moved/Film.pounce")}));
     assert_eq!(c.dir(), k.dir.join("Moved/Kept/Pounce Pictures"));
     // a drive that is not there
+    // (a folder outside of the project is one that the person gives)
+    k.app.allow("place").unwrap();
     k.ok("media_location", json!({"op": "set", "values": {"cache": "/Volumes/nowhere at all/Kept"}}));
     assert_eq!(c.dir(), mac);
     assert!(!Path::new("/Volumes/nowhere at all").exists());

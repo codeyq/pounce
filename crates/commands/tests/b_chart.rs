@@ -147,6 +147,26 @@ fn a_chart_in_perspective_is_found_and_solved() {
         }
     }
 }
+/// A layer that works on the source is solved too (what is below it is not in its picture); one that goes on from what is below it has the node of that.
+#[test]
+fn layers_of_the_source_are_solved_too() {
+    let of = Chart::named("colorchecker").unwrap();
+    let r = Rig::new("layers", scene(&of, QUADS[0], camera(0.0)));
+    let clip = format!("clip:{}", r.clip);
+    r.ok("grade_node", json!({"op": "layer", "clip": clip}));
+    let l = r.ok("grade_node", json!({"op": "layer", "clip": clip}))["node"].clone();
+    for source in [false, true] {
+        r.ok("grade_node", json!({"op": "set", "clip": clip, "node": l, "values": {"source": source}}));
+        for again in [false, true] {
+            r.solve(json!({"quad": QUADS[0]}));
+            let e = far(&r.picture("linear-rec2020"), &of, QUADS[0], D65);
+            assert!(e.iter().all(|e| *e <= 3.0), "source {source}, again {again}: {e:?}");
+            let g = r.app.project().active().unwrap().clip(r.clip).unwrap().grade.clone().unwrap();
+            let charts = g.nodes.iter().filter(|n| n.label == "Color chart").count();
+            assert_eq!(charts, 1 + source as usize, "source {source}, again {again}");
+        }
+    }
+}
 /// At the white that is asked for, as the display shows it, and for charts whose patches are given.
 #[test]
 fn white_display_and_other_charts() {

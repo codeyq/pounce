@@ -8,8 +8,8 @@ use std::path::PathBuf;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "macro", title: "Macros", zh: "宏", core: false, ro: false, destr: false, idem: false, ops: &["record", "stop", "cancel", "state", "list", "get", "set", "run", "rename", "remove", "export", "import"],
-            desc: "Commands recorded as a script. op=record starts (what people, agents and scripts do from now on is recorded, but not what only looks) ; stop(name, note?) keeps it ; cancel forgets it ; state ; list ; get(name) the script: steps [{tool, args}], params [{name, default, about}] ; set(name, steps?, params?, note?) changes or makes one; \"{name}\" in an argument is a parameter, \"$1.video.0\" the result of step 1 (from 0) ; run(name, values?) as one undoable step where every command can be taken back, else step by step (dry_run=true rehearses) ; rename(name, to), remove(name), export(name, path), import(path, name?).",
-            schema: || obj(json!({"name": st("Macro."), "to": st("New name."), "note": st("What it is for."), "values": free("Values of parameters."), "steps": objs("[{tool, args}]"), "params": objs("[{name, default, about}]"), "path": st("File."), "overwrite": boolean("Replace an existing file.")})), run }.into(),
+            desc: "Commands recorded as a script. op=record starts (what people, agents and scripts do from now on is recorded, but not what only looks) ; stop(name, note?) keeps it ; cancel forgets it ; state ; list ; get(name) the script: steps [{tool, args}], params [{name, default, about}] ; set(name, steps?, params?, note?) changes or makes one; \"{name}\" in an argument is a parameter, \"$1.video.0\" the result of step 1 (from 0) ; run(name, values?, hash?) as one undoable step where every command can be taken back, else step by step (dry_run=true rehearses); with the hash of get only as it was read ; rename(name, to), remove(name), export(name, path), import(path, name?).",
+            schema: || obj(json!({"name": st("Macro."), "to": st("New name."), "note": st("What it is for."), "values": free("Values of parameters."), "steps": objs("[{tool, args}]"), "params": objs("[{name, default, about}]"), "hash": st("run: of what was read (get); another one is not run."), "path": st("File."), "overwrite": boolean("Replace an existing file.")})), run }.into(),
     ]
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -20,9 +20,15 @@ pub struct Macro {
     pub name: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// Who made it, or changed it last: what needs a right is done in that name ("": of before 0.4, nobody knows).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub by: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
     pub steps: Vec<Step>,
+    /// What the things were that its steps name, when it was made (`meant`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub means: crate::meant::Means,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -42,14 +48,21 @@ const FORMAT: &str = "pounce-macro";
 const MAX_STEPS: usize = 500;
 // ------------------------------------------------------------------ recording
 struct Seen {
+    by: String,
     tool: &'static str,
     args: Value,
     result: Value,
     /// Step of the history that a drag is making; it is gone when the drag was taken back.
     drag: Option<u64>,
 }
+/// What is being recorded, and who has begun it: it is theirs to end.
+struct Recording {
+    app: usize,
+    by: String,
+    seen: Vec<Seen>,
+}
 /// One recording per application (there may be several in one process: tests, scripts).
-static RECORDING: Mutex<Vec<(usize, Vec<Seen>)>> = Mutex::new(vec![]);
+static RECORDING: Mutex<Vec<Recording>> = Mutex::new(vec![]);
 static ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn key(app: &App) -> usize {
     app as *const App as usize
@@ -65,25 +78,25 @@ pub(crate) fn recording() -> bool {
     ANY.load(std::sync::atomic::Ordering::Acquire)
 }
 /// A command ran (the outermost one, with success).
-pub(crate) fn ran(app: &App, t: &'static ToolDef, a: &Args, result: &Value) {
+pub(crate) fn ran(app: &App, by: &str, t: &'static ToolDef, a: &Args, result: &Value) {
     // what a drag does is told by `dragged`, when it is in the history
     if !recording() || a.bool("dry_run") == Some(true) || app.engine.doc.gesture_base().is_some() {
         return;
     }
-    note(app, t, a.raw().clone(), a.op(), result, None);
+    note(app, by, t, a.raw().clone(), a.op(), result, None);
 }
 /// A command ran as a part of a drag.
 pub(crate) fn dragged(app: &App, tool: &str, args: Value, result: &Value) {
     let Some(t) = find(tool) else { return };
     let op = args["op"].as_str().unwrap_or("").to_string();
-    note(app, t, args, &op, result, Some(app.engine.doc.position().1));
+    note(app, "person", t, args, &op, result, Some(app.engine.doc.position().1));
 }
-fn note(app: &App, t: &'static ToolDef, mut args: Value, op: &str, result: &Value, drag: Option<u64>) {
+fn note(app: &App, by: &str, t: &'static ToolDef, mut args: Value, op: &str, result: &Value, drag: Option<u64>) {
     if passive(t, op) {
         return;
     }
     let mut all = RECORDING.lock();
-    let Some((_, v)) = all.iter_mut().find(|r| r.0 == key(app)) else { return };
+    let Some(v) = all.iter_mut().find(|r| r.app == key(app)).map(|r| &mut r.seen) else { return };
     if let Some(o) = args.as_object_mut() {
         o.remove("expect_rev");
     }
@@ -94,7 +107,8 @@ fn note(app: &App, t: &'static ToolDef, mut args: Value, op: &str, result: &Valu
             return;
         }
     }
-    v.push(Seen { tool: t.name, args, result: result.clone(), drag });
+    let by = crate::doors::maker_of(app, by);
+    v.push(Seen { by, tool: t.name, args, result: result.clone(), drag });
 }
 /// Where an object stands in a result: "video.0". Numbers are of one object in the whole project, "title:7" is of "clip:7".
 fn place_of(v: &Value, id: &str, at: &str) -> Option<String> {
@@ -154,6 +168,57 @@ fn folder() -> PathBuf {
 fn file(name: &str) -> PathBuf {
     folder().join(format!("{}.json", pn_engine::carry::clean(name)))
 }
+impl Macro {
+    /// The mark of what it does.
+    pub fn hash(&self) -> String {
+        crate::makers::hash(&json!([self.params, self.steps]).to_string())
+    }
+    /// As it is made now: what its steps name is what that is now.
+    fn meaning(self, app: &App) -> Macro {
+        let means = filled(&self, &Default::default()).iter().flat_map(|(t, a)| crate::meant::of(app, t, a)).collect();
+        Macro { means, ..self }
+    }
+    /// Who made it. Of before 0.4 nobody knows: agents could make them as well.
+    fn by_known(&self) -> String {
+        if self.by.is_empty() { crate::makers::unknown(&self.name, &self.hash()) } else { self.by.clone() }
+    }
+}
+/// Who made the macro of this name; None: there is none.
+pub(crate) fn kept_by(name: &str) -> Option<String> {
+    load(name.trim()).ok().map(|m| m.by)
+}
+/// Who has made the macros that are there.
+pub(crate) fn makers() -> Vec<String> {
+    let all = std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json"));
+    all.filter_map(|f| Some(parse(&std::fs::read(f).ok()?).ok()?.by)).collect()
+}
+/// What stands under this name at the moment, in lines, and its mark: read once, so that the two are of one text.
+pub(crate) fn shown(name: &str) -> Option<(String, String)> {
+    let m = load(name.trim()).ok()?;
+    let steps = filled(&m, &Default::default());
+    Some((steps.into_iter().map(|(t, v)| format!("{t} {v}")).collect::<Vec<_>>().join("\n"), m.hash()))
+}
+/// The mark of what stands under this name at the moment.
+pub(crate) fn read_now(name: &str) -> Option<String> {
+    load(name.trim()).ok().map(|m| m.hash())
+}
+/// The macros of an agent that is gone (`gone`: who made something, without it).
+pub(crate) fn orphaned(gone: &dyn Fn(&str, &str, &str) -> Option<String>) -> Result<()> {
+    for f in std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")) {
+        let Some(mut m) = std::fs::read(&f).ok().and_then(|b| parse(&b).ok()) else { continue };
+        if let Some(by) = gone(&m.by, &m.name, &m.hash()) {
+            m.by = by;
+            save(&m, false)?
+        }
+    }
+    // (and what it has put into a recording)
+    for s in RECORDING.lock().iter_mut().flat_map(|r| &mut r.seen) {
+        if let Some(by) = gone(&s.by, "a recording", "") {
+            s.by = by
+        }
+    }
+    Ok(())
+}
 fn load(name: &str) -> Result<Macro> {
     let f = file(name);
     let b = std::fs::read(&f).map_err(|_| anyhow!("there is no macro '{name}'; macro(op=list) shows them"))?;
@@ -192,7 +257,7 @@ fn checked(m: Macro) -> Result<Macro> {
 fn save(m: &Macro, new: bool) -> Result<()> {
     std::fs::create_dir_all(folder())?;
     let m = Macro { format: FORMAT.into(), version: 1, ..m.clone() };
-    write_output(&file(&m.name), serde_json::to_string_pretty(&m)?.as_bytes(), if new { Taken::Fail } else { Taken::Replace })
+    write_own(&file(&m.name), serde_json::to_string_pretty(&m)?.as_bytes(), if new { Taken::Fail } else { Taken::Replace })
         .map(drop)
         .map_err(|e| if new && file(&m.name).exists() { anyhow!("there is a macro '{}' already", m.name) } else { e })
 }
@@ -221,7 +286,19 @@ fn run_one(app: &App, c: &Ctx, a: &Args, m: &Macro) -> Result<Out> {
     for k in given.keys() {
         ensure!(m.params.iter().any(|p| p.name == *k), "the macro has no parameter '{k}'. Parameters: {}", m.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "));
     }
-    let steps = filled(m, &given);
+    let (steps, hash) = (filled(m, &given), m.hash());
+    ensure!(a.str("hash").is_none_or(|h| h == hash), "macro '{}' is another one than the one that was read: read it again. Nothing was done", m.name);
+    crate::activity::Activity::was_read(&format!("macro '{}'", a.str("name").unwrap_or("").trim()), &hash)?;
+    // whoever runs it: what another one has made does no more than they may, and they are asked about for all of it at once
+    let who = crate::doors::in_name(app, &m.by, &format!("{} ({hash})", m.name));
+    steps.iter().try_for_each(|(t, a)| crate::meant::still(app, t, a, &m.means)).with_context(|| format!("the macro '{}' was not run", m.name))?;
+    let run = || run_steps(app, c, a, m, &steps);
+    app.activity.set_up("macro", &who, || match find("macro") {
+        Some(t) => app.activity.for_all(app, c, t, a, run),
+        None => run(),
+    })
+}
+fn run_steps(app: &App, c: &Ctx, a: &Args, m: &Macro, steps: &[(String, Value)]) -> Result<Out> {
     let undoable = |t: &str, v: &Value| Args::new(v.clone()).is_ok_and(|a| reach(t, &a).1);
     if steps.iter().all(|(t, v)| undoable(t, v)) {
         let ops: Vec<Value> = steps.iter().map(|(t, v)| json!({"tool": t, "args": v})).collect();
@@ -272,12 +349,13 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         ensure!(!n.is_empty(), "'name' is empty");
         Ok(n)
     };
-    let set_any = |v: &Vec<(usize, Vec<Seen>)>| ANY.store(!v.is_empty(), std::sync::atomic::Ordering::Release);
+    let set_any = |v: &Vec<Recording>| ANY.store(!v.is_empty(), std::sync::atomic::Ordering::Release);
+    let mine = |r: &Recording| crate::doors::ends(app, c, "the recording of a macro", &r.by);
     Ok(match a.op() {
         "record" => {
             let mut all = RECORDING.lock();
-            ensure!(!all.iter().any(|r| r.0 == key(app)), "a macro is being recorded already; stop or cancel it first");
-            all.push((key(app), vec![]));
+            ensure!(!all.iter().any(|r| r.app == key(app)), "a macro is being recorded already; stop or cancel it first");
+            all.push(Recording { app: key(app), by: crate::doors::maker(app, c), seen: vec![] });
             set_any(&all);
             json!({"recording": true})
         }
@@ -285,38 +363,56 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let n = name()?;
             ensure!(!file(&n).exists(), "there is a macro '{n}' already; give another name (the recording goes on)");
             let mut all = RECORDING.lock();
-            let i = all.iter().position(|r| r.0 == key(app)).context("no macro is being recorded")?;
-            let seen = all.remove(i).1;
+            let i = all.iter().position(|r| r.app == key(app)).context("no macro is being recorded")?;
+            mine(&all[i])?;
+            let seen = all.remove(i).seen;
             set_any(&all);
             drop(all);
             ensure!(!seen.is_empty(), "nothing was recorded");
-            let m = checked(Macro { name: n.clone(), note: a.str("note").unwrap_or("").into(), steps: recorded(app, seen), ..Default::default() })?;
+            // (an agent's step is in it: it is the agent's)
+            let by = seen.iter().filter(|s| s.by.starts_with("agent:")).fold(crate::doors::maker(app, c), |by, s| crate::doors::both(&by, &s.by));
+            let m = checked(Macro { name: n.clone(), note: a.str("note").unwrap_or("").into(), by, steps: recorded(app, seen), ..Default::default() })?.meaning(app);
             save(&m, true)?;
             json!({"name": n, "steps": m.steps})
         }
         "cancel" => {
             let mut all = RECORDING.lock();
-            let n = all.iter().position(|r| r.0 == key(app)).map(|i| all.remove(i).1.len());
+            let i = all.iter().position(|r| r.app == key(app)).context("no macro is being recorded")?;
+            mine(&all[i])?;
+            let n = all.remove(i).seen.len();
             set_any(&all);
-            json!({"forgotten_steps": n.context("no macro is being recorded")?})
+            json!({"forgotten_steps": n})
         }
         "state" => {
             let all = RECORDING.lock();
-            let n = all.iter().find(|r| r.0 == key(app)).map(|r| r.1.len());
+            let n = all.iter().find(|r| r.app == key(app)).map(|r| r.seen.len());
             json!({"recording": n.is_some(), "steps": n.unwrap_or(0)})
         }
         "list" => {
             let mut v = vec![];
             for f in std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")) {
                 match std::fs::read(&f).map_err(AnyError::from).and_then(|b| parse(&b)) {
-                    Ok(m) => v.push(json!({"name": m.name, "note": m.note, "steps": m.steps.len(), "params": m.params})),
+                    Ok(m) => {
+                        let mut o = json!({"name": m.name, "note": m.note, "steps": m.steps.len(), "params": m.params, "hash": m.hash()});
+                        if !crate::makers::own(&m.by) {
+                            o["by"] = json!(m.by_known())
+                        }
+                        v.push(o)
+                    }
                     Err(e) => v.push(json!({"name": file_stem(&f.to_string_lossy()), "problem": format!("{e:#}")})),
                 }
             }
             v.sort_by_key(|x| x["name"].as_str().unwrap_or("").to_lowercase());
             json!({"macros": v})
         }
-        "get" => json!(load(&name()?)?),
+        "get" => {
+            let m = load(&name()?)?;
+            let mut o = json!(m);
+            o["by"] = json!(m.by_known());
+            o["hash"] = json!(m.hash());
+            o.as_object_mut().map(|o| o.shift_remove("means"));
+            o
+        }
         "set" => {
             let n = name()?;
             let new = !file(&n).exists();
@@ -338,7 +434,14 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if let Some(t) = a.str("note") {
                 m.note = t.into();
             }
-            let m = checked(m)?;
+            // (who says what it does has made it; who says something else of it has not)
+            let by = crate::doors::maker(app, c);
+            m.by = if new || a.get("steps").is_some() { by } else { crate::doors::both(&m.by_known(), &by) };
+            let mut m = checked(m)?;
+            // (a note says nothing of what it acts on)
+            if new || a.get("steps").is_some() || a.get("params").is_some() || m.means.is_empty() {
+                m = m.meaning(app)
+            }
             save(&m, new)?;
             json!({"name": n, "steps": m.steps.len()})
         }
@@ -346,13 +449,17 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "rename" => {
             let (n, to) = (name()?, a.need("to")?.trim().to_string());
             ensure!(!to.is_empty(), "'to' is empty");
+            let there = pn_base::Seen::of(&file(&n));
             let mut m = load(&n)?;
             m.name = to.clone();
+            // (what a name means is said by whoever gives it)
+            m.by = crate::doors::both(&m.by_known(), &crate::doors::maker(app, c));
             if file(&n) == file(&to) {
                 save(&m, false)?;
             } else {
                 save(&m, true)?;
-                std::fs::remove_file(file(&n))?;
+                // (one that somebody has changed since it was read stays)
+                there.map_or(Ok(false), |t| t.remove_exactly(&file(&n)))?;
             }
             json!({"name": to})
         }
@@ -367,7 +474,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             json!({"removed": n, "kept": to})
         }
         "export" => {
-            let m = load(&name()?)?;
+            let m = Macro { by: String::new(), means: Default::default(), ..load(&name()?)? };
             let to = crate::files::target(a, crate::files::JSON)?;
             crate::files::put(app, a, &to, serde_json::to_string_pretty(&m)?.as_bytes())?;
             json!({"exported": to})
@@ -379,6 +486,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 m.name = n.into();
             }
             ensure!(!m.name.trim().is_empty(), "the macro has no name; give one");
+            // (whatever the file says)
+            m.by = crate::makers::of_file(&m.name, &m.hash(), &crate::doors::maker(app, c));
+            m = m.meaning(app);
             save(&m, true)?;
             json!({"imported": m.name, "steps": m.steps.len()})
         }

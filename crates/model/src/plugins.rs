@@ -1,11 +1,24 @@
 //! Parameter tables of effects that are not part of Pounce (Audio Units). They are made when a plug-in is first looked at and stay for the
 //! life of the process, so that inspector, commands, automation and mixer read them as they read the built-in ones.
 use crate::params::{ParamDef, ParamSchema, ParamType};
+use crate::plug::Kind;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
 /// Effect ids of Audio Units begin with this.
 pub const AU: &str = "au:";
+/// Ids of OpenFX plug-ins (effects, transitions and generators of pictures) begin with this.
+pub const OFX: &str = "ofx:";
+/// The parameter of an OpenFX effect that names its second picture (`media:7`).
+pub const SECOND: &str = "media";
+/// The group of parameters that a plug-in keeps for itself: they are kept with the others and shown to nobody.
+pub const SECRET: &str = "secret";
+/// Effect ids of VST3 plug-ins begin with this (and go on with the class id).
+pub const VST3: &str = "vst3:";
+/// An effect of a plug-in of another maker, hosted by Pounce.
+pub fn hosted(kind: &str) -> bool {
+    kind.starts_with(AU) || kind.starts_with(VST3)
+}
 /// One parameter of a plug-in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginParam {
@@ -29,8 +42,29 @@ fn keep(s: &str) -> &'static str {
 pub fn find(id: &str) -> Option<&'static ParamSchema> {
     table().read().unwrap_or_else(|e| e.into_inner()).get(id).copied()
 }
+/// What its table is kept by: one plug-in may be an effect and a transition, each with parameters of its own.
+fn key(id: &str, kind: Kind) -> String {
+    if kind == Kind::Effect { id.into() } else { format!("{}#{id}", kind.word()) }
+}
+/// The table of an OpenFX plug-in as a transition or a generator.
+pub fn find_as(id: &str, kind: Kind) -> Option<&'static ParamSchema> {
+    table().read().unwrap_or_else(|e| e.into_inner()).get(&key(id, kind)).copied()
+}
+/// Every OpenFX plug-in that is an effect, a transition or a generator.
+pub fn openfx(kind: Kind) -> Vec<&'static ParamSchema> {
+    let start = key(OFX, kind);
+    let mut v: Vec<_> = table().read().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, _)| k.starts_with(&start)).map(|x| *x.1).collect();
+    v.sort_by_key(|s| s.id);
+    v
+}
+/// There are tables of OpenFX plug-ins.
+pub fn any_openfx() -> bool {
+    OPENFX.load(std::sync::atomic::Ordering::Acquire)
+}
+static OPENFX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The tables of effects, of sound and of pictures.
 pub fn all() -> Vec<&'static ParamSchema> {
-    let mut v: Vec<_> = table().read().unwrap_or_else(|e| e.into_inner()).values().copied().collect();
+    let mut v: Vec<_> = table().read().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, s)| *k == s.id).map(|x| *x.1).collect();
     v.sort_by_key(|s| s.id);
     v
 }
@@ -47,6 +81,49 @@ pub fn register(id: &str, name: &str, params: &[PluginParam]) -> &'static ParamS
         Box::leak(Box::new(ParamSchema { id: keep(id), en: name, zh: name, category: "plugin", defs: Vec::leak(defs), flags: 0 }));
     t.insert(id.into(), s);
     s
+}
+/// Makes (or replaces) the table of a plug-in whose parameters are made elsewhere (OpenFX). Behind them are those that every effect or transition has.
+pub fn register_defs(kind: Kind, id: &str, name: &str, mut defs: Vec<ParamDef>) -> &'static ParamSchema {
+    match kind {
+        Kind::Effect => defs.push(crate::schemas::f("mix", "Mix", "混合", 100., [0., 100.], [0., 100.], "%", "output")),
+        Kind::Transition => defs.extend(crate::plug::of_transitions()),
+        Kind::Generator => {}
+    }
+    let k = key(id, kind);
+    let mut t = table().write().unwrap_or_else(|e| e.into_inner());
+    if let Some(old) = t.get(&k).filter(|s| s.defs.len() == defs.len() && s.defs.iter().zip(&defs).all(|(a, b)| a.id == b.id && a.ty == b.ty && a.min == b.min && a.max == b.max && a.def == b.def && a.choices == b.choices && called(a) == called(b) && a.group == b.group && a.en == b.en)) {
+        return old;
+    }
+    let name = keep(name);
+    let s: &'static ParamSchema = Box::leak(Box::new(ParamSchema { id: keep(id), en: name, zh: name, category: "plugin", defs: Vec::leak(defs), flags: 0 }));
+    t.insert(k, s);
+    OPENFX.store(true, std::sync::atomic::Ordering::Release);
+    s
+}
+fn called_by() -> &'static RwLock<HashMap<usize, &'static [&'static str]>> {
+    static T: OnceLock<RwLock<HashMap<usize, &'static [&'static str]>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+/// The choices of a text that is one of several: a plug-in may have more of them in its next version, in another order, so that each is kept by its name. `of`: the
+/// names, and what people read.
+pub fn named<'a>(of: impl Iterator<Item = (&'a String, &'a String)>) -> &'static [&'static str] {
+    let (names, words): (Vec<_>, Vec<_>) = of.map(|(n, w)| (keep(n), keep(w))).unzip();
+    let names: &'static [&'static str] = Vec::leak(names);
+    called_by().write().unwrap_or_else(|e| e.into_inner()).insert(names.as_ptr() as usize, Vec::leak(words));
+    names
+}
+/// What people read of the choices of a parameter.
+pub fn called(d: &ParamDef) -> &'static [&'static str] {
+    called_by().read().unwrap_or_else(|e| e.into_inner()).get(&(d.choices.as_ptr() as usize)).copied().unwrap_or(d.choices)
+}
+/// The choice that is meant by its name, or by what people read.
+pub fn choice(d: &ParamDef, said: &str) -> Option<&'static str> {
+    let at = |l: &[&str]| l.iter().position(|c| *c == said).or_else(|| l.iter().position(|c| c.eq_ignore_ascii_case(said)));
+    d.choices.get(at(d.choices).or_else(|| at(called(d)))?).copied()
+}
+/// A string that lives as long as the tables (names of parameters of plug-ins).
+pub fn kept(s: &str) -> &'static str {
+    keep(s)
 }
 fn def(p: &PluginParam) -> ParamDef {
     let name = keep(&p.name);

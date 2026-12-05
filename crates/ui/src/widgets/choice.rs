@@ -153,10 +153,11 @@ pub struct Tabs<'a> {
     items: &'a [Choice<'a>],
     closable: bool,
     movable: bool,
+    changed: u32,
 }
 impl<'a> Tabs<'a> {
     pub fn new(cap: impl Into<Caption<'a>>, items: &'a [Choice<'a>]) -> Self {
-        Tabs { cap: cap.into(), items, closable: false, movable: false }
+        Tabs { cap: cap.into(), items, closable: false, movable: false, changed: 0 }
     }
     pub fn closable(mut self) -> Self {
         self.closable = true;
@@ -164,6 +165,11 @@ impl<'a> Tabs<'a> {
     }
     pub fn movable(mut self) -> Self {
         self.movable = true;
+        self
+    }
+    /// Something behind these was changed (bit i: tab i): a dot beside their names.
+    pub fn modified(mut self, tabs: u32) -> Self {
+        self.changed = tabs;
         self
     }
     /// `r` is the whole header strip; tabs may use its width.
@@ -238,6 +244,10 @@ impl<'a> Tabs<'a> {
                     ui.tooltip(&o, c.text, None, Some(why));
                 }
             }
+            let changed = i < 32 && self.changed & 1 << i != 0;
+            if changed {
+                ui.draw.circle(vec2(s.r() - if slit < 9.0 { 3.5 } else { 5.0 }, s.cy()), 1.5, t.text_2)
+            }
             if self.closable && !icons && (ui.over(s) || on) {
                 let b = rect(s.r() - 20.0, s.cy() - 7.0, 14.0, 14.0);
                 let bid = id.child("close");
@@ -283,6 +293,9 @@ impl<'a> Tabs<'a> {
             }
             ui.node(id, c.key, s, Role::Tab, c.text, |n| {
                 n.flag(Flags::SELECTED, on);
+                if changed {
+                    n.value("modified");
+                }
             });
             if (o.focused || ui.forced & 4 != 0) && ui.focus_ring(id) {
                 ui.ring(s.inset(3.0), R3);

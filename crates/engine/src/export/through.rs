@@ -32,6 +32,7 @@ fn neutral(s: &ExportSettings) -> Option<String> {
         audio: s.audio,
         audio_bitrate_kbps: s.audio_bitrate_kbps,
         audio_channels: s.audio_channels,
+        rate_change: s.rate_change,
         sample_rate: s.sample_rate,
         audio_tracks: s.audio_tracks,
         audio_languages: s.audio_languages.clone(),
@@ -65,6 +66,9 @@ fn neutral(s: &ExportSettings) -> Option<String> {
         best_quality: s.best_quality,
         parallel: s.parallel.clone(),
         two_passes: s.two_passes,
+        mxf_pattern: s.mxf_pattern,
+        j2k_bits: s.j2k_bits,
+        dcp: s.dcp.clone(),
         // what the plan of a frame is made with
         burn_timecode: s.burn_timecode,
         burn_annotations: s.burn_annotations,
@@ -100,6 +104,8 @@ fn neutral(s: &ExportSettings) -> Option<String> {
         excursions: s.excursions,
         pixel_aspect: s.pixel_aspect,
         passthrough: s.passthrough,
+        dynamic_hdr: s.dynamic_hdr,
+        dynamic_hdr_file: s.dynamic_hdr_file.clone(),
         damaged: s.damaged,
         use_kept: s.use_kept,
         // of other kinds of files
@@ -344,7 +350,9 @@ impl Exporter {
         let tex = q.texture(o.w, o.h, fmt::RGBA16F);
         let mut cmd = q.cmd("through");
         let lookup = reader.lookup(&set);
-        let whole = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?.complete;
+        let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
+        // (without an effect that it has it would look like the recording)
+        let whole = info.complete && info.undrawn.is_empty();
         let mx = movie_tags(space(&s.space(p, seq)), s.tags).2;
         cmd.commit().wait()?;
         // (colours that no display has are cut off by a render, and by whoever shows the copy: they are compared as they are)
@@ -475,15 +483,15 @@ pub(super) fn settings(ws: WriterSettings) -> WriterSettings {
     WriterSettings { copies: true, split: None, two_passes: false, ..ws }
 }
 /// Brightness and colour of a picture as it is stored, in codes of 8 bits.
-struct Codes {
+pub(super) struct Codes {
     w: usize,
     h: usize,
-    y: Vec<f32>,
+    pub y: Vec<f32>,
     /// Colour of every sixteen points square: Cb, Cr.
     c: Vec<[f32; 2]>,
 }
 impl Codes {
-    fn of_frame(f: &pn_media::VideoFrame, w: u32, h: u32) -> Result<Option<Codes>> {
+    pub fn of_frame(f: &pn_media::VideoFrame, w: u32, h: u32) -> Result<Option<Codes>> {
         let (pn_media::Layout::BiPlanar { .. } | pn_media::Layout::BiPlanarAlpha { .. }) = f.layout else { return Ok(None) };
         let [x, y, cw, ch] = f.crop;
         if (cw, ch) != (w as f32, h as f32) || x.fract() != 0.0 || y.fract() != 0.0 {

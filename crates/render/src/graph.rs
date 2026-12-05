@@ -70,6 +70,15 @@ impl Graph {
             Val::Work(_, s) => vec![*s],
         }
     }
+    /// The images that these stages read.
+    pub(crate) fn read_by<'a>(&self, stages: impl Iterator<Item = &'a Stage>, alpha: bool) -> std::collections::HashSet<Vid> {
+        let mut v: std::collections::HashSet<Vid> = std::iter::once(SOURCE).filter(|_| alpha).collect();
+        for s in stages {
+            v.extend(&s.loads);
+            s.works.iter().for_each(|w| v.extend(self.srcs(*w)))
+        }
+        v
+    }
     fn reach(&self, targets: &[Vid]) -> Vec<bool> {
         let mut r = vec![false; self.vals.len()];
         for &t in targets {

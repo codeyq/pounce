@@ -185,7 +185,8 @@ fn what_is_missing_is_found() {
     for x in ["stabilize(op=analyze", "mask(op=make", "/nowhere/look.cube", "NoSuchFontAnywhere", &format!("fx:{f1}"), &format!("fx:{f2}"), &format!("window:{w}"), "opacity"] {
         assert!(text.contains(x), "{x}: {v}");
     }
-    // a render stops before it writes a wrong picture
+    // a render stops before it writes a wrong picture (whether the place may be written into is not asked here)
+    k.app.allow("place").unwrap();
     k.ok("render", json!({"op": "set", "job": "job:0", "values": {"location": "/nonexistent-volume/dir"}}));
     let c = k.ok("render", json!({"op": "check", "job": "job:0"}));
     for (kind, level) in all.iter().chain(&[("place", "error")]) {

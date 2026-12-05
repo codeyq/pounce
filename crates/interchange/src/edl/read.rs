@@ -1,3 +1,4 @@
+use super::counts::{Counts, counts, even};
 use super::{BLACK, C_CUT, C_RATE, C_REEL, C_SPEED, C_START, speed};
 use crate::cdl;
 use crate::build::{Cut, Draft, Import, TrackDraft};
@@ -12,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 const MAX_LINES: usize = 2_000_000;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Cut,
     Dissolve(i64),
     Wipe(i64),
@@ -27,27 +28,35 @@ impl Kind {
 }
 /// A track of the list: V, V2, A, A2, ...; the number counts from 1.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Channel {
+pub(super) enum Channel {
     Video(usize),
     Audio(usize),
 }
 /// A statement about one source range on some channels.
 #[derive(Clone, Debug)]
-struct Event {
+pub(super) struct Event {
     line: usize,
     number: String,
-    reel: String,
+    pub reel: String,
     channels: BTreeSet<Channel>,
     kind: Kind,
-    tc: [String; 4],
+    pub tc: [String; 4],
     /// Frame code mode in force; only counts in lists that never write ';'.
     drop: bool,
-    motion: Option<(f64, u32)>,
+    pub motion: Option<(f64, u32)>,
     comments: Vec<(String, String)>,
 }
 impl Event {
-    fn comment(&self, key: &str) -> Option<&str> {
+    pub fn comment(&self, key: &str) -> Option<&str> {
         self.comments.iter().find(|c| c.0 == key).map(|c| c.1.as_str())
+    }
+    /// Sound alone.
+    pub fn sound(&self) -> bool {
+        !self.channels.is_empty() && self.channels.iter().all(|c| matches!(c, Channel::Audio(_)))
+    }
+    /// Sound that has no timecode (music, a mix): the list says where it is heard, not what of it.
+    fn bare(&self) -> bool {
+        self.sound() && self.motion.is_none() && !self.reel.eq_ignore_ascii_case(BLACK) && self.tc[..2].iter().all(|t| t.bytes().all(|b| b == b'0' || !b.is_ascii_digit()))
     }
 }
 /// A complete edit in frames.
@@ -55,6 +64,8 @@ struct Edit {
     e: Event,
     /// Drop frame counting of the source.
     drop: bool,
+    /// What its source counts by.
+    clock: FrameRate,
     /// Transition at its start: what it comes from is black.
     from_black: bool,
     src: (i64, i64),
@@ -68,9 +79,10 @@ pub(crate) fn read(bytes: &[u8], imp: &mut Import) -> Result<()> {
     }
     let doc = parse(&text.text, imp)?;
     ensure!(!doc.events.is_empty(), "no events: this is not a CMX 3600 EDL");
-    let rate = rate(&doc, imp);
+    let counts = counts(&doc, imp);
+    let rate = counts.rate;
     let drop = (doc.drop || doc.marked) && doc.events.iter().all(|e| doc.drop_of(e, 2));
-    let edits = resolve(doc.events, doc.marked, rate, imp);
+    let edits = resolve(doc.events, doc.marked, &counts, imp);
     ensure!(!edits.is_empty(), "no event has usable timecodes at {rate} fps");
     let mut d = Draft { main: true, ..Default::default() };
     d.seq =
@@ -90,8 +102,8 @@ pub(crate) fn read(bytes: &[u8], imp: &mut Import) -> Result<()> {
     // source times count from the first frame used; a reversed clip reads further back when it plays on under a transition
     let longest = edits.iter().map(|e| e.e.kind.frames()).max().unwrap_or(0);
     let mut bases: HashMap<String, i64> = HashMap::new();
-    for e in &edits {
-        let back = e.e.motion.filter(|m| m.0 < 0.0).map_or(0, |m| (longest as f64 * (m.0 / rate.fps()).abs()).ceil() as i64);
+    for e in edits.iter().filter(|e| !e.e.bare()) {
+        let back = e.e.motion.filter(|m| m.0 < 0.0).map_or(0, |m| (longest as f64 * (m.0 / rate.fps()).abs() * e.clock.fps() / rate.fps()).ceil() as i64);
         let first = (e.src.0 - back).max(0);
         let base = bases.entry(key(&e.e)).or_insert(first);
         *base = (*base).min(first);
@@ -103,7 +115,7 @@ pub(crate) fn read(bytes: &[u8], imp: &mut Import) -> Result<()> {
         let mut list: Vec<(usize, &Edit)> = edits.iter().enumerate().filter(|(_, e)| e.e.channels.contains(&ch)).collect();
         list.sort_by_key(|(_, e)| e.rec.0);
         for (i, e) in list {
-            place(&mut t, e, i as Id + 1, ch, start, rate, bases[&key(&e.e)], imp);
+            place(&mut t, e, i as Id + 1, ch, start, rate, bases.get(&key(&e.e)).copied(), imp);
         }
         tracks.push((ch, t));
     }
@@ -123,22 +135,22 @@ pub(crate) fn read(bytes: &[u8], imp: &mut Import) -> Result<()> {
 }
 
 // ---- lines
-struct Doc {
+pub(super) struct Doc {
     title: String,
     drop: bool,
     /// Drop frame timecodes are marked with ';', so ':' means non-drop whatever the mode says.
-    marked: bool,
-    events: Vec<Event>,
+    pub marked: bool,
+    pub events: Vec<Event>,
 }
 impl Doc {
     fn drop_of(&self, e: &Event, i: usize) -> bool {
         is_drop(e, i, self.marked)
     }
 }
-fn is_drop(e: &Event, i: usize, marked: bool) -> bool {
+pub(super) fn is_drop(e: &Event, i: usize, marked: bool) -> bool {
     if marked { e.tc[i].contains([';', ',']) } else { e.drop }
 }
-fn parse(text: &str, imp: &mut Import) -> Result<Doc> {
+pub(super) fn parse(text: &str, imp: &mut Import) -> Result<Doc> {
     let mut doc = Doc { title: "EDL".into(), drop: false, marked: false, events: vec![] };
     let mut drop = false;
     let mut first_fcm = true;
@@ -313,42 +325,16 @@ fn comment(c: &str, line: usize, events: &mut [Event], imp: &mut Import) {
 }
 
 // ---- meaning
-fn rate(doc: &Doc, imp: &mut Import) -> FrameRate {
-    if let Some(r) = imp.opts.rate {
-        return r;
-    }
-    if let Some(r) = doc.events.iter().find_map(|e| FrameRate::parse(e.comment(C_RATE)?)).filter(|r| crate::build::sane_rate(*r)) {
-        return r;
-    }
-    let frames = |tc: &String| tc.rsplit([':', ';', '.', ',']).next().and_then(|f| f.parse::<i64>().ok()).unwrap_or(0);
-    let top = doc.events.iter().flat_map(|e| &e.tc).map(frames).max().unwrap_or(0);
-    let drop = doc.events.iter().any(|e| doc.drop_of(e, 2));
-    let fits = |r: FrameRate| r.nominal() > top && (!drop || can_drop(r));
-    let guess = [
-        imp.rate,
-        FrameRate::new(30000, 1001),
-        FrameRate::new(25, 1),
-        FrameRate::new(30, 1),
-        FrameRate::new(60000, 1001),
-        FrameRate::new(60, 1),
-        FrameRate::new(120, 1),
-    ]
-    .into_iter()
-    .find(|r| fits(*r))
-    .unwrap_or(imp.rate);
-    imp.notes.assumed("the list states no frame rate", format!("{guess} fps"));
-    guess
-}
 /// The file an event reads, as far as comments tell.
-fn file(e: &Event) -> &str {
+pub(super) fn file(e: &Event) -> &str {
     let keys = if e.kind == Kind::Cut { ["SOURCE FILE", "FROM CLIP", "FROM FILE"] } else { ["SOURCE FILE", "TO CLIP", "TO FILE"] };
     keys.into_iter().find_map(|k| e.comment(k)).unwrap_or("")
 }
 /// Events with the same key count their source times from the same timecode.
-fn key(e: &Event) -> String {
+pub(super) fn key(e: &Event) -> String {
     if file(e).is_empty() { format!("{}\n{}", e.reel, name(e)) } else { file(e).into() }
 }
-fn name(e: &Event) -> &str {
+pub(super) fn name(e: &Event) -> &str {
     if e.kind == Kind::Cut {
         e.comment("FROM CLIP NAME").or(e.comment("CLIP NAME"))
     } else {
@@ -357,11 +343,13 @@ fn name(e: &Event) -> &str {
     .unwrap_or("")
 }
 /// Timecodes to frames; the zero-length first line of an effect becomes a property of the second.
-fn resolve(events: Vec<Event>, marked: bool, rate: FrameRate, imp: &mut Import) -> Vec<Edit> {
+fn resolve(events: Vec<Event>, marked: bool, counts: &Counts, imp: &mut Import) -> Vec<Edit> {
+    let rate = counts.rate;
     let mut out: Vec<Edit> = vec![];
     let mut lead: Option<Event> = None;
     for mut e in events {
-        let parse = |i: usize| parse_label(rate, &e.tc[i], is_drop(&e, i, marked));
+        let clock = counts.of(&e);
+        let parse = |i: usize| parse_label(if i < 2 { clock } else { rate }, &e.tc[i], is_drop(&e, i, marked));
         let (Some(a), Some(b), Some(c), Some(d)) = (parse(0), parse(1), parse(2), parse(3)) else {
             imp.notes.dropped(
                 &format!("events with timecodes that do not exist at {rate} fps"),
@@ -371,7 +359,7 @@ fn resolve(events: Vec<Event>, marked: bool, rate: FrameRate, imp: &mut Import) 
         };
         // a range over midnight
         let (drop, rec_drop) = (is_drop(&e, 0, marked), is_drop(&e, 2, marked));
-        let (b, d) = (if b < a { b + day(rate, drop) } else { b }, if d < c { d + day(rate, rec_drop) } else { d });
+        let (b, d) = (if b < a { b + day(clock, drop) } else { b }, if d < c { d + day(rate, rec_drop) } else { d });
         if c == d && e.kind == Kind::Cut {
             // comments of the pair belong to the effect
             if let Some(old) = lead.replace(e) {
@@ -391,7 +379,7 @@ fn resolve(events: Vec<Event>, marked: bool, rate: FrameRate, imp: &mut Import) 
             e.comments.splice(0..0, l.comments.iter().cloned());
         }
         let from_black = pair.is_some_and(|l| l.reel.eq_ignore_ascii_case(BLACK));
-        out.push(Edit { e, drop, from_black, src: (a, b), rec: (c, d) });
+        out.push(Edit { e, drop, clock, from_black, src: (a, b), rec: (c, d) });
     }
     // events after midnight follow those before it
     let mut last = i64::MIN;
@@ -404,7 +392,7 @@ fn resolve(events: Vec<Event>, marked: bool, rate: FrameRate, imp: &mut Import) 
     }
     out
 }
-fn place(t: &mut TrackDraft, x: &Edit, group: Id, ch: Channel, start: i64, rate: FrameRate, base: i64, imp: &mut Import) {
+fn place(t: &mut TrackDraft, x: &Edit, group: Id, ch: Channel, start: i64, rate: FrameRate, base: Option<i64>, imp: &mut Import) {
     let e = &x.e;
     let (rec_in, rec_out) = (x.rec.0 - start, x.rec.1 - start);
     let at = rate.from_frame(rec_in);
@@ -484,10 +472,13 @@ fn grow(c: &mut Clip, by: Time) {
         c.src_in -= by.mul_f64(c.speed);
     }
 }
-fn clip(x: &Edit, ch: Channel, rate: FrameRate, base: i64, imp: &mut Import) -> Clip {
+fn clip(x: &Edit, ch: Channel, rate: FrameRate, base: Option<i64>, imp: &mut Import) -> Clip {
     let e = &x.e;
-    let (src, rec) = (x.src.1 - x.src.0, x.rec.1 - x.rec.0);
-    let mut c = Clip { name: name(e).into(), src_in: rate.from_frame(x.src.0) - rate.from_frame(base), ..Default::default() };
+    let (span, rec) = (x.clock.from_frame(x.src.1) - x.clock.from_frame(x.src.0), x.rec.1 - x.rec.0);
+    // in frames of the film
+    let src = if x.clock == rate { x.src.1 - x.src.0 } else { rate.to_frame_round(span) };
+    let head = base.filter(|_| !e.bare()).map_or(Time::ZERO, |b| x.clock.from_frame(x.src.0) - x.clock.from_frame(b));
+    let mut c = Clip { name: name(e).into(), src_in: head, ..Default::default() };
     // the exact value is believed as far as the standard line says the same
     let exact = e
         .comment(C_SPEED)
@@ -498,8 +489,13 @@ fn clip(x: &Edit, ch: Channel, rate: FrameRate, base: i64, imp: &mut Import) -> 
     let speed = match e.motion {
         Some((0.0, _)) => 0.0,
         Some((m, decimals)) => exact.unwrap_or_else(|| speed::recover(m, decimals, src, rec, rate)),
-        None if e.comment("FREEZE FRAME").is_some() || (src == 0 && rec > 0) => 0.0,
-        None if src == rec => 1.0,
+        None if e.comment("FREEZE FRAME").is_some() => 0.0,
+        None if src == 0 && rec > 0 && matches!(ch, Channel::Audio(_)) => {
+            imp.notes.assumed("sound without timecode: the list does not say which part of it is heard, it plays from its beginning", format!("event {}", e.number));
+            1.0
+        }
+        None if src == 0 && rec > 0 => 0.0,
+        None if even(e, src, rec) || (x.clock != rate && (src - rec).abs() == 1) => 1.0,
         None => {
             imp.notes.assumed("different source and record lengths mean a speed change", format!("event {}", e.number));
             src as f64 / rec as f64
@@ -514,11 +510,11 @@ fn clip(x: &Edit, ch: Channel, rate: FrameRate, base: i64, imp: &mut Import) -> 
         name: if file.is_empty() { name(e).into() } else { file_name(&file.replace('\\', "/")).into() },
         path,
         reel: reel.into(),
-        timing: Timing::Timecode,
-        start_tc: Some(base),
-        tc_rate: Some(rate),
+        timing: if base.is_some() { Timing::Timecode } else { Timing::Start },
+        start_tc: base,
+        tc_rate: Some(x.clock),
         drop: x.drop,
-        rate: Some(rate),
+        rate: Some(x.clock),
         ..Default::default()
     };
     if s.name.is_empty() && reel.is_empty() {
@@ -532,7 +528,7 @@ fn clip(x: &Edit, ch: Channel, rate: FrameRate, base: i64, imp: &mut Import) -> 
         c.grade = color(e, imp);
     }
     (s.video_streams, s.audio_streams) = if matches!(ch, Channel::Video(_)) { (1, 0) } else { (0, 1) };
-    s.uses(c.src_in, c.src_in + c.source_span().max(rate.from_frame(src)));
+    s.uses(c.src_in, c.src_in + c.source_span().max(span));
     c.media = imp.source(s);
     c
 }

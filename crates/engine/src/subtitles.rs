@@ -36,21 +36,36 @@ pub fn tracks(s: &Sequence, range: (i64, i64)) -> Vec<TextTrack> {
     };
     shown(s).map(one).filter(|t| !t.cues.is_empty()).collect()
 }
-/// Writes the files; returns them, and what went wrong.
-pub(crate) fn beside(s: &Sequence, range: (i64, i64), set: &ExportSettings, at: &Path, taken: &dyn Fn(&Path) -> Taken) -> (Vec<PathBuf>, Vec<String>) {
-    let (mut files, mut bad, mut names) = (vec![], vec![], vec![]);
-    let Some(format) = Format::detect(&set.sidecar, b"") else { return (files, vec![format!("subtitle format '{}'", set.sidecar)]) };
-    for t in shown(s) {
-        let list = subtitle::from_track(s, t);
-        let o = ExportOptions { range: Some(span(s, range)), language: t.language.clone(), ..Default::default() };
+/// The same in a movie that is faster or slower than its timeline (`ExportSettings::pace`).
+pub fn tracks_at(s: &Sequence, range: (i64, i64), pace: Option<(i64, i64)>) -> Vec<TextTrack> {
+    let mut v = tracks(s, range);
+    if let Some((n, d)) = pace {
+        v.iter_mut().flat_map(|t| &mut t.cues).for_each(|c| (c.0, c.1) = (Time(mul_div(c.0.0, d, n)), Time(mul_div(c.1.0, d, n))));
+    }
+    v
+}
+/// The files beside a render, with the track of each.
+pub(crate) fn names<'s>(s: &'s Sequence, set: &ExportSettings, at: &Path) -> Vec<(&'s TrackRef, PathBuf)> {
+    let mut names = vec![];
+    let stem = at.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let one = |t: &'s TrackRef| {
         // "film.zh-Hans.srt"; a second one in the same language is told by its track
         let mut name = if t.language.is_empty() { s.track_label(t.id) } else { t.language.clone() };
         if names.contains(&name) {
             name = format!("{name}.{}", s.track_label(t.id))
         }
         names.push(name.clone());
-        let stem = at.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let to = at.with_file_name(format!("{stem}.{name}.{}", set.sidecar));
+        (t, at.with_file_name(format!("{stem}.{name}.{}", set.sidecar)))
+    };
+    if set.sidecar.is_empty() { vec![] } else { shown(s).map(one).collect() }
+}
+/// Writes the files; returns them, and what went wrong.
+pub(crate) fn beside(s: &Sequence, range: (i64, i64), set: &ExportSettings, at: &Path, taken: &dyn Fn(&Path) -> Taken) -> (Vec<PathBuf>, Vec<String>) {
+    let (mut files, mut bad) = (vec![], vec![]);
+    let Some(format) = Format::detect(&set.sidecar, b"") else { return (files, vec![format!("subtitle format '{}'", set.sidecar)]) };
+    for (t, to) in names(s, set, at) {
+        let list = subtitle::from_track(s, t);
+        let o = ExportOptions { range: Some(span(s, range)), language: t.language.clone(), timed_for: set.pace(s).and(set.rate), ..Default::default() };
         match subtitle::write(&list, format, &o).and_then(|(bytes, _)| pn_base::output::write_output(&to, &bytes, taken(&to))) {
             Ok(p) => files.push(p),
             Err(e) => bad.push(format!("the subtitles could not be written to {}: {e:#}", to.display())),
@@ -89,6 +104,9 @@ mod tests {
         let f = |n| s.rate.from_frame(n);
         assert_eq!(v.len(), 2, "nothing of the third is in the range");
         assert_eq!(v[0], TextTrack { language: "zh-Hans".into(), cues: vec![(f(5), f(35), "二\n行".into()), (f(55), f(60), "三".into())] });
+        // in a movie that is 1001/1000 faster they come as much earlier
+        let fast = tracks_at(&s, (25, 85), Some((1001, 1000)));
+        assert_eq!(fast[0].cues[1].0, Time(mul_div(f(55).0, 1000, 1001)));
         let mut off = s.clone();
         Arc::make_mut(&mut off.subs[0]).muted = true;
         assert_eq!(tracks(&off, (25, 85)).len(), 1);

@@ -9,12 +9,26 @@ pub const HOP: usize = 512;
 pub const EVENTS: usize = 256;
 const LONGEST: usize = 64 << 20;
 
+/// Frames behind every buffer that a plug-in writes to: what it writes behind its end is nobody's sound.
+pub const MARGIN: usize = 16384;
+/// No sound is louder than this: 60 dB above full scale.
+pub const LOUDEST: f32 = 1000.0;
+/// Every one of these values is a number, and none is louder than a sound can be.
+pub fn is_sound(v: &[f32]) -> bool {
+    // (no number is at most anything)
+    v.iter().all(|x| x.abs() <= LOUDEST)
+}
+
 pub const OPEN: u32 = 1;
 pub const PROCESS: u32 = 2;
 pub const RESET: u32 = 3;
 pub const STATE: u32 = 4;
 pub const PRESET: u32 = 5;
 pub const INFO: u32 = 6;
+/// Of a VST3 bundle: its classes.
+pub const SCAN: u32 = 7;
+/// In the frame of an event: it is a note (id: channel << 8 | pitch; value: velocity, 0 is off).
+pub const NOTE: u32 = 1 << 31;
 /// On the second channel: the application asks for the window, the helper says what happens in it (`control::Say`).
 pub const SHOW: u32 = 20;
 pub const HIDE: u32 = 21;
@@ -54,7 +68,7 @@ pub fn receive(r: &mut impl Read, buf: &mut Vec<u8>) -> Result<u32> {
     let mut head = [0u8; 8];
     r.read_exact(&mut head)?;
     let (kind, n) = (u32::from_le_bytes([head[0], head[1], head[2], head[3]]), u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize);
-    ensure!(n <= LONGEST, "a message of {n} bytes");
+    ensure!(n <= LONGEST, "it says {} MB at once, more than the {} that Pounce takes", n >> 20, LONGEST >> 20);
     buf.clear();
     buf.resize(n, 0);
     r.read_exact(buf)?;
@@ -96,6 +110,13 @@ pub fn unpack(b: &[u8], events: &mut Vec<Event>, l: &mut Vec<f32>, r: &mut Vec<f
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_a_sound() {
+        assert!(is_sound(&[]) && is_sound(&[0.0, -1.0, 999.0, -1000.0]));
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1000.1, -1e9] {
+            assert!(!is_sound(&[0.0, v, 0.0]), "{v}");
+        }
+    }
     #[test]
     fn blocks_travel_and_damage_is_refused() {
         let (l, r): (Vec<f32>, Vec<f32>) = ((0..HOP).map(|i| i as f32).collect(), (0..HOP).map(|i| -(i as f32)).collect());

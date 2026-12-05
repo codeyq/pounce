@@ -218,6 +218,20 @@ pub(crate) const REFUSED: &[(&str, &str, &str)] = &[
     ("{} is no WAVE file", "{0} is no WAVE file", "{0} 不是 WAVE 文件"),
     ("{} was not written whole", "{0} was not written whole", "{0} 未能完整写入"),
     ("{} has no sound there", "{0} has no sound there", "{0} 在此处没有声音"),
+    // ---- files in and out of compositions, shot folders (comp-io)
+    ("a loader shows media or a file: path or media, not both", "A loader shows media or a file, not both", "加载节点显示素材或文件，不能两者兼有"),
+    ("{} cannot be read as media", "{0} cannot be read as media", "{0} 无法作为素材读取"),
+    ("path is of a loader of a file (kind media), not of {}", "A path is for a loader of a file, not for {0}", "路径只用于文件加载节点，不用于 {0}"),
+    ("{} is no saver: it writes nothing (add one: kind saver)", "{0} is no saver: it writes nothing", "{0} 不是写出节点：它不写出文件"),
+    ("comp:{} has no saver: add one (kind saver) behind what is to be written", "The composition has no saver: add one behind what is to be written", "合成中没有写出节点：请在要写出的内容后添加一个"),
+    ("{} has no file to write: set its path (a file with #### for the number of the frame)", "{0} has no file to write: set its path", "{0} 没有要写出的文件：请设置路径"),
+    ("{}: there is no colour space '{}'", "{0}: there is no colour space {1}", "{0}：没有色彩空间 {1}"),
+    ("{}: {} is to end in .{} (format {})", "{0}: {1} is to end in .{2}", "{0}：{1} 应以 .{2} 结尾"),
+    ("a shot folder does not take {} (it takes {}); nothing was done", "A shot folder does not take {0} (it takes {1}); nothing was done", "镜头文件夹不接受 {0}（只接受 {1}）；未做任何更改"),
+    ("no shot lies between from and to", "No shot lies between from and to", "起止范围内没有镜头"),
+    ("{} has no name: shots are named first (vfx op=name)", "{0} has no name: name the shots first", "{0} 没有名称：请先为镜头命名"),
+    ("{} is a file: a shot folder is a folder", "{0} is a file: a shot folder is a folder", "{0} 是文件：镜头文件夹应为文件夹"),
+    ("plates exist in {}; overwrite=true replaces them", "Plates exist in {0}", "{0} 中已有素材板"),
 ];
 /// What it was done to, where the cause has no words of its own.
 pub(crate) const AROUND: &[(&str, &str, &str)] = &[

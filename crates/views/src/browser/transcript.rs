@@ -444,7 +444,7 @@ impl Transcripts {
         let text = if n == 0 {
             tr("transcript.no_fillers").text.to_string()
         } else {
-            trf("transcript.fillers", &[("n", &n.to_string()), ("t", &format!("{secs:.1}"))])
+            trf("transcript.fillers", &[("n", &n.to_string()), ("t", &num!("{secs:.1}"))])
         };
         ui.draw.text_elided(row, &text, T11, t.text_1, Align::Left, Elide::End);
         let mut row = two.inset2(8.0, 2.0);
@@ -800,7 +800,7 @@ impl Transcripts {
         let n: usize = picked.iter().map(|r| r.len()).sum();
         let info = if n > 0 {
             let secs: f64 = picked.iter().map(|r| (words[r.end - 1].end - words[r.start].start).secs()).sum();
-            trf("transcript.chosen", &[("n", &n.to_string()), ("t", &format!("{secs:.1}"))])
+            trf("transcript.chosen", &[("n", &n.to_string()), ("t", &num!("{secs:.1}"))])
         } else if !self.search.trim().is_empty() {
             let about = self.hits.as_ref().is_some_and(|h| h.2);
             trf(if about { "transcript.about" } else { "transcript.hits" }, &[("n", &hits.len().to_string())])

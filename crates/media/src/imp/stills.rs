@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 /// A still is usable for any length; this is what its stream reports.
 pub const STILL: Time = Time(24 * 3600 * FLICKS);
 const IMAGES: &[&str] = &[
-    "png", "jpg", "jpeg", "jpe", "tif", "tiff", "heic", "heif", "hif", "avif", "exr", "dpx", "cin", "bmp", "gif", "webp", "jp2", "j2k", "jxl",
+    "png", "jpg", "jpeg", "jpe", "tif", "tiff", "heic", "heif", "hif", "avif", "exr", "dpx", "cin", "bmp", "gif", "webp", "jp2", "j2k", "j2c", "jph", "jhc", "jxl",
     "tga", "psd", "psb", "svg", "pdf", "ai", "apng", "dng", "arw", "cr2", "cr3", "nef", "nrw", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl", "hdr",
 ];
 /// Formats of film and effects, one picture a file.
-const FILM: &[&str] = &["exr", "dpx", "cin"];
+const FILM: &[&str] = &["exr", "dpx", "cin", "j2c"];
 pub fn is_film(p: &Path) -> bool {
     FILM.contains(&file_ext(&p.to_string_lossy()).as_str()) || cdng::is_film(p)
 }
@@ -323,6 +323,10 @@ pub(super) trait Pictures: Send + Sync {
     fn unchanged(&self) -> Result<()> {
         Ok(())
     }
+    /// A photo of camera RAW: it is made when it is its turn. Which one it is.
+    fn develops(&self) -> Option<u64> {
+        None
+    }
 }
 /// A picture of one plane in the middle of a larger one, which is empty around it.
 fn lie_in(pb: &PixelBuffer, (w, h): (u32, u32)) -> Result<PixelBuffer> {
@@ -448,6 +452,9 @@ impl VideoSource for Stills {
             Some(f) => finish(vec![Waiter::Show(done)], Ok(f)),
             None => self.0.enqueue(i, prio, Waiter::Show(done)),
         }
+    }
+    fn forget(&self, i: i64) {
+        cache().remove(self.0.id, i)
     }
     fn damage(&self) -> Vec<crate::Damage> {
         let mut bad: Vec<(i64, Fault)> = self.0.st.lock().failed.iter().map(|(i, f)| (*i, *f)).collect();
@@ -584,11 +591,22 @@ impl Inner {
             st.flying.insert(i);
             self.staff(&mut st);
             drop(st);
+            // (who goes through photos with a held key has passed this one by the time it is its turn)
+            let turn = self.pics.develops().map(|p| raw::turn(p, &|| self.wanted(i)));
+            if let Some(None) = turn {
+                st = self.st.lock();
+                st.flying.remove(&i);
+                continue;
+            }
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| self.decode(i))))
                 .unwrap_or_else(|_| Err(anyhow!("internal error")))
                 .map_err(MediaError::from_error);
-            if let Ok(f) = &r {
-                cache().insert(self.id, i, f.clone())
+            let photo = turn.is_some();
+            drop(turn);
+            match &r {
+                Ok(f) if photo => cache().insert_photo(self.id, i, f.clone()),
+                Ok(f) => cache().insert(self.id, i, f.clone()),
+                Err(_) => {}
             }
             st = self.st.lock();
             st.flying.remove(&i);
@@ -605,6 +623,11 @@ impl Inner {
         }
         st.workers -= 1
     }
+    /// Somebody still waits for it.
+    fn wanted(&self, i: i64) -> bool {
+        let st = self.st.lock();
+        !st.closed && st.reqs.iter().any(|r| r.frame == i && r.waiters.iter().any(|w| !w.dead()))
+    }
     fn decode(&self, i: i64) -> Result<FrameRef> {
         let (f, fault) = self.pics.decode(i)?;
         if let Some(x) = fault {
@@ -616,6 +639,10 @@ impl Inner {
 impl Pictures for Run {
     fn info(&self) -> &VideoStream {
         &self.info
+    }
+    fn develops(&self) -> Option<u64> {
+        let p = &self.files[0];
+        (!self.sequence && self.decode.raw.reduce != crate::AS_SHOWN && raw::is_raw(p)).then(|| hash64(p.as_os_str().as_encoded_bytes(), 0))
     }
     fn count(&self) -> i64 {
         self.files.len() as i64
@@ -687,8 +714,10 @@ impl Run {
                 Ok(_) => e,
             });
         }
-        let made = if raw::is_raw(p) {
-            raw::Raw::open(p).and_then(|r| r.buffer(&self.decode.raw)).and_then(framed)
+        let made = if raw::is_raw(p) && self.decode.raw.reduce == crate::AS_SHOWN {
+            image::as_shown(p).and_then(|p| p.buffer()).and_then(framed)
+        } else if raw::is_raw(p) {
+            raw::with(p, &self.decode.raw, !self.sequence, |r| r.buffer(&self.decode.raw)).and_then(framed)
         } else if vector::is_vector(p) {
             vector::Vector::open(p, self.decode.part).and_then(|v| v.buffer(self.decode.long_side, &self.view)).and_then(|(pb, crop)| {
                 part = (self.view.long > 0).then_some(crop);

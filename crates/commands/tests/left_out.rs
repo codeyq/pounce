@@ -506,7 +506,7 @@ fn kept(op: &str, st: &str) -> bool {
         || document && of == "timeline" && any(&["timeline.peak_nits", "timeline.loudness_lufs", "timeline.true_peak", "timeline.scaling"])
         // what it is to Pounce: an album, one of both eyes, one of everything around (what its clips have of that is said of them)
         || document && of == "timeline" && any(&["timeline.album", "timeline.stereo", "timeline.sphere"])
-        || (captions || op == "marker_edl") && of == "timeline" && (any(&["marks", "timeline grade", "timeline.note"]) || name.starts_with("output_sizing."))
+        || (captions || op == "marker_edl") && of == "timeline" && (any(&["marks", "timeline grade", "timeline.note", "timeline.mode"]) || name.starts_with("output_sizing."))
         // how Pounce shows it
         || captions && any(&["clip.name", "clip.label", "clip.note", "clip.keys_go", "track.name", "track.label", "track.locked", "track.position_lock", "track.solo", "track.sync_lock", "track.target", "track.auto_select", "track.height"])
         || document && of == "caption" && name == "clip.name"

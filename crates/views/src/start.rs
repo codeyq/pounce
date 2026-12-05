@@ -15,6 +15,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Every language of the interface, each by its own name.
+fn languages() -> Vec<Choice<'static>> {
+    Lang::ALL.iter().map(|l| Choice::new(l.code(), l.own_name())).collect()
+}
+
 pub const STRINGS: &[Entry] = &[
     ("start.recent", "Recent", "最近"),
     ("start.none", "No recent projects · drop a project or media here", "还没有项目 · 拖入项目或素材"),
@@ -124,12 +129,12 @@ impl Start {
         if first {
             return;
         }
-        let items = [Choice::new("zh", "简体中文"), Choice::new("en", "English")];
-        let mut i = if pn_ui::i18n::lang() == Lang::Zh { 0 } else { 1 };
+        let items = languages();
+        let mut i = Lang::ALL.iter().position(|l| *l == pn_ui::i18n::lang()).unwrap_or(0);
         let b = rect(r.x + 32.0, r.b() - 54.0, 160.0, 22.0);
-        if Segmented::new(tr("start.language"), &items).key("language").at(b).show(ui, &mut i).changed {
+        if Dropdown::new(Caption::keyed("language", tr("start.language").text), &items).at(b).show(ui, &mut i).changed {
             let mut p = s.prefs.clone();
-            p.language = i as u8 + 1;
+            p.language = crate::prefs::language_value(Lang::ALL[i]);
             s.set_prefs(p);
             ui.relayout();
         }
@@ -142,11 +147,11 @@ impl Start {
             ui.gap(8.0);
             let t = ui.theme;
             Label::new(tr("start.language").text).color(t.text_2).show(ui);
-            let items = [Choice::new("zh", "简体中文"), Choice::new("en", "English")];
-            let mut i = if pn_ui::i18n::lang() == Lang::Zh { 0 } else { 1 };
+            let items = languages();
+            let mut i = Lang::ALL.iter().position(|l| *l == pn_ui::i18n::lang()).unwrap_or(0);
             ui.row(22.0, |ui| {
-                if Segmented::new(tr("start.language"), &items).key("first.language").show(ui, &mut i).changed {
-                    p.language = i as u8 + 1;
+                if Dropdown::new(Caption::keyed("first.language", tr("start.language").text), &items).show(ui, &mut i).changed {
+                    p.language = crate::prefs::language_value(Lang::ALL[i]);
                 }
             });
             ui.space(16.0);

@@ -47,7 +47,8 @@ impl Limits {
                 }
             }
             ensure!(!what.trim().is_empty(), "'{part}' names no scope; none says that a program may do nothing");
-            by.push((who.trim().to_lowercase(), set));
+            // (as its calls have it: `doors::agent_name`)
+            by.push((plain::name(&who.replace('+', " "), 200).to_lowercase(), set));
         }
         let mut dirs = vec![];
         for f in folders.split(['\n', ';']).map(str::trim).filter(|f| !f.is_empty()) {
@@ -98,8 +99,9 @@ const LOOKS: &[&str] = &[
 fn reads(tool: &str, op: &str) -> bool {
     match (tool, op) {
         // they change what this session does, not the project
-        ("playback" | "tasks" | "collab" | "audio_monitor" | "help", _) => op != "write",
-        ("cache", _) => !matches!(op, "render" | "keep" | "clear"),
+        ("playback" | "help", _) => op != "write",
+        // (and not what others have: their work that goes on, the film that they share, what is kept for them)
+        ("collab", "follow") | ("audio_monitor", "speakers") => true,
         _ => LOOKS.contains(&op),
     }
 }
@@ -139,6 +141,17 @@ pub fn needed(app: &App, tool: &str, args: &Value) -> BTreeMap<Scope, String> {
                 needed(app, &t, &a).into_iter().for_each(|(s, w)| _ = out.entry(s).or_insert(w))
             }
         }
+        // a script of Python can do whatever its person can; one of JavaScript has the commands alone, each a call of its own
+        ("script", "run") if a["dry_run"] != true && !tools::script::commands_alone(&a) => ALL.into_iter().for_each(put),
+        ("script", "run") => put(Read),
+        ("script", "intent") => {
+            if let Ok((t, a)) = scripts::intents::find(a["name"].as_str().unwrap_or("")).and_then(|i| i.call(&a["args"].as_object().cloned().unwrap_or_default())) {
+                needed(app, t, &a).into_iter().for_each(|(s, w)| _ = out.entry(s).or_insert(w))
+            }
+        }
+        // (a file of its own, also when it is only tried)
+        ("script", "client") => [Edit, Files].into_iter().for_each(put),
+        ("script", "examples" | "intents" | "stop") | ("device", "discover" | "learn") => put(Read),
         // what the steps of a workflow are is seen when they run: each is a call of its own
         ("ui_control", "state" | "menu") => put(Read),
         // the hand of an agent in the window can do whatever a person can
@@ -170,40 +183,84 @@ pub fn needed(app: &App, tool: &str, args: &Value) -> BTreeMap<Scope, String> {
     }
     out
 }
+/// What came from elsewhere, and nobody knows from whom, may do: as little as the least of those who could have left it.
+const LEAST: [Scope; 2] = [Read, Edit];
+const NOBODY: &str = "Nobody knows who has made this (of before 0.4, or by somebody who was removed since), and such a thing looks at the project and edits it, no more. The person makes it theirs once they have read it: macro(op=set, name, steps), script(op=save), recipe(op=save) with what is in it. Nothing was done";
+/// It was not done because nobody knows who has made what runs.
+pub fn nobody_knows(e: &str) -> bool {
+    e.contains("Nobody knows who has made this")
+}
 /// Who decides about limits.
 const WHOSE: &str = "The person decides about that (Settings > Agent; without a window pounce mcp --scopes and --folders). Nothing was done";
+const GUEST: &str = "A device of another machine sees what belongs to the project, unless it was paired to write files (Settings > Remote agents). Nothing was done";
+/// Where the project lies, and its media.
+fn of_project(p: &Project) -> Vec<PathBuf> {
+    let dir = |f: &str| Path::new(f).parent().filter(|d| d.is_absolute() && d.parent().is_some()).map(pn_model::guard::plain);
+    let all: BTreeSet<PathBuf> = p.media.values().filter_map(|m| dir(&m.path)).chain(dir(&p.path)).collect();
+    all.into_iter().collect()
+}
 /// The folders that whoever calls is held to (`pn_model::fence`): a call says nothing outside of them, and nothing outside of them comes into the project.
 pub(crate) fn fence(app: &App, actor: &str) -> Option<Arc<pn_model::fence::Fence>> {
     let client = actor.strip_prefix("agent:")?;
     let (set, session) = (app.limits.read().clone(), app.session_limits.read().clone());
-    if set.folders.is_empty() && session.folders.is_empty() {
+    // a device of another machine that was not given files sees what belongs to the project, and nothing else of this Mac
+    // (so does what nobody knows who has made it)
+    let guest = crate::remote::limit(app, client).is_some_and(|s| !s.contains(&Files)) || crate::doors::is_unknown(client);
+    if set.folders.is_empty() && session.folders.is_empty() && !guest {
         return None;
     }
     let p = app.project();
     // LUTs of the library; where stills and recordings of a project go that has no file yet
     let own = [support_dir().join("LUTs"), support_dir().join("Stills").join(&p.uuid), support_dir().join("Sound")];
     let own = if p.path.is_empty() { &own[..] } else { &own[..2] };
-    Some(Arc::new(pn_model::fence::Fence::new(&set.with(&session, client).1, own, WHOSE)))
+    let folders = set.with(&session, client).1;
+    if !guest {
+        return Some(Arc::new(pn_model::fence::Fence::new(&folders, own, WHOSE)));
+    }
+    // (both, where the person has limited agents to folders as well)
+    let of = |folders| Limits { by: vec![], folders };
+    let folders = of(folders).with(&of(of_project(&p)), client).1;
+    Some(Arc::new(pn_model::fence::Fence::new(&folders, own, GUEST)))
+}
+/// Those of everybody who stands behind a call: what one of them may not reach is not reached.
+pub(crate) fn fences<'a>(app: &App, who: impl Iterator<Item = &'a str>) -> Option<Arc<pn_model::fence::Fence>> {
+    who.filter_map(|w| fence(app, w)).reduce(|a, b| Arc::new(pn_model::fence::Fence::clone(&a).and(Some(b))))
+}
+/// The same for what a server does itself, without the command (a job of its own that is stopped).
+pub fn allowed(app: &App, actor: &str, tool: &str, args: &Value) -> Result<()> {
+    let t = find(tool).with_context(|| format!("there is no tool '{tool}'"))?;
+    admit(app, t, &Args::new(args.clone())?, actor)
 }
 /// Before a call of an agent runs.
 pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args, actor: &str) -> Result<()> {
     let Some(client) = actor.strip_prefix("agent:") else { return Ok(()) };
     let (set, session) = (app.limits.read().clone(), app.session_limits.read().clone());
-    if set.is_empty() && session.is_empty() {
+    // (of another machine: what it was paired for)
+    let unknown = crate::doors::is_unknown(client);
+    let paired = if unknown { Some(LEAST.into_iter().collect()) } else { crate::remote::limit(app, client) };
+    if set.is_empty() && session.is_empty() && paired.is_none() {
         return Ok(());
     }
     let (scopes, folders) = set.with(&session, client);
-    let whose = WHOSE;
+    // (what came in a file is no program that does something by itself: it reads where programs may, and what it does is done by whoever runs it)
+    let scopes = scopes.filter(|_| !client.starts_with(crate::doors::IMPORTED) || unknown);
+    let scopes = match (scopes, paired) {
+        (Some(a), Some(b)) => Some(a.intersection(&b).copied().collect()),
+        (a, b) => a.or(b),
+    };
+    let whose = if unknown { NOBODY } else { WHOSE };
     if let Some(have) = scopes {
         for (s, w) in needed(app, t.name, a.raw()) {
             let has = if have.is_empty() { "nothing".into() } else { have.iter().map(|s| s.id()).collect::<Vec<_>>().join(", ") };
-            ensure!(have.contains(&s), "not allowed: {w} needs the scope {}, {client} has {has}. {whose}", s.id());
+            ensure!(have.contains(&s), "not allowed: {w} needs the scope {}, {} has {has}. {whose}", s.id(), if unknown { "it" } else { client });
         }
     }
     if let Some(f) = fence(app, actor) {
         // whoever has the hand in the window goes wherever a person goes
         let hand = t.name == "ui_control" && !matches!(a.op(), "" | "state" | "menu") || t.name == "command_run" && a.str("id").is_some_and(|i| find(i).is_none());
-        let list = || folders.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ");
+        let list = || if folders.is_empty() { "those of the project".into() } else { folders.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ") };
+        let python = t.name == "script" && a.op() == "run" && !tools::script::commands_alone(a.raw());
+        ensure!(!python, "not allowed: a script of Python reaches every file; {client} is held to folders ({}). {whose}", list());
         ensure!(!hand, "not allowed: {} is the hand of a person in the window, which reaches every file; {client} is held to folders ({}). {whose}", t.name, list());
         let named = files::named(app, t.name, a.raw()).into_iter().map(|n| n.to_string_lossy().into_owned());
         if let Some(n) = files::mentioned(t.name, a.raw()).into_iter().chain(named).find(|n| !f.may_name(n)) {
@@ -217,11 +274,29 @@ pub(crate) fn of(app: &App, client: Option<&str>) -> Value {
     let Some(c) = client else { return json!({"scopes": ALL.map(Scope::id)}) };
     let (set, session) = (app.limits.read().clone(), app.session_limits.read().clone());
     let (scopes, folders) = set.with(&session, c);
+    let scopes = match (scopes, crate::remote::limit(app, c)) {
+        (Some(a), Some(b)) => Some(a.intersection(&b).copied().collect()),
+        (a, b) => a.or(b),
+    };
     let mut o = json!({"scopes": scopes.map_or_else(|| ALL.map(Scope::id).to_vec(), |s| s.iter().map(|x| x.id()).collect())});
     if !set.folders.is_empty() || !session.folders.is_empty() {
         o["folders"] = json!(folders)
     }
+    o["writes_into"] = json!(files::told_of(app));
     o
+}
+/// The settings say nothing of an agent any more that was removed: another one of its name has nothing of it.
+pub(crate) fn forgotten(app: &App, client: &str) -> Result<()> {
+    let Some(h) = app.prefs.read().clone() else { return Ok(()) };
+    let list = h.list()?;
+    let Some(t) = list.iter().find(|x| x["id"] == "agent_scopes").and_then(|x| x["value"].as_str()) else { return Ok(()) };
+    let its = |p: &&str| p.split_once(':').is_some_and(|(who, _)| who.trim().to_lowercase() == client.to_lowercase());
+    let parts: Vec<&str> = t.split([';', '\n']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    if !parts.iter().any(|p| its(&p)) {
+        return Ok(());
+    }
+    let left = parts.into_iter().filter(|p| !its(p)).collect::<Vec<_>>().join("; ");
+    h.set(&[("agent_scopes".to_string(), json!(left))].into_iter().collect())
 }
 impl App {
     /// The limits of this Mac (its settings).

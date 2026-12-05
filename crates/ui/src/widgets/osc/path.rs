@@ -296,7 +296,7 @@ impl Gizmos {
             ui.draw.boxed_free(q.inset(-1.0), &BoxStyle::new(t.osc_casing));
             ui.draw.boxed_free(q, &BoxStyle::new(fill).border(1.5, if o.dragging { t.accent } else { t.osc_line }));
             out.busy |= o.resp.hovered || o.resp.held;
-            let val = crate::core::minus(&format!("{:.1} {:.1}", p.p.x, p.p.y));
+            let val = crate::core::minus(&crate::num!("{:.1} {:.1}", p.p.x, p.p.y));
             let addr = format!("{}[{i}]", look.addr);
             let seg = format!("point.{i}");
             ui.node(o.resp.id, seg.as_str(), rect(c.x - 8.0, c.y - 8.0, 16.0, 16.0), Role::Key, tr("ui.point").text, |x| {
@@ -343,7 +343,7 @@ impl Gizmos {
                         for (w, q) in v.iter_mut().zip(s) {
                             *w = PathPoint { p: at(q.p), hin: at(q.hin), hout: at(q.hout) };
                         }
-                        ui.drag_plate(&format!("{}  {turn:.1}°", tr("ui.rotation").text).replace('-', "−"), false);
+                        ui.drag_plate(&crate::num!("{}  {turn:.1}°", tr("ui.rotation").text).replace('-', "−"), false);
                     }
                     OscPart::Anchor => {
                         let c = path_middle(s, bezier) + pull.d;

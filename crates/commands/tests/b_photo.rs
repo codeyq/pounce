@@ -391,6 +391,43 @@ fn nothing_is_written_over() {
         assert!(!d.dir.join("no").exists(), "{k}");
     }
 }
+/// What was exported is exported again into the same folder after Pounce was opened anew (nobody remembers then who wrote the file, and it says which camera took
+/// the picture); what a camera recorded is never replaced.
+#[test]
+fn exported_again_another_day() {
+    let export = |d: &Desk| {
+        let m = d.import(&taken(d, "DSC_1.jpg", (90, 60)));
+        d.f.call("photo", json!({"op": "album", "name": "A", "ids": [m]}));
+        json!({"op": "export", "album": "A", "folder": d.dir.join("out"), "name": "lake", "format": "jpeg", "overwrite": true})
+    };
+    let was = {
+        let d = desk("day-one");
+        let a = export(&d);
+        let o = d.f.call("photo", a);
+        let f = PathBuf::from(o["photos"][0]["path"].as_str().unwrap());
+        assert!(pn_media::says(&f).unwrap()["camera.model"].contains("NIKON Z f"), "it says what it was taken with");
+        std::fs::read(f).unwrap()
+    };
+    let d = desk("day-two");
+    let a = export(&d);
+    let f = d.dir.join("out/lake.jpg");
+    std::fs::create_dir_all(d.dir.join("out")).unwrap();
+    std::fs::write(&f, &was).unwrap();
+    d.f.call("photo", json!({"op": "edit", "album": "A", "values": {"exposure": 1.0}}));
+    d.f.call("photo", a.clone());
+    assert!(std::fs::read(&f).unwrap() != was, "the new one is there");
+    // another picture of a camera, in a folder that no project knows
+    let other = d.dir.join("card");
+    std::fs::create_dir_all(&other).unwrap();
+    let original = other.join("lake.jpg");
+    std::fs::rename(taken(&d, "DSC_2.jpg", (90, 60)), &original).unwrap();
+    let was = std::fs::read(&original).unwrap();
+    let mut b = a;
+    b["folder"] = json!(other);
+    let e = d.f.no("photo", b);
+    assert!(e.contains("recorded by"), "{e}");
+    assert!(std::fs::read(&original).unwrap() == was);
+}
 /// Albums: made, added to, taken from; found by the search of the pool; shown in the lightbox.
 #[test]
 fn albums() {

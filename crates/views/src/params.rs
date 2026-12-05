@@ -3,7 +3,7 @@
 pub mod look;
 pub mod pins;
 
-pub use look::{Look, LookCtx, choice_name, choice_of, group_name, group_title, param_name};
+pub use look::{Look, LookCtx, choice_name, choice_of, group_name, group_title, of_photos, param_name};
 
 use crate::objects::*;
 use crate::session::Session;
@@ -27,6 +27,9 @@ pub const STRINGS: &[Entry] = &[
     ("param.motion_blur", "Shutter of animated movement: 100 % is 360°", "运动的快门：100 % 为 360°"),
     ("param.media_exposure", "Stops, in linear light before anything else", "线性光下、一切处理之前的档数"),
     ("param.media_channels", "For every clip of this media item that does not choose for itself", "用于此媒体中未自行选择的所有片段"),
+    ("param.field_azimuth", "0° is ahead, 90° to the left, 180° behind", "0° 为正前方，90° 为左侧，180° 为后方"),
+    ("param.field_pan", "In a sound field its direction says where it is", "在声场中由方向决定位置"),
+    ("param.field_spread", "0° is a point; for a stereo clip it is the angle between left and right", "0° 为一个点；立体声片段为左右声道之间的夹角"),
     ("param.clip_channels", "Stereo follows the media item", "立体声时跟随媒体的设置"),
     ("param.native", "Native", "原样"),
     ("param.reading_fonts", "Reading the fonts of this Mac…", "正在读取本机字体…"),
@@ -336,6 +339,9 @@ impl Session {
 }
 /// Name of a parameter or section from its address, for paths, hints and menus.
 pub fn title_of(addr: &str, seq: Option<&Sequence>) -> String {
+    if let Some(name) = addr.strip_prefix(crate::photo_desk::ROWS).and_then(crate::photo_desk::title) {
+        return name.into();
+    }
     let (head, param, comp) = split_param(addr);
     let Some(p) = param else { return addr.to_string() };
     let kind = head.split(':').next().unwrap_or("");
@@ -665,7 +671,7 @@ impl Params {
     fn rows(name: &str, owners: Vec<Owner>, schema: &'static ParamSchema, table: Table, keep: &dyn Fn(&ParamDef) -> bool, folds: Vec<Fold>) -> Params {
         let looks = look::looks(schema);
         let mut rows = Vec::with_capacity(schema.defs.len());
-        for (i, (d, fold)) in schema.defs.iter().zip(folds).enumerate().filter(|(_, (d, _))| keep(d)) {
+        for (i, (d, fold)) in schema.defs.iter().zip(folds).enumerate().filter(|(_, (d, _))| d.group != pn_model::plugins::SECRET && keep(d)) {
             let l = look::look(&looks[i], schema, d);
             let Fold { first, mixed, lo, hi, some, all, some_on, all_on, prev, next, off, outside, .. } = fold;
             let n = d.ty.comps();
@@ -678,7 +684,10 @@ impl Params {
             let mut desc = l.desc;
             let mut v = first.v.map(|x| x * l.k);
             let pick = l.pick != look::Pick::None;
-            if pick {
+            if l.pick == look::Pick::Named {
+                let (c, at) = look::named(d, first.text.as_deref().unwrap_or(""));
+                (desc.choices, desc.def, v) = (c, [d.def[0]; 4], [at as f32, 0.0, 0.0, 0.0]);
+            } else if pick {
                 let num = if d.ty == ParamType::Int { (first.v[0] as i64).to_string() } else { String::new() };
                 let cur = if d.ty == ParamType::Int { num.as_str() } else { first.text.as_deref().unwrap_or("") };
                 let (c, at) = look::list(l.pick, cur, "", None);
@@ -751,7 +760,14 @@ impl Params {
         // (the number of a kept shape is shown where it has keys alone)
         let shaped: Vec<&'static str> = [pn_model::shapes::CURVES, pn_model::shapes::POINTS].into_iter().filter(|i| refs.iter().any(|r| r.set.animated(i))).collect();
         let kinds = if table == Table::Main { kinds_of_picture(s, objs) } else { [true; 3] };
-        let keep = |d: &ParamDef| (d.group != "shapes" || shaped.contains(&d.id)) && KINDS.iter().zip(kinds).all(|(g, there)| there || d.group != *g) && keep(d);
+        // a recording of a sound field is turned, any other sound is put into one
+        let fields = objs.iter().filter(|_| table == Table::Audio).filter_map(|o| s.clip_of(o)).fold([true; 2], |[a, b], c| {
+            let f = pn_audio::recorded_field(&s.f.p, c);
+            [a && f, b && !f]
+        });
+        let keep = |d: &ParamDef| {
+            (d.group != "shapes" || shaped.contains(&d.id)) && KINDS.iter().zip(kinds).all(|(g, there)| there || d.group != *g) && (d.group != "field" || table != Table::Audio || fields[!matches!(d.id, "field_yaw" | "field_pitch" | "field_roll") as usize]) && keep(d)
+        };
         let mut p = Params::build(&name, owners, refs, table, frame, &keep)?;
         if let Some(j) = jobs.iter().flatten().next() {
             let of_job = Automatic::of(s, j);
@@ -820,9 +836,9 @@ impl Params {
                 r.auto = true;
                 r.mixed |= !same;
                 (r.v[0], r.lo, r.hi) = (a.value * r.k, a.value * r.k, a.value * r.k);
-                r.note = (same && a.measured).then(|| trf(if a.stale { "param.of_light_before" } else { "param.of_light" }, &[("n", &format!("{:.2}", a.value / pn_model::found_light::SHARE))])).or_else(|| (same && a.headroom > 1.0).then(|| {
+                r.note = (same && a.measured).then(|| trf(if a.stale { "param.of_light_before" } else { "param.of_light" }, &[("n", &pn_ui::num!("{:.2}", a.value / pn_model::found_light::SHARE))])).or_else(|| (same && a.headroom > 1.0).then(|| {
                     let one = |x: f32| pn_ui::prelude::NumFmt { decimals: 1, unit: "", signed: false }.full(x);
-                    trf("param.of_headroom", &[("n", &one(a.headroom)), ("d", &format!("{:.2}", r.def.def[0]))])
+                    trf("param.of_headroom", &[("n", &one(a.headroom)), ("d", &pn_ui::num!("{:.2}", r.def.def[0]))])
                 }))
             } else if set < self.owners.len() {
                 r.mixed = true
@@ -1030,6 +1046,14 @@ impl Params {
                 ParamType::Str if !r.pick => {
                     // a name is what it is; other texts have a default
                     let own = matches!(r.def.id, "name" | "path");
+                    // (what nobody named yet has a name in the language that is shown; left as it is, nothing is written)
+                    if r.def.id == "name" && !r.mixed {
+                        match (&t[0].0, &found[0]) {
+                            (_, Found::Clip(c)) => r.text = Some(crate::objects::clip_name(c).into()),
+                            (o @ Obj::Project, _) => r.text = Some(s.name(o).into()),
+                            _ => {}
+                        }
+                    }
                     r.def_text = if own { r.text.clone() } else { def.as_str().map(Into::into) };
                     r.modified &= !own;
                 }
@@ -1091,6 +1115,10 @@ impl Params {
         let layer = |o: &Owner| matches!(&o.obj, Some(Obj::Node(k, n)) if s.node(*k, *n).is_some_and(|x| x.kind == NodeType::Layer));
         if self.owners.iter().any(layer) {
             self.without_effect(&["join"], tr("nodes.no_join").text);
+        }
+        let placed = |o: &Owner| o.obj.as_ref().and_then(|o| s.clip_of(o)).is_some_and(|c| pn_audio::put_into_field(&s.f.p, c));
+        if self.schema.id == "clip_audio" && self.owners.iter().any(placed) {
+            self.without_effect(&["pan"], tr("param.field_pan").text);
         }
         let keyless = |o: &Owner| matches!(&o.obj, Some(Obj::Node(k, n)) if s.node(*k, *n).is_some_and(|x| x.kind == NodeType::Corrector && x.key_in == 0));
         if self.owners.iter().any(keyless) {

@@ -238,7 +238,7 @@ fn n1_arrows_choose() {
     r.hold("down", 0.05);
     assert_eq!(r.sh.s.ids(Kind::Clip), [v[1]]);
     r.hold("backspace", 0.05);
-    assert_eq!(r.last(), format!("移除 · {}", pn_model::schemas::GENERATORS[0].en));
+    assert_eq!(r.last(), format!("移除 · {}", pn_model::schemas::GENERATORS[0].zh));
     assert!(r.sh.s.seq().unwrap().clip(v[1]).is_none());
     // the plainest pass over a rough cut
     let mut r = Rig::new();

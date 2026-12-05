@@ -36,9 +36,15 @@ struct Node {
     key: Key,
     frame: FrameRef,
     bytes: u64,
+    /// Camera RAW, developed.
+    photo: bool,
     prev: u32,
     next: u32,
 }
+/// Developed photos have this part of the budget: some hundreds that were looked at are no reason to hold them all.
+const PHOTOS: u64 = 4;
+/// So many are kept, however large they are: the one that is looked at, and those beside it.
+const FEW: usize = 4;
 struct Window {
     src: u32,
     stream: u64,
@@ -64,22 +70,7 @@ struct Inner {
 pub struct Cache(Mutex<Inner>);
 pub fn cache() -> &'static Cache {
     static C: OnceLock<Cache> = OnceLock::new();
-    C.get_or_init(|| {
-        Cache(Mutex::new(Inner {
-            map: HashMap::default(),
-            nodes: vec![],
-            free: vec![],
-            head: NIL,
-            tail: NIL,
-            bytes: 0,
-            budget: default_budget(),
-            beside: 0,
-            pressure: 0,
-            checked: None,
-            windows: vec![],
-            stats: Stats::default(),
-        }))
-    })
+    C.get_or_init(Cache::new)
 }
 pub fn default_budget() -> u64 {
     (sys::physical_memory() / 4).min(12 << 30)
@@ -172,6 +163,22 @@ impl Inner {
     }
 }
 impl Cache {
+    fn new() -> Cache {
+        Cache(Mutex::new(Inner {
+            map: HashMap::default(),
+            nodes: vec![],
+            free: vec![],
+            head: NIL,
+            tail: NIL,
+            bytes: 0,
+            budget: default_budget(),
+            beside: 0,
+            pressure: 0,
+            checked: None,
+            windows: vec![],
+            stats: Stats::default(),
+        }))
+    }
     /// Lookup that counts as a use.
     pub fn get(&self, src: u32, idx: i64) -> Option<FrameRef> {
         let mut g = self.0.lock();
@@ -233,13 +240,39 @@ impl Cache {
                 g.nodes.push(None);
                 g.nodes.len() as u32 - 1
             });
-            g.nodes[i as usize] = Some(Node { key: (src, idx), frame, bytes, prev: NIL, next: NIL });
+            g.nodes[i as usize] = Some(Node { key: (src, idx), frame, bytes, photo: false, prev: NIL, next: NIL });
             g.map.insert((src, idx), i);
             g.bytes += bytes;
             g.push_front(i);
             g.shrink(&mut out);
         }
         drop(out);
+    }
+    /// A developed photo; those that nobody looked at for longest go.
+    pub fn insert_photo(&self, src: u32, idx: i64, frame: FrameRef) {
+        self.insert(src, idx, frame);
+        let mut out = vec![];
+        {
+            let mut g = self.0.lock();
+            if let Some(i) = g.map.get(&(src, idx)).copied() {
+                g.nodes[i as usize].as_mut().unwrap().photo = true
+            }
+            let most = g.limit() / PHOTOS;
+            let (mut at, mut bytes, mut n) = (g.head, 0, 0);
+            while at != NIL {
+                let x = g.nodes[at as usize].as_ref().unwrap();
+                let (i, next) = (at, x.next);
+                if x.photo {
+                    bytes += x.bytes;
+                    n += 1;
+                    if bytes > most && n > FEW {
+                        out.push(g.remove(i))
+                    }
+                }
+                at = next
+            }
+        }
+        drop(out)
     }
     /// Register (or clear) the window of frames a playback stream needs.
     pub fn set_window(&self, src: u32, stream: u64, w: Option<(i64, i64)>) {
@@ -328,5 +361,36 @@ impl Cache {
     pub fn stats(&self) -> Stats {
         let g = self.0.lock();
         Stats { bytes: g.bytes + g.beside, budget: g.budget, frames: g.map.len() as u64, ..g.stats }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::*;
+    /// Photos that were looked at have a quarter of the budget, those used last; what else is there stays, and so do the four last ones however large they are.
+    #[test]
+    fn photos_have_a_part_of_it() {
+        let frame = |side: u32| {
+            let planes = vec![pn_gpu::gpu().background.texture(side, side, pn_gpu::fmt::RGBA16F)];
+            Arc::new(VideoFrame { pb: PixelBuffer::new(16, 16, pn_gpu::fourcc(b"l64r")).unwrap().freeze(), index: 0, pts: Time::ZERO, dur: Time(1), crop: [0.0; 4], layout: Layout::Rgba, color: Default::default(), planes, concealed: false })
+        };
+        let c = Cache::new();
+        // (how much memory others on this Mac leave is none of it)
+        c.0.lock().checked = Some(Instant::now() + Duration::from_secs(3600));
+        c.set_budget(32 << 20);
+        // half a megabyte each
+        (0..20).for_each(|i| c.insert(1, i, frame(256)));
+        for i in 0..40 {
+            c.insert_photo(2, i, frame(256));
+            // (one that is looked at again and again)
+            assert!(c.get(2, 0).is_some())
+        }
+        let there = |src: u32, n: i64| (0..n).filter(|i| c.contains(src, *i)).collect::<Vec<_>>();
+        assert_eq!(there(2, 40), std::iter::once(0).chain(25..40).collect::<Vec<_>>());
+        assert_eq!(there(1, 20).len(), 20);
+        c.clear();
+        (0..6).for_each(|i| c.insert_photo(3, i, frame(850)));
+        assert_eq!(there(3, 6), [2, 3, 4, 5]);
     }
 }

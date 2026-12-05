@@ -328,8 +328,10 @@ fn video_entry(b: Bx, t: &Trak, mmat: &[f64; 4]) -> Desc {
     let name = name.first().and_then(|n| name.get(1..1 + *n as usize)).map(text).unwrap_or_default();
     let (depth, ctab) = (c.u16(), c.i16());
     let mut ext = c.rest();
+    let mut table: &[u8] = &[];
     if ctab == 0 && matches!(depth, 1..=8 | 33..=40) && ext.len() >= 8 && ext.get(4..8).is_some_and(|x| !x.iter().all(u8::is_ascii_alphanumeric)) {
-        ext = ext.get(8 + (be16(ext, 6) as usize + 1) * 8..).unwrap_or(&[]);
+        let n = 8 + (be16(ext, 6) as usize + 1) * 8;
+        (table, ext) = (ext.get(..n).unwrap_or(ext), ext.get(n..).unwrap_or(&[]));
     }
     let mut o = Desc { fourcc: b.t, ..Default::default() };
     let mut v = VideoDesc { coded_w: w, coded_h: h, par: (1, 1), premultiplied: t.premultiplied, projection: t.projection.clone(), ..Default::default() };
@@ -388,6 +390,10 @@ fn video_entry(b: Bx, t: &Trak, mmat: &[f64; 4]) -> Desc {
             let (n, q) = small_ratio((a * 10000.).round() / 10000.).filter(|r| r.1 <= 256).unwrap_or(((a * 1000.).round() as i64, 1000));
             v.par = (n as u32, q as u32);
         }
+    }
+    if o.fourcc == *b"rle " {
+        // QuickTime Animation: depth, colour table ID and the table that follows it (QuickTime File Format, Video Sample Description)
+        o.atoms.push((codec::ANIMATION.into(), [&depth.to_be_bytes()[..], &ctab.to_be_bytes(), table].concat()));
     }
     o.codec = codec::video_codec(&o.fourcc, &o.atoms, &name);
     o.framing = codec::framing_for(&o.codec, &o.atoms);

@@ -1,0 +1,533 @@
+{
+  "format": "pounce",
+  "version": 1,
+  "minor": 6,
+  "uuid": "0123456789abcdef",
+  "name": "Fixture",
+  "next_id": 29,
+  "default_rate": "24",
+  "default_w": 3840,
+  "default_h": 2160,
+  "color": {
+    "working": "davinci-intermediate",
+    "output": "rec709-g24",
+    "peak_nits": 100.0,
+    "paper_white": 203.0,
+    "drt": "pounce",
+    "defaults": {
+      "mode": "lut",
+      "lut": "/Volumes/CARD/default.cube",
+      "look": "/Volumes/CARD/look.cube"
+    }
+  },
+  "camera_rules": [
+    {
+      "match": "nlog",
+      "pipeline": {
+        "mode": "lut",
+        "lut": "/Volumes/CARD/rule.cube",
+        "look": "/Volumes/CARD/look.cube"
+      }
+    }
+  ],
+  "media": {
+    "1": {
+      "id": 1,
+      "name": "",
+      "path": "/Volumes/CARD/a.mov",
+      "info": {
+        "container": "",
+        "duration": 0,
+        "file_size": 0,
+        "mtime_ns": 0,
+        "fingerprint": 0,
+        "video": [],
+        "audio": [],
+        "drop_frame": false,
+        "reel": "",
+        "meta": {},
+        "color_space": "",
+        "color_reason": "",
+        "color_confidence": 0.0,
+        "range_hint": 0
+      },
+      "pipeline": {
+        "mode": "lut",
+        "lut": "/Volumes/CARD/media.cube",
+        "look": "/Volumes/CARD/look.cube"
+      },
+      "proxy_path": "/Volumes/CARD/a_proxy.mov"
+    }
+  },
+  "sequences": {
+    "24": {
+      "id": 24,
+      "name": "Timeline 1",
+      "rate": "24",
+      "width": 3840,
+      "height": 2160,
+      "sample_rate": 48000,
+      "video": [
+        {
+          "id": 14,
+          "kind": "video",
+          "name": "",
+          "fx": [
+            {
+              "id": 15,
+              "type": "lut",
+              "params": {
+                "path": "/Volumes/CARD/track.cube"
+              }
+            }
+          ],
+          "clips": [
+            {
+              "id": 13,
+              "kind": "media",
+              "media": 1,
+              "name": "",
+              "start": 0,
+              "dur": 705600000,
+              "fx": [
+                {
+                  "id": 2,
+                  "type": "lut",
+                  "params": {
+                    "path": "/Volumes/CARD/fx.cube"
+                  }
+                }
+              ],
+              "grade": {
+                "nodes": [
+                  {
+                    "id": 4,
+                    "type": "corrector",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ],
+                    "lut": "/Volumes/CARD/clip.cube"
+                  },
+                  {
+                    "id": 3,
+                    "type": "fx",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ],
+                    "params": {
+                      "path": "/Volumes/CARD/nodefx.cube"
+                    },
+                    "fx": "lut"
+                  }
+                ],
+                "output": 0,
+                "pipeline": {
+                  "mode": "lut",
+                  "lut": "/Volumes/CARD/grade.cube",
+                  "look": "/Volumes/CARD/look.cube"
+                }
+              },
+              "versions": [
+                {
+                  "nodes": [
+                    {
+                      "id": 6,
+                      "type": "corrector",
+                      "pos": [
+                        0.0,
+                        0.0
+                      ],
+                      "inputs": [
+                        0
+                      ],
+                      "lut": "/Volumes/CARD/version.cube"
+                    },
+                    {
+                      "id": 5,
+                      "type": "fx",
+                      "pos": [
+                        0.0,
+                        0.0
+                      ],
+                      "inputs": [
+                        0
+                      ],
+                      "params": {
+                        "path": "/Volumes/CARD/nodefx.cube"
+                      },
+                      "fx": "lut"
+                    }
+                  ],
+                  "output": 0,
+                  "pipeline": {
+                    "mode": "lut",
+                    "lut": "/Volumes/CARD/grade.cube",
+                    "look": "/Volumes/CARD/look.cube"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 18,
+          "kind": "audio",
+          "name": "",
+          "afx": [
+            {
+              "id": 19,
+              "type": "convolution",
+              "params": {
+                "ir": "/Volumes/CARD/track.wav"
+              }
+            }
+          ],
+          "clips": [
+            {
+              "id": 16,
+              "kind": "media",
+              "media": 1,
+              "name": "",
+              "start": 0,
+              "dur": 705600000,
+              "afx": [
+                {
+                  "id": 17,
+                  "type": "convolution",
+                  "params": {
+                    "ir": "/Volumes/CARD/clip.wav"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "grade": {
+        "nodes": [
+          {
+            "id": 8,
+            "type": "corrector",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "lut": "/Volumes/CARD/timeline.cube"
+          },
+          {
+            "id": 7,
+            "type": "fx",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "params": {
+              "path": "/Volumes/CARD/nodefx.cube"
+            },
+            "fx": "lut"
+          }
+        ],
+        "output": 0,
+        "pipeline": {
+          "mode": "lut",
+          "lut": "/Volumes/CARD/grade.cube",
+          "look": "/Volumes/CARD/look.cube"
+        }
+      },
+      "fx": [
+        {
+          "id": 23,
+          "type": "lut",
+          "params": {
+            "path": "/Volumes/CARD/whole.cube"
+          }
+        }
+      ],
+      "master_fx": [
+        {
+          "id": 22,
+          "type": "convolution",
+          "params": {
+            "ir": "/Volumes/CARD/main.wav"
+          }
+        }
+      ],
+      "buses": [
+        {
+          "id": 20,
+          "name": "",
+          "afx": [
+            {
+              "id": 21,
+              "type": "convolution",
+              "params": {
+                "ir": "/Volumes/CARD/bus.wav"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "active_sequence": 24,
+  "stills": [
+    {
+      "id": 25,
+      "name": "s",
+      "grade": {
+        "nodes": [
+          {
+            "id": 10,
+            "type": "corrector",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "lut": "/Volumes/CARD/still.cube"
+          },
+          {
+            "id": 9,
+            "type": "fx",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "params": {
+              "path": "/Volumes/CARD/nodefx.cube"
+            },
+            "fx": "lut"
+          }
+        ],
+        "output": 0,
+        "pipeline": {
+          "mode": "lut",
+          "lut": "/Volumes/CARD/grade.cube",
+          "look": "/Volumes/CARD/look.cube"
+        }
+      },
+      "image_path": "/Volumes/CARD/still.tif",
+      "source_clip": 0,
+      "time": 0
+    }
+  ],
+  "groups": [
+    {
+      "id": 26,
+      "name": "g",
+      "pre": {
+        "nodes": [
+          {
+            "id": 12,
+            "type": "corrector",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "lut": "/Volumes/CARD/group.cube"
+          },
+          {
+            "id": 11,
+            "type": "fx",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "params": {
+              "path": "/Volumes/CARD/nodefx.cube"
+            },
+            "fx": "lut"
+          }
+        ],
+        "output": 0,
+        "pipeline": {
+          "mode": "lut",
+          "lut": "/Volumes/CARD/grade.cube",
+          "look": "/Volumes/CARD/look.cube"
+        }
+      },
+      "post": {
+        "nodes": [
+          {
+            "id": 12,
+            "type": "corrector",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "lut": "/Volumes/CARD/group.cube"
+          },
+          {
+            "id": 11,
+            "type": "fx",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ],
+            "params": {
+              "path": "/Volumes/CARD/nodefx.cube"
+            },
+            "fx": "lut"
+          }
+        ],
+        "output": 0,
+        "pipeline": {
+          "mode": "lut",
+          "lut": "/Volumes/CARD/grade.cube",
+          "look": "/Volumes/CARD/look.cube"
+        }
+      },
+      "versions": [
+        {
+          "name": "2",
+          "pre": {
+            "nodes": [
+              {
+                "id": 12,
+                "type": "corrector",
+                "pos": [
+                  0.0,
+                  0.0
+                ],
+                "inputs": [
+                  0
+                ],
+                "lut": "/Volumes/CARD/group.cube"
+              },
+              {
+                "id": 11,
+                "type": "fx",
+                "pos": [
+                  0.0,
+                  0.0
+                ],
+                "inputs": [
+                  0
+                ],
+                "params": {
+                  "path": "/Volumes/CARD/nodefx.cube"
+                },
+                "fx": "lut"
+              }
+            ],
+            "output": 0,
+            "pipeline": {
+              "mode": "lut",
+              "lut": "/Volumes/CARD/grade.cube",
+              "look": "/Volumes/CARD/look.cube"
+            }
+          },
+          "post": {
+            "nodes": [
+              {
+                "id": 12,
+                "type": "corrector",
+                "pos": [
+                  0.0,
+                  0.0
+                ],
+                "inputs": [
+                  0
+                ],
+                "lut": "/Volumes/CARD/group.cube"
+              },
+              {
+                "id": 11,
+                "type": "fx",
+                "pos": [
+                  0.0,
+                  0.0
+                ],
+                "inputs": [
+                  0
+                ],
+                "params": {
+                  "path": "/Volumes/CARD/nodefx.cube"
+                },
+                "fx": "lut"
+              }
+            ],
+            "output": 0,
+            "pipeline": {
+              "mode": "lut",
+              "lut": "/Volumes/CARD/grade.cube",
+              "look": "/Volumes/CARD/look.cube"
+            }
+          }
+        }
+      ],
+      "version": "1",
+      "fx": [
+        {
+          "id": 27,
+          "type": "lut",
+          "params": {
+            "path": "/Volumes/CARD/groupfx.cube"
+          }
+        }
+      ]
+    }
+  ],
+  "queue": [
+    {
+      "id": 28,
+      "params": {
+        "location": "/Volumes/CARD/out"
+      }
+    }
+  ],
+  "draft": {
+    "id": 0,
+    "params": {
+      "cover": "/Volumes/CARD/cover.png",
+      "location": "/Volumes/CARD/draft",
+      "watermark": "/Volumes/CARD/logo.png"
+    }
+  },
+  "lut_dirs": [
+    "/Volumes/CARD/luts"
+  ],
+  "luts": [
+    {
+      "path": "/Volumes/CARD/clip.cube",
+      "content": 7
+    },
+    {
+      "path": "/Volumes/CARD/nodefx.cube",
+      "content": 7
+    }
+  ]
+}

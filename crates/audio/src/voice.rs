@@ -4,6 +4,7 @@ use crate::dsp::{Block, Q, resample};
 use crate::engine::{Ctx, Stream};
 use crate::fx::FxChain;
 use crate::fx::samples::Repairs;
+use crate::placed::Placed;
 use crate::plan::{Run, RunSource, TimeMap};
 use crate::recorded;
 use crate::source::{ChannelMap, Window};
@@ -30,6 +31,8 @@ enum Feed {
         scratch: Vec<f32>,
         /// The file is shorter than it was: what is missing ends here (0: it is all there).
         until: i64,
+        /// A sound field: decoded and turned in the place of `map`.
+        field: Option<Box<crate::sound_field::Heard>>,
     },
     Nested {
         s: Box<Stream>,
@@ -37,6 +40,8 @@ enum Feed {
     },
     /// Cycles per frame, amplitude.
     Tone(f64, f64),
+    /// Time code, and the word (with its fraction) at frame 0 of the source.
+    Ltc(Box<crate::ltc::Writer>, f64),
 }
 /// Two forward-rendered chunks of a reversed nested sequence: the one being read and the next (earlier) one.
 struct RevCache {
@@ -91,10 +96,13 @@ impl Reader {
     }
     fn connect(&mut self, run: &Run, ctx: &Ctx) {
         self.feed = match &run.id.source {
+            // a field mix does not open what is no sound field
+            RunSource::Media { media, stream } if ctx.field.is_some() && crate::sound_field::field_of(media, *stream).is_none() => Feed::Tone(0.0, 0.0),
             RunSource::Media { media, stream } => match recorded::asset(ctx.assets, media, *stream, ctx.rate) {
                 Some(a) => {
                     let nch = (a.channels() as usize).max(1);
-                    let layout = media.info.audio.get(*stream as usize).map_or("", |s| s.layout.as_str());
+                    let layout = media.sound_layout(*stream);
+                    let layout = layout.as_ref();
                     // an export needs the true length from the start; what cannot be read is a fault where it is read
                     if ctx.offline {
                         let _ = a.wait_until(0, &|| ctx.fault.stopped());
@@ -105,10 +113,19 @@ impl Reader {
                     let known = was.audio.get(*stream as usize).map_or(0, |s| (s.start + s.duration).to_scale(ctx.rate as i64));
                     let less = media.info.file_size != was.file_size || std::fs::metadata(&media.path).is_ok_and(|m| m.len() < was.file_size);
                     let cut = ctx.offline && a.frames() + (ctx.rate / 5) as i64 <= known && less;
+                    let field = crate::sound_field::of(layout, nch).filter(|_| run.id.mode == 0).map(|(order, format)| {
+                        Box::new(match ctx.field {
+                            // a field mix: a pair of its channels, as they are
+                            Some((to, k)) => crate::sound_field::Heard::ambix(order, format, nch, to as usize, k as usize),
+                            None => crate::sound_field::Heard::new(order, format, nch, run.id.format, run.id.pair as usize, ctx.ears, ctx.rate),
+                        })
+                    });
                     Feed::Asset {
+                        field,
                         until: if cut { known } else { 0 },
                         map: match run.id.pair as usize {
-                            0 => crate::formats::ordered(nch, run.id.mode, layout, run.id.format, &run.id.order),
+                            // (what is placed is decoded for its pair afterwards)
+                            k if k == 0 || run.id.placed => crate::formats::ordered(nch, run.id.mode, layout, run.id.format, &run.id.order),
                             k => crate::formats::of_pair(nch, run.id.mode, layout, run.id.format, &run.id.order, k - 1),
                         },
                         nch,
@@ -135,11 +152,20 @@ impl Reader {
                 }
                 _ => Feed::Missing,
             },
+            // (a field mix has no tones nor time code)
+            RunSource::Tone { .. } | RunSource::Ltc { .. } if ctx.field.is_some() => Feed::Tone(0.0, 0.0),
             RunSource::Tone { hz, amp } => Feed::Tone(hz / ctx.rate as f64, *amp),
+            RunSource::Ltc { rate, drop, origin, amp } => Feed::Ltc(Box::new(crate::ltc::Writer::new(*rate, *drop, ctx.rate, 0).level(*amp as f32)), *origin),
         };
     }
     pub fn missing(&self) -> bool {
         matches!(self.feed, Feed::Missing)
+    }
+    /// How a sound field is turned where the next quantum begins and where it ends, in degrees.
+    fn turn(&mut self, from: [f64; 3], to: [f64; 3]) {
+        if let Feed::Asset { field: Some(h), .. } = &mut self.feed {
+            h.set_turn(from, to)
+        }
     }
     /// Propagates a new project snapshot into nested engines.
     fn update(&mut self, run: &Run, project: &Arc<pn_model::Project>, edge: f64) {
@@ -197,7 +223,7 @@ impl Reader {
                 r.fill(0.0);
                 return;
             }
-            Feed::Asset { a, media, map, nch, scratch, until } => {
+            Feed::Asset { a, media, map, nch, scratch, until, field } => {
                 if ctx.offline {
                     let end = (real + n as i64).min(a.frames());
                     if a.ready() < end
@@ -215,7 +241,10 @@ impl Reader {
                     if let Some(x) = &self.repairs {
                         x.frames(real + (k * CHUNK) as i64, s, *nch, ctx.rate as f64)
                     }
-                    map.apply(s, *nch, l, r);
+                    match field.as_deref_mut() {
+                        Some(h) => h.hear(s, l, r, k * CHUNK, n, self.backwards),
+                        None => map.apply(s, *nch, l, r),
+                    }
                 }
             }
             Feed::Tone(step, amp) => {
@@ -228,6 +257,14 @@ impl Reader {
                 if let Some(x) = &self.repairs {
                     x.sides(real, l, r, ctx.rate as f64)
                 }
+            }
+            Feed::Ltc(w, origin) => {
+                // the word follows from the frame, as the phase of a tone does
+                let x = *origin + real as f64 * w.rate().fps() / ctx.rate as f64;
+                let k = x.floor();
+                w.seek(k as i64, ((x - k) * ctx.rate as f64 / w.rate().fps()).round() as i64);
+                w.fill(l);
+                r.copy_from_slice(l);
             }
             Feed::Nested { s, rev: None } => {
                 s.render(real, l, r, ctx, &mut |_, _, _| {});
@@ -278,6 +315,8 @@ pub(crate) struct Voice {
     reader: Reader,
     retime: Retime,
     chain: FxChain,
+    /// It is put into the sound field.
+    placed: Option<Box<Placed>>,
     /// First quantum this voice processes when it starts naturally.
     pub begin: i64,
     /// Gains [l, r] at the end of the last quantum, and the decaying offset of an edit glide.
@@ -295,6 +334,8 @@ const FADE_Q: f32 = 8.0;
 
 impl Voice {
     pub fn new(run: &Arc<Run>, ctx: &Ctx) -> Voice {
+        let placed = run.id.placed.then(|| Box::new(Placed::new(run, ctx.field, ctx.ears, ctx.rate)));
+        let ctx = &own(run, ctx);
         let reader = Reader::new(run, ctx);
         let mut chain = if run.id.pair < 2 { FxChain::new(&run.afx, ctx.rate as f64) } else { FxChain::beside(&run.afx, ctx.rate as f64) };
         chain.origin = ctx.origin;
@@ -321,6 +362,7 @@ impl Voice {
             reader,
             retime,
             chain,
+            placed,
             begin,
             g: [0.0; 2],
             off: [0.0; 2],
@@ -356,6 +398,7 @@ impl Voice {
     }
     /// Everything that may allocate or take long, ahead of time: opening sources, warming up nested engines and stretchers.
     pub fn prefetch(&mut self, horizon: i64, ctx: &Ctx) {
+        let ctx = &own(&self.run, ctx);
         if self.reader.missing() {
             self.reader.connect(&self.run.clone(), ctx);
         }
@@ -395,7 +438,11 @@ impl Voice {
             self.off = cur;
         }
         let m = run.member(now);
-        self.chain.set(&run.afx, Time::from_scale(now, rate as i64) - m.base);
+        let t = Time::from_scale(now, rate as i64) - m.base;
+        self.chain.set(&run.afx, t);
+        if let Some(p) = &mut self.placed {
+            p.moved(m, t)
+        }
         self.run = run.clone();
         if !self.started {
             self.begin = (run.a - self.chain.latency() as i64).div_euclid(Q as i64) * Q as i64;
@@ -408,6 +455,14 @@ impl Voice {
         if n + Q as i64 <= run.a {
             b.clear();
             return;
+        }
+        // the turn of a sound field
+        if run.id.turn.iter().any(|k| k.animated() || k.at(Time::ZERO) != 0.0) {
+            let at = |n: i64| {
+                let t = Time::from_scale(n, ctx.rate as i64) - run.id.base;
+                run.id.turn.each_ref().map(|k| k.at(t) as f64)
+            };
+            self.reader.turn(at(n), at(n + Q as i64));
         }
         let [l, r] = &mut b.ch;
         match &mut self.retime {
@@ -460,6 +515,18 @@ impl Voice {
     }
     /// Adds the output quantum for content [c, c + Q) to `bus`.
     pub fn process(&mut self, c: i64, bus: &mut Block, ctx: &Ctx) {
+        if self.placed.is_none() {
+            return self.level(c, bus, ctx);
+        }
+        // its sound, then where it is
+        let mut x = Block::ZERO;
+        self.level(c, &mut x, &own(&self.run, ctx));
+        let (m, at) = (self.run.member(c + Q as i64), |n: i64| Time::from_scale(n, ctx.rate as i64));
+        if let Some(p) = &mut self.placed {
+            p.put(&mut x, m, (at(c) - m.base, at(c + Q as i64) - m.base), bus)
+        }
+    }
+    fn level(&mut self, c: i64, bus: &mut Block, ctx: &Ctx) {
         let lat = self.chain.latency() as i64;
         let base = self.run.member(c).base;
         if !self.started {
@@ -526,6 +593,10 @@ impl Voice {
             }
         }
     }
+}
+/// What is put into the sound field is read as what it is: not as a pair of a field mix, and not for the ears yet.
+fn own<'a>(run: &Run, ctx: &Ctx<'a>) -> Ctx<'a> {
+    if run.id.placed { Ctx { field: None, ears: false, ..*ctx } } else { *ctx }
 }
 /// Fades, crossfades and edges at sample n.
 fn envelope(run: &Run, n: i64) -> f32 {

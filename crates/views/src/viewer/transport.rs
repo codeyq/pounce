@@ -489,7 +489,7 @@ fn jog(ui: &mut Ui, pb: &std::sync::Arc<pn_engine::playback::Playback>, n: i64) 
 }
 fn num(v: f64) -> String {
     let s = format!("{v:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    pn_ui::i18n::digits(s.trim_end_matches('0').trim_end_matches('.').to_string())
 }
 
 #[cfg(test)]

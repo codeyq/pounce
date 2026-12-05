@@ -974,7 +974,7 @@ impl KeyDrag {
         }
         let n = if self.keys.len() > 1 { format!("  {}", trf("keyrows.n", &[("n", &self.keys.len().to_string())])) } else { String::new() };
         let val = match (&self.value, self.keys.get(self.grabbed)) {
-            (Some((v, row)), Some(k)) if *row == k.row => format!("  {:.3}", (k.v[if v.comp == ALL { 0 } else { v.comp }] + self.dv).clamp(v.limits.0, v.limits.1)).replace('-', "\u{2212}"),
+            (Some((v, row)), Some(k)) if *row == k.row => num!("  {:.3}", (k.v[if v.comp == ALL { 0 } else { v.comp }] + self.dv).clamp(v.limits.0, v.limits.1)).replace('-', "\u{2212}"),
             _ => String::new(),
         };
         self.plate = format!("{}{}  {}{val}{n}", if self.copy { "+ " } else { "" }, delta_text(rate, rate.to_frame_round(at + d) - rate.to_frame_round(at)), timecode(&self.base, at + d));

@@ -164,7 +164,7 @@ impl Timeline {
                 if let Some(c) = hit::cursor(&h.part, q, l.track.locked) {
                     ui.cursor(c);
                 }
-                let name = seq.clip(h.clip).map(|c| c.name.clone()).unwrap_or_default();
+                let name = seq.clip(h.clip).map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
                 let hint = tr(match h.part {
                     _ if l.track.locked => "tl.locked",
                     _ if q.blade => "tl.hint_blade",
@@ -734,7 +734,7 @@ impl Timeline {
         if t <= c.start || t >= c.end() {
             return;
         }
-        let label = format!("{} · {}", ui.cmds.label("cut.split"), c.name);
+        let label = format!("{} · {}", ui.cmds.label("cut.split"), crate::objects::clip_name(c));
         s.run(ui, "edit", json!({"op": "split", "clips": [format!("clip:{}", h.clip)], "at": format!("{}f", seq.rate.to_frame_round(t)), "linked": linked(ui, s), "label": label}));
     }
     /// Double click: what the clip contains (GT-1).

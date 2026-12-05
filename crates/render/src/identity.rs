@@ -225,7 +225,7 @@ impl<'a> Walk<'a> {
     fn plan(&mut self, p: &Plan) {
         // project: what layers and needs say of it, and its colour settings
         // what stands over a multicam timeline is in its layers: their grade and the time of it
-        let Plan { project: _, seq, t, opts, out, working, drt, peak, ends: _ /* of the settings and the output */, items, texts: _ /* which items there are */, needs, wishes, over: _ } = p;
+        let Plan { project: _, seq, t, opts, out, working, drt, peak, ends /* of the settings and the output, but for what is marked in it */, items, texts: _ /* which items there are */, needs, wishes, over: _ } = p;
         let Sequence {
             id: _,
             name: _,
@@ -237,6 +237,7 @@ impl<'a> Walk<'a> {
             drop_frame,
             bin: _,
             multicam: _,
+            gapless: _, // where clips lie is seen by themselves
             auto: _,
             angle_sound: _,
             sound_angle: _,
@@ -290,6 +291,7 @@ impl<'a> Walk<'a> {
             quality,
             exact: _,
             live: _,
+            marks: _, // ends
             bypass_grades,
             raw,
             proxy: _, // which files are needed
@@ -317,6 +319,10 @@ impl<'a> Walk<'a> {
         }
         let flags = *bypass_grades as u64 | (*raw as u64) << 1 | (*transparent as u64) << 2 | (*bypass_fx as u64) << 3 | (*bypass_comps as u64) << 4 | (*scaling as u64) << 5 | (*unfinished as u64) << 32 | (*eye as u64) << 40 | (if *quality == Quality::Draft { *decode as u64 } else { 1 }) << 8;
         [*w as u64, *h as u64, *quality as u64, flags, *drt as u64, peak.to_bits() as u64].into_iter().for_each(|v| self.num(v));
+        // (one with stripes is none that a render takes)
+        if ends.as_ref().and_then(|e| e.legal).is_some_and(|l| l.mark) {
+            self.num(hash64(b"marked", 0))
+        }
         self.space(*out);
         self.space(*working);
         let around = AROUND.max(seq.rate.frame_dur());
@@ -362,8 +368,8 @@ impl<'a> Walk<'a> {
                     self.num(2);
                     let Transition { kind, dur, align, params, off: _, comp: _ /* Layer::comps */, others: _ } = tr;
                     text(self.out, kind);
-                    if kind.starts_with(pn_model::plug::PLUG) {
-                        self.plug(kind)
+                    if let Some(k) = plug_of(kind) {
+                        self.plug(&k)
                     }
                     self.num(dur.0 as u64);
                     self.f32(*align);
@@ -411,6 +417,8 @@ impl<'a> Walk<'a> {
     fn layer_of(&mut self, p: &Plan, l: &Layer, k: &Part, around: Time) {
         let Layer { clip, media, stand_in: _ /* Need::path */, content, seq_t, local_t, opacity, blend, grade, graded, pipeline, src_space, near, woven, echoes, stages, comps, notes: _ /* warnings */, sharp: _ /* Plan::wishes */, mattes, kept_node, deep: depth } = l;
         self.part(k);
+        let openfx = |p: &Part| p.plugs.iter().any(|x| x.starts_with(pn_model::plugins::OFX));
+        let mut told = openfx(k) || comps.iter().any(|c| c.1.openfx()) || matches!(content, Content::Comp(c) if c.openfx());
         if k.moving && self.moment {
             moving(self.out, &clip.video, *local_t, around);
             for f in &clip.fx {
@@ -476,7 +484,14 @@ impl<'a> Walk<'a> {
                 for o in &k.outlines {
                     self.outline(p, l, o)
                 }
+                told |= openfx(&k)
             }
+        }
+        // (such a plug-in is told where its clip begins and how long it is)
+        if told {
+            let (from, dur) = crate::fx::told(p, l);
+            self.num(from.0 as u64);
+            self.num(dur.0 as u64)
         }
         let ColorPipeline { mode, lut, lut_input, lut_output, lut_mix, look, look_mix } = pipeline;
         canon::write(self.out, mode);
@@ -611,7 +626,7 @@ impl<'a> Walk<'a> {
     }
     /// A plug-in by its name: what is drawn of it now.
     fn plug(&mut self, name: &str) {
-        self.num(pn_model::plug::stamp_of(name))
+        self.num(if name.starts_with(pn_model::plugins::OFX) { pn_media::ofx::stamp_of(name) } else { pn_model::plug::stamp_of(name) })
     }
     /// A colour space of one's own by its name: what it is made of.
     fn own_space(&mut self, name: &str) {
@@ -682,7 +697,7 @@ fn path_of(s: &str) -> Option<std::path::PathBuf> {
     }
 }
 fn plug_of(kind: &str) -> Option<String> {
-    kind.starts_with(pn_model::plug::PLUG).then(|| kind.to_string())
+    (kind.starts_with(pn_model::plug::PLUG) || kind.starts_with(pn_model::plugins::OFX)).then(|| kind.to_string())
 }
 // ------------------------------------------------------------------ parts that do not depend on the moment
 fn clip_part(c: &Clip) -> Part {
@@ -694,6 +709,7 @@ fn clip_part(c: &Clip) -> Part {
         sequence: _, // Content::Nested
         stream,
         angle: _, // the nested plan
+        connected: _, // its place says it
         comp: _,  // Content::Comp
         runs: _,  // title_part
         name: _,
@@ -776,17 +792,25 @@ fn clip_part(c: &Clip) -> Part {
     Part { key: Key::of(&b), ..part }
 }
 fn grade_part(g: &Grade) -> Part {
-    let Grade { name: _, nodes, output, pipeline: _ /* Layer::pipeline */, off: _ /* its nodes say what is on */ } = g;
+    let Grade { name: _, nodes, output, pipeline: _ /* Layer::pipeline */, off: _ /* its nodes say what is on */, layers } = g;
     let (mut b, mut part) = (vec![], Part::default());
     num(&mut b, *output);
     num(&mut b, nodes.len() as u64);
+    // (a grade that is drawn is flat: `edit::compound::flat`)
+    if !layers.is_empty() {
+        canon::write(&mut b, layers);
+    }
     for n in nodes {
-        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx, strokes, shapes, warp, shared: _, shared_at: _, locked: _ } = n;
+        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx, strokes, shapes, warp, shared: _, shared_at: _, locked: _, inside, output } = n;
         num(&mut b, *id);
         canon::write(&mut b, kind);
         num(&mut b, *enabled as u64);
         canon::write(&mut b, inputs);
         num(&mut b, *key_in);
+        if *inside != 0 || *output != 0 {
+            num(&mut b, *inside);
+            num(&mut b, *output);
+        }
         still(&mut b, params, &mut part);
         canon::write(&mut b, curves);
         // (what a node without them was called it is called)
@@ -802,7 +826,7 @@ fn grade_part(g: &Grade) -> Part {
         canon::write(&mut b, strokes);
         num(&mut b, windows.len() as u64);
         for w in windows {
-            let Window { id: _, kind, name: _, disabled, invert, op, params, points, shapes, outline, paint, raw } = w;
+            let Window { id: _, kind, name: _, disabled, invert, op, params, points, shapes, outline, paint, on_picture, raw } = w;
             if !shapes.is_empty() {
                 canon::write(&mut b, shapes)
             }
@@ -814,6 +838,9 @@ fn grade_part(g: &Grade) -> Part {
             canon::write(&mut b, outline);
             if !paint.is_empty() {
                 canon::write(&mut b, paint)
+            }
+            if *on_picture != 0.0 {
+                num(&mut b, on_picture.to_bits() as u64)
             }
             canon::write(&mut b, raw);
             part.outlines.extend(outline.clone());
@@ -853,6 +880,7 @@ fn media_part(m: &MediaItem) -> Part {
         decode,
         original: _,
         original_in: _,
+        photo: _, // of a photo that is in no album
         synced: _,
         offline: _, // Content::Offline
         proxy_gone: _, // Need::path, the recording then
@@ -860,6 +888,7 @@ fn media_part(m: &MediaItem) -> Part {
         default_grade: _,
         mattes: _, // where they lie is in the layers that they are
         grew: _, // what it became is in `info`
+        growing: _, // what it holds now is in `info`
         replaced: _, // `info` is what lies there
     } = m;
     let mut b = vec![];

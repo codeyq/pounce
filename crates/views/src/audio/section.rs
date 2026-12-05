@@ -124,6 +124,7 @@ pub fn strip(ui: &mut Ui, s: &mut Session, id: Id) {
         }
     }
     super::voice::section(ui, s, id);
+    super::foley::section(ui, s, id);
     super::routing::section(ui, s, id);
     // equaliser
     let (open, on) = header(ui, &mut p, "eq", tr("audio.eq").text, &addr, Some("eq_on"), &|d| group(d, "eq"));
@@ -268,7 +269,7 @@ pub(crate) fn band_rows(ui: &mut Ui, s: &Session, p: &mut Params, addr: &str, of
 /// The slope of a cut band is kept in its gain.
 fn slope_row(ui: &mut Ui, p: &mut Params, n: usize, id: &'static str, off: bool) {
     const SLOPES: [&str; 4] = ["6", "12", "18", "24"];
-    let names = SLOPES.map(|s| format!("{s} dB/oct"));
+    let names = SLOPES.map(|s| format!("{s} dB/{}", pick("oct", "倍频程")));
     let items: Vec<Choice> = SLOPES.iter().zip(&names).map(|(k, n)| Choice::new(k, n)).collect();
     let acts = {
         let v = p.value(n);
@@ -308,10 +309,14 @@ fn inserts(ui: &mut Ui, s: &mut Session, q: &SequenceRef, id: Id, addr: &str) {
     }
     effects(ui, s, &list, 0);
     let r = ui.alloc_fill(28.0).inset2(10.0, 3.0);
-    let b = Button::new(Caption::keyed("add_effect", tr("audio.add_insert").text)).ghost().icon("plus").at(rect(r.x, r.y, 120.0f32.min(r.w), 22.0)).show(ui);
+    let add = Button::new(Caption::keyed("add_effect", tr("audio.add_insert").text)).ghost().icon("plus");
+    let w = add.wide(ui).max(120.0).min(r.w);
+    let b = add.at(rect(r.x, r.y, w, 22.0)).show(ui);
     if let Some(x) = ui.menu_button(&b, || strip::insert_menu(&[])) {
         if let Some(k) = x.strip_prefix("fx:") {
             strip::add_effect(s, ui, json!({"op": "add", "target": addr, "type": k}));
+        } else if x == "vst3:scan" {
+            strip::scan(s, ui);
         }
     }
 }

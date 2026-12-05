@@ -4,12 +4,12 @@ use crate::grade::Compiled;
 use crate::layer::{Prepared, Src};
 use crate::*;
 pub use pn_vision::mask::{depth, piece};
-use pn_vision::mask::{Mask, MaskTrack, is_open};
+use pn_vision::mask::{Mask, MaskTrack, away, is_open};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 /// Masks one program can read.
-pub const MAX: usize = 4;
+pub const MAX: usize = 8;
 /// First texture slot of the shader.
 pub(crate) const SLOT: usize = 32;
 /// Mask files and unpacked frames kept in memory.
@@ -222,17 +222,20 @@ fn lies(m: &Mask) -> Option<([f32; 2], f32)> {
     (s > 0.0).then(|| ([((x / s + 0.5) / m.w as f64) as f32, ((y / s + 0.5) / m.h as f64) as f32], ((s / 255.0) / (m.w * m.h) as f64).sqrt() as f32))
 }
 /// A mask with the strokes of frame `i` over it. In another frame than its own a stroke lies where the mask went, and is as much larger as that became.
-fn painted(t: &Arc<Track>, m: &Arc<Mask>, i: i64, strokes: &[Arc<MaskStroke>], aspect: f32) -> Mask {
+/// `t`: what the mask is of; without one it is made by hand alone.
+fn painted(t: Option<&Arc<Track>>, m: &Arc<Mask>, i: i64, strokes: &[&Arc<MaskStroke>], (pw, ph): (u32, u32)) -> Mask {
     let mut out = Mask::clone(m);
     if out.w < 64 {
         // nothing was found here: what is added by hand is all there is
-        let (w, h) = (960, (960.0 / aspect.max(0.01)).round().clamp(1.0, 4096.0) as u32);
-        out = Mask::empty(w, h)
+        let long = pw.max(ph).max(1) as f32;
+        let k = if t.is_none() { (pn_vision::mask::PHOTO as f32 / long).min(1.0) } else { 960.0 / long };
+        out = Mask::empty(((pw as f32 * k).round() as u32).clamp(1, 4096), ((ph as f32 * k).round() as u32).clamp(1, 4096))
     }
     let (w, h) = (out.w as f32, out.h as f32);
     let here = lies(m);
-    for s in strokes.iter().filter(|s| (s.first..=s.last).contains(&i) && !s.points.is_empty()) {
-        let then = (s.frame != i).then(|| frame(t, s.frame).and_then(|x| lies(&x))).flatten();
+    let mut far: Vec<f32> = vec![];
+    for s in strokes.iter().filter(|s| !s.points.is_empty()) {
+        let then = t.filter(|_| s.frame != i).and_then(|t| frame(t, s.frame).and_then(|x| lies(&x)));
         let (from, to, k) = match (then, here) {
             (Some(a), Some(b)) => (a.0, b.0, (b.1 / a.1).clamp(0.25, 4.0)),
             _ => ([0.0; 2], [0.0; 2], 1.0),
@@ -241,30 +244,49 @@ fn painted(t: &Arc<Track>, m: &Arc<Mask>, i: i64, strokes: &[Arc<MaskStroke>], a
         let r = (s.radius * k * h).max(0.5);
         // a soft rim, at least as wide as a pixel
         let rim = (r * s.soft).max(1.0);
-        let edge = |f: fn(f32, f32) -> f32, c: usize, d: f32| p.iter().map(|p| p[c]).fold(p[0][c], f) + d;
-        let (x0, x1) = ((edge(f32::min, 0, -r - 1.0).floor().max(0.0)) as u32, (edge(f32::max, 0, r + 1.0).ceil().clamp(0.0, w)) as u32);
-        let (y0, y1) = ((edge(f32::min, 1, -r - 1.0).floor().max(0.0)) as u32, (edge(f32::max, 1, r + 1.0).ceil().clamp(0.0, h)) as u32);
-        for y in y0..y1.min(out.h) {
-            for x in x0..x1.min(out.w) {
-                let q = [x as f32 + 0.5, y as f32 + 0.5];
-                let d = p.windows(2).map(|s| away(q, s[0], s[1])).fold(if p.len() == 1 { away(q, p[0], p[0]) } else { f32::MAX }, f32::min);
-                let c = ((r - d) / rim + if rim <= 1.0 { 0.5 } else { 0.0 }).clamp(0.0, 1.0);
-                if c > 0.0 {
-                    let v = &mut out.v[(y * out.w + x) as usize];
-                    let was = *v as f32;
-                    *v = (was + (if s.erase { 0.0 } else { 255.0 } - was) * c).round() as u8;
+        // rows and columns that places reach
+        let span = |p: &[[f32; 2]], c: usize, most: u32| {
+            let edge = |f: fn(f32, f32) -> f32, d: f32| p.iter().map(|p| p[c]).fold(p[0][c], f) + d;
+            (edge(f32::min, -r - 1.0).floor().clamp(0.0, most as f32) as usize, edge(f32::max, r + 1.0).ceil().clamp(0.0, most as f32) as usize)
+        };
+        let ((x0, x1), (y0, y1)) = (span(&p, 0, out.w), span(&p, 1, out.h));
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        // how far every place is from the stroke, piece by piece
+        let wide = x1 - x0;
+        far.clear();
+        far.resize(wide * (y1 - y0), f32::MAX);
+        let one = [p[0], p[0]];
+        for s in p.windows(2).chain((p.len() == 1).then_some(&one[..])) {
+            let ((a, b), (c, d)) = (span(s, 0, out.w), span(s, 1, out.h));
+            for y in c..d {
+                for x in a..b {
+                    let v = &mut far[(y - y0) * wide + x - x0];
+                    *v = v.min(away([x as f32 + 0.5, y as f32 + 0.5], s[0], s[1]))
                 }
             }
+        }
+        for (n, d) in far.iter().enumerate().filter(|d| *d.1 < r + 1.0) {
+            let c = ((r - d) / rim + if rim <= 1.0 { 0.5 } else { 0.0 }).clamp(0.0, 1.0);
+            let v = &mut out.v[(y0 + n / wide) * out.w as usize + x0 + n % wide];
+            let was = *v as f32;
+            *v = (was + (if s.erase { 0.0 } else { 255.0 } - was) * c).round() as u8
         }
     }
     out
 }
-/// From a point to a piece of a line.
-fn away(q: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let (d, e) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
-    let n = d[0] * d[0] + d[1] * d[1];
-    let k = if n > 0.0 { ((e[0] * d[0] + e[1] * d[1]) / n).clamp(0.0, 1.0) } else { 0.0 };
-    (e[0] - d[0] * k).hypot(e[1] - d[1] * k)
+/// Painted masks that were shown last: a photo is drawn again with every move of a slider, its strokes are as they were.
+fn painted_once(key: u64, make: impl FnOnce() -> Mask) -> Arc<Mask> {
+    static LAST: Mutex<Vec<(u64, Arc<Mask>)>> = Mutex::new(vec![]);
+    if let Some(m) = LAST.lock().iter().find(|x| x.0 == key).map(|x| x.1.clone()) {
+        return m;
+    }
+    let m = Arc::new(make());
+    let mut v = LAST.lock();
+    v.insert(0, (key, m.clone()));
+    v.truncate(8);
+    m
 }
 impl Renderer {
     /// Makes the masks of a compiled grade. A mask that cannot be had covers nothing, and says so.
@@ -417,22 +439,37 @@ impl Renderer {
     fn matte(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: &Prepared, r: &Request) -> Result<Tex> {
         let m = l.media.as_ref().context("a mask belongs to the picture of a clip; there is none here")?;
         let i = shown(p).context("a mask belongs to the picture of a clip; there is none here")?;
-        let whole = r.outline.as_ref().context("no subject was chosen")?;
-        let o = &piece(whole, i);
-        let t = track(o, m.pictured(), l.clip.stream)?;
-        if is_open(whole) && o.last - i < 2 * AHEAD {
-            ahead(piece(whole, o.last + 1), m.pictured(), l.clip.stream)
-        }
-        ensure!(
-            (o.first..=o.last).contains(&i),
-            "the mask covers frames {} to {}, not {i}; make it for the longer clip (mask op=object)",
-            o.first,
-            o.last
-        );
-        // where the subject is not seen there is nothing
-        let mut mask = frame(&t, i).unwrap_or_else(|| Arc::new(Mask::empty(8, 8)));
-        if r.paint.iter().any(|s| (s.first..=s.last).contains(&i)) {
-            mask = Arc::new(painted(&t, &mask, i, &r.paint, m.info.video.get(l.clip.stream as usize).or(m.info.video.first()).map_or(16.0 / 9.0, |v| v.width.max(1) as f32 / v.height.max(1) as f32)))
+        let paint: Vec<&Arc<MaskStroke>> = r.paint.iter().filter(|s| (s.first..=s.last).contains(&i) && (s.media == 0 || s.media == m.id)).collect();
+        let (t, mut mask) = match &r.outline {
+            Some(whole) => {
+                let o = &piece(whole, i);
+                let t = track(o, m.pictured(), l.clip.stream)?;
+                if is_open(whole) && o.last - i < 2 * AHEAD {
+                    ahead(piece(whole, o.last + 1), m.pictured(), l.clip.stream)
+                }
+                ensure!(
+                    (o.first..=o.last).contains(&i),
+                    "the mask covers frames {} to {}, not {i}; make it for the longer clip (mask op=object)",
+                    o.first,
+                    o.last
+                );
+                // where the subject is not seen there is nothing
+                let mask = frame(&t, i).unwrap_or_else(|| Arc::new(Mask::empty(8, 8)));
+                (Some(t), mask)
+            }
+            // made by a brush alone, here or in another picture
+            None => {
+                ensure!(!r.paint.is_empty(), "no subject was chosen");
+                (None, Arc::new(Mask::empty(8, 8)))
+            }
+        };
+        if !paint.is_empty() {
+            let size = m.info.video.get(l.clip.stream as usize).or(m.info.video.first()).map_or((1920, 1080), |v| (v.width.max(1), v.height.max(1)));
+            let mut key = hash64(&[t.as_ref().map_or(0, |t| t.id), m.id, i as u64, size.0 as u64, size.1 as u64].map(u64::to_le_bytes).concat(), 7);
+            for s in &paint {
+                key = hash64(bytemuck::cast_slice(&s.points), hash64(&[s.erase as u64, s.radius.to_bits() as u64, s.soft.to_bits() as u64, s.frame as u64].map(u64::to_le_bytes).concat(), key))
+            }
+            mask = painted_once(key, || painted(t.as_ref(), &mask, i, &paint, size))
         }
         let tex = env.q.texture_from(mask.w, mask.h, fmt::R8, &mask.v);
         let out = self.over_frame(cmd, env, l, p, &tex)?;

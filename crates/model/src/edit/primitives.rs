@@ -70,12 +70,8 @@ pub(crate) fn after_cut(t: &Transition) -> Time {
 pub(crate) fn fresh_grade(p: &mut Project, g: &Grade) -> Grade {
     let mut g = g.clone();
     let map: HashMap<Id, Id> = g.nodes.iter().map(|n| (n.id, p.new_id())).collect();
-    let to = |id: Id| map.get(&id).copied().unwrap_or(0);
-    g.output = to(g.output);
+    g.map_ids(|id: Id| map.get(&id).copied().unwrap_or(0));
     for n in &mut g.nodes {
-        n.id = to(n.id);
-        n.key_in = to(n.key_in);
-        n.inputs.iter_mut().for_each(|i| *i = to(*i));
         n.windows.iter_mut().for_each(|w| w.id = p.new_id());
     }
     g
@@ -239,6 +235,7 @@ impl Ed<'_> {
         cut_head(&mut r, t - start, lives, &src);
         (l.tail, r.head) = (None, None);
         let id = r.id;
+        super::gapless::cut(id, l.id);
         self.cuts.push(Cut { link: r.link, a: t, b: t, text: tr.0 == TrackKind::Subtitle });
         let t = self.tm(tr);
         t.clips[i] = Arc::new(l);
@@ -289,6 +286,7 @@ impl Ed<'_> {
     /// Moves marker ends through a monotonic map.
     pub fn map_markers(&mut self, f: impl Fn(Time) -> Time) {
         self.rippled = true;
+        super::gapless::rippled();
         for m in &mut self.s.markers {
             let end = if m.dur.0 > 0 { f(m.t + m.dur) } else { Time::ZERO };
             m.t = f(m.t);

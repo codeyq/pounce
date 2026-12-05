@@ -436,36 +436,55 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     let gain = x.m.row(1).iter().sum::<f64>().abs().max(1e-4);
     let m = Mat3(x.m.0.map(|v| v / gain));
     let ((), info) = app.mutate(a, "Color chart", |p| {
-        let new = p.new_id();
+        // in front of all others, on the light of the camera: in the first graph, and in layers that work on the source
+        let begins = |g: &Grade| -> Vec<Id> {
+            let own = g.layers.iter().copied().filter(|l| g.node(*l).is_some_and(ed::compound::takes_source));
+            std::iter::once(0).chain(own).collect()
+        };
+        let many = ed::graph_of(p, seq.id, id, ed::GraphOf::In(0)).map_or(1, |g| begins(&g).len());
+        let fresh: Vec<Id> = (0..many).map(|_| p.new_id()).collect();
         ed::mutate_grade(p, seq.id, id, |g| {
-            let at = match g.nodes.iter().position(|n| n.label == LABEL && n.kind == NodeType::Corrector) {
-                Some(i) => i,
-                None => {
-                    // in front of all others: on the light of the camera
-                    let pos = g.nodes.iter().map(|n| n.pos).reduce(|a, b| if b[0] < a[0] { b } else { a }).unwrap_or([160.0, 0.0]);
-                    for n in g.nodes.iter_mut() {
-                        n.inputs.iter_mut().filter(|i| **i == 0).for_each(|i| *i = new)
-                    }
-                    g.nodes.insert(0, Node { id: new, label: LABEL.into(), inputs: vec![0], pos: [pos[0] - 160.0, pos[1]], ..Default::default() });
-                    if g.output == 0 {
-                        g.output = new
-                    }
-                    0
+            let set = |n: &mut Node| {
+                let s = schemas::node();
+                n.params.set_text("node_space", SPACE);
+                crate::value::put(&mut n.params, s, "exposure", [gain.log2() as f32, 0.0, 0.0, 0.0], None)?;
+                for (k, key) in ["mix_r", "mix_g", "mix_b"].into_iter().enumerate() {
+                    let r = m.row(k).map(|v| v as f32);
+                    crate::value::put(&mut n.params, s, key, [r[0], r[1], r[2], 0.0], None)?
                 }
+                Ok(())
             };
-            let s = schemas::node();
-            let n = &mut g.nodes[at];
-            n.params.set_text("node_space", SPACE);
-            crate::value::put(&mut n.params, s, "exposure", [gain.log2() as f32, 0.0, 0.0, 0.0], None)?;
-            for (k, key) in ["mix_r", "mix_g", "mix_b"].into_iter().enumerate() {
-                let r = m.row(k).map(|v| v as f32);
-                crate::value::put(&mut n.params, s, key, [r[0], r[1], r[2], 0.0], None)?
+            if g.is_flat() {
+                return in_front(g, fresh[0], &set);
+            }
+            for (graph, new) in begins(g).into_iter().zip(fresh) {
+                let mut part = ed::compound::part(g, graph);
+                in_front(&mut part, new, &set)?;
+                ed::compound::put(g, graph, part);
             }
             Ok(())
         })
     })?;
     let round = |v: f64| (v * 100.0).round() / 100.0;
     Ok(with(info, json!({"chart": of.id, "quad": quad.map(|p| p.map(|v| (v * 1e4).round() / 1e4)), "found": a.get("quad").is_none(), "delta_e": {"before": round(x.before), "mean": round(x.mean), "max": round(x.max), "patches": x.each.iter().map(|v| round(*v)).collect::<Vec<_>>()}, "exposure": round(gain.log2()), "matrix": (0..3).map(|k| m.row(k)).collect::<Vec<_>>()})).into())
+}
+/// Sets the node of a chart in a graph; a new one stands in front of all others.
+fn in_front(g: &mut Grade, new: Id, set: &dyn Fn(&mut Node) -> Result<()>) -> Result<()> {
+    let at = match g.nodes.iter().position(|n| n.label == LABEL && n.kind == NodeType::Corrector) {
+        Some(i) => i,
+        None => {
+            let pos = g.nodes.iter().map(|n| n.pos).reduce(|a, b| if b[0] < a[0] { b } else { a }).unwrap_or([160.0, 0.0]);
+            for n in g.nodes.iter_mut() {
+                n.inputs.iter_mut().filter(|i| **i == 0).for_each(|i| *i = new)
+            }
+            g.nodes.insert(0, Node { id: new, label: LABEL.into(), inputs: vec![0], pos: [pos[0] - 160.0, pos[1]], ..Default::default() });
+            if g.output == 0 {
+                g.output = new
+            }
+            0
+        }
+    };
+    set(&mut g.nodes[at])
 }
 /// Light that the rendering shows as `want` (display light, 1 = peak).
 fn unrendered(p: &pn_color::DrtParams, want: [f64; 3]) -> [f64; 3] {

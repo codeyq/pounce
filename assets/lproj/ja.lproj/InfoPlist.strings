@@ -1,0 +1,8 @@
+"NSSpeechRecognitionUsageDescription" = "字幕とテキスト編集のために、この Mac で録音を文字に起こします";
+"NSCameraUsageDescription" = "カメラの映像をビンに収録します";
+"NSScreenCaptureUsageDescription" = "画面をビンに収録します";
+"NSLocalNetworkUsageDescription" = "許可された OSC デバイスとリモートエージェントに接続します";
+"NSMicrophoneUsageDescription" = "ナレーションと音声をタイムラインに録音します";
+"NSMotionUsageDescription" = "ヘッドフォンで音場を聴くとき、頭の向きに合わせて音を回転させます";
+"Pounce Project" = "Pounce プロジェクト";
+"Media" = "メディア";

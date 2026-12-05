@@ -4,9 +4,9 @@ use super::*;
 use pn_model::edit as ed;
 
 pub(super) const OPS: &[&str] = &["add", "set", "remove", "list", "next", "prev", "chapters", "annotate"];
-pub(super) const DESC: &str = "Markers of the timeline and of clips (those stay on their content). op=add(at, clip?: on that clip, name?, note?, color?, dur?, keywords?, role?, title?, thumbnail?, shapes?) ; annotate(id, shapes: [{kind: arrow|line|ellipse|rectangle|stroke, points: [[x, y], ...] parts of the frame 0 to 1 (two; a stroke has more), color?: \"#rrggbb\", width?: pixels of 1080 lines (6)}], keep?: after those that are there) draws on the picture of the marker, [] takes it away; seen in the viewer at its time, and in files with burn_annotations ; set(id, at?, name?, note?, color?, dur?, keywords?, enabled?, role?, title?, thumbnail?) ; role=chapter: a chapter of the film begins there (none: no longer), with a title (default: the name) and the time of the picture that stands for it (default: its first one) ; chapters(from?, to?, min?): the chapters of a range (default: in to out, or everything) as a movie with chapters=true has them, what is wrong with them (shorter than min, default 10 s; without a title; picture in another chapter; first one behind the beginning; fewer than three) and text, the lines for a description ; without a chapter the markers with a name are the chapters ; remove(id) ; list(clip?, text?, color?) ; next, prev(at?, color?, text?): the marker before or behind a time (default the playhead), which goes there. All times are those of the timeline. A disabled marker is an outline: nothing snaps to it, nobody goes to it and it is not exported.";
+pub(super) const DESC: &str = "Markers of the timeline and of clips (those stay on their content). op=add(at, clip?: on that clip, name?, note?, color?, dur?, keywords?, role?, title?, thumbnail?, shapes?) ; annotate(id, shapes: [{kind: arrow|line|ellipse|rectangle|stroke, points: [[x, y], ...] parts of the frame 0 to 1 (two; a stroke has more), color?: \"#rrggbb\", width?: pixels of 1080 lines (6)}], keep?: after those that are there) draws on the picture of the marker, [] takes it away; seen in the viewer at its time, and in files with burn_annotations ; set(id, at?, name?, note?, color?, dur?, keywords?, enabled?, role?, title?, thumbnail?) ; role=chapter: a chapter of the film begins there (none: no longer), with a title (default: the name) and the time of the picture that stands for it (default: its first one) ; role=cue: a line to be spoken again (ADR) over its range, its name the number of the cue, its note the line, character who speaks it (audio_record op=cues lists them with their takes, start(marker) records one) ; chapters(from?, to?, min?): the chapters of a range (default: in to out, or everything) as a movie with chapters=true has them, what is wrong with them (shorter than min, default 10 s; without a title; picture in another chapter; first one behind the beginning; fewer than three) and text, the lines for a description ; without a chapter the markers with a name are the chapters ; remove(id) ; list(clip?, text?, color?, from?, to?) ; next, prev(at?, color?, text?): the marker before or behind a time (default the playhead), which goes there. All times are those of the timeline. A disabled marker is an outline: nothing snaps to it, nobody goes to it and it is not exported.";
 pub(super) fn schema() -> Value {
-    obj(json!({"id": st("marker id"), "clip": st("op=add: the clip it belongs to (list: only those of this clip)."), "at": time_s(), "name": st("Name."), "note": st("Note."), "color": st("Label color."), "dur": dur_s("Length."), "keywords": strs("Keywords."), "text": st("Words in name, note or keywords."), "enabled": boolean("false hides it."), "shapes": objs("What is drawn: {kind, points, color, width}."), "keep": boolean("annotate: after what is drawn already."), "role": en(&["chapter", "none"], "What it is for."), "title": st("Of the chapter."), "thumbnail": time_s(), "from": time_s(), "to": time_s(), "min": dur_s("Shortest chapter."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "timeline": tl_s()}))
+    obj(json!({"id": st("marker id"), "clip": st("op=add: the clip it belongs to (list: only those of this clip)."), "at": time_s(), "name": st("Name."), "note": st("Note."), "color": st("Label color."), "dur": dur_s("Length."), "keywords": strs("Keywords."), "text": st("Words in name, note or keywords."), "enabled": boolean("false hides it."), "shapes": objs("What is drawn: {kind, points, color, width}."), "keep": boolean("annotate: after what is drawn already."), "role": en(&["chapter", "cue", "none"], "What it is for."), "title": st("Of the chapter."), "character": st("Of a cue: who speaks it."), "thumbnail": time_s(), "from": time_s(), "to": time_s(), "min": dur_s("Shortest chapter."), "merge": boolean("Key repeats: joins the same edit of the last second in one undo step."), "timeline": tl_s()}))
 }
 fn told(s: &Sequence, m: &ed::MarkerAt) -> Value {
     let k = m.marker;
@@ -22,6 +22,9 @@ fn told(s: &Sequence, m: &ed::MarkerAt) -> Value {
     }
     if k.chapter.is_some() {
         v["chapter"] = json!({"title": k.title(), "thumbnail": time_json(s, k.thumb())})
+    }
+    if let Some(c) = &k.cue {
+        v["cue"] = json!({"character": c.character})
     }
     if let Some(c) = m.clip {
         v["clip"] = json!(cid(c.id));
@@ -42,12 +45,19 @@ fn keywords(a: &Args) -> Option<Vec<String>> {
     Some(ed::keywords_of(words.iter().flat_map(|w| w.split([',', '，']))))
 }
 /// What is asked of a marker as a chapter, beginning with what it is.
-fn chapter(app: &App, a: &Args, seq: &Sequence, m: &mut Marker) -> Result<()> {
+fn chapter(app: &App, a: &Args, seq: &Sequence, m: &mut Marker, of_clip: bool) -> Result<()> {
     match a.str("role") {
-        Some("none") => m.chapter = None,
+        Some("none") => (m.chapter, m.cue) = (None, None),
+        Some("cue") => {
+            ensure!(!of_clip, "a cue is a marker of the timeline, not of a clip: its time is that of the timeline");
+            (m.chapter, m.cue) = (None, Some(m.cue.take().unwrap_or_default()))
+        }
         // a marker that is moved takes its picture with it
-        Some(_) => _ = m.chapter.get_or_insert_default(),
+        Some(_) => (m.chapter, m.cue) = (Some(m.chapter.take().unwrap_or_default()), None),
         None => {}
+    }
+    if let Some(who) = a.str("character") {
+        m.cue.as_mut().context("character is of a cue, and this marker is none: role=cue makes it one")?.character = who.trim().into();
     }
     let (title, thumb) = (a.str("title"), a.time("thumbnail", app, seq)?);
     if title.is_none() && thumb.is_none() {
@@ -117,7 +127,8 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     match a.op() {
         "list" => {
             let all = ed::markers(&seq);
-            let v: Vec<Value> = all.iter().filter(|m| clip.is_none_or(|c| m.clip.is_some_and(|x| x.id == c)) && pass(m)).map(|m| told(&seq, m)).collect();
+            let (from, to) = crate::there::range(app, a, &seq)?;
+            let v: Vec<Value> = all.iter().filter(|m| from.is_none_or(|t| m.t >= t) && to.is_none_or(|t| m.t < t)).filter(|m| clip.is_none_or(|c| m.clip.is_some_and(|x| x.id == c)) && pass(m)).map(|m| told(&seq, m)).collect();
             return Ok(json!({"markers": v}).into());
         }
         op @ ("next" | "prev") => {
@@ -144,9 +155,10 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     keywords: keywords(a).unwrap_or_default(),
                     shapes: shapes(a)?.unwrap_or_default(),
                     chapter: None,
+                    cue: None,
                     others: None,
                 };
-                chapter(app, a, &seq, &mut m)?;
+                chapter(app, a, &seq, &mut m, clip.is_some())?;
                 let id = match clip {
                     Some(c) => ed::add_clip_marker(p, seq.id, c, m)?,
                     None => ed::add_marker(p, seq.id, m)?,
@@ -187,7 +199,7 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 if let Some(on) = a.bool("enabled") {
                     m.off = !on
                 }
-                chapter(app, a, &seq, &mut m)?;
+                chapter(app, a, &seq, &mut m, x.clip.is_some())?;
                 ed::update_marker(p, seq.id, m)?;
                 Value::Null
             }

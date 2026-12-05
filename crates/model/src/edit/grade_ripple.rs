@@ -99,7 +99,7 @@ pub fn grade_change(old: Option<&Grade>, new: Option<&Grade>) -> GradeChange {
     if out.came {
         return out;
     }
-    out.built = ids(&old) != ids(new) || old.output != new.output || old.nodes.iter().zip(&new.nodes).any(|(a, b)| a.inputs != b.inputs || a.key_in != b.key_in || a.kind != b.kind || a.fx != b.fx);
+    out.built = ids(&old) != ids(new) || old.output != new.output || old.layers != new.layers || old.nodes.iter().zip(&new.nodes).any(|(a, b)| a.inputs != b.inputs || a.key_in != b.key_in || a.kind != b.kind || a.fx != b.fx || a.inside != b.inside || a.output != b.output);
     out.whole = old.off != new.off;
     out.pipeline = (old.pipeline != new.pipeline).then(|| [old.pipeline.clone(), new.pipeline.clone()]);
     out.nodes = new.nodes.iter().enumerate().filter_map(|(i, n)| old.node(n.id).map(|o| node_change(i, o, n))).filter(|c| !c.nothing()).collect();

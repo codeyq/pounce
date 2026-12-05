@@ -35,7 +35,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("media_analyze", &[
         ("scene_cuts", "ids sensitivity"), ("shots", "ids sensitivity"), ("split_at_cuts", "clips sensitivity handles cuts"), ("subclips", "ids sensitivity cuts bin"), ("quality", "ids clips from to step write"), ("best_frames", "ids clips from to step count"),
         ("shot_type", "ids clips from to step write"), ("faces", "ids clips from to step names"), ("ocr", "ids clips from to step languages"), ("slate", "ids clips from to step languages window write"),
-        ("objects", "ids clips from to step count"), ("reframe", "ids clips from to step aspect margin max_zoom pan tilt"), ("palette", "at count add dur"), ("sound", "ids clips from to write"),
+        ("objects", "ids clips from to step count"), ("reframe", "ids clips from to step aspect margin max_zoom pan tilt"), ("palette", "at count add dur"), ("sound", "ids clips from to write"), ("ltc", "ids channel from to write"),
     ]),
     ("media_proxy", &[
         ("generate", "ids height codec only_hard overwrite"), ("attach", "ids path"), ("remove", "ids"), ("status", "ids"), ("relink", "folder ids"), ("mode", "prefer"), ("optimize", "ids"), ("clear", "ids"), ("auto", "on"), ("watch", "folder on"),
@@ -53,8 +53,11 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("view", "at yaw pitch fov eye width format"), ("viewer", "on yaw pitch fov eye"), ("reframe", "clips yaw pitch roll fov at"), ("turn", "clips yaw pitch roll at"), ("place", "clips yaw pitch roll fov at"), ("off", "clips"), ("stereo", "clips convergence swap at"), ("get", "clips"),
     ]),
     ("photo", &[
-        ("album", "name album ids take_out size"), ("list", "album text limit"), ("get", "album ids"), ("edit", "album ids values"), ("tag", "album ids rating color flags notes add remove"),
-        ("export", "album ids folder format within quality space name metadata location artist copyright overwrite"),
+        ("album", "name album ids take_out size apart"), ("list", "album text limit order reverse folded"), ("get", "album ids"), ("group", "album ids alike even"), ("auto", "album ids"), ("tone", "album ids alone"), ("point", "album ids xy hue saturation luminance range alone"), ("edit", "album ids values alone"),
+        ("mask", "album ids part points mask join values amount invert tones radius soft erase name alone"), ("repair", "album ids how points source radius soft amount spot off again remove_it sensitivity alone"),
+        ("tag", "album ids rating color flags notes add remove title artist copyright"),
+        ("export", "album ids folder format within quality space name metadata location artist copyright overwrite presets sharpen sharpness watermark watermark_position watermark_size watermark_opacity again"),
+        ("paste", "album ids from what alone"), ("reset", "album ids what alone"), ("duplicate", "album ids"), ("sidecar_read", "album ids"), ("sidecar_write", "album ids folder"), ("export_presets", ""), ("export_save", "preset values overwrite"), ("export_remove", "preset"), ("incoming", "folder limit"), ("merge", "album ids kind projection edges folder overwrite"), ("denoise", "album ids amount folder overwrite"),
     ]),
     ("sizing", &[("get", "clip at"), ("presets", ""), ("save", "target targets place name at overwrite"), ("apply", "target targets place name"), ("reset", "target targets place"), ("preset_remove", "name")]),
     ("lens", &[("analyze", "clips at"), ("save", "clip name"), ("apply", "clips"), ("list", "text")]),
@@ -72,6 +75,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("join", "clips"), ("enable", "clips linked from to tracks"), ("disable", "clips linked force from to tracks"), ("link", "clips"), ("unlink", "clips from to tracks linked"), ("rename", "clips name from to tracks linked"), ("label", "clips value from to tracks linked"), ("close_gap", "track at ripple_tracks"),
         ("close_all_gaps", "track ripple_tracks"), ("insert_gap", "at dur ripple_tracks"), ("swap", "clips linked"), ("freeze", "clips at dur ripple_tracks"), ("nudge", "clips dt dtrack mode linked ripple_tracks force from to tracks"),
         ("paste_attributes", "clips what keyframes from to tracks linked"), ("remove_attributes", "clips what keyframes from to tracks linked"), ("set", "clips role"), ("split_layers", "clip clips"),
+        ("align_frame", "clips anchor reference at"), ("distribute_frame", "clips axis anchor reference at"), ("connect", "clips clip"),
     ]),
     ("trim", &[
         ("resize", "clip clips edge edits delta to overwrite linked"), ("ripple", "clip clips edge edits delta to linked ripple_tracks keep_sync"), ("roll", "clip clips edge edits delta to linked"), ("slip", "clip clips delta linked"),
@@ -80,7 +84,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("track", &[("add", "kind name index"), ("remove", "track"), ("move", "track index"), ("set", "track values"), ("duplicate", "track tracks"), ("target", "track source"), ("folder", "track tracks folder name closed")]),
     ("marker", &[
-        ("add", "at clip name note color dur keywords enabled role title thumbnail shapes"), ("set", "id at name note color dur keywords enabled role title thumbnail"), ("remove", "id"), ("list", "clip text color"), ("next", "at text color"), ("prev", "at text color"), ("chapters", "from to min"), ("annotate", "id shapes keep"),
+        ("add", "at clip name note color dur keywords enabled role title thumbnail shapes character"), ("set", "id at name note color dur keywords enabled role title thumbnail character"), ("remove", "id"), ("list", "clip text color from to"), ("next", "at text color"), ("prev", "at text color"), ("chapters", "from to min"), ("annotate", "id shapes keep"),
     ]),
     ("speed", &[
         ("set", "clips clip speed reverse ripple keep_duration preserve_pitch linked ripple_tracks percent fps duration mode"), ("fit", "clips clip to"),
@@ -101,20 +105,20 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("audio_measure", &[("loudness", "target from to history"), ("clips", "clips"), ("spectrum", "target from to size"), ("spectrogram", "target from to width height"), ("phase", "target from to width"), ("silence", "target from to threshold min_silence"), ("picture", "target from to width height"), ("excerpt", "target from to channels rate"), ("state", "")]),
     ("audio_process", &[
         ("normalize", "clips target mode level max_true_peak relative from to"), ("remove_silence", "clips threshold min_silence pad action ripple_tracks"), ("bounce", "clips target from to"),
-        ("type_preset", "clips type clean level"), ("auto_mix", "from to level music duck"), ("fit_music", "clips dur way"), ("beats", "clips every mark"), ("learn_noise", "fx from to"), ("renew", "ids"), ("checkerboard", "clips by crossfade"), ("match", "clips ref kinds amount amounts"), ("zero_crossing", "clips edge within"), ("repair_samples", "clips from to samples channels"),
+        ("type_preset", "clips type clean level"), ("auto_mix", "from to level music duck"), ("fit_music", "clips dur way"), ("beats", "clips every mark"), ("learn_noise", "fx from to"), ("renew", "ids"), ("checkerboard", "clips by crossfade"), ("match", "clips ref kinds amount amounts"), ("zero_crossing", "clips edge within"), ("repair_samples", "clips from to samples channels"), ("field_mix", "path as order from to overwrite"),
     ]),
     ("audio_automation", &[
         ("list", "target"), ("mode", "target targets mode follow_edits"), ("write", "target param mode points held"), ("draw", "target param from to v0 v1 shape period"), ("clear", "target param from to"),
         ("follow", "target object width from to"),
     ]),
     ("audio_bus", &[
-        ("list", ""), ("add", "name source sources how level"), ("remove", "bus"), ("set", "bus group values"), ("move", "bus index"), ("route", "source sources to channels"),
+        ("list", ""), ("add", "name source sources how level format"), ("remove", "bus"), ("set", "bus group values"), ("move", "bus index"), ("route", "source sources to channels"),
         ("send", "source sources to level pan pre on"), ("send_remove", "source sources to"), ("group", "source sources name group"), ("group_remove", "group"),
         ("coalesce", "group"), ("link", "source sources link params name on"), ("unlink", "link source sources"),
     ]),
     ("comp", &[
         ("kinds", "category kind"), ("list", ""), ("get", "comp clip fx"), ("create", "clips name bin force"), ("effect", "clip clips comp name"), ("unique", "clip fx"), ("reset", "comp clip fx"), ("delete", "comp clip fx"),
-        ("add", "comp clip fx kind after to port group media source values pos script"), ("remove", "comp clip fx nodes node"), ("connect", "comp clip fx from to port out"),
+        ("add", "comp clip fx kind after to port group media source values pos script path"), ("write", "comp clip fx node at overwrite"), ("remove", "comp clip fx nodes node"), ("connect", "comp clip fx from to port out"),
         ("disconnect", "comp clip fx to port"), ("insert", "comp clip fx node to port"), ("set", "comp clip fx node values"), ("move", "comp clip fx positions"),
         ("group", "comp clip fx nodes node name"), ("ungroup", "comp clip fx node"), ("publish", "comp clip fx node param name"), ("unpublish", "comp clip fx id group"),
         ("copy", "comp clip fx nodes node"), ("paste", "comp clip fx group pos"), ("duplicate", "comp clip fx nodes node group pos"),
@@ -138,7 +142,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("privacy", &[("find", "clips kinds step"), ("apply", "review exclude only style strength margin"), ("check", "clips kinds step"), ("list", "clips"), ("remove", "clips")]),
     ("qc", &[("visual", "from to clips since_rev images limits"), ("scan", "from to path media rules limits"), ("flash", "from to path media suggest"), ("verify", "path job from to checksum limits"), ("pace", "long short from to"), ("spelling", "clips languages guesses limit profile")]),
     ("recipe", &[
-        ("list", ""), ("get", "id"), ("check", "recipe"), ("run", "id params"), ("start", "id params"), ("next", "run"), ("stop", "run"), ("save", "recipe to overwrite"), ("from_log", "from until id name"),
+        ("list", ""), ("get", "id"), ("check", "recipe"), ("run", "id params hash"), ("start", "id params hash"), ("next", "run"), ("stop", "run"), ("save", "recipe to overwrite"), ("from_log", "from until id name"),
         ("review", "id note hash"), ("import", "path to overwrite"), ("export", "id path overwrite"), ("remove", "id"), ("tasks", "suite task"), ("eval", "suite task"), ("setup", "task"), ("score", "task"),
     ]),
     ("variant", &[
@@ -149,24 +153,26 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("languages", ""), ("get", "ids id from to words detail stream speaker name"), ("set", "id words text stream"), ("import", "id path items language stream corrected"), ("export", "path id ids stream from to words speaker name detail overwrite"), ("remove", "ids id stream"),
         ("search", "query ids fuzzy in mark speaker name"), ("speaker", "id speaker name color into words stream"), ("delete", "words text all close ripple_tracks"), ("move", "words before ripple_tracks"),
         ("place", "id words from to stream mode at handles ripple_tracks"), ("fillers", "clips phrases repeats more action ripple_tracks"), ("pauses", "clips longest keep action ripple_tracks"),
-        ("assemble", "spans text path handles name"), ("allow", ""),
+        ("assemble", "spans text path handles name"), ("allow", ""), ("align_script", "script text format ids alternates name handles"),
     ]),
     ("audio_monitor", &[
-        ("state", ""), ("set", "mode dim mute level reference at_reference source"), ("signal", "signal dbfs hz every to"), ("speakers", ""), ("speakers_save", "name device channels trim delay overwrite"),
+        ("state", ""), ("set", "mode dim mute level reference at_reference source binaural follow_head head"), ("signal", "signal dbfs hz every to"), ("speakers", ""), ("speakers_save", "name device channels trim delay overwrite"),
         ("speakers_use", "name"), ("speakers_remove", "name"),
     ]),
     ("audio_record", &[
-        ("state", ""), ("devices", ""), ("allow", ""), ("arm", "track tracks inputs"), ("start", "track tracks inputs loop passes at until preroll count beat device monitor name"), ("stop", ""), ("cancel", ""), ("takes", "track clip"), ("use", "clip media"), ("layers", "track"), ("layer", "track of name"), ("audition", "track layer"), ("promote", "layer from to crossfade"),
-        ("script", "text"), ("prompt", "at"),
+        ("state", ""), ("devices", ""), ("allow", ""), ("arm", "track tracks inputs"), ("start", "track tracks inputs loop passes at until preroll count beat device monitor name marker"), ("stop", ""), ("cancel", ""), ("takes", "track clip"), ("use", "clip media"), ("layers", "track"), ("layer", "track of name"), ("audition", "track layer"), ("promote", "layer from to crossfade"),
+        ("script", "text"), ("prompt", "at"), ("cues", "character"), ("cues_from", "track"),
+        ("pads", ""), ("pad", "media note group remove"), ("foley", "on track device"), ("hit", "note velocity"),
     ]),
-    ("audio_units", &[("list", "text"), ("look", "id again"), ("presets", "id"), ("preset", "fx number"), ("state", "fx"), ("window", "fx show"), ("keep", "fx state")]),
+    ("audio_units", &[("list", "text"), ("look", "id again"), ("presets", "id"), ("preset", "fx number"), ("state", "fx"), ("window", "fx show"), ("keep", "fx state"), ("scan", "again"), ("notes", "fx score")]),
+    ("openfx", &[("list", "text"), ("look", "id bundle again"), ("folders", "folders"), ("allow", "id"), ("block", "id why"), ("state", "fx"), ("overlay", "fx pixel"), ("pen", "fx phase xy pixel"), ("press", "fx param")]),
     ("sound_library", &[
         ("state", ""), ("index", "paths"), ("search", "text shorter longer channels favourite folder limit"), ("tag", "path paths add remove favourite"), ("forget", "path"), ("audition", "path from"),
         ("stop", ""), ("add", "path at track sync mode volume from"),
     ]),
     ("color_manage", &[
         ("get", ""), ("set", "values"), ("spaces", ""), ("register", "def"), ("unregister", "space"), ("adopt", "space"), ("keep", "space"), ("input", "ids clips space range exposure lut"), ("input_lut", "ids clips lut lut_input lut_output lut_mix mode look look_mix"),
-        ("rule_set", "match mode lut lut_input lut_output lut_mix look look_mix"), ("rule_remove", "match"), ("cameras", ""), ("ocio", "config display view looks text"), ("trim", "target values clips whole show remove"),
+        ("rule_set", "match mode lut lut_input lut_output lut_mix look look_mix"), ("rule_remove", "match"), ("cameras", ""), ("ocio", "config display view looks text"), ("trim", "target values clips whole show remove"), ("hdr10plus", "path media to overwrite analyze"), ("hdrvivid", "path media to overwrite analyze"),
     ]),
     ("lut", &[
         ("list", "text clip"), ("apply", "clips lut mix node targets stage lut_input"), ("look", "clips lut mix"), ("clear", "clips"), ("import", "paths"), ("remove", "paths"), ("restore", "paths"), ("info", "lut"),
@@ -179,12 +185,12 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("match", "clips clip reference at strength method space"), ("chart", "clip chart at quad patches columns white display"), ("pipeline", "clips clip node mode lut lut_input lut_output look look_mix"), ("save", "clip name album memory at"), ("load", "path memory clips clip"), ("saved", ""), ("saved_remove", "path"), ("trace", "from_seq to_seq rules clips choose"),
     ]),
     ("grade_node", &[
-        ("add", "clip node after before kind connect fx pos media channel offset invert"), ("remove", "clip node nodes"), ("connect", "clip node from to input key"), ("disconnect", "clip node to input key"), ("insert", "clip node from to input"),
-        ("extract", "clip node nodes"), ("swap", "clip nodes"), ("set", "clip node values"), ("move", "clip node positions"), ("copy", "clip node nodes windows"), ("paste", "clip node after still path"), ("duplicate", "clip node nodes positions"),
+        ("add", "clip node after before kind connect fx pos media channel offset invert graph"), ("remove", "clip node nodes"), ("connect", "clip node from to input key graph"), ("disconnect", "clip node to input key graph"), ("insert", "clip node from to input graph"),
+        ("extract", "clip node nodes"), ("swap", "clip nodes"), ("set", "clip node values"), ("move", "clip node positions"), ("copy", "clip node nodes windows"), ("paste", "clip node after still path graph"), ("duplicate", "clip node nodes positions graph"),
         ("copy_to", "from targets params keyframes"), ("swap_channels", "node targets clip channels"), ("window_add", "clip node shape values points invert combine name enabled"), ("window_set", "clip window values points invert combine name enabled index at"), ("window_remove", "clip window"),
         ("window_duplicate", "clip window node"), ("window_convert", "clip window at"),
         ("share", "clip node nodes clips name shared"), ("unlink", "clip node nodes"), ("lock", "clip node nodes on"), ("rename", "clip node name"), ("uses", "clip node shared"),
-        ("presets", ""), ("preset_save", "clip node name params overwrite"), ("preset_apply", "clip node targets name"), ("preset_remove", "name"), ("matte", "clip node media channel offset invert"), ("alpha_out", "clip node on"),
+        ("presets", ""), ("preset_save", "clip node name params overwrite"), ("preset_apply", "clip node targets name"), ("preset_remove", "name"), ("matte", "clip node media channel offset invert"), ("alpha_out", "clip node on"), ("compound", "clip node nodes"), ("decompose", "clip node"), ("layer", "clip node index graph"),
     ]),
     ("grade_version", &[
         ("add", "clips clip name"), ("list", "clip clips"), ("select", "clips clip index step shared"), ("remove", "clip clips index shared"), ("rename", "clip clips index name shared"), ("move", "clip clips index to"), ("share", "clips clip name"), ("unshare", "clips clip"), ("default", "clip clips shared"),
@@ -205,7 +211,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("contact_sheet", "path overwrite count from to width bypass_grades raw key cols scopes every clip ids"), ("media", "path overwrite ids at width cols scopes")
     ]),
     ("render", &[
-        ("add", "path preset settings values from to name start overwrite keep_both force"), ("patch", "path picture settings from to name start overwrite force"), ("set", "job preset values name held from to"), ("start", "job jobs overwrite keep_both force"), ("pause", "job"), ("resume", "job"),
+        ("add", "path preset settings values from to name start overwrite keep_both force"), ("patch", "path picture settings from to name start overwrite force"), ("set", "job preset values name held from to"), ("start", "job jobs overwrite keep_both force hash"), ("pause", "job"), ("resume", "job"),
         ("cancel", "job"), ("remove", "job jobs"), ("move", "job index"), ("duplicate", "job"), ("check", "job deep"), ("presets", ""), ("validate", "path preset settings values overwrite from to"), ("clear", ""),
     ]),
     ("job", &[("list", ""), ("get", "job"), ("wait", "job timeout"), ("log", "job")]),
@@ -223,7 +229,8 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("create", "media angles method offsets distances reference max_offset least marker names name sound sound_angle place bin"), ("auto_group", "media by min names sound"), ("info", "clip multicam"),
         ("set", "clip multicam angle name enabled shift to"), ("add_angle", "clip multicam media method offsets distances max_offset least marker name names"), ("remove_angle", "clip multicam angle"),
         ("resync", "clip multicam method reference max_offset least marker"), ("switch", "clip at angle cuts av cut pass"), ("auto_switch", "clip rules from to"), ("audio", "clip clips multicam mode sound angle"),
-        ("grade", "clip clips per"), ("flatten", "clip clips"), ("join", "clip clips"),
+        ("grade", "clip clips per"), ("flatten", "clip clips"), ("join", "clip clips"), ("split_gaps", "clip multicam gap"), ("from_timeline", "clip name"), ("originals", "clip multicam paths shift"),
+        ("use_originals", "clip multicam on"),
     ]),
     ("take", &[
         ("add", "clip clips media in out sound"), ("select", "clip clips take length ripple_tracks"), ("next", "clip clips length ripple_tracks"), ("previous", "clip clips length ripple_tracks"),
@@ -260,8 +267,21 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("keywords", &[
         ("list", ""), ("suggest", "text"), ("add", "names"), ("remove", "names"), ("favourite", "names on"), ("rename", "name to"), ("apply", "ids names off"), ("rate", "ids rating good"),
     ]),
+    ("device", &[
+        ("list", ""), ("state", ""), ("midi_map", "device control param command args mode min max step profile page learn seconds"), ("hid_map", "device control param command args mode min max step profile page learn seconds"),
+        ("osc_map", "control param command args mode min max step profile page learn seconds"), ("unmap", "control profile"), ("learn", "stop"), ("protocol", "device protocol"), ("page", "profile page"), ("remove", "profile"),
+        ("export", "profile path overwrite"), ("import", "path"), ("discover", "seconds"), ("timecode", "mode source device channel offset freewheel"),
+        ("allow", "device"), ("refuse", "device"),
+    ]),
+    ("hook", &[("list", ""), ("set", "name on kind all_jobs path args url sound timeout retries"), ("remove", "name"), ("review", "name hash"), ("test", "name"), ("log", "")]),
+    ("script", &[
+        ("run", "lang code name args timeout"), ("list", ""), ("get", "name"), ("save", "name lang code note overwrite"), ("remove", "name"), ("review", "lang code name args"), ("stop", "run"), ("client", "lang path overwrite"),
+        ("examples", ""), ("intents", ""), ("intent", "name args"),
+    ]),
+    ("remote", &[("state", ""), ("approve", "code scopes"), ("refuse", "request"), ("forget", "device")]),
+    ("capture", &[("state", ""), ("devices", ""), ("allow", "what"), ("record", "sources to at rate codec name"), ("stop", ""), ("cancel", "")]),
     ("macro", &[
-        ("record", ""), ("stop", "name note"), ("cancel", ""), ("state", ""), ("list", ""), ("get", "name"), ("set", "name steps params note"), ("run", "name values"), ("rename", "name to"), ("remove", "name"),
+        ("record", ""), ("stop", "name note"), ("cancel", ""), ("state", ""), ("list", ""), ("get", "name"), ("set", "name steps params note"), ("run", "name values hash"), ("rename", "name to"), ("remove", "name"),
         ("export", "name path overwrite"), ("import", "path name"),
     ]),
     ("media_location", &[("get", ""), ("set", "values"), ("map", "from to"), ("unmap", "from"), ("check", ""), ("apply", "")]),
@@ -306,7 +326,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("media", "media bin text order descending gap handles trim_ends transition transition_length name rate size video audio activate"), ("handles", "handles gap tracks name activate"),
     ]),
     ("interchange", &[
-        ("formats", ""), ("import", "path kind name search rate offset encoding timed_for extract"), ("export", "path format version track from to offset encoding plain_text language timed_for overwrite paths embed handles reference notes depth"),
+        ("formats", ""), ("import", "path kind name search rate offset encoding timed_for extract originals"), ("export", "path format version track from to offset encoding plain_text language timed_for overwrite paths embed handles reference notes depth"),
     ]),
     ("library", &[
         ("list", "kind text"), ("save", "name from edge type values kind section"), ("apply", "keys clips"), ("set", "keys name mix values"), ("reset", "keys"), ("order", "keys"), ("duplicate", "keys folder name"), ("remove", "keys"), ("restore", "keys"),
@@ -682,6 +702,7 @@ mod tests {
     /// What an operation does not use is refused by its name, with the operations that do; every operation with every argument of its tool.
     #[test]
     fn what_is_not_used_is_refused() {
+        crate::doors::with_all(); // what this version holds back is tested as if it were there
         let app = App::new(pn_engine::Engine::new());
         let rev = app.engine.doc.revision();
         let (mut n, mut bad) = (0, vec![]);
@@ -689,7 +710,8 @@ mod tests {
             let s = t.input_schema();
             for op in t.ops {
                 for (k, p) in s["properties"].as_object().unwrap() {
-                    if takes(t.name, op, k) {
+                    // (read as another one's name)
+                    if takes(t.name, op, k) || crate::args::other_name_of(t.name, op, k).is_some() {
                         continue;
                     }
                     n += 1;
@@ -731,12 +753,13 @@ mod tests {
     /// Tools whose operations work with the disk, with jobs or the analysis of pictures, or with other tools: their rows are read by a person.
     const OUTSIDE: &[&str] = &[
         "ui_control", "project", "prefs", "media_analyze", "media_proxy", "media_transcode", "motion_track", "stabilize", "mask", "render", "job", "media_relink", "media_browse",
-        "immersive", "photo", "interchange", "library", "still_export", "playback", "cache", "tasks", "render_in_place", "media_text", "render_preset", "conform", "help", "keywords", "macro", "media_location", "media_manage", "project_check",
+        "immersive", "photo", "openfx", "interchange", "library", "still_export", "playback", "cache", "tasks", "render_in_place", "media_text", "render_preset", "conform", "help", "keywords", "macro", "media_location", "media_manage", "project_check",
         "project_manager", "project_package", "project_template", "report", "shared_bin", "timeline_backup",
     ];
     /// What an operation says that it uses it looks at. (Looked at by the operation itself; what the common part of a call looks at does not count.)
     #[test]
     fn what_is_used_is_looked_at() {
+        crate::doors::with_all(); // what this version holds back is tested as if it were there
         let home = Home::new();
         let r = FrameRate::new(25, 1);
         let dur = Time::SECOND * 60;
@@ -873,6 +896,8 @@ mod tests {
                 (_, "group") => json!(group),
                 ("marker", "id") => json!(mark),
                 ("assistants", "id") => json!("cursor"),
+                ("capture", "rate") => json!(30),
+                ("device", "control") => json!("cc/1/1"),
                 (_, "still") | ("still", "id") => json!(still),
                 ("fx", "type") => json!("gaussian_blur"),
                 ("timeline", "size") => json!([64, 64]),
@@ -960,9 +985,13 @@ mod tests {
         // read by a person, and called in the tests that are named (a blank at the end: everything that begins so): sound and devices, files, what
         // needs more arguments at once than are tried here
         const READ: &[&str] = &[
-            // reads_sound.rs
-            "audio_process remove_silence ", "audio_process fit_music ", "audio_process beats mark", "audio_automation write held", "audio_automation draw v0", "audio_automation draw v1", "audio_automation mode follow_edits", "audio_automation follow ",
+            // reads_sound.rs; b_field.rs (recordings of sound fields)
+            "audio_process remove_silence ", "audio_process field_mix ", "audio_process fit_music ", "audio_process beats mark", "audio_automation write held", "audio_automation draw v0", "audio_automation draw v1", "audio_automation mode follow_edits", "audio_automation follow ",
             "audio_record start ", "audio_units preset number", "audio_units window ", "audio_units keep ", "sound_library ",
+            // b_vst3.rs (VST3 plug-ins that tools/qa/vst3_plugins.py builds)
+            "audio_units scan ", "audio_units notes ",
+            // b_ofx.rs (plug-ins of other makers, in helpers)
+            "openfx ",
             // b_sound_layers.rs, b_spectral.rs (clips of sound, layers, samples)
             "fade batch ", "audio_process repair_samples ", "audio_record layer ", "audio_record promote ", "audio_measure spectrum size",
             // b_three.rs (files of things in space)
@@ -993,6 +1022,8 @@ mod tests {
             "assemble ", "privacy ", "qc ", "recipe ", "variant ", "collab ", "transcribe ", "transcript ", "diagnostics ", "frame_get clip ", "frame_get pixel ", "grade pick_", "media_set bin_auto ", "history revert ",
             "history log ", "history export_log ",
             // b_color_sizing.rs, b_color_mattes.rs (a preset that is kept; a node that is made with a matte)
+            // b_surfaces.rs, b_hooks.rs, b_scripts.rs, b_capture.rs, b_outside.rs in pn-views (switched off, or not of a person, they refuse before they read)
+            "device ", "hook review ", "script ", "remote ", "capture ",
             "sizing save ", "sizing preset_remove name", "grade_node add channel", "grade_node add offset", "grade_node add invert",
             // b_trace.rs (two timelines)
             "grade trace ",
@@ -1000,7 +1031,15 @@ mod tests {
             "lens ", "speed ramp jump",
             // b_vfx.rs
             "vfx ", "speed stretch ripple_tracks",
+            // b_comp_io.rs (a composition with a saver that has a file)
+            "comp write ",
             "subtitle merge rules", "subtitle snap within", "subtitle translate ", "subtitle clip_style ", "subtitle export ", "subtitle shift ripple",
+            // b_align.rs (three pictures at least, spread across or up and down)
+            "edit distribute_frame ",
+            // b_hdr.rs (movies and files of dynamic HDR metadata)
+            "color_manage hdr10plus ", "color_manage hdrvivid ",
+            // b_midi.rs (keys of the sampler, which play sounds that have a key)
+            "audio_record pad group", "audio_record hit note", "audio_record hit velocity",
         ];
         left.retain(|l| !BY_HAND.contains(&l.as_str()) && !READ.iter().any(|r| if r.ends_with([' ', '_']) { l.starts_with(r) } else { l == r }));
         assert!(left.is_empty(), "{n} rows; not looked at: {} {left:#?}", left.len());

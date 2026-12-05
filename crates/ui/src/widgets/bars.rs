@@ -184,7 +184,7 @@ impl<'a> BarGroup<'a> {
             let s = format!("{} {key}  {}", d.name, crate::core::NumFmt { decimals: 3, unit: "", signed: false }.number(out.v));
             ui.drag_plate(&s, out.v <= d.min || out.v >= d.max);
         }
-        let val = format!("{:.3}", out.v);
+        let val = crate::num!("{:.3}", out.v);
         let label = format!("{} {key}", d.name);
         ui.node(id, ("bar", key), b, Role::Slider, &label, |n| {
             n.value(val).hit(b.inset2(-3.0, 0.0));

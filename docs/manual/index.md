@@ -2,18 +2,18 @@
 
 [中文](zh-CN/index.md)
 
-Pounce is a video editor, colour grader and audio mixer for macOS. It is written in Rust and draws with Metal. Every function is a command: the window, the command line and programs that connect over MCP call the same commands, and what one of them changes the others see, with the same undo history.
+Pounce is a video editor, colour grader, audio mixer and photo editor for macOS. It is written in Rust and draws with Metal. Every function is a command: the window, the command line and programs that connect over MCP call the same commands, and what one of them changes the others see, with the same undo history.
 
-This manual describes the version of 3 December 2026 (0.3.0, under development). 534 of the 707 functions of the plan are done; weighted by how often they are used that is 84.3 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
+This manual describes the version of 4 December 2026 (0.4.0, under development). 566 of the 707 functions of the plan are done; weighted by how often they are used that is 89.2 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
 
 ## What it runs on
 
 - macOS 15 or later.
 - A Mac with Apple silicon (M1 or later). The program is built for arm64 only; there is no version for Intel.
 - The main window needs at least 1180 × 720 points.
-- 131 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
+- 163 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
 
-Pounce connects to nothing by itself (Settings, Privacy). Speech recognition, the detection of people and text and all other analysis run on the Mac. Audio Units of other makers are programs of their own and may use the network.
+Pounce connects to nothing by itself, except what you switch on under Settings, Connections (Settings, Privacy says what that is). Speech recognition, the detection of people and text and all other analysis run on the Mac. Plug-ins of other makers (Audio Units, VST3, OpenFX) are programs of their own and may use the network.
 
 ## Installing
 
@@ -39,25 +39,27 @@ Do not open the same project in two versions of Pounce at once. A newer version 
 
 1. This page: requirements, installation, where files lie, resetting, uninstalling
 2. [Quick start](quick-start.md): a film in ten minutes
-3. [The pages](pages.md): Media, Edit, Color, Audio, Deliver
-4. [Media](media.md): importing, cards, finding, proxies
+3. [The pages](pages.md): Media, Edit, Color, Audio, Deliver, Photo
+4. [Media](media.md): importing, cards, recording the screen, finding, proxies
 5. [Editing in depth](editing.md): placing, trimming, titles, subtitles, keyframes and expressions, the cache
 6. [Effects](effects.md) and plug-ins
 7. [Compositions](compositions.md): graphs of nodes, particles, templates
 8. [Colour](color.md): logs, LUTs, nodes, OpenColorIO, HDR
-9. [Audio](audio.md)
-10. [Deliver](deliver.md): rendering, checking, other programs, archives
-11. [Agents](agents.md): the MCP server
-12. [Command line](command-line.md)
-13. [Keyboard](keys.md): all keys
-14. [Formats and cameras](formats.md)
-15. [Troubleshooting and known limits](troubleshooting.md)
+9. [Audio](audio.md): the mixer, sound fields, plug-ins, recording, timecode
+10. [Photos](photos.md): albums, developing, masks, merging
+11. [Deliver](deliver.md): rendering, packages, checking, other programs, archives
+12. [Connections](connections.md): control surfaces, OSC, links
+13. [Agents](agents.md): the MCP server
+14. [Command line](command-line.md)
+15. [Keyboard](keys.md): all keys
+16. [Formats and cameras](formats.md)
+17. [Troubleshooting and known limits](troubleshooting.md)
 
 The program has a reference of its own: Help (in the menu Help or through `⌘K`) has a page for every command, effect, transition and generator, Manual searches them in the Inspector, First steps is a short list of things to try (the demo project opens with it), and `pounce call help '{"op":"write","path":"reference.html","language":"en"}'` writes all of it as one HTML file.
 
 ## The first start
 
-The first time there is one step with three choices that take effect at once: language (System, Chinese, English), interface size (90 to 150 %) and the surround of the viewer. `Start` goes on. There is no account.
+The first time there is one step with three choices that take effect at once: language, interface size (90 to 150 %) and the surround of the viewer. `Start` goes on. There is no account.
 
 Then the start panel: New project (`⌘N`), Open project (`⌘O`), a demo project, and the recent projects. Files may be dropped on it: a project opens, media make a new project.
 
@@ -65,9 +67,11 @@ Several projects can be open at the same time. Open beside (menu File) keeps the
 
 Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, its unsaved work and the log of what agents called from then on; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. What was kept, rendered, exported or archived before is not encrypted.
 
-Permissions are asked for when they are first needed: the microphone for recording, speech recognition for transcripts, notifications for finished work. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk.
+Permissions are asked for when they are first needed: the microphone for recording, the screen and cameras for recording them, speech recognition for transcripts, notifications for finished work. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk.
 
-All settings stand in the Inspector: `⌘,`. The language can be changed there or in the menu Pounce at any time.
+All settings stand in the Inspector: `⌘,`. The language can be changed there or in the menu Pounce at any time; the window changes at once, and the language is a setting of this Mac, not of the project.
+
+**Languages of the interface:** English, Chinese (simplified), Japanese, Korean, Spanish, French and German. System follows the first language of System Settings, Language & Region that Pounce has, else English. In Spanish, French and German numbers have a decimal comma, and dates are written as the language writes them; timecode is the same in every language, and files, the command line and agents keep English and the decimal point. macOS reads the language of its own panels and alerts when Pounce starts; it asks for permissions in the language of the system. This manual is in English and Chinese.
 
 ## Working together
 
@@ -81,7 +85,7 @@ Merge with file brings two copies of a project together that went their own ways
 |---|---|
 | Your project | The `.pounce` file where you saved it. It is text (JSON) and names the media by their paths; media are never copied into it |
 | Older states of a project | A hidden folder beside the project, `.Name.pounce.saves` |
-| Work that has not been saved, recent projects, LUTs, presets, templates, plug-ins, settings | `~/Library/Application Support/Pounce` (LUTs in `LUTs`, templates in `Templates`, plug-ins in `Plug-ins`, settings in `settings.json`) |
+| Work that has not been saved, recent projects, LUTs, presets, templates, plug-ins, macros, control surfaces, settings | `~/Library/Application Support/Pounce` (LUTs in `LUTs`, templates in `Templates`, plug-ins in `Plug-ins`, settings in `settings.json`) |
 | What can be made again: thumbnails, waveforms, analyses, render cache, optimised media | `~/Library/Caches/Pounce`, or the folder chosen in Settings |
 | Logs | `~/Library/Logs/Pounce` |
 
@@ -93,7 +97,7 @@ When the environment variable `POUNCE_HOME` names a folder, Pounce keeps everyth
 
 - Layout of a page: `⌥⌘0`.
 - Keys: Settings, Shortcuts, choose the set Pounce.
-- All settings: Reset settings, in the command palette. Settings about agents, the cache folder and autosaving are yours and stay.
+- All settings: Reset settings, in the command palette. Settings about agents, connections, the cache folder and autosaving are yours and stay.
 - A value: select it and press `R`.
 - Everything: quit Pounce and move `~/Library/Application Support/Pounce` somewhere else. Projects stay where they are; LUTs, presets, templates, plug-ins, recent projects and unsaved work are in that folder.
 - The cache: Clear cache in the command palette.

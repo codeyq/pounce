@@ -130,7 +130,7 @@ struct Item {
 }
 #[derive(Default)]
 struct Cache {
-    stamp: (u64, usize, Option<u64>, bool),
+    stamp: (u64, usize, Option<u64>, pn_ui::i18n::Lang),
     items: Vec<Item>,
     /// Clips and media, thousands of them, are known by their pinyin too: worked out when somebody types Latin letters.
     latin: bool,
@@ -224,7 +224,9 @@ fn spelled(name: &str, o: &mut String) {
 /// The same with words that are no name: ids, groups.
 fn known_by(names: &[&str], others: &[&str]) -> String {
     let mut o = String::from("\n");
-    for p in names.iter().filter(|p| !p.is_empty()) {
+    // (English and Chinese, and the word of the language that is shown)
+    let own = (names.len() == 2).then(|| pn_ui::i18n::pick(names[0], names[1])).filter(|w| !names.contains(w));
+    for p in names.iter().chain(own.iter()).filter(|p| !p.is_empty()) {
         o.push_str(&p.to_lowercase());
         o.push('\n');
         spelled(p, &mut o);
@@ -373,7 +375,7 @@ pub fn run_with(s: &mut Session, ui: &mut Ui, id: &str, v: &str) -> Result<(), S
         return Ok(());
     }
     let clips = json!(s.target_clips().iter().map(|c| format!("clip:{}", c.id)).collect::<Vec<_>>());
-    let label = |s: &Session| format!("{name} · {}", s.target_clips().first().map(|c| c.name.clone()).unwrap_or_default());
+    let label = |s: &Session| format!("{name} · {}", s.target_clips().first().map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default());
     let call = |s: &mut Session, ui: &mut Ui, tool: &str, args: Value| -> Result<(), String> {
         // the error is the answer, not a toast
         s.try_run(ui, tool, args).map(drop).map_err(|e| format!("{e:#}"))
@@ -484,7 +486,7 @@ impl Palette {
     /// True when they are others than before.
     fn items(&mut self, s: &Session, ui: &Ui, scope: Scope) -> bool {
         let node = s.target_node().map(|n| n.0 << 24 ^ n.1);
-        let stamp = (s.f.rev, ui.cmds.len(), node, pn_ui::i18n::lang() == Lang::Zh);
+        let stamp = (s.f.rev, ui.cmds.len(), node, pn_ui::i18n::lang());
         if !self.cache.items.is_empty() && self.cache.stamp == stamp {
             return false;
         }
@@ -502,7 +504,9 @@ impl Palette {
         // commands; those of a menu group show the group (G-69)
         for d in ui.cmds.iter().filter(|d| !d.hidden) {
             let group = command_group(d.id);
-            let words = known_by(&[d.en, d.zh], &[d.id, d.words, group]);
+            // (a command may have a word of its own in the language that is shown)
+            let names = [d.en, d.zh, d.name()];
+            let words = known_by(&names[..if names[..2].contains(&names[2]) { 2 } else { 3 }], &[d.id, d.words, group]);
             push(&mut v, d.id.into(), ui.cmds.label(d.id), group.into(), d.icon, Sec::Commands, words, What::Cmd(d.id));
         }
         let p = s.f.p.clone();
@@ -539,11 +543,11 @@ impl Palette {
                     push(
                         &mut v,
                         a.clone(),
-                        c.name.clone(),
+                        crate::objects::clip_name(c).to_string(),
                         format!("{tl} · {tc}"),
                         "film",
                         Sec::Clips,
-                        format!("\n{}\n {a} \n", c.name.to_lowercase()),
+                        format!("\n{}\n{}\n {a} \n", c.name.to_lowercase(), crate::objects::clip_name(c).to_lowercase()),
                         What::Obj(Obj::Clip(c.id)),
                     );
                 }
@@ -667,7 +671,7 @@ impl Palette {
             for (id, name, words) in &self.looks {
                 push(&mut v, format!("look:{id}"), name.clone(), String::new(), "lut", Sec::Looks, words.clone(), What::Look(id.clone()));
             }
-            for d in prefs::DEFS {
+            for d in prefs::DEFS.iter().filter(|d| d.there()) {
                 push(
                     &mut v,
                     format!("app.{}", d.id),
@@ -685,7 +689,7 @@ impl Palette {
     /// Parameters of the target: clip, its node, its sound, the track or timeline that is selected.
     fn parameters(&self, s: &Session, v: &mut Vec<Item>) {
         let mut add = |addr: String, sc: &'static ParamSchema, place: &str| {
-            for d in sc.defs.iter().filter(|d| d.ty != ParamType::Str || d.id == "text") {
+            for d in sc.defs.iter().filter(|d| (d.ty != ParamType::Str || d.id == "text") && d.group != pn_model::plugins::SECRET) {
                 let n = param_name(d);
                 let full = format!("{addr}.{}", d.id);
                 let g = if d.group.is_empty() { place.to_string() } else { format!("{place} · {}", group_name(d.group)) };
@@ -717,11 +721,11 @@ impl Palette {
                             add(if n == 0 { format!("node:{k}/1") } else { format!("node:{k}/{n}") }, schemas::node(), &name);
                         }
                     }
-                    add(format!("clip:{}", c.id), schemas::clip_video(), &c.name);
+                    add(format!("clip:{}", c.id), schemas::clip_video(), crate::objects::clip_name(&c));
                 }
-                add(format!("clip:{}", c.id), schemas::clip_audio(), &c.name);
+                add(format!("clip:{}", c.id), schemas::clip_audio(), crate::objects::clip_name(&c));
                 if c.kind == pn_model::ClipKind::Title {
-                    add(format!("title:{}", c.id), schemas::title(), &c.name);
+                    add(format!("title:{}", c.id), schemas::title(), crate::objects::clip_name(&c));
                 }
             }
         }
@@ -1196,7 +1200,7 @@ impl Palette {
             return Err(format!("{text} · {r}"));
         }
         let clips = Session::clip_args(&s.target_clips());
-        let on = s.target_clips().first().map(|c| c.name.clone()).unwrap_or_default();
+        let on = s.target_clips().first().map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
         match what {
             What::Cmd(id) => {
                 if val.is_empty() {
@@ -1367,7 +1371,7 @@ pub fn go_object(s: &mut Session, ui: &mut Ui, o: &Obj) {
 fn short_meta(m: &pn_model::MediaItem) -> String {
     match m.info.video.first() {
         Some(v) if !m.info.is_still() => {
-            format!("{} × {} · {:.3}", v.width, v.height, v.rate.fps()).trim_end_matches('0').trim_end_matches('.').to_string()
+            pn_ui::i18n::digits(format!("{} × {} · {:.3}", v.width, v.height, v.rate.fps()).trim_end_matches('0').trim_end_matches('.').to_string())
         }
         Some(v) => format!("{} × {}", v.width, v.height),
         None => String::new(),
@@ -1392,7 +1396,7 @@ fn command_group(id: &str) -> &'static str {
 }
 fn trim_num(v: f64) -> String {
     let s = format!("{v:.6}");
-    s.trim_end_matches('0').trim_end_matches('.').replace('-', "−")
+    pn_ui::i18n::digits(s.trim_end_matches('0').trim_end_matches('.').replace('-', "−"))
 }
 /// Text with the matching characters in semibold; returns its width.
 fn highlight(ui: &mut Ui, r: Rect, s: &str, q: &str, c: Color) -> f32 {

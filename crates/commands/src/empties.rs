@@ -9,6 +9,8 @@ pub const VALUES: &[(&str, &str, &str, &str)] = &[
     ("grade", "set_curve", "points", "a curve without points is the straight one"),
     ("grade", "warp", "points", "a warp without points is none"),
     ("comp", "curve", "points", "a curve without points is the straight one"),
+    ("hook", "set", "args", "a script without arguments"),
+    ("openfx", "folders", "folders", "no folder of plug-ins but the system's"),
     ("marker", "add", "keywords", "a marker without keywords"),
     ("marker", "set", "keywords", "a marker without keywords"),
     ("title", "add", "runs", "a text without looks of its own"),

@@ -301,7 +301,8 @@ impl Session {
             for n in self.news.iter_mut().filter(|_| change.told()) {
                 n.insert(f.key.clone());
             }
-            self.replaced.insert(f.key, Arc::new(Replaced { change, now, imported: f.item.imported().clone(), why }));
+            let r = Replaced::found(old.map(|o| &**o), change, now, f.item.imported(), why);
+            self.replaced.insert(f.key, Arc::new(r));
         }
     }
     /// An edit that adds or relinks media knows whether the file is there.
@@ -1184,6 +1185,7 @@ impl Document {
                 return Ok((r, rev));
             }
             something_open(&mut draft);
+            crate::edit::spread_photos(&base, &mut draft);
             crate::edit::spread_nodes(&base, &mut draft, false)?;
             crate::linked::spread(&base, &mut draft);
             crate::edit::spread(&base, &mut draft);
@@ -1228,6 +1230,31 @@ impl Document {
         };
         self.notify(&p, rev);
         Ok((r, rev))
+    }
+    /// Another timeline is looked at: that is no step, what was undone can still be redone, and there is no more to save than before.
+    pub fn look(&self, seq: Id) -> Result<()> {
+        let (p, rev) = {
+            let mut h = self.hist.lock();
+            ensure!(h.drag.is_none(), "something is being dragged");
+            let base = h.cur().clone();
+            ensure!(base.sequences.contains_key(&seq), "timeline:{seq} is not in this project");
+            if base.active_sequence == seq {
+                return Ok(());
+            }
+            let clean = !h.changed();
+            let mut looked = Project { active_sequence: seq, ..(*base).clone() };
+            h.file.stamp_edit(&base, &mut looked);
+            let p = Arc::new(looked);
+            let pos = h.pos;
+            h.v[pos].p = Some(p.clone());
+            if clean {
+                h.saved = Some(p.clone())
+            }
+            self.cur.store(p.clone());
+            (p, self.bump())
+        };
+        self.notify(&p, rev);
+        Ok(())
     }
     /// Puts what was found out about a step into the step itself, when it is still the last thing that happened: `rev` is its revision, nothing was undone and
     /// no gesture is open. One undo entry as before, with its name and whose it is; another revision. `false`: something else happened, nothing is done.
@@ -1298,6 +1325,7 @@ impl Document {
             };
             let r = f(&mut draft)?;
             something_open(&mut draft);
+            crate::edit::spread_photos(&base, &mut draft);
             crate::edit::spread_nodes(&base, &mut draft, false)?;
             crate::linked::spread(&base, &mut draft);
             crate::edit::spread(&base, &mut draft);
@@ -1987,9 +2015,12 @@ impl Document {
                 // what was opened is looked at closely once, then whether something was touched
                 let closely = std::mem::replace(&mut opened, d.opened()) != opened;
                 d.refresh_media(if closely { Looked::Closely } else { Looked::Glance });
+                // a file that is still being written is looked at every second, however long a look takes (media-growing)
+                let growing = d.snapshot().media.values().any(|m| m.growing && !m.offline);
                 drop(d);
                 // at most a five-hundredth of one core, however many files there are: an idle application does not work
-                std::thread::sleep((t.elapsed() * 500).clamp(Duration::from_secs(1), Duration::from_secs(60)));
+                let pause = (t.elapsed() * 500).clamp(Duration::from_secs(1), Duration::from_secs(60));
+                std::thread::sleep(if growing { pause.min(Duration::from_secs(1)) } else { pause });
             }
         });
     }
@@ -2447,7 +2478,7 @@ impl Document {
         let named = || dir.join(format!("{name}-{}{place}-{opening}.pounce", s.uuid.chars().take(8).collect::<String>()));
         let first = own.is_none();
         let path = own.unwrap_or_else(named);
-        let out = Output::create(&path, if first { Taken::Number } else { Taken::Replace })?;
+        let out = Output::own(&path, if first { Taken::Number } else { Taken::Replace })?;
         out.write_all_at(&serialize::journal_bytes(&about, &s)?, 0).with_context(|| format!("cannot write {}", path.display()))?;
         out.settle()?;
         Ok(Kept { out, first, not: not.map(Path::to_path_buf), opening, rev })

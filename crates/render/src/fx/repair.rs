@@ -189,7 +189,7 @@ fn wider(c: &mut Ctx, m: &Tex, grow: f32, feather: f32) -> Result<Tex> {
     Ok(m)
 }
 /// Known values spread into what is not known (premultiplied by how much is known).
-fn spread(c: &mut Ctx, t: &Tex) -> Result<Tex> {
+pub(super) fn spread(c: &mut Ctx, t: &Tex) -> Result<Tex> {
     let mut lv = vec![t.clone()];
     while lv.last().is_some_and(|x| x.width() > 2 && x.height() > 2) {
         let s = &lv[lv.len() - 1];

@@ -398,6 +398,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
     }
     if let (Some(x), Some(set)) = (&sound, want.as_ref().and_then(|w| w.set.as_ref())) {
+        let set = &*set.heard(&s.seq);
         let ok = x.sample_rate == set.sample_rate && (x.channels == set.audio_channels || set.audio_tracks != pn_engine::export::Streams::Main);
         say("sound_format", ok, json!([x.sample_rate, x.channels]), json!([set.sample_rate, set.audio_channels]), format!("{} Hz, {} channels", x.sample_rate, x.channels))
     }
@@ -530,7 +531,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let part = |k: usize| 0.9 + 0.05 * k as f64 / asked.len() as f64;
             let at = |f: i64| q.rate.from_frame(f).to_scale(x.sample_rate as i64);
             // a main output of more than two channels: every one by itself
-            let many = w.set.as_ref().map_or(q.main_format, |s| s.sound_format());
+            let many = w.set.as_ref().map_or(q.main_format, |s| s.heard(q).sound_format());
             let many = Some(many).filter(|f| f.pairs() > 1 && q.main_format == *f && x.channels as usize == f.channels());
             if let Some(f) = many {
                 let a = app.engine.sound.assets.get(&m, k as u32, x.sample_rate).context("its sound cannot be opened")?;

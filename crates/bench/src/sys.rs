@@ -198,6 +198,14 @@ pub fn sysctl_str(name: &CStr) -> Option<String> {
     let v = sysctl_raw(name)?;
     Some(String::from_utf8_lossy(&v).trim_end_matches('\0').to_string())
 }
+/// Programs that run or want to, of the last minute: what stands beside a number that others disturb.
+pub fn load() -> Option<f64> {
+    // struct loadavg: three fixed-point numbers, and what is one in them
+    let v = sysctl_raw(c"vm.loadavg")?;
+    let one = u32::from_ne_bytes(v.get(..4)?.try_into().ok()?) as f64;
+    let scale = i64::from_ne_bytes(v.get(16..24)?.try_into().ok()?) as f64;
+    (scale > 0.0).then(|| one / scale)
+}
 /// Stable identity of this machine; hash it before writing it anywhere.
 pub fn host_uuid() -> [u8; 16] {
     let mut id = [0u8; 16];

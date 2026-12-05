@@ -106,6 +106,8 @@ struct Box_ {
     /// Selection unit of the current mouse drag: anchor range.
     drag: Option<(usize, usize)>,
     was: bool,
+    /// Whose typing it is: 0 = the person's, else the request of an agent.
+    by: u32,
     /// What was typed last did not fit.
     full: bool,
     /// … held characters that the field does not take.
@@ -119,10 +121,32 @@ impl Ui {
     /// Edit `text` inside `r` (the area for text, already padded). Handles focus, pointer, keys, clipboard and input method.
     pub fn edit_box(&mut self, id: Id, r: Rect, hit: Rect, text: &mut String, o: &EditOpts) -> (Response, EditOut) {
         let resp = self.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::FOCUS | Sense::FIELD).cursor(self, Cursor::Text);
+        let back = self.not_theirs(id, text);
         let focused = self.has_focus(id) && !o.readonly;
-        let out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_body(id, r, text, o, &resp, focused, b));
+        let mut out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_body(id, r, text, o, &resp, focused, b));
+        out.cancel |= back.is_some();
+        out.changed |= back == Some(true);
         self.note_editing(id, hit, text, focused);
         (resp, out)
+    }
+    /// What an agent has typed here and not taken over itself is nobody's when its hand has ended (`Ui::hand_ends`), or the field loses the keyboard without it: the text is
+    /// what it was before. Whether that is another one; None: it is not so.
+    fn not_theirs(&mut self, id: Id, text: &mut String) -> Option<bool> {
+        let gone = self.keys_end(id) || !self.has_focus(id) && self.m.doer.by == 0;
+        let b = self.state_ref::<Box_>(id).filter(|b| gone && b.was && b.by != 0)?;
+        let was = b.original.clone();
+        let b = self.state::<Box_>(id);
+        (b.was, b.by, b.drag) = (false, 0, None);
+        if let Some(e) = &mut b.e {
+            e.unmark();
+            e.set_text(&was)
+        }
+        if self.has_focus(id) {
+            self.set_focus(Id::NONE, false)
+        }
+        let other = *text != was;
+        *text = was;
+        Some(other)
     }
     fn edit_body(&mut self, id: Id, r: Rect, text: &mut String, o: &EditOpts, resp: &Response, focused: bool, b: &mut Box_) -> EditOut {
         let mut out = EditOut::default();
@@ -169,6 +193,7 @@ impl Ui {
         }
         let before = e.text.clone();
         if focused {
+            b.by = self.m.doer.keys;
             out.editing = true;
             self.claim_text();
             let lay = self.edit_layout(&e.text, r.w, o);
@@ -387,7 +412,7 @@ impl Ui {
             if !k.mods.cmd() && !k.mods.ctrl() && matches!(k.key, Key::Char(_) | Key::Space) {
                 self.input.take(k.mods, k.key);
                 // (of an agent it does not)
-                let label = input::Shortcut { mods: k.mods, key: k.key }.label();
+                let label = input::Shortcut { mods: k.mods, key: k.key }.label_in(crate::i18n::Lang::En);
                 self.held_back(format!("a field is open for typing: `type` puts text into it, the key {label} does not"));
             }
         }
@@ -442,8 +467,11 @@ impl Ui {
     /// Edit `text` where something else draws it. `hit` is where a press places the caret; everywhere else a press ends editing.
     pub fn edit_over(&mut self, id: Id, hit: Rect, text: &mut String, f: &dyn EditSurface, o: &EditOpts) -> (Response, EditOut) {
         let resp = self.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::FOCUS | Sense::FIELD).cursor(self, Cursor::Text);
+        let back = self.not_theirs(id, text);
         let focused = self.has_focus(id);
-        let out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_over_body(id, text, f, o, &resp, focused, b));
+        let mut out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_over_body(id, text, f, o, &resp, focused, b));
+        out.cancel |= back.is_some();
+        out.changed |= back == Some(true);
         self.note_editing(id, hit, text, focused);
         (resp, out)
     }
@@ -482,6 +510,7 @@ impl Ui {
             } else if e.text != *text && e.marked.is_none() {
                 e.set_text(text);
             }
+            b.by = self.m.doer.keys;
             out.editing = true;
             self.claim_text();
             let m = self.input.mouse;

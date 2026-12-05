@@ -147,11 +147,14 @@ fn settings_come_back_through_a_file() {
             (_, _, Value::Bool(b)) => json!(!b),
             _ if id == "agent_scopes" => json!("*: read, edit"),
             _ if id == "agent_folders" => json!("/Volumes/Work"),
+            _ if id == "osc_hosts" => json!("192.168.1.20"),
             _ => json!(home.path().join("cache")),
         };
         other.insert(id, v);
     }
     assert!(other.len() > 15, "{other:?}");
+    // (what reaches in from outside needs the person's word besides)
+    app.allow("connections").unwrap();
     call_as(&app, "cli", "prefs", json!({"op": "set", "values": other}));
     let before = get();
     assert!(before.iter().filter(|d| other.contains_key(d["id"].as_str().unwrap())).all(|d| d["value"] != d["default"]), "{before:?}");
@@ -160,7 +163,7 @@ fn settings_come_back_through_a_file() {
     let o = call_as(&app, "cli", "prefs", json!({"op": "reset", "keys": ["all"]}));
     let theirs = before.iter().filter(|d| d["consent"] == true).count();
     assert_eq!(o["changed"].as_object().unwrap().len() + before.iter().filter(|d| d["consent"] == true && other.contains_key(d["id"].as_str().unwrap())).count(), other.len());
-    assert!(get().iter().all(|d| d["consent"] == true || d["value"] == d["default"]) && theirs == 13);
+    assert!(get().iter().all(|d| d["consent"] == true || d["value"] == d["default"]) && theirs == 19);
     call_as(&app, "cli", "prefs", json!({"op": "import", "path": f}));
     assert_eq!(get(), before, "export, reset, import is what it was");
     // what does not fit leaves everything as it is; a device that is not here is left out and named

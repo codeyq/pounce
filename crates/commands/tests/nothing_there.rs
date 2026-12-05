@@ -39,7 +39,10 @@ fn scratch() -> PathBuf {
 }
 fn stage() -> Stage {
     let dir = scratch();
+    pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
     let app = App::new(Engine::new());
+    // (what is asked here is not whether the person lets an agent record: b_listen)
+    app.allow("record").unwrap();
     let ok = |t: &str, a: Value| run(&app, t, a.clone()).unwrap_or_else(|e| panic!("stage: {t} {a}: {e:#}"));
     let mut n: BTreeMap<&'static str, String> = BTreeMap::new();
     let px = (0..64 * 36).map(|i| [(i % 64) as f32 / 64.0, 0.4, 0.5, 1.0]).collect();
@@ -149,6 +152,8 @@ fn stage() -> Stage {
 impl Stage {
     fn app(&self) -> Arc<App> {
         let app = App::new(Engine::with(Document::new((*self.p).clone())));
+        // (what is asked here is not whether the person lets an agent record: b_listen)
+        app.allow("record").unwrap();
         // (a call that is taken by mistake renders nothing)
         app.engine.exporter.close();
         app.engine.playback.set_sequence(self.p.active_sequence);
@@ -254,6 +259,8 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"op": "insert_gap", "at": "1s", "dur": "1s"}),
             json!({"op": "swap", "clips": [pic, shot]}),
             json!({"op": "nudge", "clips": [g("nest")], "dt": "2f"}),
+            json!({"op": "align_frame", "clips": [c], "anchor": "left", "reference": c2, "at": "1s"}),
+            json!({"op": "connect", "clips": [snd.clone()], "clip": c}),
         ],
     );
     add(
@@ -467,6 +474,8 @@ fn calls(s: &Stage) -> Vec<(&'static str, Value)> {
             json!({"op": "preset_apply", "clip": c, "node": g("node_id"), "name": "Vignette"}),
             json!({"op": "add", "clip": c, "kind": "matte", "media": g("still_media")}),
             json!({"op": "matte", "clip": c, "node": g("node_id"), "media": g("still_media")}),
+            json!({"op": "compound", "clip": c, "nodes": [g("node2_id")]}),
+            json!({"op": "layer", "clip": c, "index": 2}),
         ],
     );
     add(
@@ -1223,6 +1232,8 @@ const NAMES: &[&str] = &[
 ];
 /// (tool, argument, why it is in no call here). "*": every argument of the tool.
 const ELSEWHERE: &[(&str, &str, &str)] = &[
+    ("openfx", "id", "a plug-in of OpenFX, built by the tests of its own: b_ofx.rs what_cannot_be_is_said"),
+    ("openfx", "fx", "an effect of a plug-in of OpenFX, built by the tests of its own: b_ofx.rs what_cannot_be_is_said"),
     ("media_sync", "at", "a moment where nothing lies has no angles: b_edit what_was_recorded_at_a_moment_is_an_angle"),
     ("place", "angle", "a recording of the moment: b_edit what_was_recorded_at_a_moment_is_an_angle"),
     ("timeline", "from", "a timeline or a state of it: b_edit changes_are_taken_over"),
@@ -1267,11 +1278,19 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("keyframe", "index", "the place of a modifier: b_formulas.rs"),
     ("title", "key", "a column of a table: b_title_data.rs"),
     ("color_manage", "target", "a deliverable, which has to be one: b_trims.rs"),
+    ("color_manage", "media", "a recording of HEVC with dynamic metadata: b_hdr.rs what_a_movie_carries_is_read_and_written"),
+    ("color_manage", "to", "the file that is written: b_hdr.rs"),
     ("interchange", "reference", "a choice"),
+    ("photo", "source", "a place in a photo: photo_parts.rs"),
     ("diff", "to", "the clip that gets the grade of a patch: sa_core.rs"),
     ("fx", "to", "a folder"),
     ("fx", "media", "of the loaders of a template: b_comp_template.rs"),
     ("transition", "media", "of the loaders of a template: b_comp_template.rs"),
+    ("capture", "to", "a choice"),
+    ("capture", "at", "recording is off in a test until the person begins it: b_capture.rs"),
+    ("audio_record", "group", "a choke group of the sampler, a number: b_midi.rs"),
+    ("device", "source", "a choice"),
+    ("photo", "from", "a photo of an album: photo_library.rs"),
 ];
 /// Of commands that were made beside the sweep: not in it yet, with the branch that they are from. This list only gets shorter.
 const NOT_YET: &[(&str, &str, &str)] = &[
@@ -1326,12 +1345,12 @@ fn changes(s: &Stage) -> Vec<(&'static str, Value)> {
 /// answered; each has tests of its own with it.
 const WITH_FOOTAGE: &[&str] = &[
     "assemble", "conform", "diff", "interchange", "lens", "media_analyze", "media_location", "media_manage", "media_proxy", "media_relink", "media_sync", "media_text", "motion_track", "privacy", "project_check", "project_package", "vfx",
-    "immersive", "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
+    "immersive", "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "openfx", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
 ];
 /// Tools that change no project, or work outside of the history.
 const NO_STEP: &[&str] = &[
     "assistants", "cache", "collab", "diagnostics", "frame_save", "help", "history", "library", "light_report", "media_import", "media_ingest", "media_transcode", "playback", "prefs", "project", "project_manager",
-    "project_template", "report", "tasks", "ui_control",
+    "project_template", "report", "tasks", "ui_control", "device", "hook", "script", "remote", "capture",
 ];
 /// What a call writes goes into a folder that is empty.
 fn apart(s: &Stage, a: &Value) -> Value {

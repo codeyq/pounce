@@ -129,6 +129,8 @@ pub struct Prepared {
     made: Vec<PathBuf>,
     /// What it names.
     names: Option<crate::fence::Written>,
+    /// Whatever has the name is replaced.
+    over: bool,
 }
 /// Writes everything but the name. `taken`: what happens to a file that has it.
 pub fn prepare(p: &Project, path: &Path, taken: Taken) -> Result<Prepared> {
@@ -140,10 +142,13 @@ pub(crate) fn prepare_at(p: &Project, path: &Path, taken: Taken, at: Option<Path
     let real = crate::guard::real(path)?;
     let path = real.as_path();
     let dir = path.parent().unwrap_or(Path::new("/"));
-    let mut it = Prepared { path: path.into(), out: None, text: String::new(), uuid: p.uuid.clone(), made: vec![], names: Some(crate::fence::written(p, path)) };
+    let mut it = Prepared { path: path.into(), out: None, text: String::new(), uuid: p.uuid.clone(), made: vec![], names: Some(crate::fence::written(p, path)), over: taken == Taken::Replace };
     let missing: Vec<&Path> = dir.ancestors().take_while(|d| !d.exists()).collect();
     let there = dir.ancestors().nth(missing.len()).unwrap_or(Path::new("/"));
     ensure!(there.is_dir(), "cannot write {}: {} is not a folder", path.display(), there.display());
+    if !missing.is_empty() {
+        ground::file(path)?
+    }
     for d in missing.into_iter().rev() {
         std::fs::create_dir(d).with_context(|| format!("cannot write {}: cannot make the folder {}", path.display(), d.display()))?;
         it.made.push(d.into());
@@ -237,9 +242,10 @@ impl Prepared {
         }
         ensure!(!(fault::any() && fault::take(&format!("named {}", self.path.display()))), "cannot write {}: the last step failed", self.path.display());
         let disk = out.metadata().ok().map(|m| crate::lock::Disk::written(&self.path, &m, self.text.as_bytes()));
-        match before.filter(|_| own.as_ref().is_some_and(|o| o.exactly)) {
-            Some(before) => ensure!(out.commit_over(before)?, Meanwhile),
-            None => drop(out.commit_exactly()?),
+        // (what is replaced is what was looked at and kept: somebody who wrote since then keeps the name)
+        match self.over {
+            true => ensure!(out.commit_over(before)?, Meanwhile),
+            false => drop(out.commit_exactly()?),
         }
         self.made.clear();
         if let Some(f) = SAVED.get() {

@@ -1,4 +1,5 @@
 //! Platform-independent input events and the per-pass input snapshot.
+use crate::i18n::{Lang, in_lang};
 use crate::text::edit::{EditCmd, Motion};
 use pn_base::{Vec2, vec2};
 use std::ops::Range;
@@ -107,9 +108,12 @@ impl Key {
     }
     /// Menu glyph.
     pub fn symbol(self) -> String {
+        self.symbol_in(crate::i18n::lang())
+    }
+    fn symbol_in(self, l: Lang) -> String {
         match self {
             Key::Char(c) => c.to_uppercase().collect(),
-            Key::Space => "Space".into(),
+            Key::Space => in_lang(l, "Space", "空格").into(),
             Key::Enter => "↩".into(),
             Key::Tab => "⇥".into(),
             Key::Escape => "⎋".into(),
@@ -169,13 +173,17 @@ impl Shortcut {
     }
     /// "⇧⌘S" in the standard macOS modifier order.
     pub fn label(&self) -> String {
+        self.label_in(crate::i18n::lang())
+    }
+    /// The same in a given language (agents are told it in English).
+    pub fn label_in(&self, l: Lang) -> String {
         let mut o = String::new();
         for (m, g) in [(Mods::CTRL, '⌃'), (Mods::ALT, '⌥'), (Mods::SHIFT, '⇧'), (Mods::CMD, '⌘')] {
             if self.mods.has(m) {
                 o.push(g);
             }
         }
-        o.push_str(&self.key.symbol());
+        o.push_str(&self.key.symbol_in(l));
         o
     }
 }

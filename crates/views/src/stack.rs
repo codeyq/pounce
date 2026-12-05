@@ -162,10 +162,10 @@ fn lanes(ui: &mut Ui, s: &mut Session, area: Rect, q: &SequenceRef) {
                 ui.draw.rect(rect(r.x, r.y, r.w, 2.0), l.head)
             }
             if r.w > 30.0 && h > 13.0 {
-                ui.draw.text_elided(r.inset2(4.0, 0.0), &c.name, N10, t.text_1, Align::Left, Elide::End);
+                ui.draw.text_elided(r.inset2(4.0, 0.0), crate::objects::clip_name(c), N10, t.text_1, Align::Left, Elide::End);
             }
             if r.contains(ui.input.mouse) {
-                under = Some((c.name.to_string(), c.start, c.end()))
+                under = Some((crate::objects::clip_name(c).to_string(), c.start, c.end()))
             }
         }
     }

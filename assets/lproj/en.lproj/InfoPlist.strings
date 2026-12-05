@@ -1,0 +1,8 @@
+"NSSpeechRecognitionUsageDescription" = "Transcribes recordings on this Mac, for captions and text-based editing";
+"NSCameraUsageDescription" = "Records a camera into the bin";
+"NSScreenCaptureUsageDescription" = "Records the screen into the bin";
+"NSLocalNetworkUsageDescription" = "Connects the OSC devices and remote agents that were allowed";
+"NSMicrophoneUsageDescription" = "Records voice-over and sound onto the timeline";
+"NSMotionUsageDescription" = "Turns a sound field with your head while you listen on headphones";
+"Pounce Project" = "Pounce Project";
+"Media" = "Media";

@@ -120,7 +120,7 @@ fn angles(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &ClipRef, q: &SequenceR
         let note = match () {
             _ if off => tr("mcs.angle_off").text.to_string(),
             _ if rec.is_none() => tr("angles.nothing").text.to_string(),
-            _ if ppm.abs() > 0.05 => trf("mcs.drift", &[("ppm", &format!("{ppm:+.1}"))]),
+            _ if ppm.abs() > 0.05 => trf("mcs.drift", &[("ppm", &num!("{ppm:+.1}"))]),
             _ => String::new(),
         };
         let w = if note.is_empty() { 0.0 } else { ui.draw.text.width(&note, T10).ceil() + 8.0 };
@@ -205,7 +205,7 @@ fn voice(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &ClipRef, q: &SequenceRe
     let t = ui.theme;
     let key = pn_ui::core::Id::new("mc.rules");
     let mut rules = ui.state::<Rules>(key).clone();
-    let secs = |v: f64| trf("mcs.seconds", &[("n", &format!("{v}"))]);
+    let secs = |v: f64| trf("mcs.seconds", &[("n", &num!("{v}"))]);
     let mut wide: Vec<Choice> = vec![Choice::new("auto", tr("mcs.wide_auto").text), Choice::new("none", tr("mcs.wide_none").text)];
     let names: Vec<String> = (0..q.video.len()).map(|i| name_of(q, i)).collect();
     wide.extend(names.iter().map(|n| Choice::new("", n)));
@@ -291,7 +291,7 @@ fn voice(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &ClipRef, q: &SequenceRe
             _ => tr("mcs.why.speaks"),
         }
         .text;
-        let note = format!("{why} · {:.1}", x.seconds);
+        let note = num!("{why} · {:.1}", x.seconds);
         let w = ui.draw.text.width(&note, T10).ceil() + 6.0;
         ui.draw.text_in(row.cut_r(w), &note, T10, t.text_3, Align::Right);
         ui.draw.text_elided(row, &x.name, T11, t.text_2, Align::Left, Elide::End);
@@ -369,7 +369,7 @@ pub fn media(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &MediaItem) {
     for x in &m.synced {
         let name = s.f.p.media_item(x.media).map_or(tr("ext.removed").text.to_string(), |o| o.name.clone());
         g.fact(ui, &format!("ext.{}", x.media), tr(if x.replace { "ext.instead" } else { "ext.beside" }).text, &name);
-        g.fact(ui, &format!("ext.at.{}", x.media), tr("ext.at").text, &format!("{:+.4} s", x.at.secs()));
+        g.fact(ui, &format!("ext.at.{}", x.media), tr("ext.at").text, &num!("{:+.4} s", x.at.secs()));
         let way = match x.method.as_str() {
             "timecode" => tr("ext.way.timecode"),
             "waveform" => tr("ext.way.waveform"),

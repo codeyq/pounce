@@ -10,7 +10,7 @@ use crate::files::VolumeKind;
 use parking_lot::Mutex;
 use pn_base::*;
 use pn_media::*;
-use pn_model::Decode;
+use pn_model::{Decode, Develop};
 use pn_render::{Frames, Need, Plan};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -240,6 +240,34 @@ impl FrameServer {
             }
         }
         Ok((s, i))
+    }
+    /// Its picture is there, and nothing has to be opened for it.
+    pub fn at_hand(&self, n: &Need) -> bool {
+        let src = self.open.lock().get(&(n.path.clone(), n.stream, read_as(n))).and_then(|o| o.src.as_ref().ok().cloned());
+        src.is_some_and(|s| s.try_get(s.frame_at(n.t)).is_some())
+    }
+    /// It does not stay in memory.
+    pub fn forget(&self, n: &Need) {
+        let src = self.open.lock().get(&(n.path.clone(), n.stream, read_as(n))).and_then(|o| o.src.as_ref().ok().cloned());
+        src.into_iter().for_each(|s| s.forget(s.frame_at(n.t)))
+    }
+    /// The same photo as it is there already: at another size, or else developed for another light.
+    pub fn other_way(&self, n: &Need) -> Option<Develop> {
+        let own = read_as(n);
+        let alike = |o: &OpenOptions| {
+            let d = Decode { raw: own.decode.raw, ..o.decode };
+            let (a, b) = (o.decode.raw, own.decode.raw);
+            a.reduce != pn_media::AS_SHOWN && OpenOptions { decode: d, ..*o } == own && (a.space, a.gamut) == (b.space, b.gamut)
+        };
+        let all: Vec<(Develop, Instant, Arc<dyn VideoSource>)> = {
+            let g = self.open.lock();
+            let same = g.iter().filter(|(k, _)| k.0 == n.path && k.1 == n.stream && alike(&k.2));
+            same.filter_map(|(k, o)| Some((k.2.decode.raw, o.used, o.src.as_ref().ok()?.clone()))).collect()
+        };
+        let there = all.into_iter().filter(|(_, _, s)| s.try_get(s.frame_at(n.t)).is_some());
+        // (the largest of those that are the same but for their size; else the one that was looked at last)
+        let size_only = |d: &Develop| Develop { reduce: own.decode.raw.reduce, ..*d } == own.decode.raw;
+        there.max_by_key(|(d, used, _)| (size_only(d), size_only(d).then_some(u8::MAX - d.reduce), *used)).map(|x| x.0)
     }
     /// Cache only.
     pub fn try_get(&self, n: &Need) -> Option<FrameRef> {

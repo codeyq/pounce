@@ -243,6 +243,34 @@ fn settings_do_not_meet() {
     assert_ne!(px(&a), px(&b));
     assert!(std::sync::Arc::ptr_eq(&a, &open_video(&p, 0, one(0)).unwrap()));
 }
+/// The engine that has read a photo develops it again, for another light and at another size: each picture is the one that a new engine makes.
+#[test]
+fn an_engine_that_is_kept_makes_the_same_picture() {
+    let p = chart("kept.dng");
+    let all = [
+        NONE,
+        FLAT,
+        Develop { kelvin: 3200, tint: 100, ..FLAT },
+        Develop { kelvin: 8000, ..FLAT },
+        Develop { reduce: 2, ..FLAT },
+        Develop { exposure: 100, clip_highlights: true, ..FLAT },
+        Develop { noise: Some(80), sharpness: Some(90), ..NONE },
+        FLAT,
+        Develop { lens: Some(false), ..NONE },
+        NONE,
+    ];
+    let anew: Vec<Image> = all.iter().map(|d| {
+        pn_media::cache::clear();
+        developed(&p, *d)
+    }).collect();
+    pn_media::cache::clear();
+    for round in 0..2 {
+        for (d, want) in all.iter().zip(&anew) {
+            let got = developed(&p, *d);
+            assert!((got.w, got.h) == (want.w, want.h) && got.px == want.px, "round {round}: {d:?}");
+        }
+    }
+}
 /// Decode of a photograph of the size of the Nikon Zf (24 MP): printed, and not slower than 2.5 s on a loaded machine.
 #[test]
 fn speed_of_24_megapixels() {

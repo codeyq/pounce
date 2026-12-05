@@ -82,8 +82,8 @@ impl Field<'_> {
                 if (self.moving)(c.id) {
                     continue;
                 }
-                put(Rank::Edge, c.start, &|| format!("{} {}", c.name, tr("tl.edge_head")));
-                put(Rank::Edge, c.end(), &|| format!("{} {}", c.name, tr("tl.edge_tail")));
+                put(Rank::Edge, c.start, &|| format!("{} {}", crate::objects::clip_name(c), tr("tl.edge_head")));
+                put(Rank::Edge, c.end(), &|| format!("{} {}", crate::objects::clip_name(c), tr("tl.edge_tail")));
                 self.marks_of(c, a, b, &mut |r, t, name| put(r, t, name));
                 if let Some(h) = &c.head {
                     let before = h.dur.mul_f64(h.align as f64);
@@ -117,7 +117,7 @@ impl Field<'_> {
                 f(if beat { Rank::Beat } else { Rank::Marker }, at(m), &|| {
                     let what = if beat { tr("tl.beat").text } else { Kind::Marker.name() };
                     let own = if m.name.is_empty() || beat { format!("{what} {:02}", i + 1) } else { m.name.clone() };
-                    format!("{} {own}", c.name)
+                    format!("{} {own}", crate::objects::clip_name(c))
                 })
             }
         }

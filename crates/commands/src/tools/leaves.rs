@@ -1,5 +1,6 @@
 //! What a grade as a file leaves out (E-3), by name and count: as exports of timelines say it.
 use super::*;
+use pn_model::edit as ed;
 use pn_color as pc;
 use pn_interchange::{Outcome, Warning, cdl};
 use pn_model::schemas::fx_flags::{ANIMATES, GENERATIVE, PIXELWISE, TEMPORAL};
@@ -41,17 +42,24 @@ fn set(n: &Node) -> impl Iterator<Item = &str> {
 }
 /// One of the graphs that a clip is graded by.
 pub(super) struct Part<'a> {
-    grade: &'a Grade,
+    /// As it is rendered: one graph, with compound nodes and layers as what they do.
+    grade: std::borrow::Cow<'a, Grade>,
+    layers: usize,
     /// What its nodes are addressed under: the clip, or the group.
     owner: String,
     /// " of the group 'Look' (after)"; nothing for the clip's own.
     of: String,
 }
+impl<'a> Part<'a> {
+    fn of(g: &'a Grade, owner: String, of: String) -> Self {
+        Part { grade: ed::compound::flat(g), layers: ed::compound::on(g).filter(|n| g.layers.contains(&n.id)).count(), owner, of }
+    }
+}
 /// What a clip is graded by, in the order of the picture: its group's grade before, its own nodes, its group's grade after.
 pub(super) fn parts<'a>(p: &'a Project, c: &'a Clip) -> Vec<Part<'a>> {
     let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
-    let side = |side: &str, g: &'a GradeGroup, x: &'a Option<Arc<Grade>>| x.as_deref().map(|x| Part { grade: x, owner: format!("group:{}", g.id), of: format!(" of the group '{}' ({side})", g.name) });
-    let own = c.own_grade().map(|g| Part { grade: g, owner: c.id.to_string(), of: String::new() });
+    let side = |side: &str, g: &'a GradeGroup, x: &'a Option<Arc<Grade>>| x.as_deref().map(|x| Part::of(x, format!("group:{}", g.id), format!(" of the group '{}' ({side})", g.name)));
+    let own = c.own_grade().map(|g| Part::of(g, c.id.to_string(), String::new()));
     let before = group.and_then(|g| side("before", g, &g.pre));
     before.into_iter().chain(own).chain(group.and_then(|g| side("after", g, &g.post))).collect()
 }
@@ -66,12 +74,12 @@ impl Part<'_> {
             }
             todo.retain(|i| !on.contains(i));
         }
-        let order = pn_model::edit::topo_order(self.grade).unwrap_or_default();
+        let order = pn_model::edit::topo_order(&self.grade).unwrap_or_default();
         order.iter().filter(|i| on.contains(i)).filter_map(|i| self.grade.node(*i)).collect()
     }
     /// Those that change it: on, and not neutral.
     fn used(&self) -> Vec<&Node> {
-        self.reached().into_iter().filter(|n| n.enabled && does(n)).collect()
+        self.reached().into_iter().filter(|n| n.enabled && does(n) && !ed::compound::is_made(n.id)).collect()
     }
 }
 fn does(n: &Node) -> bool {
@@ -83,7 +91,7 @@ pub(super) fn of_group(p: &Project, c: &Clip) -> Option<String> {
     let sides: Vec<String> = [("before", &g.pre), ("after", &g.post)]
         .into_iter()
         .filter_map(|(side, x)| {
-            let x = Part { grade: x.as_deref()?, owner: String::new(), of: String::new() };
+            let x = Part::of(x.as_deref()?, String::new(), String::new());
             let mut names: Vec<String> = vec![];
             for n in x.used() {
                 let mut add = |s: String| if !names.contains(&s) { names.push(s) };
@@ -136,7 +144,7 @@ pub(super) fn group_goes_on(p: &Project, clips: &[Id]) {
 pub(super) fn cdl(p: &Project, c: &Clip) -> (Option<String>, pc::cdl::Cdl) {
     let all = parts(p, c);
     if let [x] = &all[..]
-        && let Some(d) = whole(p, x.grade)
+        && let Some(d) = whole(p, &x.grade)
     {
         let nodes: Vec<String> = x.used().iter().map(|n| format!("node:{}/{}", x.owner, n.id)).collect();
         return (Some(nodes.join(", ")).filter(|n| !n.is_empty()), pc::cdl::Cdl { slope: d.slope, offset: d.offset, power: d.power, sat: d.sat });
@@ -228,7 +236,7 @@ pub(super) fn without_luts<'a>(p: &'a Project, clips: impl IntoIterator<Item = &
 pub(super) fn without_luts_at(p: &Project, s: &Sequence, t: Time, what: &str) {
     let at: Vec<&ClipRef> = s.video.iter().filter_map(|x| x.at(t)).map(|x| x.1).filter(|c| c.enabled && t < c.end()).collect();
     without_luts(p, at, what);
-    let own = s.grade.as_deref().map(|g| luts_in(&Part { grade: g, owner: String::new(), of: String::new() })).unwrap_or_default();
+    let own = s.grade.as_deref().map(|g| luts_in(&Part::of(g, String::new(), String::new()))).unwrap_or_default();
     for (l, why) in faults(own).into_iter().filter(|_| pn_model::actor() != "person") {
         crate::value::warn(format!("the LUT {l} {why}: '{}' (timeline:{}) {what} without it; lut(op=import) or choose another one", s.name, s.id))
     }
@@ -245,7 +253,7 @@ pub(super) fn graded(p: &Project, c: &Clip) -> bool {
     parts(p, c).iter().any(|x| !x.used().is_empty())
 }
 fn parts_do(g: Option<&Grade>) -> bool {
-    g.is_some_and(|g| !Part { grade: g, owner: String::new(), of: String::new() }.used().is_empty())
+    g.is_some_and(|g| !Part::of(g, String::new(), String::new()).used().is_empty())
 }
 /// What a colour decision list cannot say: one correction of slope, offset, power and saturation.
 pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
@@ -253,9 +261,14 @@ pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
     for c in clips {
         let at = &place(c);
         let taken = cdl(p, c).0;
-        let all = matches!(&parts(p, c)[..], [x] if whole(p, x.grade).is_some());
+        let all = matches!(&parts(p, c)[..], [x] if whole(p, &x.grade).is_some());
         for x in parts(p, c) {
             let of = &x.of;
+            if all {
+                out.add(Outcome::Approximated, format!("layers of a grade{of}: written as one correction"), x.layers, at)
+            } else {
+                out.dropped(format!("layers of a grade{of}"), x.layers, at)
+            }
             for n in x.used().into_iter().filter(|_| !all) {
                 if taken.as_deref() == Some(&*format!("node:{}/{}", x.owner, n.id)) {
                     for id in set(n).filter(|id| !cdl::CARRIED.contains(id)) {
@@ -302,7 +315,7 @@ pub(super) fn of_lut(p: &Project, s: &Sequence, c: &Clip) -> (Clip, Leaves) {
     out.dropped("video effects", k.fx.iter().filter(|f| f.enabled).count(), at);
     k.fx.clear();
     let bare = |g: &mut Arc<Grade>, of: &str, out: &mut Leaves| {
-        let works: Vec<Id> = Part { grade: g, owner: String::new(), of: String::new() }.reached().into_iter().map(|n| n.id).collect();
+        let works: Vec<Id> = Part::of(g, String::new(), String::new()).reached().into_iter().map(|n| n.id).collect();
         for n in &mut Arc::make_mut(g).nodes {
             let on = n.enabled && works.contains(&n.id);
             let gone: Vec<String> = set(n).filter(|id| n.kind == NodeType::Corrector && local(id)).map(str::to_string).collect();

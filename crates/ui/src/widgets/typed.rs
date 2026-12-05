@@ -53,6 +53,8 @@ pub(crate) struct Given {
     at: Rect,
     /// The popovers it was in.
     popups: Vec<crate::core::popup::PopupRec>,
+    /// The request of an agent that has typed it; 0: none.
+    by: u32,
 }
 /// What a field says below itself.
 pub(crate) struct Note {
@@ -130,6 +132,11 @@ impl Ui {
     pub(crate) fn question(&self, layer: u16) -> String {
         let name = self.m.tree.nodes.iter().find(|n| n.layer == layer && !n.label.is_empty()).map(|n| n.label.as_str());
         format!("a question is open (\"{}\"); it is answered first", name.unwrap_or("…"))
+    }
+    /// A question is open that keeps everything else waiting (`Question`), in what was drawn last. `within`: it is asked while something is drawn.
+    pub fn asking(&self, within: bool) -> bool {
+        let l = if within { &self.m.layers_prev } else { &self.m.layers };
+        l.iter().any(|l| l.modal && (crate::core::Z_MODAL..crate::core::Z_PALETTE).contains(&l.z))
     }
     /// Why a press on a widget of the last pass would not be one on it: something lies over it, or a menu would take the press.
     pub fn covered(&self, id: Id) -> Option<String> {
@@ -228,7 +235,8 @@ impl Ui {
         self.toast(t);
         let (param, addr, popups) = self.m.typing_for.clone();
         self.m.given_no += 1;
-        self.m.given = Some(Given { no: self.m.given_no, id, param, addr, text, why, says, at: self.m.typing_rect, popups });
+        let by = self.m.doer.keys;
+        self.m.given = Some(Given { no: self.m.given_no, id, param, addr, text, why, says, at: self.m.typing_rect, popups, by });
         self.relayout();
     }
     /// The refused text that was left last, as long as its toast is there: its number, the parameter it was for, what the toast says.
@@ -238,6 +246,12 @@ impl Ui {
     /// Where that field was.
     pub fn refused_at(&self) -> Option<Rect> {
         self.m.given.as_ref().map(|g| g.at)
+    }
+    /// What an agent has typed is not offered to the person.
+    pub(crate) fn forget_typed_by_others(&mut self) {
+        if self.m.given.as_ref().is_some_and(|g| g.by != 0) {
+            self.forget_left()
+        }
     }
     /// It cannot be typed again (another project is open).
     pub fn forget_left(&mut self) {
@@ -483,7 +497,7 @@ impl Ui {
         }
     }
     /// What the last pass drew at a point: whether it is a question, the widget, the popover it lies in.
-    fn drawn_at(&mut self, p: pn_base::Vec2) -> (bool, Id, Id) {
+    pub(crate) fn drawn_at(&mut self, p: pn_base::Vec2) -> (bool, Id, Id) {
         std::mem::swap(&mut self.m.hits, &mut self.m.hits_prev);
         std::mem::swap(&mut self.m.layers, &mut self.m.layers_prev);
         let (layer, hot) = self.pick(p);

@@ -362,6 +362,8 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 pb.play_range(a, b, 1.0)
             }
         }
+        // (an album has no time inside of a photo: a photo is the unit, a set the larger one)
+        "step.back" | "step.forward" | "step.backStepped" | "step.forwardStepped" if s.axis() == Axis::Timeline && crate::photo_grid::go(s, ui, if id.starts_with("step.back") { -1 } else { 1 }, id.ends_with("Stepped")) => {}
         "step.back" => step(s, -1),
         "step.forward" => step(s, 1),
         "step.backFine" => step_fine(s, -1),

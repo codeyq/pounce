@@ -58,7 +58,7 @@ impl Synced {
             let name = if x.here { format!("{} · {}", m.name, tr("synced.here").text) } else { m.name.clone() };
             ui.plate(b.x + 6.0, b.y + 6.0, &name, T11);
             ui.node(id, ("synced", i), b, Role::GridItem, &m.name, |n| {
-                n.value(format!("{:.3}", x.source.secs())).flag(Flags::CHECKED, x.here);
+                n.value(num!("{:.3}", x.source.secs())).flag(Flags::CHECKED, x.here);
             });
             if o.clicked && !x.here {
                 press = Some((x.media, m.name.clone()));

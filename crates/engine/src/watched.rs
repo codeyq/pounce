@@ -88,6 +88,10 @@ pub struct Folder {
     pub proxy: bool,
     /// So long at least a file stands still before it comes; None: as long as its kind needs (`REST` and the rests by kind).
     pub wait: Option<Duration>,
+    /// What comes is not imported: it is told to whoever takes versions of shots (`Watched::on_came`), comp-io.
+    pub returns: bool,
+    /// Of returns: what is in it already is told once (it came while nobody watched).
+    fresh: bool,
     /// The project that it is for (`Document::opened`).
     opened: u64,
 }
@@ -180,9 +184,15 @@ struct State {
     /// What the pictures of a sequence became.
     items: HashMap<Key, Id>,
 }
+/// Told the folder that something came into, of folders whose files are versions of shots.
+pub type Came = Arc<dyn Fn(&Path) + Send + Sync>;
 #[derive(Default)]
 pub struct Watched {
     list: Mutex<Vec<(Folder, State)>>,
+    /// Who takes what comes into folders of returns.
+    came: Mutex<Option<Came>>,
+    /// The shot folders of the project that is open as they were looked at last, and of which opening (`follow_shots`).
+    shots: Mutex<(u64, Vec<String>)>,
     /// What was imported or there before, by folder: under another name in it, it is no other recording.
     known: Mutex<HashMap<PathBuf, std::collections::HashSet<Same>>>,
     running: AtomicBool,
@@ -223,13 +233,24 @@ impl Watched {
         if !again {
             self.known.lock().insert(path.to_path_buf(), seen.iter().filter(|s| matches!(s.1, Seen::Done { .. })).filter_map(|s| same(s.0)).collect());
         }
-        let folder = Folder { path: path.to_path_buf(), bin, proxy: false, wait: None, opened };
+        let folder = Folder { path: path.to_path_buf(), bin, proxy: false, wait: None, returns: false, fresh: false, opened };
         let mut l = self.list.lock();
         match l.iter_mut().find(|x| x.0.path == folder.path) {
-            // (what it waits for goes on being waited for; whether proxies are made of it, and how long it waits, stay as they are)
-            Some(x) => x.0 = Folder { proxy: x.0.proxy, wait: x.0.wait, ..folder },
+            // (what it waits for goes on being waited for; whether proxies are made of it, how long it waits and whether it holds returns stay as they are)
+            Some(x) => x.0 = Folder { proxy: x.0.proxy, wait: x.0.wait, returns: x.0.returns, fresh: x.0.fresh, ..folder },
             None => l.push((folder, State { seen, ..Default::default() })),
         }
+    }
+    /// What comes into it is a version of a shot, and goes to `on_came` instead of the pool; none is watched there: false.
+    pub fn returns(&self, path: &Path, on: bool) -> bool {
+        let mut l = self.list.lock();
+        let Some(x) = l.iter_mut().find(|x| x.0.path == path) else { return false };
+        x.0.returns = on;
+        true
+    }
+    /// Who is told of what comes into folders of returns (the commands of shots, which place versions).
+    pub fn on_came(&self, f: Came) {
+        *self.came.lock() = Some(f)
     }
     /// Whether proxies are rendered of what comes; none is watched there: false.
     pub fn proxies(&self, path: &Path, on: bool) -> bool {
@@ -405,12 +426,94 @@ fn stretch(all: &BTreeMap<i64, PathBuf>, first: i64) -> u32 {
     }
     (last - first + 1).clamp(1, u32::MAX as i64) as u32
 }
+/// The renders of every shot of the shot folders that a project names (`folders.shots`, comp-io): `<folder>/<shot>/renders` beside `<shot>.json`; and
+/// the folders that are not there.
+pub fn shot_renders(p: &pn_model::Project) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut out, mut gone) = (vec![], vec![]);
+    for root in p.folders.shots.iter().filter_map(|f| pn_model::places::folder(p, f)) {
+        let Ok(d) = std::fs::read_dir(&root) else {
+            gone.push(root);
+            continue;
+        };
+        let mut shots: Vec<PathBuf> = d.flatten().map(|e| e.path()).filter(|d| d.join("renders").is_dir() && d.join(format!("{}.json", file_name(&d.to_string_lossy()))).is_file()).collect();
+        shots.sort();
+        out.extend(shots.into_iter().map(|d| d.join("renders")))
+    }
+    (out, gone)
+}
+/// Watches the renders of the shot folders that the project names, for as long as it names them: from now on, after every change of it (an export that names
+/// one, its undo, another project that is opened), and anew when `again` (the folders were just written). What came into them goes to `Watched::on_came`.
+pub fn follow_shots(e: &Arc<Engine>) {
+    let w = Arc::downgrade(e);
+    e.doc.listen(move |p, _| {
+        if let Some(e) = w.upgrade() {
+            shots(&e, p, false)
+        }
+    });
+    shots(e, &e.doc.snapshot(), false)
+}
+pub fn shots(e: &Arc<Engine>, p: &pn_model::Project, again: bool) {
+    let opened = e.doc.opened();
+    let anew = {
+        let mut seen = e.watched.shots.lock();
+        if !again && seen.0 == opened && seen.1 == p.folders.shots {
+            return;
+        }
+        let anew = seen.0 != opened;
+        *seen = (opened, p.folders.shots.clone());
+        anew
+    };
+    let (want, gone) = shot_renders(p);
+    // (a project that is opened names a folder that was moved or taken away: said once; an export names its folder before it is made)
+    if anew {
+        gone.iter().for_each(|f| logw!("watched", "the shot folder {} is not there: its renders are not watched", f.display()));
+    }
+    let all: Vec<Folder> = e.watched.folders().into_iter().filter(|f| f.returns).collect();
+    // (those of a project that was open before go with it)
+    for f in all.iter().filter(|f| f.opened != opened || !want.contains(&f.path)) {
+        e.watched.end(Some(&f.path));
+    }
+    let had: Vec<PathBuf> = all.into_iter().filter(|f| f.opened == opened && want.contains(&f.path)).map(|f| f.path).collect();
+    for f in want.iter().filter(|f| !had.contains(f)) {
+        e.watched.begin(opened, f, 0);
+        e.watched.returns(f, true);
+        // (what came while the project was closed is told by the next look)
+        if let Some(x) = e.watched.list.lock().iter_mut().find(|x| x.0.path == *f) {
+            x.0.fresh = true
+        }
+    }
+    if !want.is_empty() {
+        run(e)
+    }
+}
 /// Imports what is whole now; what cannot be read is tried again when it has changed. What came.
 pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
     let mut came = vec![];
+    // folders of returns that are watched anew: what is in them is told once, whoever takes it sees what it holds already
+    let fresh: Vec<PathBuf> = {
+        let mut l = e.watched.list.lock();
+        l.iter_mut().filter(|x| x.0.returns && x.0.fresh && x.0.opened == e.doc.opened()).map(|x| {
+            x.0.fresh = false;
+            x.0.path.clone()
+        }).collect()
+    };
+    let hook = e.watched.came.lock().clone();
+    if let Some(h) = hook {
+        fresh.iter().filter(|f| !there(f).is_empty()).for_each(|f| h(f))
+    }
     for (folder, files, runs) in e.watched.look(now, rest) {
         if e.doc.opened() != folder.opened {
             e.watched.end(Some(&folder.path));
+            continue;
+        }
+        if folder.returns {
+            // versions of shots: told as a whole folder once something in it is whole, and not imported here
+            let news: Vec<&Ready> = files.iter().chain(runs.iter().flat_map(|r| &r.new)).collect();
+            let hook = e.watched.came.lock().clone();
+            if let Some(h) = hook.filter(|_| !news.is_empty()) {
+                h(&folder.path)
+            }
+            news.into_iter().for_each(|r| e.watched.done(&folder.path, r));
             continue;
         }
         let name = file_name(&folder.path.to_string_lossy()).to_string();

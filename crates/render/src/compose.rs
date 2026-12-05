@@ -82,6 +82,8 @@ impl Renderer {
     /// Render into `target` (RGBA16F/RGBA32F/BGR10A2, display-encoded output space, premultiplied). Target is cleared first.
     pub fn render(&self, cmd: &mut Cmd, plan: &Plan, frames: &dyn Frames, target: &Tex, q: &Queue) -> Result<RenderInfo> {
         let _p = perf::scope("render.encode");
+        // (a legal range that reaches beyond black and white is in the codes that are written)
+        target.set_beyond(plan.reaches_beyond());
         let env = Env { plan, frames, q, below: None };
         let mut info = RenderInfo { complete: true, ..Default::default() };
         let timeline = of_timeline(plan);
@@ -491,6 +493,7 @@ impl Renderer {
             return Ok(pic);
         }
         let plan = env.plan;
+        cmd.room();
         let tex = env.q.drawn(plan.opts.w, plan.opts.h, fmt::RGBA16F);
         let d = self.layer_draw(plan, &rest, &Prepared::picture(plan, pic.tex), Program::none(), &tex, (1.0, 0), info)?;
         cmd.render("output stage", &[Target::clear(&tex, [0.0; 4])], |e| d.iter().for_each(|d| d.encode(e)));
@@ -522,6 +525,7 @@ impl Renderer {
     fn layer_texture(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: Prepared, shown: bool, info: &mut RenderInfo) -> Result<Tex> {
         let plan = env.plan;
         let program = self.program(cmd, env, l, &p, info)?;
+        cmd.room();
         let tex = env.q.drawn(plan.opts.w, plan.opts.h, fmt::RGBA16F);
         let d = match self.setup(plan, l, &p, tex.width(), tex.height()) {
             Some(mut set) => {
@@ -567,6 +571,7 @@ impl Renderer {
                 info.jit |= sub.jit;
                 info.interpreted += sub.interpreted;
                 info.warnings.append(&mut sub.warnings);
+                info.undrawn.append(&mut sub.undrawn);
                 info.lacks.append(&mut sub.lacks);
                 Prepared::picture(p, tex)
             }
@@ -726,7 +731,7 @@ impl Renderer {
         let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
         let key = plan.opts.key.filter(|k| k.0 == l.clip.id || k.0 == l.graded.0).map(|k| k.1);
         let keep = l.kept_node.as_ref().map(|k| k.0);
-        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key, keep };
+        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key, keep, picture: plan.under(l) };
         let mut c = crate::grade_cache::GradeCache::global().compile(g, l.graded.1, &env, luts::LutStore::global());
         info.warnings.append(&mut c.warnings);
         c
@@ -739,7 +744,7 @@ pub(crate) fn of_timeline(plan: &Plan) -> Option<Layer> {
         .grade
         .as_ref()
         .filter(|_| grades_on(plan) && plan.opts.key.is_none_or(|k| k.0 == 0))
-        .map(|g| Layer { grade: Some(g.clone()), ..Layer::flat(plan) })
+        .map(|g| Layer { grade: Some(crate::groups::of_timeline(g)), ..Layer::flat(plan) })
 }
 fn grades_on(plan: &Plan) -> bool {
     !plan.opts.bypass_grades && !plan.opts.raw
@@ -753,6 +758,7 @@ fn flush(cmd: &mut Cmd, run: &mut Vec<LayerDraw>, target: &Tex, clear: &mut Opti
         Some(c) => Target::clear(target, c),
         None => Target::keep(target),
     };
+    cmd.room();
     cmd.render("composite", &[t], |e| {
         pn_base::fault::point("render.pass");
         run.drain(..).for_each(|d| d.encode(e))

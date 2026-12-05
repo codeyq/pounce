@@ -6,7 +6,7 @@ use crate::params::{Params, Table};
 use crate::session::Session;
 use pn_model::expr::{ArgKind, MODS, Stages, Who};
 use pn_model::{heard, links};
-use pn_ui::i18n::{Entry, Lang, trf};
+use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -234,7 +234,7 @@ fn one(ui: &mut Ui, s: &mut Session, i: &Item, name: &str, reason: Option<&str>)
     ui.space(4.0);
 }
 pub fn mod_name(k: usize) -> &'static str {
-    if pn_ui::i18n::lang() == Lang::Zh { MODS[k].zh } else { MODS[k].en }
+    pn_ui::i18n::pick(MODS[k].en, MODS[k].zh)
 }
 /// What can be listened to, as it is written, and what it is called.
 fn sounds(s: &Session, i: &Item) -> Vec<(String, String)> {
@@ -260,7 +260,6 @@ fn modifier(ui: &mut Ui, s: &mut Session, i: &Item, name: &str, st: &Stages, k: 
     let m = &st.mods[k];
     let d = m.def();
     let title = mod_name(m.kind);
-    let zh = pn_ui::i18n::lang() == Lang::Zh;
     let mut r = ui.alloc_fill(24.0).inset2(dim::PAD, 0.0);
     let b = r.cut_r(24.0).mid_strip(dim::CTL_S);
     if IconButton::new("close", Caption::keyed("drop", tr("formula.drop").text)).small().unavailable(reason).at(b).show(ui).clicked {
@@ -271,10 +270,10 @@ fn modifier(ui: &mut Ui, s: &mut Session, i: &Item, name: &str, st: &Stages, k: 
     let id = ui.id_of("head");
     let o = ui.interact(r, id, Sense::HOVER);
     ui.draw.text_elided(r, title, T11, t.text_2, Align::Left, Elide::End);
-    ui.tooltip(&o, title, None, Some(if zh { d.does_zh } else { d.does }));
+    ui.tooltip(&o, title, None, Some(pn_ui::i18n::pick(d.does, d.does_zh)));
     ui.node(id, "head", r, Role::Text, title, |_| {});
     for (n, p) in d.params.iter().enumerate() {
-        let label = if zh { p.zh } else { p.en };
+        let label = pn_ui::i18n::pick(p.en, p.zh);
         let l = format!("{title} · {label} · {name}");
         let set = |v: Value| args(i, "modifier", json!({"index": k, "params": {p.id: v}}));
         let now = m.arg(n).unwrap_or("").to_string();

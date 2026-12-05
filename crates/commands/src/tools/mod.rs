@@ -1,14 +1,17 @@
 //! Tool table. Order is stable (clients cache it).
 mod analyze;
+mod align_frame;
 mod leaves;
 mod attributes;
 mod audio;
 mod auto_key;
 mod automate;
+mod away;
 mod bins;
 pub(crate) mod together_files;
 mod burnins;
 mod cache;
+mod capture;
 mod chart;
 mod checkerboard;
 pub mod by_code;
@@ -16,16 +19,19 @@ mod closeup;
 pub mod color;
 pub mod comp;
 pub(crate) mod comp_code;
+mod comp_io;
 mod comp_more;
 mod comp_own;
 pub(crate) mod comp_space;
 mod compare;
 mod curves;
+mod dynamic_hdr;
 mod conform;
 mod conform_more;
 mod closed;
 mod ocio;
 mod daw;
+pub(crate) mod device;
 mod trace;
 mod trims;
 pub(crate) mod decode;
@@ -40,9 +46,26 @@ pub(crate) mod everyday;
 /// Ready-made speed ramps: (part of the source, speed) of each.
 pub use everyday::retime::PRESETS as RAMPS;
 mod immersive;
+pub mod hook;
 mod index;
 mod photo;
+pub(crate) use manage::{goes as manage_goes, place as manage_to};
 pub(crate) use photo::ending as photo_ending;
+pub(crate) use render::{any_replaces as render_replaces, saved as render_saved, written as render_written};
+pub use render::replaced as jobs_replace;
+pub use photo::{bytes as photo_bytes, part as photo_part, room as photo_room, shown as photo_shown, whole as photo_whole};
+pub use photo::effects as photo_effects;
+pub use photo::parts as photo_parts;
+pub use photo::repair as photo_repair;
+pub use photo::copy as photo_copy;
+pub use photo::cull as photo_cull;
+pub use photo::pairs as photo_pairs;
+pub use photo::out as photo_out;
+pub use photo::merge as photo_merge;
+pub use photo::cull::Facts as PhotoFacts;
+pub use photo::{like as photo_like, looks as photo_looks, values as photo_values, white as photo_white};
+/// What the temperature and the tint of camera RAW are called, in English and Chinese.
+pub const RAW_WHITE: [&pn_model::ParamDef; 2] = [&decode::KELVIN, &decode::TINT];
 mod ingest;
 mod inplace;
 pub(crate) mod interchange;
@@ -55,6 +78,7 @@ mod manager;
 mod layers;
 mod light;
 mod screen;
+pub mod script;
 pub(crate) mod found;
 pub(crate) mod listed;
 pub use listed::{INSTRUCTIONS, instructed, more, says_the_name};
@@ -76,6 +100,7 @@ mod pictures;
 pub mod pixel;
 mod patch;
 mod plugins;
+pub(crate) mod openfx;
 mod points;
 mod produce;
 mod presets;
@@ -103,6 +128,10 @@ mod folders;
 pub mod sizing;
 mod sheet;
 mod sound_kinds;
+mod adr;
+mod foley;
+mod field_mix;
+mod ltc;
 mod soundings;
 mod snapshots;
 mod usage;
@@ -119,20 +148,26 @@ pub use subtitles::{look_of as subtitle_look_of, looks as subtitle_looks, own_lo
 pub(crate) use subtitles::{burn_track, burnt};
 mod texts;
 mod sync;
+mod switcher;
 mod takes;
 mod transitions;
 pub(crate) mod titles;
-mod vfx;
+pub(crate) mod vfx;
 mod view;
 mod vision;
 pub use pn_story::recipe::Recipe;
 pub use story::{Run, bundled_recipes, own_recipes, reviews, runs, unread_recipes};
+pub(crate) use story::{recipe_hash, recipe_of_the_person, recipes_forgotten};
 pub use graphics::shown as graphic;
 pub use title_templates::{Listed as Template, Use as TemplateUse, listed as templates, transition_of as template_transition};
 pub use vision::live::{Live, tracking};
 pub mod plug;
 use crate::*;
 
+/// Those that this version has: what is listed, and what there is help for.
+pub fn there() -> impl Iterator<Item = &'static ToolDef> {
+    all().iter().filter(|t| !doors::held_tool(t.name))
+}
 pub fn all() -> &'static [ToolDef] {
     static T: std::sync::OnceLock<Vec<ToolDef>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
@@ -196,6 +231,12 @@ pub fn all() -> &'static [ToolDef] {
             graphics::tools,
             immersive::tools,
             photo::tools,
+            device::tools,
+            hook::tools,
+            script::tools,
+            away::tools,
+            capture::tools,
+            openfx::tools,
         ] {
             v.extend(f())
         }
@@ -218,11 +259,25 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("project_manager", "list" | "info" | "library_list") | ("project_template", "list" | "preset_list") | ("media_location", "get" | "check") => (true, true),
         ("project_template", "preset_apply") | ("media_location", "set" | "apply") => (true, true),
         ("help", op) => (op != "write", op != "write"),
-        ("photo", "export") => (false, false),
-        ("photo", "list" | "get") | ("immersive", "view" | "get") => (true, true),
+        ("photo", "export" | "sidecar_write") => (false, false),
+        ("photo", "merge" | "denoise") => (true, false),
+        ("photo", "export_save" | "export_remove") => (true, false),
+        ("photo", "list" | "get" | "export_presets" | "incoming") | ("immersive", "view" | "get") => (true, true),
         // where the viewer of the app looks
         ("immersive", "viewer") => (false, true),
         ("conform", "edl") => (false, false),
+        ("device", "list" | "state") => (true, true),
+        ("device", _) => (false, false),
+        ("capture", "state" | "devices") => (true, true),
+        ("capture", "record") => (true, false),
+        ("capture", _) => (false, false),
+        ("remote", "state") => (true, true),
+        ("remote", _) => (true, false),
+        ("script", "list" | "get" | "examples" | "intents") => (true, true),
+        ("script", _) => (true, false),
+        ("hook", "list" | "log") => (true, true),
+        // what it would be is said
+        ("hook", _) => (true, false),
         ("macro", "run") => (true, false),
         ("macro", "state" | "list" | "get") => (true, true),
         ("macro", _) => (false, false),
@@ -242,7 +297,7 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
 }
 /// May run longer than a client waits.
 pub(crate) fn slow(tool: &str) -> bool {
-    matches!(tool, "project_package" | "project_manager" | "media_manage" | "report" | "review" | "still_export" | "photo")
+    matches!(tool, "project_package" | "project_manager" | "media_manage" | "report" | "review" | "still_export" | "photo" | "script")
 }
 // ---- schema helpers
 pub(crate) fn obj(props: Value) -> Value {
